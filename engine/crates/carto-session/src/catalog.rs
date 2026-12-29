@@ -50,6 +50,44 @@ pub(crate) fn invalid(path: &str, code: &str, message: impl Into<String>) -> Ses
 }
 
 impl Session {
+    /// Inspect one permitted rolling window or the exact stored layer, offline.
+    pub fn catalog_firms(
+        &self,
+        dataset: &str,
+        layer: Option<&str>,
+    ) -> Result<carto_catalog::firms::FirmsReport, SessionError> {
+        self.firms_at(dataset, layer, carto_catalog::firms::now())
+    }
+
+    pub(crate) fn firms_at(
+        &self,
+        dataset: &str,
+        layer: Option<&str>,
+        at: i64,
+    ) -> Result<carto_catalog::firms::FirmsReport, SessionError> {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let snapshot = layer.map(|id| self.layer_source(id)).transpose()?.flatten();
+        let delivery = if layer.is_some() {
+            Some(
+                snapshot
+                    .as_ref()
+                    .filter(|r| r.snapshot.dataset_id == dataset)
+                    .and_then(|r| r.snapshot.firms.as_ref())
+                    .ok_or_else(|| {
+                        invalid(
+                            "/layer_id",
+                            "mismatch",
+                            "Choose the layer for this exact FIRMS window.",
+                        )
+                    })?,
+            )
+        } else {
+            None
+        };
+        carto_catalog::firms::report(dataset, delivery, at)
+            .map_err(|e| invalid("/dataset_id", "range", e))
+    }
+
     /// Inspect the frozen statewide source, or reparse the exact extract retained by an acquired layer.
     pub fn catalog_lookout_inventory(
         &self,

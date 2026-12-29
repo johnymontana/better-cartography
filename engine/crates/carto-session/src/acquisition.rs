@@ -82,6 +82,7 @@ mod ogc_features;
 mod ogc_features_tests;
 mod transfer;
 // WMS/WMTS imagery (#348).
+mod firms;
 mod lookout;
 mod ogc_imagery;
 #[cfg(test)]
@@ -128,6 +129,7 @@ pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "fixture",
     "natural-earth",
     "gnis",
+    "firms",
     "copernicus",
     "aws",
     "overture",
@@ -462,6 +464,7 @@ const LIVE_STAGES: &[Stage] = &[Stage::ResolveRelease, Stage::Verify, Stage::Add
 fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner> {
     let runner = match descriptor.provider_id.as_str() {
         "copernicus" => Runner::Terrain(&copernicus::CopernicusRunner),
+        "firms" => Runner::Vector(&firms::FirmsRunner),
         "overture" => Runner::Vector(&overture::OvertureRunner),
         "ogc-features" | "wfs" => Runner::Vector(&ogc_features::OgcFeaturesRunner),
         "stac" => Runner::Raster(&stac_imagery::StacImageryRunner),
@@ -1046,6 +1049,14 @@ impl Session {
             credential: credential.clone(),
             reason: AuthReason::NotConnected,
         };
+        if needed == "firms"
+            && (descriptor.provider_id != "firms"
+                || carto_catalog::firms::days(&descriptor.id).is_err()
+                || descriptor.source_location != carto_catalog::firms::ENDPOINT
+                || descriptor.network.destination_host != carto_catalog::firms::HOST)
+        {
+            return Err(refused().into());
+        }
         let expected = crate::ConnectionProfile {
             profile_id: profile_id.clone(),
             provider_profile: needed.to_owned(),
@@ -1678,6 +1689,7 @@ fn write_working_copy(
         .into());
     }
     let snapshot = SourceSnapshot {
+        firms: delivered.firms,
         lookout: delivered.lookout,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),
@@ -1699,6 +1711,11 @@ fn write_working_copy(
         imagery: None,
         ogc_imagery: None,
     };
+    carto_catalog::firms::verify_snapshot(&snapshot).map_err(|reason| {
+        AcquisitionFailure::Verify {
+            reason: reason.into(),
+        }
+    })?;
     snapshot
         .validate_lookout_receipt()
         .map_err(|reason| AcquisitionFailure::Verify { reason })?;

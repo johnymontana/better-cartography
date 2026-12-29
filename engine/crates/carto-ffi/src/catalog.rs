@@ -27,6 +27,15 @@ fn encoded(result: serde_json::Result<String>) -> Result<String, EngineError> {
 
 #[uniffi::export]
 impl Engine {
+    pub fn catalog_firms(
+        &self,
+        dataset_id: String,
+        layer_id: Option<String>,
+    ) -> Result<String, EngineError> {
+        let report = self.with(|s| s.catalog_firms(&dataset_id, layer_id.as_deref()))?;
+        encoded(serde_json::to_string(&report))
+    }
+
     pub fn catalog_registry_status(&self, dataset_id: String) -> Result<String, EngineError> {
         let report = self.with(|s| s.catalog_registry_status(&dataset_id))?;
         encoded(serde_json::to_string(&report))
@@ -630,6 +639,20 @@ mod tests {
                 .catalog_acquisition_restart("{}".into(), "other".into())
                 .is_err()
         );
+    }
+
+    #[test]
+    fn firms_ffi_inspection_is_bounded_and_offline() {
+        let engine = Engine::new();
+        let id = carto_catalog::firms::TODAY;
+        let report: carto_catalog::firms::FirmsReport =
+            serde_json::from_str(&engine.catalog_firms(id.into(), None).unwrap()).unwrap();
+        assert_eq!(
+            report,
+            carto_catalog::firms::report(id, None, report.checked_at).unwrap()
+        );
+        assert!(engine.catalog_firms("world".into(), None).is_err());
+        assert!(engine.job_list().is_empty());
     }
 
     #[test]

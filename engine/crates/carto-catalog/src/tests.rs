@@ -657,6 +657,7 @@ fn descriptor_plan_snapshot_round_trip_json() {
     validate("SearchPage", &json);
     assert_eq!(serde_json::from_value::<SearchPage>(json).unwrap(), page);
     let snapshot = SourceSnapshot {
+        firms: None,
         lookout: None,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),
@@ -765,7 +766,7 @@ fn every_family_declares_its_stage_table() {
     for d in catalog.descriptors() {
         let expected: &[&str] = match d.provider_id.as_str() {
             "overture" => &overture,
-            "natural-earth" | "gnis" | "ffla" => &pinned,
+            "natural-earth" | "gnis" | "ffla" | "firms" => &pinned,
             "copernicus" | "aws" | "usgs" => &tiles,
             // STAC composites (#347; bundled by #835).
             "stac" => &pinned,
@@ -1231,6 +1232,7 @@ fn attribution_text_prefers_the_snapshot_then_the_licence() {
         .plan(&request("overture.places"), area(7.0, 46.0, 7.5, 46.5))
         .unwrap();
     let mut snapshot = SourceSnapshot {
+        firms: None,
         lookout: None,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),
@@ -2478,4 +2480,33 @@ fn catalog_ranking_keeps_exact_blocked_resolution_and_supported_imagery() {
     let oversized: SearchRequest =
         serde_json::from_value(json!({"text":"x".repeat(4097)})).unwrap();
     assert!(Catalog::bundled().search(&oversized, None).is_err());
+}
+
+#[test]
+fn firms_plans_bind_window_account_and_bounded_area() {
+    let catalog = Catalog::bundled();
+    let bounds = area(22.5, -28.6, 22.6, -28.5);
+    let mut request = request(firms::TODAY);
+    let missing = catalog.plan(&request, bounds.clone()).unwrap();
+    assert!(!missing.acquirable);
+    request.credential = CredentialRef::Profile {
+        profile_id: "firms".into(),
+    };
+    let day = catalog.plan(&request, bounds.clone()).unwrap();
+    assert!(day.acquirable);
+    assert_eq!(day.estimates.requests.value, Some(1));
+    assert_eq!(day.destination.destination_host, firms::HOST);
+    request.dataset_id = firms::THREE_DAYS.into();
+    let three = catalog.plan(&request, bounds).unwrap();
+    assert_ne!(day.plan_id, three.plan_id);
+    assert!(
+        !catalog
+            .plan(&request, area(-10., 0., 10., 8.))
+            .unwrap()
+            .acquirable
+    );
+    assert_eq!(
+        search("Show recent fires here").hits[0].dataset_id,
+        firms::TODAY
+    );
 }

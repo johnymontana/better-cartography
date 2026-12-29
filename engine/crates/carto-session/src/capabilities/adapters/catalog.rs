@@ -111,6 +111,16 @@ fn transfer(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(result_json(&status)?, summary.to_owned()))
 }
 
+fn firms(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let dataset = a.str("dataset_id")?;
+    let layer = a.opt_str("layer_id")?;
+    let report = s.catalog_firms(&dataset, layer.as_deref())?;
+    Ok(Reply::value(
+        result_json(&report)?,
+        format!("FIRMS · {:?} · {}", report.freshness, report.warning),
+    ))
+}
+
 fn lookouts(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let layer_id = a.opt_str("layer_id")?;
     let inventory = s.catalog_lookout_inventory(layer_id.as_deref())?;
@@ -398,6 +408,7 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("catalog.dataset.query", query),
     ("catalog.dataset.describe", describe),
     ("catalog.registry.get", registry),
+    ("catalog.firms.describe", firms),
     ("catalog.lookout.describe", lookouts),
     ("catalog.transfer.get", transfer),
     ("catalog.acquisition.preview", preview),
@@ -603,6 +614,24 @@ mod tests {
             InvokeRequest::new("catalog.transfer.retry", json!({})),
         );
         assert!(!matches!(refused, Outcome::Success { .. }));
+        assert!(s.job_list().is_empty());
+    }
+
+    #[test]
+    fn firms_inspection_and_refusal_are_offline() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("FIRMS");
+        let id = carto_catalog::firms::TODAY;
+        let result = s.invoke(InvokeRequest::new(
+            "catalog.firms.describe",
+            json!({"dataset_id":id}),
+        ));
+        assert!(matches!(result, Outcome::Success { .. }));
+        let denied = s.invoke(InvokeRequest::new(
+            "catalog.firms.describe",
+            json!({"dataset_id":"world"}),
+        ));
+        assert!(!matches!(denied, Outcome::Success { .. }));
         assert!(s.job_list().is_empty());
     }
 

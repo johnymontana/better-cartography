@@ -161,6 +161,7 @@ impl AcquisitionRunner for PinnedFilesRunner {
         cx.bytes(count, Some(count))?;
         downloaded.asset.sha256 = Some(sha256);
         Ok(Delivered {
+            firms: None,
             lookout: None,
             file,
             assets: vec![downloaded.asset],

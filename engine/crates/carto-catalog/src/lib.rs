@@ -29,6 +29,7 @@ mod compare;
 mod connection;
 mod copernicus;
 mod descriptor;
+pub mod firms;
 pub mod lookout;
 mod natural_earth;
 mod ogc_imagery;
@@ -167,6 +168,7 @@ struct CatalogSchemas {
     plan: AcquisitionPlan,
     transfer_status: TransferStatus,
     snapshot: SourceSnapshot,
+    firms_report: firms::FirmsReport,
     lookout_inventory: lookout::LookoutInventory,
     search_request: SearchRequest,
     search_page: SearchPage,

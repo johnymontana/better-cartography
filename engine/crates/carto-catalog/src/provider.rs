@@ -270,6 +270,7 @@ pub(crate) enum Family {
     Overture,
     /// A complete pinned file, with a format-specific verification step.
     PinnedVector,
+    Firms,
     /// 1° Cloud Optimized GeoTIFF tiles (#353).
     Copernicus,
     /// Terrarium PNG tiles by zoom (#352).
@@ -279,6 +280,7 @@ pub(crate) enum Family {
 impl Family {
     pub(crate) fn of(provider_id: &str) -> Option<Family> {
         match provider_id {
+            "firms" => Some(Family::Firms),
             "overture" => Some(Family::Overture),
             "natural-earth" | "gnis" | "ffla" => Some(Family::PinnedVector),
             "copernicus" => Some(Family::Copernicus),
@@ -362,7 +364,9 @@ impl Provider for BundledProvider {
                 ClipWrite,
                 AddLayer,
             ],
-            Family::PinnedVector => vec![ResolveRelease, Download, Verify, ClipWrite, AddLayer],
+            Family::PinnedVector | Family::Firms => {
+                vec![ResolveRelease, Download, Verify, ClipWrite, AddLayer]
+            }
             Family::Copernicus | Family::AwsTerrain => {
                 vec![
                     ResolveRelease,
@@ -407,6 +411,10 @@ impl Provider for BundledProvider {
                     ..Estimates::unknown(OVERTURE_UNKNOWN)
                 }
             }
+            Family::Firms => Estimates {
+                requests: Estimate::known_with(1, crate::firms::RATE),
+                ..Estimates::unknown("Detection count depends on overpasses and clouds")
+            },
             Family::PinnedVector => {
                 // The whole pinned file is downloaded whatever the area, so
                 // its measured size is the download; only numbers measured
@@ -573,6 +581,11 @@ impl Provider for BundledProvider {
                     Vec::new()
                 }
             }
+            Family::Firms => crate::firms::check_area(area)
+                .err()
+                .map(|msg| Blocker::AreaUnsupported { reason: msg.into() })
+                .into_iter()
+                .collect(),
             Family::Overture | Family::PinnedVector | Family::AwsTerrain => Vec::new(),
         }
     }

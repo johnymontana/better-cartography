@@ -15,12 +15,31 @@ pub(crate) enum CatalogUse<'a> {
     Redistribution,
 }
 
+pub(crate) fn check_hazard(source: &SourceSnapshot, at: i64) -> Result<(), SessionError> {
+    use carto_catalog::firms::{Freshness, freshness, utc};
+    if let Some(feed) = &source.firms
+        && freshness(feed.retrieved_at, feed.expires_at, at) != Freshness::Fresh
+    {
+        return Err(SessionError::Other(format!(
+            "FIRMS snapshot stale or clock uncertain. Cutoff {}. Review a new Add in Catalog before exporting. Thermal points cannot establish route safety.",
+            utc(feed.expires_at).unwrap_or_default()
+        )));
+    }
+    Ok(())
+}
+
 impl Session {
     pub(crate) fn require_snapshot_use(
         &self,
         source: &SourceSnapshot,
         intended: CatalogUse<'_>,
     ) -> Result<(), SessionError> {
+        if matches!(
+            intended,
+            CatalogUse::Printing(_) | CatalogUse::Embedding | CatalogUse::Redistribution
+        ) {
+            check_hazard(source, carto_catalog::firms::now())?;
+        }
         let rights = source.edition_rights(self.catalog());
         let (usage, decision) = match intended {
             CatalogUse::Viewing => ("viewing", rights.viewing),

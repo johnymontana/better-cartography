@@ -51,6 +51,14 @@ pub(crate) enum CatalogAction {
     },
     /// Inspect a plan's local transfer limits, progress and delivery as JSON.
     Transfer { package: PathBuf, plan_id: String },
+    /// Inspect a FIRMS window or a saved layer's freshness without sending a request.
+    Firms {
+        dataset: String,
+        #[arg(long, requires = "layer")]
+        package: Option<PathBuf>,
+        #[arg(long, requires = "package")]
+        layer: Option<String>,
+    },
     /// Report statewide candidates, source fields, diagnostics and all retained unknowns. Reads no network.
     Lookouts {
         #[arg(long, requires = "layer")]
@@ -1491,6 +1499,19 @@ pub(crate) fn lines(
             let status = open(&package)?.catalog_transfer_status(&plan_id)?;
             Ok(vec![serde_json::to_string(&status)?])
         }
+        CatalogAction::Firms {
+            dataset,
+            package,
+            layer,
+        } => {
+            let session = match package {
+                Some(path) => open(&path)?,
+                None => Session::new("FIRMS inspection"),
+            };
+            Ok(vec![serde_json::to_string(
+                &session.catalog_firms(&dataset, layer.as_deref())?,
+            )?])
+        }
         CatalogAction::Lookouts { package, layer } => {
             let session = match package {
                 Some(path) => open(&path)?,
@@ -2876,6 +2897,18 @@ mod tests {
             Command::Catalog { action } => action,
             _ => panic!("expected carto catalog"),
         }
+    }
+
+    #[test]
+    fn firms_cli_matches_the_typed_inspection() {
+        let id = carto_catalog::firms::TODAY;
+        let output = run_lines(&["firms", id]);
+        let report: carto_catalog::firms::FirmsReport = serde_json::from_str(&output[0]).unwrap();
+        assert_eq!(
+            report,
+            carto_catalog::firms::report(id, None, report.checked_at).unwrap()
+        );
+        assert!(lines(action(&["firms", "world"]), |_| unreachable!()).is_err());
     }
 
     #[test]

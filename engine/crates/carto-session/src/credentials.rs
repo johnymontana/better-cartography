@@ -139,6 +139,9 @@ type Entries = BTreeMap<String, (ConnectionProfile, Secret, Option<String>)>;
 /// Legacy unscoped keys can only be exercised by a local fixture. A future
 /// provider must declare a reviewed origin and its own charging policy.
 fn eligible(profile: &ConnectionProfile, destination: &str) -> bool {
+    if profile.provider_profile == "firms" {
+        return destination == carto_catalog::firms::HOST;
+    }
     matches!(
         profile.provider_profile.as_str(),
         "fixture" | "fixture-stac"
