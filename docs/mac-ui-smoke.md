@@ -58,6 +58,15 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
 - In the reopened map's Assistant, request an A4 visitor map, change its orientation
   and pin a placed label in the brief. Capture `map-brief.png` and verify that the
   document stays clean with the same revision and Undo availability.
+- Plan an A4 visitor PDF in that window and in a fresh sample copy with the
+  terrain layer removed. Capture `visitor-plan.png` and
+  `visitor-plan-needs-elevation.png`. Verify that only the copy needs
+  elevation and that neither plan edits the document.
+- Request places in a separate disposable map. Open the suggestion in Catalog
+  and use Add to Map against the committed GeoJSON on a temporary loopback
+  server. Compare the proposed design, Apply, and explicitly review the map.
+  Capture `workflow-catalog.png`, `workflow-review.png` and `workflow-continued.png`.
+  Check that the assistant made no export request.
 - Open **File → Export…** and use the sheet's runner for an 800 × 1,000 px PNG and a
   physical SVG at the default canvas size and 144 dpi. Log the SVG sample dimensions.
   Verify the PNG signature and dimensions and the presence of raster and vector
