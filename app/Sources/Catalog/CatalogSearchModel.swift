@@ -471,6 +471,7 @@ final class CatalogSearchModel {
         do {
             addError = nil
             let jobID = try launcher.run(planJson: planJSON, planId: plan.planId)
+            document.catalogJobs.rememberLaunch(jobID, plan: plan)
             if let source = workflowSource {
                 document.activeChat?.workflowAdded(source.id, proposalID: source.proposalID,
                     plan: plan, jobID: jobID, document: document)
@@ -484,9 +485,14 @@ final class CatalogSearchModel {
     /// job. A stale reply must never turn into an ordinary Add.
     @discardableResult
     func resume(_ status: CatalogTransferStatus) -> String? {
-        guard canAdd, let planJSON, let id = status.pausedJob(for: plan?.planId),
+        guard canAdd, let planJSON, let plan, let id = status.pausedJob(for: plan.planId),
               document.catalogJobs.live == nil else { return nil }
-        do { addError = nil; return try launcher.resume(planJson: planJSON, priorJobId: id) }
+        do {
+            addError = nil
+            let jobID = try launcher.resume(planJson: planJSON, priorJobId: id)
+            document.catalogJobs.rememberLaunch(jobID, plan: plan)
+            return jobID
+        }
         catch { addError = CatalogText.message(error); return nil }
     }
 
@@ -494,9 +500,14 @@ final class CatalogSearchModel {
     /// remains selected while another attempt finishes.
     @discardableResult
     func restart(_ status: CatalogTransferStatus) -> String? {
-        guard canAdd, let planJSON, let id = status.restartJob(for: plan?.planId),
+        guard canAdd, let planJSON, let plan, let id = status.restartJob(for: plan.planId),
               document.catalogJobs.live == nil else { return nil }
-        do { addError = nil; return try launcher.restart(planJson: planJSON, priorJobId: id) }
+        do {
+            addError = nil
+            let jobID = try launcher.restart(planJson: planJSON, priorJobId: id)
+            document.catalogJobs.rememberLaunch(jobID, plan: plan)
+            return jobID
+        }
         catch { addError = CatalogText.message(error); return nil }
     }
 

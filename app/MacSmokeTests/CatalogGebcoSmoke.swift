@@ -48,6 +48,9 @@ final class CatalogGebcoSmoke: XCTestCase {
         XCTAssertEqual(plan.release.id, "GEBCO_2026")
         XCTAssertEqual(plan.estimates.requests.value, 0)
         XCTAssertFalse(plan.destination.canRevealArea)
+        XCTAssertTrue(plan.usesBundledSolent)
+        XCTAssertEqual(CatalogPlanForm.networkRows(plan).first?.value, "On this Mac · Solent sample")
+        try await capture(window, root: root, name: "catalog-gebco-plan")
         let job = try XCTUnwrap(catalog.add(), catalog.addError ?? "Add did not start")
         let deadline = ContinuousClock.now.advanced(by: .seconds(60))
         while document.catalogJobs.last?.id != job {
@@ -55,6 +58,13 @@ final class CatalogGebcoSmoke: XCTestCase {
             try await Task.sleep(for: .milliseconds(100))
         }
         XCTAssertEqual(document.catalogJobs.last?.state, .completed, document.catalogJobs.last?.diagnostic ?? "")
+        let completed = try XCTUnwrap(document.catalogJobs.cardRecord(for: plan.datasetId))
+        XCTAssertNil(document.catalogJobs.cardRecord(for: "gebco.2026-sub-ice-tid"))
+        let display = try XCTUnwrap(document.catalogJobs.presentation(for: completed, stages: plan.stages.map(\.rawValue)))
+        XCTAssertEqual(display.sourceLabel, "Offline")
+        let transfer = await document.catalogJobs.completedTransfer(completed)
+        XCTAssertEqual(transfer?.attempt?.usage.requests, 0)
+        XCTAssertEqual(transfer?.attempt?.usage.observedBodyBytes, 0)
         let layers = document.engine.listLayers()
         XCTAssertEqual(layers.count, 1)
         let id = try XCTUnwrap(layers.first?.id)
@@ -70,14 +80,7 @@ final class CatalogGebcoSmoke: XCTestCase {
         XCTAssertEqual(evidence.sourceTypes.map(\.cells), [512, 127, 500, 13])
         let first = root.appending(path: "coast.tif")
         try document.engine.catalogExportGebco(layerId: id, path: first.path)
-        try await Task.sleep(for: .milliseconds(500))
-        let view = try XCTUnwrap(window.contentView)
-        view.layoutSubtreeIfNeeded()
-        view.displayIfNeeded()
-        let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-        view.cacheDisplay(in: view.bounds, to: rep)
-        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
-        try png.write(to: root.appending(path: "evidence/catalog-gebco.png"), options: .withoutOverwriting)
+        try await capture(window, root: root, name: "catalog-gebco")
 
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             document.save(to: package, ofType: "com.bettercartography.bcarto.project", for: .saveOperation) { error in
@@ -101,5 +104,17 @@ final class CatalogGebcoSmoke: XCTestCase {
         let second = root.appending(path: "reopened-coast.tif")
         try restored.engine.catalogExportGebco(layerId: id, path: second.path)
         XCTAssertEqual(try Data(contentsOf: first), try Data(contentsOf: second))
+    }
+
+    @MainActor
+    private func capture(_ window: NSWindow, root: URL, name: String) async throws {
+        try await Task.sleep(for: .milliseconds(500))
+        let view = try XCTUnwrap(window.contentView)
+        view.layoutSubtreeIfNeeded()
+        view.displayIfNeeded()
+        let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        try png.write(to: root.appending(path: "evidence/\(name).png"), options: .withoutOverwriting)
     }
 }

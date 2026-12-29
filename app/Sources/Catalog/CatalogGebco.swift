@@ -26,6 +26,15 @@ struct CatalogGebco: Equatable, Sendable {
         bounds: CatalogGeographicBounds(west: -1.8, south: 50.7, east: -1.2, north: 50.73333333333333))
 }
 
+extension CatalogAcquisitionPlan {
+    // In the reviewed GEBCO edition, only the bundled window has zero
+    // requests and zero download bytes. An unknown estimate never qualifies.
+    var usesBundledSolent: Bool {
+        providerId == "gebco" && release.id == "GEBCO_2026" && CatalogGebco(id: datasetId) != nil
+            && !destination.canRevealArea && estimates.requests.value == 0 && estimates.downloadBytes.value == 0
+    }
+}
+
 @MainActor
 struct CatalogGebcoOptions: View {
     let model: CatalogSearchModel

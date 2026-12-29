@@ -33,6 +33,19 @@ final class CatalogJobModel {
         self.document = document
     }
 
+    // The selection and plan can change before the job finishes. Only
+    // label the job returned for this particular offline Add as bundled.
+    private var bundledJobID: String?
+
+    func rememberLaunch(_ id: String, plan: CatalogAcquisitionPlan) {
+        bundledJobID = plan.usesBundledSolent ? id : nil
+    }
+
+    func presentation(for record: JobRecord, stages: [String]) -> NetworkJobPresentation? {
+        NetworkJobPresentation(record: record, stages: stages,
+                               bundled: record.id == bundledJobID && record.operationId == NetworkJobPresentation.operationID)
+    }
+
     /// Follow the engine's job events, then read its current jobs, so a job
     /// that ends between the two is still seen. Called by the pill and the
     /// card when they appear; idempotent.

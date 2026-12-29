@@ -237,6 +237,9 @@ struct CatalogSearchModelTests {
         model.chooseTypedBounds(.init(west: -1.8, south: 50.7, east: -1.2, north: 50.8))
         await model.settle()
         #expect(model.canAdd && model.plan?.destination.canRevealArea == true)
+        let remote = try #require(model.plan)
+        #expect(!remote.usesBundledSolent)
+        #expect(CatalogPlanForm.networkRows(remote).first?.value == remote.destination.destinationHost)
         model.chooseArea(CatalogGebco.solent)
         #expect(!model.canAdd)
         #expect(model.add() == nil)
@@ -251,6 +254,12 @@ struct CatalogSearchModelTests {
         #expect(plan.datasetId == "gebco.2026-sub-ice-tid")
         #expect(plan.planId != firstID)
         #expect(plan.release.id == "GEBCO_2026")
+        #expect(plan.usesBundledSolent)
+        #expect(CatalogPlanForm.networkRows(plan).first?.value == "On this Mac · Solent sample")
+        #expect(CatalogPlanForm.networkNote(plan).contains("no network requests"))
+        var unknown = plan
+        unknown.estimates.requests.value = nil
+        #expect(!unknown.usesBundledSolent)
         #expect(plan.estimates.requests.value == 0)
         #expect(!plan.destination.canRevealArea)
         #expect(launcher.planIds.isEmpty)

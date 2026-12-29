@@ -75,7 +75,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "visitor-plan", "visitor-plan-needs-elevation",
              "workflow-catalog", "workflow-review", "workflow-continued", "iceland-advice",
              "projection-skill", "projection-paraphrase", "direct-hide-lakes",
-             "export", "extract", "extract-rerun", "catalog-transfer", "catalog-gebco"):
+             "export", "extract", "extract-rerun", "catalog-transfer", "catalog-gebco-plan", "catalog-gebco"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")
 PY
