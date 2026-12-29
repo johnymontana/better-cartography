@@ -1,5 +1,7 @@
 # Native design adoption plan
 
+> **Studio UI · milestone 20.** Use the [Studio contract](../studio.md#adoption) for the replacement. This earlier reference retains its original scope and behavioral requirements.
+
 Date: 2026-10-16. Tracker: #698. Shell: #699. Design basis: [native concept v0.2](../../../design/native-v0.2/README.md).
 Source baseline: main `7de1f21430c9141ed2ea8d0a33307551267daa58`.
 
