@@ -77,6 +77,18 @@ struct CatalogElevationProductSearch: Codable, Equatable, Sendable {
     var conflicts: [CatalogSelectionConflict]
     var selection: CatalogTnmSelection?
     var stored: Bool
+
+    /// Reordering is harmless. Any change to the chosen project's records,
+    /// grid or reviewed area requires another choice before Add.
+    func confirms(_ choice: CatalogSurveyChoice, from previous: Self) -> Bool {
+        guard stored, area.bounds == previous.area.bounds, surveys?.contains(choice) == true else { return false }
+        func tiles(_ search: CatalogElevationProductSearch) -> [CatalogSurveyTile] {
+            search.candidates.filter { choice.sourceIds.contains($0.sourceId) }
+                .sorted { $0.sourceId < $1.sourceId }.compactMap(\.survey)
+        }
+        let old = tiles(previous)
+        return old.count == choice.sourceIds.count && old == tiles(self)
+    }
 }
 
 /// The request `Engine.catalogQueryElevationProducts` takes.

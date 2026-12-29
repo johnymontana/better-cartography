@@ -223,7 +223,7 @@ struct CatalogSurveySection: View {
 
     private func survey(_ choice: CatalogSurveyChoice, in search: CatalogElevationProductSearch) -> some View {
         let tiles = search.candidates.filter { choice.sourceIds.contains($0.sourceId) }
-        let chosen = search.stored && tiles.contains(where: \.selected)
+        let chosen = model.surveyError == nil && search.stored && tiles.contains(where: \.selected)
         return VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline) {
                 Text(choice.projectId).font(.callout.weight(.semibold)).textSelection(.enabled)
@@ -240,6 +240,11 @@ struct CatalogSurveySection: View {
                 .font(.callout.monospacedDigit())
             Text("\(choice.verticalReference) · \(choice.verticalUnit)")
             ForEach(tiles) { tile in
+                if let record = tile.survey,
+                   record.acquiredFrom != choice.acquiredFrom || record.acquiredThrough != choice.acquiredThrough {
+                    Text("\(tile.cell ?? tile.sourceId) · \(record.acquiredFrom) – \(record.acquiredThrough)")
+                        .font(.caption)
+                }
                 Text("\(tile.cell ?? tile.sourceId) · Published \(tile.publicationDate ?? "unknown") · \(tile.sizeBytes.map(CatalogText.bytes) ?? "Unknown size") whole file")
                     .font(.caption).foregroundStyle(.secondary)
             }
