@@ -786,7 +786,7 @@ fn describe_into(
     let Some(url) = service else {
         return Ok(None);
     };
-    if dataset_id == Some(carto_catalog::opentopography::DATASET) {
+    if dataset_id == Some(carto_session::opentopography::DATASET) {
         bail!("OpenTopography eligibility is offline. Remove --service.");
     }
     let description = session
@@ -1574,7 +1574,7 @@ pub(crate) fn lines(
             profile,
             stdin,
         } => {
-            if provider_profile == carto_catalog::opentopography::PROVIDER {
+            if provider_profile == carto_session::opentopography::PROVIDER {
                 bail!(
                     "OpenTopography integration is disabled. A key cannot authorize commercial access."
                 );
@@ -3020,7 +3020,7 @@ mod tests {
         let package = dir.path().join("m.bcarto");
         Session::new("Catalog").save_package(&package).unwrap();
         let path = package.to_str().unwrap();
-        let id = carto_catalog::opentopography::DATASET;
+        let id = carto_session::opentopography::DATASET;
         let lines_out = run_lines(&[
             "plan",
             path,

@@ -263,7 +263,7 @@ impl Engine {
         secret: String,
         destination_host: Option<String>,
     ) -> Result<(), EngineError> {
-        if provider_profile == carto_catalog::opentopography::PROVIDER {
+        if provider_profile == carto_session::opentopography::PROVIDER {
             return Err(EngineError::Failed(
                 "OpenTopography integration is disabled. A key cannot authorize commercial access."
                     .into(),
