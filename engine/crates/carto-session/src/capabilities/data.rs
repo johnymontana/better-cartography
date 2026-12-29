@@ -262,10 +262,14 @@ pub(super) const ROWS: &[Capability] = &[
             "data_raster_layer_describe_matches_session",
         ],
         bindings: Bindings {
-            session: &["Session.layer_raster_info"],
-            ffi: &["Engine.layer_raster_info"],
+            session: &["Session.layer_raster_info", "Session.retry_raster_render"],
+            ffi: &[
+                "Engine.layer_raster_info",
+                "Engine.layer_raster_inspection",
+                "Engine.retry_raster_render",
+            ],
             cli: &[],
-            native: &["RasterInspectorView"],
+            native: &["RasterInspectorView", "RasterDisplay"],
         },
     },
     Capability {

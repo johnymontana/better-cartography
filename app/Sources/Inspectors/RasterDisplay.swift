@@ -31,6 +31,16 @@ enum RasterDisplay {
         return nil
     }
 
+    // GDAL can embed the original signed URL and redirects in one error,
+    // including percent-encoded /vsicurl paths. Keep such diagnostics local.
+    static func diagnostic(_ message: String) -> String {
+        let lower = message.lowercased()
+        if lower.contains("://") || lower.contains("/vsicurl") || lower.contains("%3a%2f%2f") {
+            return "Couldn’t read the remote raster. Check the connection and source access, then choose Recheck."
+        }
+        return message
+    }
+
     static func intersects(_ a: ViewExtent, _ b: ViewExtent) -> Bool {
         a.minX < b.maxX && a.maxX > b.minX && a.minY < b.maxY && a.maxY > b.minY
     }
@@ -48,6 +58,13 @@ enum RasterDisplay {
             return "Band \(missing) is unavailable. Select a band in this file."
         }
         return nil
+    }
+}
+
+extension MapDocument {
+    func recheckRaster(_ id: String) throws {
+        try engine.retryRasterRender(layerId: id)
+        state.refresh(from: engine)
     }
 }
 
@@ -77,7 +94,7 @@ struct RasterReadout: View {
             if let failure {
                 Label("Source unavailable", systemImage: "exclamationmark.triangle")
                     .fontWeight(.medium)
-                Text("Restore the source or its connection, then choose Recheck. The saved style is unchanged.")
+                Text("Restore the source or its connection, then choose Recheck.")
                 TerrainDiagnosticsView(messages: [failure])
             } else if let source, source.displayCrs == state.crs {
                 metadata(source)

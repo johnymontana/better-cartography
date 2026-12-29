@@ -43,9 +43,24 @@ extension StudioSmokeTests {
             try await Task.sleep(for: .milliseconds(550))
         }
         func capture(_ state: String) async throws {
-            try await settle()
-            let image = try await StudioWindowCapture.capture(window)
-            let png = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+            // The Metal drawable may trail the inspector while a new
+            // scene builds. Sample only the center of this test window,
+            // away from panels, overlays and any NoData boundary.
+            let visible = state == "raster" || state == "raster-restored"
+            let deadline = ContinuousClock.now.advanced(by: .seconds(25))
+            var png = Data()
+            while true {
+                try await settle()
+                let image = try await StudioWindowCapture.capture(window)
+                png = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+                let color = try XCTUnwrap(image.colorAt(x: image.pixelsWide / 2, y: image.pixelsHigh / 2)?
+                    .usingColorSpace(.sRGB))
+                if (color.saturationComponent > 0.25) == visible { break }
+                if ContinuousClock.now >= deadline {
+                    XCTFail("Unexpected pixel coverage for \(state) at canvas center: \(color)")
+                    break
+                }
+            }
             try png.write(to: output.appending(path: "studio-\(state).png"), options: .withoutOverwriting)
         }
         group { host.canvas?.zoomToFit(nil) }
@@ -59,7 +74,12 @@ extension StudioSmokeTests {
         group {
             XCTAssertTrue(doc.performEngineEdit("Change Raster Style") { try $0.applyPreparedRasterStyle(layerId: id, prepared: prepared) })
         }
-        let before = try engine.renderPng(width: 320, height: 240)
+        func render() async throws -> Data {
+            try await Task.detached(priority: .medium) {
+                try engine.renderPng(width: 320, height: 240)
+            }.value
+        }
+        let before = try await render()
         let target = EffectsTarget.layer(id)
         let revision = engine.revision()
         let glow = ##"{"op":"add","spec":{"kind":"inner_glow","size_pt":10,"color":"#ffffff","choke":0.25,"opacity":1,"blend":"normal"}}"##
@@ -69,12 +89,15 @@ extension StudioSmokeTests {
             })
         }
         XCTAssertEqual(try target.read(engine).effects.filter(\.enabled).count, 1)
-        let map = try engine.renderPng(width: 320, height: 240)
+        let map = try await render()
         XCTAssertFalse(before == map)
         let path = output.appending(path: "effect.png")
-        let job = try engine.prepareRasterExport(options: .init(format: .png,
-            size: .pixels(width: 320, height: 240, dpi: 72), bits: 8, background: nil, worldFile: false, extent: nil))
-        _ = try job.run(path: path.path, listener: nil)
+        try await Task.detached(priority: .medium) {
+            let job = try engine.prepareRasterExport(options: .init(format: .png,
+                size: .pixels(width: 320, height: 240, dpi: 72), bits: 8,
+                background: .init(r: 255, g: 255, b: 255, a: 255), worldFile: false, extent: nil))
+            _ = try job.run(path: path.path, listener: nil)
+        }.value
         func pixels(_ data: Data) throws -> Data {
             let rep = try XCTUnwrap(NSBitmapImageRep(data: data))
             let image = try XCTUnwrap(rep.cgImage)
@@ -104,16 +127,33 @@ extension StudioSmokeTests {
         XCTAssertNil(doc.state.layers.first?.maxScale)
         history.undo()
         XCTAssertTrue(try target.read(engine).effects.isEmpty)
-        XCTAssertTrue(try engine.renderPng(width: 320, height: 240) == before)
+        let reverted = try await render()
+        XCTAssertTrue(reverted == before)
         history.undo()
         XCTAssertEqual(try engine.rasterStyle(layerId: id), original)
         let moved = output.appending(path: "Temporarily offline.tif")
         try FileManager.default.moveItem(at: copy, to: moved)
         defer { try? FileManager.default.moveItem(at: moved, to: copy) }
-        doc.state.sourcesChanged()
-        try await settle()
+        let beforeRetry = engine.revision()
+        func waitForRead(failed: Bool) async throws {
+            let timeout = ContinuousClock.now.advanced(by: .seconds(50))
+            repeat {
+                try await settle()
+                guard ContinuousClock.now < timeout else {
+                    XCTFail("Expected raster read failure \(failed), saw \(doc.state.renderWarnings)")
+                    return
+                }
+            } while !doc.state.renderWarnings.isEmpty != failed
+        }
+        try doc.recheckRaster(id)
+        try await waitForRead(failed: true)
         XCTAssertThrowsError(try engine.layerRasterInspection(layerId: id))
         try await capture("raster-offline")
+        try FileManager.default.moveItem(at: moved, to: copy)
+        try doc.recheckRaster(id)
+        try await waitForRead(failed: false)
+        try await capture("raster-restored")
+        XCTAssertEqual(engine.revision(), beforeRetry)
         XCTAssertEqual(try engine.rasterStyle(layerId: id), original)
     }
 }

@@ -125,6 +125,25 @@ impl RasterSourceSnapshot {
     pub fn prepare_style(self, style: RasterStyle) -> Result<PreparedRasterStyle, SessionError> {
         style.validate(None)?;
         let bands = self.read_info().ok().map(|info| info.bands);
+        self.validated_style(style, bands)
+    }
+
+    /// A band choice made against the inspector must still exist on disk.
+    /// Leave offline, unverified edits to the existing programmatic API.
+    pub fn prepare_inspected_style(
+        self,
+        style: RasterStyle,
+    ) -> Result<PreparedRasterStyle, SessionError> {
+        style.validate(None)?;
+        let count = self.read_info()?.bands;
+        self.validated_style(style, Some(count))
+    }
+
+    fn validated_style(
+        self,
+        style: RasterStyle,
+        bands: Option<u32>,
+    ) -> Result<PreparedRasterStyle, SessionError> {
         style.validate(bands)?;
         Ok(PreparedRasterStyle {
             source: self,
@@ -4282,6 +4301,15 @@ impl Session {
     /// raster inspector's band popups).
     pub fn layer_raster_info(&self, id: &str) -> Result<RasterInfo, SessionError> {
         self.raster_source_snapshot(id)?.read_info()
+    }
+
+    /// Explicit retry after restoring a linked raster. Use a new scene data
+    /// version so even a failed window cached at this viewport is read again.
+    /// Does not mutate the project, its database or Undo history.
+    pub fn retry_raster_render(&mut self, id: &str) -> Result<(), SessionError> {
+        self.raster_style_ref(id)?;
+        self.scene.invalidate();
+        Ok(())
     }
 
     /// Snapshot only: no file or network reads while the session is locked.

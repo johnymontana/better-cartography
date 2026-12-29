@@ -428,6 +428,25 @@ impl Engine {
         }))
     }
 
+    /// Like prepare_raster_style, but refuse to submit an unverified band
+    /// when the inspector loses access to the source during editing.
+    pub fn prepare_inspected_raster_style(
+        &self,
+        layer_id: String,
+        style: RasterStyleSpec,
+    ) -> Result<std::sync::Arc<PreparedRasterStyle>, EngineError> {
+        let source = self.with(|s| s.raster_source_snapshot(&layer_id))?;
+        let prepared = source.prepare_inspected_style(style.into())?;
+        Ok(std::sync::Arc::new(PreparedRasterStyle {
+            prepared: std::sync::Mutex::new(Some(prepared)),
+        }))
+    }
+
+    /// Ask the next canvas frame to read restored pixels at the same view.
+    pub fn retry_raster_render(&self, layer_id: String) -> Result<(), EngineError> {
+        self.with(|s| s.retry_raster_render(&layer_id))
+    }
+
     /// Apply a preparation once, without file or network I/O. The app calls
     /// this on its main actor and registers undo before handling more input.
     pub fn apply_prepared_raster_style(
@@ -782,7 +801,18 @@ mod tests {
         );
         assert_eq!(report.info.bands, 3);
         std::fs::remove_file(dir.path().join("rgb.tif")).unwrap();
-        assert!(engine.layer_raster_inspection(layer.id).is_err());
+        let revision = engine.revision();
+        assert!(engine.layer_raster_inspection(layer.id.clone()).is_err());
+        let style = engine.raster_style(layer.id.clone()).unwrap();
+        assert!(
+            engine
+                .prepare_inspected_raster_style(layer.id.clone(), style.clone())
+                .is_err()
+        );
+        // Unchanged programmatic, offline preparation still works.
+        assert!(engine.prepare_raster_style(layer.id.clone(), style).is_ok());
+        engine.retry_raster_render(layer.id).unwrap();
+        assert_eq!(engine.revision(), revision);
         assert!(engine.layer_raster_info("nope".into()).is_err());
     }
 }

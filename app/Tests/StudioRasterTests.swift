@@ -11,17 +11,18 @@ struct StudioRasterTests {
         let manager = try #require(doc.undoManager)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".tif")
         defer { try? FileManager.default.removeItem(at: url) }
-        let job = try doc.engine.prepareRasterExport(options: .init(format: .tiff(compression: .none),
-            size: .pixels(width: 30, height: 25, dpi: 72), bits: 8, background: nil, worldFile: false, extent: nil))
-        _ = try job.run(path: url.path, listener: nil)
+        let dem = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../testdata/catalog-fixtures/raster/dem-nodata.tif").standardized
+        try FileManager.default.copyItem(at: dem, to: url)
+        manager.groupsByEvent = false
         manager.beginUndoGrouping()
         doc.importFile(at: url)
         manager.endUndoGrouping()
         let id = try #require(doc.state.layers.first?.id)
         doc.state.setCanvasSize(.init(width: 600, height: 420), engine: doc.engine)
         let report = try doc.engine.layerRasterInspection(layerId: id)
-        #expect(report.info.width == 30)
-        #expect(report.info.height == 25)
+        #expect(report.info.width == 8)
+        #expect(report.info.height == 8)
         #expect(report.displayCrs == doc.engine.crs())
         #expect(report.sampledExtent != nil)
         func cause() -> RasterDisplay.Cause? { RasterDisplay.cause(id: id, state: doc.state) }
@@ -41,8 +42,20 @@ struct StudioRasterTests {
         #expect(throws: (any Error).self) { _ = try doc.engine.prepareRasterStyle(layerId: id, style: bad) }
         try FileManager.default.removeItem(at: url)
         #expect(throws: (any Error).self) { _ = try doc.engine.layerRasterInspection(layerId: id) }
+        #expect(throws: (any Error).self) { _ = try doc.engine.prepareInspectedRasterStyle(layerId: id, style: style) }
+        try doc.recheckRaster(id)
         #expect(try doc.engine.rasterStyle(layerId: id) == style)
         #expect(doc.engine.revision() == prior)
+    }
+
+    @Test func diagnosticsKeepLocalReasonsAndHideRemoteCredentials() {
+        let local = "The drive is unavailable."
+        #expect(RasterDisplay.diagnostic(local) == local)
+        for error in ["See /vsicurl/https://user:secret@example.com/cog.tif?token=secret#secret",
+                      "Read /vsicurl?url=https%3A%2F%2Fexample.com%2Fsecret failed",
+                      "Failed https://example.net/?signature=secret"] {
+            #expect(!RasterDisplay.diagnostic(error).contains("secret"))
+        }
     }
 
     @Test func missingAlphaOrReversedStretchRequiresCorrection() {

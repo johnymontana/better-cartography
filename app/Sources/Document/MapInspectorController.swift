@@ -97,7 +97,11 @@ final class MapInspectorController: NSViewController {
     /// The tabs whose editors count as on screen (tests read it).
     var presentedTabs: Set<MapInspectorTab> { Set(contexts.filter { $0.value.isPresented }.keys) }
     var hasPendingFields: Bool { contexts.values.contains { $0.hasPendingFields } }
-    var hasPendingEdits: Bool { hasPendingFields || document.pendingEdits.hasPendingEdits }
+    // Raster menus need ownership during async validation. Unlike raw text,
+    // they can remain in an open overlay without forcing a reparent mid-click.
+    var hasPendingEdits: Bool {
+        hasPendingFields || contexts.values.contains { $0.pendingRasterID != nil } || document.pendingEdits.hasPendingEdits
+    }
 
     func refreshDocumentBinding() { contexts.values.forEach { $0.refreshBinding() } }
     func setPresented(_ visible: Bool) {
@@ -167,7 +171,7 @@ private struct InspectorStyleContent: View {
     let document: MapDocument
     @Environment(\.inspectorPresentationContext) private var presentation
     var body: some View {
-        let selected = presentation?.pendingLayerID ?? document.state.selectedLayerID
+        let selected = presentation?.pendingRasterID ?? presentation?.pendingLayerID ?? document.state.selectedLayerID
         ScrollView {
             VStack(spacing: 0) {
                 LayerInspectorView(state: document.state, document: document, selectedLayerID: selected)

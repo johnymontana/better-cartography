@@ -25,18 +25,19 @@ struct RasterInspectorView: View {
     let state: DocumentState
     let document: MapDocument
     var selectedLayerID: String?
+    @Environment(\.inspectorPresentationContext) private var presentation
 
     var body: some View {
-        if let id = selectedLayerID ?? state.selectedLayerID,
-           let layer = state.layers.first(where: { $0.id == id }),
-           layer.kind == "raster" {
+        let target = presentation?.pendingRasterID ?? selectedLayerID ?? state.selectedLayerID
+        let layer = state.layers.first { $0.id == target && $0.kind == "raster" }
+        if let id = target, layer != nil || presentation?.pendingRasterID == id {
             VStack(alignment: .leading, spacing: 0) {
                 Divider()
                 RasterStyleEditor(
                     layerID: id, revision: state.refreshGeneration,
                     // The engine refuses style edits to locked layers.
-                    locked: state.isLocked(id),
-                    warnings: StyleInspectorView.warnings(state.renderWarnings, about: layer.name),
+                    locked: state.isLocked(id) || layer == nil,
+                    warnings: layer.map { StyleInspectorView.warnings(state.renderWarnings, about: $0.name) } ?? [],
                     document: document)
                     .id(id)
                     .padding(12)
@@ -74,7 +75,7 @@ private struct RasterStyleEditor: View {
     /// The accepted value remains document-owned after its raw field clears,
     /// including the off-main metadata read. No native admission spans that read.
     @State private var pendingStyle = PendingTerrainEdit()
-    @State private var pendingStyleID = UUID()
+    @State private var numericDraftID = UUID()
     @State private var preparation: Task<Void, Never>?
     @State private var preparationID: UUID?
     @State private var saving = false
@@ -120,10 +121,14 @@ private struct RasterStyleEditor: View {
                 }
             }
             RasterReadout(state: document.state, layerID: layerID, source: source,
-                          failure: sourceError, retry: { retry &+= 1 })
+                          failure: sourceError, retry: {
+                              guard ownsCurrentDocument else { return }
+                              do { try document.recheckRaster(layerID); retry &+= 1 }
+                              catch { sourceError = RasterDisplay.diagnostic(tableErrorMessage(error)) }
+                          })
             if !warnings.isEmpty {
                 Text("Last render · Check the source and bands, then redraw the map.").font(.callout)
-                TerrainDiagnosticsView(messages: warnings)
+                TerrainDiagnosticsView(messages: warnings.map(RasterDisplay.diagnostic))
             }
             if let style {
                 Divider()
@@ -293,7 +298,7 @@ private struct RasterStyleEditor: View {
     }
 
     private func rangeField(_ title: String, value: Double?, set: @escaping (Double?) -> Void) -> some View {
-        InspectorOptionalNumberField(title: title, value: Binding(get: { value }, set: set), prompt: "data")
+        InspectorOptionalNumberField(title: title, value: Binding(get: { value }, set: set), prompt: "data", onCommit: retainNumericDraft)
             .labelsHidden()
             .multilineTextAlignment(.trailing)
             .frame(minWidth: 48, maxWidth: 90)
@@ -352,7 +357,7 @@ private struct RasterStyleEditor: View {
                 Slider(value: Binding(get: { min(max(value, range.lowerBound), range.upperBound) }, set: set),
                        in: range)
                     .accessibilityLabel(title)
-                InspectorNumberField(title: title, value: Binding(get: { value }, set: set))
+                InspectorNumberField(title: title, value: Binding(get: { value }, set: set), onCommit: retainNumericDraft)
                     .labelsHidden()
                     .multilineTextAlignment(.trailing)
                     .frame(width: 52)
@@ -370,7 +375,7 @@ private struct RasterStyleEditor: View {
                 .accessibilityValue(Text(gamma, format: .number.precision(.fractionLength(0...2))))
                 InspectorNumberField(title: "Gamma", value: Binding(get: { gamma }, set: { new in
                     editRgb { _, _, _, _, l in l.gamma = RasterOptions.clampedGamma(new) }
-                }))
+                }), onCommit: retainNumericDraft)
                     .labelsHidden()
                     .multilineTextAlignment(.trailing)
                     .frame(width: 52)
@@ -446,11 +451,11 @@ private struct RasterStyleEditor: View {
         // Raw fields are accepted by inspectorEdits. The existing throwing
         // value/work registry covers this later phase without blocking another
         // raw Return during the debounce or inventing a second style/history.
+        presentation?.pendingRasterID = layerID
         pendingStyle.set(in: document.terrainEdits,
                          validate: { throw RasterStylePendingError(reason: editError) },
                          commit: { throw RasterStylePendingError() },
                          discard: { discardPendingStyle() })
-        presentation?.setPending(pendingStyleID, true)
         debounce = Task {
             try? await Task.sleep(for: Self.debounceDelay)
             guard !Task.isCancelled else { return }
@@ -464,6 +469,10 @@ private struct RasterStyleEditor: View {
         debounce = nil
         guard ownsCurrentDocument else { return }
         guard !saving, let committed, let edit = style, edit != committed else { return }
+        guard document.state.layers.contains(where: { $0.id == layerID && $0.kind == "raster" }) else {
+            editError = "Raster removed. Restore it with Undo or Redo, or discard this edit."
+            return
+        }
         guard !document.isLocked, !document.state.isLocked(layerID) else {
             editError = "Unlock the map and layer, then retry or discard this edit."
             return
@@ -484,7 +493,7 @@ private struct RasterStyleEditor: View {
             do {
                 // Preparation reads metadata but cannot mutate history.
                 let prepared = try await Task.detached(priority: .userInitiated) {
-                    try engine.prepareRasterStyle(layerId: id, style: edit)
+                    try engine.prepareInspectedRasterStyle(layerId: id, style: edit)
                 }.value
                 #if DEBUG
                 if let afterPrepare = RasterStyleLifecycleTestHooks.afterPrepare { await afterPrepare() }
@@ -500,14 +509,14 @@ private struct RasterStyleEditor: View {
                 // Apply and register undo in the same main-actor turn, so
                 // another edit or Undo cannot interleave those operations.
                 document.performEngineEdit("Change Raster Style", onError: {
-                    editError = tableErrorMessage($0)
+                    editError = RasterDisplay.diagnostic(tableErrorMessage($0))
                 }) { engine in
                     guard !document.isLocked else { throw EngineError.Failed(message: "Unlock this map to edit the raster.") }
                     return try engine.applyPreparedRasterStyle(layerId: id, prepared: prepared)
                 }
             } catch {
                 if ownsCurrentDocument, !Task.isCancelled, preparationID == requestID {
-                    editError = tableErrorMessage(error)
+                    editError = RasterDisplay.diagnostic(tableErrorMessage(error))
                     retry &+= 1
                 }
             }
@@ -528,9 +537,16 @@ private struct RasterStyleEditor: View {
         }
     }
 
+    // An accepted keyboard field keeps the dock (and its typing Undo)
+    // through preparation. A menu change alone should keep its overlay.
+    private func retainNumericDraft() {
+        if pendingStyle.isPending { presentation?.setPending(numericDraftID, true) }
+    }
+
     private func clearPendingStyle() {
+        presentation?.setPending(numericDraftID, false)
         pendingStyle.clear()
-        presentation?.setPending(pendingStyleID, false)
+        if presentation?.pendingRasterID == layerID { presentation?.pendingRasterID = nil }
     }
 
     private func discardPendingStyle() {
@@ -550,11 +566,18 @@ private struct RasterStyleEditor: View {
         if editorID == nil { editorID = presentation?.editorID }
         guard ownsCurrentDocument else { return }
         do {
+            guard document.state.layers.contains(where: { $0.id == layerID && $0.kind == "raster" }) else {
+                preparation?.cancel()
+                preparationID = nil
+                saving = false
+                editError = "Raster removed. Restore it with Undo or Redo, or discard this edit."
+                return
+            }
             effects = try EffectsTarget.layer(layerID).read(document.engine).effects
             effectsError = nil
         } catch {
             effects = []
-            effectsError = tableErrorMessage(error)
+            effectsError = RasterDisplay.diagnostic(tableErrorMessage(error))
         }
         let current = try? document.engine.rasterStyle(layerId: layerID)
         if committed != nil && current == committed { return }
@@ -590,7 +613,7 @@ private struct RasterStyleEditor: View {
             sourceError = nil
         case .failure(let error):
             source = nil
-            sourceError = tableErrorMessage(error)
+            sourceError = RasterDisplay.diagnostic(tableErrorMessage(error))
         }
     }
 }
