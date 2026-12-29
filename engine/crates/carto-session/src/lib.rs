@@ -11868,6 +11868,7 @@ pub use credentials::{
     CatalogConnections, ConnectionProfile, CredentialError, CredentialStore, FileCredentialStore,
     MemoryCredentialStore, Secret,
 };
+pub mod stroke_width;
 pub mod style_patch;
 
 mod jobs;

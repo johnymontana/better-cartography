@@ -35,7 +35,19 @@ struct AttributeTableView: View {
 
     private var summary: DocumentState.TableSummary? {
         guard let id = layer?.id, id == model.layerID else { return nil }
-        return .init(layerID: id, counts: model.scopeSummary, filtered: model.appliedFilter != nil, offPage: model.offPageCount)
+        let filtered = model.appliedFilter != nil
+        var result = DocumentState.TableSummary(layerID: id, counts: model.scopeSummary, filtered: filtered,
+                                                offPage: model.offPageCount)
+        guard !model.isTileLayer, !model.loading, model.error == nil else { return result }
+        result.sharedName = StrokeWidthEditor.sharedName(columns: model.columns, rows: model.rows,
+                                                         total: model.total, filtered: filtered)
+        let revision = document.state.revision
+        if !model.selection.isEmpty, agreesWithDocument, model.hasCurrentRows(model.selection, revision: revision) {
+            result.confirmedIDs = model.selection
+            result.revision = revision
+            result.incarnation = document.engine.documentLifecycleControl().incarnationId()
+        }
+        return result
     }
 
     var body: some View {
