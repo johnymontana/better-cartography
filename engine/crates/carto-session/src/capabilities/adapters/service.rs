@@ -319,6 +319,19 @@ mod tests {
         assert!(
             matches!(s.invoke(InvokeRequest::new("catalog.directory.list",args)),Outcome::Unavailable{ref state,..} if state=="host-only")
         );
+        for (operation, arguments) in [
+            (
+                "catalog.directory.save",
+                json!({"distribution_id":"selected","saved":true}),
+            ),
+            (
+                "catalog.directory.get_bounds",
+                json!({"extent":{"min_x":-1.0,"min_y":-1.0,"max_x":1.0,"max_y":1.0}}),
+            ),
+        ] {
+            assert!(matches!(s.invoke(InvokeRequest::new(operation, arguments)),
+                Outcome::Unavailable{ref state,..} if state == "host-only"));
+        }
         assert!(!s.can_undo());
     }
 }
