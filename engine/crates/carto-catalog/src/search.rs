@@ -329,10 +329,14 @@ impl Catalog {
         let requested_retired = edition == Some(crate::RETIRED_OVERTURE_RELEASE);
         let count = self.providers.iter().map(|p| p.descriptors().len()).sum();
         let mut masks = vec![[0u64; FIELDS.len()]; count];
+        let mut provider_words = 0u64;
         for (i, word) in words.iter().enumerate() {
             let mut apply = |term: &str| {
                 if let Some(postings) = self.index.postings.get(term) {
                     for &(row, mut fields) in postings {
+                        if fields & (1 << 2) != 0 {
+                            provider_words |= 1 << i;
+                        }
                         while fields != 0 {
                             masks[row][fields.trailing_zeros() as usize] |= 1 << i;
                             fields &= fields - 1;
@@ -368,6 +372,7 @@ impl Catalog {
         // A title containing "and" or "the" is not evidence for a
         // subject. Keep literal one-word and connector-only searches.
         let mut subjects = 0u64;
+        let mut topics = 0u64;
         for (i, term) in words.iter().enumerate() {
             if !crate::PROPOSAL_STOP_WORDS.contains(&term.as_str())
                 && !matches!(
@@ -376,8 +381,27 @@ impl Catalog {
                 )
             {
                 subjects |= 1 << i;
+                // A request to list a provider's offerings has no extra topic.
+                if !matches!(
+                    term.as_str(),
+                    "are"
+                        | "available"
+                        | "do"
+                        | "does"
+                        | "has"
+                        | "have"
+                        | "offer"
+                        | "offers"
+                        | "provide"
+                        | "provides"
+                        | "what"
+                ) {
+                    topics |= 1 << i;
+                }
             }
         }
+        // A query may name several publishers without specifying a topic.
+        let independent = topics & !provider_words;
         let question = subjects.count_ones() as usize != words.len() && subjects != 0;
         let mut rows = Vec::new();
         let all = self
@@ -387,6 +411,11 @@ impl Catalog {
         for ((provider, descriptor), fields) in all.zip(masks) {
             let matched = fields.iter().fold(0, |acc, v| acc | v);
             if (!words.is_empty() && matched == 0) || (question && matched & subjects == 0) {
+                continue;
+            }
+            // A publisher match alone cannot establish that a requested
+            // subject is available. Preserve searches for the provider itself.
+            if provider_words != 0 && independent != 0 && matched & independent == 0 {
                 continue;
             }
             let retired = retired_match(descriptor, requested_retired);

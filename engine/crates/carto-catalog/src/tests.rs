@@ -56,6 +56,27 @@ fn search(text: &str) -> SearchPage {
 }
 
 #[test]
+fn publisher_matches_do_not_supply_a_missing_topic() {
+    assert!(search("What does Overture offer?").total > 0);
+    assert!(search("What Natural Earth data is available?").total > 0);
+    let both = search("Show Overture and Natural Earth");
+    for name in ["Natural Earth", "Overture Maps Foundation"] {
+        assert!(both.hits.iter().any(|hit| hit.provider_name == name));
+    }
+    assert_eq!(search("Overture solar tariffs").total, 0);
+    assert_eq!(search("Overture and Natural Earth solar tariffs").total, 0);
+    assert_eq!(
+        search("Overture transportation").hits[0].dataset_id,
+        "overture.transportation"
+    );
+    assert!(
+        search("national boundaries").hits[0]
+            .dataset_id
+            .contains("admin_0_countries")
+    );
+}
+
+#[test]
 fn bundled_descriptors_parse_and_have_unique_ids() {
     let bundle: DescriptorBundle = serde_json::from_str(BUNDLED_DESCRIPTORS).unwrap();
     assert_eq!(bundle.schema_version, BUNDLE_SCHEMA_VERSION);
