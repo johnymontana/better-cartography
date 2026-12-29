@@ -38,6 +38,26 @@ struct CatalogNaturalEarthTests {
         #expect(engine.revision() == before && engine.jobList().isEmpty)
     }
 
+    @Test func worldSheetKeepsBothPolesAndRequiresACompatibleProjection() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let launcher = RecordingLauncher()
+        let model = CatalogSearchModel(document: document, client: document.engine, launcher: launcher)
+        let world = CatalogGeographicBounds(west: -180, south: -90, east: 180, north: 90)
+        model.chooseArea(.typedBounds(bounds: world))
+        model.clip = false
+        model.select("natural-earth.ne_110m_rivers_lake_centerlines")
+        await model.settle()
+        #expect(model.plan?.area.sourceCrs == "EPSG:3857")
+        #expect(!model.canAdd && model.add() == nil && launcher.planIds.isEmpty)
+        _ = try document.engine.setCrs(crs: "EPSG:4326")
+        model.replan()
+        await model.settle()
+        #expect(model.plan?.area.sourceCrs == "EPSG:4326")
+        #expect(model.plan?.area.bounds == world)
+        #expect(model.canAdd && model.add() == "job-1")
+    }
+
     @Test func changingViewpointCannotAddThePreviousCountriesPlan() async throws {
         let document = MapDocument()
         defer { document.close() }
