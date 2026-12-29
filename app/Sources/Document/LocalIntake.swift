@@ -75,6 +75,7 @@ final class LocalIntakeModel {
     let document: MapDocument
     let path: URL
     let owner: DocumentLifecycleControl
+    private let catalogAccess: CatalogFolderAccess?
     let request = MetadataRequest()
     @ObservationIgnored weak var host: NSViewController?
     @ObservationIgnored var reviewIsCurrent: (() -> Bool)?
@@ -96,7 +97,8 @@ final class LocalIntakeModel {
     var isWorkbook: Bool { path.pathExtension.lowercased() == "xlsx" }
     var isTable: Bool { isWorkbook || ["csv", "tsv"].contains(path.pathExtension.lowercased()) }
 
-    init(document: MapDocument, path: URL) {
+    init(document: MapDocument, path: URL, catalogAccess: CatalogFolderAccess? = nil) {
+        self.catalogAccess = catalogAccess
         self.document = document
         self.path = path
         destination = document.state.selectedLayerID
@@ -367,8 +369,8 @@ extension MapDocument {
         inspectLocalFile(file)
     }
 
-    func inspectLocalFile(_ file: URL) {
-        presentLocalIntake(LocalIntakeModel(document: self, path: file))
+    func inspectLocalFile(_ file: URL, catalogAccess: CatalogFolderAccess? = nil) {
+        presentLocalIntake(LocalIntakeModel(document: self, path: file, catalogAccess: catalogAccess))
     }
 
     func presentLocalIntake(_ model: LocalIntakeModel) {
