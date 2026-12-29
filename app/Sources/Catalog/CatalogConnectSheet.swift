@@ -12,6 +12,7 @@ struct CatalogConnectSheet: View {
     let providerProfile: String
     let destinationHost: String
     var datasetTitle: String?
+    var replacing: CatalogConnectionProfile?
     var engine: any CatalogConnectionEngine
     var connections: CatalogConnections = .shared
     /// After the key was stored; the caller plans again.
@@ -19,13 +20,14 @@ struct CatalogConnectSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var key = ""
     @State private var error: String?
+    @State private var ready = false
 
     init(providerProfile: String, destinationHost: String, datasetTitle: String? = nil,
-         engine: any CatalogConnectionEngine, connections: CatalogConnections = .shared,
+         replacing: CatalogConnectionProfile? = nil, engine: any CatalogConnectionEngine, connections: CatalogConnections = .shared,
          onConnected: @escaping () -> Void) {
         self.providerProfile = providerProfile; self.destinationHost = destinationHost
         self.datasetTitle = datasetTitle; self.engine = engine; self.connections = connections
-        self.onConnected = onConnected
+        self.replacing = replacing; self.onConnected = onConnected
     }
 
     static func savedAs(_ profile: String) -> String { "Profile “\(profile)” in your Keychain" }
@@ -33,11 +35,11 @@ struct CatalogConnectSheet: View {
     static let note = "The key is never shown in the acquisition plan, written to logs or project files, or given to the assistant. Quota and sign-in errors are reported separately."
 
     var body: some View {
-        StudioProviderSheet(title: "Connect to \(providerProfile)", symbol: "key",
+        StudioProviderSheet(title: replacing == nil ? "Connect to \(providerProfile)" : "Replace key for \(providerProfile)", symbol: "key",
                             provider: destinationHost, area: "None during setup",
                             sends: "Nothing now. A later authorized request uses this key at \(Self.sentTo(destinationHost)).",
                             estimate: "No transfer now. Provider charges are unknown.",
-                            destination: Self.savedAs(providerProfile), error: error) {
+                            destination: Self.savedAs(replacing?.profileId ?? providerProfile), error: error) {
             if let datasetTitle { StudioHeading(datasetTitle) }
             Label("Access required", systemImage: "lock").font(.callout.weight(.medium))
             SecureField("API key", text: $key)
@@ -47,22 +49,28 @@ struct CatalogConnectSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
         } actions: {
             Button("Cancel") { close() }.keyboardShortcut(.cancelAction)
-            Button("Connect") { connect() }
+            Button(replacing == nil ? "Connect" : "Replace Key") { connect() }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!canConnect)
+        }
+        .task {
+            await connections.primeOnce(engine: engine)
+            ready = true
         }
         .onDisappear { key = "" }
     }
 
     private var canConnect: Bool {
-        !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        ready && !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func connect() {
         guard canConnect else { return }
         do {
-            try connections.connect(providerProfile: providerProfile, secret: key, engine: engine)
+            let destination = replacing == nil ? destinationHost : replacing?.destinationHost
+            try connections.connect(providerProfile: providerProfile, profileId: replacing?.profileId,
+                                    destinationHost: destination, secret: key, engine: engine)
             key = ""
             onConnected()
             dismiss()
