@@ -423,7 +423,15 @@ final class CatalogSearchModel {
 
     func replan() {
         guard selectedDatasetId != nil else { return }
-        track { [weak self] in await self?.performPlan() }
+        // A changed input invalidates Add and retry actions synchronously.
+        // Ignore any older reply even before the replacement task starts.
+        planSequence &+= 1
+        let requested = planSequence
+        isPlanning = true
+        track { [weak self] in
+            guard let self, self.planSequence == requested else { return }
+            await self.performPlan()
+        }
     }
 
     private func performPlan() async {
@@ -469,6 +477,26 @@ final class CatalogSearchModel {
             }
             return jobID
         }
+        catch { addError = CatalogText.message(error); return nil }
+    }
+
+    /// Resume is a new user action bound to the displayed plan and paused
+    /// job. A stale reply must never turn into an ordinary Add.
+    @discardableResult
+    func resume(_ status: CatalogTransferStatus) -> String? {
+        guard canAdd, let planJSON, let id = status.pausedJob(for: plan?.planId),
+              document.catalogJobs.live == nil else { return nil }
+        do { addError = nil; return try launcher.resume(planJson: planJSON, priorJobId: id) }
+        catch { addError = CatalogText.message(error); return nil }
+    }
+
+    /// Only the confirmed paused job can be discarded, even if the plan
+    /// remains selected while another attempt finishes.
+    @discardableResult
+    func restart(_ status: CatalogTransferStatus) -> String? {
+        guard canAdd, let planJSON, let id = status.restartJob(for: plan?.planId),
+              document.catalogJobs.live == nil else { return nil }
+        do { addError = nil; return try launcher.restart(planJson: planJSON, priorJobId: id) }
         catch { addError = CatalogText.message(error); return nil }
     }
 

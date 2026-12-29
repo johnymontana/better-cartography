@@ -586,6 +586,7 @@ private struct Journey {
         defer { document.close() }
         let engine = document.engine
         _ = try engine.setCrs(crs: "EPSG:4326")
+        engine.setJobJournalDirectory(path: root.appending(path: "workflow-jobs").path)
         try engine.setCatalogFixtureBaseUrl(url: String(address))
         try engine.setViewExtent(extent: .init(minX: 10.0, minY: 50.0, maxX: 10.2, maxY: 50.1))
         document.state.refresh(from: engine)
@@ -638,7 +639,7 @@ private struct Journey {
         XCTAssertTrue(controller.openCatalogPlan(document.catalogPlanProposal))
         await catalog.settleInterpretation()
         await catalog.settle()
-        guard catalog.plan?.datasetId == "fixture.places", catalog.canAdd else {
+        guard let reviewedPlan = catalog.plan, reviewedPlan.datasetId == "fixture.places", catalog.canAdd else {
             throw Failure("Expected the reviewed loopback plan: \(catalog.addDisabledReason ?? "no plan")")
         }
         try capture(window, "workflow-catalog")
@@ -648,6 +649,26 @@ private struct Journey {
         guard added.phase == .dataReady else { throw Failure(added.reason ?? "Unverified Add") }
         XCTAssertEqual(added.acquisitionJobID, job)
         XCTAssertEqual(added.layers, engine.listLayers().map(\.id))
+        let planID = try XCTUnwrap(added.planID)
+        let status = try CatalogJSON.decode(CatalogTransferStatus.self, from: engine.catalogTransferStatus(planId: planID))
+        let receipt = try XCTUnwrap(status.verifiedDelivery(plan: planID, job: job, role: "fixture.places",
+                                                           revision: engine.revision(), acceptedJobs: []))
+        XCTAssertEqual(added.acquisitionSnapshotID, receipt.snapshotId)
+        XCTAssertEqual(added.acquisitionRoleID, receipt.roleId)
+        XCTAssertEqual(added.layers, [receipt.layerId])
+        let terminal = try XCTUnwrap(engine.jobRecord(jobId: job))
+        var duplicate = added
+        duplicate.acquired(terminal, engine: engine)
+        XCTAssertEqual(duplicate, added)
+        var delayed = review
+        delayed.added(proposalID: try XCTUnwrap(review.catalogProposalID), plan: reviewedPlan, jobID: job)
+        XCTAssertEqual(delayed.phase, .adding)
+        var unproven = delayed
+        var missingSnapshot = terminal
+        missingSnapshot.resultJson = JSONValue.object(["layer_id": .string(receipt.layerId)]).jsonText
+        unproven.acquired(missingSnapshot, engine: engine)
+        XCTAssertEqual(unproven.phase, .blocked)
+        XCTAssertTrue(unproven.layers.isEmpty)
         XCTAssertEqual(provider.model.turnsPlayed, 1)
         controller.showMap()
         controller.showAssistant(nil)
@@ -663,6 +684,10 @@ private struct Journey {
         try capture(window, "workflow-review")
         await card.apply()
         XCTAssertEqual(chat.workflow?.phase, .applied)
+        // A real completed callback arriving after another edit is stale.
+        delayed.acquired(terminal, engine: engine)
+        XCTAssertEqual(delayed.phase, .blocked)
+        XCTAssertTrue(delayed.layers.isEmpty)
         XCTAssertTrue(card.hasAppliedCard)
         card.hideCard()
         chat.reviewWorkflow(review.id, document: document)

@@ -29,6 +29,8 @@ pub(crate) fn fetch_of(
         let mut headers = BTreeMap::new();
         headers.insert("etag".into(), vec!["\"caps\"".into()]);
         Ok(HttpResponse {
+            request_bytes: 0,
+            header_bytes: 0,
             status: 200,
             headers,
             bytes,

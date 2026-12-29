@@ -57,6 +57,7 @@ public final class TurnContext: Sendable {
         var issuedWorkflowAction = false
         var labelOverlapRequired = false
         var catalogLookouts = false
+        var catalogTransfer = false
         var catalogPlanRequired = false
         var index = 0
         var calls: [(key: String, operationID: String)] = []
@@ -78,15 +79,17 @@ public final class TurnContext: Sendable {
     /// latch (`requireRoute(forGoal:ranking:)`); model-authored `switch_phase`
     /// text goes through `requireProposal` alone and cannot set it.
     var catalogLookouts: Bool { state.withLock { $0.catalogLookouts } }
+    var catalogTransfer: Bool { state.withLock { $0.catalogTransfer } }
 
     func requireCatalogPlan(forGoal request: RoutingRequest, ranking: PhaseRanking) {
         guard PhaseRouter.isCatalogDataRequest(request), ranking.catalog.manifest.row(id: "catalog.proposal.get") != nil else { return }
-        let words = request.text.lowercased().split { !$0.isLetter }
+        let words = PhaseRouter.catalogRequestText(request).split { !$0.isLetter && !$0.isNumber }.map(String.init)
         let asksForLookouts = words.contains { ["gnis", "lookout", "lookouts"].contains($0) }
         state.withLock {
             if !$0.proposalRequired {
                 $0.catalogPlanRequired = true
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
+                $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
             }
         }
     }
@@ -149,6 +152,12 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "style.preserve_labels", scope: row.id,
                 diagnostic: "Propose only the requested feature paint with style.simple.set. Leave labels and manual overrides intact.")
         }
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, transfer: catalogTransfer).contains(row.id) {
+            // #362: the assistant proposes; Add stays the user's network job in the
+            // catalog. A generic dispatcher is still a non-inspection.
+            return .denied(reasonCode: "catalog.plan_only", scope: row.id,
+                diagnostic: "A data request proposes catalog plans with catalog.proposal.get; only the user adds data, from the catalog.")
+        }
         if row.kind != "inspect", let step = state.withLock({ $0.workflowStep }) {
             guard step.admits(row.id, arguments: argumentsJSON, revision: lastKnownRevision),
                   state.withLock({ state in
@@ -159,12 +168,6 @@ public final class TurnContext: Sendable {
                 return .denied(reasonCode: "workflow.review_required", scope: row.id,
                     diagnostic: "The action is outside this reviewed step or already issued. Return to the user.")
             }
-        }
-        if requiresCatalogPlan, row.kind != "inspect" {
-            // #362: the assistant proposes; Add stays the user's network job in the
-            // catalog. A generic dispatcher is still a non-inspection.
-            return .denied(reasonCode: "catalog.plan_only", scope: row.id,
-                diagnostic: "A data request proposes catalog plans with catalog.proposal.get; only the user adds data, from the catalog.")
         }
         guard requiresProposal else { return nil }
         if row.kind == "inspect" || ["agent.proposal.begin", "agent.proposal.begin_labels", "agent.proposal.cancel", "agent.proposal.retry"].contains(row.id) { return nil }
