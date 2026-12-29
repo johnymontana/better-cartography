@@ -15,7 +15,7 @@ struct RuleList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Rules").font(.subheadline.weight(.semibold))
+            StudioHeading("Rules")
             List(selection: $selection) {
                 ForEach(Array(rules.indices.reversed()), id: \.self) { index in
                     RuleRow(
@@ -111,7 +111,7 @@ private struct RuleRow: View {
                     .help("Only features where \(filter)")
             }
             if rule.minScale != nil || rule.maxScale != nil {
-                Image(systemName: "plusminus.magnifyingglass")
+                Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
                     .help("Drawn only within a scale range")
             }
@@ -201,17 +201,10 @@ struct SymbolPreview: View {
     let layers: [SymbolLayerSpec]
 
     var body: some View {
-        let colors = layers.compactMap(\.previewColor)
-        ZStack {
-            RoundedRectangle(cornerRadius: 3)
-                .fill(colors.first?.constantValue?.color ?? .clear)
-            RoundedRectangle(cornerRadius: 3)
-                .strokeBorder(.secondary.opacity(0.6), lineWidth: 0.5)
-            if colors.first.map({ $0.constantValue == nil }) ?? false {
-                Text("ƒ").font(.caption2.italic()).foregroundStyle(.secondary)
-            }
+        if let layer = layers.first(where: { $0.previewColor != nil }), let color = layer.previewColor {
+            StudioSwatch(value: color, isStroke: layer.kind == .stroke)
+        } else {
+            Image(systemName: layers.first?.kind == .label ? "textformat" : "square.dashed").frame(width: 22, height: 14).accessibilityHidden(true)
         }
-        .frame(width: 14, height: 14)
-        .accessibilityHidden(true)
     }
 }

@@ -44,13 +44,13 @@ struct CartoLayerRow: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: isGroup ? "folder" : systemImage)
+            Image(systemName: isSelected ? "checkmark.circle.fill" : (isGroup ? "folder" : systemImage))
                 .frame(width: 18).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).fontWeight(isGroup ? .semibold : .regular)
+                Text(title).fontWeight(isGroup || isSelected ? .semibold : .regular)
                     .fixedSize(horizontal: false, vertical: true)
                 if let subtitle {
-                    Text(subtitle).font(.caption2).foregroundStyle(.secondary)
+                    Text(subtitle).font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -93,8 +93,8 @@ struct CartoLayerRow: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
-        .background(isSelected ? Color.accentColor.opacity(0.15) : .clear,
-                    in: RoundedRectangle(cornerRadius: 6))
+        // The native List owns the selection background. The checkmark and
+        // heavier name keep selection legible without relying on that color.
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
         .accessibilityValue(accessibilityStatus)
