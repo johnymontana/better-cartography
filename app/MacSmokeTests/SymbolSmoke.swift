@@ -90,5 +90,10 @@ extension Journey {
         XCTAssertEqual(entries.compactMap { $0["sample_kind"]?.stringValue }.sorted(), ["line","line","line","line","marker","marker"])
         XCTAssertEqual(linked["overflow"], .array([]))
         try await pageProof(document, pageID: pageID, name: "symbols-key-after")
+        // Inspect status without hue in both the printed map and its key.
+        let data = try Data(contentsOf: evidence.appending(path: "symbols-key-after.png"))
+        let printed = try XCTUnwrap(NSBitmapImageRep(data: data)?.cgImage)
+        let gray = try XCTUnwrap(AgentColorProof.simulate(printed)[.gray])
+        try write(NSBitmapImageRep(cgImage: gray), "symbols-key-grayscale")
     }
 }

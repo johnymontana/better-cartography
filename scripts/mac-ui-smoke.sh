@@ -74,7 +74,8 @@ for name in ("join-inspection", "join-review", "district-preview", "district-bin
              "buffer-feet-preview", "join-within", "join-covered", "join-preview", "measure-trail", "measure-parcel",
              "export", "extract", "extract-rerun", "page-composition", "route-portrait", "route-landscape",
              "page-typography", "page-typography-A", "page-typography-B", "map-typography", "visual-hierarchy", "visual-hierarchy-small",
-             "map-symbols", "symbols-key-before", "symbols-key-after", "name-placement", "name-frames", "map-color",
+             "map-type-before-Original", "map-type-before-Grayscale", "map-type-after-Original", "map-type-after-Grayscale",
+             "map-symbols", "symbols-key-before", "symbols-key-after", "symbols-key-grayscale", "name-placement", "name-frames", "map-color",
              "color-accessibility", "map-brief"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")

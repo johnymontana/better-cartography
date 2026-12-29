@@ -67,6 +67,7 @@ extension Journey {
                 XCTAssertEqual(engine.revision(), revision)
             }
         }
+        try log("Grouped hierarchy targets · Rivers \(rivers), Lakes \(lakes). Relief \(relief) remains locked.")
         try await nativeAsyncEdit(document) { await model.apply() }
         XCTAssertEqual(engine.revision(), revision + 1)
         XCTAssertEqual(try engine.simpleStyle(layerId: rivers)?.strokeWidth, 1.3)
