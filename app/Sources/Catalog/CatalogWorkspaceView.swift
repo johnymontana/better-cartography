@@ -28,7 +28,7 @@ struct CatalogWorkspaceView: View {
                 header
                 Divider()
                 GeometryReader { proxy in
-                    let compact = proxy.size.width < 720
+                    let compact = proxy.size.width < 840
                     let details = compact && showsDetails && model.selectedDatasetId != nil
                     VStack(spacing: 0) {
                         if compact {
@@ -52,7 +52,7 @@ struct CatalogWorkspaceView: View {
                                 .clipped().accessibilityHidden(details)
                                 .allowsHitTesting(!details).disabled(details)
                             if !compact { Divider() }
-                            CatalogDetailView(model: model, preview: preview)
+                            CatalogDetailView(model: model, preview: preview, onEdit: { showsDetails = true })
                                 .frame(width: compact ? proxy.size.width : nil)
                                 .frame(width: compact && !details ? 0 : nil, alignment: .leading)
                                 .clipped().accessibilityHidden(compact && !details)
@@ -338,7 +338,7 @@ struct CatalogResultRow: View {
     let hit: CatalogSearchHit
 
     var licenceText: String { CatalogText.licence(status: hit.licenceStatus, name: hit.licenceName, checkedOn: nil) }
-    var estimateText: String { CatalogText.features(hit.estimates.features) }
+    var estimateText: String { CatalogText.inArea(hit.estimates) }
     var matchedLines: [String] { CatalogText.matched(hit.matched) }
 
     var accessibilityLabelText: String { "\(hit.title), \(hit.providerName)" }
@@ -378,9 +378,8 @@ struct CatalogResultRow: View {
                     Label("Not addable · \(reason)", systemImage: "nosign")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
-                if !hit.geometry.isRaster {
-                    Text(estimateText).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                }
+                Text(estimateText).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    .help(estimateText)
                 ForEach(matchedLines, id: \.self) { line in
                     Label(line, systemImage: "text.magnifyingglass")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)

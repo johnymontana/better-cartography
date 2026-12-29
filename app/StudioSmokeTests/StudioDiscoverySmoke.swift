@@ -26,8 +26,14 @@ extension StudioSmokeTests {
         model.select(source.datasetId)
         await model.settle()
         XCTAssertTrue(basket.add(source.datasetId, source: model.descriptor))
-        for _ in 0..<50 where workspace.preview.image == nil { try await sample.settle() }
-        XCTAssertNotNil(workspace.preview.image)
+        // Resizing the real map can rebuild relief. Wait for that work
+        // and the separate offscreen render, including on a busy CI worker.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(120))
+        while workspace.preview.image == nil && workspace.preview.error == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        XCTAssertNotNil(workspace.preview.image, workspace.preview.error
+                        ?? "No image after \(workspace.preview.renderCount) renders")
         try await sample.settle()
         try await sample.capture("catalog")
         model.browse(.elevation)

@@ -13,6 +13,7 @@ import SwiftUI
 @MainActor
 struct CatalogCompareView: View {
     @Bindable var model: CatalogCompareModel
+    private var columnWidth: CGFloat { model.selection.count == 3 ? 180 : 220 }
     @Environment(\.dismiss) private var dismiss
 
     /// The rows of `c`, in `carto catalog compare`'s field order (title and
@@ -85,7 +86,7 @@ struct CatalogCompareView: View {
             }
             .padding(.horizontal, 20).padding(.vertical, 12)
         }
-        .frame(minWidth: 560, idealWidth: 736, minHeight: 320, idealHeight: 432)
+        .frame(width: model.selection.count == 3 ? 770 : 664, height: 432)
         .onDisappear { if model.isComparing { model.invalidate() } }
     }
 
@@ -96,7 +97,7 @@ struct CatalogCompareView: View {
                     GridRow {
                         Color.clear.frame(width: 1, height: 1).gridCellUnsizedAxes([.horizontal, .vertical])
                         ForEach(c.entries, id: \.datasetId) { entry in
-                            CatalogCompareColumnHeader(entry: entry)
+                            CatalogCompareColumnHeader(entry: entry, width: columnWidth)
                         }
                     }
                     Divider().gridCellUnsizedAxes(.horizontal)
@@ -110,7 +111,7 @@ struct CatalogCompareView: View {
                                 .frame(width: 120, alignment: .leading)
                             ForEach(Array(row.values.enumerated()), id: \.offset) { index, value in
                                 Text(value).font(.callout)
-                                    .frame(width: 220, alignment: .leading)
+                                    .frame(width: columnWidth, alignment: .leading)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .textSelection(.enabled)
                                     .accessibilityLabel("\(row.title), \(c.entries[index].title)")
@@ -134,6 +135,7 @@ struct CatalogCompareView: View {
 @MainActor
 private struct CatalogCompareColumnHeader: View {
     let entry: CatalogComparisonEntry
+    let width: CGFloat
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -144,7 +146,7 @@ private struct CatalogCompareColumnHeader: View {
                 CatalogLicenceBadge(status: entry.licenceStatus, name: entry.licenceName, checkedOn: .some(entry.licenceCheckedOn))
             }
         }
-        .frame(width: 220, alignment: .leading)
+        .frame(width: width, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 }
@@ -163,7 +165,7 @@ struct CatalogCompareBar: View {
 
     private var addHelp: String {
         if !compare.canAddMore { return "Compare up to three sources" }
-        guard let id = search.selectedDatasetId else { return "Select a result to add it to the comparison" }
+        guard let id = search.comparisonSource?.id else { return "Select a result to add it to the comparison" }
         return compare.selection.contains(id) ? "Already in the comparison" : "Add the selected result to the comparison"
     }
 
@@ -188,9 +190,9 @@ struct CatalogCompareBar: View {
             }
             HStack(spacing: 8) {
                 Button("Add to Comparison") {
-                    if let id = search.selectedDatasetId { compare.add(id, source: search.descriptor) }
+                    if let source = search.comparisonSource { compare.add(source.id, source: source) }
                 }
-                .disabled(!compare.canAddMore || search.selectedDatasetId.map(compare.selection.contains) ?? true)
+                .disabled(!compare.canAddMore || (search.comparisonSource.map { compare.selection.contains($0.id) } ?? true))
                 .help(addHelp)
                 Spacer(minLength: 2)
                 if !compare.selection.isEmpty {

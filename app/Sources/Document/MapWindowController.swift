@@ -453,13 +453,13 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     /// While the catalog is shown, the inspector request it overrides.
     var catalogInspectorRequest: Bool? { (isCatalogVisible || isProcessingVisible) ? catalogWorkspace?.inspectorRequest : nil }
     /// The catalog's acquisition plan is the inspector, so showing the
-    /// catalog reveals it: docked when the window is wide enough, otherwise
-    /// as the compact overlay. Nothing is saved in MapShellPreferences.
-    func presentCatalogInspector() {
+    /// catalog reveals it when docked. In a narrow window the explicit
+    /// Plan action presents the overlay without obscuring search on entry.
+    func presentCatalogInspector(openOverlay: Bool = true) {
         guard let catalogWorkspace else { return }
         catalogWorkspace.inspectorRequest = true
         catalogWorkspace.openedInspectorOverlay = false
-        if overlay == nil, window?.frame.width ?? 0 < MapShellLayout.inspectorCollapseWidth,
+        if openOverlay, overlay == nil, window?.frame.width ?? 0 < MapShellLayout.inspectorCollapseWidth,
            inspector?.hasPendingEdits != true {
             overlay = .inspector; catalogWorkspace.openedInspectorOverlay = true
         }

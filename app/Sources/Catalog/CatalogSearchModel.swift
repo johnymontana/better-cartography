@@ -99,7 +99,9 @@ final class CatalogSearchModel {
     var categoryWords = ""
     var collection: CatalogCollection = .suggested
     var selectedDatasetId: String?
-    private(set) var areaKind: CatalogAreaKind = .mapExtent
+    private(set) var areaKind: CatalogAreaKind = .mapExtent {
+        didSet { if areaKind != oldValue { invalidateScenes() } }
+    }
     var clip = true { didSet { if clip != oldValue { replan() } } }
     /// With clip: intersect or cut (#778); each change plans again.
     var areaRule: CatalogAreaRule = .intersect { didSet { if areaRule != oldValue { replan() } } }
@@ -157,6 +159,14 @@ final class CatalogSearchModel {
 
     /// The page's hits in the chosen collection, in the engine's order.
     var visibleHits: [CatalogSearchHit] { (page?.hits ?? []).filter(collection.contains) }
+
+    /// Filtering preserves the previous plan. Add to Comparison belongs
+    /// to the results list, so its target must also be visible there.
+    var comparisonSource: CatalogDatasetDescriptor? {
+        guard searchError == nil, let descriptor, descriptor.id == selectedDatasetId,
+              visibleHits.contains(where: { $0.datasetId == descriptor.id }) else { return nil }
+        return descriptor
+    }
 
     /// The engine client, for Connect a Service's sheet.
     var engineClient: any CatalogEngineClient { client }
@@ -380,10 +390,12 @@ final class CatalogSearchModel {
 
     /// Select a dataset: describe it, then plan it for the chosen area.
     func select(_ datasetId: String?) {
-        guard datasetId != selectedDatasetId || (datasetId != nil && descriptor?.id != datasetId) else { return }
+        if datasetId == selectedDatasetId, descriptor?.id == datasetId {
+            if planError != nil && !isPlanning { replan() }
+            return
+        }
         selectedDatasetId = datasetId
         selectSequence &+= 1
-        let sequence = selectSequence
         descriptor = nil; describeError = nil
         plan = nil; planJSON = nil; planError = nil; addError = nil
         // A plan still in flight for the previous dataset must never apply
@@ -398,6 +410,22 @@ final class CatalogSearchModel {
         }
         ogcImagery = CatalogOgcImageryRequest()
         guard let datasetId else { return }
+        describe(datasetId)
+    }
+
+    /// The National Map stores the release and elevation metadata together.
+    /// Keep editable inputs and the product list while refreshing both.
+    func productsStored(for id: String) {
+        guard id == selectedDatasetId else { return }
+        selectSequence &+= 1
+        planSequence &+= 1
+        planJSON = nil
+        isPlanning = true
+        describe(id)
+    }
+
+    private func describe(_ datasetId: String) {
+        let sequence = selectSequence
         let client = client
         track { [weak self] in
             let reply: Result<CatalogDatasetDescriptor, Error>
@@ -405,7 +433,12 @@ final class CatalogSearchModel {
                 let text = try await Task.detached { try client.catalogDescribe(datasetId: datasetId) }.value
                 reply = .success(try CatalogJSON.decode(CatalogDatasetDescriptor.self, from: text))
             } catch { reply = .failure(error) }
-            guard let self, sequence == self.selectSequence else { return }
+            guard let self, sequence == self.selectSequence, self.selectedDatasetId == datasetId else { return }
+            self.isPlanning = false
+            self.descriptor = nil
+            self.planJSON = nil
+            self.plan = nil
+            self.describeError = nil
             switch reply {
             case .success(let descriptor):
                 guard descriptor.id == datasetId else {
@@ -454,6 +487,7 @@ final class CatalogSearchModel {
         guard isActive else { return }
         let revision = UInt64(clamping: document.state.revision)
         if let plan, plan.area.frozenAtRevision == revision { return }
+        invalidateScenes()
         if page != nil { search() }
         replan()
     }
@@ -500,7 +534,7 @@ final class CatalogSearchModel {
             guard plan.datasetId == datasetId else {
                 self.plan = nil
                 planJSON = nil
-                planError = "The plan describes a different source. Choose the source again."
+                planError = "The plan describes a different source. Retry the plan."
                 return
             }
             self.plan = plan
@@ -573,6 +607,7 @@ final class CatalogSearchModel {
         sceneControl = control
         sceneSequence &+= 1
         let sequence = sceneSequence
+        sceneSearch = nil
         isSearchingScenes = true
         sceneSearchError = nil
         let request = CatalogSceneSearchRequest(datasetId: datasetId, area: areaKind,
@@ -588,7 +623,12 @@ final class CatalogSearchModel {
             guard let self, sequence == self.sceneSequence, datasetId == self.selectedDatasetId else { return }
             self.isSearchingScenes = false
             switch reply {
-            case .success(let search): self.sceneSearch = search
+            case .success(let search):
+                guard search.datasetId == datasetId else {
+                    self.sceneSearchError = "The scenes belong to another source. Search again."
+                    return
+                }
+                self.sceneSearch = search
             case .failure(let error):
                 if !control.isCancelled() { self.sceneSearchError = CatalogText.message(error) }
             }
@@ -597,6 +637,7 @@ final class CatalogSearchModel {
 
     func cancelSceneSearch() {
         sceneControl?.cancel()
+        sceneControl = nil
         sceneSequence &+= 1
         isSearchingScenes = false
     }
@@ -623,6 +664,7 @@ final class CatalogSearchModel {
 
     func setMaxCloud(_ maxCloud: Double?) {
         guard maxCloud != imagery.maxCloud else { return }
+        invalidateScenes()
         imagery.maxCloud = maxCloud
         replan()
     }
@@ -635,12 +677,15 @@ final class CatalogSearchModel {
 
     /// A STAC dataset's choices start fresh for each dataset.
     func resetImagery() {
-        sceneControl?.cancel()
-        sceneSequence &+= 1
+        invalidateScenes()
         imagery = CatalogImageryRequest()
+    }
+
+    /// Drop candidates for a superseded query, keeping explicit scene pins.
+    private func invalidateScenes() {
+        cancelSceneSearch()
         sceneSearch = nil
         sceneSearchError = nil
-        isSearchingScenes = false
     }
 
     // MARK: Tasks

@@ -5,6 +5,47 @@ import Testing
 
 @MainActor @Suite(.serialized)
 struct StudioDiscoveryTests {
+    @Test func staleSceneSearchCannotPublishAfterAreaOrCloudEdits() async throws {
+        let doc = MapDocument()
+        defer { doc.close() }
+        let id = "stac.sentinel-2-l2a-01fccd95"
+        let reply = CatalogStacTests.search.replacingOccurrences(of: "stac.s2-fixture-01234567", with: id)
+        let client = RecordingCatalogClient(engine: doc.engine, sceneResponse: reply)
+        let model = CatalogSearchModel(document: doc, client: client, launcher: RecordingLauncher())
+        model.select(id)
+        await model.settle()
+        model.findScenes()
+        model.chooseCurrentView()
+        #expect(!model.isSearchingScenes)
+        await model.settle()
+        #expect(model.sceneSearch == nil && model.sceneSearchError == nil)
+        model.findScenes()
+        await model.settle()
+        #expect(model.sceneSearch?.candidates.count == 2)
+        model.findScenes()
+        model.setMaxCloud(12)
+        await model.settle()
+        #expect(model.sceneSearch == nil && !model.isSearchingScenes)
+        #expect(doc.engine.jobList().isEmpty)
+    }
+
+    @Test func reselectingAFailedPlanRetriesWithoutLosingTheLayerName() async {
+        let doc = MapDocument()
+        defer { doc.close() }
+        let client = RecordingCatalogClient(engine: doc.engine, failPlans: true)
+        let model = CatalogSearchModel(document: doc, client: client, launcher: RecordingLauncher())
+        model.select("copernicus.glo-30")
+        await model.settle()
+        model.layerName = "High country"
+        await model.settle()
+        #expect(model.planError != nil)
+        model.select("copernicus.glo-30")
+        #expect(model.isPlanning && !model.canAdd)
+        await model.settle()
+        #expect(model.layerName == "High country")
+        #expect(!model.isPlanning && model.plan == nil && model.planError != nil)
+    }
+
     @Test func changingTheComparisonCannotRedisplayEarlierColumnsOrEstimates() async throws {
         let doc = MapDocument()
         defer { doc.close() }

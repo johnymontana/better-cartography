@@ -10,6 +10,7 @@ import SwiftUI
 struct CatalogDetailView: View {
     @Bindable var model: CatalogSearchModel
     let preview: CatalogCoveragePreviewModel
+    let onEdit: () -> Void
 
     var body: some View {
         if let d = model.descriptor {
@@ -17,7 +18,8 @@ struct CatalogDetailView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     CatalogDescriptorFacts(descriptor: d, plan: model.isPlanning ? nil : model.plan,
                                            cachedOn: model.plan?.cachedOn ?? model.page?.cachedOn,
-                                           preview: preview, areaKind: model.areaKind)
+                                           preview: preview, areaKind: model.areaKind,
+                                           planError: model.isPlanning ? nil : model.planError)
                     // #347: a STAC dataset's scenes, searched on request;
                     // one this build cannot add (#835, Landsat) says why
                     // instead of offering a search.
@@ -27,10 +29,10 @@ struct CatalogDetailView: View {
                         CatalogStacScenePicker(model: model)
                     }
                     if d.id == CatalogLookoutInventory.datasetID {
-                        CatalogLookoutInventorySection(engine: model.document.engine)
+                        CatalogLookoutInventorySection(engine: model.document.engine, onEdit: onEdit)
                     }
                     // #354: USGS 3DEP finds its files in The National Map.
-                    if d.providerId == "usgs", d.pinnedAssets.isEmpty {
+                    if d.providerId == "usgs", d.pinnedAssets.isEmpty || d.release.id.hasPrefix("tnm-") {
                         CatalogElevationProductsSection(model: model, descriptor: d, client: model.document.engine)
                     }
                 }
@@ -50,7 +52,11 @@ struct CatalogDetailView: View {
             }
             .task { await CatalogConnections.shared.primeOnce(engine: model.document.engine) }
         } else if let error = model.describeError {
-            ContentUnavailableView("Dataset Unavailable", systemImage: "exclamationmark.triangle", description: Text(error))
+            ContentUnavailableView {
+                Label("Dataset Unavailable", systemImage: "exclamationmark.triangle")
+            } description: { Text(error) } actions: {
+                Button("Retry Details") { model.select(model.selectedDatasetId) }
+            }
         } else if model.selectedDatasetId != nil {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -69,6 +75,7 @@ struct CatalogDescriptorFacts: View {
     let cachedOn: String?
     let preview: CatalogCoveragePreviewModel?
     let areaKind: CatalogAreaKind
+    var planError: String? = nil
     @State private var copied = false
 
     var body: some View {
@@ -110,8 +117,13 @@ struct CatalogDescriptorFacts: View {
                 }
                 Text("The outline shows your request. Actual coverage depends on the source.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                ForEach(Self.estimates(plan), id: \.title) { item in
-                    fact(item.title, item.value)
+                if let planError {
+                    Label(planError, systemImage: "exclamationmark.triangle")
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ForEach(Self.estimates(plan), id: \.title) { item in
+                        fact(item.title, item.value)
+                    }
                 }
                 if !d.estimateBasis.isEmpty {
                     Text(d.estimateBasis).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
@@ -273,6 +285,8 @@ struct CatalogActionBar: View {
         VStack(alignment: .leading, spacing: 8) {
             if model.isPlanning {
                 Label("Updating plan…", systemImage: "clock").font(.caption).foregroundStyle(.secondary)
+            } else if model.planError != nil {
+                Button("Retry Plan") { model.replan() }
             } else if let reason = model.addError ?? model.addDisabledReason {
                 Text(reason).font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -302,14 +316,16 @@ struct CatalogActionBar: View {
         })) {
             CatalogAreaPicker.items(model.areaKind, polygonHelp: model.areaFeatureHelp(polygon: true))
         }
-        .fixedSize()
+        .frame(minWidth: 122, idealWidth: 166, maxWidth: 208)
         .help("Map extent follows the document; Current view is a snapshot of what the map shows now; Place… finds a place by name through Apple Maps.")
         .popover(isPresented: $findingPlace, arrowEdge: .top) {
             PlaceSearchPopover { candidate in model.choosePlace(candidate); findingPlace = false }
         }
         .catalogAreaChoicePopovers(model: model, choosing: $choosingArea)
         Toggle("Clip to area", isOn: $model.clip)
-        CatalogAreaRulePicker(model: model)
+        if !CatalogAreaChoices.isRaster(model.descriptor) {
+            CatalogAreaRulePicker(model: model)
+        }
     }
 
     @ViewBuilder private var addButton: some View {

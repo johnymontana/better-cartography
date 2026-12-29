@@ -195,9 +195,9 @@ struct CatalogCoveragePreview: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Coverage preview")
-        .accessibilityValue(model.image == nil && model.error != nil
-            ? "\(areaKind.title): \(model.error ?? "")"
-            : "\(areaKind.title) of your map, outlined; not downloaded")
+        .accessibilityValue(model.image != nil
+            ? "\(areaKind.title) of your map, outlined; not downloaded"
+            : "\(areaKind.title) · \(model.error ?? "Rendering your map…")")
         .onAppear { model.update(for: areaKind, outline: outline) }
         .onChange(of: areaKind) { model.update(for: areaKind, outline: outline) }
         .onChange(of: outline) { model.update(for: areaKind, outline: outline) }

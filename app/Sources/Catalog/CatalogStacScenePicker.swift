@@ -32,6 +32,12 @@ struct CatalogStacScenePicker: View {
                         Button("Clear") { model.setScenes([]) }.controlSize(.small)
                     }
                 }
+                if let source = model.descriptor {
+                    Label("Find Scenes sends the search area and filters to \(source.providerName) using the STAC API.",
+                          systemImage: "network")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if let error = model.sceneSearchError {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(.orange)

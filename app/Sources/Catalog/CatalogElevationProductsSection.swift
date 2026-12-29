@@ -57,6 +57,8 @@ struct CatalogElevationProductsSection: View {
             .frame(maxWidth: .infinity, alignment: .leading).padding(4)
         } label: { Label("Products in The National Map", systemImage: "square.grid.3x3") }
         .onChange(of: descriptor.id) { reset() }
+        .onChange(of: model.areaKind) { reset() }
+        .onChange(of: model.document.state.revision) { reset() }
         .onDisappear { cancel() }
     }
 
@@ -137,7 +139,8 @@ struct CatalogElevationProductsSection: View {
         control?.cancel()
         let control = ServiceDescribeControl()
         self.control = control
-        searching = true; error = nil
+        let revision = model.document.state.revision
+        searching = true; error = nil; found = nil
         Task { @MainActor in
             let reply: Result<CatalogElevationProductSearch, Error>
             do {
@@ -147,14 +150,16 @@ struct CatalogElevationProductsSection: View {
                 }.value
                 reply = .success(try CatalogJSON.decode(CatalogElevationProductSearch.self, from: text))
             } catch { reply = .failure(error) }
-            guard !control.isCancelled() else { return }
+            guard !control.isCancelled(), self.control === control,
+                  model.areaKind == query.area, model.selectedDatasetId == query.datasetId,
+                  revision == model.document.state.revision else { return }
             self.control = nil
             searching = false
             switch reply {
             case .success(let s):
                 found = s
                 // The stored selection is the dataset's release: plan again.
-                if s.stored { model.replan() }
+                if s.stored { model.productsStored(for: query.datasetId) }
             case .failure(let e): error = CatalogText.message(e)
             }
         }
