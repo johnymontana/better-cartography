@@ -61,7 +61,7 @@ public final class TurnContext: Sendable {
 
     func requireCatalogPlan(forGoal request: RoutingRequest, ranking: PhaseRanking) {
         guard PhaseRouter.isCatalogDataRequest(request), ranking.catalog.manifest.row(id: "catalog.proposal.get") != nil else { return }
-        let words = request.text.lowercased().split { !$0.isLetter }
+        let words = PhaseRouter.catalogRequestText(request).split { !$0.isLetter && !$0.isNumber }.map(String.init)
         let asksForLookouts = words.contains { ["gnis", "lookout", "lookouts"].contains($0) }
         let asksForHealth = words.contains { ["availability", "available", "retired", "health", "registry"].contains($0) }
         state.withLock {
@@ -72,8 +72,8 @@ public final class TurnContext: Sendable {
                 $0.catalogHealth = $0.catalogHealth || asksForHealth
                 $0.catalogDirectory = $0.catalogDirectory || words.contains("public") ||
                     words.contains("dcat") || words.contains("records") ||
-                    PhaseRouter.asksForDownloadableLayer(words.map(String.init))
-                $0.catalogLibrary = $0.catalogLibrary || PhaseRouter.asksForLibrary(words.map(String.init))
+                    PhaseRouter.asksForDownloadableLayer(words)
+                $0.catalogLibrary = $0.catalogLibrary || PhaseRouter.asksForLibrary(words)
             }
         }
     }

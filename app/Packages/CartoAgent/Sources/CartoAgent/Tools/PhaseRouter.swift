@@ -363,6 +363,13 @@ extension PhaseRouter {
             || (terms.contains("saved") && !terms.isDisjoint(with: ["collection", "collections", "source", "sources", "stations", "station", "dataset", "datasets"]))
     }
 
+    /// Keep explicit layer lookups with the assistant before ⌘K handles generic Find.
+    public static func asksForDownloadableLayer(_ request: RoutingRequest) -> Bool {
+        guard request.text.lowercased().contains("downloadable") else { return false }
+        let words = catalogRequestText(request).split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        return asksForDownloadableLayer(words)
+    }
+
     static func asksForDownloadableLayer(_ words: [String]) -> Bool {
         guard let verb = words.first, ["get", "fetch", "find"].contains(verb) else { return false }
         let terms = Set(words.dropFirst())
@@ -370,11 +377,15 @@ extension PhaseRouter {
             terms.isSubset(of: ["a", "the", "downloadable", "version", "copy", "of", "this", "selected", "layer"])
     }
 
-    public static func isCatalogDataRequest(_ request: RoutingRequest) -> Bool {
-        let text = request.text.lowercased()
+    static func catalogRequestText(_ request: RoutingRequest) -> String {
+        request.text.lowercased()
             .replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
             .replacingOccurrences(of: #"`[^`]*`"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public static func isCatalogDataRequest(_ request: RoutingRequest) -> Bool {
+        let text = catalogRequestText(request)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
         if asksForLibrary(words) || asksForDownloadableLayer(words) { return true }

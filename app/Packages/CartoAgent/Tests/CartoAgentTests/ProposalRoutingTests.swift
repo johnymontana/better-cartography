@@ -292,8 +292,10 @@ struct ProposalRoutingTests {
         #expect(engine.revision() == revision && engine.jobList().isEmpty)
     }
 
-    @Test func downloadableLayerOffersOfflineSourceAndDirectoryInspection() throws {
-        let request = RoutingRequest(text: "Get a downloadable version of this layer")
+    @Test(arguments: ["Get a downloadable version of this layer", "Find a downloadable version of this layer",
+                      "Fetch a downloadable copy of the selected layer"])
+    func downloadableLayerOffersOfflineSourceAndDirectoryInspection(_ goal: String) throws {
+        let request = RoutingRequest(text: goal)
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         let tools = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
         #expect(bridge.turn.requiresCatalogPlan)
@@ -313,6 +315,13 @@ struct ProposalRoutingTests {
         #expect(tools.contains("catalog_directory_query"))
         #expect(!tools.contains("catalog_directory_list") && !tools.contains("catalog_acquisition_run"))
         #expect(tools.count <= PhaseRouter.maximumTools)
+
+        // A quoted title must not select directory tools on a normal catalog request.
+        let other = try ToolBridge(invoker: Engine(), runID: UUID())
+        let ordinary = other.nextTurnTools(phase: .documentData, request: .init(text: "Get trails “DCAT records”")).map(\.name)
+        #expect(other.turn.requiresCatalogPlan)
+        #expect(!ordinary.contains("catalog_directory_query"))
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Find “downloadable layer”")))
     }
 
     @Test func savedSourceGoalOffersOnlyInspection() throws {

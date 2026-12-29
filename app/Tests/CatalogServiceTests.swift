@@ -10,6 +10,10 @@ import Testing
 @MainActor
 struct CatalogServiceTests {
     @Test func publicCatalogDraftIsAnOfflineHandoff() throws {
+        #expect(CatalogComposerRoute.query(from: "Find a downloadable version of this layer") == nil)
+        for title in ["“downloadable layer”", "`downloadable layer`", "‘Find a downloadable version of this layer’", "downloadable layer dataset"] {
+            #expect(CatalogComposerRoute.query(from: "Find " + title) == title)
+        }
         #expect(AgentComposerPresentation.directoryTerms("Get public trails here") == "trails")
         #expect(AgentComposerPresentation.directoryTerms("  Find public Forest Roads  ") == "Forest Roads")
         #expect(AgentComposerPresentation.directoryTerms("Get public https://secret.invalid") == nil)
