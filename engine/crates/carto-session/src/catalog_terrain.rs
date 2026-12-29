@@ -230,3 +230,89 @@ impl Session {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use carto_catalog::GeographicBounds;
+
+    #[test]
+    fn catalog_terrain_budget_gaps_and_two_reviews_match_the_mac() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let session = Session::new("Offline terrain");
+        let request = |west, south, east, north| TerrainOptionsRequest {
+            area: AreaKind::TypedBounds {
+                bounds: GeographicBounds {
+                    west,
+                    south,
+                    east,
+                    north,
+                },
+            },
+            max_download_bytes: Some(32 * 1024 * 1024),
+            zoom: Some(11),
+            bare_earth: false,
+            require_known_datum: false,
+        };
+
+        let alps = request(7.52, 46.10, 7.62, 46.22);
+        let options = session.catalog_terrain_options(alps.clone()).unwrap();
+        assert_eq!(
+            options.recommended_dataset_id.as_deref(),
+            Some(GLOBAL_DEMS[0])
+        );
+        assert!(options.choices.iter().all(|c| c.eligible), "{options:?}");
+        assert_eq!(options.choices[2].zoom, Some(11));
+        let tight = session
+            .catalog_terrain_options(TerrainOptionsRequest {
+                max_download_bytes: Some(1024 * 1024),
+                zoom: None,
+                ..alps
+            })
+            .unwrap();
+        assert_eq!(
+            tight.recommended_dataset_id.as_deref(),
+            Some(GLOBAL_DEMS[2])
+        );
+        assert!(tight.choices[2].download_bytes.value.unwrap() <= tight.max_download_bytes);
+
+        // GLO-30 lacks these inland cells, which GLO-90 lists.
+        let gap = session
+            .catalog_terrain_options(request(47.1, 40.4, 47.2, 40.5))
+            .unwrap();
+        assert_eq!(gap.choices[0].missing_cells, 1);
+        assert!(!gap.choices[0].eligible);
+        assert_eq!(gap.recommended_dataset_id.as_deref(), Some(GLOBAL_DEMS[1]));
+
+        let split = session
+            .catalog_terrain_options(request(179.98, 65.02, -179.98, 65.03))
+            .unwrap();
+        assert_eq!(split.parts.len(), 2);
+        assert!(split.choices[0].eligible);
+        let mut ids = Vec::new();
+        for bounds in split.parts {
+            let plan = session
+                .catalog_plan_with_limit(
+                    PlanRequest {
+                        dataset_id: GLOBAL_DEMS[0].into(),
+                        area: AreaKind::TypedBounds { bounds },
+                        zoom: None,
+                        clip: true,
+                        area_rule: Default::default(),
+                        layer_name: None,
+                        credential: CredentialRef::None,
+                        service_options: None,
+                        ogc_imagery: None,
+                    },
+                    Some(split.max_download_bytes),
+                )
+                .unwrap();
+            assert!(plan.acquirable, "{plan:?}");
+            assert_eq!(plan.area.bounds, bounds);
+            assert_eq!(plan.estimates.tiles.unwrap().value, Some(1));
+            ids.push(plan.plan_id);
+        }
+        assert_ne!(ids[0], ids[1]);
+        assert!(session.job_list().is_empty());
+    }
+}
