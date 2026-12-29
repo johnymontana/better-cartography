@@ -4,6 +4,95 @@ use crate::catalog::invalid;
 use crate::{NaturalEarthComparison, NaturalEarthRequest, Session, SessionError};
 use carto_catalog::natural_earth::{BoundaryPolicy, NaturalEarthTheme as Theme};
 
+// Accept the printed ratio and the commonly abbreviated scale. An
+// explicit unsupported denominator must never fall back to a recommendation.
+fn requested_scales(text: &str) -> Vec<u64> {
+    let text = text.replace(',', "").replace("1 :", "1:");
+    let words: Vec<_> = text
+        .split(|c: char| !c.is_alphanumeric() && c != ':')
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut scales = Vec::new();
+    let mut ratio = false;
+    for (i, token) in words.iter().enumerate() {
+        let value = token.strip_prefix("1:");
+        if value == Some("") {
+            ratio = true;
+            continue;
+        }
+        let number = value.unwrap_or(token);
+        let unit = words.get(i + 1).copied();
+        let scale = if let Some(m) = number.strip_suffix('m') {
+            m.parse::<u64>().ok()
+        } else if matches!(unit, Some("million" | "m")) {
+            number.parse::<u64>().ok()
+        } else if value.is_some() || ratio {
+            Some(match number.parse::<u64>() {
+                Ok(n) if n % 1_000_000 == 0 => n / 1_000_000,
+                _ => 0,
+            })
+        } else {
+            None
+        };
+        if let Some(scale) = scale
+            && !scales.contains(&scale)
+        {
+            scales.push(scale);
+        }
+        ratio = false;
+    }
+    scales
+}
+
+fn boundary_policy(words: &[&str]) -> Result<Option<BoundaryPolicy>, SessionError> {
+    let conflict = || {
+        invalid(
+            "/text",
+            "conflict",
+            "Choose one supported boundary policy in Compare scales. A place name alone does not select a viewpoint.",
+        )
+    };
+    let normalized = words
+        .join(" ")
+        .replace("united kingdom", "uk")
+        .replace("de facto", "defacto");
+    let words: Vec<_> = normalized.split_whitespace().collect();
+    let mut selected = None;
+    let policy = |word| match word {
+        "uk" | "gbr" | "british" => Some(BoundaryPolicy::UnitedKingdom),
+        "iso" => Some(BoundaryPolicy::Iso),
+        "defacto" => Some(BoundaryPolicy::DeFacto),
+        _ => None,
+    };
+    for (i, &word) in words.iter().enumerate() {
+        let before = i
+            .checked_sub(1)
+            .and_then(|j| words.get(j))
+            .copied()
+            .unwrap_or("");
+        let after = words.get(i + 1).copied().unwrap_or("");
+        let label = |w| matches!(w, "viewpoint" | "policy" | "perspective" | "pov");
+        if label(word) && policy(before).is_none() && policy(after).is_none() {
+            return Err(conflict());
+        }
+        let Some(candidate) = policy(word) else {
+            continue;
+        };
+        if candidate == BoundaryPolicy::UnitedKingdom
+            && !(label(before)
+                || label(after)
+                || matches!(after, "boundaries" | "boundary" | "borders" | "countries"))
+        {
+            continue;
+        }
+        if selected.is_some_and(|known| known != candidate) {
+            return Err(conflict());
+        }
+        selected = Some(candidate);
+    }
+    Ok(selected)
+}
+
 impl Session {
     pub fn catalog_natural_earth_compare(
         &self,
@@ -29,15 +118,7 @@ impl Session {
         let has = |names: &[&str]| words.iter().any(|w| names.contains(w));
         let world = has(&["world", "global"]);
         let explicit = text.contains("natural earth");
-        let scales = [(110, "110m"), (50, "50m"), (10, "10m")]
-            .into_iter()
-            .filter_map(|(scale, name)| {
-                let million = words
-                    .windows(2)
-                    .any(|pair| pair[1] == "million" && pair[0].parse::<u16>().ok() == Some(scale));
-                (has(&[name]) || million).then_some(scale)
-            })
-            .collect::<Vec<_>>();
+        let scales = requested_scales(&text);
         if !(explicit
             || world
             || !scales.is_empty()
@@ -83,29 +164,24 @@ impl Session {
                 "Select one Natural Earth scale in Compare scales.",
             ));
         }
-        let mut views = Vec::new();
-        if has(&["uk", "gbr", "british"]) || text.contains("united kingdom") {
-            views.push(BoundaryPolicy::UnitedKingdom)
-        }
-        if has(&["iso"]) {
-            views.push(BoundaryPolicy::Iso)
-        }
-        if text.contains("de facto") || text.contains("de-facto") {
-            views.push(BoundaryPolicy::DeFacto)
-        }
-        if views.len() > 1 {
+        if scales.first().is_some_and(|s| !matches!(s, 10 | 50 | 110)) {
             return Err(invalid(
                 "/text",
-                "conflict",
-                "Choose one boundary policy in Compare scales.",
+                "range",
+                "Natural Earth supports 1:10M, 1:50M and 1:110M. Choose one available scale explicitly.",
             ));
         }
+        let boundary = if *theme == Theme::Boundaries {
+            boundary_policy(&words)?
+        } else {
+            None
+        };
         let mut comparison = self.catalog_natural_earth_compare(NaturalEarthRequest {
             theme: *theme,
             ground_width_km: if world { 40_075. } else { 1500. },
             print_width_mm: if world { 350. } else { 150. },
-            scale_millions: scales.first().copied(),
-            boundary: views.first().copied(),
+            scale_millions: scales.first().map(|s| *s as u16),
+            boundary,
         })?;
         comparison.rationale.insert_str(
             0,
@@ -154,6 +230,28 @@ mod tests {
         };
         assert!(errors[0].message.contains("United Kingdom viewpoint"));
         assert!(propose("Get Natural Earth boundaries").is_err());
+        for text in [
+            "Get Natural Earth 10m boundaries for the UK from the French viewpoint",
+            "Get Natural Earth 10m boundaries for the United Kingdom",
+            "Get Natural Earth UK boundaries at 1:50,000,000",
+            "Get Natural Earth UK boundaries at 1:50000000",
+            "Get Natural Earth UK boundaries at 1:25M",
+            "Get Natural Earth rivers at 1:25,000,000",
+            "Get Natural Earth 10m UK boundaries from the ISO viewpoint",
+        ] {
+            assert!(propose(text).is_err(), "{text}");
+        }
+        let iso =
+            propose("Get Natural Earth 1:10,000,000 boundaries for the UK from the ISO viewpoint")
+                .unwrap();
+        assert_eq!(
+            iso.natural_earth.unwrap().boundary,
+            Some(BoundaryPolicy::Iso)
+        );
+        for text in ["1:50,000,000", "1:50000000", "1: 50 million"] {
+            let p = propose(&format!("Get Natural Earth rivers at {text}")).unwrap();
+            assert!(p.candidates[0].dataset_id.contains("ne_50m_"));
+        }
         assert!(s.job_list().is_empty());
     }
 }
