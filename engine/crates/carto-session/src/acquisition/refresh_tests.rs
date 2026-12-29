@@ -1546,7 +1546,7 @@ fn refresh_without_a_baseline_requires_explicit_acknowledgement() {
         .as_str()
         .unwrap()
         .to_owned();
-    db.alter_table(&name, &format!("DROP TABLE \"{name}\""))
+    db.alter_table(&name, &format!("DROP TABLE \"{name}\";"))
         .unwrap();
     let p = preview(&mut f);
     assert!(!p.analysis.has_baseline);

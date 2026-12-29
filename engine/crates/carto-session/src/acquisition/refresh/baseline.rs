@@ -34,7 +34,7 @@ pub(super) fn capture(
     // preparation failure, not a reason to overwrite retained history.
     db.alter_table(
         table,
-        &format!("CREATE TABLE {dest} AS SELECT * FROM {source} ORDER BY rowid"),
+        &format!("CREATE TABLE {dest} AS SELECT * FROM {source} ORDER BY rowid;"),
     )?;
     Ok(())
 }
@@ -78,7 +78,7 @@ pub(super) fn record(
     let json = literal(&serde_json::to_string(history)?);
     db.alter_table(
         &history.current_table,
-        &format!("CREATE TABLE {table} AS SELECT {json} AS receipt"),
+        &format!("CREATE TABLE {table} AS SELECT {json} AS receipt;"),
     )?;
     Ok(())
 }
