@@ -107,7 +107,16 @@ final class CatalogSearchModel {
     // Ephemeral host-only handoff. Never part of Catalog search, map state,
     // a model prompt or a request until the user chooses Inspect.
     var sourceCandidate = ""
-    var addingSource = false
+    var addingSource = false {
+        didSet {
+            guard oldValue && !addingSource else { return }
+            // Invalidate the ticket when the presenter closes, even if
+            // AppKit is still animating a change in sheet height.
+            sourceReview.clearReport()
+            sourceReview.url = ""
+            sourceCandidate = ""
+        }
+    }
     let sourceReview = CatalogSourceReview()
 
     let document: MapDocument
