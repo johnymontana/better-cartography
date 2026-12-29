@@ -485,6 +485,7 @@ mod tests {
         let server = FaultServer::start();
         let base = server.base_url();
         let [west, south, east, north] = fx::NEAR;
+        let bounds = format!("{west},{south},{east},{north}");
         let area = carto_session::GeographicBounds {
             west,
             south,
@@ -506,7 +507,7 @@ mod tests {
             "--area",
             "place",
             "--place-bounds",
-            "-105.34254,39.99389,-105.34105,39.99503",
+            bounds.as_str(),
             "--tnm-base-url",
             &base,
         ];
