@@ -622,6 +622,9 @@ fn scene_lines(search: &carto_session::SceneSearch) -> Vec<String> {
             .matched
             .map_or_else(|| "unknown".to_string(), |n| n.to_string())
     )];
+    if search.dataset_id == carto_session::LANDSAT_DATASET {
+        out.push(format!("Public metadata only. Add uses {} · AWS Requester Pays · account and approval required.",carto_session::LANDSAT_HOST));
+    }
     for c in &search.candidates {
         out.push(format!(
             "scene {} {} cloud {} covers {} epsg {}",
@@ -633,6 +636,12 @@ fn scene_lines(search: &carto_session::SceneSearch) -> Vec<String> {
             c.epsg
                 .map_or_else(|| "unknown".to_string(), |e| e.to_string())
         ));
+        if let Some(record) = &c.landsat {
+            out.push(format!(
+                "  {} · {} · QA_PIXEL · 30 m",
+                record.platform, record.product_id
+            ));
+        }
         if let Some(problem) = &c.problem {
             out.push(format!("  problem {problem}"));
         }
@@ -4128,6 +4137,59 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(error.contains("search ID") && !error.contains("secret"));
+    }
+
+    #[test]
+    fn catalog_cli_landsat_payer_is_separate_from_offline_plan() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("review.bcarto");
+        let mut s = Session::new("Landsat");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(-105.3, 40., -105.28, 40.02))
+            .unwrap();
+        s.save_package(&package).unwrap();
+        let p = package.to_str().unwrap();
+        let id = carto_session::LANDSAT_DATASET;
+        let scene = "LC09_L2SP_033032_20261227_02_T1";
+        let open = |path: &Path| crate::open_cli_session_in(path, None);
+        let args = [
+            "plan",
+            p,
+            id,
+            "--scenes",
+            scene,
+            "--profile",
+            "survey",
+            "--json",
+        ];
+        let plan = lines(action(&args), open).unwrap();
+        let plan: AcquisitionPlan = serde_json::from_str(&plan[0]).unwrap();
+        assert!(plan.acquirable, "{:?}", plan.blockers);
+        assert!(
+            plan_lines(&plan)
+                .iter()
+                .any(|line| line.contains("--approve-aws-payer"))
+        );
+        let raw = serde_json::to_value(&plan).unwrap();
+        assert_eq!(raw["connection_scope"]["cost"], "aws_requester_pays");
+        assert_eq!(raw["connection_scope"]["profile_id"], "survey");
+        assert_eq!(raw["service_options"]["imagery"]["scenes"][0], scene);
+        assert!(raw.get("aws_payer").is_none());
+        let error = lines(action(&["add", p, id, "--scenes", scene]), open).unwrap_err();
+        assert!(format!("{error:#}").contains("landsat-aws"));
+        let add = action(&[
+            "add",
+            p,
+            id,
+            "--scenes",
+            scene,
+            "--approve-aws-payer",
+            "survey",
+        ]);
+        assert!(
+            matches!(add, CatalogAction::Add {approve_aws_payer: Some(ref account), ..} if account=="survey")
+        );
     }
 
     #[test]

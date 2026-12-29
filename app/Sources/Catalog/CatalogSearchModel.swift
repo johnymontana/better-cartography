@@ -237,8 +237,7 @@ final class CatalogSearchModel {
     /// blocked by its licence: the plan inspector offers Record Licence
     /// (`catalog.service_licence.set`, the user's own entry).
     var canRecordServiceLicence: Bool {
-        // STAC collections (#347) record theirs too; one this build cannot
-        // add (#835, Landsat) is not offered it.
+        // Never offer a licence entry to bypass a provider or account blocker.
         guard let id = selectedDatasetId,
               ["wfs.", "ogc-features.", "wms.", "wmts.", "stac."].contains(where: { id.hasPrefix($0) }),
               descriptor?.unavailable == nil,
@@ -608,8 +607,19 @@ final class CatalogSearchModel {
     /// Add to Map: the plan the user reviewed, byte for byte, to the single
     /// launcher. Disabled (and a no-op) while `canAdd` is false.
     @discardableResult
-    func add() -> String? {
-        guard canAdd, let planJSON, let plan else { return nil }
+    func add(approvedPlan: CatalogAcquisitionPlan? = nil) -> String? {
+        guard canAdd, let planJSON, let plan, document.catalogJobs.live == nil else { return nil }
+        if let scope = plan.connectionScope, scope.cost == "aws_requester_pays" {
+            guard approvedPlan == plan else {
+                addError = "Review the current plan and approve its AWS payer for this Add."
+                return nil
+            }
+            do {
+                addError = nil
+                return try launcher.runApproved(planJson: planJSON, planId: plan.planId, awsPayer: scope.profileId)
+            } catch { addError = CatalogText.message(error); return nil }
+        }
+        guard approvedPlan == nil else { return nil }
         do { addError = nil; return try launcher.run(planJson: planJSON, planId: plan.planId) }
         catch { addError = CatalogText.message(error); return nil }
     }

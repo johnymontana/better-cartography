@@ -1847,7 +1847,7 @@ fn live_earth_search_sentinel2_composite() {
 #[ignore = "live: needs CARTO_LIVE_PROVIDERS=1 and the network"]
 fn live_earth_search_landsat_composite() {
     if live() {
-        live_composite("landsat-c2-l2");
+        landsat::approved_live_pinned();
     }
 }
 
@@ -2032,3 +2032,6 @@ fn live_earth_search_sentinel2_pinned_composite_is_reproducible() {
         serde_json::to_string(&first.grid).unwrap()
     );
 }
+
+#[path = "stac_imagery_tests_landsat.rs"]
+mod landsat;

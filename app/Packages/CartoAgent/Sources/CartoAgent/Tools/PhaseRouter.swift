@@ -377,6 +377,7 @@ extension PhaseRouter {
         let terms = Set(words)
         guard let first = words.first, ["get", "find", "compare", "show", "check"].contains(first),
               terms.isDisjoint(with: ["export", "png", "jpg", "jpeg", "svg", "pdf"]) else { return false }
+        if terms.contains("landsat") { return true }
         return !terms.isDisjoint(with: ["image", "images", "imagery", "scene", "scenes", "sentinel"])
             && !terms.isDisjoint(with: ["clearest", "clear", "cloud", "clouds", "cloudless", "sentinel", "mask"])
     }

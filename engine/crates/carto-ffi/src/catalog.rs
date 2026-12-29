@@ -570,6 +570,12 @@ impl Engine {
         encoded(serde_json::to_string(&page))
     }
 
+    /// Offline only. No account identifiers, credentials, pixels or payment.
+    pub fn catalog_landsat_evidence(&self, offset: u32) -> Result<String, EngineError> {
+        let page = self.with_infallible(|s| s.catalog_scene_evidence_for(offset, true));
+        encoded(serde_json::to_string(&page))
+    }
+
     /// One host-approved in-memory pixel read, never an acquisition.
     pub fn catalog_scene_read(
         &self,
@@ -1097,6 +1103,47 @@ mod tests {
             )
             .unwrap_err();
         assert!(!error.to_string().contains("secret"));
+    }
+
+    #[test]
+    fn catalog_ffi_landsat_plan_and_refusal_are_offline() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let engine = Engine::new();
+        engine.set_crs("EPSG:4326".into()).unwrap();
+        engine
+            .set_view_extent(crate::ViewExtent {
+                min_x: -105.3,
+                min_y: 40.,
+                max_x: -105.28,
+                max_y: 40.02,
+            })
+            .unwrap();
+        let expected = carto_session::Session::new("Landsat").catalog_scene_evidence_for(0, true);
+        let report: serde_json::Value =
+            serde_json::from_str(&engine.catalog_landsat_evidence(0).unwrap()).unwrap();
+        assert_eq!(report, serde_json::to_value(expected).unwrap());
+        let request = json!({"dataset_id":carto_session::LANDSAT_DATASET,
+            "area":{"kind":"map_extent"},"credential":{"kind":"profile","profile_id":"survey"},
+            "service_options":{"imagery":{"scenes":["LC09_L2SP_033032_20261227_02_T1"]}}});
+        let wire = engine.catalog_plan(request.to_string()).unwrap();
+        let plan: AcquisitionPlan = serde_json::from_str(&wire).unwrap();
+        assert!(plan.acquirable);
+        assert_eq!(
+            plan.destination.destination_host,
+            carto_session::LANDSAT_HOST
+        );
+        assert_eq!(plan.connection_scope.unwrap().profile_id, "survey");
+        assert!(
+            engine
+                .clone()
+                .catalog_acquisition_run(wire.clone(), None)
+                .is_err()
+        );
+        assert!(
+            engine
+                .catalog_acquisition_run_with_approval(wire, None, Some("another".into()))
+                .is_err()
+        );
     }
 
     #[test]

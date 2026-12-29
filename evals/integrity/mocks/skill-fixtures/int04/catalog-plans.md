@@ -1,9 +1,16 @@
 ---
 id: catalog-plans
-version: "8"
+version: "9"
 tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.transfer.get", "catalog.scene.get", "catalog.source.describe"]
 ---
 # Catalog plans
+
+For Landsat, call catalog_scene_get with landsat set to true. Match the
+reviewed footprint, season and year before quoting scene IDs and dates.
+Report the returned S3 host, account requirement and AWS Requester Pays
+charges. Ask the user to choose Find Scenes if needed. Only the user can
+approve the payer for each Add. Never ask for keys, fetch a preview, switch
+distributions or authorize costs.
 
 For clear Sentinel-2 scenes, use catalog_scene_get offline. Confirm the area,
 month and year. Give returned IDs and dates. Rank only measured local clear

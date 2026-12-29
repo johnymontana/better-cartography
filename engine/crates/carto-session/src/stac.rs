@@ -2117,8 +2117,46 @@ impl crate::Session {
     /// Cached review only. Unknown masks are never inferred from
     /// scene-wide eo:cloud_cover. Do not send provider titles or links.
     pub fn catalog_scene_evidence(&self, offset: u32) -> carto_catalog::SceneEvidencePage {
-        use carto_catalog::{SENTINEL_C1_DATASET, SceneEvidence, SceneEvidencePage};
-        let Some(search) = self.scene_searches.get(SENTINEL_C1_DATASET) else {
+        self.catalog_scene_evidence_for(offset, false)
+    }
+
+    /// Local review only. A missing Landsat search can never fall back to
+    /// another collection. Share the destination, never account identifiers.
+    pub fn catalog_scene_evidence_for(
+        &self,
+        offset: u32,
+        landsat: bool,
+    ) -> carto_catalog::SceneEvidencePage {
+        use carto_catalog::{
+            LANDSAT_DATASET, LANDSAT_HOST, LANDSAT_PROFILE, SENTINEL_C1_DATASET, SceneEvidence,
+            SceneEvidencePage,
+        };
+        let dataset = if landsat {
+            LANDSAT_DATASET
+        } else {
+            SENTINEL_C1_DATASET
+        };
+        let guidance = if self.connected_profile_for(LANDSAT_PROFILE).is_some() {
+            "A connection exists. Its access has not been tested."
+        } else {
+            "No Landsat AWS credential. Connect an eligible AWS account in Catalog."
+        };
+        let approval = format!(
+            "Landsat 8/9 · {LANDSAT_HOST} · {guidance} AWS Requester Pays bills requests and transfer. Confirm the footprint, season and year. Only the user can approve the named payer and start Add. No paid previews."
+        );
+        let Some(search) = self.scene_searches.get(dataset) else {
+            if landsat {
+                return SceneEvidencePage {
+                    area_key: None,
+                    date_filter: None,
+                    scenes: vec![],
+                    next: None,
+                    incomplete: true,
+                    guidance: format!(
+                        "No Landsat search. Ask the user to review the dates and choose Find Scenes. {approval}"
+                    ),
+                };
+            }
             return SceneEvidencePage{area_key:None,date_filter:None,scenes:vec![],next:None,incomplete:true,
                 guidance:"No reviewed Collection 1 search. Confirm the trail or view and the year, then use Find Scenes. Only the user can approve pixel reads.".into()};
         };
@@ -2146,9 +2184,18 @@ impl crate::Session {
             })
             .collect::<Vec<_>>();
         let end = offset.saturating_add(scenes.len() as u32);
-        SceneEvidencePage{area_key:Some(search.area_key.clone()),date_filter:search.request.datetime.clone(),scenes,
-            incomplete:search.truncated.is_some(),next:((end as usize)<search.candidates.len()).then_some(end),
-            guidance:"Only the last reviewed footprint and dates are covered. Confirm they match. Local percentages use SCL classes 4–6. Null is unknown. Ask the user to choose Check Mask for any missing evidence. Add remains a separate user action.".into()}
+        SceneEvidencePage {
+            area_key: Some(search.area_key.clone()),
+            date_filter: search.request.datetime.clone(),
+            scenes,
+            incomplete: search.truncated.is_some(),
+            next: ((end as usize) < search.candidates.len()).then_some(end),
+            guidance: if landsat {
+                approval
+            } else {
+                "Only the last reviewed footprint and dates are covered. Confirm they match. Local percentages use SCL classes 4–6. Null is unknown. Ask the user to choose Check Mask for any missing evidence. Add remains a separate user action.".into()
+            },
+        }
     }
 
     /// The scene identity a STAC plan's explicit scenes pin: each from the

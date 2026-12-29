@@ -257,6 +257,16 @@ struct ProposalRoutingTests {
         #expect(design.turn.requiresProposal && !design.turn.requiresCatalogPlan)
     }
 
+    @Test func landsatCannotApproveThePayerOrReadPreviews() throws {
+        let request = RoutingRequest(text: "Show Landsat here last summer")
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(names.contains("catalog_scene_get"))
+        #expect(names.count <= PhaseRouter.maximumTools)
+        #expect(!names.contains("catalog_stac_query") && !names.contains("catalog_scene_preview"))
+        #expect(!names.contains("catalog_acquisition_run") && !names.contains("catalog_acquisition_requester_pays"))
+    }
+
     @Test func clearestImageryGoalUsesCachedMasksOnly() throws {
         let request = RoutingRequest(text: "Get the clearest image over my trail in July")
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
