@@ -269,6 +269,11 @@ impl Area {
         if let Some(footprint) = &self.footprint {
             return footprint.area_km2;
         }
+        self.envelope_km2()
+    }
+
+    /// Size of the full request rectangle, even for a narrow corridor.
+    pub fn envelope_km2(&self) -> f64 {
         let b = &self.bounds;
         let dlon = (b.east - b.west).max(0.0).to_radians();
         let band = b.north.to_radians().sin() - b.south.to_radians().sin();

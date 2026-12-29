@@ -15,11 +15,34 @@ struct CatalogConnectionsTests {
         func save(_ profile: CatalogConnectionProfile, secret: String) throws {
             lock.withLock { items[profile.profileId] = (profile, secret) }
         }
-        func secret(profileId: String) throws -> String? { lock.withLock { items[profileId]?.1 } }
+        private var reads = 0
+        var secretReads: Int { lock.withLock { reads } }
+        func secret(profileId: String) throws -> String? {
+            lock.withLock { reads += 1; return items[profileId]?.1 }
+        }
         func remove(profileId: String) throws { _ = lock.withLock { items.removeValue(forKey: profileId) } }
         func profiles() throws -> [CatalogConnectionProfile] {
             lock.withLock { items.values.map(\.0).sorted { $0.profileId < $1.profileId } }
         }
+    }
+
+    @Test func openTopographyChecksOnlyProfileMetadata() async throws {
+        let engine = Engine()
+        let store = MemoryStore()
+        let provider = CatalogOpenTopographyReview.provider
+        let expired = CatalogConnectionProfile(profileId: "swift-expired-356", providerProfile: provider)
+        try store.save(expired, secret: "expired-private-test-key")
+        let accounts = CatalogConnections(store: store)
+        await accounts.primeOnce(engine: engine)
+        #expect(accounts.isConnected(providerProfile: provider))
+        #expect(!(try engine.catalogConnections()).contains(expired.profileId))
+        #expect(throws: (any Error).self) { try accounts.test(expired, engine: engine) }
+        #expect(throws: (any Error).self) {
+            try accounts.connect(providerProfile: provider, secret: "ineligible", engine: engine)
+        }
+        #expect(store.secretReads == 0)
+        try accounts.disconnect(profileId: expired.profileId, engine: engine)
+        #expect(!accounts.isConnected(providerProfile: provider))
     }
 
     @Test func connectPrimesEngineAndListsNamesOnly() async throws {

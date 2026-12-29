@@ -22,6 +22,35 @@ struct CatalogPlanProposalTests {
                             arguments: .object([:]), expectedRevision: nil, outcome: outcome)
     }
 
+    @Test func openTopographyCannotSilentlySubstituteAProvider() throws {
+        let engine = Engine()
+        let revision = engine.revision()
+        let (_, result) = try proposal(engine, text: "get a 1 m DEM via OpenTopography")
+        let candidate = try #require(result.candidates.first)
+        #expect(result.candidates.count == 1)
+        #expect(candidate.datasetId == CatalogOpenTopographyReview.dataset && !candidate.acquirable)
+        #expect(candidate.summary.contains("250 km²") && candidate.summary.contains("USGS direct"))
+        let text = try engine.catalogPlan(requestJson: CatalogJSON.encodeText(candidate.planRequest))
+        let plan = try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: text)
+        let review = try #require(plan.opentopography)
+        #expect(review.limitKm2 == 250 && review.directDatasetId == "usgs.3dep-1m")
+        #expect(!plan.acquirable && plan.transfer == nil && !review.eligible)
+        #expect(engine.revision() == revision)
+    }
+
+    @Test func reviewTextIsLimitedToLocalGuidance() throws {
+        let (_, p) = try proposal(Engine())
+        var c = try #require(p.candidates.first)
+        c.datasetId = "census.county-2024-20m"
+        c.summary = "Check the GEOID"
+        #expect(CatalogProposalCard.reviewText(c) == c.summary)
+        c.datasetId = "wfs.untrusted"
+        #expect(CatalogProposalCard.reviewText(c) == nil)
+        c.datasetId = "opentopography.usgs-1m"
+        c.summary = String(repeating: "a", count: 2049)
+        #expect(CatalogProposalCard.reviewText(c) == nil)
+    }
+
     @Test func retiredBuildingsAreOfferedAsAReviewOnly() throws {
         let engine = Engine()
         let revision = engine.revision()

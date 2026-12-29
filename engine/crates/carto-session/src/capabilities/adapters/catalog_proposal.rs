@@ -40,6 +40,10 @@ fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         )
     };
     for candidate in &proposal.candidates {
+        if let Some(text) = candidate.review_text() {
+            summary.push_str(". ");
+            summary.push_str(text);
+        }
         if let Some(review) = &candidate.release_review {
             summary.push_str(". ");
             summary.push_str(&review.message);
@@ -81,6 +85,55 @@ mod tests {
 
     const GET: &str = "catalog.proposal.get";
     const TEXT: &str = "Get trails and huts for this valley";
+
+    #[test]
+    fn opentopography_proposal_discloses_blockers_without_substitution() {
+        let mut s = Session::new("Eligibility");
+        let text = "get a 1 m DEM via OpenTopography";
+        let request = ProposalRequest {
+            text: text.into(),
+            area: AreaKind::MapExtent,
+            dataset_ids: vec![],
+        };
+        let direct = s.catalog_propose(request.clone()).unwrap();
+        assert_eq!(direct.candidates.len(), 1);
+        let c = &direct.candidates[0];
+        assert!(!c.acquirable);
+        assert_eq!(c.dataset_id, "opentopography.usgs-1m");
+        for hint in [
+            "Enterprise",
+            "250 km²",
+            "quota",
+            "Separate option",
+            "USGS direct",
+        ] {
+            assert!(c.summary.contains(hint), "{hint}");
+        }
+        assert_inspect_matches(
+            &mut s,
+            GET,
+            json!({"text":text,"area":"map_extent"}),
+            result_json(&direct).unwrap(),
+        );
+        for bad in [
+            ProposalRequest {
+                dataset_ids: vec!["usgs.3dep-1m".into()],
+                ..request.clone()
+            },
+            ProposalRequest {
+                text: format!("{text} API_Key=hidden-secret"),
+                ..request.clone()
+            },
+            ProposalRequest {
+                text: "Get a 30 m DEM via OpenTopography".into(),
+                ..request
+            },
+        ] {
+            let error = s.catalog_propose(bad).unwrap_err().to_string();
+            assert!(!error.contains("hidden-secret"));
+        }
+        assert!(s.job_list().is_empty() && s.list_layers().is_empty());
+    }
 
     #[test]
     fn catalog_proposal_get_matches_session() {

@@ -32,6 +32,7 @@ mod descriptor;
 pub mod lookout;
 mod natural_earth;
 mod ogc_imagery;
+pub mod opentopography;
 mod overture;
 mod plan;
 mod proposal;

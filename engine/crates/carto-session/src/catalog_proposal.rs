@@ -56,7 +56,7 @@ impl Session {
     /// candidate. Offline; commits nothing.
     pub fn catalog_propose(
         &self,
-        request: ProposalRequest,
+        mut request: ProposalRequest,
     ) -> Result<CatalogProposal, SessionError> {
         let _offline = carto_data::http::NetworkDenied::enter();
         let length = request.text.chars().count();
@@ -76,6 +76,40 @@ impl Session {
                     request.dataset_ids.len()
                 ),
             ));
+        }
+        // Handle the named distributor before generic search ranking. A
+        // distributor change or a split request is never an alternative plan.
+        let text = request.text.to_ascii_lowercase();
+        let ot = carto_catalog::opentopography::DATASET;
+        if text.contains("opentopography")
+            || text.contains("open topography")
+            || request.dataset_ids.iter().any(|id| id == ot)
+        {
+            let mut terms = text
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .filter(|t| !t.is_empty());
+            // The proposal echoes its text. Do not reflect pasted URLs,
+            // secrets, unknown products or unsupported resolutions.
+            const REVIEW: &str = "get download fetch find add show check review data for the a an via through from with on of map this my current view extent here area open topography opentopography elevation terrain dem usgs 3dep 1 1m usgs1m m meter meters metre metres eligibility quota limits access please";
+            if text.contains(['=', '/', ':', '@'])
+                || terms.any(|t| !REVIEW.split_whitespace().any(|w| w == t))
+            {
+                return Err(invalid(
+                    "/text",
+                    "conflict",
+                    "Only offline OpenTopography USGS 1 m eligibility is supported. Omit credentials and URLs.",
+                ));
+            }
+            if !request.dataset_ids.is_empty()
+                && (request.dataset_ids.len() != 1 || request.dataset_ids[0] != ot)
+            {
+                return Err(invalid(
+                    "/dataset_ids",
+                    "conflict",
+                    "Review OpenTopography USGS 1 m separately. Switching to USGS direct requires a separate request.",
+                ));
+            }
+            request.dataset_ids = vec![ot.into()];
         }
         let mut seen = BTreeSet::new();
         for (i, id) in request.dataset_ids.iter().enumerate() {
@@ -160,6 +194,9 @@ impl Session {
                 .describe(&dataset_id)
                 .ok_or_else(|| SessionError::Other(format!("no catalog dataset {dataset_id}")))?;
             let mut candidate = ProposalCandidate::new(descriptor, matched, plan_request, &plan);
+            if let Some(review) = &plan.opentopography {
+                candidate.summary = review.summary();
+            }
             let retired = carto_catalog::RETIRED_OVERTURE_RELEASE;
             if descriptor.provider_id == carto_catalog::OVERTURE_PROVIDER_ID
                 && (request

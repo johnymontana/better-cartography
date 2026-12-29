@@ -33,8 +33,8 @@ extension SkillCatalog {
             inspectionTools: ["view.extent.get", "view.data_extent.get", "export.terrain.check", "job.registry.list"],
             scope: .full),
         Entry(
-            identity: SkillIdentity(id: "catalog-plans", version: "5",
-                sha256: "3dda3a665070e3b522dd61b776b1bc6ce8fa5c831e1a967c1c27f2a7e1205e83"),
+            identity: SkillIdentity(id: "catalog-plans", version: "6",
+                sha256: "b69cfdf411f154d667a99de12b2329dd324dc5face850d8aa9ddf0d06fdc76b1"),
             purpose: "Propose data sources for the requested area and explain coverage, licensing and blockers.",
             positiveRequests: ["Get trails and huts for this valley.", "Add data for roads along the selected route."],
             contrastingRequests: ["Import my roads.geojson file.", "How many roads are already on this map?"],

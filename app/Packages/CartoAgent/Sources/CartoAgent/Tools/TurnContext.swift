@@ -31,6 +31,7 @@ public final class TurnContext: Sendable {
         var catalogRightsIDs: [String]?
         var catalogLookouts = false
         var catalogTransfer = false
+        var openTopographyGoal: String?
         var catalogPlanRequired = false
         var index = 0
         var calls: [(key: String, operationID: String)] = []
@@ -61,6 +62,9 @@ public final class TurnContext: Sendable {
         state.withLock {
             if !$0.proposalRequired {
                 $0.catalogPlanRequired = true
+                if PhaseRouter.asksForOpenTopography(words), $0.openTopographyGoal == nil {
+                    $0.openTopographyGoal = request.text
+                }
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
                 $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
             }
@@ -108,6 +112,11 @@ public final class TurnContext: Sendable {
             // catalog. A generic dispatcher is still a non-inspection.
             return .denied(reasonCode: "catalog.plan_only", scope: row.id,
                 diagnostic: "A data request proposes catalog plans with catalog.proposal.get; only the user adds data, from the catalog.")
+        }
+        if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.openTopographyGoal }),
+           (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal {
+            return .denied(reasonCode: "catalog.opentopography_goal", scope: row.id,
+                diagnostic: "Keep the original OpenTopography request. A direct provider requires a separate user choice.")
         }
         guard requiresProposal else { return nil }
         if row.kind == "inspect" || ["agent.proposal.begin", "agent.proposal.begin_labels", "agent.proposal.cancel", "agent.proposal.retry"].contains(row.id) { return nil }

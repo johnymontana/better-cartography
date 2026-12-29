@@ -235,6 +235,7 @@ fn search_explains_matches_and_lists_all_on_empty_text() {
         [
             "aws.terrain-tiles",
             "copernicus.glo-30",
+            "opentopography.usgs-1m",
             "usgs.3dep-13as",
             "usgs.3dep-1as",
             "usgs.3dep-1as-tetons",
@@ -748,6 +749,7 @@ fn every_family_declares_its_stage_table() {
     ];
     for d in catalog.descriptors() {
         let expected: &[&str] = match d.provider_id.as_str() {
+            "opentopography" => &[],
             "overture" => &overture,
             "natural-earth" | "gnis" | "ffla" => &pinned,
             "copernicus" | "aws" | "usgs" => &tiles,
@@ -2383,4 +2385,35 @@ fn bundled_sentinel_2_plan_needs_scenes_and_landsat_is_unavailable() {
             Some(format!("not addable in this build: {LANDSAT_UNAVAILABLE}"))
         );
     }
+}
+
+#[test]
+fn opentopography_reviews_the_envelope_without_offering_a_transfer() {
+    use crate::opentopography::{DATASET, DIRECT};
+    let catalog = Catalog::bundled();
+    assert!(catalog.describe(DIRECT).is_some());
+    let mut req = request(DATASET);
+    req.credential = CredentialRef::Profile {
+        profile_id: "personal".into(),
+    };
+    let polygon = area(-105.5, 40., -105., 40.5).with_footprint(crate::AreaFootprint {
+        wkt: "POLYGON ((-105.5 40,-105 40.5,-105 40.499,-105.5 40))".into(),
+        area_km2: 1.,
+    });
+    let p = catalog.plan(&req, polygon).unwrap();
+    let review = p.opentopography.as_ref().unwrap();
+    assert_eq!(review.within_limit, Some(false));
+    assert_eq!(review.direct_dataset_id, DIRECT);
+    assert!(
+        p.blockers
+            .iter()
+            .any(|b| matches!(b, Blocker::AreaUnsupported { .. }))
+    );
+    assert!(!p.acquirable && !review.eligible && !p.release.pinned && p.stages.is_empty());
+    assert!(p.transfer.is_none() && p.connection_scope.is_none());
+    assert_eq!(p.credential, CredentialRef::None);
+    assert_eq!(p.estimates.requests.value, Some(0));
+    assert_eq!(p.estimates.download_bytes.value, Some(0));
+    let unknown = p.with_area_unsupported("cannot freeze envelope");
+    assert_eq!(unknown.opentopography.unwrap().within_limit, None);
 }

@@ -1,6 +1,6 @@
 ---
 id: catalog-plans
-version: "5"
+version: "6"
 tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.source.describe"]
 ---
 # Catalog plans
@@ -17,6 +17,13 @@ page credit. Never infer permission from a key or an earlier edition. For
 expired access direct the user to Catalog → Connections. Never accept charges,
 request keys or signed links, record terms or reuse consent. Finish the
 answer without proposing new data.
+
+For “get a 1 m DEM via OpenTopography”, pass the exact request to
+`catalog_proposal_get` for the chosen area. Explain the Enterprise and
+restricted USGS 1 m requirements, full envelope limit and unknown commercial
+quota from the blocked candidate. Do not request credentials, place orders,
+split requests or substitute a provider. Label direct USGS as a separate
+choice. Stop after the offline review.
 
 For a data request such as "Get trails and huts for this valley", call
 `catalog_proposal_get` once with text set to the user's request, verbatim,

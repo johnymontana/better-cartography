@@ -257,6 +257,20 @@ struct ProposalRoutingTests {
         #expect(design.turn.requiresProposal && !design.turn.requiresCatalogPlan)
     }
 
+    @Test func openTopographyEligibilityBindsTheRequestedProvider() throws {
+        let goal = "get a 1 m DEM via OpenTopography"
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+        #expect(bridge.turn.requiresCatalogPlan && names.count <= PhaseRouter.maximumTools)
+        #expect(names.contains("catalog_proposal_get") && !names.contains("catalog_acquisition_run"))
+        let manifest = bridge.router.ranking.catalog.manifest
+        let proposal = try #require(manifest.row(id: "catalog.proposal.get"))
+        #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: #"{"text":"get USGS directly"}"#) != nil)
+        #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: #"{"text":"\#(goal)"}"#) == nil)
+        let add = try #require(manifest.row(id: "catalog.acquisition.run"))
+        #expect(bridge.turn.collaborationRefusal(row: add, argumentsJSON: "{}") != nil)
+    }
+
     @Test func transferEligibilityUsesOnlyOfflineEvidence() throws {
         for goal in ["Check my paused catalog transfer", "Can this download resume?", "Get status of an interrupted download", "Check the lookout transfer status"] {
             let request = RoutingRequest(text: goal)
