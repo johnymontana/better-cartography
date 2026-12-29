@@ -1133,12 +1133,9 @@ impl Session {
         }
         self.check_plan_matches_catalog(plan)?;
         // A plan ID covers the frozen envelope, but cannot prove the
-        // envelope was derived from these inputs in this document.
-        if plan
-            .transfer
-            .as_ref()
-            .is_some_and(|t| t.checkpoint_budget.is_some())
-        {
+        // envelope was derived from these inputs in this document. The
+        // same review applies even when no checkpoint may be stored.
+        if plan.transfer.is_some() {
             // A feature-bound corridor records the generated vertices in
             // the frozen plan. Re-read the binding alone, then compare the
             // entire result, including the vertices, to the reviewed area.
