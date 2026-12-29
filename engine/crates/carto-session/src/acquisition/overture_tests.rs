@@ -1306,3 +1306,65 @@ fn overture_district_stops_before_overrun_and_resumes_the_narrow_projection() {
     assert!(offline(&mut reopened).is_err());
     assert_eq!(server.requests().len(), log.len());
 }
+
+#[test]
+fn overture_district_refresh_shows_missing_ids_and_dropped_fields_before_apply() {
+    let server = FaultServer::start();
+    let (mut s, _dir, r) = district_setup(&server);
+    let plan = s.catalog_plan(r).unwrap();
+    let original = s
+        .run_acquisition(plan, JobRequest::default(), Default::default())
+        .unwrap()
+        .into_new()
+        .unwrap();
+    let id = &original.layer.id;
+    let before = s.project_json().unwrap();
+
+    // An explicitly different test edition omits the east part and height,
+    // and still offers unrequested fields that must stay unselected.
+    let mut next = s.catalog().describe("overture.buildings").unwrap().clone();
+    next.release.id = "synthetic-v2".into();
+    next.columns.retain(|c| c.name != "height");
+    next.set_part_index(vec![next.part_index[0].clone()]);
+    let bundle = carto_catalog::DescriptorBundle {
+        schema_version: carto_catalog::BUNDLE_SCHEMA_VERSION,
+        cached_on: "2026-12-28".into(),
+        descriptors: vec![next],
+    };
+    s.set_acquisition_catalog(Arc::new(Catalog::from_bundle(bundle).unwrap()));
+    let preview = s
+        .run_refresh_preview(id, JobRequest::default(), Default::default())
+        .unwrap()
+        .into_new()
+        .unwrap();
+    assert!(!preview.same_release);
+    assert_eq!(preview.removed, ["right"]);
+    assert!(
+        preview
+            .schema
+            .mapping
+            .iter()
+            .any(|item| item.from == "height" && item.kind == "dropped")
+    );
+    assert!(preview.schema.added.is_empty());
+    assert_eq!(s.project_json().unwrap(), before);
+    let outcome = s
+        .apply_refresh(RefreshApplyRequest {
+            refresh_id: preview.refresh_id,
+            edits: EditPolicy::TakeTheirs,
+            mapping: None,
+        })
+        .unwrap();
+    let receipt = outcome.snapshot.overture.unwrap();
+    assert_eq!(receipt.options.fields, ["id", "geometry"]);
+    assert!(receipt.options.split);
+    assert_ne!(
+        receipt.local_sha256,
+        original.snapshot.overture.unwrap().local_sha256
+    );
+    s.undo().unwrap();
+    assert_eq!(
+        s.layer_source(id).unwrap().unwrap().snapshot.release.id,
+        OVERTURE_RELEASE
+    );
+}

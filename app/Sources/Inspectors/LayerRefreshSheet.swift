@@ -100,7 +100,7 @@ struct LayerRefreshSheet: View {
                     Section(preview.datasetId == "overture.addresses" ? "Missing address IDs" : "Missing GERS IDs") {
                         Text("Absent from this area in the new release. These features may have moved or been retired.")
                             .font(.caption).foregroundStyle(.secondary)
-                        DisclosureGroup("Review missing IDs (\(preview.removed.count))") {
+                        DisclosureGroup("Review missing IDs (\(preview.removed.count) of \(preview.counts.removed))") {
                             LazyVStack(alignment: .leading) {
                                 ForEach(preview.removed, id: \.self) { Text($0).textSelection(.enabled) }
                             }
