@@ -177,11 +177,13 @@ fn copernicus_add_is_one_undo_step_with_snapshot() {
     let events = recorder.0.lock().unwrap().clone();
     let last = |stage: &str| events.iter().rev().find(|e| e.0 == stage).cloned().unwrap();
     assert_eq!(last("list_tiles"), ("list_tiles".into(), 1, Some(1)));
-    assert_eq!(last("download"), ("download".into(), BYTES, Some(BYTES)));
+    let received = outcome.snapshot.resolved_assets[0].bytes.unwrap();
+    assert!(received > 0 && received <= BYTES);
+    assert_eq!(last("download"), ("download".into(), received, None));
     assert_eq!(last("verify"), ("verify".into(), 1, Some(1)));
     let log = server.requests_for(ROUTE);
     assert_eq!(log.iter().filter(|r| r.method == "HEAD").count(), 1);
-    assert_eq!(log.len(), 1 + BYTES.div_ceil(256 * 1024) as usize);
+    assert!(log.len() > 1 && log.len() <= 1 + BYTES.div_ceil(256 * 1024) as usize);
     assert!(log[1..].iter().all(|r| r.headers["if-match"] == ETAG));
 
     // The snapshot.
@@ -219,11 +221,8 @@ fn copernicus_add_is_one_undo_step_with_snapshot() {
     assert_eq!(snapshot.resolved_assets.len(), 1);
     let asset = &snapshot.resolved_assets[0];
     assert_eq!(asset.location, server.url(ROUTE));
-    assert_eq!(asset.bytes, Some(BYTES));
-    assert_eq!(
-        asset.sha256.as_deref(),
-        Some("0ee8f04da39053d213332b5f4762e4ac319069af7690c790e768f7d03c94a27e")
-    );
+    assert_eq!(asset.bytes, Some(received));
+    assert_eq!(asset.sha256, None, "a window is not a whole-file digest");
     assert_eq!(asset.etag.as_deref(), Some(ETAG));
     assert_eq!(snapshot.attribution_text().as_deref(), Some(ATTRIBUTION));
     assert_eq!(snapshot.credential, CredentialRef::None);
@@ -333,12 +332,11 @@ fn copernicus_cancel_at_each_stage_commits_nothing() {
         assert!(s.take_change_events().is_empty(), "{stage:?}");
         assert_eq!(staged(staging.path()), 0, "{stage:?}");
         let sent = server.requests().len() - requests;
-        let expected = match stage {
-            Stage::ResolveRelease | Stage::ListTiles => 0,
-            Stage::Download => 1,
-            _ => 1 + chunks,
-        };
-        assert_eq!(sent, expected, "{stage:?}");
+        match stage {
+            Stage::ResolveRelease | Stage::ListTiles => assert_eq!(sent, 0),
+            Stage::Download => assert_eq!(sent, 1),
+            _ => assert!((2..=1 + chunks).contains(&sent), "{stage:?}"),
+        }
     }
 }
 
@@ -463,6 +461,8 @@ fn copernicus_head_sizes_over_cap_fail_before_download() {
     let Some(bytes) = window() else { return };
     let server = FaultServer::start();
     let mut s = session(&server, bytes);
+    // A whole-cell selection still preflights the full object.
+    s.set_view_extent(Bbox::new(7., 46., 8., 47.)).unwrap();
     let error = s
         .run_acquisition(
             plan(&s),
@@ -568,7 +568,7 @@ fn copernicus_base_url_override_is_explicit_and_reversible() {
 
 /// Live smoke against the real bucket (opt-in: `CARTO_LIVE_CATALOG=1 cargo
 /// test -p carto-session copernicus_live -- --ignored --nocapture`). Adds
-/// GLO-30 for a small area by Zermatt, which reads the whole N46 E007 tile
+/// GLO-30 for a small area by Zermatt, which reads a window of the N46 E007 tile
 /// (about 42 MB), and prints what was delivered. Never part of a default
 /// run: it contacts copernicus-dem-30m.s3.amazonaws.com.
 #[test]
@@ -603,12 +603,9 @@ fn copernicus_live_smoke_over_zermatt() {
         "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N46_00_E007_00_DEM/\
          Copernicus_DSM_COG_10_N46_00_E007_00_DEM.tif"
     );
-    // The tile testdata/terrain/sources.json pinned on 2026-10-11.
-    assert_eq!(asset.bytes, Some(41_776_750));
-    assert_eq!(
-        asset.sha256.as_deref(),
-        Some("426e3d1492d94e4f23d444843f852ff5be675da5c4c14e661b5642006864047d")
-    );
+    // Compare the window cost with the previously measured whole-object size.
+    assert!(asset.bytes.is_some_and(|n| (1..41_776_750).contains(&n)));
+    assert!(asset.etag.is_some() && asset.sha256.is_none());
     assert_eq!(s.undo_label(), Some("Add “Copernicus DEM GLO-30”"));
 }
 
@@ -814,11 +811,13 @@ fn full_size_tile(dir: &std::path::Path, cell: TileCell) -> Vec<u8> {
         .unwrap();
     ds.set_spatial_ref(&SpatialRef::from_epsg(4326).unwrap())
         .unwrap();
+    use gdal::Metadata;
+    ds.set_metadata_item("AREA_OR_POINT", "Point", "").unwrap();
     ds.set_geo_transform(&[
-        f64::from(cell.lon),
+        f64::from(cell.lon) - 0.5 / 3600.,
         1.0 / 3600.0,
         0.0,
-        f64::from(cell.lat) + 1.0,
+        f64::from(cell.lat) + 1.0 + 0.5 / 3600.,
         0.0,
         -1.0 / 3600.0,
     ])
@@ -913,7 +912,7 @@ fn copernicus_full_size_tiles_prepare_within_the_terrain_budget() {
     );
     let d = outcome.snapshot.delivered_area.unwrap();
     assert!(
-        (d.west - 7.0).abs() < 1e-6 && (d.north - 48.0).abs() < 1e-6,
+        (d.west + 0.5 / 3600. - 7.0).abs() < 1e-6 && (d.north - 0.5 / 3600. - 48.0).abs() < 1e-6,
         "{d:?}"
     );
 }
@@ -1062,4 +1061,191 @@ fn copernicus_resumes_verified_ranges_after_stop_and_reopen() {
     reopened
         .validate_local_terrain_input(&added.layer.id, &control)
         .unwrap();
+}
+
+#[test]
+fn copernicus_rejects_an_ignored_range_at_the_headers() {
+    use carto_testkit::catalog::server::Fault;
+    let server = FaultServer::start();
+    let (mut s, len) = small_session(&server);
+    server.script(
+        SMALL_ROUTE,
+        vec![
+            Fault::Ok(Resource::new(small_tile(), SMALL_ETAG, "image/tiff")),
+            Fault::Malformed {
+                mime: "image/tiff",
+                body: vec![0; 1024 * 1024],
+            },
+        ],
+    );
+    let err = s
+        .run_acquisition(
+            plan(&s),
+            JobRequest::default(),
+            AcquisitionOptions::default(),
+        )
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        err.contains("HTTP 200")
+            && err.contains("1048576 bytes")
+            && err.contains(&format!("{len}-byte range")),
+        "{err}"
+    );
+    assert!(s.list_layers().is_empty());
+    assert_eq!(server.requests().len(), 2);
+}
+
+/// A native point tile with deliberately separate blocks. The 50° seam
+/// belongs to the southern tile. The northern tile uses wider columns.
+#[test]
+fn copernicus_glo90_native_windows_keep_seam_posts_and_valid_zero() {
+    use carto_catalog::CopernicusProduct::Glo90;
+    use carto_core::terrain::TerrainLocation;
+    use gdal::raster::{Buffer, RasterCreationOptions};
+    use gdal::spatial_ref::SpatialRef;
+    use gdal::{Dataset, DriverManager, Metadata};
+    let dir = tempfile::tempdir().unwrap();
+    let server = FaultServer::start();
+    let mut full = Vec::new();
+    for lat in [49, 50] {
+        let cell = TileCell { lat, lon: 0 };
+        let name = Glo90.tile_name(cell);
+        let [width, height] = Glo90.size(cell).map(|v| v as usize);
+        let path = dir.path().join(format!("{name}.tif"));
+        let options =
+            RasterCreationOptions::from_iter(["TILED=YES", "BLOCKXSIZE=256", "BLOCKYSIZE=256"]);
+        let mut ds = DriverManager::get_driver_by_name("GTiff")
+            .unwrap()
+            .create_with_band_type_with_options::<f32, _>(&path, width, height, 1, &options)
+            .unwrap();
+        ds.set_spatial_ref(&SpatialRef::from_epsg(4326).unwrap())
+            .unwrap();
+        ds.set_metadata_item("AREA_OR_POINT", "Point", "").unwrap();
+        let dx = 1. / width as f64;
+        let dy = 1. / height as f64;
+        ds.set_geo_transform(&[-dx / 2., dx, 0., lat as f64 + 1. + dy / 2., 0., -dy])
+            .unwrap();
+        let values = (0..width * height)
+            .map(|i| (i as f32 - (width / 2) as f32) / 8.)
+            .collect();
+        let mut buffer = Buffer::new((width, height), values);
+        ds.rasterband(1)
+            .unwrap()
+            .write((0, 0), (width, height), &mut buffer)
+            .unwrap();
+        ds.close().unwrap();
+        let data = std::fs::read(&path).unwrap();
+        let route = format!("/{name}/{name}.tif");
+        full.push((path, route.clone(), data.len() as u64));
+        server.set_resource(&route, Resource::new(data, ETAG, "image/tiff"));
+    }
+    let mut s = Session::new("Post spacing");
+    s.set_crs("EPSG:4326").unwrap();
+    s.set_view_extent(Bbox::new(0.49, 49.99, 0.51, 50.01))
+        .unwrap();
+    s.set_catalog_copernicus_base_url(Some(&server.base_url()))
+        .unwrap();
+    let plan = s
+        .catalog_plan(PlanRequest {
+            dataset_id: "copernicus.glo-90".into(),
+            area: AreaKind::MapExtent,
+            area_rule: Default::default(),
+            layer_name: None,
+            clip: true,
+            credential: CredentialRef::None,
+            zoom: None,
+            service_options: None,
+            ogc_imagery: None,
+        })
+        .unwrap();
+    assert!(plan.acquirable && server.requests().is_empty());
+    assert!(
+        plan.estimates
+            .tiles
+            .as_ref()
+            .unwrap()
+            .reason
+            .as_ref()
+            .unwrap()
+            .contains("3″, 4.5″")
+    );
+    // The two full files total over 9 MiB. Both native windows fit in 3 MiB.
+    let outcome = s
+        .run_acquisition(
+            plan,
+            JobRequest::default(),
+            AcquisitionOptions {
+                limits: AcquisitionLimits {
+                    max_download_bytes: 3 * 1024 * 1024,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .into_new()
+        .unwrap();
+    for ((_, route, size), asset) in full.iter().zip(&outcome.snapshot.resolved_assets) {
+        let calls = server.requests_for(route);
+        assert_eq!(calls[0].method, "HEAD");
+        assert!(calls.len() > 1);
+        assert!(
+            calls[1..]
+                .iter()
+                .all(|r| r.headers["range"].starts_with("bytes=") && r.headers["if-match"] == ETAG)
+        );
+        assert!(asset.bytes.unwrap() < size / 2);
+        assert!(asset.sha256.is_none());
+    }
+    drop(server);
+    let package = dir.path().join("seam.bcarto");
+    s.save_package(&package).unwrap();
+    drop(s);
+    let _offline = carto_data::http::NetworkDenied::enter();
+    let reopened = Session::open_package(&package).unwrap();
+    let snapshot = reopened
+        .layer_source(&outcome.layer.id)
+        .unwrap()
+        .unwrap()
+        .snapshot;
+    assert_eq!(snapshot, outcome.snapshot);
+    assert!(snapshot.delivered_detail.unwrap().contains("4.5″"));
+    let doc = reopened.terrain_document(&outcome.layer.id).unwrap();
+    assert_eq!(doc.sources.len(), 2);
+    for (index, source) in doc.sources.iter().enumerate() {
+        let TerrainLocation::Managed { file } = &source.location else {
+            panic!("managed native window")
+        };
+        let copy = Dataset::open(package.join(&file.path)).unwrap();
+        let original = Dataset::open(&full[index].0).unwrap();
+        assert_eq!(
+            copy.metadata_item("AREA_OR_POINT", "").as_deref(),
+            Some("Point")
+        );
+        let t = copy.geo_transform().unwrap();
+        let g = original.geo_transform().unwrap();
+        assert!((t[1] - g[1]).abs() < 1e-12 && (t[5] - g[5]).abs() < 1e-12);
+        let (col, row) = (
+            original.raster_size().0 / 2,
+            if index == 0 { 0 } else { 1199 },
+        );
+        let x = (0.5 - t[0]) / t[1] - 0.5;
+        let y = (50. + index as f64 / 1200. - t[3]) / t[5] - 0.5;
+        assert!((x - x.round()).abs() < 1e-7 && (y - y.round()).abs() < 1e-7);
+        let sample = |ds: &Dataset, col: isize, row: isize| {
+            ds.rasterband(1)
+                .unwrap()
+                .read_as::<f32>((col, row), (1, 1), (1, 1), None)
+                .unwrap()
+                .data()[0]
+        };
+        let height = sample(&copy, x.round() as isize, y.round() as isize);
+        assert_eq!(height, sample(&original, col as isize, row));
+        if index == 0 {
+            assert_eq!(height, 0.);
+            assert_eq!(copy.rasterband(1).unwrap().no_data_value(), None);
+        }
+    }
 }

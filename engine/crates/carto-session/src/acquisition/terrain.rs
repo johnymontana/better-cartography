@@ -55,6 +55,8 @@ pub(crate) trait TerrainRunner: Send + Sync {
 /// One verified tile in staging.
 pub(crate) struct StagedTerrainTile {
     pub path: PathBuf,
+    /// The range reader already wrote the native area and processing margin.
+    pub cropped: bool,
     /// The source cell the tile covers (a 1° cell for Copernicus).
     pub cell_bounds: GeographicBounds,
     /// Where it was read from, without a query.
@@ -177,7 +179,7 @@ pub(crate) fn prepare_terrain_working_copy(
                 tile.path.clone(),
                 carto_core::Bbox::new(l.west, l.south, l.east, l.north),
             )
-        } else if plan.clip {
+        } else if plan.clip && !tile.cropped {
             let a = &plan.area.bounds;
             let c = &tile.cell_bounds;
             let bounds = carto_core::Bbox::new(

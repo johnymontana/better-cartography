@@ -1,28 +1,18 @@
-//! Copernicus DEM GLO-30/GLO-90 (#353, #1155): `resolve_release → list_tiles → download
-//! → verify`, then the shared terrain `clip_write` and `add_layer`
-//! ([`super::terrain`]).
-//!
-//! - `resolve_release`: no request. The plan's release must be the one the
-//!   bundled tile index lists, and the area's tiles are read from it (the
-//!   same index the plan was made from).
-//! - `list_tiles`: one HEAD per listed tile, progress in tiles. The sizes
-//!   are summed and a sum above the download cap fails
-//!   [`AcquisitionFailure::SizeCap`] before any body is read. A listed tile
-//!   that answers 404 fails the job: it is never taken for ocean.
-//! - `download`: each tile in 256 KiB ranges (the pinned-files client, with
-//!   `If-Match`), progress in bytes over all tiles.
-//! - `verify`: each tile's SHA-256 (compared when the descriptor pins one;
-//!   none does today), and GDAL must read it as one Float32 band in
-//!   EPSG:4326 whose extent lies within its 1° cell (±1 pixel).
+//! GLO-30 and GLO-90. Probe listed cells before reading any native blocks.
+//! Only a whole-cell selection or a whole-file pin needs the entire tile.
+//! The header and all used blocks share one validated, bounded COG lease.
 
+use crate::terrain::TerrainReadControl;
 use carto_catalog::{
     AcquisitionPlan, COPERNICUS_MAX_TILES, Completeness, CopernicusProduct, DatasetDescriptor,
     Stage, TileCell, copernicus_tile_base,
 };
+use carto_data::raster_crop::{GridFacts, crop_lonlat_geotiff, geotiff_grid_facts};
+use std::path::Path;
 
 use super::pinned_files::{Client, Fetch, Probe, file_name};
 use super::runner::{StageContext, without_query};
-use super::terrain::{StagedTerrainTile, TerrainDelivered, TerrainRunner};
+use super::terrain::{CROP_MARGIN_PX, StagedTerrainTile, TerrainDelivered, TerrainRunner};
 use super::{AcquisitionFailure, sha256_file};
 use crate::SessionError;
 
@@ -47,6 +37,69 @@ fn verify(reason: impl Into<String>) -> SessionError {
         reason: reason.into(),
     }
     .into()
+}
+
+/// A full native file has its first *post* at (west, north). GDAL
+/// reports the edge half a sample beyond that point. The explicit loopback
+/// fixture server also supplies previously cropped, smaller test grids.
+fn check_grid(
+    facts: &GridFacts,
+    product: CopernicusProduct,
+    cell: TileCell,
+    fixture: bool,
+) -> Result<[f64; 2], SessionError> {
+    let name = product.tile_name(cell);
+    if facts.bands != 1 || facts.band_type.as_deref() != Some("Float32") || facts.epsg != Some(4326)
+    {
+        return Err(verify(format!(
+            "{name} must contain one EPSG:4326 Float32 band"
+        )));
+    }
+    let (Some(extent), Some([dx, dy])) = (facts.extent, facts.pixel) else {
+        return Err(verify(format!("{name} has no north-up grid")));
+    };
+    if !facts
+        .block_size
+        .is_some_and(|(w, h)| w as u64 * h as u64 <= 2048 * 2048)
+        || facts.scale.is_some_and(|v| v != 1.)
+        || facts.offset.is_some_and(|v| v != 0.)
+        || facts
+            .unit
+            .as_deref()
+            .is_some_and(|u| !matches!(u, "metre" | "m" | "metres" | "meter" | "meters"))
+        || facts.nodata == Some(0.)
+    {
+        return Err(verify(format!(
+            "{name} has unsupported native blocks, height units, scaling or a zero nodata value"
+        )));
+    }
+    let bounds = cell.bounds();
+    if extent.min_x < bounds.west - dx
+        || extent.max_x > bounds.east + dx
+        || extent.min_y < bounds.south - dy
+        || extent.max_y > bounds.north + dy
+    {
+        return Err(verify(format!("{name} is outside its 1° cell")));
+    }
+    let [w, h] = product.size(cell);
+    let subset = fixture
+        && facts.size[0] < w
+        && facts.size[1] < h
+        && extent.max_x - extent.min_x < 1.
+        && extent.max_y - extent.min_y < 1.;
+    if !subset
+        && (facts.size != [w, h]
+            || !facts.point
+            || (dx * f64::from(w) - 1.).abs() > 1e-9
+            || (dy * f64::from(h) - 1.).abs() > 1e-9
+            || (extent.min_x + dx / 2. - bounds.west).abs() > dx * 1e-6
+            || (extent.max_y - dy / 2. - bounds.north).abs() > dy * 1e-6)
+    {
+        return Err(verify(format!(
+            "{name} does not match the {w} × {h} native northwest point grid"
+        )));
+    }
+    Ok([dx, dy])
 }
 
 impl TerrainRunner for CopernicusRunner {
@@ -104,112 +157,138 @@ impl TerrainRunner for CopernicusRunner {
 
         cx.enter(Stage::ListTiles)?;
         cx.bytes(0, Some(n))?;
+        let cap = cx.limits().max_download_bytes;
         let mut probes: Vec<Probe> = Vec::with_capacity(cells.len());
+        let mut whole_bytes = 0u64;
+        let mut windows = Vec::with_capacity(cells.len());
         for (i, location) in locations.iter().enumerate() {
-            probes.push(client.probe(cx, location)?);
+            let bounds = cells[i].bounds();
+            let window = plan.clip
+                && !plan.area.bounds.contains(&bounds)
+                && !descriptor
+                    .pinned_assets
+                    .iter()
+                    .any(|a| a.location == *location && a.sha256.is_some());
+            let probe = client.probe_capped(cx, location, (!window).then_some(cap))?;
+            if !window {
+                whole_bytes = whole_bytes.saturating_add(probe.length.unwrap_or(0));
+            }
+            windows.push(window);
+            probes.push(probe);
             cx.bytes(i as u64 + 1, Some(n))?;
         }
-        let cap = cx.limits().max_download_bytes;
-        let sizes: Option<Vec<u64>> = probes.iter().map(|p| p.length).collect();
-        let total = sizes.as_ref().map(|s| s.iter().sum::<u64>());
-        if let Some(bytes) = total
-            && bytes > cap
-        {
-            return Err(AcquisitionFailure::SizeCap { bytes, cap }.into());
+        if whole_bytes > cap {
+            return Err(AcquisitionFailure::SizeCap {
+                bytes: whole_bytes,
+                cap,
+            }
+            .into());
         }
-
+        let total = (!windows.contains(&true) && probes.iter().all(|p| p.length.is_some()))
+            .then_some(whole_bytes);
+        let control =
+            TerrainReadControl::with_cancellation(128 * 1024 * 1024, cx.cancel_flag().clone())?;
+        let fixture =
+            base.starts_with("http://127.0.0.1:") || base.starts_with("http://localhost:");
         cx.enter(Stage::Download)?;
-        let mut done_before: u64 = 0;
+        let mut read = 0u64;
         let mut assets = Vec::with_capacity(cells.len());
-        let mut files = Vec::with_capacity(cells.len());
-        for (i, location) in locations.iter().enumerate() {
-            let file = cx.staging().join(format!("{i:03}-{}", file_name(location)));
-            cx.set_progress_offset(done_before, total);
-            let downloaded = match client.download(cx, location, &probes[i], &file) {
-                Err(Fetch::Changed) => {
-                    // The tile changed under us: start it again, once.
-                    probes[i] = client.probe(cx, location)?;
-                    cx.set_progress_offset(done_before, total);
-                    match client.download(cx, location, &probes[i], &file) {
-                        Err(Fetch::Changed) => {
-                            return Err(AcquisitionFailure::Changed {
-                                location: without_query(location),
-                            }
-                            .into());
-                        }
-                        other => other.map_err(Fetch::into_error)?,
-                    }
-                }
-                other => other.map_err(Fetch::into_error)?,
-            };
-            done_before += downloaded.asset.bytes.unwrap_or(0);
-            if done_before > cap {
-                return Err(AcquisitionFailure::SizeCap {
-                    bytes: done_before,
-                    cap,
-                }
-                .into());
-            }
-            assets.push(downloaded.asset);
-            files.push(file);
-        }
-
-        cx.enter(Stage::Verify)?;
-        cx.bytes(0, Some(n))?;
         let mut tiles = Vec::with_capacity(cells.len());
-        let mut wide_cells: Vec<(TileCell, f64)> = Vec::new();
-        for (i, ((cell, file), asset)) in cells.iter().zip(&files).zip(&mut assets).enumerate() {
-            let name = product.tile_name(*cell);
-            let sha256 = sha256_file(file)
-                .map_err(|e| verify(format!("reading the downloaded tile {name}: {e}")))?;
-            if let Some(expected) = descriptor
-                .pinned_assets
-                .iter()
-                .find(|a| a.location == asset.location)
-                .and_then(|a| a.sha256.as_deref())
-                && !expected.eq_ignore_ascii_case(&sha256)
-            {
-                return Err(verify(format!(
-                    "{name} is not the pinned tile: its SHA-256 is {sha256}, the release's is \
-                     {expected}"
-                )));
-            }
-            asset.sha256 = Some(sha256);
-            let facts = carto_data::raster_crop::grid_facts(file)
-                .map_err(|e| verify(format!("{name} is not a readable GeoTIFF: {e}")))?;
-            if facts.bands != 1 || facts.band_type.as_deref() != Some("Float32") {
-                return Err(verify(format!(
-                    "{name} is not one Float32 band ({} bands of {})",
-                    facts.bands,
-                    facts.band_type.as_deref().unwrap_or("no type")
-                )));
-            }
-            if facts.epsg != Some(4326) {
-                return Err(verify(format!("{name} is not in EPSG:4326")));
-            }
-            let (Some(extent), Some(pixel)) = (facts.extent, facts.pixel) else {
-                return Err(verify(format!("{name} has no north-up grid")));
-            };
+        let mut wide_cells = Vec::new();
+        for (i, probe) in probes.into_iter().enumerate() {
+            let location = &locations[i];
+            let cell = cells[i];
+            let file = cx.staging().join(format!("{i:03}-{}", file_name(location)));
             let c = cell.bounds();
-            let (tx, ty) = (pixel[0], pixel[1]);
-            let inside = extent.min_x >= c.west - tx
-                && extent.max_x <= c.east + tx
-                && extent.min_y >= c.south - ty
-                && extent.max_y <= c.north + ty;
-            if !inside {
-                return Err(verify(format!(
-                    "{name} covers {:.4},{:.4} to {:.4},{:.4}, outside its 1° cell",
-                    extent.min_x, extent.min_y, extent.max_x, extent.max_y
-                )));
-            }
-            if (tx - ty).abs() > ARC_SECOND * 1e-3 {
-                wide_cells.push((*cell, tx / ARC_SECOND));
+            let (pixel, asset) = if windows[i] {
+                let a = &plan.area.bounds;
+                let bounds = carto_core::Bbox::new(
+                    a.west.max(c.west),
+                    a.south.max(c.south),
+                    a.east.min(c.east),
+                    a.north.min(c.north),
+                );
+                cx.set_progress_offset(0, None);
+                let (pixel, asset, _) = super::cog::read_window(
+                    cx,
+                    &client,
+                    location,
+                    probe,
+                    &control,
+                    &mut read,
+                    |cog| {
+                        let path = Path::new(&cog.vsi_path);
+                        let facts = geotiff_grid_facts(path)
+                            .map_err(|e| verify(format!("invalid tile: {e}")))?;
+                        let pixel = check_grid(&facts, product, cell, fixture)?;
+                        crop_lonlat_geotiff(path, bounds, CROP_MARGIN_PX, &file)
+                            .map_err(|e| verify(format!("native window: {e}")))?;
+                        Ok(pixel)
+                    },
+                )?;
+                (pixel, asset)
+            } else {
+                if probe
+                    .length
+                    .is_some_and(|len| len > cap.saturating_sub(read))
+                {
+                    return Err(AcquisitionFailure::SizeCap {
+                        bytes: read.saturating_add(probe.length.unwrap_or(0)),
+                        cap,
+                    }
+                    .into());
+                }
+                cx.set_progress_offset(read, total);
+                let downloaded = match client.download(cx, location, &probe, &file) {
+                    Err(Fetch::Changed) => {
+                        return Err(AcquisitionFailure::Changed {
+                            location: without_query(location),
+                        }
+                        .into());
+                    }
+                    other => other.map_err(Fetch::into_error)?,
+                };
+                read = read.saturating_add(downloaded.asset.bytes.unwrap_or(0));
+                if read > cap {
+                    return Err(AcquisitionFailure::SizeCap { bytes: read, cap }.into());
+                }
+                let facts =
+                    geotiff_grid_facts(&file).map_err(|e| verify(format!("invalid tile: {e}")))?;
+                (
+                    check_grid(&facts, product, cell, fixture)?,
+                    downloaded.asset,
+                )
+            };
+            let arc = pixel[0] / ARC_SECOND;
+            let expected = 3600.0 / f64::from(product.size(TileCell { lat: 0, lon: 0 })[0]);
+            if (arc - expected).abs() > 1e-3 {
+                wide_cells.push((cell, arc));
             }
             tiles.push(StagedTerrainTile {
-                path: file.clone(),
+                path: file,
                 cell_bounds: c,
                 location: asset.location.clone(),
+                cropped: windows[i],
             });
+            assets.push(asset);
+        }
+        cx.enter(Stage::Verify)?;
+        cx.bytes(0, Some(n))?;
+        for (i, (tile, asset)) in tiles.iter().zip(&mut assets).enumerate() {
+            if !tile.cropped {
+                let sha256 = sha256_file(&tile.path)
+                    .map_err(|e| verify(format!("reading the downloaded tile: {e}")))?;
+                if let Some(expected) = descriptor
+                    .pinned_assets
+                    .iter()
+                    .find(|a| a.location == asset.location)
+                    .and_then(|a| a.sha256.as_deref())
+                    && !expected.eq_ignore_ascii_case(&sha256)
+                {
+                    return Err(verify("downloaded tile does not match its pinned SHA-256"));
+                }
+                asset.sha256 = Some(sha256);
+            }
             cx.bytes(i as u64 + 1, Some(n))?;
         }
         let mut delivered_detail = delivered_detail(product).to_owned();

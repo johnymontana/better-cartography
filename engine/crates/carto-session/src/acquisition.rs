@@ -67,6 +67,7 @@ use crate::{
 };
 
 mod checkpoint;
+mod cog;
 mod copernicus;
 #[cfg(test)]
 mod copernicus_tests;

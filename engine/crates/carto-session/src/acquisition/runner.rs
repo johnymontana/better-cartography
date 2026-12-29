@@ -222,7 +222,17 @@ impl StageContext<'_> {
         carto_data::http::fetch_same_origin_with(
             request,
             head_only,
-            |hop, send| self.bounded(hop, send),
+            |hop, send| {
+                let strict = self.provider_id == "copernicus" && hop.range.is_some();
+                self.bounded(
+                    hop,
+                    if strict {
+                        carto_data::http::partial_hop
+                    } else {
+                        send
+                    },
+                )
+            },
             |error| self.http_error(&request, error),
         )
     }

@@ -46,8 +46,6 @@ use carto_catalog::{
     SceneRecord, ServiceEndpoint, StacCollection, Stage,
 };
 use carto_core::{Bbox, RasterStyle, Resampling};
-use carto_data::terrain::RemoteCog;
-use carto_terrain::TerrainReadError;
 use serde_json::{Map, Value};
 
 use super::AcquisitionFailure;
@@ -532,63 +530,6 @@ fn bind_scenes(
     Ok(())
 }
 
-/// A single conditional range, including the one-byte length probe when
-/// HEAD omitted Content-Length. Never retry as an unbounded GET.
-fn fetch_range(
-    cx: &StageContext<'_>,
-    client: &Client<'_>,
-    url: &str,
-    etag: &str,
-    start: u64,
-    len: usize,
-    total: Option<u64>,
-) -> Result<(Vec<u8>, u64), SessionError> {
-    let end = start
-        .checked_add(len as u64)
-        .and_then(|n| n.checked_sub(1))
-        .filter(|&end| end >= start && total.is_none_or(|n| end < n))
-        .ok_or_else(|| verify("invalid COG interval"))?;
-    let request = carto_data::http::HttpRequest {
-        range: Some((start, end)),
-        if_match: Some(etag),
-        ..client.request(cx, url, len)
-    };
-    let response = client.send_same_origin(cx, request)?;
-    let changed = || AcquisitionFailure::Changed {
-        location: without_query(url),
-    };
-    match response.status {
-        404 | 410 | 412 | 416 => return Err(changed().into()),
-        206 if response.header("etag") == Some(etag) => (),
-        206 => return Err(changed().into()),
-        _ => return Err(Client::failed(url, &response).into()),
-    }
-    let prefix = format!("bytes {start}-{end}/");
-    let length = response
-        .header("content-range")
-        .and_then(|value| value.strip_prefix(&prefix))
-        .and_then(|value| value.parse::<u64>().ok())
-        .filter(|&n| n > end)
-        .ok_or_else(|| verify("the COG response did not match the requested interval"))?;
-    if total.is_some_and(|n| length != n) {
-        return Err(changed().into());
-    }
-    if response.bytes.len() != len
-        || (response.headers.contains_key("content-length")
-            && response
-                .header("content-length")
-                .and_then(|v| v.parse::<usize>().ok())
-                != Some(len))
-        || (response.headers.contains_key("content-encoding")
-            && !response
-                .header("content-encoding")
-                .is_some_and(|v| v.eq_ignore_ascii_case("identity")))
-    {
-        return Err(verify("the COG range has an invalid size or encoding"));
-    }
-    Ok((response.bytes, length))
-}
-
 struct BandWindow {
     values: Vec<f32>,
     facts: carto_data::raster_crop::GridFacts,
@@ -609,76 +550,13 @@ fn band_window(
 ) -> Result<BandWindow, SessionError> {
     let location = without_query(url);
     let probe = client.probe_capped(cx, url, None)?;
-    let etag = super::pinned_files::strong(probe.etag.as_deref()).ok_or_else(|| {
-        if cx
-            .checkpoint
-            .is_some_and(|cache| cache.borrow().recorded(url))
-        {
-            AcquisitionFailure::Changed {
-                location: location.clone(),
-            }
-            .into()
-        } else {
-            verify(format!(
-                "{location} has no strong ETag, so a window of it cannot be read consistently"
-            ))
-        }
-    })?;
-    let length = match probe.length {
-        Some(n) => n,
-        None => fetch_range(cx, client, url, etag, 0, 1, None)?.1,
-    };
-    let checkpoint = cx
-        .checkpoint
-        .map(|cache| {
-            let key = cache.borrow_mut().bind(url, etag, length)?;
-            Ok::<_, std::io::Error>((cache, key))
-        })
-        .transpose()
-        .map_err(failure)?;
-    let before = *read_bytes;
-    let mut sha256 = None;
-    let window = RemoteCog::with_range_reader(
-        etag,
-        length,
+    let ((values, facts), asset, length) = super::cog::read_window(
+        cx,
+        client,
+        url,
+        probe,
         control,
-        |start, len| {
-            let done = read_bytes.saturating_add(len as u64);
-            if done > cx.limits().max_download_bytes {
-                return Err(AcquisitionFailure::SizeCap {
-                    bytes: done,
-                    cap: cx.limits().max_download_bytes,
-                }
-                .into());
-            }
-            let reused = match &checkpoint {
-                Some((cache, key)) => cache
-                    .borrow_mut()
-                    .reuse(key, start, len as u64)
-                    .map_err(failure)?,
-                None => None,
-            };
-            let bytes = if let Some(bytes) = reused {
-                bytes
-            } else {
-                let (bytes, _) = fetch_range(cx, client, url, etag, start, len, Some(length))?;
-                if let Some((cache, key)) = &checkpoint {
-                    cache
-                        .borrow_mut()
-                        .store(key, start, &bytes)
-                        .map_err(failure)?;
-                }
-                bytes
-            };
-            // A tiny GeoTIFF may fit in the first interval. Hash only bytes
-            // already in hand. Revisiting evicted blocks never proves coverage.
-            if start == 0 && len as u64 == length {
-                sha256 = Some(crate::catalog_service::sha256_hex(&bytes));
-            }
-            *read_bytes = done;
-            cx.bytes(done, None)?;
-            Ok(bytes)
-        },
+        read_bytes,
         |cog| -> Result<_, SessionError> {
             // A VRT could cause GDAL to fetch arbitrary secondary sources.
             let path = Path::new(&cog.vsi_path);
@@ -699,30 +577,7 @@ fn band_window(
                 .map_err(|e| verify(format!("{location}: {e}")))?;
             Ok((window.bands.into_iter().next().unwrap_or_default(), facts))
         },
-    );
-    let (values, facts) = window.map_err(|error| match error {
-        SessionError::Terrain(TerrainReadError::Cancelled) => SessionError::Cancelled,
-        SessionError::Terrain(TerrainReadError::BudgetExceeded { requested, .. }) => {
-            AcquisitionFailure::SizeCap {
-                bytes: requested,
-                cap: cx.limits().max_download_bytes,
-            }
-            .into()
-        }
-        SessionError::Terrain(e) => verify(format!("{location}: {e}")),
-        other => other,
-    })?;
-    let asset = ResolvedAsset {
-        location,
-        bytes: Some(*read_bytes - before),
-        sha256,
-        etag: probe.etag,
-        last_modified: probe.last_modified,
-        bbox: None,
-        pinned: None,
-        item: None,
-        published_checksum: None,
-    };
+    )?;
     Ok(BandWindow {
         values,
         facts,
