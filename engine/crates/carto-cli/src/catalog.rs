@@ -183,6 +183,11 @@ pub(crate) enum CatalogAction {
     /// or cancelled job exits 1 with its diagnostic and saves nothing.
     Add {
         package: PathBuf,
+        /// Charge the named AWS profile for this Requester Pays Add.
+        /// Up to 4,096 S3 requests and 256 MiB of payload. AWS rates
+        /// apply even if cancelled. A plan alone never authorizes charges.
+        #[arg(long, value_name = "PROFILE", conflicts_with_all=["resume","restart"])]
+        approve_aws_payer: Option<String>,
         #[arg(required_unless_present = "plan", conflicts_with = "plan")]
         dataset_id: Option<String>,
         /// Recheck and resume the exact paused job after reviewing the same plan.
@@ -1231,6 +1236,7 @@ pub(crate) fn add(
 ) -> Result<()> {
     let CatalogAction::Add {
         package,
+        approve_aws_payer,
         resume,
         restart,
         dataset_id,
@@ -1359,9 +1365,14 @@ pub(crate) fn add(
         (None, Some(prior)) => session
             .restart_acquisition(plan, &prior, AcquisitionOptions::default())
             .map(Started::New),
-        (None, None) => {
-            session.run_acquisition(plan, JobRequest::default(), AcquisitionOptions::default())
-        }
+        (None, None) => session.run_acquisition(
+            plan,
+            JobRequest::default(),
+            AcquisitionOptions {
+                aws_payer: approve_aws_payer,
+                ..Default::default()
+            },
+        ),
         (Some(_), Some(_)) => bail!("choose either --resume or --restart"),
     };
     session.set_job_observer(None);
@@ -2805,6 +2816,9 @@ fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
             ),
         );
     }
+    if p.dataset_id == carto_session::LANDSAT_DATASET {
+        out.push("AWS Requester Pays · use --approve-aws-payer PROFILE for this Add only. AWS charges S3 requests and transfer at account rates, including any completed before cancellation. Limit 4,096 requests and 256 MiB payload.".into());
+    }
     if let Some(budget) = p
         .transfer
         .as_ref()
@@ -3147,16 +3161,16 @@ mod tests {
             })
             .unwrap();
         assert_eq!(json, [serde_json::to_string(&app).unwrap()]);
-        // Landsat says why it cannot be added, under its line.
+        // Landsat is available with a reviewed AWS account.
         let out = run_lines(&["search", "satellite", "imagery"]);
         let at = out
             .iter()
             .position(|l| l.starts_with("stac.landsat-c2-l2-4f81f7d4  "))
             .unwrap();
         assert!(out[at].contains("features unknown  "), "{}", out[at]);
-        assert_eq!(
-            out[at + 1],
-            "  unavailable: bands are requester-pays on s3://usgs-landsat; see #834"
+        assert!(
+            out.get(at + 1)
+                .is_none_or(|s| !s.starts_with("  unavailable:"))
         );
         assert!(out[0].starts_with("stac.sentinel-2-c1-l2a-a7f9cdcd  "));
         assert!(out[1].starts_with("stac.sentinel-2-l2a-01fccd95  "));

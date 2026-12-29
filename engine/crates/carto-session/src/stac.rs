@@ -35,6 +35,7 @@
 //! A signed or expiring href (a query string) is never recorded: every
 //! candidate, plan and snapshot field holds the href without its query.
 
+pub(crate) mod landsat;
 use std::collections::BTreeSet;
 use std::sync::atomic::AtomicBool;
 
@@ -828,6 +829,10 @@ pub struct BandWant {
 /// Why an item's assets cannot be selected.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum AssetSelectionError {
+    #[error(
+        "Choose an Earth Search Landsat 8 or 9 Collection 2 product with matching USGS RGB and QA_PIXEL assets on AWS Requester Pays."
+    )]
+    UnverifiedLandsat,
     #[error("item {item_id} has no {want} band asset")]
     MissingBand { item_id: String, want: String },
     #[error("item {item_id} has more than one {want} band asset ({})", keys.join(", "))]
@@ -1059,7 +1064,12 @@ pub fn scene_candidate(
         .and_then(|a| live_href(a, base.as_deref()))
         .filter(|h| h.starts_with("https://") || h.starts_with("http://"))
         .map(|h| without_query(&h));
+    let paid = collection.asset_host == carto_catalog::LANDSAT_HOST;
+    if paid && !landsat::valid_id(&item_id) {
+        return Err(AssetSelectionError::UnverifiedLandsat);
+    }
     let mut candidate = SceneCandidate {
+        landsat: None,
         item_id: item_id.clone(),
         collection: text(item.get("collection"))
             .unwrap_or_else(|| collection.collection_id.clone()),
@@ -1092,6 +1102,13 @@ pub fn scene_candidate(
                 asset.radiometry = Some(effective_band(item, band));
             }
         }
+    }
+    if paid {
+        candidate.thumbnail = None;
+        candidate.landsat = Some(
+            landsat::reviewed(item, collection, &mut assets)
+                .ok_or(AssetSelectionError::UnverifiedLandsat)?,
+        );
     }
     candidate.problem = band_hosts_problem(&assets[..3], &collection.asset_host);
     if candidate.problem.is_none() && candidate.epsg.is_none() {
@@ -1918,7 +1935,24 @@ pub(crate) fn stac_search_with(
     for item in &traversal.items {
         let mut candidate = match scene_candidate(item, collection) {
             Ok(c) => c,
+            Err(_) if collection.asset_host == carto_catalog::LANDSAT_HOST => SceneCandidate {
+                item_id: text(item.get("id"))
+                    .filter(|id| landsat::valid_id(id))
+                    .unwrap_or_else(|| "(unsupported scene)".into()),
+                landsat: None,
+                collection: collection.collection_id.clone(),
+                datetime: None,
+                cloud_cover: None,
+                bbox: None,
+                covers_area: false,
+                epsg: None,
+                thumbnail: None,
+                coverage: None,
+                assets: vec![],
+                problem: Some(AssetSelectionError::UnverifiedLandsat.to_string()),
+            },
             Err(e) => SceneCandidate {
+                landsat: None,
                 item_id: text(item.get("id")).unwrap_or_default(),
                 collection: collection.collection_id.clone(),
                 datetime: item.get("properties").and_then(|p| text(p.get("datetime"))),
@@ -2099,6 +2133,7 @@ impl crate::Session {
                     .as_ref()
                     .filter(|e| e.area_key == search.area_key && e.scene_id == c.item_id);
                 SceneEvidence {
+                    footprint: c.bbox,
                     item_id: c.item_id.clone(),
                     datetime: c.datetime.clone(),
                     global_cloud_percent: c.cloud_cover,
@@ -2130,7 +2165,13 @@ impl crate::Session {
             .iter()
             .map(|id| {
                 let c = search.candidates.iter().find(|c| &c.item_id == id)?;
+                if dataset_id == carto_catalog::LANDSAT_DATASET
+                    && (c.landsat.is_none() || c.problem.is_some())
+                {
+                    return None;
+                }
                 Some(carto_catalog::SceneRecord {
+                    landsat: c.landsat.clone(),
                     item_id: c.item_id.clone(),
                     collection: c.collection.clone(),
                     datetime: c.datetime.clone(),

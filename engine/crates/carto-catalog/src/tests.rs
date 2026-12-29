@@ -123,13 +123,18 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
             assert_eq!(d.licence.checked_on.as_deref(), Some("2026-10-22"));
         } else if d.provider_id == STAC_PROVIDER_ID {
             // Collection 1 has its own recipe and verification date.
-            let date = if d.id == SENTINEL_C1 {
+            let date = if d.id == SENTINEL_C1 || d.id == LANDSAT {
                 "2026-12-29"
             } else {
                 "2026-10-22"
             };
             assert_eq!(d.release.verified_on.as_deref(), Some(date));
-            assert_eq!(d.licence.checked_on, None, "{}", d.id);
+            assert_eq!(
+                d.licence.checked_on.as_deref(),
+                (d.id == LANDSAT).then_some(date),
+                "{}",
+                d.id
+            );
         } else {
             assert_eq!(d.release.verified_on, None, "{}", d.id);
         }
@@ -2086,7 +2091,7 @@ fn outside_coverage_blocks_with_remedy() {
 /// The bundled Earth Search Sentinel-2 L2A descriptor (#835).
 const SENTINEL_C1: &str = "stac.sentinel-2-c1-l2a-a7f9cdcd";
 const SENTINEL_2: &str = "stac.sentinel-2-l2a-01fccd95";
-/// The bundled Earth Search Landsat C2 L2 descriptor, listed unavailable.
+/// The bundled Earth Search Landsat C2 L2 descriptor, payable only after review.
 const LANDSAT: &str = "stac.landsat-c2-l2-4f81f7d4";
 
 /// #835: every imagery recipe has exactly one bundled descriptor, and the
@@ -2277,14 +2282,9 @@ fn offline_search_finds_sentinel_2_with_licence_and_unknown_estimate() {
     );
     assert!(d.network.can_reveal_area);
     assert_eq!(d.detail.as_deref(), Some("10 m native (recipe)"));
-    // Landsat is found as satellite imagery and says why it cannot be added.
     let page = search("satellite imagery");
     let landsat = page.hits.iter().find(|h| h.dataset_id == LANDSAT).unwrap();
-    assert_eq!(
-        landsat.unavailable.as_deref(),
-        Some("bands are requester-pays on s3://usgs-landsat; see #834")
-    );
-    assert_eq!(LANDSAT_UNAVAILABLE, landsat.unavailable.as_deref().unwrap());
+    assert!(landsat.unavailable.is_none());
     // Elevation searches do not surface imagery.
     assert!(
         search("elevation")
@@ -2297,9 +2297,9 @@ fn offline_search_finds_sentinel_2_with_licence_and_unknown_estimate() {
 /// #835: a plan of the bundled Sentinel-2 without scenes is blocked until
 /// scenes are chosen (Add stays disabled), its estimates unknown with that
 /// reason; with scenes it is the composite's plan, acquirable, with the
-/// recipe's requested detail. Landsat is never acquirable, scenes or not.
+/// recipe's requested detail. Landsat additionally requires an AWS profile.
 #[test]
-fn bundled_sentinel_2_plan_needs_scenes_and_landsat_is_unavailable() {
+fn bundled_sentinel_2_plan_needs_scenes_and_landsat_needs_an_account() {
     let tetons = area(-110.85, 43.70, -110.75, 43.80);
     let catalog = Catalog::bundled();
     let none = catalog.plan(&request(SENTINEL_2), tetons.clone()).unwrap();
@@ -2360,30 +2360,39 @@ fn bundled_sentinel_2_plan_needs_scenes_and_landsat_is_unavailable() {
         &large.blockers[..],
         [Blocker::AreaUnsupported { reason }] if reason.contains("megapixels")
     ));
-    // Landsat: unavailable with the reason, whatever is chosen.
     let mut landsat = chosen.clone();
     landsat.dataset_id = LANDSAT.into();
-    for r in [request(LANDSAT), landsat] {
-        let plan = catalog.plan(&r, tetons.clone()).unwrap();
-        assert!(!plan.acquirable);
-        assert!(plan.is_consistent());
-        // Its licence varies too (the collection's own text), but the
-        // reason it cannot be added is the requester-pays bands, never
-        // "choose scenes".
-        assert!(
-            plan.blockers.contains(&Blocker::ProviderUnavailable {
-                owner: LANDSAT_UNAVAILABLE.into()
-            }),
-            "{:?}",
-            plan.blockers
-        );
-        assert!(!plan.blockers.contains(&Blocker::ScenesNotChosen));
-        assert!(plan.estimates.all_explained());
-        assert_eq!(
-            plan.estimates.disk_bytes.reason,
-            Some(format!("not addable in this build: {LANDSAT_UNAVAILABLE}"))
-        );
-    }
+    let empty = catalog.plan(&request(LANDSAT), tetons.clone()).unwrap();
+    assert!(empty.blockers.contains(&Blocker::ScenesNotChosen));
+    let missing = catalog.plan(&landsat, tetons.clone()).unwrap();
+    assert!(!missing.acquirable);
+    assert!(missing.blockers.contains(&Blocker::CredentialMissing {
+        provider_profile: LANDSAT_PROFILE.into()
+    }));
+    assert_eq!(missing.destination.destination_host, LANDSAT_HOST);
+    assert!(missing.destination.sends.contains("Requester Pays"));
+    landsat.credential = CredentialRef::Profile {
+        profile_id: "survey".into(),
+    };
+    let ready = catalog.plan(&landsat, tetons).unwrap();
+    assert!(
+        ready.acquirable && ready.is_consistent(),
+        "{:?}",
+        ready.blockers
+    );
+    assert!(
+        ready
+            .licence
+            .attribution
+            .as_deref()
+            .unwrap()
+            .contains("U.S. Geological Survey")
+    );
+    assert_eq!(
+        ready.connection_scope.unwrap().cost,
+        ConnectionCost::AwsRequesterPays
+    );
+    assert!(ready.transfer.unwrap().checkpoint_budget.is_none());
 }
 
 #[test]

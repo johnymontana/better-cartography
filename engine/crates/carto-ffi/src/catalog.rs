@@ -156,15 +156,33 @@ impl Engine {
         plan_json: String,
         idempotency_key: Option<String>,
     ) -> Result<String, EngineError> {
-        let plan: AcquisitionPlan =
-            serde_json::from_str(&plan_json).map_err(|e| invalid("acquisition plan", e))?;
+        self.catalog_acquisition_run_with_approval(plan_json, idempotency_key, None)
+    }
+
+    /// Host only. Fresh approval names the payer separately from all plan
+    /// and model input. The engine checks the reviewed account and origin.
+    pub fn catalog_acquisition_run_with_approval(
+        self: Arc<Self>,
+        plan_json: String,
+        idempotency_key: Option<String>,
+        aws_payer: Option<String>,
+    ) -> Result<String, EngineError> {
+        let plan: AcquisitionPlan = serde_json::from_str(&plan_json)
+            .map_err(|_| EngineError::Failed("Invalid acquisition plan".into()))?;
         let request = JobRequest {
             idempotency_key,
             label: None,
         };
         let snapshot = match self.with(|s| {
             let request = s.acquisition_retry_request(request);
-            s.begin_acquisition(plan, request, AcquisitionOptions::default())
+            s.begin_acquisition(
+                plan,
+                request,
+                AcquisitionOptions {
+                    aws_payer,
+                    ..Default::default()
+                },
+            )
         })? {
             Started::New(snapshot) => snapshot,
             Started::Existing(record) => return Ok(record.id.to_string()),

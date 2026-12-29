@@ -119,6 +119,15 @@ pub trait CredentialStore: Send + Sync {
     fn profiles(&self) -> Vec<ConnectionProfile>;
 }
 
+fn check_connection(profile: &ConnectionProfile, secret: &Secret) -> Result<(), CredentialError> {
+    if profile.provider_profile == carto_catalog::LANDSAT_PROFILE
+        && !carto_data::http::valid_aws_key(secret.expose())
+    {
+        return Err(CredentialError::InvalidSecret{reason:"Use AWS access key ID:secret access key with :session token for temporary credentials.".into()});
+    }
+    check_profile(profile)
+}
+
 fn check_profile(profile: &ConnectionProfile) -> Result<(), CredentialError> {
     for id in [&profile.profile_id, &profile.provider_profile] {
         if !is_profile_id(id) {
@@ -139,6 +148,9 @@ type Entries = BTreeMap<String, (ConnectionProfile, Secret, Option<String>)>;
 /// Legacy unscoped keys can only be exercised by a local fixture. A future
 /// provider must declare a reviewed origin and its own charging policy.
 fn eligible(profile: &ConnectionProfile, destination: &str) -> bool {
+    if profile.provider_profile == carto_catalog::LANDSAT_PROFILE {
+        return destination == carto_catalog::LANDSAT_HOST;
+    }
     matches!(
         profile.provider_profile.as_str(),
         "fixture" | "fixture-stac"
@@ -170,13 +182,13 @@ impl MemoryCredentialStore {
         secret: Secret,
         destination: Option<String>,
     ) -> Result<(), CredentialError> {
-        check_profile(&profile)?;
+        check_connection(&profile, &secret)?;
         if destination
             .as_deref()
             .is_some_and(|host| !eligible(&profile, host))
         {
             return Err(CredentialError::InvalidSecret {
-                reason: "this account has no eligible no-charge destination".into(),
+                reason: "this account has no eligible destination".into(),
             });
         }
         self.lock()?
@@ -307,7 +319,7 @@ impl FileCredentialStore {
 
     /// Store `secret` as `profile`, replacing a profile of the same id.
     pub fn set(&self, profile: ConnectionProfile, secret: Secret) -> Result<(), CredentialError> {
-        check_profile(&profile)?;
+        check_connection(&profile, &secret)?;
         let mut contents = self.read()?;
         contents
             .profiles

@@ -94,6 +94,7 @@ mod pinned_files;
 mod raster_commit;
 mod runner;
 // A STAC true-colour composite (#347).
+mod requester_pays;
 mod stac_imagery;
 pub use stac_imagery::review::{PreparedSceneRead, VerifiedSceneRead};
 #[cfg(test)]
@@ -183,6 +184,9 @@ pub trait Sleeper: Send + Sync {
 /// interrupts, no stage hook.
 #[derive(Clone, Default)]
 pub struct AcquisitionOptions {
+    /// Fresh, explicit approval for this Add on the named AWS profile.
+    /// Never read from a plan, project, previous attempt or model request.
+    pub aws_payer: Option<String>,
     pub limits: AcquisitionLimits,
     /// Where the private staging directory is made.
     pub staging_dir: Option<PathBuf>,
@@ -867,6 +871,17 @@ impl Session {
         // running the normal catalog, revision and transfer checks.
         transfer::refresh_service_dates(self, &mut plan);
         let mut capture = self.capture_role(&plan)?;
+        if plan.dataset_id == carto_catalog::LANDSAT_DATASET {
+            requester_pays::check_consent(
+                &plan,
+                capture.credential.as_ref(),
+                options.aws_payer.as_deref(),
+            )?;
+        } else if options.aws_payer.is_some() {
+            return Err(SessionError::Other(
+                "Requester Pays consent applies only to the bundled Landsat collection.".into(),
+            ));
+        }
         if self.job_journal_root.is_some()
             && let Some(budget) = plan
                 .transfer
@@ -1522,6 +1537,16 @@ pub(crate) fn prepare_role(
         reached: Vec::new(),
         credential: credential.as_ref(),
         credential_host: &descriptor.network.destination_host,
+        aws: if plan.dataset_id == carto_catalog::LANDSAT_DATASET && role.is_none() {
+            requester_pays::check_consent(
+                &plan,
+                credential.as_ref(),
+                options.aws_payer.as_deref(),
+            )?;
+            Some(requester_pays::Allowance::default())
+        } else {
+            None
+        },
         progress_offset: 0,
         progress_total: None,
         tile_index,

@@ -11816,7 +11816,8 @@ pub use carto_catalog::{
 pub use carto_catalog::{AreaFootprint, AreaOutline, AreaRule, CUT_TO_AREA, FeatureBinding};
 // The bundled Earth Search imagery (#835).
 pub use carto_catalog::{
-    EARTH_SEARCH_API, LANDSAT_UNAVAILABLE, SCENES_NOT_CHOSEN, UNTIL_SCENES_CHOSEN,
+    EARTH_SEARCH_API, LANDSAT_DATASET, LANDSAT_HOST, LANDSAT_PROFILE, SCENES_NOT_CHOSEN,
+    UNTIL_SCENES_CHOSEN,
 };
 pub use carto_catalog::{EditionRights, PublicationReview, UseDecision};
 pub use catalog::CatalogSearchRequest;

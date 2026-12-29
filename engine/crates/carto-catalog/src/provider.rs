@@ -138,7 +138,11 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
                     provider_profile: provider.clone(),
                     destination_host: descriptor.network.destination_host.clone(),
                     intended_use: crate::ConnectionUse::AcquireSnapshot,
-                    cost: crate::ConnectionCost::NoCharge,
+                    cost: if descriptor.id == crate::LANDSAT_DATASET {
+                        crate::ConnectionCost::AwsRequesterPays
+                    } else {
+                        crate::ConnectionCost::NoCharge
+                    },
                 })
             }
             _ => None,
