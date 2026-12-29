@@ -132,7 +132,7 @@ impl Session {
                 Theme::Boundaries,
                 &["country", "countries", "boundaries", "borders", "boundary"][..],
             ),
-            (Theme::Places, &["places", "cities", "towns"]),
+            (Theme::Places, &["places", "city", "cities", "towns"]),
             (Theme::Roads, &["roads"]),
             (Theme::Rail, &["rail", "railroads", "railways"]),
             (Theme::Coastline, &["coastline", "coastlines", "coast"]),
@@ -210,6 +210,12 @@ mod tests {
                 filters: Default::default(),
             })
         };
+        let cities = propose("Get Natural Earth city points for this world map").unwrap();
+        assert_eq!(cities.candidates.len(), 1);
+        assert_eq!(
+            cities.candidates[0].dataset_id,
+            "natural-earth.ne_110m_populated_places"
+        );
         let p = propose("Get rivers for this world map").unwrap();
         assert_eq!(p.candidates.len(), 1);
         assert_eq!(

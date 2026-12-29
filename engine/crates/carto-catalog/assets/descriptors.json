@@ -824,6 +824,7 @@
       "keywords": [
         "places",
         "populated places",
+        "city",
         "cities",
         "towns",
         "capitals",
@@ -1461,6 +1462,7 @@
       "keywords": [
         "places",
         "populated places",
+        "city",
         "cities",
         "towns",
         "capitals",
@@ -3666,6 +3668,7 @@
         "stability": "stable within a release; Natural Earth may renumber between releases"
       },
       "keywords": [
+        "city",
         "cities",
         "towns",
         "settlements",
