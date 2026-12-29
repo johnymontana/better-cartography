@@ -51,7 +51,21 @@ final class CatalogNaturalEarthSmoke: XCTestCase {
         XCTAssertEqual(model.plan?.area.sourceCrs, "EPSG:4326")
         XCTAssertTrue(model.canAdd, model.addDisabledReason ?? "Missing world plan")
         XCTAssertTrue(document.engine.jobList().isEmpty)
+        let world = try CatalogNaturalEarthComparison.read(document.engine, model.earth.request(for: countries))
+        XCTAssertEqual(world.recommendedMillions, 110)
         try await capture(window, "natural-earth-scales", output)
+        // The regional recommendation must not replace an explicit choice.
+        model.earth.groundKm = 1500
+        model.earth.paperMm = 150
+        let inset = try CatalogNaturalEarthComparison.read(document.engine, model.earth.request(for: countries))
+        XCTAssertEqual(inset.recommendedMillions, 10)
+        XCTAssertNotEqual(inset.rationale, world.rationale)
+        XCTAssertEqual(inset.selectedMillions, 110)
+        XCTAssertEqual(model.plan?.datasetId, world.selected?.datasetId)
+        XCTAssertTrue(document.engine.jobList().isEmpty)
+        try await capture(window, "natural-earth-inset", output)
+        model.earth.groundKm = 40_075
+        model.earth.paperMm = 350
         model.earth.theme = "rivers"
         let rivers = try CatalogNaturalEarthComparison.read(document.engine, model.earth.request(for: countries))
         let riverID = try XCTUnwrap(rivers.selected?.datasetId)
@@ -93,7 +107,34 @@ final class CatalogNaturalEarthSmoke: XCTestCase {
         let report = try CatalogJSON.decode(CatalogOfflineOutcome.self, from: json)
         XCTAssertEqual(report.layerId, layer)
         XCTAssertEqual(report.pinned.map(\.sha256), [digest])
+        controller.zoomToFit(nil)
         try await capture(window, "natural-earth-offline", output)
+        try await captureRivers(document, controller, output)
+    }
+
+    // Window snapshots omit Metal. Read the settled rivers layer after
+    // fitting its extent, with the same non-blank check used for Tetons.
+    @MainActor
+    private func captureRivers(_ document: MapDocument, _ controller: MapWindowController,
+                               _ directory: URL) async throws {
+        let canvas = try XCTUnwrap(controller.canvas?.view as? MapCanvasView)
+        let renderer = try XCTUnwrap(canvas.delegate as? MapCanvasRenderer)
+        let extent = document.engine.viewExtent()
+        var result: Result<NSBitmapImageRep, Error>?
+        renderer.captureSettledTexture = { queue, texture in
+            guard result == nil, renderer.extent == extent, !document.engine.lastFrameWasStale() else { return }
+            result = Result { try SmokeCanvas.image(texture, on: queue) }
+        }
+        defer { renderer.captureSettledTexture = nil }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(60))
+        while result == nil {
+            guard ContinuousClock.now < deadline else { return XCTFail("No settled Natural Earth rivers frame") }
+            canvas.needsDisplay = true
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        let image = try XCTUnwrap(result).get()
+        let png = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+        try png.write(to: directory.appendingPathComponent("natural-earth-rivers.png"), options: .withoutOverwriting)
     }
 
     @MainActor
