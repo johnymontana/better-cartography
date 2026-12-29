@@ -54,6 +54,16 @@ pub const DEFAULT_TRANSFER_CAP: u64 = 256 * 1024 * 1024;
 pub const MAX_CHECKPOINT_ASSETS: usize = 64;
 
 impl TransferBudget {
+    /// The four verified components of this ZIP coexist with its staged
+    /// bytes and any checkpoint blocks until document publication.
+    pub fn include_archive(&mut self, descriptor: &crate::DatasetDescriptor) {
+        if descriptor.provider_id == crate::hydrosheds::PROVIDER
+            && let Some(a) = crate::hydrosheds::archives().get(&descriptor.product)
+        {
+            self.scratch_bytes = self.scratch_bytes.saturating_add(a.expanded);
+        }
+    }
+
     pub fn for_limits(cap: u64, chunk: u64) -> Self {
         TransferBudget {
             requests: 4096,
@@ -105,8 +115,12 @@ impl TransferPlan {
         } else {
             crate::DOWNLOAD_CHUNK_BYTES
         };
-        let checkpoint_budget = (eligible && *credential == crate::CredentialRef::None)
-            .then(|| TransferBudget::for_limits(DEFAULT_TRANSFER_CAP, buffer));
+        let checkpoint_budget =
+            (eligible && *credential == crate::CredentialRef::None).then(|| {
+                let mut budget = TransferBudget::for_limits(DEFAULT_TRANSFER_CAP, buffer);
+                budget.include_archive(descriptor);
+                budget
+            });
         Self {
             unit,
             checkpoint_budget,

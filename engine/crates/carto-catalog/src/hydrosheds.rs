@@ -36,7 +36,7 @@ pub enum Family {
     Lakes,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Archive {
     path: String,
@@ -167,7 +167,7 @@ impl Archive {
         let region = self.region();
         let title = match self.family() {
             Family::Basins(n) => format!("{name} · Level {n:02} · {region}"),
-            Family::Rivers => format!("{name} · {region}"),
+            Family::Rivers => format!("{name} · {region} rivers"),
             Family::Lakes => format!("{name} · Global pour points"),
         };
         let location = self.location();

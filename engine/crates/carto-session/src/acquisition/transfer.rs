@@ -174,6 +174,7 @@ impl Session {
         };
         let scope = scope(self, plan, descriptor)?;
         let mut budget = limits(bounds);
+        budget.include_archive(descriptor);
         if let Some(t) = &plan.transfer
             && matches!(
                 t.unit,

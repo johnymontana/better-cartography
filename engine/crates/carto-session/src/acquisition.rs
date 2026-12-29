@@ -82,6 +82,7 @@ mod ogc_features;
 mod ogc_features_tests;
 mod transfer;
 // WMS/WMTS imagery (#348).
+mod hydrosheds;
 mod lookout;
 mod ogc_imagery;
 #[cfg(test)]
@@ -128,6 +129,7 @@ pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "fixture",
     "natural-earth",
     "gnis",
+    "hydrosheds",
     "copernicus",
     "aws",
     "overture",
@@ -415,6 +417,7 @@ fn problem(path: &str, code: &str, message: impl Into<String>) -> SessionError {
 fn pending_owner(provider_id: &str, stages: &[Stage]) -> &'static str {
     match provider_id {
         "natural-earth" => "#339",
+        "hydrosheds" => "#345",
         "gnis" | "ffla" => "#991",
         "overture" => "#340",
         "copernicus" => "#353",
@@ -1627,6 +1630,10 @@ fn write_working_copy(
     cx: &StageContext<'_>,
 ) -> Result<(PreparedVectorImport, SourceSnapshot, Vec<String>), SessionError> {
     vector.set_source(&delivered.file);
+    let hydro = descriptor.provider_id == carto_catalog::hydrosheds::PROVIDER;
+    if hydro && plan.clip {
+        vector.set_source_window(plan.area.bounds.to_bbox());
+    }
     let mut prepared = vector.prepare().map_err(|error| match error {
         SessionError::Cancelled => SessionError::Cancelled,
         SessionError::PrivatePreparation { message, .. } => AcquisitionFailure::Verify {
@@ -1664,6 +1671,9 @@ fn write_working_copy(
     }
     if count == Some(0) {
         return Err(AcquisitionFailure::NoFeatures.into());
+    }
+    if hydro {
+        transformations.extend(hydrosheds::annotate(&prepared, descriptor)?);
     }
     let mut duplicate_ids = delivered.duplicate_ids;
     if let Some(key) = &descriptor.feature_key {

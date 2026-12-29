@@ -78,6 +78,9 @@ impl AcquisitionRunner for PinnedFilesRunner {
             .into());
         }
         let (location, digest) = &pinned[0];
+        let hydro = (descriptor.provider_id == carto_catalog::hydrosheds::PROVIDER)
+            .then(|| super::hydrosheds::review(descriptor))
+            .transpose()?;
         let transport = location.as_str();
         // Preserve the real release identity in the GNIS fault-server fixture.
         // All HTTP operations, including a HEAD fallback or a range restart,
@@ -92,12 +95,19 @@ impl AcquisitionRunner for PinnedFilesRunner {
             .map(|host| format!("http://{host}/montana.txt"));
         #[cfg(test)]
         let transport = fixture.as_deref().unwrap_or(transport);
+        #[cfg(test)]
+        let local = super::hydrosheds::test_transport(descriptor);
+        #[cfg(test)]
+        let transport = local.as_deref().unwrap_or(transport);
         let client = Client {
             credential: &plan.credential,
         };
 
         cx.enter(Stage::ResolveRelease)?;
         let mut probe = client.probe(cx, transport)?;
+        if let Some(a) = &hydro {
+            super::hydrosheds::check_size(a, probe.length)?;
+        }
 
         cx.enter(Stage::Download)?;
         let file = cx.staging().join(file_name(location));
@@ -105,6 +115,9 @@ impl AcquisitionRunner for PinnedFilesRunner {
             Err(Fetch::Changed) => {
                 // The file changed under us: start it again, once.
                 probe = client.probe(cx, transport)?;
+                if let Some(a) = &hydro {
+                    super::hydrosheds::check_size(a, probe.length)?;
+                }
                 match client.download(cx, transport, &probe, &file) {
                     Err(Fetch::Changed) => {
                         return Err(AcquisitionFailure::Changed {
@@ -133,6 +146,11 @@ impl AcquisitionRunner for PinnedFilesRunner {
                 ),
             }
             .into());
+        }
+        if let Some(a) = hydro {
+            downloaded.asset.sha256 = Some(sha256);
+            downloaded.asset.location = location.clone();
+            return super::hydrosheds::prepare(&a, descriptor, &file, downloaded.asset, cx);
         }
         if descriptor.id == carto_catalog::lookout::DATASET {
             #[cfg(test)]
@@ -504,7 +522,9 @@ impl Client<'_> {
                 continue;
             }
             // An unapproved full file is never a fallback on a tracked job.
-            let limit = if cx.checkpoint.is_some() {
+            let limit = if cx.checkpoint.is_some()
+                || cx.provider_id == carto_catalog::hydrosheds::PROVIDER
+            {
                 requested as usize
             } else if done == 0 {
                 usize::try_from(cap).unwrap_or(usize::MAX)
@@ -580,7 +600,11 @@ impl Client<'_> {
                         total = Some(done);
                     }
                 }
-                200 if done == 0 && (cx.checkpoint.is_none() || total == Some(requested)) => {
+                200 if done == 0
+                    && ((cx.checkpoint.is_none()
+                        && cx.provider_id != carto_catalog::hydrosheds::PROVIDER)
+                        || total == Some(requested)) =>
+                {
                     if etag.is_some() && served_etag.is_some() && served_etag != etag {
                         return Err(Fetch::Changed);
                     }
