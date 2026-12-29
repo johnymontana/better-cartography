@@ -93,6 +93,7 @@ final class CatalogPlanProposal {
     private weak var document: MapDocument?
     private(set) var proposal: CatalogProposalValue?
     private(set) var revision: UInt64?
+    private(set) var runID: UUID?
     var isCardVisible = false
     /// Why Open in Catalog did nothing (an unfinished field), shown on the card.
     private(set) var message: String?
@@ -114,7 +115,7 @@ final class CatalogPlanProposal {
         guard let document, let next = Self.decode(completion) else { return }
         let lifecycle = document.engine.documentLifecycleControl()
         guard !lifecycle.isClosed(), lifecycle.incarnationId() == expectedIncarnation else { return }
-        proposal = next.proposal; revision = next.revision; incarnation = expectedIncarnation
+        proposal = next.proposal; revision = next.revision; runID = completion.key.runID; incarnation = expectedIncarnation
         message = nil; isCardVisible = true
     }
 
@@ -129,7 +130,10 @@ final class CatalogPlanProposal {
 
     func showCard() { if hasCard { isCardVisible = true } }
     func hideCard() { isCardVisible = false }
-    func dismiss() { proposal = nil; revision = nil; message = nil; isCardVisible = false }
+    func dismiss() {
+        if let proposal, let runID { document?.activeChat?.workflowDeclined(proposal.proposalId, run: runID) }
+        proposal = nil; runID = nil; revision = nil; message = nil; isCardVisible = false
+    }
 
     /// The document closed or was replaced: an old proposal never opens.
     func invalidate() { dismiss(); incarnation = nil }
@@ -147,6 +151,11 @@ final class CatalogPlanProposal {
             return false
         }
         Self.apply(proposal, to: catalog)
+        catalog.workflowSource = nil
+        if let review = document.activeChat?.workflow, review.runID == runID,
+           review.catalogProposalID == proposal.proposalId, review.phase == .suggested {
+            catalog.workflowSource = (review.id, proposal.proposalId)
+        }
         message = nil; isCardVisible = false
         return true
     }

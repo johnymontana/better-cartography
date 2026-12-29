@@ -180,6 +180,88 @@ struct NativeAgentChatTests {
         #expect(document.engine.revision() == firstRevision && duplicate.engine.revision() == secondRevision)
     }
 
+    @Test(arguments: ["allow", "deny", "discard", "change"])
+    func workflowRequiresApplyReviewAndExactApproval(_ decision: String) async throws {
+        let root = try directory()
+        let document = MapDocument()
+        defer { document.close() }
+        let name = "Workflow-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = AgentChatSettings(defaults: defaults)
+        settings.mode = .full
+        let layer = try lineFixture(document: document, root: root)
+        let revision = document.engine.revision()
+        let path = root.appending(path: "reviewed.png")
+        let proposal = JSONValue.object(["operation_id": .string("review-places"), "title": .string("Soften line"),
+            "rationale": .string("Compare before applying."), "base_revision": .integer(Int64(revision)),
+            "steps": .array([.object(["operation": .string("layer.opacity.set"), "arguments": .string(JSONValue.object([
+                "layer_id": .string(layer), "opacity": .number(0.65)]).jsonText)])])]).jsonText
+        let args = JSONValue.object(["path": .string(path.path), "format": .string("png"),
+            "width": .integer(1600), "height": .integer(1200), "dpi": .integer(144)]).jsonText
+        let probe = GenerationProbe()
+        let chat = try await model(document: document, root: root.appending(path: "history"), script: [
+            .init(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            .init(steps: [.toolCall(name: "agent_proposal_begin", argumentsJSON: proposal)]),
+            .init(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"output","reason":"export_raster_run"}"#)]),
+            .init(steps: [.toolCall(name: "export_raster_run", argumentsJSON: args)]),
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"outcome":"done","summary":"Finished the export."}"#)])
+        ], probe: probe, settings: settings)
+        #expect(document.installChatPresentationForTesting(chat))
+        chat.composer = "Make this river easier to read"
+        chat.send()
+        try await eventually(model: chat) { !chat.busy && !document.proposalModel.isBusy }
+        let review = try #require(chat.workflow)
+        #expect(review.phase == .waitingForApply && review.layers == [layer])
+        #expect(document.engine.revision() == revision)
+        let run = try #require(review.runID)
+        chat.workflowApplied("wrong", run: run, revision: revision + 1)
+        chat.reviewWorkflow(review.id, document: document)
+        chat.exportWorkflow(review.id, document: document, destination: path)
+        #expect(chat.workflow == review && !chat.busy)
+        if decision == "discard" {
+            await document.proposalModel.discard()
+            #expect(chat.workflow?.phase == .blocked)
+            #expect(document.engine.revision() == revision)
+            #expect(probe.provider?.model.turnsPlayed == 2)
+            return
+        }
+        try #require(document.proposalModel.canApply)
+        await document.proposalModel.apply()
+        let applied = try #require(chat.workflow)
+        #expect(applied.phase == .applied && applied.revision == document.engine.revision())
+        chat.workflowApplied("review-places", run: run, revision: revision + 2)
+        chat.exportWorkflow(review.id, document: document, destination: path)
+        #expect(chat.workflow == applied && !chat.busy, "duplicate callback or missing proof review")
+        if decision == "change" {
+            try document.engine.removeLayer(id: layer)
+            chat.reviewWorkflow(review.id, document: document)
+            #expect(chat.workflow?.phase == .blocked)
+            #expect(probe.provider?.model.turnsPlayed == 2)
+            return
+        }
+        chat.reviewWorkflow(review.id, document: document)
+        #expect(chat.workflow?.phase == .reviewed)
+        chat.exportWorkflow(review.id, document: document, destination: path)
+        try await eventually(model: chat) { chat.approval != nil || !chat.busy }
+        let pending = try #require(chat.approval)
+        #expect(pending.arguments["path"] == .string(path.path))
+        #expect(!FileManager.default.fileExists(atPath: path.path))
+        if decision == "deny" { chat.deny() } else { chat.allow() }
+        try await eventually(model: chat) { !chat.busy }
+        if decision == "deny" {
+            #expect(chat.workflow?.phase == .blocked)
+            #expect(!FileManager.default.fileExists(atPath: path.path))
+        } else {
+            #expect(chat.workflow?.phase == .exported)
+            let job = try #require(document.engine.jobList().first(where: { $0.id == chat.workflow?.exportJobID }))
+            #expect(job.state == .completed && job.idempotencyKey == pending.key.description)
+            #expect(try Data(contentsOf: path).starts(with: [137, 80, 78, 71]))
+        }
+        chat.newConversation()
+        #expect(chat.workflow == nil)
+    }
+
     @Test func reprepareRunsTheTrustedGoalAgainAndReadsTheActualManualWidth() async throws {
         let root = try directory()
         let document = MapDocument(); defer { document.close() }
@@ -714,6 +796,7 @@ private final class FixtureBackend: AgentChatBackend {
     }
     var documentID: String { backend.documentID }
     var documentName: String { backend.documentName }
+    var capabilityScope: AgentCapabilityScope { backend.capabilityScope }
     var incarnation: UUID? { backend.incarnation }
     var nativePreparationInFlight: Bool { backend.nativePreparationInFlight }
     func proposalStaged(_ completion: AgentToolCompletion) { backend.proposalStaged(completion) }
