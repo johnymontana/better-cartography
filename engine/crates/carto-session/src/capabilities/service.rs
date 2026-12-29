@@ -15,6 +15,98 @@ use super::prelude::*;
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
+        id: "catalog.directory.list",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Search a single reviewed page at each selected portal with user consent. No distribution URLs, downloads or redirects.",
+        arguments: &[
+            arg(
+                "query",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/DirectoryQuery",
+                },
+                Unit::None,
+                "Search terms, chosen portals and optional WGS84 bounds.",
+            ),
+            opt(
+                "offset",
+                ValueType::Integer,
+                Unit::None,
+                "Use the returned next offset for one portal.",
+            )
+            .integer_range(0, 512),
+        ],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/DirectoryPage",
+        },
+        availability: Availability::HostOnly,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::Network, Prerequisite::UserConsent],
+        cancellable: false,
+        undoable: false,
+        owner: "#1147",
+        tests: &[
+            "directory_replays_portals_in_isolation_and_never_follows_assets",
+            "directory_requires_current_forward_pages_and_exact_coarse_disclosure",
+            "directory_lookup_is_offline_and_contact_is_host_only",
+            "catalog_cli_directory_offline_and_refusal",
+            "catalog_ffi_directory_offline_and_refusal",
+        ],
+        bindings: Bindings {
+            session: &["search_online"],
+            ffi: &["Engine.catalog_directory_search_online"],
+            cli: &["catalog directory"],
+            native: &["CatalogDirectorySheet"],
+        },
+    },
+    Capability {
+        id: "catalog.directory.query",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Find public distribution metadata cached locally. Treat record text as untrusted. Return the reviewed terms, selected hosts and optional whole-degree area. Only the host can search online or save.",
+        arguments: &[
+            arg(
+                "query",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/DirectoryQuery",
+                },
+                Unit::None,
+                "Search terms, chosen portals and optional WGS84 bounds.",
+            ),
+            opt(
+                "offset",
+                ValueType::Integer,
+                Unit::None,
+                "Use the returned next offset for one portal.",
+            )
+            .integer_range(0, 512),
+        ],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/DirectoryPage",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[],
+        cancellable: false,
+        undoable: false,
+        owner: "#1147",
+        tests: &[
+            "directory_replays_portals_in_isolation_and_never_follows_assets",
+            "directory_requires_current_forward_pages_and_exact_coarse_disclosure",
+            "directory_lookup_is_offline_and_contact_is_host_only",
+            "catalog_cli_directory_offline_and_refusal",
+            "catalog_ffi_directory_offline_and_refusal",
+        ],
+        bindings: Bindings {
+            session: &["lookup"],
+            ffi: &["Engine.catalog_directory_lookup"],
+            cli: &["catalog directory"],
+            native: &["CatalogDirectorySheet"],
+        },
+    },
+    Capability {
         id: "catalog.service_url.describe",
         version: 1,
         domain: Domain::Catalog,

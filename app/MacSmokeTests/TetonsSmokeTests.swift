@@ -187,6 +187,46 @@ private struct Journey {
         try await wait("Connections sheet did not close") { window.attachedSheet == nil }
     }
 
+    /// Exercise the isolated cache through the visible sheet. This replay
+    /// has no authority to use a real account or contact a portal.
+    func inspectDirectory(_ sample: MapDocument, model: CatalogSearchModel, window: NSWindow) async throws {
+        let config = try XCTUnwrap(ProcessInfo.processInfo.environment["CARTO_CONFIG_DIR"])
+        guard URL(fileURLWithPath: config).standardizedFileURL.path == root.appending(path: "source-test").standardizedFileURL.path else {
+            throw Failure("Public catalogs require the isolated smoke configuration")
+        }
+        let engine = sample.engine
+        let before = engine.revision()
+        let review = model.directory
+        model.openDirectory(terms: "trails")
+        try await wait("Open cached public catalogs") { window.attachedSheet != nil && review.control == nil }
+        XCTAssertTrue(review.online.isEmpty)
+        XCTAssertEqual(review.pages.map(\.portal), [.canada, .arcgis, .earthSearch])
+        XCTAssertEqual(review.pages.map { $0.records.count }, [1, 1, 0])
+        let record = try XCTUnwrap(review.pages.first?.records.first, review.error ?? "Missing cached record")
+        let item = try XCTUnwrap(record.distributions.first)
+        XCTAssertEqual(item.format, "MapServer")
+        XCTAssertFalse(item.saved)
+        review.selected = item.id
+        try await Task.sleep(for: .milliseconds(500))
+        try capture(try XCTUnwrap(window.attachedSheet), "catalog-directory")
+        review.save(engine, distribution: item)
+        try await wait("Save public reference") { !review.saving }
+        XCTAssertNil(review.error)
+        review.search(engine, saved: true)
+        try await wait("Read saved public reference") { review.control == nil }
+        let saved = try XCTUnwrap(review.pages.first?.records.first?.distributions.first)
+        XCTAssertTrue(saved.saved)
+        XCTAssertEqual(saved.id, item.id)
+        review.selected = saved.id
+        review.save(engine, distribution: saved)
+        try await wait("Remove public reference") { !review.saving && review.control == nil }
+        XCTAssertTrue(review.pages.allSatisfy { $0.records.isEmpty })
+        XCTAssertNil(review.error)
+        XCTAssertEqual(engine.revision(), before)
+        model.showingDirectory = false
+        try await wait("Close public catalogs") { window.attachedSheet == nil }
+    }
+
     func run() async throws {
         guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
               NSApp.delegate is AppDelegate, NSDocumentController.shared.documents.isEmpty else {
@@ -283,6 +323,7 @@ private struct Journey {
         XCTAssertEqual(sample.engine.revision(), beforeSearch)
         try await Task.sleep(for: .milliseconds(500))
         try capture(window, "catalog-sentinel-c1")
+        try await inspectDirectory(sample, model: catalog, window: window)
         controller.showMap()
         window.setFrame(searchFrame, display: true)
         try await inspectConnections(sample, window)
