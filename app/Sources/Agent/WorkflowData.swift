@@ -15,9 +15,13 @@ struct WorkflowData: Codable, Equatable, Sendable {
         var confirmedGoal: String { "Get " + roles.map(\.rawValue).joined(separator: " and ") + " for this map" }
 
         init?(_ goal: String) {
-            guard PhaseRouter.isCatalogDataRequest(.init(text: goal)) else { return nil }
+            // Saved-source and transfer questions use the offline Catalog
+            // inspections, even when they mention trails or elevation.
+            guard PhaseRouter.isCatalogDataRequest(.init(text: goal)),
+                  !PhaseRouter.prefersCatalogAssistant(goal) else { return nil }
             let words = goal.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
             let split = words.firstIndex { ["for", "in", "near", "around", "here", "within"].contains($0) } ?? words.endIndex
+            guard split > 1 else { return nil }
             let inputs = Set(words[1..<split]).subtracting(["and", "data", "the", "some"])
             let trails = ["trails", "trail", "paths", "path"]
             let elevation = ["elevation", "terrain", "dem"]

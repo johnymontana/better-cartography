@@ -59,8 +59,16 @@ for line in sys.stdin:
     if request['type']=='start':
         print(json.dumps({'protocol':1,'type':'ready','document_id':'transport-only','provider_kind':'mock','prerequisite_unavailable':False}),flush=True)
     elif request['type']=='turn':
+        index = request['index']
         Path(sys.argv[2]).write_text('waiting for CLI Stop')
     elif request['type']=='stop':
+        # The running turn can end before the actor drains the Stop request.
+        print(json.dumps({'protocol':1,'type':'turn_ready','index':index}))
+        print(json.dumps({'protocol':1,'type':'done','task_id':'a-first','outcome':'refused',
+            'package':'final.bcarto','document_id':'transport-only','saved_revision':0,'tool_calls':0,
+            'has_in_flight_effect':False,'unknown_effect':False,'provider_kind':'mock',
+            'generation_started':True,'metadata':{'schema_version':1,'provider_kind':'mock','hardware':{}},
+            'verified_tool_artifact':'tools.jsonl','verified_tool_artifact_sha256':'test','verified_tool_records':0}))
         break
 "#).unwrap();
     std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -117,6 +125,16 @@ for line in sys.stdin:
         serde_json::from_slice(&std::fs::read(output.join("suite-result.json")).unwrap()).unwrap();
     assert_eq!(aggregate["task_count"], 2);
     assert_eq!(aggregate["failed"], 2);
+    let first = output.join("a-first");
+    let result: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(first.join("result.json")).unwrap()).unwrap();
+    assert_eq!(result["qualification"], "unqualified");
+    assert_eq!(result["passed"], false);
+    assert!(!first.join("runner-done.json").exists());
+    let partial: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(first.join("partial.json")).unwrap()).unwrap();
+    assert_eq!(partial["outcome"], "refused");
+    assert_eq!(partial["saved_revision"], 0);
     let unattempted: serde_json::Value =
         serde_json::from_slice(&std::fs::read(output.join("b-unattempted/result.json")).unwrap())
             .unwrap();

@@ -59,7 +59,10 @@ final class TerrainWorkspaceController {
     var contourInfo: ContourSourceInfo?
     var classInfo: ClassSourceInfo?
     var classRequest = MetadataRequest()
-    var active = false
+    private(set) var active = false
+    // A hidden recipe still owns its form and requests. In particular, removing
+    // the Contour/Class form triggers onDisappear and discards its staged job.
+    private(set) var mounted = false
     @ObservationIgnored private var manifest: CapabilityManifest?
     @ObservationIgnored var onChoose: ((TerrainWorkspaceRecipe, String?) -> Void)?
     @ObservationIgnored var onClose: (() -> Void)?
@@ -143,8 +146,19 @@ final class TerrainWorkspaceController {
         } catch { issue = CatalogText.message(error) }
     }
 
+    func present(_ choice: TerrainWorkspaceRecipe?, sourceID: String?) {
+        if !mounted || choice != nil || sourceID != nil {
+            select(choice ?? recipe, sourceID: sourceID)
+        }
+        mounted = true
+        active = true
+    }
+
+    func hide() { active = false }
+
     func retire() {
         active = false
+        mounted = false
         editor?.shutdown()
         editor = nil
         classRequest.cancel()
@@ -183,7 +197,7 @@ private struct TerrainRecipeEditor: View {
     @Bindable var workspace: TerrainWorkspaceController
     private var document: MapDocument { workspace.document }
     var body: some View {
-        if workspace.active {
+        if workspace.mounted {
             ScrollView([.horizontal, .vertical]) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(workspace.recipe.rawValue).font(.title2.bold())
