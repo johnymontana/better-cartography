@@ -3135,6 +3135,15 @@ mod tests {
     }
 
     #[test]
+    fn catalog_cli_search_ignores_overture_edition_digits() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let text = format!("Show penguins from {}.", carto_catalog::OVERTURE_RELEASE);
+        let raw = run_lines(&["search", &text, "--json"]);
+        let page: CatalogSearchPage = serde_json::from_str(&raw[0]).unwrap();
+        assert_eq!(page.total, 0);
+    }
+
+    #[test]
     fn catalog_cli_offline_search_prints_sentinel_2_as_the_app_gets_it() {
         let _denied = carto_data::http::NetworkDenied::enter();
         let CatalogAction::Search { offline, .. } = action(&["search", "sentinel", "--offline"])

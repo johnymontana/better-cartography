@@ -109,9 +109,9 @@ impl Session {
             }
             Frozen::Unsupported { envelope, .. } => envelope,
         };
-        let requested_retired =
-            carto_catalog::OvertureReleaseReview::without_retired_edition(&request.text).is_some();
-        let words = proposal_words(&request.text);
+        let (content, edition) = carto_catalog::OvertureReleaseReview::query_parts(&request.text);
+        let requested_retired = edition == Some(carto_catalog::RETIRED_OVERTURE_RELEASE);
+        let words = proposal_words(&content);
         request
             .filters
             .validate(Some(&frozen))
@@ -198,7 +198,7 @@ impl Session {
             proposal_id: proposal_id(&request.text, &words, &frozen, &plan_ids),
             unmatched: unmatched_words(&words, &hits),
             uncovered: uncovered_words(&words, &hits, &reasons),
-            not_searched: unsearched_words(&request.text),
+            not_searched: unsearched_words(&content),
             text: request.text,
             words,
             filters: request.filters,
@@ -248,6 +248,29 @@ mod tests {
             area: AreaKind::MapExtent,
             dataset_ids: vec![],
         }
+    }
+
+    #[test]
+    fn proposal_separates_literal_editions_from_the_subject() {
+        let s = Session::new("Edition lookup");
+        let missing = s
+            .catalog_propose(request(&format!(
+                "Show penguins from {}.",
+                carto_catalog::OVERTURE_RELEASE
+            )))
+            .unwrap();
+        assert!(missing.candidates.is_empty());
+        assert_eq!(missing.unmatched, ["penguins"]);
+        let mut req = request(&format!(
+            "buildings_{}",
+            carto_catalog::RETIRED_OVERTURE_RELEASE
+        ));
+        req.filters.availability = Some(carto_catalog::ListingStatus::Review);
+        let found = s.catalog_propose(req).unwrap();
+        assert_eq!(found.words, ["buildings"]);
+        assert_eq!(found.candidates[0].dataset_id, "overture.buildings");
+        assert!(found.candidates[0].release_review.is_some());
+        assert!(s.job_list().is_empty());
     }
 
     #[test]

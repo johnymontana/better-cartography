@@ -2559,6 +2559,51 @@ fn search_requires_evidence_for_the_subject_of_a_question() {
 }
 
 #[test]
+fn overture_edition_digits_do_not_match_unrelated_products() {
+    for id in [OVERTURE_RELEASE, RETIRED_OVERTURE_RELEASE] {
+        assert!(search(&format!("Show penguins from {id}.")).hits.is_empty());
+        let result = search(&format!("buildings_{id}"));
+        assert_eq!(result.hits[0].dataset_id, "overture.buildings");
+        assert!(result.hits.iter().all(|h| {
+            h.matched
+                .iter()
+                .all(|m| !m.term.bytes().all(|b| b.is_ascii_digit()))
+        }));
+    }
+    let current = search(OVERTURE_RELEASE);
+    assert!(!current.hits.is_empty());
+    assert!(
+        current
+            .hits
+            .iter()
+            .all(|hit| hit.release_id == OVERTURE_RELEASE)
+    );
+    let both = search(&format!(
+        "buildings {OVERTURE_RELEASE} {RETIRED_OVERTURE_RELEASE}"
+    ));
+    assert_eq!(both.hits[0].listing, ListingStatus::Review);
+
+    // Ordinary numbers, versions and longer IDs retain their original meaning.
+    for text in [
+        "Admin 0",
+        "Sentinel-2",
+        "v2026.09",
+        "2026-09-23.10",
+        "v2026-12-16.0",
+    ] {
+        let (content, edition) = OvertureReleaseReview::query_parts(text);
+        assert_eq!(content, text);
+        assert!(edition.is_none());
+    }
+    assert!(
+        search("Admin 0")
+            .hits
+            .iter()
+            .any(|hit| hit.matched.iter().any(|m| m.term == "0"))
+    );
+}
+
+#[test]
 fn retired_editions_require_review_before_filtering_and_paging() {
     let catalog = Catalog::bundled();
     let old = RETIRED_OVERTURE_RELEASE;

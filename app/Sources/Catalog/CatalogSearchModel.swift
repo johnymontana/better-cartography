@@ -399,9 +399,7 @@ final class CatalogSearchModel {
         if filters.datasetIds.isEmpty {
             terms = [searchText, categoryWords]
             if current != nil {
-                terms += CatalogKeywordInterpreter.tokens(query).filter {
-                    $0.wholeMatch(of: #/[0-9]{4}-[0-9]{2}-[0-9]{2}\.[0-9]+/#) != nil
-                }
+                terms += CatalogKeywordInterpreter.editions(in: query)
             }
         } else if let retired = current?.releaseHint {
             // Named proposals keep every exact ID. Only the verified

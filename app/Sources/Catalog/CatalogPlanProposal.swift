@@ -62,6 +62,7 @@ struct CatalogProposalCandidate: Codable, Equatable, Identifiable, Sendable {
 /// no dataset matched them, and the card names them.
 enum CatalogProposalChips {
     static func interpretation(of proposal: CatalogProposalValue) -> CatalogQueryInterpretation {
+        let editions = CatalogKeywordInterpreter.editions(in: proposal.text)
         let matched = Set(proposal.candidates.flatMap { $0.matched.map(\.term) })
         let words = proposal.words.filter(matched.contains)
         let data = words.filter(CatalogKeywordInterpreter.collectionWords.contains)
@@ -72,7 +73,7 @@ enum CatalogProposalChips {
             categories: CatalogQueryInterpretation.terms(categories, limit: CatalogQueryInterpretation.maxCategories),
             area: area(proposal.areaRequest),
             releaseHint: proposal.candidates.compactMap { $0.releaseReview?.retired }
-                .first { CatalogKeywordInterpreter.tokens(proposal.text).contains($0) }, unresolved: [])
+                .first { editions.contains($0) }, unresolved: [])
     }
 
     /// The area hint of the proposal's area: only the map extent, which the

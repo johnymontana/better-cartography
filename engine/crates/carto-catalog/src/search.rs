@@ -324,8 +324,9 @@ impl Catalog {
         words: &[String],
         filters: &SearchFilters,
         area: Option<&Area>,
-        requested_retired: bool,
+        edition: Option<&str>,
     ) -> Vec<Ranked<'_>> {
+        let requested_retired = edition == Some(crate::RETIRED_OVERTURE_RELEASE);
         let count = self.providers.iter().map(|p| p.descriptors().len()).sum();
         let mut masks = vec![[0u64; FIELDS.len()]; count];
         for (i, word) in words.iter().enumerate() {
@@ -389,10 +390,18 @@ impl Catalog {
                 continue;
             }
             let retired = retired_match(descriptor, requested_retired);
-            // A bare edition ID identifies the products with a reviewed
-            // replacement. A named proposal always keeps all its exact IDs.
-            if requested_retired && words.is_empty() && filters.dataset_ids.is_empty() && !retired {
-                continue;
+            // A bare edition identifies products in that release or those
+            // with a reviewed replacement. Named proposals retain their IDs.
+            if words.is_empty() && filters.dataset_ids.is_empty() {
+                if requested_retired && !retired {
+                    continue;
+                }
+                if edition == Some(crate::OVERTURE_RELEASE)
+                    && (descriptor.provider_id != crate::OVERTURE_PROVIDER_ID
+                        || descriptor.release.id != crate::OVERTURE_RELEASE)
+                {
+                    continue;
+                }
             }
             let status = listing(descriptor, retired);
             if !filters.matches_listing(descriptor, area, status) {
@@ -456,7 +465,8 @@ impl Catalog {
             return Vec::new();
         }
         let mut matched = 0;
-        self.ranked(words, filters, Some(area), requested_retired)
+        let edition = requested_retired.then_some(crate::RETIRED_OVERTURE_RELEASE);
+        self.ranked(words, filters, Some(area), edition)
             .into_iter()
             .filter(|row| {
                 let new = row.matched & !matched;
@@ -483,8 +493,8 @@ impl Catalog {
         if request.text.len() > 4096 {
             return Err(SearchError::Text);
         }
-        let remaining = crate::OvertureReleaseReview::without_retired_edition(&request.text);
-        let mut words = search_words(remaining.as_deref().unwrap_or(&request.text));
+        let (content, edition) = crate::OvertureReleaseReview::query_parts(&request.text);
+        let mut words = search_words(&content);
         let mut seen = std::collections::BTreeSet::new();
         words.retain(|w| seen.insert(w.clone()));
         if words.len() > 64 {
@@ -516,7 +526,7 @@ impl Catalog {
             }
             None => request.offset,
         };
-        let rows = self.ranked(&words, &request.filters, area, remaining.is_some());
+        let rows = self.ranked(&words, &request.filters, area, edition);
         let total = rows.len() as u32;
         let mut terms = BTreeMap::new();
         let mut title_match = false;
