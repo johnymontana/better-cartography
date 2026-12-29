@@ -3,6 +3,27 @@ import Dispatch
 import Foundation
 import Synchronization
 
+/// A host-only restriction on one ordinary run. This grants no permissions.
+/// Approval still happens via the original keyed request and engine policy.
+public enum WorkflowRunStep: Sendable, Equatable {
+    case design(revision: UInt64)
+    case png(revision: UInt64, path: String)
+
+    func admits(_ operation: String, arguments: String, revision: UInt64) -> Bool {
+        switch self {
+        case .design(let expected):
+            return expected == revision && operation == "agent.proposal.begin"
+        case .png(let expected, let path):
+            guard expected == revision, operation == "export.raster.run",
+                  let args = try? JSONValue.parse(arguments), let file = args["path"]?.stringValue,
+                  file.utf8.elementsEqual(path.utf8) else { return false }
+            return args["format"] == .string("png")
+                && args["world_file"]?.boolValue != true && args["terrain_layer"] == nil
+                && args["extent"] == nil && (args["extent_mode"] ?? .string("current_view")) == .string("current_view")
+        }
+    }
+}
+
 /// The per-run state every tool call of the bridge shares (#502, #564): the revision the
 /// agent last saw, the next idempotency key and the run's engine queue. #329 creates one
 /// per agent run and calls `ToolBridge.beginTurn()` before each turn.
@@ -27,6 +48,8 @@ public final class TurnContext: Sendable {
     struct State {
         var lastKnownRevision: UInt64
         var proposalRequired = false
+        var workflowStep: WorkflowRunStep?
+        var issuedWorkflowAction = false
         var labelOverlapRequired = false
         var catalogLookouts = false
         var catalogTransfer = false
@@ -77,12 +100,30 @@ public final class TurnContext: Sendable {
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
     var requiresCatalogPlan: Bool { state.withLock { $0.catalogPlanRequired } }
+    func requireWorkflowStep(_ step: WorkflowRunStep) {
+        state.withLock {
+            $0.workflowStep = step
+            if case .design = step { $0.proposalRequired = true }
+        }
+    }
+
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String) -> Outcome? {
         if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, transfer: catalogTransfer, gebco: catalogGebco).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             return .denied(reasonCode: "catalog.plan_only", scope: row.id,
                 diagnostic: catalogGebco ? "Read the selected layer with catalog.gebco.describe only. No new data or export is needed." : "A data request proposes catalog plans with catalog.proposal.get; only the user adds data, from the catalog.")
+        }
+        if row.kind != "inspect", let step = state.withLock({ $0.workflowStep }) {
+            guard step.admits(row.id, arguments: argumentsJSON, revision: lastKnownRevision),
+                  state.withLock({ state in
+                      if state.issuedWorkflowAction { return false }
+                      state.issuedWorkflowAction = true
+                      return true
+                  }) else {
+                return .denied(reasonCode: "workflow.review_required", scope: row.id,
+                    diagnostic: "The action is outside this reviewed step or already issued. Return to the user.")
+            }
         }
         guard requiresProposal else { return nil }
         if row.kind == "inspect" || ["agent.proposal.begin", "agent.proposal.begin_labels", "agent.proposal.cancel", "agent.proposal.retry"].contains(row.id) { return nil }
