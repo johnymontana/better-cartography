@@ -242,6 +242,11 @@ the cached description. **Add to Map** starts the transfer.
    Add the NWI **Image dates** layer alongside **NWI wetlands** to check
    the imagery year. Aerial interpretation requires field verification.
 
+Refresh previews can compare stations, watershed boundaries, flowlines and
+wetlands by source ID. For a new observation period, confirm the stations,
+measurement and dates again. Add image dates separately because the service
+may reassign image record IDs.
+
 The Assistant can propose “Show streamflow in this watershed last month”
 using the selected polygon or a confirmed map extent. Its plan lists the
 confirmed IDs, dates and units. Only **Add to Map** starts a transfer.

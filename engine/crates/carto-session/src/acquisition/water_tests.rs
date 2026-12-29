@@ -285,3 +285,25 @@ fn water_conflicting_station_and_retired_project_cannot_silently_replace_data() 
     assert_eq!(server.requests().len(), 3);
     assert!(s.list_layers().is_empty());
 }
+
+#[test]
+fn water_refresh_rechecks_stations_and_never_replays_unconfirmed_measurements() {
+    let server = FaultServer::start();
+    let mut s = setup(&server);
+    for id in [STATIONS, READINGS, WBD, IMAGERY] {
+        let plan = s.catalog_plan(request(id)).unwrap();
+        let layer = add(&mut s, plan).unwrap().layer;
+        let calls = server.requests().len();
+        let before = s.project_json().unwrap();
+        let result = s.run_refresh_preview(&layer.id, Default::default(), Default::default());
+        if matches!(id, READINGS | IMAGERY) {
+            assert!(result.is_err());
+            assert_eq!(server.requests().len(), calls);
+        } else {
+            result.unwrap();
+            assert!(server.requests().len() > calls);
+            assert!(s.discard_staged_refresh(None));
+        }
+        assert_eq!(s.project_json().unwrap(), before);
+    }
+}
