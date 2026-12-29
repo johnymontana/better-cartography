@@ -209,6 +209,7 @@ impl Session {
             area,
             layer_name: None,
             service_options: Some(ServiceOptions {
+                water: None,
                 overture: None,
                 survey: Some(Survey {
                     choice,
