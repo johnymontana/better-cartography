@@ -152,6 +152,11 @@ public struct PhaseRanking: Sendable {
         return selected.compactMap { catalog.tool(named: CapabilityManifest.toolName(for: $0)) }
     }
 
+    func adviceTools(for phase: ToolPhase, request: RoutingRequest) -> [ManifestTool] {
+        let ranked = proposalTools(for: phase, request: request, limit: PhaseRouter.maximumDomainTools)
+        return ranked.filter { $0.row.kind == "inspect" }
+    }
+
     func proposalTools(for phase: ToolPhase, request: RoutingRequest, limit: Int, labelOverlap: Bool = false) -> [ManifestTool] {
         if labelOverlap || PhaseRouter.isLabelOverlapRequest(request) {
             // A comparison inspection replaces one slot, never adds a sixth.
@@ -194,6 +199,9 @@ public struct PhaseRanking: Sendable {
         let words = Self.words(of: text)
         var reads: [String] = []
         func add(_ id: String) { if !reads.contains(id) { reads.append(id) } }
+        if StyleRequest(text).emphasis {
+            add("style.simple.get"); add("layer.style.get"); add("label.override.list")
+        }
         if needsLabelPlacement(words) {
             add("label.preview.render")
             add("label.placed.list")
@@ -278,6 +286,20 @@ public struct PhaseRouter: Sendable {
     /// The control tools, then the phase's domain tools for the request.
     public func tools(for phase: ToolPhase, request: RoutingRequest) -> [any Tool] {
         controlTools + domainTools(for: phase, request: request).map { $0 as any Tool }
+    }
+
+    /// Give the first relevant inspection one existing slot immediately after
+    /// delivery. Leave the remaining slots, explicit citations, requested tool
+    /// phase and the prerequisite layer read under the normal ranking rules.
+    func prioritizingInspections(_ ids: [String], phase: ToolPhase, request: RoutingRequest) -> RoutingRequest {
+        let candidates = ranking.candidates(for: phase)
+        guard ranking.citedRows(in: request.text).isEmpty,
+              let first = ids.first(where: { id in
+                  candidates.contains { $0.id == id && $0.isImplemented && $0.kind == "inspect" }
+              }) else { return request }
+        var ranked = request
+        ranked.requestedOperationIDs.insert(first)
+        return ranked
     }
 
     public func domainTools(for phase: ToolPhase, request: RoutingRequest) -> [ManifestTool] {
@@ -503,7 +525,7 @@ extension PhaseRouter {
             .replacingOccurrences(of: #"`[^`]*`"#, with: " ", options: .regularExpression)
         let descriptive = " " + unquoted.split { !$0.isLetter && !$0.isNumber }.joined(separator: " ") + " "
         let subjective = ["title treatments", "layout variants", "two treatments", "two variants", "easier to read", "more readable", "improve", "better", "beautify", "polish", "clean up", "redesign", "looks good", "look good", "more professional", "design a", "restyle", "simplify the map", "nicer", "stand out", "clearer"]
-        if subjective.contains(where: { descriptive.contains(" " + $0 + " ") }) { return .proposal }
+        if StyleRequest(text).emphasis || subjective.contains(where: { descriptive.contains(" " + $0 + " ") }) { return .proposal }
         if isLabelOverlapRequest(request) { return .proposal }
         if readPrefixes.contains(where: text.hasPrefix) { return .direct }
         if text.isEmpty || !request.requestedOperationIDs.isEmpty { return .direct }

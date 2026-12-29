@@ -653,6 +653,14 @@
           },
           "default": []
         },
+        "prompt_checks": {
+          "description": "Optional restrictions on the skills and operations used for each prompt.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PromptCheck"
+          },
+          "default": []
+        },
         "assertions": {
           "type": "array",
           "items": {
@@ -717,6 +725,47 @@
         "id",
         "version",
         "sha256"
+      ]
+    },
+    "PromptCheck": {
+      "description": "Negative checks use the original prompt index, including across approvals.",
+      "type": "object",
+      "properties": {
+        "turn_index": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "exact_skill_reads": {
+          "description": "Reject any read beyond this prompt's required identities, including repeats.",
+          "type": "boolean",
+          "default": false
+        },
+        "forbidden_skill_ids": {
+          "description": "Reject even an unobserved read of these IDs at any version.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "forbidden_operations": {
+          "description": "Reject attempts at these operations, including refused attempts.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "inspect_only": {
+          "description": "Reject every operation outside the manifest's read-only inspection rows.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "turn_index"
       ]
     },
     "Budgets": {
