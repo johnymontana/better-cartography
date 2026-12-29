@@ -26,12 +26,24 @@ struct StudioGeographyTests {
         let original = try #require(doc.state.layers.first?.id)
         doc.state.selectedLayerIDs = [original]
         let edit = GeographicEditModel(document: doc)
+        let reading = edit.load()
+        #expect(edit.status == "Reading layer…")
+        edit.stop()
+        await reading?.value
+        #expect(edit.status == "Loading stopped. Choose Reload to read this layer.")
         await edit.load()?.value
         #expect(edit.isFork)
         #expect(edit.reviewBlock != nil)
         edit.draft.key = "route_id"
         edit.draft.name = "Pass · Local"
         #expect(edit.reviewBlock == nil)
+        let checking = edit.preview()
+        #expect(edit.status == "Checking the draft…")
+        edit.stop()
+        await checking?.value
+        #expect(edit.status == "Preview stopped. Your draft is unchanged.")
+        #expect(edit.review == nil)
+        #expect(edit.draft.key == "route_id")
         await edit.preview()?.value
         let revision = doc.engine.revision()
         edit.discard()
@@ -52,6 +64,17 @@ struct StudioGeographyTests {
         await edit.preview()?.value
         #expect(edit.review == nil)
         #expect(!edit.apply())
+        #expect(edit.message?.contains("Y") == true)
+        let forkRevision = doc.engine.revision()
+        edit.draft.x = "13"
+        edit.draft.y = "43"
+        await edit.preview()?.value
+        #expect(edit.message != nil)
+        #expect(edit.review == nil)
+        #expect(!edit.apply())
+        #expect(edit.draft.x == "13" && edit.draft.y == "43")
+        #expect(doc.engine.revision() == forkRevision)
+        edit.draft.x = "14"
         edit.draft.y = "44"
         await edit.preview()?.value
         #expect(edit.review != nil)
@@ -60,6 +83,7 @@ struct StudioGeographyTests {
         await edit.preview()?.value
         #expect(edit.review == nil)
         #expect(edit.draft.vertexText == "-")
+        #expect(edit.message?.contains("Vertex") == true)
         edit.draft.vertexText = "2"
         edit.draft.x = "15"
         #expect(edit.review == nil)
@@ -80,6 +104,8 @@ struct StudioGeographyTests {
         let other = MapDocument()
         defer { other.close() }
         try other.read(from: package, ofType: "com.bettercartography.bcarto.project")
+        // Mirror makeWindowControllers in a hostless test.
+        other.state.refresh(from: other.engine)
         other.state.selectedLayerIDs = [edit.layerID]
         let reopened = GeographicEditModel(document: other)
         await reopened.load()?.value

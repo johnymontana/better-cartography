@@ -61,8 +61,7 @@ final class BoardPresentation {
     @ObservationIgnored var labelBounds: CGRect?
     @ObservationIgnored var choose: (BoardTool) -> Void = { _ in }
     @ObservationIgnored var drawOnPage: () -> Void = {}
-    @ObservationIgnored var layoutAvailableForDrawing: () -> Bool = { false }
-    var layoutAvailable: Bool { layoutAvailableForDrawing() }
+    var layoutAvailable = false
     @ObservationIgnored var viewScale: (Double) -> Void = { _ in }
     @ObservationIgnored var locate: () -> Void = {}
     @ObservationIgnored var focus: () -> Void = {}
@@ -214,7 +213,6 @@ struct BoardContext: View {
                     if let layer = document.state.layers.first(where: { $0.id == document.state.selectedLayerID }),
                        layer.kind == "vector", document.state.selectedLayerIDs.count == 1 {
                         Button("Edit Geography in \(layer.name)…") { document.showGeographicFeatures(nil) }
-                        Button("Scale Representations…") { document.showScaleRepresentations(nil) }
                     } else {
                         Text("Select one vector layer in Workbench to edit its geography.")
                     }

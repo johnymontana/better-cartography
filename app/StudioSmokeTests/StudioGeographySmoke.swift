@@ -59,6 +59,11 @@ extension StudioSmokeTests {
             for _ in 0..<40 where model.request.isLoading { try await sample.settle() }
         }
 
+        let board = try XCTUnwrap(controller.canvas?.board)
+        controller.layoutPreferenceChanged(enabled: false)
+        XCTAssertFalse(board.layoutAvailable)
+        controller.layoutPreferenceChanged(enabled: true)
+        XCTAssertTrue(board.layoutAvailable)
         let edit = try await open()
         XCTAssertTrue(edit.isFork)
         XCTAssertNotNil(edit.reviewBlock)
@@ -78,7 +83,16 @@ extension StudioSmokeTests {
         XCTAssertNil(edit.review)
         XCTAssertFalse(edit.apply())
         XCTAssertNotNil(edit.message)
+        edit.draft.x = "13"
+        edit.draft.y = "43"
+        await edit.preview()?.value
+        XCTAssertNil(edit.review)
+        XCTAssertFalse(edit.apply())
+        XCTAssertNotNil(edit.message)
+        XCTAssertEqual(edit.draft.y, "43")
+        XCTAssertEqual(doc.engine.revision(), forkRevision)
         try await capture("geography-invalid")
+        edit.draft.x = "15"
         edit.draft.y = "44"
         await edit.preview()?.value
         XCTAssertNotNil(edit.review)
@@ -96,7 +110,14 @@ extension StudioSmokeTests {
         undo.undo()
         try await sample.resize(800, 500)
         doc.state.selectedLayerIDs = [edit.layerID]
+        XCTAssertTrue(controller.switchStudio(to: .workbench))
+        if controller.overlay != .layers { controller.toggleLayersSidebar(nil) }
+        XCTAssertEqual(controller.overlay, .layers)
+        let command = NSMenuItem(title: "Geographic Features", action: #selector(MapDocument.showGeographicFeatures(_:)), keyEquivalent: "")
+        XCTAssertTrue(doc.validateMenuItem(command))
         let compact = try await open()
+        XCTAssertNil(controller.overlay)
+        XCTAssertFalse(doc.validateMenuItem(command))
         XCTAssertEqual(compact.selected?.geometry, first.geometry)
         XCTAssertTrue(compact.beginExtension())
         compact.draft.x = "16"
