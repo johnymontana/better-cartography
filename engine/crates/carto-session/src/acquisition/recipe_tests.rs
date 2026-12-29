@@ -497,9 +497,9 @@ fn recipe_missing_role_requires_keep_completed() {
     let mut s = session(&server);
     let dir = tempfile::tempdir().unwrap();
     let mut recipe = test_recipe();
-    recipe
-        .roles
-        .push(role("land", "overture.land_cover", "Land Cover"));
+    let mut optional = role("land", "overture.land_cover", "Land Cover");
+    optional.required = false;
+    recipe.roles.push(optional);
     let mut providers: Vec<Box<dyn carto_catalog::Provider>> =
         Catalog::from_json(carto_catalog::BUNDLED_DESCRIPTORS)
             .unwrap()

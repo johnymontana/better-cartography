@@ -148,8 +148,7 @@ pub struct RecipePlanRole {
     pub role: String,
     pub title: String,
     pub dataset_id: String,
-    /// The role's acquisition plan; `None` only when the dataset is not in
-    /// this build's catalog.
+    /// Absent for local reuse, missing datasets and omitted roles.
     pub plan: Option<AcquisitionPlan>,
     /// Why the role cannot be acquired; `Some` puts it in `missing_roles`.
     pub missing: Option<String>,
@@ -160,13 +159,14 @@ impl RecipePlanRole {
         !self.required && self.choice == Some(RecipeChoice::Omit)
     }
     /// Old recipes with no override keep their stable plan ids.
-    fn identity(&self) -> (String, Option<String>) {
+    fn identity(&self, area: &Area) -> (String, Option<String>) {
         let id = self.plan.as_ref().map(|p| p.plan_id.clone());
         if self.choice.is_none() && self.local.is_none() {
             return (self.role.clone(), id);
         }
-        let evidence = serde_json::to_vec(&(&self.choice, &self.local, &self.dataset_id, &id))
-            .expect("role identity");
+        let evidence =
+            serde_json::to_vec(&(&self.choice, &self.local, &self.dataset_id, &id, area))
+                .expect("role identity");
         (
             self.role.clone(),
             Some(format!("{:x}", Sha256::digest(evidence))),
@@ -210,8 +210,8 @@ pub struct RecipePlan {
     pub stages: Vec<String>,
     /// Known only when every runnable role's download estimate is.
     pub total_download_bytes: Estimate<u64>,
-    /// `fits && (missing_roles.is_empty() || keep_completed)` and at least
-    /// one role can run.
+    /// Fits with no required gap, at least one included layer, and
+    /// no missing optional source unless keeping completed layers.
     pub acquirable: bool,
     /// The bundle date of the descriptors the role plans were made from.
     pub cached_on: String,
@@ -247,7 +247,7 @@ impl RecipePlan {
     /// The id the plan's contents give ([`recipe_plan_id`]).
     pub fn expected_id(&self) -> String {
         let roles: Vec<(String, Option<String>)> =
-            self.roles.iter().map(RecipePlanRole::identity).collect();
+            self.roles.iter().map(|r| r.identity(&self.area)).collect();
         recipe_plan_id(
             &self.recipe_id,
             self.recipe_version,
@@ -358,7 +358,7 @@ impl BasemapRecipe {
                     self.id, role.role
                 ));
             }
-            if is_elevation(&role.dataset_id) {
+            if options.iter().any(|id| is_elevation(id)) {
                 elevation += 1;
             }
         }
@@ -454,6 +454,12 @@ mod tests {
                 let d = catalog
                     .describe(&role.dataset_id)
                     .unwrap_or_else(|| panic!("{} names {}", recipe.id, role.dataset_id));
+                for id in &role.alternatives {
+                    let alt = catalog
+                        .describe(id)
+                        .unwrap_or_else(|| panic!("{} names {}", recipe.id, id));
+                    assert_eq!(alt.elevation.is_some(), d.elevation.is_some());
+                }
                 elevation += usize::from(d.elevation.is_some());
             }
             assert!(elevation <= 1, "{}", recipe.id);

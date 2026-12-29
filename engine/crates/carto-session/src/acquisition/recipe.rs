@@ -1147,11 +1147,7 @@ fn assemble_plan(
             ),
         }
     };
-    let required_gap = roles.iter().any(|r| {
-        r.required
-            && r.missing.is_some()
-            && (r.choice.is_some() || recipe.scale_denominator.is_some())
-    });
+    let required_gap = roles.iter().any(|r| r.required && r.missing.is_some());
     let acquirable = fits
         && !required_gap
         && (missing_roles.is_empty() || keep_completed)
