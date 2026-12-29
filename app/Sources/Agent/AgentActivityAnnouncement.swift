@@ -61,7 +61,7 @@ final class AgentActivityToolbarHost: NSHostingView<AgentActivityToolbarView> {
         incarnation = document.engine.documentLifecycleControl().incarnationId()
         setContentHuggingPriority(.defaultLow, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .horizontal)
-        widthAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
+        widthAnchor.constraint(greaterThanOrEqualToConstant: 94).isActive = true
         widthAnchor.constraint(lessThanOrEqualToConstant: 260).isActive = true
         heightAnchor.constraint(equalToConstant: 32).isActive = true
     }

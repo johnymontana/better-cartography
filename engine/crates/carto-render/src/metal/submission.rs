@@ -292,6 +292,41 @@ mod tests {
         assert_eq!(live.load(Ordering::Acquire), 0);
     }
     #[test]
+    fn idle_canvas_can_retire_completed_work_without_another_frame() {
+        use crate::metal::{MetalRenderer, offscreen::Offscreen};
+        use crate::scene::ViewTransform;
+        let Some(gpu) = Offscreen::for_test("idle_canvas_can_retire_completed_work") else {
+            return;
+        };
+        let texture = gpu.texture(2, 2);
+        let target = gpu.target(&texture);
+        // SAFETY: the offscreen device, queue and texture live through readback.
+        let mut renderer = unsafe { MetalRenderer::new(target.device, target.queue) }.unwrap();
+        let budget = Budget::new(4096);
+        let mut context = renderer.take_context().unwrap();
+        unsafe {
+            super::super::draw_into(
+                &mut context,
+                &target,
+                &fixture(),
+                None,
+                None,
+                ViewTransform::IDENTITY,
+            )
+        }
+        .unwrap();
+        let info = budget.reserve(1024).unwrap().transfer_to_flush();
+        context.flush(&info);
+        assert!(context.submit(skia_safe::gpu::SyncCpu::No));
+        renderer.put_context(context);
+        // Wait behind the submission on the same queue, as the smoke host does.
+        assert_eq!(gpu.read_rgba(&texture), vec![255; 16]);
+        renderer.poll_completed_work();
+        assert_eq!(budget.stats().used_bytes, 0);
+        assert_eq!(renderer.contexts_created(), 1);
+        assert!(renderer.context.is_some());
+    }
+    #[test]
     fn native_context_completion_and_abandonment_release_transferred_allowance() {
         use crate::metal::{MetalRenderer, offscreen::Offscreen};
         use crate::scene::ViewTransform;

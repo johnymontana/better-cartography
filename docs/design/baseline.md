@@ -1,6 +1,6 @@
 # Consolidated design baseline — v0.4
 
-**2026-12-28 · Studio replacement.** [Milestone 20](studio-roadmap.md) is unscheduled. Use [Studio v1](../../design/studio-v1/README.md) and [ST-01–17](studio.md) for that milestone. Existing milestone work retains its designated references. The historical adoption decisions remain traceable below.
+**2026-12-28 · Studio replacement.** [Milestone 20](studio-roadmap.md) is active. Use [Studio v1](../../design/studio-v1/README.md) and [ST-01–17](studio.md) for that milestone. Existing milestone work retains its designated references. The historical adoption decisions remain traceable below.
 
 Date: 2026-10-15; v0.3 2026-10-16 (native concept adopted). Owner/tracker: #698. This is the entry point for the design workstream, not a replacement for PLAN.md, ADRs or engineering acceptance.
 
@@ -57,7 +57,7 @@ Use the following precedence: current explicit owner scope decisions → current
 | Integrated | #704 / design/integrated-v0.1 and reviews/698-integrated-review.md | Reviewed cross-workflow direction with simulated persistence; no native qualification. |
 | Native readiness | #704 / reviews/698-native-readiness.md | Source-based handoff into #726 → #727; implementation not performed here. |
 | Native concept | design/native-v0.2 · boards/ · reviews/698-native-adoption-plan.md | Existing milestone reference. D1–D6 remain recorded in the October plan. |
-| Studio | [studio-v1](../../design/studio-v1/README.md) · [adoption](studio.md) | Full UI replacement target for unscheduled milestone 20. |
+| Studio | [studio-v1](../../design/studio-v1/README.md) · [adoption](studio.md) | Full UI replacement target for milestone 20. |
 
 Earlier package headers saying “not approved” record their original review state. This register records the subsequent acceptance of direction without claiming blanket detailed approval. No histories or package heads are rewritten. Cite exact path, commit and requirement ID; similar seed IDs are not aliases.
 
