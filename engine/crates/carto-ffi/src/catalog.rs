@@ -84,6 +84,36 @@ impl Engine {
         encoded(serde_json::to_string(&plan))
     }
 
+    /// Offline library references. No grant, path, URL or credential.
+    pub fn catalog_library_query(
+        &self,
+        scope: String,
+        text: String,
+        offset: u32,
+        include_disabled: bool,
+    ) -> Result<String, EngineError> {
+        let page =
+            self.with(|s| s.catalog_library_query(&scope, &text, offset, include_disabled))?;
+        encoded(serde_json::to_string(&page))
+    }
+
+    /// The native host has reviewed the selection or reference edit.
+    pub fn catalog_library_edit(
+        &self,
+        scope: String,
+        version: String,
+        edit_json: String,
+    ) -> Result<bool, EngineError> {
+        let edit =
+            serde_json::from_str(&edit_json).map_err(|e| invalid("catalog library edit", e))?;
+        self.with(|s| s.catalog_library_edit(&scope, &version, edit))
+    }
+
+    /// Host only. This token can be resolved only with a matching local grant.
+    pub fn catalog_folder_bookmark(&self, id: String) -> Result<String, EngineError> {
+        self.with(|s| s.catalog_folder_bookmark(&id))
+    }
+
     /// The rectangle in the map CRS that holds `bounds` (lon/lat degrees,
     /// `west < east`): what Go to Place frames and the coverage preview
     /// outlines for a place (#56). `None` when it reaches beyond the map
@@ -251,16 +281,40 @@ impl Engine {
         provider_profile: String,
         secret: String,
     ) -> Result<(), EngineError> {
+        self.set_scoped_catalog_credential(profile_id, provider_profile, secret, None)
+    }
+
+    /// Host only. The destination is Keychain metadata, never an endpoint
+    /// supplied by a model, document or provider response.
+    pub fn set_scoped_catalog_credential(
+        &self,
+        profile_id: String,
+        provider_profile: String,
+        secret: String,
+        destination_host: Option<String>,
+    ) -> Result<(), EngineError> {
         let secret = carto_session::Secret::new(secret).map_err(credential_error)?;
         CREDENTIALS
-            .set(
+            .set_scoped(
                 ConnectionProfile {
                     profile_id,
                     provider_profile,
                 },
                 secret,
+                destination_host,
             )
             .map_err(credential_error)
+    }
+
+    /// Single user-requested connection test. No provider response body
+    /// crosses this boundary, including an authentication refusal.
+    pub fn test_catalog_connection(
+        &self,
+        profile_id: String,
+        destination_host: String,
+    ) -> Result<bool, EngineError> {
+        let check = self.with(|s| s.prepare_connection_check(&profile_id, &destination_host))?;
+        Ok(check.run()?)
     }
 
     /// Disconnect: forget `profile_id`'s secret (the app also deletes its
@@ -468,6 +522,62 @@ mod tests {
             engine
                 .catalog_registry_status("unknown.product".into())
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn catalog_ffi_search_filters_and_cursor_refusals() {
+        let engine = Engine::new();
+        let revision = engine.revision();
+        let mut request = json!({"text":"1 m DEM","limit":1,"filters":{"role":"elevation"}});
+        let page: CatalogSearchPage =
+            serde_json::from_str(&engine.catalog_search(request.to_string()).unwrap()).unwrap();
+        assert_eq!(page.hits[0].dataset_id, "usgs.3dep-1m");
+        request["cursor"] = json!(page.next_cursor.unwrap());
+        let reply = engine.catalog_search(request.to_string()).unwrap();
+        let direct = engine
+            .with(|s| s.catalog_search(serde_json::from_value(request.clone()).unwrap()))
+            .unwrap();
+        assert_eq!(direct.offset, 1);
+        assert_eq!(reply, serde_json::to_string(&direct).unwrap());
+        request["filters"] = json!({"role":"services"});
+        assert!(engine.catalog_search(request.to_string()).is_err());
+        assert_eq!(engine.revision(), revision);
+        assert!(engine.job_list().is_empty());
+    }
+
+    #[test]
+    fn catalog_ffi_library_matches_saved_references() {
+        let e = Engine::new();
+        let query = || {
+            let text = e
+                .catalog_library_query("project".into(), "".into(), 0, false)
+                .unwrap();
+            serde_json::from_str::<carto_catalog::library::LibraryPage>(&text).unwrap()
+        };
+        let before = query();
+        let save = json!({"operation":"save","dataset_ids":["overture.places"]}).to_string();
+        assert!(
+            e.catalog_library_edit("project".into(), before.version.clone(), save.clone())
+                .unwrap()
+        );
+        assert!(
+            e.catalog_library_edit("project".into(), before.version, save)
+                .is_err()
+        );
+        let after = query();
+        assert_eq!(
+            after.items[0].dataset_id.as_deref(),
+            Some("overture.places")
+        );
+        assert!(
+            e.catalog_folder_bookmark(after.items[0].id.to_string())
+                .is_err()
+        );
+        assert_eq!(
+            after,
+            e.with(|s| s.catalog_library_query("project", "", 0, false))
+                .unwrap()
         );
     }
 
@@ -1122,6 +1232,25 @@ mod tests {
         gate.release();
         assert_eq!(done.state, crate::jobs::JobState::Cancelled, "{done:?}");
         assert_eq!(engine.project_json().unwrap(), before);
+    }
+
+    #[test]
+    fn ffi_connection_check_refuses_unreviewed_destinations_without_disclosing_input() {
+        let engine = Engine::new();
+        let canary = "ffi-1144-private";
+        let error = engine
+            .test_catalog_connection("missing".into(), format!("public.example/key/{canary}"))
+            .unwrap_err();
+        assert!(!error.to_string().contains(canary));
+        let invalid = engine
+            .set_scoped_catalog_credential(
+                "test-1144".into(),
+                "fixture".into(),
+                canary.into(),
+                Some("public.example".into()),
+            )
+            .unwrap_err();
+        assert!(!invalid.to_string().contains(canary));
     }
 
     /// #338: a profile set through one engine is listed (names only) and

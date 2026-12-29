@@ -56,8 +56,11 @@ public final class TurnContext: Sendable {
         var workflowStep: WorkflowRunStep?
         var issuedWorkflowAction = false
         var labelOverlapRequired = false
+        var catalogRightsIDs: [String]?
         var catalogLookouts = false
+        var catalogHealth = false
         var catalogTransfer = false
+        var catalogLibrary = false
         var catalogSurvey = false
         var catalogPlanRequired = false
         var catalogNamedArea = false
@@ -69,7 +72,7 @@ public final class TurnContext: Sendable {
     /// Only host request routing may tighten this latch. Phase-switch text and
     /// discovery never loosen it for an already admitted run.
     func requireProposal(for request: RoutingRequest, ranking: PhaseRanking) {
-        if state.withLock({ $0.catalogPlanRequired || $0.pageSetupRequired }) { return }
+        if state.withLock({ $0.catalogPlanRequired || $0.pageSetupRequired || $0.catalogRightsIDs != nil }) { return }
         if ranking.collaborationRoute(for: request) == .proposal {
             state.withLock {
                 $0.proposalRequired = true
@@ -81,20 +84,25 @@ public final class TurnContext: Sendable {
     /// proposal, and it never adds data. Only the trusted host goal sets this
     /// latch (`requireRoute(forGoal:ranking:)`); model-authored `switch_phase`
     /// text goes through `requireProposal` alone and cannot set it.
+    var catalogLibrary: Bool { state.withLock { $0.catalogLibrary } }
     var catalogLookouts: Bool { state.withLock { $0.catalogLookouts } }
+    var catalogHealth: Bool { state.withLock { $0.catalogHealth } }
     var catalogTransfer: Bool { state.withLock { $0.catalogTransfer } }
     var catalogSurvey: Bool { state.withLock { $0.catalogSurvey } }
 
     func requireCatalogPlan(forGoal request: RoutingRequest, ranking: PhaseRanking) {
         guard PhaseRouter.isCatalogDataRequest(request), ranking.catalog.manifest.row(id: "catalog.proposal.get") != nil else { return }
         let words = PhaseRouter.catalogRequestText(request).split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        let asksForHealth = words.contains { ["availability", "available", "retired", "health", "registry"].contains($0) }
         let asksForLookouts = words.contains { ["gnis", "lookout", "lookouts"].contains($0) }
         state.withLock {
             if !$0.proposalRequired {
                 $0.catalogPlanRequired = true
                 $0.catalogNamedArea = $0.catalogNamedArea || PhaseRouter.needsCatalogAreaReview(request)
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
+                $0.catalogHealth = $0.catalogHealth || asksForHealth
                 $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
+                $0.catalogLibrary = $0.catalogLibrary || PhaseRouter.asksForLibrary(words)
                 $0.catalogSurvey = $0.catalogSurvey || PhaseRouter.asksForSurvey(words)
             }
         }
@@ -102,6 +110,11 @@ public final class TurnContext: Sendable {
     /// The trusted host goal's routes: the catalog route first, then the
     /// map-proposal route, which the catalog latch excludes.
     func requireRoute(forGoal request: RoutingRequest, ranking: PhaseRanking) {
+        if requiresCatalogRights { return }
+        if let ids = PhaseRouter.catalogRightsInspections(request), !requiresCatalogPlan, !requiresProposal {
+            state.withLock { $0.catalogRightsIDs = ids }
+            return
+        }
         let style = StyleRequest(request.text)
         if style.constraintOnly { state.withLock { $0.constraintOnly = true } }
         if style.textFrameOnly { state.withLock { $0.textFrameOnly = true } }
@@ -119,6 +132,19 @@ public final class TurnContext: Sendable {
         requireCatalogPlan(forGoal: request, ranking: ranking)
         requireProposal(for: request, ranking: ranking)
     }
+    var requiresCatalogRights: Bool { state.withLock { $0.catalogRightsIDs != nil } }
+
+    /// nil selects ordinary routing. An unavailable inspection in a restricted
+    /// host scope never expands this route to proposal or action tools.
+    func catalogRightsTools(_ ranking: PhaseRanking) -> [ManifestTool]? {
+        guard let ids = state.withLock({ $0.catalogRightsIDs }) else { return nil }
+        return ids.compactMap { id in
+            guard let tool = ranking.catalog.tool(named: CapabilityManifest.toolName(for: id)),
+                  tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }
+            return tool
+        }
+    }
+
     var requiresAdviceOnly: Bool { state.withLock { $0.adviceOnly } }
     var requiresPageSetup: Bool { state.withLock { $0.pageSetupRequired } }
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
@@ -143,6 +169,15 @@ public final class TurnContext: Sendable {
 
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String,
                               pageEdit: PageComposition.Edit? = nil) -> Outcome? {
+        if let ids = state.withLock({ $0.catalogRightsIDs }), !ids.contains(row.id) || row.kind != "inspect" || !row.isImplemented {
+            return .denied(reasonCode: "catalog.rights_only", scope: row.id,
+                diagnostic: "Inspect the selected layer’s saved source. Only the user can change connections or record licence terms in Catalog.")
+        }
+        if requiresCatalogRights, row.id == "catalog.source.describe",
+           (try? JSONValue.parse(argumentsJSON))?["selected_rights_only"]?.boolValue != true {
+            return .denied(reasonCode: "catalog.selection_required", scope: row.id,
+                diagnostic: "Use the single current layer_id from host.selection.get with selected_rights_only set to true.")
+        }
         if requiresPageSetup && row.kind != "inspect" {
             guard let pageEdit, pageEdit.operation == row.id,
                   ["page.tree.add", "art.frame.add"].contains(row.id),
@@ -168,13 +203,13 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "style.preserve_labels", scope: row.id,
                 diagnostic: "Propose only the requested feature paint with style.simple.set. Leave labels and manual overrides intact.")
         }
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, transfer: catalogTransfer, survey: catalogSurvey).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             return .denied(reasonCode: "catalog.plan_only", scope: row.id,
                 diagnostic: "A data request proposes catalog plans with catalog.proposal.get; only the user adds data, from the catalog.")
         }
-        if requiresCatalogPlan, ["catalog.proposal.get", "catalog.elevation_products.query"].contains(row.id),
+        if requiresCatalogPlan, ["catalog.proposal.get", "catalog.comparison.get", "catalog.elevation_products.query"].contains(row.id),
            state.withLock({ $0.catalogNamedArea }) {
             let args = try? JSONValue.parse(argumentsJSON)
             guard state.withLock({ $0.catalogMapConfirmed }), args?["area"]?.stringValue == "map_extent" else {

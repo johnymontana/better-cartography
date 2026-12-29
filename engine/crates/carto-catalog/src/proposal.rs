@@ -23,9 +23,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::area::{Area, AreaKind};
-use crate::catalog::{MatchReason, SearchHit, tokens};
+use crate::catalog::{MatchReason, SearchHit};
 use crate::descriptor::{DatasetDescriptor, Geometry, LicenceStatus, NetworkDisclosure};
 use crate::plan::{AcquisitionPlan, Blocker, CredentialRef, Estimates, PlanRequest};
+use crate::search::search_words;
 
 /// The most datasets one proposal plans (as a comparison holds at most
 /// three, CAT-01).
@@ -146,6 +147,8 @@ pub struct ProposalRequest {
     /// empty chooses them from the search.
     #[serde(default)]
     pub dataset_ids: Vec<String>,
+    #[serde(default)]
+    pub filters: crate::SearchFilters,
 }
 
 /// A proposed set of acquisition plans, none of them run.
@@ -177,6 +180,8 @@ pub struct CatalogProposal {
     pub cached_on: String,
     /// The datasets planned, best first; empty when no word matched.
     pub candidates: Vec<ProposalCandidate>,
+    #[serde(default)]
+    pub filters: crate::SearchFilters,
 }
 
 /// One dataset of a proposal: what it is, why it matched, and its plan.
@@ -256,7 +261,7 @@ impl ProposalCandidate {
 /// each once, in order.
 fn content_words(text: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
-    for word in tokens(text) {
+    for word in search_words(text) {
         if PROPOSAL_STOP_WORDS.contains(&word.as_str())
             || !word.chars().any(char::is_alphabetic)
             || words.contains(&word)
@@ -360,6 +365,8 @@ mod tests {
         Catalog::bundled()
             .search(
                 &SearchRequest {
+                    filters: Default::default(),
+                    cursor: None,
                     text: words.join(" "),
                     area: None,
                     limit: crate::MAX_SEARCH_LIMIT,
@@ -367,6 +374,7 @@ mod tests {
                 },
                 None,
             )
+            .unwrap()
             .hits
     }
 

@@ -38,7 +38,10 @@ mod proposal;
 mod provider;
 mod recipe;
 pub mod registry;
+mod rights;
+pub use rights::{EditionRights, PublicationReview, UseDecision};
 mod s1m;
+mod search;
 mod service;
 mod snapshot;
 mod stac;
@@ -62,7 +65,10 @@ pub use compare::{
     COMPARE_MAX, COMPARE_MIN, CompareRequest, Comparison, ComparisonEntry,
     OBSERVED_COLLECTION_EXTENT, OBSERVED_NOT_IN_DESCRIPTOR, comparison_entry,
 };
-pub use connection::{CatalogConnections, ConnectionProfile, is_profile_id};
+pub use connection::{
+    CatalogConnections, ConnectionCost, ConnectionProfile, ConnectionScope, ConnectionUse,
+    is_profile_id,
+};
 pub use copernicus::{
     COPERNICUS_GLO30_BASE, COPERNICUS_INDEX_RELEASE, COPERNICUS_MAX_TILES, COPERNICUS_PROVIDER_ID,
     COPERNICUS_TILE_INDEX, CopernicusTileIndex, TileCell, copernicus_rebased,
@@ -86,6 +92,7 @@ pub use plan::{
     Estimates, PlanRequest, RESULT_CLIPPED_WORKING_COPY, SCENES_NOT_CHOSEN, Stage,
     UNTIL_SCENES_CHOSEN, plan_id, plan_id_full, plan_id_with, plan_id_with_extras,
 };
+pub use search::{CoverageMatch, ListingStatus, SearchError, SearchFilters, SearchRole};
 // The assistant's catalog plan proposal (#362, CAT-07).
 pub use proposal::{
     CatalogProposal, PROPOSAL_MAX_CANDIDATES, PROPOSAL_MAX_TEXT, PROPOSAL_MAX_WORDS,
@@ -116,6 +123,7 @@ pub use stac::*;
 pub use ogc_imagery::*;
 // A provider of the loopback fixture pack, for running #336's job in tests.
 mod fixture;
+pub mod library;
 pub use fixture::{
     FIXTURE_ASSET_BYTES, FIXTURE_ASSET_PATH, FIXTURE_ASSET_SHA256, FIXTURE_DATASET_ID,
     FIXTURE_FEATURE_COUNT, FIXTURE_KEYED_ASSET_PATH, FIXTURE_KEYED_DATASET_ID, FIXTURE_PROVIDER_ID,
@@ -191,6 +199,8 @@ struct CatalogSchemas {
     area_outline: AreaOutline,
     compare_request: CompareRequest,
     comparison: Comparison,
+    library_page: library::LibraryPage,
+    library_edit: library::LibraryEdit,
     proposal_request: ProposalRequest,
     proposal: CatalogProposal,
 }
