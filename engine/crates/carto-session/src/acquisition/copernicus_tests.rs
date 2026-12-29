@@ -1107,50 +1107,132 @@ fn copernicus_rejects_an_ignored_range_at_the_headers() {
     }
 }
 
+fn serve_glo90_tile(
+    dir: &std::path::Path,
+    server: &FaultServer,
+    cell: TileCell,
+) -> (std::path::PathBuf, String, u64) {
+    use carto_catalog::CopernicusProduct::Glo90;
+    use gdal::raster::{Buffer, RasterCreationOptions};
+    use gdal::spatial_ref::SpatialRef;
+    use gdal::{DriverManager, Metadata};
+    let name = Glo90.tile_name(cell);
+    let [width, height] = Glo90.size(cell).map(|v| v as usize);
+    let path = dir.join(format!("{name}.tif"));
+    let options =
+        RasterCreationOptions::from_iter(["TILED=YES", "BLOCKXSIZE=256", "BLOCKYSIZE=256"]);
+    let mut ds = DriverManager::get_driver_by_name("GTiff")
+        .unwrap()
+        .create_with_band_type_with_options::<f32, _>(&path, width, height, 1, &options)
+        .unwrap();
+    ds.set_spatial_ref(&SpatialRef::from_epsg(4326).unwrap())
+        .unwrap();
+    ds.set_metadata_item("AREA_OR_POINT", "Point", "").unwrap();
+    let dx = 1. / width as f64;
+    let dy = 1. / height as f64;
+    ds.set_geo_transform(&[
+        f64::from(cell.lon) - dx / 2.,
+        dx,
+        0.,
+        f64::from(cell.lat) + 1. + dy / 2.,
+        0.,
+        -dy,
+    ])
+    .unwrap();
+    let values = (0..width * height)
+        .map(|i| (i as f32 - (width / 2) as f32) / 8.)
+        .collect();
+    let mut buffer = Buffer::new((width, height), values);
+    ds.rasterband(1)
+        .unwrap()
+        .write((0, 0), (width, height), &mut buffer)
+        .unwrap();
+    ds.close().unwrap();
+    let data = std::fs::read(&path).unwrap();
+    let route = format!("/{name}/{name}.tif");
+    let size = data.len() as u64;
+    server.set_resource(&route, Resource::new(data, ETAG, "image/tiff"));
+    (path, route, size)
+}
+
+/// Each side gets a distinct plan. The post at 180° belongs to W180.
+/// Only the reported coverage clamps the half-post outside the world.
+#[test]
+fn copernicus_date_line_reviews_acquire_only_the_chosen_side() {
+    use carto_catalog::{GeographicBounds, TerrainOptionsRequest};
+    let dir = tempfile::tempdir().unwrap();
+    let server = FaultServer::start();
+    let routes =
+        [179, -180].map(|lon| serve_glo90_tile(dir.path(), &server, TileCell { lat: 65, lon }).1);
+    let mut s = Session::new("Date line");
+    s.set_crs("EPSG:4326").unwrap();
+    s.set_catalog_copernicus_base_url(Some(&server.base_url()))
+        .unwrap();
+    let request = TerrainOptionsRequest {
+        area: AreaKind::TypedBounds {
+            bounds: GeographicBounds {
+                west: 179.98,
+                east: -179.98,
+                south: 65.02,
+                north: 65.03,
+            },
+        },
+        max_download_bytes: Some(64 * 1024 * 1024),
+        zoom: None,
+        bare_earth: false,
+        require_known_datum: true,
+    };
+    let options = s.catalog_terrain_options(request).unwrap();
+    assert_eq!(options.parts.len(), 2);
+    assert!(options.choices[1].eligible);
+    assert!(server.requests().is_empty());
+    for (index, bounds) in options.parts.into_iter().enumerate() {
+        let plan = s
+            .catalog_plan_with_limit(
+                PlanRequest {
+                    dataset_id: "copernicus.glo-90".into(),
+                    area: AreaKind::TypedBounds { bounds },
+                    area_rule: Default::default(),
+                    layer_name: None,
+                    clip: true,
+                    credential: CredentialRef::None,
+                    zoom: None,
+                    service_options: None,
+                    ogc_imagery: None,
+                },
+                Some(options.max_download_bytes),
+            )
+            .unwrap();
+        let before = server.requests().len();
+        let outcome = s
+            .run_acquisition(plan, JobRequest::default(), AcquisitionOptions::default())
+            .unwrap()
+            .into_new()
+            .unwrap();
+        let actual = outcome.snapshot.delivered_area.unwrap();
+        assert!(actual.is_valid(), "{actual:?}");
+        if index == 1 {
+            assert_eq!(actual.west, -180.);
+        }
+        assert!(server.requests().len() > before);
+        assert!(
+            server.requests()[before..]
+                .iter()
+                .all(|r| r.route == routes[index])
+        );
+    }
+    assert_eq!(s.list_layers().len(), 2);
+}
+
 /// A native point tile with deliberately separate blocks. The 50° seam
 /// belongs to the southern tile. The northern tile uses wider columns.
 #[test]
 fn copernicus_glo90_native_windows_keep_seam_posts_and_valid_zero() {
-    use carto_catalog::CopernicusProduct::Glo90;
     use carto_core::terrain::TerrainLocation;
-    use gdal::raster::{Buffer, RasterCreationOptions};
-    use gdal::spatial_ref::SpatialRef;
-    use gdal::{Dataset, DriverManager, Metadata};
+    use gdal::{Dataset, Metadata};
     let dir = tempfile::tempdir().unwrap();
     let server = FaultServer::start();
-    let mut full = Vec::new();
-    for lat in [49, 50] {
-        let cell = TileCell { lat, lon: 0 };
-        let name = Glo90.tile_name(cell);
-        let [width, height] = Glo90.size(cell).map(|v| v as usize);
-        let path = dir.path().join(format!("{name}.tif"));
-        let options =
-            RasterCreationOptions::from_iter(["TILED=YES", "BLOCKXSIZE=256", "BLOCKYSIZE=256"]);
-        let mut ds = DriverManager::get_driver_by_name("GTiff")
-            .unwrap()
-            .create_with_band_type_with_options::<f32, _>(&path, width, height, 1, &options)
-            .unwrap();
-        ds.set_spatial_ref(&SpatialRef::from_epsg(4326).unwrap())
-            .unwrap();
-        ds.set_metadata_item("AREA_OR_POINT", "Point", "").unwrap();
-        let dx = 1. / width as f64;
-        let dy = 1. / height as f64;
-        ds.set_geo_transform(&[-dx / 2., dx, 0., lat as f64 + 1. + dy / 2., 0., -dy])
-            .unwrap();
-        let values = (0..width * height)
-            .map(|i| (i as f32 - (width / 2) as f32) / 8.)
-            .collect();
-        let mut buffer = Buffer::new((width, height), values);
-        ds.rasterband(1)
-            .unwrap()
-            .write((0, 0), (width, height), &mut buffer)
-            .unwrap();
-        ds.close().unwrap();
-        let data = std::fs::read(&path).unwrap();
-        let route = format!("/{name}/{name}.tif");
-        full.push((path, route.clone(), data.len() as u64));
-        server.set_resource(&route, Resource::new(data, ETAG, "image/tiff"));
-    }
+    let full = [49, 50].map(|lat| serve_glo90_tile(dir.path(), &server, TileCell { lat, lon: 0 }));
     let mut s = Session::new("Post spacing");
     s.set_crs("EPSG:4326").unwrap();
     s.set_view_extent(Bbox::new(0.49, 49.99, 0.51, 50.01))

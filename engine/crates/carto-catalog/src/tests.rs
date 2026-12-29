@@ -1329,6 +1329,29 @@ fn copernicus_index_lists_the_release() {
     );
 }
 
+#[test]
+fn copernicus_requires_a_known_vertical_reference_for_both_grids() {
+    let mut bundle: Value = serde_json::from_str(BUNDLED_DESCRIPTORS).unwrap();
+    for descriptor in bundle["descriptors"].as_array_mut().unwrap() {
+        if descriptor["provider_id"] == "copernicus" {
+            descriptor["elevation"]["vertical_reference"] = json!("unknown");
+        }
+    }
+    let catalog = Catalog::from_json(&bundle.to_string()).unwrap();
+    for id in ["copernicus.glo-30", "copernicus.glo-90"] {
+        let refused = catalog
+            .plan(&request(id), area(7.52, 46.10, 7.62, 46.22))
+            .unwrap();
+        assert!(!refused.acquirable);
+        assert!(
+            refused
+                .blockers
+                .iter()
+                .any(|b| b.reason().contains("EGM2008"))
+        );
+    }
+}
+
 /// An area over open ocean has no tile: blocked before anything is sent.
 #[test]
 fn copernicus_all_ocean_area_is_blocked() {

@@ -205,7 +205,14 @@ pub(crate) fn prepare_terrain_working_copy(
                 .ok_or_else(|| verify(format!("{} has no north-up grid", tile.location)))?;
             (tile.path.clone(), extent)
         };
-        let extent = GeographicBounds::from_bbox(extent);
+        let mut extent = GeographicBounds::from_bbox(extent);
+        if descriptor.provider_id == carto_catalog::COPERNICUS_PROVIDER_ID {
+            // RasterPixelIsPoint extends the outer pixel edges half a post
+            // west and north of the first sample. Preserve the transform,
+            // but keep snapshot longitude/latitude within the legal domain.
+            extent.west = extent.west.max(-180.);
+            extent.north = extent.north.min(90.);
+        }
         delivered_area = Some(match delivered_area {
             None => extent,
             Some(u) => GeographicBounds {

@@ -74,7 +74,17 @@ fn check_grid(
         )));
     }
     let bounds = cell.bounds();
-    if extent.min_x < bounds.west - dx
+    if ![
+        dx,
+        dy,
+        extent.min_x,
+        extent.min_y,
+        extent.max_x,
+        extent.max_y,
+    ]
+    .iter()
+    .all(|v| v.is_finite())
+        || extent.min_x < bounds.west - dx
         || extent.max_x > bounds.east + dx
         || extent.min_y < bounds.south - dy
         || extent.max_y > bounds.north + dy
@@ -83,8 +93,8 @@ fn check_grid(
     }
     let [w, h] = product.size(cell);
     let subset = fixture
-        && facts.size[0] < w
-        && facts.size[1] < h
+        && product == CopernicusProduct::Glo30
+        && matches!(facts.size, [8, 8] | [512, 512])
         && extent.max_x - extent.min_x < 1.
         && extent.max_y - extent.min_y < 1.;
     if !subset
@@ -322,5 +332,46 @@ impl TerrainRunner for CopernicusRunner {
             encoding: None,
             mosaic: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use carto_core::Bbox;
+
+    #[test]
+    fn copernicus_refuses_a_half_post_shift_or_false_zero_nodata() {
+        let product = CopernicusProduct::Glo30;
+        let cell = TileCell { lat: 50, lon: 1 };
+        let (dx, dy) = (1. / 2400., 1. / 3600.);
+        let mut facts = GridFacts {
+            bands: 1,
+            size: [2400, 3600],
+            block_size: Some((1024, 1024)),
+            point: true,
+            scale: None,
+            offset: None,
+            band_type: Some("Float32".into()),
+            epsg: Some(4326),
+            extent: Some(Bbox::new(
+                1. - dx / 2.,
+                50. + dy / 2.,
+                2. - dx / 2.,
+                51. + dy / 2.,
+            )),
+            pixel: Some([dx, dy]),
+            nodata: None,
+            unit: None,
+        };
+        assert_eq!(check_grid(&facts, product, cell, false).unwrap(), [dx, dy]);
+        facts.nodata = Some(0.);
+        assert!(check_grid(&facts, product, cell, false).is_err());
+        facts.nodata = None;
+        facts.point = false;
+        assert!(check_grid(&facts, product, cell, false).is_err());
+        facts.point = true;
+        facts.extent = Some(Bbox::new(1., 50., 2., 51.));
+        assert!(check_grid(&facts, product, cell, false).is_err());
     }
 }
