@@ -13,9 +13,10 @@ const MAX_RECTS: usize = 16_384;
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Evidence {
     Lidar,
-    Blend,
-    Interpolation,
     Backfill,
+    Interpolation,
+    Blend,
+    BackfillBlend,
     Unknown,
 }
 
@@ -58,7 +59,9 @@ fn attributes(layer: &str, f: &Feature<'_>) -> (i32, Footprint) {
     let primary = text(f, "workunit_name");
     let secondary = text(f, "secondary_workunit_name");
     let resolution = number(f, "source_resolution_meters").filter(|n| *n > 0.);
-    let rank = number(f, "priority_rank").map_or(i32::MAX, |v| v as i32);
+    let rank = number(f, "priority_rank")
+        .filter(|v| *v >= 1. && v.fract() == 0.)
+        .map_or(i32::MAX, |v| v as i32);
     let source = text(f, "data_type")
         .unwrap_or_default()
         .to_ascii_lowercase();
@@ -66,7 +69,9 @@ fn attributes(layer: &str, f: &Feature<'_>) -> (i32, Footprint) {
         .unwrap_or_default()
         .to_ascii_lowercase();
     let evidence = match layer {
-        "s1m_blending_area_statistics" if blend.contains("backfill") => Evidence::Backfill,
+        // USGS uses a slope-weighted transition into a coarser fill.
+        // Distinguish this from cells sourced entirely from that fill.
+        "s1m_blending_area_statistics" if blend == "backfill blend" => Evidence::BackfillBlend,
         "s1m_blending_area_statistics" => Evidence::Blend,
         "s1m_backfill" | "s1m_backfill_areas" => Evidence::Backfill,
         "s1m_void_interpolation" | "s1m_interpolated_voids" | "s1m_void_fill" => {
@@ -77,8 +82,10 @@ fn attributes(layer: &str, f: &Feature<'_>) -> (i32, Footprint) {
         }
         "s1m_source_inputs" if source.contains("interpolat") => Evidence::Interpolation,
         "s1m_source_inputs"
-            if source.contains("lidar")
-                && primary.is_some()
+            if matches!(
+                source.as_str(),
+                "lidar" | "linear-mode lidar" | "topographic lidar"
+            ) && primary.is_some()
                 && resolution.is_some()
                 && rank != i32::MAX =>
         {
@@ -102,7 +109,7 @@ fn attributes(layer: &str, f: &Feature<'_>) -> (i32, Footprint) {
 }
 
 /// Rasterize by pixel centre. Apply the highest priority (lowest source
-/// rank) last, then blend, fill and unknown regions over the source areas.
+/// rank) last, then fill, blend and unknown regions over the source areas.
 /// A read failure or unsupported shape invalidates the evidence, never DEM
 /// heights. The caller presents unknown quality rather than inferring it.
 pub fn footprints(mut bytes: Vec<u8>, window: [i32; 4]) -> Result<Vec<Footprint>, DataError> {

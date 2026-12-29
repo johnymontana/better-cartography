@@ -1133,6 +1133,7 @@
       "enum": [
         "survey",
         "blend",
+        "backfill_blend",
         "interpolated",
         "backfill",
         "unknown"

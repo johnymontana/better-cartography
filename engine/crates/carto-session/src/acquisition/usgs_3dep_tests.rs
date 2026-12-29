@@ -1375,16 +1375,24 @@ mod seamless {
         assert_eq!([gt[1], gt[5]], [1., -1.]);
         for (x, expected) in [
             (1519995, S1mKind::Survey),
+            (1519997, S1mKind::BackfillBlend),
             (1519999, S1mKind::Blend),
             (1520000, S1mKind::Backfill),
             (1520004, S1mKind::Interpolated),
             (1520007, S1mKind::Survey),
-            (1520009, S1mKind::Unknown),
+            (1520009, S1mKind::Unknown), // unsupported “non-lidar” record
+            (1520011, S1mKind::Unknown), // no polygon
         ] {
             let y = 445000;
             let cell = tiles.iter().find_map(|t| t.cell(x, y)).unwrap();
             assert_eq!(cell.centre, [x as f64 + 0.5, y as f64 + 0.5]);
             assert_eq!(cell.kind, expected);
+            if expected == S1mKind::BackfillBlend {
+                assert_eq!(cell.secondary.as_deref(), Some("Example_coarse"));
+            }
+            if x == 1520009 {
+                assert_eq!(cell.workunit.as_deref(), Some("Unsupported"));
+            }
             let read = |ds: &gdal::Dataset| {
                 let gt = ds.geo_transform().unwrap();
                 let offset = (x as isize - gt[0] as isize, gt[3] as isize - y as isize - 1);

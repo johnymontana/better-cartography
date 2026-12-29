@@ -13,11 +13,13 @@ struct CatalogSeamlessTile: Codable, Equatable, Sendable {
 
     enum Kind: String, Codable, CaseIterable, Sendable {
         case survey, blend, interpolated, backfill, unknown
+        case backfillBlend = "backfill_blend"
 
         var label: String {
             switch self {
             case .survey: "Lidar survey"
             case .blend: "Blend"
+            case .backfillBlend: "Backfill blend"
             case .interpolated: "Interpolated fill"
             case .backfill: "Coarser backfill"
             case .unknown: "Quality unknown"

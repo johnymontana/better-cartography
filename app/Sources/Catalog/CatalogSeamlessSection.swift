@@ -59,6 +59,7 @@ private extension CatalogSeamlessTile.Kind {
         switch self {
         case .survey: .teal
         case .blend: .purple
+        case .backfillBlend: .pink
         case .interpolated: .blue
         case .backfill: .orange
         case .unknown: .gray

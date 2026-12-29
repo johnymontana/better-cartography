@@ -117,7 +117,8 @@ final class CatalogSurveySmoke: XCTestCase {
         let tiles = result.assets.compactMap { $0.item?.seamless }
         XCTAssertEqual(tiles.count, 2)
         XCTAssertTrue(tiles.allSatisfy { $0.valid && $0.verifiedBytes == $0.listedBytes + 12 })
-        for (x, kind) in [(1519995, CatalogSeamlessTile.Kind.survey), (1519999, .blend),
+        for (x, kind) in [(1519995, CatalogSeamlessTile.Kind.survey), (1519997, .backfillBlend),
+                          (1519999, .blend),
                           (1520000, .backfill), (1520004, .interpolated), (1520009, .unknown)] {
             let cell = CatalogSeamlessTile.Cell(x: x, y: 445000)
             let tile = try XCTUnwrap(tiles.first { cell.isInside($0.window) })

@@ -80,6 +80,7 @@ impl S1mGrid {
 pub enum S1mKind {
     Survey,
     Blend,
+    BackfillBlend,
     Interpolated,
     Backfill,
     Unknown,
@@ -149,6 +150,7 @@ impl S1mTile {
         for (kind, label) in [
             (S1mKind::Survey, "survey (lidar)"),
             (S1mKind::Blend, "blend"),
+            (S1mKind::BackfillBlend, "backfill blend"),
             (S1mKind::Interpolated, "interpolated fill"),
             (S1mKind::Backfill, "coarser backfill"),
             (S1mKind::Unknown, "unknown"),

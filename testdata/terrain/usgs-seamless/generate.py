@@ -46,11 +46,15 @@ def evidence(gpkg, x):
         blend = store.CreateLayer("s1m_blending_area_statistics", albers, ogr.wkbPolygon)
         for field in ["workunit_name", "secondary_workunit_name", "blend_type"]:
             blend.CreateField(ogr.FieldDefn(field, ogr.OFTString))
-        add(blend, x + 9996, stop, workunit_name="Example_1510000",
+        add(blend, x + 9996, x + 9998, workunit_name="Example_1510000",
+            secondary_workunit_name="Example_coarse", blend_type="backfill blend")
+        add(blend, x + 9998, stop, workunit_name="Example_1510000",
             secondary_workunit_name="Example_1520000", blend_type="linear blend")
     else:
         add(source, x, x + 4, workunit_name="Example_coarse", priority_rank=2,
             data_type="1/3 arc-second backfill", source_resolution_meters=10)
+        add(source, x + 8, x + 10, workunit_name="Unsupported", priority_rank=3,
+            data_type="non-lidar", source_resolution_meters=1)
         filled = store.CreateLayer("s1m_void_interpolation", albers, ogr.wkbPolygon)
         add(filled, x + 4, x + 6)
 

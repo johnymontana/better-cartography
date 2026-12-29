@@ -130,6 +130,7 @@ fn footprints(
             let kind = match f.evidence {
                 Evidence::Lidar => S1mKind::Survey,
                 Evidence::Blend => S1mKind::Blend,
+                Evidence::BackfillBlend => S1mKind::BackfillBlend,
                 Evidence::Interpolation => S1mKind::Interpolated,
                 Evidence::Backfill => S1mKind::Backfill,
                 Evidence::Unknown => S1mKind::Unknown,
