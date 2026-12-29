@@ -61,6 +61,8 @@ struct TableReadControls: View {
                     Menu("Sheets") {
                         ForEach(model.worksheets, id: \.self) { name in
                             Button(name) {
+                                guard model.table.worksheet != name || model.report == nil ||
+                                    model.table != model.inspectedForm else { return }
                                 model.table.worksheet = name
                                 model.inspect()
                             }
@@ -82,8 +84,12 @@ struct TableReadControls: View {
                     Text("Semicolon").tag(";")
                 }
             }
-            TextField("Range", text: $model.table.range, prompt: Text("A1:F50")).frame(width: 112).accessibilityLabel("Cell range")
-            TextField("Header", text: $model.table.header, prompt: Text("First")).frame(width: 95).accessibilityLabel("Header row")
+            Text("Range").foregroundStyle(.secondary)
+            TextField("Range", text: $model.table.range, prompt: Text("A1:F50"))
+                .labelsHidden().frame(width: 92).accessibilityLabel("Cell range")
+            Text("Header").foregroundStyle(.secondary)
+            TextField("Header", text: $model.table.header, prompt: Text("First"))
+                .labelsHidden().frame(width: 54).accessibilityLabel("Header row")
         }
         if model.table != model.inspectedForm {
             Text("Choose Inspect Again to review these settings.").foregroundStyle(.secondary)
@@ -180,7 +186,7 @@ extension LocalIntakeModel {
 
     @discardableResult
     func applyJoin() -> Task<Void, Never>? {
-        guard let destination, let result = joinResult, result.review.diagnostics.allowed,
+        guard canPublish, let destination, let result = joinResult, result.review.diagnostics.allowed,
               !request.isLoading else { return nil }
         message = nil
         let engine = document.engine
@@ -190,6 +196,7 @@ extension LocalIntakeModel {
             defer { withExtendedLifetime(access) {} }
             return try engine.prepareSheetJoin(layerId: destination, job: job, reportJson: report)
         }, apply: { [self] prepared in
+            guard canPublish else { return }
             let ok = document.performScopedEngineEdit("Join Spreadsheet", changesSchema: true,
                 expectedHistory: owner, onError: { [self] in message = tableErrorMessage($0) }) { engine, admission in
                     try engine.applySheetJoinNative(admission: admission, job: prepared)

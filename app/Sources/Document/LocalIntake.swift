@@ -79,6 +79,22 @@ final class LocalIntakeModel {
     let request = MetadataRequest()
     @ObservationIgnored weak var host: NSViewController?
     var message: String?
+    private struct SheetFailure: Error {
+        let underlying: Error
+        let names: [String]
+    }
+    private var retry: (report: LocalInspection, drafts: [LocalSelectionDraft])?
+    var canPublish: Bool {
+        !document.isLocked && !owner.isClosed() &&
+            owner.incarnationId() == document.engine.documentLifecycleControl().incarnationId()
+    }
+
+    var canCheckRaster: Bool {
+        path.pathExtension.lowercased() == "gpkg" && report == nil && message != nil && !request.isLoading
+    }
+
+    private(set) var raster: RasterInfoSpec?
+
     var revisionPreview: ParquetReview?
     var isParquet: Bool { ["parquet", "geoparquet"].contains(path.pathExtension.lowercased()) }
     private(set) var report: LocalInspection?
@@ -106,6 +122,9 @@ final class LocalIntakeModel {
 
     @discardableResult
     func inspect() -> Task<Void, Never> {
+        let previous = retry ?? report.map { (report: $0, drafts: drafts) }
+        let restoring = retry != nil
+        raster = nil
         message = nil
         joinResult = nil
         report = nil
@@ -122,8 +141,12 @@ final class LocalIntakeModel {
         return request.start(cancelPreparation: { job.cancel() }, prepare: { [access] in
             defer { withExtendedLifetime(access) {} }
             if tableSource {
-                let options = try form.options(workbook: workbook)
-                return (try job.inspectSheet(options: CatalogJSON.encodeText(options)), "[]")
+                do {
+                    let options = try form.options(workbook: workbook)
+                    return (try job.inspectSheet(options: CatalogJSON.encodeText(options)), "[]")
+                } catch where workbook {
+                    throw SheetFailure(underlying: error, names: (try? job.worksheetNames()) ?? [])
+                }
             }
             let text = try job.inspect()
             let saved: String
@@ -145,15 +168,31 @@ final class LocalIntakeModel {
             if drafts.count > 1 || (isWorkbook && worksheets.count > 1 && form.worksheet.isEmpty) {
                 for index in drafts.indices { drafts[index].include = false }
             }
+            if restoring, let previous, previous.report.digest == read.digest, read.sheet != nil {
+                drafts = previous.drafts
+            }
+            retry = nil
             report = read
-        }, failure: { [self] error in message = tableErrorMessage(error) })
+        }, failure: { [self] error in
+            if tableSource { retry = previous }
+            if let failure = error as? SheetFailure {
+                worksheets = failure.names
+                message = tableErrorMessage(failure.underlying)
+            } else {
+                let reason = tableErrorMessage(error)
+                if path.pathExtension.lowercased() == "gpkg", reason.contains("GDALOpenEx") {
+                    message = "No readable vector tables. If this file contains only a raster, inspect it as a linked raster. Otherwise check that the GeoPackage is complete and readable."
+                } else {
+                    message = reason
+                }
+            }
+        })
     }
 
     var selectedCount: Int { drafts.filter(\.include).count }
 
     var canImport: Bool {
-        guard report != nil, !request.isLoading, !document.isLocked, !owner.isClosed(),
-              owner.incarnationId() == document.engine.documentLifecycleControl().incarnationId(),
+        guard report != nil, !request.isLoading, canPublish,
               table == inspectedForm, joinResult == nil else { return false }
         if revisionPreview != nil { return true }
         return selectedCount > 0 && drafts.allSatisfy {
@@ -162,11 +201,62 @@ final class LocalIntakeModel {
     }
 
     var storageHint: String {
-        switch path.pathExtension.lowercased() {
+        if raster != nil { return "Link the original GeoPackage · Keep this file in place." }
+        if report == nil { return "Review the selected file before adding data to this map." }
+        return switch path.pathExtension.lowercased() {
         case "tif", "tiff": "Link original raster · Keep this file and its sidecars in place."
         case "gpx": "Copy selected layers and archive the entire GPX file, including unselected locations."
         default: "Copy selected data into this map · Original file unchanged."
         }
+    }
+
+    // The legacy file importer can link a raster-only GeoPackage.
+    // Never silently fall back to importing a package’s first vector layer.
+    @discardableResult
+    func inspectRaster() -> Task<Void, Never>? {
+        guard canCheckRaster else { return nil }
+        let engine = document.engine
+        let file = path.path
+        message = nil
+        return request.start(prepare: { [access] in
+            defer { withExtendedLifetime(access) {} }
+            guard fileKind(path: file) == .raster else {
+                throw EngineError.Failed(message: "Choose a raster-only GeoPackage with one readable raster.")
+            }
+            let info = try engine.rasterInfo(path: file)
+            guard info.driver == "GPKG", info.bands > 0 else {
+                throw EngineError.Failed(message: "No linkable GeoPackage raster was found.")
+            }
+            return info
+        }, apply: { [self] in raster = $0 }, failure: { [self] in message = tableErrorMessage($0) })
+    }
+
+    @discardableResult
+    func linkRaster() -> Task<Void, Never>? {
+        guard let raster, canPublish, !request.isLoading else { return nil }
+        let engine = document.engine
+        let file = path.path
+        message = nil
+        return request.start(prepare: { [access] in
+            defer { withExtendedLifetime(access) {} }
+            let prepared = try engine.prepareRasterImport(path: file)
+            guard fileKind(path: file) == .raster, try engine.rasterInfo(path: file) == raster else {
+                throw EngineError.Failed(message: "The raster changed. Inspect it again before linking.")
+            }
+            return prepared
+        }, apply: { [self] prepared in
+            guard canPublish else { return }
+            var id: String?
+            let changed = document.performScopedEngineEdit("Link GeoPackage Raster", changesSchema: true,
+                expectedHistory: owner, onError: { [self] in message = tableErrorMessage($0) }) { engine, admission in
+                    id = try engine.importPreparedRasterNative(admission: admission, prepared: prepared, name: nil).id
+                    return true
+                }
+            if changed, let id {
+                document.state.selectedLayerIDs = [id]
+                host?.dismiss(nil)
+            }
+        }, failure: { [self] in message = tableErrorMessage($0) })
     }
 
     func choices(_ report: LocalInspection) -> IntakeSelection {
@@ -189,6 +279,7 @@ final class LocalIntakeModel {
                 defer { withExtendedLifetime(access) {} }
                 return try job.prepare()
             }, apply: { [self] _ in
+                guard canPublish else { return }
                 var id: String?
                 let title = prior == nil ? "Import Local Data" : "Refresh KML"
                 let changed = document.performScopedEngineEdit(title, changesSchema: true,
@@ -351,17 +442,29 @@ struct LocalIntakeView: View {
                         }
                         if let preview = report.sheet {
                             Divider()
-                            Text("Sample rows").font(.headline)
+                            Text("Sample values by column").font(.headline)
                             TableSamples(preview: preview)
                         }
                     }.disabled(model.request.isLoading || model.table != model.inspectedForm || model.joinResult != nil)
                         .padding(.horizontal, 4)
                     }
                 }
+            } else if let raster = model.raster {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        let bandCount = raster.bands == 1 ? "1 band" : "\(raster.bands) bands"
+                        Text("\(raster.driver) · \(raster.width) × \(raster.height) · \(bandCount)")
+                            .font(.headline)
+                        Text(raster.crsWkt ?? "No coordinate system declared.").textSelection(.enabled)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
             } else {
                 Spacer()
             }
             Divider()
+            if model.document.isLocked {
+                Label("Unlock the map to add data.", systemImage: "lock").font(.callout)
+            }
             if model.isTable, model.destination != nil {
                 JoinControls(model: model).disabled(model.request.isLoading)
             }
@@ -374,17 +477,23 @@ struct LocalIntakeView: View {
                         .controlSize(.small)
                 } else if model.joinResult == nil {
                     Button("Inspect Again") { model.inspect() }
+                    if model.canCheckRaster {
+                        Button("Inspect as Linked Raster") { model.inspectRaster() }
+                    }
                 }
                 Spacer()
                 Button("Cancel") {
                     model.request.cancel()
                     model.host?.dismiss(nil)
                 }.keyboardShortcut(.cancelAction)
-                if model.revisionPreview != nil {
+                if model.raster != nil {
+                    Button("Link Raster") { model.linkRaster() }
+                        .disabled(!model.canPublish || model.request.isLoading)
+                } else if model.revisionPreview != nil {
                     Button("Add Revision") { model.add() }.disabled(!model.canImport)
                 } else if let result = model.joinResult {
                     Button("Apply Join") { model.applyJoin() }
-                        .disabled(!result.review.diagnostics.allowed || model.request.isLoading)
+                        .disabled(!model.canPublish || !result.review.diagnostics.allowed || model.request.isLoading)
                 } else {
                     Button(model.prior == nil ? "Import" : "Refresh KML") { model.add() }.keyboardShortcut(.defaultAction)
                         .disabled(!model.canImport)

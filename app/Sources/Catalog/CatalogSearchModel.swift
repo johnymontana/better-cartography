@@ -250,7 +250,9 @@ final class CatalogSearchModel {
             let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .imagery, .projectFolder, .services]
                 + overtureProducts.map { .overture(product: $0.product) }
             let match = all.first { $0.title.localizedCaseInsensitiveCompare(value) == .orderedSame }
-            if value.isEmpty { collection = .suggested } else if let match { collection = match }
+            if match == .projectFolder { browse(.projectFolder) }
+            else if value.isEmpty { collection = .suggested }
+            else if let match { collection = match }
         case .category:
             guard value != categoryWords else { return }
             categoryWords = value; search()
@@ -265,7 +267,7 @@ final class CatalogSearchModel {
     }
 
     var canAdd: Bool {
-        guard let plan, planError == nil, !isPlanning, plan.acquirable, plan.blockers.isEmpty else { return false }
+        guard collection != .projectFolder, let plan, planError == nil, !isPlanning, plan.acquirable, plan.blockers.isEmpty else { return false }
         return launcher.availability == .available
     }
 
@@ -282,10 +284,28 @@ final class CatalogSearchModel {
 
     // MARK: Inspections
 
-    /// A sidebar collection: browse all of it (the search words are
-    /// cleared, so a collection is never emptied by an earlier query), then
-    /// select its first dataset as the engine ordered them.
+    /// Local inspection temporarily covers the current provider plan.
+    private var beforeProjectFolder: CatalogCollection?
+
+    func leaveProjectFolder() {
+        guard collection == .projectFolder else { return }
+        collection = beforeProjectFolder ?? .suggested
+        beforeProjectFolder = nil
+    }
+
+    /// Browse a new provider collection without earlier search filters.
+    /// Project Folder can restore the previous collection with its inputs.
     func browse(_ collection: CatalogCollection) {
+        if collection == .projectFolder {
+            if self.collection != .projectFolder { beforeProjectFolder = self.collection }
+            self.collection = collection
+            return
+        }
+        if self.collection == .projectFolder, collection == beforeProjectFolder {
+            leaveProjectFolder()
+            return
+        }
+        beforeProjectFolder = nil
         self.collection = collection
         query = ""; categoryWords = ""
         resetInterpretation()

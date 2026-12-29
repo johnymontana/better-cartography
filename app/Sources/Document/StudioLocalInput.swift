@@ -13,12 +13,16 @@ enum StudioLocalInput {
     ]
     static let inspectable = reviewFormats.union(["geojson", "json", "shp", "tif", "tiff"])
 
+    static func invalidFile(in urls: [URL]) -> URL? {
+        urls.first { file in
+            guard file.isFileURL, ["", "localhost"].contains(file.host?.lowercased() ?? "") else { return true }
+            if file.pathExtension.lowercased() == "gdb" { return false }
+            return file.hasDirectoryPath || (try? file.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        }
+    }
+
     static func route(_ urls: [URL], inspect: Bool) -> Route {
-        guard !urls.isEmpty, urls.allSatisfy({ file in
-            guard file.isFileURL, ["", "localhost"].contains(file.host?.lowercased() ?? "") else { return false }
-            if file.pathExtension.lowercased() == "gdb" { return true }
-            return !file.hasDirectoryPath && (try? file.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true
-        }) else { return .unavailable }
+        guard !urls.isEmpty, invalidFile(in: urls) == nil else { return .unavailable }
         guard urls.count == 1, let file = urls.first else {
             return !inspect && urls.allSatisfy { !reviewFormats.contains($0.pathExtension.lowercased()) }
                 ? .separate : .oneAtATime
@@ -69,6 +73,10 @@ extension MapDocument {
     private var mayPresentLocalInput: Bool {
         guard let host = windowForSheet?.windowController as? MapWindowController,
               host.inspector?.document === self, host.canChangeStudioPresentation() else { return false }
+        return true
+    }
+
+    private var mayImportDirectly: Bool {
         guard !isLocked else {
             let alert = NSAlert()
             alert.messageText = "Unlock this map before importing data."
@@ -83,13 +91,14 @@ extension MapDocument {
         guard mayPresentLocalInput else { return false }
         switch StudioLocalInput.route(files, inspect: inspect) {
         case .direct:
-            guard let file = files.first else { return false }
+            guard mayImportDirectly, let file = files.first else { return false }
             let scope = StudioFileAccess(file)
             return withExtendedLifetime(scope) { importFile(at: file) }
         case .inspect:
             guard let file = files.first else { return false }
             inspectLocalFile(file)
         case .separate:
+            guard mayImportDirectly else { return false }
             // Legacy direct import publishes a job per file. Never offer
             // these as one atomic import or continue after a failed item.
             let owner = engine.documentLifecycleControl()
@@ -101,7 +110,7 @@ extension MapDocument {
                 alert.addButton(withTitle: "Stop")
                 guard alert.runModal() == .alertFirstButtonReturn, !owner.isClosed(),
                       owner.incarnationId() == engine.documentLifecycleControl().incarnationId(),
-                      mayPresentLocalInput else { return false }
+                      mayPresentLocalInput, mayImportDirectly else { return false }
                 let scope = StudioFileAccess(file)
                 let succeeded = withExtendedLifetime(scope) { importFile(at: file) }
                 if !succeeded { return false }
@@ -113,7 +122,7 @@ extension MapDocument {
             if let window = windowForSheet { alert.beginSheetModal(for: window) }
             return false
         case .unavailable:
-            let name = files.first?.lastPathComponent ?? "Selection"
+            let name = (StudioLocalInput.invalidFile(in: files) ?? files.first)?.lastPathComponent ?? "Selection"
             let alert = NSAlert()
             alert.messageText = "Can’t inspect \(name)"
             alert.informativeText = "Choose a supported local file. For other vector and raster formats, use File → Import Data."

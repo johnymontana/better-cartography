@@ -48,5 +48,26 @@ extension StudioSmokeTests {
             XCTAssertEqual(doc.engine.revision(), revision)
             XCTAssertEqual(doc.state.selectedLayerID, sample.rivers)
         }
+        try await sample.resize(800, 500)
+        sample.controller.showCatalog()
+        let workspace = try XCTUnwrap(sample.controller.catalogWorkspace)
+        workspace.model.browse(.projectFolder)
+        try await sample.settle()
+        XCTAssertTrue(sample.controller.isCatalogVisible)
+        XCTAssertFalse(workspace.model.canAdd)
+        try await sample.capture("folder")
+        sample.controller.showMap()
+        try await sample.settle()
+        XCTAssertTrue(drop([root.appending(path: "layers.gpkg")]))
+        try await sample.settle()
+        let sheet = try XCTUnwrap(sample.window.attachedSheet)
+        let panel = try XCTUnwrap(sheet.contentViewController as? NSHostingController<LocalIntakeView>)
+        let model = panel.rootView.model
+        for _ in 0..<30 where model.request.isLoading { try await sample.settle() }
+        XCTAssertTrue(sheet.screen?.visibleFrame.contains(sheet.frame) == true)
+        XCTAssertFalse(model.canImport)
+        panel.dismiss(nil)
+        try await sample.settle()
+        XCTAssertEqual(doc.engine.revision(), revision)
     }
 }

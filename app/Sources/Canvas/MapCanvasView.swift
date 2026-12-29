@@ -10,10 +10,11 @@ import MetalKit
 final class MapCanvasView: MTKView {
     /// Scroll deltas in points (natural direction already applied by AppKit).
     var onPan: ((CGFloat, CGFloat) -> Void)?
+    var permitsFileDrop: (() -> Bool)?
     var onDropFiles: (([URL]) -> Bool)?
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        guard permitsInput?() == true, onDropFiles != nil,
+        guard permitsFileDrop?() == true, onDropFiles != nil,
               sender.draggingSourceOperationMask.contains(.copy),
               !StudioLocalInput.files(on: sender.draggingPasteboard).isEmpty else { return [] }
         return .copy

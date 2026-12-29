@@ -105,8 +105,13 @@ final class MapCanvasViewController: NSViewController {
         let v = MapCanvasView(frame: NSRect(x: 0, y: 0, width: 900, height: 600), device: CanvasGPU.device)
         v.delegate = renderer
         v.permitsInput = { [weak self] in self?.allowsInput == true }
+        let permitsDrop = { [weak self] in
+            guard let self else { return false }
+            return studioWindow?.allowsCanvasTool == true && studioWindow?.studio.mode == .workbench
+        }
+        v.permitsFileDrop = permitsDrop
         v.onDropFiles = { [weak self] files in
-            guard let self, allowsInput, studioWindow?.studio.mode == .workbench else { return false }
+            guard let self, permitsDrop() else { return false }
             return document.receiveLocalInput(files, inspect: true)
         }
         v.onCancelLabelGesture = { [weak self] in self?.cancelCanvasGesture() == true }

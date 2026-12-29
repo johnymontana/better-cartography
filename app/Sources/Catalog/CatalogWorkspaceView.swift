@@ -21,11 +21,11 @@ struct CatalogWorkspaceView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider()
             if model.collection == .projectFolder {
                 projectFolder
             } else {
+                header
+                Divider()
                 HStack(spacing: 0) {
                     results.frame(width: 320)
                     Divider()
@@ -59,12 +59,14 @@ struct CatalogWorkspaceView: View {
                      : "Start beside this map. Choose a file or geodatabase to inspect locally.")
                 Button("Choose Local Data…") {
                     model.document.chooseLocalInput(inspect: true, inProjectFolder: true)
-                }.disabled(model.document.isLocked)
+                }
                 Divider()
-                Label("Only the chosen source and its required sidecars are read. Folder access isn’t saved.",
+                Label("Inspection may read matching companion files in this folder. Folder access isn’t saved.",
                       systemImage: "lock").font(.callout).foregroundStyle(.secondary)
                 Text("Review layers, sheets and fields before copying data or linking a TIFF. For other raster formats, use File → Import Data.")
                     .font(.callout).foregroundStyle(.secondary)
+                Button("Back to Catalog") { model.leaveProjectFolder() }
+                    .buttonStyle(.link)
             }.frame(maxWidth: 460, alignment: .leading)
                 .padding(24).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -175,7 +177,11 @@ private struct CatalogChipView: View {
     @ViewBuilder private var editor: some View {
         switch chip.kind {
         case .data:
-            Picker("Data", selection: Binding(get: { model.collection }, set: { model.collection = $0; editing = false })) {
+            Picker("Data", selection: Binding(get: { model.collection }, set: {
+                if $0 == .projectFolder { model.browse(.projectFolder) }
+                else { model.collection = $0 }
+                editing = false
+            })) {
                 Text(CatalogCollection.suggested.title).tag(CatalogCollection.suggested)
                 ForEach(model.overtureProducts, id: \.product) { item in
                     Text("Overture · \(item.title)").tag(CatalogCollection.overture(product: item.product))

@@ -36,7 +36,10 @@ struct CatalogPlanInspector: View {
     }
 
     @ViewBuilder private var content: some View {
-        if let plan = model.plan {
+        if model.collection == .projectFolder {
+            ContentUnavailableView("Local Inspection", systemImage: "folder",
+                description: Text("Review the selected source before adding data. No provider request is required."))
+        } else if let plan = model.plan {
             CatalogPlanForm(plan: plan, layerName: $model.layerName,
                             layerNames: Dictionary(model.document.state.layers.map { ($0.id, $0.name) },
                                                    uniquingKeysWith: { first, _ in first }),

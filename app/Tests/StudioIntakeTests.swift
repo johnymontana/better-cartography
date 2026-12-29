@@ -36,6 +36,8 @@ struct StudioIntakeTests {
         #expect(StudioLocalInput.route([network], inspect: true) == .unavailable)
         #expect(StudioLocalInput.route([directory], inspect: false) == .unavailable)
         #expect(StudioLocalInput.route([file, network], inspect: false) == .unavailable)
+        #expect(StudioLocalInput.invalidFile(in: [file, directory]) == directory)
+        #expect(StudioLocalInput.invalidFile(in: [file, network]) == network)
     }
 
     @Test func staleAndInvalidSourcesLeaveTheMapUnchanged() async throws {
@@ -89,6 +91,43 @@ struct StudioIntakeTests {
         #expect(document.state.layers.first?.name == next.layer.name)
         manager.undo()
         #expect(document.state.layers.isEmpty)
+    }
+
+    @Test func vectorPackageNeverBecomesALinkedRaster() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let model = LocalIntakeModel(document: document, path: directory.appending(path: "layers.gpkg"))
+        await model.inspect().value
+        #expect(!model.canCheckRaster && model.inspectRaster() == nil)
+        #expect(model.linkRaster() == nil && document.state.layers.isEmpty)
+        let failed = LocalIntakeModel(document: document, path: directory.appending(path: "missing.gpkg"))
+        await failed.inspect().value
+        #expect(failed.canCheckRaster)
+        await failed.inspectRaster()?.value
+        #expect(failed.message != nil && failed.raster == nil && failed.linkRaster() == nil)
+        #expect(document.state.layers.isEmpty)
+    }
+
+    @Test func worksheetErrorCanRecoverNamesAndTheMatchingDraft() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let model = LocalIntakeModel(document: document, path: directory.appending(path: "counts.xlsx"))
+        model.table.worksheet = "Two headings"
+        model.table.header = "2"
+        model.table.range = "B2:C5"
+        await model.inspect().value
+        #expect(model.message != nil && !model.canImport)
+        #expect(model.worksheets.contains("Corrections"))
+        model.table.worksheet = "Corrections"
+        await model.inspect().value
+        let draft = try #require(model.drafts.first)
+        draft.policies[0] = ""
+        model.table.worksheet = "Two headings"
+        await model.inspect().value
+        #expect(model.message != nil && model.add() == nil)
+        model.table.worksheet = "Corrections"
+        await model.inspect().value
+        #expect(model.drafts.first?.policies.first == "")
     }
 
     @Test func worksheetSelectionInvalidatesTheOldPreviewAndCommitsOnce() async throws {

@@ -93,7 +93,6 @@ struct LayerListView: View {
                 }
                 Button("Inspect Local Data…", systemImage: "folder.badge.plus") { document.inspectLocalData(nil) }
                     .buttonStyle(.borderless).labelStyle(.iconOnly)
-                    .disabled(document.isLocked)
                     .help("Inspect a local file before importing")
             }
             .padding(.horizontal, 8).frame(height: 26)
