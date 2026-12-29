@@ -29,6 +29,9 @@ pub(crate) struct ProposeArgs {
     /// match.
     #[arg(long = "dataset")]
     dataset_ids: Vec<String>,
+    /// Same SearchFilters JSON object accepted by catalog search.
+    #[arg(long, value_parser = crate::catalog::parse_search_filters)]
+    filters: Option<Box<carto_session::SearchFilters>>,
     #[arg(long, value_enum, default_value_t = PlanArea::MapExtent)]
     area: PlanArea,
     /// The current view's extent in map CRS units, for --area current-view.
@@ -70,6 +73,7 @@ pub(crate) fn lines(
     load_credentials(&mut session)?;
     let proposal = session
         .catalog_propose(ProposalRequest {
+            filters: *args.filters.unwrap_or_default(),
             text: args.text,
             area,
             dataset_ids: args.dataset_ids,
@@ -189,6 +193,7 @@ mod tests {
         let direct = crate::open_cli_session_in(&package, None)
             .unwrap()
             .catalog_propose(carto_session::ProposalRequest {
+                filters: Default::default(),
                 text: text.into(),
                 area: carto_session::AreaKind::MapExtent,
                 dataset_ids: vec![],

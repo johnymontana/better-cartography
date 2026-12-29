@@ -13,6 +13,13 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
 
 ## What it checks
 
+- Search the Tetons map for **1 m DEM** with local interpretation disabled.
+  Wait for the coverage map in `catalog-search.png`. Compare USGS 3DEP,
+  Copernicus and AWS Terrain Tiles in `catalog-compare.png`. Check the three
+  sources against the same area without starting a job or changing the map.
+  The bundled Natural Earth collection fits on one normal page. A separate
+  two-row model exercises Show More on the same engine, verifying cursor
+  progress, row order and the selected plan. This step does not click Show More.
 - Import three trailheads into a fresh map. In **View → Geoprocessing → Extract Vector**,
   cancel a run, preview two selected keys and add the result. Exercise Undo and Redo.
   Edit the source, preview the changed rows and verify replacement and Undo retain the
@@ -30,6 +37,8 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
 - Read the bundled projection skill through a scripted provider. Reopen its conversation
   in Assistant, compare the observed ID, version, hash and operation key, and capture
   `projection-skill.png`. Check that the revision and Undo availability stay unchanged.
+  Reopen the projection advice for Iceland and capture `iceland-advice.png`.
+  Verify that the CRS and Undo state remain unchanged.
   The script exercises delivery and history. Local-model quality requires separate testing.
 - Open **View → Geoprocessing** and use the mounted **Build Terrain Surface** model to run
   100 m contours. Check for a preview without document changes before adding the group.

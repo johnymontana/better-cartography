@@ -131,6 +131,18 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
             CredentialNeed::ApiKey { provider_profile } => Some(provider_profile.clone()),
             CredentialNeed::Account => Some(descriptor.provider_id.clone()),
         };
+        let connection_scope = match (&needed_profile, &request.credential) {
+            (Some(provider), CredentialRef::Profile { profile_id }) => {
+                Some(crate::ConnectionScope {
+                    profile_id: profile_id.clone(),
+                    provider_profile: provider.clone(),
+                    destination_host: descriptor.network.destination_host.clone(),
+                    intended_use: crate::ConnectionUse::AcquireSnapshot,
+                    cost: crate::ConnectionCost::NoCharge,
+                })
+            }
+            _ => None,
+        };
         let credential = match (needed_profile, &request.credential) {
             (None, _) => CredentialRef::None,
             (Some(_), offered @ CredentialRef::Profile { .. }) => offered.clone(),
@@ -210,6 +222,8 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
             credential,
             requested_detail,
             licence: descriptor.licence.clone(),
+            rights: descriptor.edition_rights(),
+            connection_scope,
             attribution: descriptor.licence.attribution.clone(),
             stages: provider.stages(descriptor),
             acquirable: blockers.is_empty(),

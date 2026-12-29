@@ -117,8 +117,30 @@ fn gebco_preserves_native_signed_cells_types_and_credits_after_reopen() {
 
 #[test]
 fn gebco_changed_terms_preserve_evidence_but_prevent_numeric_export() {
+    use crate::catalog_rights::CatalogUse;
+    use carto_catalog::UseDecision;
+
     let mut s = Session::new("Solent");
     let id = acquire(&mut s, DATASET);
+    let report = s.layer_source(&id).unwrap().unwrap();
+    assert_eq!(report.rights.redistribution, UseDecision::Conditional);
+    assert!(
+        report
+            .rights
+            .notice
+            .unwrap()
+            .contains("verified numeric GeoTIFF")
+    );
+    for usage in [
+        CatalogUse::Redistribution,
+        CatalogUse::Embedding,
+        CatalogUse::Printing(&[]),
+    ] {
+        assert!(s.require_snapshot_use(&report.snapshot, usage).is_err());
+    }
+    let credit = report.snapshot.licence.attribution.as_deref().unwrap();
+    s.require_snapshot_use(&report.snapshot, CatalogUse::Printing(&[credit]))
+        .unwrap();
     let mut bundle: carto_catalog::DescriptorBundle =
         serde_json::from_str(carto_catalog::BUNDLED_DESCRIPTORS).unwrap();
     let d = bundle
@@ -128,6 +150,12 @@ fn gebco_changed_terms_preserve_evidence_but_prevent_numeric_export() {
         .unwrap();
     d.licence.note = Some("Updated terms awaiting review".into());
     s.set_acquisition_catalog(Arc::new(Catalog::from_bundle(bundle).unwrap()));
+    let revised = s.layer_source(&id).unwrap().unwrap();
+    assert_eq!(revised.rights.redistribution, UseDecision::Unknown);
+    assert!(
+        s.require_snapshot_use(&revised.snapshot, CatalogUse::Printing(&[credit]))
+            .is_err()
+    );
     assert!(s.gebco_evidence(&id).unwrap().matched);
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("refused.tif");

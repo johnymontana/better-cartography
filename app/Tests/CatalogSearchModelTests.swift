@@ -225,6 +225,20 @@ struct CatalogSearchModelTests {
         #expect(document.engine.listLayers().count == layers)
     }
 
+    @Test func gebcoNumericExportNeedsBothEditionAndCurrentTerms() {
+        func evidence(_ edition: String?) -> GebcoEvidence {
+            GebcoEvidence(matched: false, edition: edition, variant: nil, cells: 0,
+                          missingElevations: 0, sourceTypes: [], interpretation: "", warning: "")
+        }
+        let grid = evidence("GEBCO_2026")
+        #expect(grid.canExportNumericGrid(redistribution: .conditional))
+        #expect(grid.canExportNumericGrid(redistribution: .allowed))
+        #expect(!grid.canExportNumericGrid(redistribution: .blocked))
+        #expect(!grid.canExportNumericGrid(redistribution: .unknown))
+        #expect(!grid.canExportNumericGrid(redistribution: nil))
+        #expect(!evidence(nil).canExportNumericGrid(redistribution: .conditional))
+    }
+
     @Test func gebcoEditionAndSourceTypesRequireReviewedAdd() async throws {
         let client = RecordingCatalogClient()
         let launcher = RecordingLauncher()
@@ -273,7 +287,70 @@ struct CatalogSearchModelTests {
         #expect(launcher.planIds == [plan.planId])
     }
 
-    @Test func collectionsFilterTheEnginePageAndChipsEdit() async throws {
+    @Test func pagingAppendsMatchingRowsAndKeepsSelection() async throws {
+        let client = RecordingCatalogClient()
+        let document = MapDocument()
+        defer { document.close() }
+        let model = CatalogSearchModel(document: document, client: client,
+                                       launcher: NotInThisBuildLauncher(), pageSize: 2)
+        model.browse(.naturalEarth)
+        await model.settle()
+        let first = try #require(model.selectedDatasetId)
+        #expect(model.visibleHits.count == 2 && model.page?.nextCursor != nil)
+        let total = try #require(model.page?.total)
+        for _ in 0..<Int(total) where model.page?.nextCursor != nil {
+            model.nextPage()
+            model.nextPage()
+            await model.settle()
+        }
+        #expect(model.page?.nextCursor == nil && model.searchError == nil)
+        #expect(model.visibleHits.allSatisfy { $0.datasetId.hasPrefix("natural-earth.") })
+        #expect(Set(model.visibleHits.map(\.datasetId)).count == Int(total))
+        #expect(model.visibleHits.count == Int(total))
+        #expect(model.selectedDatasetId == first && model.plan?.datasetId == first)
+        model.chooseCollection(.suggested)
+        await model.settle()
+        model.nextPage()
+        model.chooseCollection(.elevation)
+        await model.settle()
+        #expect(model.visibleHits.count == 2)
+        #expect(model.visibleHits.allSatisfy(CatalogCollection.elevation.contains))
+        #expect(model.page?.offset == 0)
+    }
+
+    @Test func pagingNeverAppendsAcrossDocumentRevisions() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let client = RecordingCatalogClient(engine: document.engine)
+        let model = CatalogSearchModel(document: document, client: client,
+                                       launcher: NotInThisBuildLauncher(), pageSize: 2)
+        model.chooseCollection(.naturalEarth)
+        await model.settle()
+        let first = try #require(model.page)
+        #expect(model.canLoadNextPage)
+        model.nextPage()
+        _ = try document.engine.setCrs(crs: "EPSG:4326")
+        document.changed()
+        await model.settle()
+        #expect(model.page == first)
+        #expect(!model.canLoadNextPage && model.searchError == nil)
+    }
+
+    @Test func explicitCollectionSurvivesAnInterpretedQuery() async {
+        let client = RecordingCatalogClient()
+        let (model, document) = model(client)
+        defer { document.close() }
+        model.chooseCollection(.services)
+        model.submitQuery("1 m DEM")
+        await model.settleInterpretation()
+        #expect(model.collection == .services && model.visibleHits.isEmpty)
+        model.removeChip(.data)
+        await model.settle()
+        #expect(model.visibleHits.first?.datasetId == "usgs.3dep-1m")
+        #expect(model.visibleHits.first?.listing == "blocked")
+    }
+
+    @Test func collectionsFilterBeforePagingAndChipsEdit() async throws {
         let client = RecordingCatalogClient()
         let (model, document) = model(client)
         defer { document.close() }
@@ -282,18 +359,22 @@ struct CatalogSearchModelTests {
         let all = model.visibleHits.map(\.datasetId)
         #expect(all == model.page?.hits.map(\.datasetId))
         #expect(model.overtureProducts.contains { $0.product == "buildings" })
-        model.collection = .elevation
+        model.chooseCollection(.elevation)
+        await model.settle()
         #expect(Set(model.visibleHits.map(\.datasetId)) == [
             "aws.terrain-tiles", "copernicus.glo-30",
             "gebco.2026-sub-ice", "gebco.2026-sub-ice-tid", "gebco.2026-surface", "gebco.2026-surface-tid",
             // #354: USGS 3DEP through The National Map.
             "usgs.3dep-13as", "usgs.3dep-1as", "usgs.3dep-1as-tetons", "usgs.3dep-1m",
         ])
-        model.collection = .naturalEarth
+        model.chooseCollection(.naturalEarth)
+        await model.settle()
         #expect(model.visibleHits.allSatisfy { $0.datasetId.hasPrefix("natural-earth.") } && !model.visibleHits.isEmpty)
-        model.collection = .overture(product: "places")
+        model.chooseCollection(.overture(product: "places"))
+        await model.settle()
         #expect(model.visibleHits.map(\.datasetId) == ["overture.places"])
-        model.collection = .projectFolder
+        model.chooseCollection(.projectFolder)
+        await model.settle()
         #expect(model.visibleHits.isEmpty)
         // Chips: data names a collection, category adds search words.
         var chips = model.chips
@@ -301,11 +382,20 @@ struct CatalogSearchModelTests {
         #expect(chips.last?.editable == false)
         chips[0].value = "Natural Earth"
         chips[1].value = "countries"
+        let before = client.calls.count
         model.chips = chips
         await model.settle()
         #expect(model.collection == .naturalEarth)
-        if case .search(let json) = client.calls.last { #expect(json.contains(#""text":"countries""#)) }
-        else { Issue.record("expected a search for the category words") }
+        let searches = client.calls.dropFirst(before)
+        #expect(searches.count == 1)
+        if case .search(let json) = searches.last {
+            let request = try CatalogJSON.decode(CatalogSearchRequest.self, from: json)
+            #expect(request.text == "countries")
+            #expect(request.filters == CatalogSearchFilters(role: "natural_earth"))
+        } else { Issue.record("expected a search for the category words") }
+        #expect(model.page?.text == "countries")
+        #expect(model.visibleHits.contains { $0.datasetId == "natural-earth.ne_110m_admin_0_countries" })
+        #expect(model.visibleHits.allSatisfy(CatalogCollection.naturalEarth.contains))
         #expect(client.calls.allSatisfy { if case .describe = $0 { false } else { true } })
 
         // A sidebar collection browses all of it, whatever was searched.

@@ -407,23 +407,23 @@ fn checked_local(
 > {
     use carto_core::terrain::TerrainLocation;
     let mismatch = || verify("No matching managed GEBCO window. Add the published edition again.");
-    let snap = s.layer_source(id)?.ok_or_else(mismatch)?.snapshot;
+    let report = s.layer_source(id)?.ok_or_else(mismatch)?;
+    let snap = report.snapshot;
     let d = Catalog::bundled()
         .describe(&snap.dataset_id)
         .ok_or_else(mismatch)?;
     let product = Product::for_id(&snap.dataset_id).ok_or_else(mismatch)?;
-    // The stored grid remains evidence of what was imported. Creating a new
-    // copy also needs the installed edition to match the reviewed terms.
+    // A verified grid remains evidence even when terms change. Only the
+    // native export can satisfy the conditional use: read_checked below
+    // verifies the embedded credit and limitations before the byte copy.
     if matches!(usage, LocalUse::Export)
-        && !s
+        && (!matches!(
+            report.rights.redistribution,
+            carto_catalog::UseDecision::Allowed | carto_catalog::UseDecision::Conditional
+        ) || s
             .catalog()
             .describe(&snap.dataset_id)
-            .is_some_and(|current| {
-                current.provider_id == d.provider_id
-                    && current.release == d.release
-                    && current.licence == d.licence
-                    && current.pinned_assets == d.pinned_assets
-            })
+            .is_none_or(|current| current.pinned_assets != d.pinned_assets))
     {
         return Err(super::problem(
             "/catalog/rights",

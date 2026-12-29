@@ -96,7 +96,8 @@ struct LayerSourceSection: View {
                 .help(text == nil ? "No attribution given by the descriptor" : "Copy “\(text ?? "")”")
             }
             if report.snapshot.providerId == "gebco" {
-                GebcoSourceSection(engine: document.engine, layerID: report.layerId).id(key)
+                GebcoSourceSection(engine: document.engine, layerID: report.layerId,
+                                   redistribution: report.rights?.redistribution).id(key)
             }
             LayerOfflineSection(document: document, layerID: report.layerId)
         }
@@ -138,6 +139,12 @@ enum LayerSourceText {
             ("Attribution", report.attributionText ?? "None given"),
             ("Retrieved", CatalogText.date(s.retrievedOn)),
         ]
+        if let rights = report.rights {
+            rows += rights.rows
+            if let notice = rights.notice { rows.append(("Usage", notice)) }
+        }
+        if let terms = s.licence.url { rows.append(("Terms", terms)) }
+        if let date = s.licence.checkedOn { rows.append(("Reviewed", CatalogText.date(date))) }
         return rows
     }
 

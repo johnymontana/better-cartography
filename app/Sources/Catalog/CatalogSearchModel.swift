@@ -3,8 +3,7 @@ import CartoEngine
 import Foundation
 import Observation
 
-/// A collection in the catalog sidebar: a client-side filter over the
-/// engine's search page, never a ranking of its own.
+/// A collection in the catalog sidebar. The engine filters before paging.
 enum CatalogCollection: Hashable, Sendable {
     case suggested
     case overture(product: String)
@@ -13,6 +12,7 @@ enum CatalogCollection: Hashable, Sendable {
     /// STAC imagery (#347): the bundled Earth Search collections (#835) and
     /// any STAC collection described in this window.
     case imagery
+    case mySources
     case projectFolder
     /// Datasets of the services described in this window (#349).
     case services
@@ -24,9 +24,23 @@ enum CatalogCollection: Hashable, Sendable {
         case .naturalEarth: "Natural Earth"
         case .elevation: "Elevation"
         case .imagery: "Imagery"
+        case .mySources: "My Sources"
         case .projectFolder: "Project Folder"
         case .services: "Connected Services"
         }
+    }
+
+    func applying(to filters: CatalogSearchFilters) -> CatalogSearchFilters {
+        var result = filters
+        switch self {
+        case .suggested, .mySources, .projectFolder: break
+        case .overture(let product): result.datasetIds = ["overture.\(product)"]
+        case .naturalEarth: result.role = "natural_earth"
+        case .elevation: result.role = "elevation"
+        case .imagery: result.role = "imagery"
+        case .services: result.role = "services"
+        }
+        return result
     }
 
     /// Whether `hit` belongs here. Suggested is the page as the engine
@@ -37,9 +51,9 @@ enum CatalogCollection: Hashable, Sendable {
         case .overture(let product): hit.datasetId == "overture.\(product)"
         case .naturalEarth: hit.datasetId.hasPrefix("natural-earth.")
         // STAC imagery (#347) is raster too, but it is not elevation.
-        case .elevation: hit.geometry.isRaster && !CatalogStac.isStac(hit.datasetId)
+        case .elevation: hit.geometry.isRaster && !CatalogStac.isStac(hit.datasetId) && !Self.services.contains(hit)
         case .imagery: CatalogStac.isStac(hit.datasetId)
-        case .projectFolder: false
+        case .mySources, .projectFolder: false
         case .services: ["wfs.", "ogc-features.", "wms.", "wmts."].contains { hit.datasetId.hasPrefix($0) }
         }
     }
@@ -53,6 +67,7 @@ struct ServiceLicenceRequest: Encodable, Equatable, Sendable {
     var url: String?
     /// The terms permit storing copies of a WMS/WMTS layer's images (#348).
     var permitsStorage = false
+    var publication: CatalogPublicationReview?
 }
 
 /// One editable search chip (data, category, area, release). A submitted
@@ -99,6 +114,12 @@ final class CatalogSearchModel {
     /// Extra words from the category chip, appended to the search text.
     var categoryWords = ""
     var collection: CatalogCollection = .suggested
+    var manualCollection = false
+    var filters = CatalogSearchFilters()
+    private(set) var isSearching = false
+    @ObservationIgnored private var loadedRequest: CatalogSearchRequest?
+    @ObservationIgnored private var loadedRevision: UInt64?
+    let pageSize: UInt32
     var selectedDatasetId: String?
     private(set) var areaKind: CatalogAreaKind = .mapExtent
     var clip = true { didSet { if clip != oldValue { replan() } } }
@@ -150,14 +171,34 @@ final class CatalogSearchModel {
     @ObservationIgnored var interpreter: (any CatalogQueryInterpreting)?
     @ObservationIgnored var interpretationRun = CatalogInterpretationRun()
 
-    init(document: MapDocument, client: any CatalogEngineClient, launcher: any CatalogAcquisitionLauncher) {
+    init(document: MapDocument, client: any CatalogEngineClient, launcher: any CatalogAcquisitionLauncher,
+         pageSize: UInt32 = 50) {
+        self.pageSize = pageSize
         self.document = document; self.client = client; self.launcher = launcher
     }
 
     // MARK: Derived presentation
 
     /// The page's hits in the chosen collection, in the engine's order.
-    var visibleHits: [CatalogSearchHit] { (page?.hits ?? []).filter(collection.contains) }
+    var visibleHits: [CatalogSearchHit] { showingLibrary ? [] : page?.hits ?? [] }
+
+    private var showingLibrary: Bool { collection == .mySources || collection == .projectFolder }
+
+    func chooseCollection(_ value: CatalogCollection) {
+        if value == .mySources || value == .projectFolder { browse(value); return }
+        interpretationState.userEdited = true
+        collection = value
+        manualCollection = value != .suggested
+        filters.datasetIds = []
+        filters.role = nil
+        search()
+    }
+
+    func chooseFilters(_ value: CatalogSearchFilters) {
+        interpretationState.userEdited = true
+        filters = value
+        search()
+    }
 
     /// The engine client, for Connect a Service's sheet.
     var engineClient: any CatalogEngineClient { client }
@@ -188,6 +229,7 @@ final class CatalogSearchModel {
               ["wfs.", "ogc-features.", "wms.", "wmts.", "stac."].contains(where: { id.hasPrefix($0) }),
               descriptor?.unavailable == nil,
               let plan else { return false }
+        if plan.licence.publication != nil { return true }
         return plan.blockers.contains {
             switch $0 {
             case .licenceToCheck, .licenceVaries: true
@@ -200,15 +242,20 @@ final class CatalogSearchModel {
     /// dataset, then describe and plan it again. Returns the engine's
     /// refusal as text, or `nil` when it was recorded.
     func recordServiceLicence(name: String, attribution: String, url: String?,
-                              permitsStorage: Bool = false) async -> String? {
+                              permitsStorage: Bool = false, publication: CatalogPublicationReview? = nil,
+                              expectedDataset: String? = nil) async -> String? {
         guard let datasetId = selectedDatasetId else { return "Choose a dataset first." }
+        if let expectedDataset, expectedDataset != datasetId {
+            return "The selected dataset changed. Review its terms again."
+        }
         let client = client
         do {
             let request = ServiceLicenceRequest(datasetId: datasetId, name: name, attribution: attribution, url: url,
-                                                permitsStorage: permitsStorage)
+                                                permitsStorage: permitsStorage, publication: publication)
             let json = try CatalogJSON.encodeText(request)
             _ = try await Task.detached { try client.catalogSetServiceLicence(requestJson: json) }.value
         } catch { return CatalogText.message(error) }
+        search() // Licence filters and the catalog snapshot may have changed.
         guard datasetId == selectedDatasetId else { return nil }
         // Describe and plan again: the licence blocker is gone.
         selectedDatasetId = nil
@@ -248,10 +295,10 @@ final class CatalogSearchModel {
         if chip.editable { interpretationState.userEdited = true }
         switch chip.kind {
         case .data:
-            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .imagery, .projectFolder, .services]
+            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .imagery, .mySources, .projectFolder, .services]
                 + overtureProducts.map { .overture(product: $0.product) }
             let match = all.first { $0.title.localizedCaseInsensitiveCompare(value) == .orderedSame }
-            if value.isEmpty { collection = .suggested } else if let match { collection = match }
+            if value.isEmpty { chooseCollection(.suggested) } else if let match { chooseCollection(match) }
         case .category:
             guard value != categoryWords else { return }
             categoryWords = value; search()
@@ -288,17 +335,69 @@ final class CatalogSearchModel {
     /// select its first dataset as the engine ordered them.
     func browse(_ collection: CatalogCollection) {
         self.collection = collection
+        manualCollection = collection != .suggested
+        filters.datasetIds = []; filters.role = nil
         query = ""; categoryWords = ""
         resetInterpretation()
-        track { [weak self] in
-            guard let self, await self.performSearch(), self.collection == collection,
+        if showingLibrary {
+            searchSequence &+= 1
+            isSearching = false
+            select(nil)
+            return
+        }
+        startSearch { [weak self] in
+            guard let self, self.collection == collection,
                   let first = self.visibleHits.first else { return }
             self.select(first.datasetId)
         }
     }
 
+    /// Match the reviewed ID on the engine side, independently of earlier
+    /// facets and pagination. A newer search or selection wins.
+    func reviewSavedSource(_ id: String) {
+        resetInterpretation()
+        collection = .suggested
+        manualCollection = false
+        categoryWords = ""
+        query = id
+        filters = CatalogSearchFilters(datasetIds: [id])
+        select(nil)
+        let selection = selectSequence
+        startSearch { [weak self] in
+            guard let self, self.selectSequence == selection, self.collection == .suggested,
+                  self.visibleHits.contains(where: { $0.datasetId == id }) else { return }
+            self.select(id)
+        }
+    }
+
     func search() {
-        track { [weak self] in _ = await self?.performSearch() }
+        if showingLibrary {
+            // The library has its own search field. A submitted catalog
+            // query here comes from the command bar.
+            guard !query.isEmpty else { return }
+            collection = .suggested
+            manualCollection = false
+        }
+        startSearch()
+    }
+
+    /// Append in place. Existing row IDs, selection and the scroll anchor survive.
+    var canLoadNextPage: Bool {
+        !showingLibrary && !isSearching && page?.nextCursor != nil && loadedRequest == searchRequest
+            && loadedRevision == UInt64(clamping: document.state.revision)
+    }
+
+    func nextPage() {
+        guard canLoadNextPage, let cursor = page?.nextCursor else { return }
+        startSearch(cursor: cursor)
+    }
+
+    private var searchRequest: CatalogSearchRequest {
+        let words = [searchText, categoryWords].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }.joined(separator: " ")
+        // A host proposal may explicitly name candidates that did not match a word.
+        return CatalogSearchRequest(text: filters.datasetIds.isEmpty ? words : "", area: areaKind,
+                                    limit: pageSize, filters: collection.applying(to: filters))
     }
 
     /// Fill `index` from its own search with no words and no area, once.
@@ -309,15 +408,20 @@ final class CatalogSearchModel {
         guard index.isEmpty, indexLoad == nil else { return }
         let client = client
         indexLoad = Task { @MainActor [weak self] in
-            let request = CatalogSearchRequest(text: "", area: nil, limit: 50, offset: 0)
-            let page: CatalogSearchPage? = await {
-                guard let json = try? CatalogJSON.encodeText(request),
-                      let text = try? await Task.detached(operation: { try client.catalogSearch(requestJson: json) }).value
-                else { return nil }
-                return try? CatalogJSON.decode(CatalogSearchPage.self, from: text)
-            }()
+            let hits = try? await Task.detached {
+                var request = CatalogSearchRequest(text: "", area: nil, limit: 50,
+                                                   filters: CatalogSearchFilters(role: "bundled"))
+                var hits: [CatalogSearchHit] = []
+                repeat {
+                    let result = try client.catalogSearch(requestJson: CatalogJSON.encodeText(request))
+                    let page = try CatalogJSON.decode(CatalogSearchPage.self, from: result)
+                    hits.append(contentsOf: page.hits)
+                    request.cursor = page.nextCursor
+                } while request.cursor != nil
+                return hits
+            }.value
             guard let self else { return }
-            if let page, self.index.isEmpty { self.index = page.hits }
+            if let hits, self.index.isEmpty { self.index = hits }
             self.indexLoad = nil
         }
     }
@@ -325,29 +429,56 @@ final class CatalogSearchModel {
     /// The index load in flight, if any.
     func waitForIndex() async { await indexLoad?.value }
 
-    /// Search with the current words and area; `true` when this search's
-    /// reply was applied (no newer search started meanwhile).
-    private func performSearch() async -> Bool {
+    /// Invalidate older replies synchronously, even if the worker has yet to run.
+    private func startSearch(cursor: String? = nil, applied: (@MainActor () -> Void)? = nil) {
         searchSequence &+= 1
         let sequence = searchSequence
-        let words = [searchText, categoryWords].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }.joined(separator: " ")
-        let request = CatalogSearchRequest(text: words, area: areaKind, limit: 50, offset: 0)
-        let client = client
-        let reply: Result<String, Error>
-        do {
-            let json = try CatalogJSON.encodeText(request)
-            reply = .success(try await Task.detached { try client.catalogSearch(requestJson: json) }.value)
-        } catch { reply = .failure(error) }
-        guard sequence == searchSequence else { return false }
-        switch reply.flatMap({ text in Result { try CatalogJSON.decode(CatalogSearchPage.self, from: text) } }) {
-        case .success(let page):
-            self.page = page; searchError = nil
-            if page.text.isEmpty && index.isEmpty { index = page.hits }
-        case .failure(let error):
-            searchError = CatalogText.message(error)
+        let request = searchRequest
+        let submittedRevision = UInt64(clamping: document.state.revision)
+        let client = client, engine = document.engine
+        isSearching = true
+        track { [weak self] in
+            // Multiple chip edits in one turn only need the final request.
+            guard self?.searchSequence == sequence else { return }
+            let (revision, reply) = await Task.detached {
+                // Native history refreshes the observable state asynchronously.
+                // Read the engine revision on the worker just before searching.
+                let revision = engine.revision()
+                let reply = Result<CatalogSearchPage, Error> {
+                    var next = request
+                    next.cursor = cursor
+                    let text = try client.catalogSearch(requestJson: CatalogJSON.encodeText(next))
+                    return try CatalogJSON.decode(CatalogSearchPage.self, from: text)
+                }
+                return (revision, reply)
+            }.value
+            guard let self, sequence == self.searchSequence else { return }
+            self.isSearching = false
+            let current = UInt64(clamping: self.document.state.revision)
+            // The mirror can still be catching up to an edit made before
+            // this search. A cursor always needs the original page's revision.
+            guard request == self.searchRequest,
+                  current == revision || (current == submittedRevision && current < revision),
+                  cursor == nil || self.loadedRevision == revision else { return }
+            switch reply {
+            case .success(var page):
+                if let cursor {
+                    guard let previous = self.page, previous.nextCursor == cursor,
+                          Int(page.offset) == previous.hits.count, previous.total == page.total else { return }
+                    page.hits = previous.hits + page.hits
+                    page.offset = 0
+                }
+                self.page = page
+                self.loadedRequest = request
+                self.loadedRevision = revision
+                self.searchError = nil
+                if page.text.isEmpty && self.collection == .suggested && self.index.isEmpty { self.loadIndex() }
+                applied?()
+            case .failure(let error):
+                self.searchError = CatalogText.message(error)
+                if cursor == nil { self.page = nil }
+            }
         }
-        return true
     }
 
     /// Select a dataset: describe it, then plan it for the chosen area.
@@ -417,7 +548,7 @@ final class CatalogSearchModel {
         guard isActive else { return }
         let revision = UInt64(clamping: document.state.revision)
         if let plan, plan.area.frozenAtRevision == revision { return }
-        if page != nil { search() }
+        if isSearching || page != nil { search() }
         replan()
     }
 
@@ -605,7 +736,7 @@ final class CatalogSearchModel {
 
     /// Wait until every inspection started so far has applied its reply.
     func settle() async {
-        await waitForIndex()
         while let task = inFlight.values.first { await task.value }
+        await waitForIndex()
     }
 }

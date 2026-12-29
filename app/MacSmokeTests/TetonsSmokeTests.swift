@@ -106,6 +106,137 @@ private struct Journey {
         }
     }
 
+    /// Exercise Show More's model action separately from the mounted 50-row search.
+    /// The bundled Natural Earth collection fits one production page on this branch.
+    private func verifyOfflineCatalogPaging(_ document: MapDocument) async throws {
+        let engine = document.engine
+        let revision = engine.revision()
+        func catalogJobs() -> Set<String> {
+            Set(engine.jobList().filter { $0.operationId?.hasPrefix("catalog.") == true }.map(\.id))
+        }
+        let jobs = catalogJobs()
+        let paged = CatalogSearchModel(document: document, client: engine,
+                                       launcher: EngineCatalogAcquisitionLauncher(engine: engine), pageSize: 2)
+        // Compare the small pages with the independent bundled index in engine order.
+        paged.loadIndex()
+        paged.browse(.naturalEarth)
+        await paged.settle()
+        let expected = paged.index.filter { CatalogCollection.naturalEarth.contains($0) }.map(\.datasetId)
+        XCTAssertGreaterThanOrEqual(expected.count, 4)
+        let first = try XCTUnwrap(paged.page, paged.searchError ?? "Missing first Natural Earth page")
+        let cursor = try XCTUnwrap(first.nextCursor)
+        let selected = try XCTUnwrap(paged.selectedDatasetId)
+        let plan = try XCTUnwrap(paged.plan, paged.planError ?? "Missing selected Natural Earth plan")
+        XCTAssertEqual(Int(first.total), expected.count)
+        XCTAssertEqual(paged.visibleHits.map(\.datasetId), Array(expected.prefix(2)))
+        XCTAssertEqual(selected, expected.first)
+        XCTAssertEqual(plan.datasetId, selected)
+        XCTAssertTrue(paged.canLoadNextPage)
+
+        paged.nextPage()
+        await paged.settle()
+        XCTAssertNil(paged.searchError)
+        XCTAssertEqual(paged.visibleHits.map(\.datasetId), Array(expected.prefix(4)))
+        XCTAssertEqual(paged.page?.total, first.total)
+        XCTAssertNotEqual(paged.page?.nextCursor, cursor)
+        XCTAssertEqual(paged.selectedDatasetId, selected)
+        XCTAssertEqual(paged.plan, plan)
+        XCTAssertEqual(engine.revision(), revision)
+        XCTAssertEqual(catalogJobs(), jobs)
+        try log("Checked two offline Natural Earth pages in a separate two-row search model.")
+    }
+
+    /// Compare three elevation sources from the displayed results. An
+    /// estimated tile count alone cannot establish coverage.
+    private func compareElevation(_ sample: MapDocument, controller: MapWindowController, window: NSWindow) async throws {
+        let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
+        let first = try XCTUnwrap(catalog.visibleHits.first)
+        let beforeSearch = sample.engine.revision()
+        let compare = try XCTUnwrap(controller.catalogWorkspace?.compare)
+        let area = try XCTUnwrap(catalog.plan?.area)
+        let original = try sample.engine.projectJson()
+        func catalogJobs() -> Set<String> {
+            Set(sample.engine.jobList().filter { $0.operationId?.hasPrefix("catalog.") == true }.map(\.id))
+        }
+        let jobs = catalogJobs()
+        let ids = ["usgs.3dep-1m", "copernicus.glo-30", "aws.terrain-tiles"]
+        XCTAssertTrue(compare.selection.isEmpty)
+        defer {
+            if compare.isPresented { compare.isPresented = false }
+            if !compare.selection.isEmpty { compare.clear() }
+        }
+        for id in ids {
+            let hit = try XCTUnwrap(catalog.visibleHits.first { $0.datasetId == id }, "Missing 1 m DEM result: \(id)")
+            let global = hit.datasetId == "aws.terrain-tiles"
+            XCTAssertEqual(hit.coverageMatch, global ? "contains" : "unknown", hit.datasetId)
+            let spoken = CatalogResultRow(hit: hit).accessibilityValueText
+            XCTAssertTrue(spoken.contains(global ? "Footprint contains requested area" : "Footprint unknown"), spoken)
+            catalog.select(hit.datasetId)
+            await catalog.settle()
+            let selected = try XCTUnwrap(catalog.selectedDatasetId)
+            XCTAssertEqual(selected, hit.datasetId)
+            XCTAssertEqual(catalog.descriptor?.id, selected)
+            XCTAssertTrue(compare.add(selected))
+        }
+        XCTAssertEqual(compare.selection, ids)
+        XCTAssertTrue(compare.canCompare)
+        XCTAssertFalse(compare.canAddMore)
+        compare.compare(area: catalog.areaKind)
+        await compare.settle()
+        let result = try XCTUnwrap(compare.comparison, compare.error ?? "Missing comparison")
+        XCTAssertEqual(result.area, area)
+        XCTAssertEqual(result.entries.map(\.datasetId), ids)
+        let rows = CatalogCompareView.rows(result)
+        XCTAssertTrue(rows.allSatisfy { $0.values.count == 3 })
+        let native = try XCTUnwrap(rows.first { $0.title == "Native resolution" })
+        XCTAssertEqual(Array(native.values.prefix(2)), ["1 m", "30 m"])
+        XCTAssertTrue(native.values.last?.hasPrefix("Unknown · no single native resolution") == true)
+        let observed = try XCTUnwrap(rows.first { $0.title == "Observed" })
+        XCTAssertEqual(observed.values, Array(repeating: "Unknown · not in the bundled descriptor", count: 3))
+        try await wait("Compare three elevation sources") { compare.isPresented && window.attachedSheet?.isVisible == true }
+        let sheet = try XCTUnwrap(window.attachedSheet)
+        sheet.setContentSize(NSSize(width: 980, height: 740))
+        try await Task.sleep(for: .milliseconds(500))
+        try capture(sheet, "catalog-compare")
+        compare.isPresented = false
+        try await wait("Close source comparison") { window.attachedSheet == nil }
+        compare.clear()
+        XCTAssertTrue(compare.selection.isEmpty)
+        XCTAssertNil(compare.comparison)
+        catalog.select(first.datasetId)
+        await catalog.settle()
+        XCTAssertEqual(catalog.plan?.datasetId, first.datasetId)
+        XCTAssertEqual(try sample.engine.projectJson(), original)
+        XCTAssertEqual(sample.engine.revision(), beforeSearch)
+        XCTAssertEqual(catalogJobs(), jobs)
+    }
+
+    /// Never touch a developer's Keychain or send a key to a network in smoke.
+    private struct SmokeStore: CatalogSecretStore {
+        let profile = CatalogConnectionProfile(profileId: "qa-account", providerProfile: "fixture",
+                                                destinationHost: "127.0.0.1:9")
+        func profiles() throws -> [CatalogConnectionProfile] { [profile] }
+        func secret(profileId: String) throws -> String? { "synthetic-local-fixture" }
+        func save(_ profile: CatalogConnectionProfile, secret: String) throws { throw Failure("Unexpected key write") }
+        func remove(profileId: String) throws { throw Failure("Unexpected key deletion") }
+    }
+
+    private func inspectConnections(_ sample: MapDocument, _ window: NSWindow) async throws {
+        let store = SmokeStore()
+        let connections = CatalogConnections(store: store)
+        await connections.primeOnce(engine: sample.engine)
+        defer { _ = try? sample.engine.removeCatalogCredential(profileId: store.profile.profileId) }
+        try connections.test(store.profile, engine: sample.engine)
+        let root = CatalogConnectionsSheet(engine: sample.engine, plan: nil, connections: connections)
+        let sheet = NSWindow(contentViewController: NSHostingController(rootView: root))
+        window.beginSheet(sheet, completionHandler: nil)
+        try await wait("Connections sheet was not displayed") { sheet.isVisible }
+        try await Task.sleep(for: .milliseconds(250))
+        try capture(sheet, "catalog-connections")
+        window.endSheet(sheet)
+        try await wait("Connections sheet did not close") { window.attachedSheet == nil }
+    }
+
     func run() async throws {
         guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
               NSApp.delegate is AppDelegate, NSDocumentController.shared.documents.isEmpty else {
@@ -196,9 +327,46 @@ private struct Journey {
             }
             try await Task.sleep(for: .milliseconds(500))
             try capture(window, "catalog-overture")
+            // Restore the Tetons extent before searching for independent DEM coverage.
+            catalog.select(nil)
+            catalog.chooseArea(.mapExtent)
+            await catalog.settle()
             controller.showMap()
             window.setFrame(overtureFrame, display: true)
         }
+
+        do {
+            // #1140, board 04. The mounted workspace interprets without a model.
+            let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
+            catalog.interpreter = nil
+            let beforeSearch = sample.engine.revision()
+            // Leave room for the sidebar, detail and plan in the capture.
+            let searchFrame = window.frame
+            window.setContentSize(NSSize(width: 1440, height: 960))
+            XCTAssertTrue(controller.showCatalog(query: "1 m DEM"))
+            await catalog.settleInterpretation()
+            let first = try XCTUnwrap(catalog.visibleHits.first)
+            XCTAssertEqual(first.datasetId, "usgs.3dep-1m")
+            XCTAssertEqual(first.listing, "blocked")
+            catalog.select(first.datasetId)
+            await catalog.settle()
+            XCTAssertEqual(catalog.plan?.datasetId, first.datasetId)
+            XCTAssertEqual(catalog.plan?.area.kind, .mapExtent)
+            XCTAssertEqual(catalog.plan?.acquirable, false)
+            XCTAssertEqual(sample.engine.revision(), beforeSearch)
+            let coverage = try XCTUnwrap(controller.catalogWorkspace?.preview)
+            try await wait("Catalog coverage map") { coverage.image != nil || coverage.error != nil }
+            XCTAssertNil(coverage.error)
+            _ = try XCTUnwrap(coverage.image)
+            try await Task.sleep(for: .milliseconds(250))
+            try capture(window, "catalog-search")
+            try await verifyOfflineCatalogPaging(sample)
+            try await compareElevation(sample, controller: controller, window: window)
+            controller.showMap()
+            window.setFrame(searchFrame, display: true)
+        }
+
+        try await inspectConnections(sample, window)
 
         // Run and Add are the bound actions of the visible surface recipe.
         sample.state.selectedLayerIDs = [relief.id]
@@ -233,6 +401,13 @@ private struct Journey {
         guard sample.performEngineEdit("Change Opacity", onError: { XCTFail(String(describing: $0)) }, {
             try $0.setLayerOpacity(id: lakes.id, opacity: 0.5)
         }) else { throw Failure("The Lakes opacity edit failed") }
+        // Save two project references without opening the account library,
+        // contacting a provider, or modifying any imported layer.
+        let beforeSavingSources = sample.state.layers.map(\.id)
+        let sources = try await CatalogLibraryPage.read(engine: sample.engine, scope: "project")
+        let selected = ["overture.buildings", "overture.places"]
+        try await CatalogSourceEdit(operation: "save", datasetIds: selected).apply(to: sample, page: sources)
+        XCTAssertEqual(sample.state.layers.map(\.id), beforeSavingSources)
         let url = root.appending(path: "Smoketest.bcarto", directoryHint: .isDirectory)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             sample.save(to: url, ofType: "com.bettercartography.bcarto.project", for: .saveOperation) { error in
@@ -252,6 +427,25 @@ private struct Journey {
             throw Failure("Saved document identity, contours or Lakes opacity did not survive reopen")
         }
         try log("Reopened a new document instance with the recipe and Lakes opacity at 50%.")
+        let saved = try await CatalogLibraryPage.read(engine: reopened.engine, scope: "project")
+        XCTAssertEqual(Set(saved.items.compactMap(\.datasetId)), Set(selected))
+        XCTAssertTrue(saved.items.allSatisfy { $0.dependencies == 0 })
+        let savedWindow = try XCTUnwrap(reopened.windowForSheet)
+        let savedController = try XCTUnwrap(savedWindow.windowController as? MapWindowController)
+        // Leave room for the sidebar, detail and plan in the capture.
+        let libraryFrame = savedWindow.frame
+        savedWindow.setContentSize(NSSize(width: 1440, height: 960))
+        savedController.showCatalog()
+        let libraryModel = try XCTUnwrap(savedController.catalogWorkspace?.model)
+        libraryModel.browse(.projectFolder)
+        try await wait("Project library did not mount") {
+            savedController.isCatalogVisible && libraryModel.collection == .projectFolder
+        }
+        try await Task.sleep(for: .milliseconds(700))
+        try capture(savedWindow, "catalog-library")
+        savedController.showMap()
+        savedWindow.setFrame(libraryFrame, display: true)
+        // Wait for the resized terrain preview before allocating export tiles.
         try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
         try await reviewBrief(reopened)
         try await reviewWorkflow()

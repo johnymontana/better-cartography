@@ -101,12 +101,19 @@ struct GebcoEvidence: Decodable, Equatable, Sendable {
     static func read(_ engine: Engine, layer: String) throws -> Self {
         try CatalogJSON.decode(Self.self, from: engine.catalogGebcoEvidence(layerId: layer))
     }
+
+    // The engine rechecks the installed terms and embedded credit on export.
+    // An elevation-only window can have a verified edition without a TID match.
+    func canExportNumericGrid(redistribution: CatalogUseDecision?) -> Bool {
+        edition != nil && (redistribution == .allowed || redistribution == .conditional)
+    }
 }
 
 @MainActor
 struct GebcoSourceSection: View {
     let engine: Engine
     let layerID: String
+    let redistribution: CatalogUseDecision?
     @State private var evidence: GebcoEvidence?
     @State private var message: String?
     @State private var exporting = false
@@ -126,7 +133,7 @@ struct GebcoSourceSection: View {
                 Text(evidence.warning).font(.caption.weight(.medium))
                 Button("Export Numeric GeoTIFF…") { exportGrid() }
                     .controlSize(.small)
-                    .disabled(exporting || evidence.edition == nil)
+                    .disabled(exporting || !evidence.canExportNumericGrid(redistribution: redistribution))
             } else if message == nil {
                 ProgressView().controlSize(.small)
             }

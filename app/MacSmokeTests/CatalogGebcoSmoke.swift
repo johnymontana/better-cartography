@@ -75,6 +75,8 @@ final class CatalogGebcoSmoke: XCTestCase {
         XCTAssertTrue(report.attributionText?.contains("10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa") == true)
         let evidence = try GebcoEvidence.read(document.engine, layer: id)
         XCTAssertTrue(evidence.matched)
+        XCTAssertEqual(report.rights?.redistribution, .conditional)
+        XCTAssertTrue(evidence.canExportNumericGrid(redistribution: report.rights?.redistribution))
         XCTAssertEqual(evidence.cells, 1152)
         XCTAssertEqual(evidence.sourceTypes.compactMap(\.code), [0, 16, 17, 40])
         XCTAssertEqual(evidence.sourceTypes.map(\.cells), [512, 127, 500, 13])
