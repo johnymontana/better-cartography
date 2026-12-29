@@ -508,7 +508,7 @@ pub(crate) fn query_with(
             _ => return Err(malformed(&url, "no `items` array")),
         };
         let mut page_record = document_asset(&url, &response);
-        if p.dataset_id == carto_catalog::PROJECT_1M {
+        if carto_catalog::is_usgs_window(&p.dataset_id) {
             // This page is identified by its digest, not by free-form response headers.
             page_record.etag = None;
             page_record.last_modified = None;
@@ -652,7 +652,13 @@ fn verified_metre_record(p: &PreparedElevationQuery, item: &Map<String, Value>) 
     }
     let url = without_query(field("downloadURL")?);
     let path = url.strip_prefix(&p.prefix)?;
-    let expected = carto_catalog::ProjectFootprint::parse(path)?.title();
+    let expected = if p.dataset_id == carto_catalog::SEAMLESS_1M {
+        let date = field("publicationDate")?;
+        let grid = carto_catalog::S1mGrid::parse(path, date)?;
+        format!("S1M {} {}", grid.name(), date.replace('-', ""))
+    } else {
+        carto_catalog::ProjectFootprint::parse(path)?.title()
+    };
     (field("title")? == expected).then_some(())
 }
 
@@ -661,7 +667,7 @@ fn candidate(
     p: &PreparedElevationQuery,
     item: &Map<String, Value>,
 ) -> Result<ElevationCandidate, ExcludedProduct> {
-    if p.dataset_id == carto_catalog::PROJECT_1M && verified_metre_record(p, item).is_none() {
+    if carto_catalog::is_usgs_window(&p.dataset_id) && verified_metre_record(p, item).is_none() {
         return Err(ExcludedProduct {
             source_id: None,
             title: "Unverified 1 m record".into(),
@@ -745,7 +751,7 @@ fn candidate(
         title,
         publication_date: text(item, "publicationDate"),
         last_updated: text(item, "lastUpdated").filter(|s| {
-            p.dataset_id != carto_catalog::PROJECT_1M
+            !carto_catalog::is_usgs_window(&p.dataset_id)
                 || (s.len() <= 35
                     && s.get(..10).is_some_and(carto_catalog::valid_survey_date)
                     && s.bytes().all(|b| {

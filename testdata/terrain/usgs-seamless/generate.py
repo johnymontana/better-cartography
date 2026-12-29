@@ -59,7 +59,7 @@ for west in [1510000, 1520000]:
     tile = f"n0450e{west // 1000}"
     stem = f"S1M_{tile}_20260821"
     base = f"{{{{base}}}}/StagedProducts/Elevation/S1M/n04e15/{tile}/{stem}"
-    products.append(dict(sourceId=f"fixture_{tile}", title=f"S1M {tile} 20260821",
+    products.append(dict(sourceId=f"{west:024x}", title=f"S1M {tile} 20260821",
         publicationDate="2026-08-21", sizeInBytes=1048576 - 12, format="GeoTIFF",
         boundingBox=dict(minX=-81.01, maxX=-80.76, minY=25.91, maxY=26.03), downloadURL=base+".tif"))
     index.append(dict(attributes=dict(x_nwcorner=west,y_nwcorner=450000, nwcorner=tile,
