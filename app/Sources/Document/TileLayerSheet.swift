@@ -21,9 +21,41 @@ struct TileLayerSheet: View {
     @State private var allLayers = false
     private var loading: Bool { request.isLoading }
 
+    private var endpoint: StudioEndpoint {
+        StudioEndpoint(url, route: kind == .pmtiles ? .archive : .tiles)
+    }
+
+    private var invalidSubdomains: Bool {
+        guard kind == .raster, url.contains("{s}") else { return false }
+        let names = subdomains.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        return names.contains { $0.isEmpty || $0.contains { !($0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-")) } }
+    }
+
+    private var problem: String? {
+        if invalidSubdomains { return "Enter public subdomain names separated by commas." }
+        if url.isEmpty { return nil }
+        return endpoint.problem
+    }
+
+    private var canAdd: Bool {
+        guard !loading, !document.isLocked, endpoint.allowed, !invalidSubdomains else { return false }
+        if kind == .pmtiles { return pmtilesInfo != nil }
+        return kind != .vector || !sourceLayer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var outbound: String {
+        if endpoint.isLocal { return "Nothing. Read Archive inspects local metadata." }
+        if kind == .pmtiles { return "Read Archive requests metadata. Reading tiles after Add can reveal the viewed area." }
+        return "Tile coordinates and zoom can reveal the viewed area. Requests begin after Add."
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Add Tile Layer").font(.title2)
+        StudioProviderSheet(title: "Add Tile Layer", symbol: "square.grid.2x2",
+                            provider: endpoint.provider, area: "Current and future map views",
+                            sends: outbound,
+                            estimate: endpoint.isLocal ? "No network transfer" : "Tile count, size and fees unknown",
+                            destination: kind == .pmtiles ? "Archive link in this map" : "Layer and visited tile cache in this map",
+                            error: error ?? problem) {
             Form {
                 Picker("Kind", selection: $kind) {
                     ForEach(TileKind.allCases) { Text($0.rawValue).tag($0) }
@@ -38,12 +70,12 @@ struct TileLayerSheet: View {
                 TextField("Name", text: $name)
                 if kind == .pmtiles {
                     HStack {
-                        TextField("File or URL", text: $url, prompt: Text("/path/to/archive.pmtiles or https://…"))
+                        StudioAddressField(title: "File or URL", address: $url, prompt: "/path/to/archive.pmtiles or https://…", route: .archive)
                         Button("Choose…", action: chooseArchive)
                     }
                     HStack {
                         Button("Read Archive", action: readArchive)
-                            .disabled(url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .disabled(!endpoint.allowed)
                         if loading { ProgressView().controlSize(.small) }
                     }
                     if let info = pmtilesInfo {
@@ -58,7 +90,7 @@ struct TileLayerSheet: View {
                         }
                     }
                 } else {
-                    TextField("URL template", text: $url, prompt: Text(kind == .raster ? "https://…/{z}/{x}/{y}.png" : "https://…/{z}/{x}/{y}.pbf"))
+                    StudioAddressField(title: "URL template", address: $url, prompt: kind == .raster ? "https://…/{z}/{x}/{y}.png" : "https://…/{z}/{x}/{y}.pbf", route: .tiles)
                         .textContentType(.URL)
                     Stepper("Maximum zoom: \(maximumZoom)", value: $maximumZoom, in: 0...22)
                 }
@@ -67,6 +99,7 @@ struct TileLayerSheet: View {
                 }
                 TextField("Attribution", text: $attribution)
             }
+            .formStyle(.columns)
             .disabled(loading)
             Text(kind == .pmtiles
                  ? "Read a local or remote PMTiles archive to choose its layers. The map fetches tiles as needed for the view."
@@ -74,17 +107,13 @@ struct TileLayerSheet: View {
                  ? "Use {z}, {x} and {y}; use {-y} for TMS tiles. Tiles are drawn under your data and cached in saved maps."
                  : "Choose a named source layer in the MVT tile set. Style its attributes with SQL such as properties->>'class'. Visited tiles are cached in saved maps.")
                 .font(.caption).foregroundStyle(.secondary)
-            if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { request.cancel(); close() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Add Tile Layer", action: add).keyboardShortcut(.defaultAction)
-                    .disabled(loading || (kind == .pmtiles && pmtilesInfo == nil) || url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                              || (kind == .vector && sourceLayer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
-            }
+            Text("Review the provider’s terms for attribution, caching and reuse before adding.")
+                .font(.callout).foregroundStyle(.secondary)
+        } actions: {
+            Button("Cancel", role: .cancel) { request.cancel(); close() }.keyboardShortcut(.cancelAction)
+            Button("Add Tile Layer", action: add).keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent).disabled(!canAdd)
         }
-        .padding(20).frame(width: 560)
         .onDisappear { request.cancel() }
         .onChange(of: kind) { _, value in
             if value == .vector {
@@ -105,7 +134,7 @@ struct TileLayerSheet: View {
             }
             error = nil
         }
-        .onChange(of: url) { _, _ in pmtilesInfo = nil }
+        .onChange(of: url) { _, _ in pmtilesInfo = nil; error = nil }
         .onChange(of: preset) { _, value in
             guard value != .custom else { return }
             name = value.rawValue
@@ -126,17 +155,19 @@ struct TileLayerSheet: View {
     }
 
     private func readArchive() {
+        guard !loading, endpoint.allowed, !document.terrainRequests.isClosed else { return }
         error = nil
         let engine = document.engine
         let address = url.trimmingCharacters(in: .whitespacesAndNewlines)
         request.start(prepare: { try engine.tilesInfo(pathOrUrl: address) }, apply: { info in
+            guard kind == .pmtiles, address == url.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
             pmtilesInfo = info
             sourceLayer = info.vectorLayers.first?.id ?? ""
             attribution = info.attribution ?? ""
             if name.isEmpty {
                 name = URL(string: address)?.deletingPathExtension().lastPathComponent ?? "PMTiles"
             }
-        }, failure: { error = tableErrorMessage($0) })
+        }, failure: { error = StudioEndpoint.failure(tableErrorMessage($0)) })
     }
 
     private func addArchive() {
@@ -159,16 +190,17 @@ struct TileLayerSheet: View {
                 document.state.selectedLayerIDs = [layer.id]
                 document.changed()
                 close()
-            }, failure: { error = tableErrorMessage($0) })
-        } catch { self.error = tableErrorMessage(error) }
+            }, failure: { error = StudioEndpoint.failure(tableErrorMessage($0)) })
+        } catch { self.error = StudioEndpoint.failure(tableErrorMessage(error)) }
     }
 
     private func add() {
+        guard canAdd else { return }
         if kind == .pmtiles { addArchive(); return }
         let credits = attribution.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        document.performEngineEdit("Add Tile Layer", onError: { error = tableErrorMessage($0) }) { engine in
+        document.performEngineEdit("Add Tile Layer", onError: { error = StudioEndpoint.failure(tableErrorMessage($0)) }) { engine in
             let layer: LayerSummary
             if kind == .vector {
                 layer = try engine.addVectorTileLayer(spec: VectorTileSpec(
@@ -180,7 +212,7 @@ struct TileLayerSheet: View {
                 layer = try engine.addTileLayer(spec: TileLayerSpec(
                     name: cleanName, url: cleanURL,
                     minZoom: 0, maxZoom: UInt8(maximumZoom), tileSize: 256,
-                    subdomains: subdomains.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) },
+                    subdomains: (cleanURL.contains("{s}") ? subdomains : "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) },
                     attribution: credits.isEmpty ? nil : credits))
             }
             document.state.selectedLayerIDs = [layer.id]

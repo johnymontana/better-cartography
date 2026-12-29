@@ -33,55 +33,34 @@ struct CatalogConnectSheet: View {
     static let note = "The key is never shown in the acquisition plan, written to logs or project files, or given to the assistant. Quota and sign-in errors are reported separately."
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 12) {
-                Image(systemName: "key.fill")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(Color.orange.gradient, in: .rect(cornerRadius: 9))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Connect to \(providerProfile)").font(.title3.weight(.semibold))
-                    if let datasetTitle {
-                        Text(datasetTitle).font(.callout).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-            Form {
-                SecureField("API key", text: $key)
-                    .accessibilityHint("Saved in your Keychain and sent only to \(destinationHost)")
-                LabeledContent("Saved as", value: Self.savedAs(providerProfile))
-                LabeledContent("Sent to", value: Self.sentTo(destinationHost))
-            }
-            .formStyle(.grouped)
-            .frame(height: 150)
-            Label(Self.note, systemImage: "lock.shield")
-                .font(.caption).foregroundStyle(.secondary)
+        StudioProviderSheet(title: "Connect to \(providerProfile)", symbol: "key",
+                            provider: destinationHost, area: "None during setup",
+                            sends: "Nothing now. A later authorized request uses this key at \(Self.sentTo(destinationHost)).",
+                            estimate: "No transfer now. Provider charges are unknown.",
+                            destination: Self.savedAs(providerProfile), error: error) {
+            if let datasetTitle { StudioHeading(datasetTitle) }
+            Label("Access required", systemImage: "lock").font(.callout.weight(.medium))
+            SecureField("API key", text: $key)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityHint("Saved in your Keychain and sent only to \(destinationHost)")
+            Text(Self.note).font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack {
-                Spacer()
-                Button("Cancel") { close() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Connect") { connect() }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(key.isEmpty)
-            }
+        } actions: {
+            Button("Cancel") { close() }.keyboardShortcut(.cancelAction)
+            Button("Connect") { connect() }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canConnect)
         }
-        .padding(24)
-        .frame(width: 460)
         .onDisappear { key = "" }
     }
 
+    private var canConnect: Bool {
+        !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private func connect() {
+        guard canConnect else { return }
         do {
             try connections.connect(providerProfile: providerProfile, secret: key, engine: engine)
             key = ""
@@ -89,7 +68,7 @@ struct CatalogConnectSheet: View {
             dismiss()
         } catch {
             // The engine's and the Keychain's errors never contain the key.
-            self.error = CatalogText.message(error)
+            self.error = "Could not connect. Check the key and Keychain access."
         }
     }
 

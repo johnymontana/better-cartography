@@ -219,9 +219,8 @@ final class CatalogSearchModel {
             _ = try await Task.detached { try client.catalogSetServiceLicence(requestJson: json) }.value
         } catch { return CatalogText.message(error) }
         guard datasetId == selectedDatasetId else { return nil }
-        // Describe and plan again: the licence blocker is gone.
-        selectedDatasetId = nil
-        select(datasetId)
+        // Refresh this source without clearing the layer name or imagery choices.
+        reloadSource(datasetId)
         return nil
     }
 
@@ -415,7 +414,7 @@ final class CatalogSearchModel {
 
     /// The National Map stores the release and elevation metadata together.
     /// Keep editable inputs and the product list while refreshing both.
-    func productsStored(for id: String) {
+    func reloadSource(_ id: String) {
         guard id == selectedDatasetId else { return }
         selectSequence &+= 1
         planSequence &+= 1

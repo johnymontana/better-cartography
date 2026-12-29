@@ -29,7 +29,8 @@ struct CatalogPlanInspector: View {
                                            advertised: target.advertised,
                                            offersStorage: target.id.hasPrefix("wms.") || target.id.hasPrefix("wmts.")) {
                     name, attribution, url, permitsStorage in
-                    await model.recordServiceLicence(name: name, attribution: attribution, url: url,
+                    guard model.selectedDatasetId == target.id else { return "The selected source changed. Reopen its terms." }
+                    return await model.recordServiceLicence(name: name, attribution: attribution, url: url,
                                                      permitsStorage: permitsStorage)
                 }
             }

@@ -62,65 +62,34 @@ struct CatalogServiceSheet: View {
     @State private var control: ServiceDescribeControl?
 
     static let note = "Describing reads the service's capabilities over HTTPS (plain http only on this Mac); a redirect to another host is refused. Its datasets stay in this window until it closes; each is blocked by “licence to check” until you record the licence in the plan inspector."
-    static let subset = "WFS 2.0.0 and OGC API Features (Core, GeoJSON). WFS 1.x, filters and services that need sign-in are not supported."
+    static let subset = "WFS 2.0, OGC API Features, WMS, WMTS and STAC. Use a public service address without a key."
 
     var trimmed: String { url.trimmingCharacters(in: .whitespacesAndNewlines) }
-    var canDescribe: Bool { !trimmed.isEmpty && !describing }
-    /// The host describing contacts, for the "Sends to" row.
-    var host: String? { URL(string: trimmed)?.host() }
+    private var endpoint: StudioEndpoint { StudioEndpoint(trimmed, route: .service) }
+    var canDescribe: Bool { endpoint.allowed && !describing }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 12) {
-                Image(systemName: "network")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(Color.accentColor.gradient, in: .rect(cornerRadius: 9))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Connect a Service").font(.title3.weight(.semibold))
-                    Text(Self.subset).font(.callout).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+        StudioProviderSheet(title: "Connect a Service", symbol: "network", provider: endpoint.provider,
+                            area: "None for discovery",
+                            sends: "Describe requests service metadata and any named collection. No map or prompts are shared.",
+                            estimate: "Metadata size and service fees unknown",
+                            destination: "This window’s catalog", error: error ?? (trimmed.isEmpty ? nil : endpoint.problem)) {
+            Text(Self.subset).font(.callout).foregroundStyle(.secondary)
+            StudioAddressField(title: "Service URL", address: $url, prompt: "https://example.org/geoserver/wfs", route: .service)
+                .textFieldStyle(.roundedBorder).disabled(describing)
+                .accessibilityHint("Nothing is sent until Describe")
+            if let described { summary(described) }
+            Text(Self.note).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        } actions: {
+            if describing { ProgressView().controlSize(.small) }
+            Button("Cancel") { control?.cancel(); control = nil; dismiss() }.keyboardShortcut(.cancelAction)
+            Button(described?.datasets.isEmpty == false ? "Browse" : "Describe") {
+                if let described, !described.datasets.isEmpty { onDescribed(described); dismiss() } else { describe() }
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-            Form {
-                TextField("Service URL", text: $url, prompt: Text("https://example.org/geoserver/wfs"))
-                    .onSubmit { if canDescribe { describe() } }
-                    .accessibilityHint("A WFS or OGC API Features base URL; nothing is sent until Describe")
-                LabeledContent("Sends to", value: host.map { "\($0) only" } ?? "—")
-                LabeledContent("Kept", value: "In this window only")
-            }
-            .formStyle(.grouped)
-            .frame(height: 150)
-            Label(Self.note, systemImage: "lock.shield")
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if let described {
-                summary(described)
-            }
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack {
-                if describing { ProgressView().controlSize(.small) }
-                Spacer()
-                Button("Cancel") { control?.cancel(); control = nil; dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button(described?.datasets.isEmpty == false ? "Browse" : "Describe") {
-                    if let described, !described.datasets.isEmpty { onDescribed(described); dismiss() } else { describe() }
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(described == nil && !canDescribe)
-            }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
+            .disabled(!canDescribe)
         }
-        .padding(24)
-        .frame(width: 500)
         .onChange(of: url) { described = nil; error = nil }
         .onDisappear { control?.cancel(); control = nil }
     }
@@ -141,6 +110,7 @@ struct CatalogServiceSheet: View {
     }
 
     private func describe() {
+        guard canDescribe else { return }
         let url = trimmed, client = client
         control?.cancel()
         let control = ServiceDescribeControl()
@@ -152,7 +122,7 @@ struct CatalogServiceSheet: View {
                 let text = try await Task.detached { try client.catalogDescribeService(url: url, control: control) }.value
                 reply = .success(try CatalogJSON.decode(CatalogServiceDescription.self, from: text))
             } catch { reply = .failure(error) }
-            guard !control.isCancelled() else { return }
+            guard self.control === control, !control.isCancelled() else { return }
             self.control = nil
             describing = false
             guard url == trimmed else { return }
@@ -160,7 +130,7 @@ struct CatalogServiceSheet: View {
             case .success(let d):
                 described = d
                 if d.datasets.isEmpty { error = "The service lists no dataset this build can add." }
-            case .failure(let e): error = CatalogText.message(e)
+            case .failure(let e): error = StudioEndpoint.failure(CatalogText.message(e))
             }
         }
     }
