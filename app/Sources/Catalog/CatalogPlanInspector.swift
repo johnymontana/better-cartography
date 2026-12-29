@@ -53,7 +53,8 @@ struct CatalogPlanInspector: View {
                                                                  advertised: model.descriptor?.licence.note,
                                                                  releaseId: plan.release.id)
                             } : nil,
-                            imagery: CatalogStac.isStac(plan.datasetId) ? model : nil)
+                            imagery: CatalogStac.isStac(plan.datasetId) ? model : nil,
+                            overture: plan.providerId == "overture" ? model : nil)
         } else if let error = model.planError {
             ContentUnavailableView {
                 Label("No Plan for This Area", systemImage: "exclamationmark.triangle")
@@ -89,6 +90,7 @@ struct CatalogPlanForm: View {
     var recordLicence: (() -> Void)? = nil
     /// A STAC dataset's model (#347): the Imagery section edits its choices.
     var imagery: CatalogSearchModel? = nil
+    var overture: CatalogSearchModel? = nil
     @State private var draftName = ""
 
     var body: some View {
@@ -121,6 +123,9 @@ struct CatalogPlanForm: View {
             if let imageryLayer { CatalogImageryOptionsView(layer: imageryLayer, plan: plan.ogcImagery, request: ogcImagery) }
             if let imagery {
                 CatalogImagerySection(model: imagery)
+            }
+            if let overture, let descriptor = overture.descriptor, descriptor.id == plan.datasetId {
+                CatalogOvertureFields(model: overture, descriptor: descriptor, plan: plan)
             }
             Section(plan.providerId == "osm-local" ? "Local import" : "Network") {
                 ForEach(Self.networkRows(plan), id: \.title) { LabeledContent($0.title, value: $0.value) }

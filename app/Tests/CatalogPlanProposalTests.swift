@@ -108,6 +108,17 @@ struct CatalogPlanProposalTests {
         #expect(catalog.areaKind == polygon.areaRequest, "the proposal's feature, not the current selection")
         #expect(catalog.interpretation?.unresolved.isEmpty == true)
         #expect(catalog.plan?.planId == polygon.candidates[0].planId, "\(catalog.planError ?? "no plan")")
+        let (_, district) = try proposal(document.engine, text: "Get building outlines for this district",
+                                         area: #"{"kind":"selected_polygon","feature":\#(feature)}"#)
+        let candidate = try #require(district.candidates.first)
+        #expect(candidate.summary.contains("256 MiB"))
+        CatalogPlanProposal.apply(district, to: catalog)
+        await catalog.settleInterpretation(); await catalog.settle()
+        #expect(catalog.plan?.planId == candidate.planId)
+        #expect(catalog.plan?.serviceOptions?.overture == CatalogOvertureOptions(fields: ["id", "geometry"], split: true))
+        catalog.select("overture.places")
+        await catalog.settle()
+        #expect(catalog.overture == nil && catalog.plan?.serviceOptions?.overture == nil)
         // The import's own job aside, applying starts none.
         #expect(!document.engine.jobList().contains { $0.operationId?.hasPrefix("catalog.") == true })
     }

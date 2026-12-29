@@ -43,6 +43,18 @@ fn has_retired_source(layers: &[carto_core::Layer], dataset: &str) -> bool {
     })
 }
 
+pub(crate) fn district_outlines(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let words: Vec<_> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    words.contains(&"district")
+        && words
+            .windows(2)
+            .any(|pair| pair == ["building", "outlines"])
+}
+
 impl Session {
     /// A catalog plan proposal for `request`: the content words of
     /// `request.text`, the bundled datasets that match them (or
@@ -56,7 +68,7 @@ impl Session {
     /// candidate. Offline; commits nothing.
     pub fn catalog_propose(
         &self,
-        request: ProposalRequest,
+        mut request: ProposalRequest,
     ) -> Result<CatalogProposal, SessionError> {
         let _offline = carto_data::http::NetworkDenied::enter();
         let length = request.text.chars().count();
@@ -76,6 +88,30 @@ impl Session {
                     request.dataset_ids.len()
                 ),
             ));
+        }
+        let district_outlines = district_outlines(&request.text);
+        if district_outlines {
+            if !matches!(
+                &request.area,
+                carto_catalog::AreaKind::SelectedPolygon { .. }
+            ) {
+                return Err(invalid(
+                    "/area",
+                    "required",
+                    "Select one district polygon before planning building outlines. The map extent may be much larger.",
+                ));
+            }
+            // Route the implicit district target through the same filter and
+            // descriptor validation as a user-specified dataset.
+            if request.dataset_ids.is_empty() {
+                request.dataset_ids.push("overture.buildings".into());
+            } else if request.dataset_ids != ["overture.buildings"] {
+                return Err(invalid(
+                    "/dataset_ids",
+                    "conflict",
+                    "Choose Overture Buildings for district outlines.",
+                ));
+            }
         }
         let mut seen = BTreeSet::new();
         for (i, id) in request.dataset_ids.iter().enumerate() {
@@ -177,7 +213,13 @@ impl Session {
                 layer_name: None,
                 credential: CredentialRef::None,
                 zoom: None,
-                service_options: None,
+                service_options: district_outlines.then(|| carto_catalog::ServiceOptions {
+                    overture: Some(carto_catalog::OvertureOptions {
+                        fields: vec!["id".into(), "geometry".into()],
+                        split: true,
+                    }),
+                    imagery: None,
+                }),
                 ogc_imagery: None,
             };
             let plan = self.catalog_plan(plan_request.clone())?;
@@ -187,6 +229,12 @@ impl Session {
                 .describe(&dataset_id)
                 .ok_or_else(|| SessionError::Other(format!("no catalog dataset {dataset_id}")))?;
             let mut candidate = ProposalCandidate::new(descriptor, matched, plan_request, &plan);
+            if district_outlines {
+                candidate.summary = format!(
+                    "Outlines for the selected polygon. Keep id and geometry. Split local batches. Up to {} MiB including metadata. The total is unknown until Add checks the footers. Ask before changing any limit.",
+                    carto_catalog::DEFAULT_TRANSFER_CAP / (1024 * 1024)
+                );
+            }
             let retired = carto_catalog::RETIRED_OVERTURE_RELEASE;
             if descriptor.provider_id == carto_catalog::OVERTURE_PROVIDER_ID
                 && (request

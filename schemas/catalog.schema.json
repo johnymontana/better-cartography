@@ -2534,6 +2534,16 @@
               "type": "null"
             }
           ]
+        },
+        "overture": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OvertureOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -2786,6 +2796,25 @@
         "href",
         "band_index"
       ]
+    },
+    "OvertureOptions": {
+      "description": "A GeoParquet projection. An explicit empty list keeps only the feature\nkey and geometry. Omitting the option keeps the descriptor's full schema.",
+      "type": "object",
+      "properties": {
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "split": {
+          "description": "Divide dense work into smaller local batches, under the same cap.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
     },
     "OgcImageryRequest": {
       "description": "What a plan request asks of a WMS or WMTS layer; every field optional.",
@@ -3835,6 +3864,17 @@
       "description": "The source record of one acquired layer.",
       "type": "object",
       "properties": {
+        "overture": {
+          "description": "Local verification receipt for the portable working copy.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OvertureSubset"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "dataset_id": {
           "type": "string"
         },
@@ -3970,6 +4010,23 @@
         "licence",
         "retrieved_on",
         "credential"
+      ]
+    },
+    "OvertureSubset": {
+      "description": "The exact working-copy columns and a locally computed checksum of the\nretained rows, after clipping and seam removal. Never a publisher digest.",
+      "type": "object",
+      "properties": {
+        "options": {
+          "$ref": "#/$defs/OvertureOptions"
+        },
+        "local_sha256": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "options",
+        "local_sha256"
       ]
     },
     "Completeness": {
@@ -6526,7 +6583,7 @@
           "$ref": "#/$defs/Geometry"
         },
         "summary": {
-          "description": "The descriptor's summary, verbatim.",
+          "description": "The descriptor summary, or the narrower requested subset and limits.",
           "type": "string"
         },
         "detail": {

@@ -62,6 +62,7 @@ public final class TurnContext: Sendable {
         var catalogOSM = false
         var catalogTransfer = false
         var editableGoal: String?
+        var districtOutlinesGoal: String?
         var catalogLibrary = false
         var catalogPlanRequired = false
         var catalogNamedArea = false
@@ -94,12 +95,16 @@ public final class TurnContext: Sendable {
     func requireCatalogPlan(forGoal request: RoutingRequest, ranking: PhaseRanking) {
         guard PhaseRouter.isCatalogDataRequest(request), ranking.catalog.manifest.row(id: "catalog.proposal.get") != nil else { return }
         let words = PhaseRouter.catalogRequestText(request).split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        let district = words.contains("district") && zip(words, words.dropFirst()).contains {
+            $0.0 == "building" && $0.1 == "outlines"
+        }
         let asksForHealth = words.contains { ["availability", "available", "retired", "health", "registry"].contains($0) }
         let asksForLookouts = words.contains { ["gnis", "lookout", "lookouts"].contains($0) }
         state.withLock {
             if !$0.proposalRequired {
                 $0.catalogPlanRequired = true
                 if words.contains("editable"), $0.editableGoal == nil { $0.editableGoal = request.text }
+                if district, $0.districtOutlinesGoal == nil { $0.districtOutlinesGoal = request.text }
                 $0.catalogNamedArea = $0.catalogNamedArea || PhaseRouter.needsCatalogAreaReview(request)
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
                 $0.catalogHealth = $0.catalogHealth || asksForHealth
@@ -211,8 +216,16 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "catalog.plan_only", scope: row.id,
                 diagnostic: "A data request proposes catalog plans with catalog.proposal.get; only the user adds data, from the catalog.")
         }
-        if requiresCatalogPlan, ["catalog.proposal.get", "catalog.comparison.get"].contains(row.id),
-           state.withLock({ $0.catalogNamedArea }) {
+        // “In this district” requires a selected polygon even if the user
+        // confirms the map extent for a separate named-area comparison.
+        if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.districtOutlinesGoal }) {
+            let args = try? JSONValue.parse(argumentsJSON)
+            guard args?["text"]?.stringValue == goal, args?["area"]?.stringValue == "selected_polygon" else {
+                return .denied(reasonCode: "catalog.district_required", scope: row.id,
+                    diagnostic: "Keep the original request and use the selected district polygon. Ask for one if missing.")
+            }
+        } else if requiresCatalogPlan, ["catalog.proposal.get", "catalog.comparison.get"].contains(row.id),
+                  state.withLock({ $0.catalogNamedArea }) {
             let args = try? JSONValue.parse(argumentsJSON)
             guard state.withLock({ $0.catalogMapConfirmed }), args?["area"]?.stringValue == "map_extent" else {
                 return .denied(reasonCode: "catalog.confirm_area", scope: row.id,

@@ -1,6 +1,6 @@
 ---
 id: catalog-plans
-version: "9"
+version: "10"
 tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "catalog.osm.get"]
 ---
 # Catalog plans
@@ -50,6 +50,17 @@ and an area: map_extent for "this valley", "this map" or "here"; current_view
 with the host's view_extent only when the user says the current view; a
 corridor or polygon only for one feature the user selected
 (`host_selection_get` names it). Never invent coordinates or a place.
+
+For “Get building outlines for this district”, first inspect
+`host_selection_get`. Ask for one selected district polygon if missing or
+ambiguous. Use selected_polygon with that exact feature and the original
+request text. Describe the pinned Overture release, id and geometry fields,
+the selected polygon, split batches and job limit. Pinned metadata bytes and
+mean bytes per group do not predict the total. Only Add checks the actual
+groups. Offer a smaller district before raising a limit and ask the user
+first. Preview tiles are for inspection only. A local subset checksum cannot
+verify a publisher file. Preview Refresh lists schema changes and missing
+feature ids before replacing any saved layer.
 
 For “Get rivers in Montana”, ask whether the map extent covers the intended
 place using `ask_user`. Wait for “Use map extent” or direct the user to
