@@ -5,6 +5,30 @@ import Testing
 
 @MainActor @Suite(.serialized)
 struct StudioTerrainTests {
+    @Test func preparedUnitsSupersedeEarlierInspectionAtTheSamePath() async throws {
+        _ = NSApplication.shared
+        let document = MapDocument()
+        let intake = StudioElevationImport(document: document)
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { intake.invalidate(); document.close(); try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let folder = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../testdata/catalog-fixtures/raster/").standardized
+        let file = directory.appending(path: "Elevation.tif")
+        try Data(contentsOf: folder.appending(path: "dem-nodata.tif")).write(to: file, options: .atomic)
+        intake.source = file.path
+        intake.processingCRS = "EPSG:3857"
+        intake.resolution = "100"
+        await intake.inspect()?.value
+        try #require(intake.info?.verticalUnit == .metres)
+        try Data(contentsOf: folder.appending(path: "dem-3857-ft.tif")).write(to: file, options: .atomic)
+        await intake.prepare()?.value
+        try #require(intake.canAdd, "\(intake.error ?? "missing DEM")")
+        #expect(intake.info == nil)
+        #expect(intake.preparedBands.contains { $0.contains("feet") })
+        #expect(document.engine.listLayers().isEmpty)
+    }
+
     @Test func onlyCurrentJobCanPublishAcrossPanels() async throws {
         _ = NSApplication.shared
         let doc = MapDocument()
@@ -16,8 +40,13 @@ struct StudioTerrainTests {
             .appending(path: "../../testdata/catalog-fixtures/raster/dem-nodata.tif").standardized
         host.showProcessing(.importDEM)
         let intake = workspace.intake
-        intake.source = dem.path
+        #expect(!workspace.needsChoice(.contours, sourceID: nil))
+        intake.name = "Hill"
+        #expect(workspace.needsChoice(.contours, sourceID: nil))
+        intake.name = "Terrain"
         intake.processingCRS = "EPSG:3857"
+        #expect(workspace.needsChoice(.contours, sourceID: nil))
+        intake.source = dem.path
         intake.resolution = "500"
         #expect(!intake.canPrepare)
         await intake.inspect()?.value

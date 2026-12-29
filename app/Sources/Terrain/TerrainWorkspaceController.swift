@@ -80,8 +80,8 @@ final class TerrainWorkspaceController {
         }
     }
     private(set) var active = false
-    // A hidden recipe still owns its form and requests. In particular, removing
-    // the Contour/Class form triggers onDisappear and discards its staged job.
+    // Returning to the map parks this workspace. Only a confirmed switch,
+    // completion or window close should retire a private result.
     private(set) var mounted = false
     @ObservationIgnored private var manifest: CapabilityManifest?
     @ObservationIgnored var onChoose: ((TerrainWorkspaceRecipe, String?) -> Void)?
@@ -142,7 +142,7 @@ final class TerrainWorkspaceController {
             if choice == recipe && (requested == nil || requested == sourceID) { return false }
             return terrain?.pending == true
         }
-        if recipe == .importDEM { return choice != recipe && (!intake.source.isEmpty || intake.request.isLoading || intake.prepared != nil) }
+        if recipe == .importDEM { return choice != recipe && intake.pending }
         if recipe == .surface && choice != .surface { return surface.stage.jobID != nil }
         if recipe == .surface && requested != nil && choice == .surface {
             return surface.stage.jobID != nil || surface.hasEdits
@@ -260,18 +260,14 @@ private struct TerrainRecipeEditor: View {
         } else if workspace.mounted, workspace.recipe != .settings {
             StudioTerrainEditor(workspace: workspace)
         } else if workspace.mounted {
-            ScrollView {
+            ScrollView([.horizontal, .vertical]) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(workspace.recipe.rawValue).font(.title2.bold())
                     StudioTerrainInput(workspace: workspace)
                     if let problem = workspace.issue { Text(problem).foregroundStyle(.red) }
-                    switch workspace.recipe {
-                    case .settings:
-                        if let editor = workspace.editor {
-                            TerrainSettingsSheet(document: document, model: editor) { workspace.onClose?() }.id(editor.layerID)
-                        } else { missingInput }
-                    default: EmptyView()
-                    }
+                    if let editor = workspace.editor {
+                        TerrainSettingsSheet(document: document, model: editor) { workspace.onClose?() }.id(editor.layerID)
+                    } else { missingInput }
                 }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
             }
         }

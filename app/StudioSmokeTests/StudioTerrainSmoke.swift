@@ -43,7 +43,7 @@ extension StudioSmokeTests {
         let intake = workspace.intake
         intake.source = local.path
         intake.processingCRS = "EPSG:3857"
-        intake.resolution = "500"
+        intake.resolution = "100"
         intake.mapScale = "100000"
         intake.name = "Highlands"
         await intake.inspect()?.value
@@ -57,6 +57,10 @@ extension StudioSmokeTests {
         undo.endUndoGrouping()
         try await settle()
         let source = try XCTUnwrap(doc.state.selectedLayerID)
+        undo.beginUndoGrouping()
+        host.zoomToFit(nil)
+        undo.endUndoGrouping()
+        try await settle()
         try engine.savePackage(path: output.appending(path: "Highlands.bcarto").path)
         doc.generateContours(nil)
         let contours = try XCTUnwrap(workspace.terrain)
@@ -91,7 +95,11 @@ extension StudioSmokeTests {
         workspace.stopRecipe()
         await stopped.value
         XCTAssertFalse(classes.canAdd)
+        let older = try XCTUnwrap(classes.start())
         classes.draft.boundaries = "0, 3, 6, 90"
+        await older.value
+        XCTAssertNil(classes.run.featureCount)
+        XCTAssertFalse(classes.canAdd)
         await classes.start()?.value
         let polygons = try XCTUnwrap(classes.run.featureCount)
         XCTAssertGreaterThan(polygons, 0)
@@ -99,7 +107,15 @@ extension StudioSmokeTests {
         try await settle()
         workspace.onReview?()
         try await capture("terrain-classes")
-        workspace.retire()
+        undo.beginUndoGrouping()
+        XCTAssertTrue(classes.add())
+        undo.endUndoGrouping()
+        workspace.onClose?()
+        XCTAssertEqual(engine.listLayers().count, 2)
+        undo.undo()
+        try await settle()
+        XCTAssertEqual(engine.listLayers().map(\.id), [source])
+        doc.state.selectedLayerIDs = [source]
         host.showProcessing(.surface)
         let surface = workspace.surface
         surface.sourceID = source

@@ -84,7 +84,13 @@ final class TerrainSurfaceRecipeModel {
             }
         }
     }
+    var canAdd: Bool {
+        stage.surfacePreview != nil && !document.isLocked && !document.terrainRequests.isClosed &&
+            !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     func add() {
+        guard canAdd else { return }
         if stage.add(to: document, name: name, action: "Build Terrain Surface") {
             notice = "Added “\(name)” with shaded relief and contours."
         }
@@ -170,21 +176,15 @@ struct TerrainSurfaceRecipeResults: View {
                         ProgressView(progress?.stage ?? "Starting terrain recipe…").controlSize(.small)
                     }
                 }
-                Button("Stop") { model.stop() }
             } else if let preview = model.stage.surfacePreview {
                 if let image = preview.image {
                     Image(decorative: image, scale: 1).resizable().interpolation(.none)
-                        .aspectRatio(contentMode: .fit).frame(maxWidth: 240, maxHeight: 240)
+                        .aspectRatio(contentMode: .fit).frame(maxWidth: 220, maxHeight: 138)
                         .accessibilityLabel("Computed shaded relief thumbnail")
                 }
                 Text("Computed relief · \(preview.width) × \(preview.height) preview")
                 Text("\(preview.contourCount.formatted()) contour features")
                 Text("Add both layers as one group.").font(.caption)
-                HStack {
-                    Button("Discard") { model.stage.discard() }
-                    Button("Add to Map") { model.add() }
-                        .disabled(model.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.document.isLocked)
-                }
             } else if model.stage.message == nil && model.notice == nil {
                 Text("Run to preview the shaded relief and contour feature count.")
                     .foregroundStyle(.secondary)

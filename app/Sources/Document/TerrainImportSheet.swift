@@ -13,7 +13,7 @@ final class StudioElevationImport: StudioTerrainStage {
     /// The terrain layer whose DEM this sheet replaces (#318); `nil` imports
     /// a new layer. Replacing keeps the layer's grid, pipeline and settings,
     /// so only the source fields are shown.
-    var replacing: String? = nil
+    let replacing: String?
     var close: () -> Void = {}
     init(document: MapDocument, replacing: String? = nil) {
         self.document = document
@@ -35,7 +35,12 @@ final class StudioElevationImport: StudioTerrainStage {
     var resolution = "30"
     var mapScale = "25000"
     var managed = true
-    var request = MetadataRequest()
+    var pending: Bool {
+        !source.isEmpty || remote || name != "Terrain" || band != "1" || !sourceCRS.isEmpty ||
+            unit != "detected" || !processingCRS.isEmpty || resolution != "30" || mapScale != "25000" ||
+            !managed || request.isLoading || prepared != nil
+    }
+    let request = MetadataRequest()
     var control: TerrainOperationControl?
     var importJobID: String?
     var info: TerrainSourceInfoSpec?
@@ -75,6 +80,11 @@ final class StudioElevationImport: StudioTerrainStage {
         guard let scale = Double(mapScale), scale.isFinite, scale > 0 else { return "Enter a positive map scale." }
         return nil
     }
+    // Use the prepared snapshot, even if the source changed in place after
+    // Inspect. This is a display choice only. The full engine report follows.
+    var preparedBands: [String] {
+        prepared?.summary().sourceDetails.filter { $0.hasPrefix("Band ") } ?? []
+    }
     var status: String {
         if request.isLoading { return operationName }
         if let prepared {
@@ -108,7 +118,7 @@ final class StudioElevationImport: StudioTerrainStage {
         if preparedRevision != document.engine.revision() || document.isLocked ||
             preparedIncarnation != document.engine.documentLifecycleControl().incarnationId() {
             invalidate()
-            error = "The map changed. Run again to review the current result."
+            error = "The map changed. Inspect the elevation source, then Run again."
         }
     }
 
@@ -272,6 +282,8 @@ final class StudioElevationImport: StudioTerrainStage {
             }, apply: { [self] result in
                 invalidateChangedMap()
                 guard preparedRevision != nil, configuration == capturedConfiguration else { return }
+                info = nil
+                inspectionKey = nil
                 prepared = result
                 preparedConfiguration = capturedConfiguration
             }, failure: { self.error = tableErrorMessage($0) })
@@ -279,12 +291,13 @@ final class StudioElevationImport: StudioTerrainStage {
     }
     func add() {
         invalidateChangedMap()
-        guard canAdd, let prepared, !document.terrainRequests.isClosed else { return }
+        guard let prepared, !document.terrainRequests.isClosed else { return }
         guard preparedConfiguration == configuration else {
             invalidate()
-            error = "The import settings changed. Prepare the elevation again."
+            error = "The import settings changed. Inspect the elevation source, then Run again."
             return
         }
+        guard canAdd else { return }
         do {
             let admission = try document.beginNativeEngineEdit()
             defer { admission.finish() }
@@ -416,7 +429,12 @@ struct TerrainImportSheet: View {
             }.disabled(model.request.isLoading || model.documentLocked)
             Text("The processing grid covers the source extent. Choose a projected CRS appropriate to this area. Unknown height units need an explicit choice.")
                 .font(.caption).foregroundStyle(.secondary)
-            if let info = model.info {
+            if model.prepared != nil {
+                let bands = model.preparedBands
+                ForEach(bands.indices, id: \.self) { index in
+                    Text(bands[index]).font(.callout).textSelection(.enabled)
+                }
+            } else if let info = model.info {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("\(info.driver) · \(info.width ?? 0) × \(info.height ?? 0) · band \(info.band)")
                     Text("Height units · \(model.unitName(info.verticalUnit)) · scale \(info.scale.formatted()), offset \(info.offset.formatted())")

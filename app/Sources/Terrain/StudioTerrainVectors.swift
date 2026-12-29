@@ -118,7 +118,7 @@ final class StudioTerrainVectors {
     }
 
     var status: String {
-        if run.request.isLoading { return contours ? "Stitching contours…" : "Joining class boundaries…" }
+        if run.request.isLoading { return contours ? "Preparing contours…" : "Preparing classes…" }
         if let count = run.featureCount {
             let noun = contours ? "contours" : "polygons"
             return "\(count.formatted()) \(noun) · Awaiting \(draft.replace ? "Replace" : "Add")"

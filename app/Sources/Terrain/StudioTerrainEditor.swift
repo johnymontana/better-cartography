@@ -31,10 +31,13 @@ extension TerrainWorkspaceController {
     var terrainMessage: String? {
         if let issue { return issue }
         if recipe == .importDEM {
-            if intake.prepared != nil && !intake.canAdd { return "Name the output layer." }
+            if intake.prepared != nil { return intake.canAdd ? nil : "Name the output layer." }
             return intake.error ?? (running ? nil : intake.problem)
         }
-        if recipe == .surface { return surface.stage.message ?? surface.notice }
+        if recipe == .surface {
+            if surface.stage.surfacePreview != nil && !surface.canAdd { return "Name the output group." }
+            return surface.stage.message ?? surface.notice
+        }
         guard let terrain else { return nil }
         if let problem = terrain.problem { return problem }
         if terrain.run.featureCount != nil && !terrain.canAdd { return "Name the output layer." }
@@ -183,7 +186,7 @@ struct StudioTerrainReview: View {
                     }
                 }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
             }
-            if workspace.recipe != .surface && (workspace.terrainReady || workspace.running) {
+            if workspace.terrainReady || workspace.running {
                 Divider()
                 HStack {
                     if workspace.running {
@@ -195,6 +198,11 @@ struct StudioTerrainReview: View {
                         Spacer()
                         Button("Add to Map") { workspace.intake.add() }
                             .disabled(!workspace.intake.canAdd).buttonStyle(.borderedProminent)
+                    } else if workspace.recipe == .surface {
+                        Button("Discard") { workspace.surface.stage.discard() }
+                        Spacer()
+                        Button("Add to Map") { workspace.surface.add() }
+                            .disabled(!workspace.surface.canAdd).buttonStyle(.borderedProminent)
                     } else if let terrain = workspace.terrain {
                         Button("Discard") { terrain.run.discard() }
                         Spacer()
@@ -217,10 +225,19 @@ struct StudioTerrainReview: View {
         }
         if let prepared = intake.prepared {
             let grid = prepared.summary()
+            let bands = intake.preparedBands
+            ForEach(bands.indices, id: \.self) { index in
+                Text(bands[index]).font(.callout).textSelection(.enabled)
+            }
+            StudioSourceRow("Grid CRS", grid.processingCrs ?? "Unavailable")
             StudioSourceRow("Cell size", "\((grid.resolutionM ?? 0).formatted()) metres")
             StudioSourceRow("Storage", intake.remote ? "HTTPS" : intake.managed ? "In this map" : "Linked")
             StudioSourceRow("Output", intake.name)
             ForEach(grid.diagnostics, id: \.self) { Text($0).font(.caption).textSelection(.enabled) }
+            DisclosureGroup("Prepared source and revisions") {
+                Text(grid.sourceDetails.joined(separator: "\n\n")).font(.caption)
+                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }
