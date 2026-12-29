@@ -17,7 +17,7 @@ final class CatalogJobModel {
     /// actor through separate tasks, which need not run in order.
     @ObservationIgnored private var sequences: [String: UInt64] = [:]
     /// Jobs seen in a terminal state; a terminal state is final.
-    @ObservationIgnored private var ended: Set<String> = []
+    private(set) var terminalStates: [String: JobState] = [:]
 
     init(document: MapDocument) {
         self.document = document
@@ -29,7 +29,7 @@ final class CatalogJobModel {
 
     func detach() {
         sequences.removeAll()
-        ended.removeAll()
+        terminalStates.removeAll()
         live = nil
         last = nil
     }
@@ -47,7 +47,7 @@ final class CatalogJobModel {
     /// back from a terminal state.
     func observe(_ record: JobRecord, sequence: UInt64? = nil) {
         guard let operation = record.operationId, NetworkJobPresentation.operationIDs.contains(operation),
-              !ended.contains(record.id) else { return }
+              terminalStates[record.id] == nil else { return }
         if let sequence {
             if let seen = sequences[record.id], seen >= sequence { return }
             sequences[record.id] = sequence
@@ -58,7 +58,7 @@ final class CatalogJobModel {
         case .queued, .running, .cancelling:
             live = record
         case .completed, .failed, .cancelled, .unknownEffect:
-            ended.insert(record.id)
+            terminalStates[record.id] = record.state
             sequences[record.id] = nil
             if live?.id == record.id || live == nil { live = nil }
             last = record

@@ -100,7 +100,7 @@ final class CatalogSearchModel {
     var collection: CatalogCollection = .suggested
     var selectedDatasetId: String?
     private(set) var areaKind: CatalogAreaKind = .mapExtent {
-        didSet { if areaKind != oldValue { invalidateScenes() } }
+        didSet { if areaKind != oldValue { invalidateAreaChoices() } }
     }
     var clip = true { didSet { if clip != oldValue { replan() } } }
     /// With clip: intersect or cut (#778); each change plans again.
@@ -114,7 +114,37 @@ final class CatalogSearchModel {
     private(set) var isSearchingScenes = false
     @ObservationIgnored private var sceneControl: ServiceDescribeControl?
     @ObservationIgnored private var sceneSequence: UInt64 = 0
-    @ObservationIgnored private var imageryDatasetId: String?
+    /// Per-document, keyed by engine identity, never by display title.
+    private struct ProductInputs {
+        let name: String?
+        let imagery: CatalogImageryRequest
+        let ogc: CatalogOgcImageryRequest
+        let search: CatalogSceneSearch?
+        let areaVersion: UInt64
+    }
+    @ObservationIgnored private var choices: [String: ProductInputs] = [:]
+    private(set) var areaVersion: UInt64 = 0
+    @ObservationIgnored private var lastExtent: ViewExtent
+    @ObservationIgnored private var lastCRS: String
+    private(set) var sceneNotice: String?
+    private(set) var products: [String: CatalogElevationProductSearch] = [:]
+
+    func remember(_ result: CatalogElevationProductSearch) {
+        guard result.datasetId == selectedDatasetId else { return }
+        products[result.datasetId] = result
+        if result.stored { reloadSource(result.datasetId) }
+    }
+
+    private func invalidateAreaChoices() {
+        areaVersion &+= 1
+        invalidateScenes()
+        products = [:]
+        if !imagery.scenes.isEmpty {
+            imagery.scenes = []
+            sceneNotice = "Area changed. Find scenes again to check coverage."
+        }
+    }
+
     /// A WMS/WMTS dataset's options (#348); each change plans again.
     var ogcImagery = CatalogOgcImageryRequest() { didSet { if ogcImagery != oldValue { replan() } } }
 
@@ -153,6 +183,8 @@ final class CatalogSearchModel {
 
     init(document: MapDocument, client: any CatalogEngineClient, launcher: any CatalogAcquisitionLauncher) {
         self.document = document; self.client = client; self.launcher = launcher
+        lastExtent = document.state.extent
+        lastCRS = document.state.crs
     }
 
     // MARK: Derived presentation
@@ -393,6 +425,10 @@ final class CatalogSearchModel {
             if planError != nil && !isPlanning { replan() }
             return
         }
+        if let previous = selectedDatasetId {
+            choices[previous] = ProductInputs(name: layerName, imagery: imagery, ogc: ogcImagery,
+                                              search: sceneSearch, areaVersion: areaVersion)
+        }
         selectedDatasetId = datasetId
         selectSequence &+= 1
         descriptor = nil; describeError = nil
@@ -400,14 +436,18 @@ final class CatalogSearchModel {
         // A plan still in flight for the previous dataset must never apply
         // under this selection.
         planSequence &+= 1; isPlanning = false
-        layerName = nil
-        // A STAC dataset's scene choices belong to it (#347); reselecting
-        // the same one (after Record Licence…) keeps them.
-        if datasetId != nil, datasetId != imageryDatasetId {
-            resetImagery()
-            imageryDatasetId = datasetId
+        invalidateScenes()
+        sceneNotice = nil
+        let saved = datasetId.flatMap { choices[$0] }
+        layerName = saved?.name
+        imagery = saved?.imagery ?? CatalogImageryRequest()
+        if saved?.areaVersion == areaVersion {
+            sceneSearch = saved?.search
+        } else if !imagery.scenes.isEmpty {
+            imagery.scenes = []
+            sceneNotice = "Area changed. Find scenes again to check coverage."
         }
-        ogcImagery = CatalogOgcImageryRequest()
+        ogcImagery = saved?.ogc ?? CatalogOgcImageryRequest()
         guard let datasetId else { return }
         describe(datasetId)
     }
@@ -485,8 +525,12 @@ final class CatalogSearchModel {
         // catches up when it is shown again.
         guard isActive else { return }
         let revision = UInt64(clamping: document.state.revision)
-        if let plan, plan.area.frozenAtRevision == revision { return }
-        invalidateScenes()
+        let contextChanged = lastCRS != document.state.crs
+            || (areaKind == .mapExtent && lastExtent != document.state.extent)
+        lastExtent = document.state.extent
+        lastCRS = document.state.crs
+        if contextChanged { invalidateAreaChoices() }
+        else if let plan, plan.area.frozenAtRevision == revision { return }
         if page != nil { search() }
         replan()
     }
@@ -588,6 +632,8 @@ final class CatalogSearchModel {
         select(inputs.dataset)
         restoringInputs = true
         layerName = inputs.name
+        invalidateScenes()
+        sceneNotice = nil
         imagery = inputs.imagery
         ogcImagery = inputs.ogc
         restoringInputs = false
@@ -607,6 +653,7 @@ final class CatalogSearchModel {
         sceneSequence &+= 1
         let sequence = sceneSequence
         sceneSearch = nil
+        sceneNotice = nil
         isSearchingScenes = true
         sceneSearchError = nil
         let request = CatalogSceneSearchRequest(datasetId: datasetId, area: areaKind,
@@ -650,6 +697,7 @@ final class CatalogSearchModel {
 
     func setScenes(_ scenes: [String]) {
         guard scenes != imagery.scenes else { return }
+        sceneNotice = nil
         imagery.scenes = scenes
         imagery.maxScenes = nil
         replan()

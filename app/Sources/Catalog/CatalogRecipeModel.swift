@@ -33,6 +33,8 @@ extension Engine: CatalogRecipeLauncher {
 @MainActor @Observable
 final class CatalogRecipeModel {
     let document: MapDocument
+    let inventory = StudioProductInventory()
+    var reviewing = false
     @ObservationIgnored private let client: any CatalogRecipeClient
     @ObservationIgnored private let launcher: any CatalogRecipeLauncher
 
@@ -44,6 +46,32 @@ final class CatalogRecipeModel {
     private(set) var error: String?
     private(set) var addError: String?
     private(set) var isPlanning = false
+    private(set) var launched: (plan: String, job: String)?
+
+    var awaitingRecipe: Bool {
+        guard let launched else { return false }
+        return switch document.catalogJobs.terminalStates[launched.job] {
+        case .cancelled, .failed: false
+        case .completed: launched.plan == plan?.recipePlanId
+        default: true
+        }
+    }
+
+    private var existingLayer: String? {
+        guard let plan else { return nil }
+        for role in plan.roles {
+            guard let request = role.plan else { continue }
+            if let record = inventory.matching(role.datasetId).first(where: {
+                let snapshot = $0.snapshot
+                return snapshot.completeness == .complete && snapshot.providerId == request.providerId
+                    && snapshot.release == request.release && snapshot.requestedDetail == request.requestedDetail
+                    && snapshot.requestedArea.bounds == request.area.bounds
+                    && snapshot.requestedArea.footprint == request.area.footprint
+            }) { return record.layerName }
+        }
+        return nil
+    }
+
     /// Publish the roles that complete when another fails or is missing.
     /// Off by default; changing it plans again (it is part of the plan id).
     var keepCompleted = false { didSet { if keepCompleted != oldValue { replan() } } }
@@ -61,7 +89,8 @@ final class CatalogRecipeModel {
 
     /// Add Basemap is enabled when the engine says the plan can run.
     var canAdd: Bool {
-        guard let plan, planJSON != nil, !isPlanning, error == nil else { return false }
+        guard !document.isLocked, !awaitingRecipe, !inventory.loading, existingLayer == nil, let plan, planJSON != nil,
+              !isPlanning, error == nil else { return false }
         return plan.acquirable
     }
 
@@ -78,6 +107,8 @@ final class CatalogRecipeModel {
         let keep = keepCompleted
         let client = client
         isPlanning = true
+        planJSON = nil
+        addError = nil
         inFlight = Task { @MainActor [weak self] in
             let reply: Result<([CatalogRecipeSummary], (String, CatalogRecipePlan)?), Error>
             do {
@@ -113,6 +144,7 @@ final class CatalogRecipeModel {
         do {
             addError = nil
             let id = try launcher.runRecipe(planJson: planJSON, recipePlanId: plan.recipePlanId)
+            launched = (plan.recipePlanId, id)
             document.studioActivity.remember(.recipe(plan.area.reviewArea, plan.keepCompleted), for: id)
             return id
         }
@@ -162,7 +194,12 @@ final class CatalogRecipeModel {
 
     /// Why Add Basemap is disabled; `nil` when enabled or nothing is planned.
     var addDisabledReason: String? {
+        if document.isLocked { return "Unlock this map to add a basemap." }
+        if awaitingRecipe { return "Already submitted. Check Activity for the result." }
         if let error { return error }
+        if let existingLayer {
+            return "“\(existingLayer)” already covers this request. Add the remaining sources individually."
+        }
         guard let plan, !plan.acquirable else { return nil }
         if !plan.fits { return "The map area is outside this basemap's coverage." }
         if !plan.missingRoles.isEmpty && !plan.keepCompleted {

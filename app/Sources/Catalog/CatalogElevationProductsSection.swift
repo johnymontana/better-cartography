@@ -56,9 +56,10 @@ struct CatalogElevationProductsSection: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(4)
         } label: { Label("Products in The National Map", systemImage: "square.grid.3x3") }
-        .onChange(of: descriptor.id) { reset() }
-        .onChange(of: model.areaKind) { reset() }
-        .onChange(of: model.document.state.revision) { reset() }
+        .onAppear { restore() }
+        .onChange(of: descriptor.id) { restore() }
+        .onChange(of: model.areaVersion) { reset() }
+        .onChange(of: model.document.state.revision) { cancel() }
         .onDisappear { cancel() }
     }
 
@@ -124,6 +125,12 @@ struct CatalogElevationProductsSection: View {
         return "Listed only"
     }
 
+    private func restore() {
+        reset()
+        found = model.products[descriptor.id]
+        accepted = Set(found?.selection?.accepted ?? [])
+    }
+
     private func reset() {
         cancel(); found = nil; error = nil; accepted = []
     }
@@ -157,9 +164,12 @@ struct CatalogElevationProductsSection: View {
             searching = false
             switch reply {
             case .success(let s):
+                guard s.datasetId == query.datasetId else {
+                    error = "The returned products belong to a different dataset."
+                    return
+                }
                 found = s
-                // The stored selection is the dataset's release: plan again.
-                if s.stored { model.reloadSource(query.datasetId) }
+                model.remember(s)
             case .failure(let e): error = CatalogText.message(e)
             }
         }

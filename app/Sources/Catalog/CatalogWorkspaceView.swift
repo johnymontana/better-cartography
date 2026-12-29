@@ -14,7 +14,7 @@ struct CatalogWorkspaceView: View {
     let preview: CatalogCoveragePreviewModel
     /// The suggested basemap (#361): shown first in Suggested for This Map
     /// when a recipe fits the area.
-    let recipes: CatalogRecipeModel
+    @Bindable var recipes: CatalogRecipeModel
     /// Compare up to three results (#779).
     @Bindable var compare: CatalogCompareModel
     @FocusState private var searchFocused: Bool
@@ -52,7 +52,7 @@ struct CatalogWorkspaceView: View {
                                 .clipped().accessibilityHidden(details)
                                 .allowsHitTesting(!details).disabled(details)
                             if !compact { Divider() }
-                            CatalogDetailView(model: model, preview: preview, onEdit: { showsDetails = true })
+                            CatalogDetailView(model: model, preview: preview, inventory: recipes.inventory, onEdit: { showsDetails = true })
                                 .frame(width: compact ? proxy.size.width : nil)
                                 .frame(width: compact && !details ? 0 : nil, alignment: .leading)
                                 .clipped().accessibilityHidden(compact && !details)
@@ -71,13 +71,17 @@ struct CatalogWorkspaceView: View {
             compare.invalidate()
             model.documentChanged()
             // A recipe plan is frozen at a revision, as a dataset plan is.
-            if model.isActive { recipes.refresh(area: model.areaKind) }
+            if model.isActive {
+                recipes.inventory.refresh(model.document)
+                recipes.refresh(area: model.areaKind)
+            }
         }
         .onChange(of: model.areaKind) {
             compare.invalidate()
             recipes.refresh(area: model.areaKind)
         }
         .onChange(of: model.focusRequest) { searchFocused = true }
+        .sheet(isPresented: $recipes.reviewing) { StudioBasemapPlan(model: recipes) }
         .sheet(isPresented: $compare.isPresented) { CatalogCompareView(model: compare) }
     }
 
