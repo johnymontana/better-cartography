@@ -42,7 +42,8 @@ struct CatalogPlaceNamesTests {
         let client = RecordingCatalogClient(engine: document.engine)
         let catalog = CatalogSearchModel(document: document, client: client, launcher: NotInThisBuildLauncher(),
                                          pageSize: 1)
-        catalog.browse(.placeNames)
+        catalog.chooseCollection(.placeNames)
+        #expect(catalog.collection == .placeNames)
         catalog.places.text = "Springfield"
         await catalog.settle()
         #expect(catalog.visibleHits.isEmpty)
