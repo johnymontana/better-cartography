@@ -14,6 +14,22 @@ fi
 
 mkdir "$root/source-test"
 cp ../testdata/catalog-directory/public-catalog-v1.json "$root/source-test/"
+
+# Synthetic WorldCover v200 sample, centred at (-105, 40) on the 1/12000° grid.
+python3 - "$root/synthetic-v200.tif" <<'PY'
+from pathlib import Path
+import runpy
+import sys
+
+tiff = runpy.run_path("../scripts/catalog-fixtures.py")["tiff"]
+geokeys = [1, 1, 0, 3, 1024, 0, 1, 2, 1025, 0, 1, 1, 2048, 0, 1, 4326]
+step = 1 / 12000
+codes = ([10] * 6 + [30] * 6) * 6 + ([50] * 6 + [80] * 6) * 6
+chip = tiff(12, 12, codes, [step, step, 0], [0, 0, 0, -105 - 6 * step, 40 + 6 * step, 0],
+            geokeys, None, nodata=0, sample_format=1, bits=16)
+Path(sys.argv[1]).write_bytes(chip)
+PY
+
 xcodegen generate --spec project-smoke.yml
 python3 ../scripts/catalog/add_source_fixture.py "$root/ogc-address" &
 source_server_pid=$!
@@ -119,15 +135,23 @@ if set(visible_art(svg)) != {"relief", "vector"}:
     sys.exit("Expected embedded terrain and Lakes or Rivers vector geometry in the exported SVG")
 print("Verified embedded terrain PNG and named vector-layer paths in the SVG.")
 
+cover = ET.parse(evidence.parent / "catalog-worldcover-local-page.svg").getroot()
+labels = {"".join(node.itertext()) for node in cover.iter() if node.tag.rsplit("}", 1)[-1] == "text"}
+required = {"10 · Tree cover", "30 · Grassland", "50 · Built-up", "80 · Permanent water bodies",
+            "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium"}
+if required - labels:
+    sys.exit(f"Missing WorldCover legend labels or printed edition credit: {sorted(required - labels)}")
+
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 4
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 5
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly four passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly five passed Mac smoke tests, with no failures or skips")
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal",
              "export", "extract", "extract-rerun", "catalog-health", "catalog-search", "catalog-library",
              "catalog-intake", "catalog-transfer", "catalog-sentinel-c1", "catalog-connected-stac",
              "catalog-connected-stac-export", "catalog-swissalti3d", "catalog-connections",
-             "catalog-directory", "catalog-worldcover", "catalog-regions", "catalog-regions-added"):
+             "catalog-directory", "catalog-worldcover", "catalog-regions", "catalog-regions-added",
+             "catalog-worldcover-local", "catalog-worldcover-local-page"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")
 PY
