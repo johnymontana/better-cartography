@@ -324,13 +324,6 @@ private struct Journey {
         try await Task.sleep(for: .milliseconds(500))
         try capture(window, "catalog-sentinel-c1")
         try await inspectDirectory(sample, model: catalog, window: window)
-        catalog.showingRegions = true
-        try await wait("Open regional sources") { window.attachedSheet != nil }
-        try await Task.sleep(for: .milliseconds(500))
-        try capture(try XCTUnwrap(window.attachedSheet), "catalog-regions")
-        catalog.showingRegions = false
-        try await wait("Close regional sources") { window.attachedSheet == nil }
-
 
         // Board 14. Review the cached production seam without sending a request.
         catalog.browse(.elevation)
@@ -442,6 +435,45 @@ private struct Journey {
         savedWindow.setFrame(libraryFrame, display: true)
         try await export(reopened)
         try log("Verified PNG and SVG exports.")
+        try await inspectRegionalImport()
+    }
+
+    /// Work in a separate map so Québec is in view without altering the sample.
+    func inspectRegionalImport() async throws {
+        let map = MapDocument()
+        map.fileType = "com.bettercartography.bcarto.project"
+        NSDocumentController.shared.addDocument(map)
+        defer { map.close() }
+        map.makeWindowControllers()
+        map.showWindows()
+        let controller = try XCTUnwrap(map.windowControllers.first as? MapWindowController)
+        let window = try XCTUnwrap(controller.window)
+        controller.showCatalog()
+        let model = try XCTUnwrap(controller.catalogWorkspace?.model)
+        model.openDirectory(terms: "")
+        try await wait("Open public catalogs") { window.attachedSheet != nil }
+        model.chooseRegion()
+        try await wait("Open regional sources") { model.showingRegions && window.attachedSheet != nil }
+        let item = try CatalogRegionSource.lookup("hydrographie Québec", in: map.engine)
+        XCTAssertEqual(item.datasetId, "qc.bassins")
+        XCTAssertThrowsError(try map.engine.prepareRegion(datasetId: item.datasetId, path: "metadata.html",
+                                                         control: .init()))
+        XCTAssertTrue(map.engine.listLayers().isEmpty)
+        try await Task.sleep(for: .milliseconds(500))
+        try capture(try XCTUnwrap(window.attachedSheet), "catalog-regions")
+        let layer = try await item.addVector(to: map, from: nil, control: .init())
+        model.showingRegions = false
+        try await wait("Close regional sources") { window.attachedSheet == nil }
+        XCTAssertEqual(map.engine.listLayers().map(\.id), [layer])
+        let text = try XCTUnwrap(map.engine.layerSource(layerId: layer))
+        let report = try CatalogJSON.decode(CatalogLayerSourceReport.self, from: text)
+        XCTAssertEqual(report.snapshot.attribution, item.credit)
+        XCTAssertEqual(report.snapshot.requestedDetail, item.delivery)
+        controller.showMap()
+        try await wait("Québec layer in map") { map.state.layers.contains { $0.id == layer } }
+        try await Task.sleep(for: .milliseconds(600))
+        try capture(window, "catalog-regions-added")
+        try log("Added the reviewed Québec sample with its credit and refused the metadata page.")
     }
 
     /// Exercise the signed app resources and native history through a scripted

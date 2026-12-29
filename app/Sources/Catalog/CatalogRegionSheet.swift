@@ -10,6 +10,30 @@ struct CatalogRegionSource: Decodable, Sendable {
     static func lookup(_ terms: String, in engine: Engine) throws -> Self {
         try CatalogJSON.decode(Self.self, from: engine.catalogRegion(terms: terms))
     }
+
+    /// The sheet and the app-hosted test both take the same scoped edit path.
+    @MainActor
+    func addVector(to document: MapDocument, from url: URL?, control: ServiceDescribeControl) async throws -> String {
+        let engine = document.engine
+        let history = engine.documentLifecycleControl()
+        let reviewed = try await Task.detached { [datasetId] in
+            let scoped = url?.startAccessingSecurityScopedResource() == true
+            defer { if scoped { url?.stopAccessingSecurityScopedResource() } }
+            return try engine.prepareRegion(datasetId: datasetId, path: url?.path, control: control)
+        }.value
+        guard !control.isCancelled() else { throw CancellationError() }
+        var layer = ""
+        var failure: Error?
+        let changed = document.performScopedEngineEdit("Add Regional Layer", changesSchema: true,
+            expectedHistory: history, onError: { failure = $0 }) { engine, admission in
+                layer = try engine.commitRegionNative(admission: admission, review: reviewed)
+                return true
+            }
+        if let failure { throw failure }
+        guard changed else { throw CancellationError() }
+        document.state.selectedLayerIDs = [layer]
+        return layer
+    }
 }
 
 @MainActor
@@ -44,30 +68,14 @@ struct CatalogRegionSheet: View {
     private func add(_ item: CatalogRegionSource) {
         guard active == nil else { return }
         let token = ServiceDescribeControl()
-        let engine = document.engine
-        let history = engine.documentLifecycleControl()
         let url = selected
         failure = nil
         active = token
         Task {
             defer { if active === token { active = nil } }
             do {
-                let reviewed = try await Task.detached {
-                    let scoped = url?.startAccessingSecurityScopedResource() == true
-                    defer { if scoped { url?.stopAccessingSecurityScopedResource() } }
-                    return try engine.prepareRegion(datasetId: item.datasetId, path: url?.path, control: token)
-                }.value
-                guard !token.isCancelled(), active === token else { return }
-                var id = ""
-                let changed = document.performScopedEngineEdit("Add Regional Layer", changesSchema: true,
-                    expectedHistory: history, onError: { failure = tableErrorMessage($0) }) { engine, admission in
-                        id = try engine.commitRegionNative(admission: admission, review: reviewed)
-                        return true
-                    }
-                if changed {
-                    document.state.selectedLayerIDs = [id]
-                    dismiss()
-                }
+                _ = try await item.addVector(to: document, from: url, control: token)
+                if active === token { dismiss() }
             } catch {
                 if !token.isCancelled() { failure = tableErrorMessage(error) }
             }
@@ -136,8 +144,7 @@ struct CatalogRegionSheet: View {
         switch row.datasetId {
         case CatalogSwissSurvey.dataset:
             Button("Review Surveys") {
-                model.browse(.elevation)
-                model.select(row.datasetId)
+                model.reviewSavedSource(row.datasetId)
                 dismiss()
             }
         case "deafrica.clear-2023", "mapbiomas.cover-11":

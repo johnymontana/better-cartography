@@ -25,6 +25,40 @@ struct CatalogStacTests {
         #expect(engine.revision() == before)
     }
 
+    @Test func regionalNativeReviewAddsOnlyTheChosenDistribution() throws {
+        let engine = Engine()
+        let item = try CatalogRegionSource.lookup("hydrographie Québec", in: engine)
+        let before = engine.revision()
+        #expect(throws: (any Error).self) {
+            _ = try engine.prepareRegion(datasetId: item.datasetId, path: "metadata.html",
+                                         control: ServiceDescribeControl())
+        }
+        let review = try engine.prepareRegion(datasetId: item.datasetId, path: nil,
+                                              control: ServiceDescribeControl())
+        #expect(engine.revision() == before)
+        let edit = try engine.documentLifecycleControl().beginNativeEdit()
+        defer { edit.finish() }
+        let layer = try engine.commitRegionNative(admission: edit, review: review)
+        let json = try #require(engine.layerSource(layerId: layer))
+        let report = try CatalogJSON.decode(CatalogLayerSourceReport.self, from: json)
+        #expect(report.snapshot.datasetId == item.datasetId)
+        #expect(report.snapshot.requestedDetail == item.delivery)
+        #expect(report.snapshot.attribution == item.credit)
+        #expect(engine.listLayers().count == 1)
+    }
+
+    @Test func reviewedSwissSurveySurvivesEarlierBrowse() async {
+        let document = MapDocument()
+        defer { document.close() }
+        let client = RecordingCatalogClient(engine: document.engine)
+        let model = CatalogSearchModel(document: document, client: client, launcher: NotInThisBuildLauncher())
+        model.browse(.elevation)
+        model.reviewSavedSource(CatalogSwissSurvey.dataset)
+        await model.settle()
+        #expect(model.selectedDatasetId == CatalogSwissSurvey.dataset)
+        #expect(model.descriptor?.id == CatalogSwissSurvey.dataset)
+    }
+
     @Test func collectionOneEvidenceAndPixelRefusalAreOffline() throws {
         let engine = Engine()
         let before = engine.revision()

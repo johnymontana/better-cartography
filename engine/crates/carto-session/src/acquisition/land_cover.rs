@@ -168,10 +168,7 @@ impl RasterRunner for WorldCover {
                     "{} · {width} × {height} native cells, EPSG:4326. Zero is NoData. Single-band crop, nearest sampling.",
                     legend.method
                 ),
-                region.map_or_else(
-                    || land_cover::COMPARISON.to_owned(),
-                    |r| format!("{} · {}. {}", r.host, r.delivery, r.limits),
-                ),
+                land_cover::COMPARISON.into(),
             ],
             completeness: Completeness::Complete,
             style: style(id)?,
@@ -355,7 +352,7 @@ impl crate::Session {
             ),
             requested_area: area,
             delivered_area: Some(b),
-            requested_detail: Some(l.method.clone()),
+            requested_detail: Some(region.map_or_else(|| l.method.clone(), |r| r.delivery.clone())),
             delivered_detail: Some(l.method.clone()),
             delivered_count: None,
             completeness: Completeness::Complete,
@@ -366,7 +363,10 @@ impl crate::Session {
                     "Preserved {} raw cells including {} zero values. {} NoData cells.",
                     selected.stats.valid, selected.stats.zero, selected.stats.missing
                 ),
-                land_cover::COMPARISON.into(),
+                region.map_or_else(
+                    || land_cover::COMPARISON.to_owned(),
+                    |r| format!("{} · {}. {}", r.host, r.delivery, r.limits),
+                ),
             ],
             feature_key: None,
             licence,

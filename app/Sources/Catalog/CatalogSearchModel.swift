@@ -113,6 +113,19 @@ final class CatalogSearchModel {
     // a model prompt or a request until the user chooses Inspect.
     var sourceCandidate = ""
     var showingRegions = false
+    private var regionalReviewRequested = false
+
+    func chooseRegion() {
+        regionalReviewRequested = true
+        showingDirectory = false
+    }
+
+    func directoryDismissed() {
+        guard regionalReviewRequested else { return }
+        regionalReviewRequested = false
+        showingRegions = true
+    }
+
     var showingDirectory = false
     var directory = CatalogDirectoryReview()
 

@@ -475,8 +475,9 @@ struct CatalogCollectionsView: View {
         }
         .onAppear { if model.page == nil { model.search() } }
         .sheet(isPresented: $model.showingRegions) { CatalogRegionSheet(model: model) }
-        .sheet(isPresented: $model.showingDirectory) {
-            CatalogDirectorySheet(engine: model.document.engine, review: model.directory)
+        .sheet(isPresented: $model.showingDirectory, onDismiss: model.directoryDismissed) {
+            CatalogDirectorySheet(engine: model.document.engine, review: model.directory,
+                                  chooseRegion: model.chooseRegion)
         }
         .sheet(isPresented: $coverSheet) { CatalogLocalCoverSheet(document: model.document) }
         .sheet(isPresented: $model.addingSource, onDismiss: {

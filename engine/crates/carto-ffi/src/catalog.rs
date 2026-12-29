@@ -687,6 +687,9 @@ impl Engine {
         path: Option<String>,
         control: Arc<ServiceDescribeControl>,
     ) -> Result<Arc<CatalogRegionImport>, EngineError> {
+        if control.is_cancelled() {
+            return Err(SessionError::Cancelled.into());
+        }
         let file = carto_session::RegionalVector::stage(
             &dataset_id,
             path.as_deref().map(std::path::Path::new),
@@ -696,6 +699,9 @@ impl Engine {
             return Err(SessionError::Cancelled.into());
         }
         let prepared = staged.prepare()?;
+        if control.is_cancelled() {
+            return Err(SessionError::Cancelled.into());
+        }
         Ok(Arc::new(CatalogRegionImport {
             prepared: std::sync::Mutex::new(Some(prepared)),
             control,
@@ -844,6 +850,50 @@ mod tests {
                 .catalog_region("https://untrusted.invalid/?sig=hidden".into())
                 .is_err()
         );
+    }
+
+    #[test]
+    fn regional_native_import_is_reviewed_cancellable_and_single_use() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let engine = Engine::new();
+        let lifecycle = engine.document_lifecycle_control();
+        let before = engine.revision();
+        let control = ServiceDescribeControl::new();
+        assert!(
+            engine
+                .prepare_region(
+                    "qc.bassins".into(),
+                    Some("metadata.html".into()),
+                    control.clone()
+                )
+                .is_err()
+        );
+        let review = engine
+            .prepare_region("qc.bassins".into(), None, control.clone())
+            .unwrap();
+        control.cancel();
+        let edit = lifecycle.begin_native_edit().unwrap();
+        assert!(engine.commit_region_native(edit.clone(), review).is_err());
+        edit.finish();
+        assert!(engine.list_layers().is_empty());
+        assert_eq!(engine.revision(), before);
+        for source in ["qc.bassins", "dea.shorelines"] {
+            let review = engine
+                .prepare_region(source.into(), None, ServiceDescribeControl::new())
+                .unwrap();
+            let edit = lifecycle.begin_native_edit().unwrap();
+            let id = engine
+                .commit_region_native(edit.clone(), review.clone())
+                .unwrap();
+            edit.finish();
+            let report: serde_json::Value =
+                serde_json::from_str(&engine.layer_source(id).unwrap().unwrap()).unwrap();
+            assert_eq!(report["snapshot"]["dataset_id"], source);
+            let retry = lifecycle.begin_native_edit().unwrap();
+            assert!(engine.commit_region_native(retry.clone(), review).is_err());
+            retry.finish();
+        }
+        assert_eq!(engine.list_layers().len(), 2);
     }
     #[test]
     fn catalog_transfer_ffi_checks_identity_before_any_request() {
