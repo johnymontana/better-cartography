@@ -7,6 +7,12 @@
     "bundle": {
       "$ref": "#/$defs/DescriptorBundle"
     },
+    "registry_record": {
+      "$ref": "#/$defs/Record"
+    },
+    "registry_review": {
+      "$ref": "#/$defs/Review"
+    },
     "descriptor": {
       "$ref": "#/$defs/DatasetDescriptor"
     },
@@ -121,6 +127,8 @@
   },
   "required": [
     "bundle",
+    "registry_record",
+    "registry_review",
     "descriptor",
     "area",
     "area_kind",
@@ -1863,6 +1871,182 @@
       "required": [
         "format",
         "template"
+      ]
+    },
+    "Record": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "version": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "identity": {
+          "$ref": "#/$defs/Identity"
+        },
+        "checks": {
+          "$ref": "#/$defs/Checks"
+        },
+        "replacement_edition": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "version",
+        "identity",
+        "checks"
+      ]
+    },
+    "Identity": {
+      "type": "object",
+      "properties": {
+        "publisher": {
+          "type": "string"
+        },
+        "product": {
+          "type": "string"
+        },
+        "edition": {
+          "type": "string"
+        },
+        "distribution": {
+          "type": "string"
+        },
+        "assets_sha256": {
+          "type": "string"
+        },
+        "terms_sha256": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "publisher",
+        "product",
+        "edition",
+        "distribution",
+        "assets_sha256",
+        "terms_sha256"
+      ]
+    },
+    "Checks": {
+      "type": "object",
+      "properties": {
+        "metadata": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Check"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sample_asset": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Check"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "export": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Check"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Check": {
+      "type": "object",
+      "properties": {
+        "checked_at": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "state": {
+          "$ref": "#/$defs/State"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "checked_at",
+        "state"
+      ]
+    },
+    "State": {
+      "type": "string",
+      "enum": [
+        "verified",
+        "unreachable",
+        "missing",
+        "retired",
+        "schema_changed",
+        "terms_changed",
+        "destination_changed"
+      ]
+    },
+    "Review": {
+      "type": "object",
+      "properties": {
+        "active": {
+          "$ref": "#/$defs/Record"
+        },
+        "candidate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Record"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fallback": {
+          "type": "boolean"
+        },
+        "can_rollback": {
+          "type": "boolean"
+        },
+        "trusted": {
+          "type": "boolean"
+        },
+        "review_id": {
+          "type": "string"
+        },
+        "remedy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "active",
+        "fallback",
+        "can_rollback",
+        "trusted",
+        "review_id"
       ]
     },
     "Area": {
@@ -5539,6 +5723,17 @@
           "items": {
             "$ref": "#/$defs/Blocker"
           }
+        },
+        "release_review": {
+          "description": "An older edition requested here or saved in this map is no longer published.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OvertureReleaseReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -5559,6 +5754,35 @@
         "estimates",
         "acquirable",
         "blockers"
+      ]
+    },
+    "OvertureReleaseReview": {
+      "description": "Offline comparison for an explicitly requested or saved retired edition.\nThis is a review offer. It never changes a plan or a stored snapshot.",
+      "type": "object",
+      "properties": {
+        "retired": {
+          "type": "string"
+        },
+        "replacement": {
+          "type": "string"
+        },
+        "checked_on": {
+          "type": "string"
+        },
+        "replacement_licence": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "retired",
+        "replacement",
+        "checked_on",
+        "replacement_licence",
+        "message"
       ]
     }
   }

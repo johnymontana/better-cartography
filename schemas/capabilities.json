@@ -9175,7 +9175,9 @@
         "overture_add_is_one_undo_step_with_snapshot",
         "overture_cancel_at_each_stage_commits_nothing",
         "overture_area_outside_every_part_sends_nothing",
-        "overture_retired_release_and_changed_part_fail_before_download",
+        "overture_missing_and_changed_part_fail_before_download",
+        "overture_retired_plan_requires_review_and_never_contacts_a_host",
+        "overture_temporary_failure_and_schema_drift_leave_one_retryable_plan",
         "overture_size_cap_refuses_before_download",
         "overture_probe_reuses_the_pinned_client_rules",
         "overture_base_url_override_is_explicit_and_reversible",
@@ -10033,6 +10035,7 @@
       "owner": "#362",
       "tests": [
         "catalog_proposal_get_matches_session",
+        "catalog_proposal_get_reviews_retired_buildings_without_a_download",
         "catalog_proposal_get_is_an_allowed_offline_inspection",
         "trails_and_huts_proposal_plans_places_and_transportation_and_sends_nothing",
         "each_candidate_replans_to_its_plan_id",
@@ -10452,6 +10455,100 @@
       }
     },
     {
+      "id": "catalog.registry.apply",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "action",
+      "summary": "Review and explicitly install or roll back a signed local registry update. Only the host selects files and approves changes.",
+      "arguments": [
+        {
+          "name": "dataset_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Bundled dataset id."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/Review"
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "host_mediated",
+      "prerequisites": [
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1142",
+      "tests": [
+        "registry_rejects_tampering_drift_stale_and_unreviewed_updates"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_registry_review"
+        ],
+        "ffi": [
+          "Engine.catalog_registry_review"
+        ],
+        "cli": [
+          "catalog registry"
+        ],
+        "native": [
+          "CatalogRegistrySection"
+        ]
+      }
+    },
+    {
+      "id": "catalog.registry.get",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Read cached registry version and separate metadata, sample asset and export evidence for one bundled product. Missing evidence is unknown.",
+      "arguments": [
+        {
+          "name": "dataset_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Bundled dataset id."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/Review"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1142",
+      "tests": [
+        "catalog_registry_matches_offline_inspection",
+        "catalog_cli_health_matches_the_engine",
+        "catalog_ffi_registry_is_offline_and_refuses_unknown_products"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_registry_status"
+        ],
+        "ffi": [
+          "Engine.catalog_registry_status"
+        ],
+        "cli": [
+          "catalog health"
+        ],
+        "native": [
+          "CatalogRegistrySection"
+        ]
+      }
+    },
+    {
       "id": "catalog.service_licence.set",
       "version": 1,
       "domain": "catalog",
@@ -10630,7 +10727,7 @@
       ],
       "result": {
         "type": "object",
-        "shape": "LayerSourceReport: layer_id, layer_name, provider_name (null when the dataset is not bundled), attribution_text (the exact credit to copy; null when none is given) and snapshot (catalog.schema.json#/$defs/SourceSnapshot); null for a layer without a catalog source."
+        "shape": "LayerSourceReport: layer_id, layer_name, provider_name (null when the dataset is not bundled), attribution_text (the exact credit to copy; null when none is given), optional release_review (catalog.schema.json#/$defs/OvertureReleaseReview) and snapshot (catalog.schema.json#/$defs/SourceSnapshot); null for a layer without a catalog source."
       },
       "availability": {
         "state": "implemented"
@@ -10644,6 +10741,7 @@
       "owner": "#57",
       "tests": [
         "catalog_source_describe_matches_session",
+        "overture_retired_source_reopens_and_draws_offline_without_replacement",
         "catalog_source_rows_are_inspections_the_policy_allows_without_network",
         "an_added_catalog_layer_carries_its_source_through_undo_save_and_reopen",
         "a_layer_without_a_source_reports_none",
