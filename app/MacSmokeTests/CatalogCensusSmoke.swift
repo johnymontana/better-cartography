@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import MetalKit
 import XCTest
 @testable import BetterCartography
 
@@ -40,8 +41,42 @@ final class CatalogCensusSmoke: XCTestCase {
         view.displayIfNeeded()
         let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: rep)
+        try write(rep, root: root, name: name)
+    }
+
+    @MainActor
+    private func write(_ rep: NSBitmapImageRep, root: URL, name: String) throws {
         let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
         try png.write(to: root.appending(path: "evidence/\(name).png"), options: .withoutOverwriting)
+    }
+
+    /// AppKit snapshots can omit the Metal canvas. Capture the map itself
+    /// after the joined layer has been fitted and the new scene is ready.
+    @MainActor
+    private func captureChoropleth(_ document: MapDocument, window: NSWindow,
+                                   review: CatalogACSPreview, root: URL) async throws {
+        let controller = try XCTUnwrap(window.windowController as? MapWindowController)
+        controller.showMap()
+        document.state.selectedLayerIDs = [review.layerId]
+        controller.zoomToFit(nil)
+        let canvas = try XCTUnwrap(controller.canvas?.view as? MapCanvasView)
+        let renderer = try XCTUnwrap(canvas.delegate as? MapCanvasRenderer)
+        let extent = document.engine.viewExtent()
+        // The preview uses a few flat fills, unlike continuous terrain relief.
+        let shades = max(2, review.classes.count)
+        var result: Result<NSBitmapImageRep, Error>?
+        renderer.captureSettledTexture = { queue, texture in
+            guard result == nil, renderer.extent == extent, !document.engine.lastFrameWasStale() else { return }
+            result = Result { try SmokeCanvas.image(texture, on: queue, minimumShades: shades) }
+        }
+        defer { renderer.captureSettledTexture = nil }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(60))
+        while result == nil {
+            guard ContinuousClock.now < deadline else { return XCTFail("No settled ACS map frame") }
+            canvas.needsDisplay = true
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        try write(XCTUnwrap(result).get(), root: root, name: "catalog-acs-applied")
     }
 
     @MainActor
@@ -103,7 +138,13 @@ final class CatalogCensusSmoke: XCTestCase {
             let before = document.engine.revision()
             await catalog.acs.previewJoin(document, example: true)
             let review = try XCTUnwrap(catalog.acs.preview, catalog.acs.error ?? "Missing preview")
+            XCTAssertEqual(review.layerId, catalog.acs.target)
+            XCTAssertEqual(review.source, "example")
+            XCTAssertNil(review.blocked)
             XCTAssertEqual(review.counts.matched, 9)
+            XCTAssertEqual(review.counts.duplicateBoundaries, 0)
+            XCTAssertEqual(review.counts.duplicateEstimates, 0)
+            XCTAssertGreaterThan(review.counts.unmatchedBoundaries, 0)
             XCTAssertEqual(review.counts.unmatchedEstimates, 1)
             XCTAssertEqual(review.counts.zero, 1)
             XCTAssertEqual(review.counts.suppressed, 1)
@@ -114,6 +155,13 @@ final class CatalogCensusSmoke: XCTestCase {
             XCTAssertGreaterThan(document.engine.revision(), before)
             let report = try document.engine.thematicInspect(layerId: review.layerId)
             XCTAssertTrue(report.contains("DEMO24_B01003_001E"))
+            let schema = try document.engine.describeLayer(layerId: review.layerId)
+            let names = Set(schema.columns.map(\.name))
+            for column in ["GEOID", "DEMO24_B01003_001E", "DEMO24_B01003_001M", "DEMO24_B01003_001EA",
+                           "DEMO24_B01003_001MA", "DEMO24_STATUS", "DEMO24_SOURCE"] {
+                XCTAssertTrue(names.contains(column), "Missing joined field \(column)")
+            }
+            try await captureChoropleth(document, window: window, review: review, root: root)
         }
     }
 }

@@ -29,6 +29,10 @@ struct CatalogACSStatus: Decodable, Sendable {
 
     struct Target: Decodable, Sendable {
         let layerId, name: String
+
+        // Imported copies can have identical names. Keep the identifier
+        // visible even when the picker truncates a long title.
+        var choice: String { "\(layerId.prefix(8)) · \(name)" }
     }
 
     let plan: Plan
@@ -282,7 +286,7 @@ struct CatalogACSSection: View {
             Picker("Layer", selection: Binding(get: { acs.target }, set: { acs.select($0) })) {
                 Text("Choose layer").tag("")
                 ForEach(status.boundaries, id: \.layerId) { layer in
-                    Text("\(layer.name) · \(layer.layerId.prefix(8))").tag(layer.layerId)
+                    Text(layer.choice).tag(layer.layerId)
                 }
             }
         }
@@ -362,13 +366,31 @@ struct CatalogACSReviewView: View {
                     }
                     Text("Unmatched and unavailable values stay unclassified. The table keeps annotations, source and a status field.")
                         .font(.callout).foregroundStyle(.secondary)
-                    Button(preview.source == "api" ? "Apply Choropleth" : "Apply Simulated Choropleth") {
-                        model.acs.apply(model.document)
-                    }
-                    .buttonStyle(.borderedProminent)
                 }
             }
             .padding(18).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                Divider()
+                HStack(spacing: 12) {
+                    if let layer = model.acs.status?.boundaries.first(where: { $0.layerId == preview.layerId }) {
+                        Text("Layer · \(layer.choice)")
+                            .font(.callout).lineLimit(2)
+                            .help(layer.choice)
+                    }
+                    Spacer(minLength: 0)
+                    if preview.blocked == nil {
+                        Button(preview.source == "api" ? "Apply Choropleth" : "Apply Simulated Choropleth") {
+                            model.acs.apply(model.document)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .fixedSize()
+                    }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+            }
+            .background(.regularMaterial)
         }
     }
 

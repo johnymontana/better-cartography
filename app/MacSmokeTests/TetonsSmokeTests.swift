@@ -345,7 +345,7 @@ private struct Journey {
                 $0.stage == .ready && $0.displayedQuality == .final && !$0.compatibleFallback
             }
             guard terrainIDs.isSubset(of: Set(ready.map(\.layerId))) else { return }
-            captureResult = Result { try readback(texture, on: queue, name: name + "-metal") }
+            captureResult = Result { try write(SmokeCanvas.image(texture, on: queue), name + "-metal") }
         }
         defer { renderer.captureSettledTexture = nil }
         // A cold reopen rebuilds both the original surface and the derived
@@ -371,10 +371,14 @@ private struct Journey {
         try capture(window, name)
         try log("\(name): read back a non-uniform Metal canvas with Final relief and placed vector labels.")
     }
+}
 
+@MainActor
+enum SmokeCanvas {
     /// Queue the copy behind Skia's writes, before the drawable is presented.
-    /// This runs twice, only on the smoke-test host. No desktop capture API.
-    func readback(_ texture: any MTLTexture, on queue: any MTLCommandQueue, name: String) throws {
+    /// Only the smoke host can access the app's own drawable.
+    static func image(_ texture: any MTLTexture, on queue: any MTLCommandQueue,
+                      minimumShades: Int = 17) throws -> NSBitmapImageRep {
         let w = texture.width, h = texture.height
         guard texture.pixelFormat == .bgra8Unorm, w > 0, h > 0, w <= 8192, h <= 8192 else {
             throw Failure("Unexpected canvas dimensions or format")
@@ -395,15 +399,17 @@ private struct Journey {
         for y in Swift.stride(from: 0, to: h, by: 8) {
             for x in Swift.stride(from: 0, to: w, by: 8) { colors.insert(bytes[y * stride + x * 4]) }
         }
-        guard colors.count > 16 else { throw Failure("Blank or nearly blank Metal canvas") }
+        guard colors.count >= minimumShades else { throw Failure("Blank or nearly blank Metal canvas") }
         let source = try XCTUnwrap(CGDataProvider(data: bytes as CFData))
         let info = CGBitmapInfo.byteOrder32Little.union(CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue))
         let image = try XCTUnwrap(CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32,
                                           bytesPerRow: stride, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: info,
                                           provider: source, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
-        try write(NSBitmapImageRep(cgImage: image), name)
+        return NSBitmapImageRep(cgImage: image)
     }
+}
 
+private extension Journey {
     func export(_ document: MapDocument) async throws {
         let window = try XCTUnwrap(document.windowForSheet)
         try menu("File", "Export…")

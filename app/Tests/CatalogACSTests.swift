@@ -4,6 +4,14 @@ import Testing
 
 @MainActor
 struct CatalogACSTests {
+    @Test func repeatedBoundaryNamesRemainDistinctAtTheStartOfThePicker() {
+        let name = "Counties · 2024 · Cartographic Boundary · 1∶20,000,000"
+        let first = CatalogACSStatus.Target(layerId: "12345678-abcd", name: name)
+        let second = CatalogACSStatus.Target(layerId: "87654321-abcd", name: name)
+        #expect(first.choice.hasPrefix("12345678") && second.choice.hasPrefix("87654321"))
+        #expect(first.choice.contains(name) && second.choice.contains(name))
+    }
+
     @Test func acsMetadataAndSelectionAreOfflineAndBoundToTheChosenBoundary() async throws {
         let document = MapDocument()
         defer { document.close() }
