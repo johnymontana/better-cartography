@@ -155,6 +155,71 @@ fn places_filter_before_stable_paging() {
 }
 
 #[test]
+fn places_page_ties_across_publishers_and_preserve_the_best_spelling() {
+    let mut items = inputs();
+    items[0].text = "8001\t1\ten\tSpringfield\t1\t\t\t\t\t\n".into();
+    items[1].text = "feature_id|feature_name|feature_class|state_name|county_name|date_edited|prim_lat_dec|prim_long_dec\n".into();
+    items[2].text.clear();
+    let gnis = |id, name: &str| format!("{id}|{name}|P.PPL|Illinois|River|10/16/2025|39|-89\n");
+    let geonames = |id, name: &str, aliases: &str| {
+        format!(
+            "{id}\t{name}\t{name}\t{aliases}\t39\t-89\tP\tPPL\tUS\t\tIllinois\tRiver\t\t\t5\t\t500\tAmerica/Chicago\t2026-10-01\n"
+        )
+    };
+    // Equally ranked names in reverse input order, with the same numeric
+    // IDs in both sources. The publisher-qualified ID decides the order.
+    for id in (1001..=1011).rev() {
+        items[1].text.push_str(&gnis(id, "Springfield"));
+        items[2].text.push_str(&geonames(id, "Springfield", ""));
+    }
+    // An exact alias with several matching postings beats an accent-folded
+    // exact title. Both beat a prefix, regardless of their IDs.
+    items[2]
+        .text
+        .push_str(&geonames(1, "Grove", "Springfield Bay,Springfield"));
+    items[1].text.push_str(&gnis(3, "Spríngfield"));
+    items[1].text.push_str(&gnis(2, "Springfield Bay"));
+    let index = PlaceIndex::build(&items).unwrap();
+    let labels = BTreeMap::from([("geonames:1011".into(), "Local label".into())]);
+    let mut expected = Vec::new();
+    for source in ["geonames", "gnis"] {
+        expected.extend((1001..=1011).map(|id| format!("{source}:{id}")));
+    }
+    let alias_offset = expected.len();
+    expected.extend(["geonames:1", "gnis:3", "gnis:2"].map(String::from));
+    let page_at = |offset| {
+        index.query(
+            &PlaceQuery {
+                text: "Springfield".into(),
+                offset,
+                ..Default::default()
+            },
+            "review".into(),
+            &labels,
+        )
+    };
+    for offset in (0..=expected.len() + 1).chain([MAX_PLACES]) {
+        let page = page_at(offset).unwrap();
+        assert_eq!(page.total, expected.len());
+        assert_eq!(page.offset, offset);
+        assert!(
+            page.hits
+                .iter()
+                .map(|h| &h.candidate.source_id)
+                .eq(expected.iter().skip(offset).take(PAGE)),
+            "offset {offset}"
+        );
+    }
+    assert!(page_at(MAX_PLACES + 1).is_err());
+    let second = page_at(PAGE).unwrap();
+    assert_eq!(second.hits[0].manual_label.as_deref(), Some("Local label"));
+    assert_eq!(second.hits[1].manual_label, None);
+    let alias = &page_at(alias_offset).unwrap().hits[0];
+    assert_eq!(alias.title, "Grove");
+    assert_eq!(alias.matched.alternate_id.as_deref(), Some("8001"));
+}
+
+#[test]
 fn places_stream_bounded_archives() {
     use std::io::{Cursor, Write};
     use zip::{ZipWriter, write::SimpleFileOptions};

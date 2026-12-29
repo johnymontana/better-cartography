@@ -393,10 +393,20 @@ impl PlaceIndex {
         {
             visit(record, 0, false);
         }
-        let total = matches.len();
+        let mut page = PlacePage {
+            version,
+            sources: self.sources.clone(),
+            total: matches.len(),
+            offset: q.offset,
+            hits: Vec::new(),
+        };
+        if q.offset >= page.total {
+            return Ok(page);
+        }
         let mut ranked = matches.into_iter().collect::<Vec<_>>();
-        ranked.sort_unstable_by_key(|&(record, (prefix, folded, alias, _, _))| {
-            let c = &self.records[record].candidate;
+        let order = |&(record, (prefix, folded, alias, _, _)): &_| {
+            let row: &Record = &self.records[record];
+            let c = &row.candidate;
             (
                 prefix,
                 folded,
@@ -405,12 +415,22 @@ impl PlaceIndex {
                 &c.feature_class,
                 &c.source_id,
             )
-        });
-        let hits = ranked
-            .into_iter()
-            .skip(q.offset)
-            .take(PAGE)
-            .map(|(record, (_, _, _, _, name))| {
+        };
+        // Keep the best offset + PAGE rows first so the second partition
+        // visits only that prefix. Unique source IDs break ties at both ends.
+        let end = q.offset + PAGE;
+        if end < ranked.len() {
+            ranked.select_nth_unstable_by_key(end, order);
+            ranked.truncate(end);
+        }
+        if q.offset > 0 {
+            ranked.select_nth_unstable_by_key(q.offset, order);
+        }
+        let window = &mut ranked[q.offset..];
+        window.sort_unstable_by_key(order);
+        page.hits = window
+            .iter()
+            .map(|&(record, (_, _, _, _, name))| {
                 let r = &self.records[record];
                 PlaceHit {
                     candidate: r.candidate.clone(),
@@ -430,13 +450,7 @@ impl PlaceIndex {
                 }
             })
             .collect();
-        Ok(PlacePage {
-            version,
-            sources: self.sources.clone(),
-            total,
-            offset: q.offset,
-            hits,
-        })
+        Ok(page)
     }
 }
 
