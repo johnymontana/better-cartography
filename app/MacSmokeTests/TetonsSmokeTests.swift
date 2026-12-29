@@ -36,7 +36,7 @@ private struct Failure: Error, CustomStringConvertible {
 }
 
 @MainActor
-private struct Journey {
+struct Journey {
     let root: URL
     var evidence: URL { root.appending(path: "evidence", directoryHint: .isDirectory) }
 
