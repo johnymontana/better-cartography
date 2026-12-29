@@ -334,7 +334,7 @@ impl Session {
     pub fn raster_review(&self) -> RasterReview {
         fn visit(s: &Session, layers: &[Layer], list: &mut RasterReview) {
             for layer in layers {
-                if let Some(LayerSource::RasterPreparationV1 { recipe }) = &layer.source {
+                if let Some(LayerSource::RasterPreparationV1 { recipe, .. }) = &layer.source {
                     list.0.push((
                         layer.id,
                         (**recipe).clone(),

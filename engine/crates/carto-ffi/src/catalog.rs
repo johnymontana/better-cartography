@@ -654,6 +654,7 @@ impl Engine {
         &self,
         admission: Arc<crate::NativeEditAdmission>,
         chip: Arc<CatalogCoverChip>,
+        confirm_print_terms: bool,
     ) -> Result<String, EngineError> {
         if chip.document != self.document_id() {
             return Err(EngineError::Failed(
@@ -670,6 +671,11 @@ impl Engine {
             if chip.control.is_cancelled() {
                 return Err(SessionError::Cancelled);
             }
+            let staged = if confirm_print_terms {
+                staged.confirm_print_terms()?
+            } else {
+                staged
+            };
             s.add_local_cover(staged).map(|layer| layer.id)
         })
     }
@@ -1265,6 +1271,45 @@ mod tests {
                 .is_err()
         );
         assert_eq!(server.requests().len(), requests);
+    }
+
+    #[test]
+    fn catalog_ffi_cover_chip_requires_explicit_eligible_print_confirmation() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cover.tif");
+        for (edition, code, confirm, expected) in [
+            ("annual-nlcd.conus-2023", 41, false, "unknown"),
+            ("annual-nlcd.conus-2023", 41, true, "conditional"),
+            ("worldcover.map-2021-v200", 10, false, "unknown"),
+            ("worldcover.map-2021-v200", 10, true, "conditional"),
+            ("worldcover.map-2020-v100", 30, true, "conditional"),
+        ] {
+            carto_data::raster_crop::write_worldcover(&path, [-105., 40.], [2, 2], vec![code; 4])
+                .unwrap();
+            let engine = Engine::new();
+            let chip = engine
+                .prepare_cover_chip(
+                    edition.into(),
+                    path.to_str().unwrap().into(),
+                    ServiceDescribeControl::new(),
+                )
+                .unwrap();
+            let before = engine.revision();
+            let admission = engine
+                .document_lifecycle_control()
+                .begin_native_edit()
+                .unwrap();
+            let id = engine
+                .commit_cover_chip_native(admission, chip, confirm)
+                .unwrap();
+            assert!(engine.revision() > before);
+            let report = engine.layer_source(id).unwrap().unwrap();
+            let source: serde_json::Value = serde_json::from_str(&report).unwrap();
+            assert_eq!(source["rights"]["printing"], expected);
+            assert_eq!(source["rights"]["embedding"], "unknown");
+            assert_eq!(source["rights"]["redistribution"], "unknown");
+        }
     }
 
     #[test]
