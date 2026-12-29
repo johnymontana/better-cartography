@@ -327,6 +327,10 @@ private struct Journey {
             }
             try await Task.sleep(for: .milliseconds(500))
             try capture(window, "catalog-overture")
+            // Restore the Tetons extent before searching for independent DEM coverage.
+            catalog.select(nil)
+            catalog.chooseArea(.mapExtent)
+            await catalog.settle()
             controller.showMap()
             window.setFrame(overtureFrame, display: true)
         }
@@ -346,6 +350,8 @@ private struct Journey {
             XCTAssertEqual(first.listing, "blocked")
             catalog.select(first.datasetId)
             await catalog.settle()
+            XCTAssertEqual(catalog.plan?.datasetId, first.datasetId)
+            XCTAssertEqual(catalog.plan?.area.kind, .mapExtent)
             XCTAssertEqual(catalog.plan?.acquirable, false)
             XCTAssertEqual(sample.engine.revision(), beforeSearch)
             let coverage = try XCTUnwrap(controller.catalogWorkspace?.preview)
@@ -421,7 +427,6 @@ private struct Journey {
             throw Failure("Saved document identity, contours or Lakes opacity did not survive reopen")
         }
         try log("Reopened a new document instance with the recipe and Lakes opacity at 50%.")
-        try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
         let saved = try await CatalogLibraryPage.read(engine: reopened.engine, scope: "project")
         XCTAssertEqual(Set(saved.items.compactMap(\.datasetId)), Set(selected))
         XCTAssertTrue(saved.items.allSatisfy { $0.dependencies == 0 })
@@ -440,6 +445,8 @@ private struct Journey {
         try capture(savedWindow, "catalog-library")
         savedController.showMap()
         savedWindow.setFrame(libraryFrame, display: true)
+        // Wait for the resized terrain preview before allocating export tiles.
+        try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
         try await reviewBrief(reopened)
         try await reviewWorkflow()
         reopened.windowForSheet?.makeKeyAndOrderFront(nil)
