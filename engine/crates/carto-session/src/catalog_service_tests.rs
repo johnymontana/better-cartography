@@ -224,6 +224,66 @@ fn paid_wfs_preserves_metadata_without_schema_hits_or_sample_requests() {
 }
 
 #[test]
+fn intake_keeps_paid_map_layers_out_of_the_registration_selection() {
+    for (kind, path, version, fixture) in [
+        (
+            ServiceKind::Wms,
+            "/wms",
+            Some("1.3.0"),
+            "ogc-imagery/wms-1.3.0-capabilities.xml",
+        ),
+        (
+            ServiceKind::Wmts,
+            "/wmts",
+            None,
+            "ogc-imagery/wmts-capabilities.xml",
+        ),
+    ] {
+        let server = FaultServer::start();
+        let base = server.url(path);
+        let url = crate::catalog_imagery::imagery_capabilities_url(&base, kind, version);
+        let caps = String::from_utf8(service_document(fixture, &base))
+            .unwrap()
+            .replace(
+                "Fees>none",
+                "Fees>See https://example.org/billing?token=private",
+            );
+        server.set_resource(&route(&url), ok(caps.into_bytes(), "application/xml"));
+        let review = super::intake::inspect_service(
+            &url,
+            None,
+            &AcquisitionLimits::default(),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert!(review.description.datasets.is_empty());
+        assert!(
+            review
+                .description
+                .unsupported
+                .iter()
+                .any(|u| u.name == "fx:relief" && u.reason.contains("cannot authorize charges"))
+        );
+        assert!(!serde_json::to_string(&review).unwrap().contains("private"));
+
+        let mut s = Session::new("Fees");
+        let id = format!(
+            "{}.{}",
+            kind.provider_id(),
+            service_product_id(&base, "fx:relief")
+        );
+        assert!(
+            s.catalog_register_selection(&review.description, std::slice::from_ref(&id), None)
+                .is_err()
+        );
+        assert!(s.catalog().describe(&id).is_none());
+        let sent = server.requests();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].route, route(&url));
+    }
+}
+
+#[test]
 fn service_wfs_describe_lists_the_feature_type_with_licence_check() {
     let server = FaultServer::start();
     let base = serve_wfs(&server, "ogc/wfs-capabilities.xml");
