@@ -55,7 +55,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .openStreetMap: hit.datasetId.hasPrefix("osm.") || hit.datasetId.hasPrefix("osm-local.")
         case .naturalEarth: hit.datasetId.hasPrefix("natural-earth.")
         // STAC imagery (#347) is raster too, but it is not elevation.
-        case .elevation: hit.geometry.isRaster && !CatalogStac.isStac(hit.datasetId) && !Self.services.contains(hit)
+        case .elevation: hit.geometry.isRaster && !Self.naturalEarth.contains(hit) && !CatalogStac.isStac(hit.datasetId) && !Self.services.contains(hit)
         case .imagery: CatalogStac.isStac(hit.datasetId)
         case .mySources, .projectFolder: false
         case .services: ["wfs.", "ogc-features.", "wms.", "wmts."].contains { hit.datasetId.hasPrefix($0) }
@@ -163,6 +163,16 @@ final class CatalogSearchModel {
     @ObservationIgnored private var indexLoad: Task<Void, Never>?
     private(set) var searchError: String?
     private(set) var descriptor: CatalogDatasetDescriptor?
+    // Print intent lives on the document's workspace, independent of canvas
+    // zoom and of asynchronous plan refreshes for another map extent.
+    var earth = CatalogNaturalEarthIntent()
+    var earthReviewReason: String? {
+        guard let edition = descriptor?.naturalEarth else { return nil }
+        if earth.theme != edition.theme || (edition.theme == "boundaries" && earth.boundary != edition.boundary) {
+            return "Choose an available layer in Compare scales before adding."
+        }
+        return nil
+    }
     private(set) var describeError: String?
     private(set) var plan: CatalogAcquisitionPlan?
     /// The plan exactly as the engine returned it: what Add hands on.
@@ -333,7 +343,7 @@ final class CatalogSearchModel {
     var confirmedOSMPlan: String?
 
     var canAdd: Bool {
-        guard let plan, planError == nil, !isPlanning, plan.acquirable, plan.blockers.isEmpty else { return false }
+        guard earthReviewReason == nil, let plan, planError == nil, !isPlanning, plan.acquirable, plan.blockers.isEmpty else { return false }
         if plan.providerId == "osm", confirmedOSMPlan != plan.planId { return false }
         return launcher.availability == .available
     }
@@ -342,6 +352,7 @@ final class CatalogSearchModel {
     /// build's missing acquisition job; `nil` when Add is enabled or nothing
     /// is selected.
     var addDisabledReason: String? {
+        if let earthReviewReason { return earthReviewReason }
         if let planError { return planError }
         guard let plan else { return nil }
         if let blocker = plan.blockers.first { return blocker.reason }
@@ -533,7 +544,12 @@ final class CatalogSearchModel {
             } catch { reply = .failure(error) }
             guard let self, sequence == self.selectSequence else { return }
             switch reply {
-            case .success(let descriptor): self.descriptor = descriptor
+            case .success(let descriptor):
+                self.descriptor = descriptor
+                if let edition = descriptor.naturalEarth {
+                    self.earth.theme = edition.theme
+                    if edition.theme == "boundaries" { self.earth.boundary = edition.boundary }
+                }
             case .failure(let error): self.describeError = CatalogText.message(error)
             }
             await self.performPlan()

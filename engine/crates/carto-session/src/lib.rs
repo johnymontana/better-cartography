@@ -11793,6 +11793,8 @@ pub use carto_catalog::{
 pub use catalog::CatalogSearchRequest;
 // Compare up to three catalog datasets for one area, offline (#779).
 mod catalog_compare;
+mod catalog_natural_earth;
+pub use carto_catalog::natural_earth::{NaturalEarthComparison, NaturalEarthRequest};
 pub use carto_catalog::{CompareRequest, Comparison, ComparisonEntry};
 // The assistant's catalog plan proposal, offline (#362, CAT-07).
 mod catalog_proposal;

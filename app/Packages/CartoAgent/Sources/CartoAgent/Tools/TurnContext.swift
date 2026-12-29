@@ -30,6 +30,7 @@ public final class TurnContext: Sendable {
         var labelOverlapRequired = false
         var catalogLookouts = false
         var catalogHealth = false
+        var naturalEarthGoal: String?
         var catalogLibrary = false
         var catalogOSM = false
         var catalogTransfer = false
@@ -55,6 +56,7 @@ public final class TurnContext: Sendable {
     /// proposal, and it never adds data. Only the trusted host goal sets this
     /// latch (`requireRoute(forGoal:ranking:)`); model-authored `switch_phase`
     /// text goes through `requireProposal` alone and cannot set it.
+    var catalogNaturalEarth: Bool { state.withLock { $0.naturalEarthGoal != nil } }
     var catalogLibrary: Bool { state.withLock { $0.catalogLibrary } }
     var catalogLookouts: Bool { state.withLock { $0.catalogLookouts } }
     var catalogHealth: Bool { state.withLock { $0.catalogHealth } }
@@ -65,10 +67,14 @@ public final class TurnContext: Sendable {
         guard PhaseRouter.isCatalogDataRequest(request), ranking.catalog.manifest.row(id: "catalog.proposal.get") != nil else { return }
         let words = PhaseRouter.catalogRequestText(request).split { !$0.isLetter && !$0.isNumber }.map(String.init)
         let asksForLookouts = words.contains { ["gnis", "lookout", "lookouts"].contains($0) }
+        let lower = request.text.lowercased()
+        let naturalEarth = lower.contains("natural earth") || words.contains("world") || words.contains("global")
+            || lower.range(of: #"\b(10|50|110)m\b"#, options: .regularExpression) != nil
         let asksForHealth = words.contains { ["availability", "available", "retired", "health", "registry"].contains($0) }
         state.withLock {
             if !$0.proposalRequired {
                 $0.catalogPlanRequired = true
+                if naturalEarth, $0.naturalEarthGoal == nil { $0.naturalEarthGoal = request.text }
                 $0.catalogNamedArea = $0.catalogNamedArea || PhaseRouter.needsCatalogAreaReview(request)
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
                 $0.catalogHealth = $0.catalogHealth || asksForHealth
@@ -98,11 +104,18 @@ public final class TurnContext: Sendable {
     }
 
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String) -> Outcome? {
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, osm: catalogOSM).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, osm: catalogOSM, naturalEarth: catalogNaturalEarth).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             return .denied(reasonCode: "catalog.plan_only", scope: row.id,
                 diagnostic: "A data request proposes catalog plans with catalog.proposal.get; only the user adds data, from the catalog.")
+        }
+        // An inspection cannot silently reword a requested scale or
+        // boundary viewpoint before opening a proposal for review.
+        if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.naturalEarthGoal }),
+           (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal {
+            return .denied(reasonCode: "catalog.preserve_request", scope: row.id,
+                           diagnostic: "Propose the original Natural Earth request verbatim. Keep its scale and viewpoint.")
         }
         if requiresCatalogPlan, ["catalog.proposal.get", "catalog.comparison.get"].contains(row.id),
            state.withLock({ $0.catalogNamedArea }) {

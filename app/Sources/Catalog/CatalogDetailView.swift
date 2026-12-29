@@ -15,6 +15,9 @@ struct CatalogDetailView: View {
         if let d = model.descriptor {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if let edition = d.naturalEarth {
+                        CatalogNaturalEarthView(model: model, edition: edition)
+                    }
                     if d.providerId == "osm" || d.providerId == "osm-local" {
                         CatalogOSMSection(model: model, descriptor: d).id(d.id)
                     }

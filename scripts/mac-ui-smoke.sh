@@ -15,6 +15,14 @@ fi
 python3 ../scripts/catalog/add_source_fixture.py "$root/ogc-address" &
 source_fixture_pid=$!
 trap 'kill "$source_fixture_pid" 2>/dev/null || true' EXIT
+# Seed one public, immutable source without accessing any user cache.
+name=ne_110m_rivers_lake_centerlines.geojson
+fixture="../testdata/natural-earth-examples/$name"
+digest=$(shasum -a 256 "$fixture" | cut -d' ' -f1)
+grep -Fxq "$digest  $name" ../testdata/natural-earth.sha256
+mkdir -p "$root/source-test/natural-earth-cache-v1"
+cp "$fixture" "$root/source-test/natural-earth-cache-v1/$digest"
+
 xcodegen generate --spec project-smoke.yml
 # Serve only the pinned fixture pack, slowly enough to stop between ranges.
 python3 ../scripts/catalog-fixture-serve.py --port 0 --port-file "$root/fixture-port" --rate 180 >"$root/fixture.log" 2>&1 &
@@ -71,11 +79,12 @@ if set(visible_art(svg)) != {"relief", "vector"}:
 print("Verified embedded terrain PNG and named vector-layer paths in the SVG.")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 3
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 4
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly three passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly four passed Mac smoke tests, with no failures or skips")
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal",
-             "export", "extract", "extract-rerun", "catalog-health", "catalog-osm", "catalog-search", "catalog-library", "catalog-intake", "catalog-transfer"):
+             "export", "extract", "extract-rerun", "catalog-health", "catalog-osm", "catalog-search", "catalog-library", "catalog-intake", "catalog-transfer",
+             "natural-earth-scales", "natural-earth-offline"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")
 PY

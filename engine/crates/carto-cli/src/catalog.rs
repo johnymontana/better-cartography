@@ -456,6 +456,11 @@ pub(crate) enum CatalogAction {
         #[command(subcommand)]
         action: StacAction,
     },
+    /// Compare Natural Earth source scales for a given print size, offline.
+    NaturalEarth {
+        #[command(flatten)]
+        args: crate::catalog_natural_earth::Args,
+    },
     /// Two or three datasets side by side for the package's map extent (or
     /// a view snapshot, a typed place, or #778's typed bounds, route
     /// corridor or selected polygon), offline (#779): one line per
@@ -1834,6 +1839,7 @@ pub(crate) fn lines(
             );
             Ok(out)
         }
+        CatalogAction::NaturalEarth { args } => crate::catalog_natural_earth::lines(args),
         CatalogAction::Compare { args } => crate::catalog_compare::lines(args, open),
         CatalogAction::Propose { args } => crate::catalog_propose::lines(args, open),
         refresh_action @ CatalogAction::Refresh { .. } => {

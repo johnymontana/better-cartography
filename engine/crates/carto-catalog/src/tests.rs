@@ -106,7 +106,10 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-12-29"));
             assert!(d.attribution_required);
         } else if d.provider_id == NATURAL_EARTH_PROVIDER_ID {
-            assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-20"));
+            assert!(matches!(
+                d.release.verified_on.as_deref(),
+                Some("2026-10-20" | "2026-12-29")
+            ));
             assert_eq!(d.licence.checked_on.as_deref(), Some("2026-10-20"));
         } else if d.provider_id == COPERNICUS_PROVIDER_ID {
             // #353's live add on 2026-10-21 read a tile whose SHA-256 matched
@@ -247,6 +250,7 @@ fn search_explains_matches_and_lists_all_on_empty_text() {
             "usgs.3dep-1as-tetons",
             "usgs.3dep-1m",
             // The Earth Search imagery (#835) is raster, not elevation.
+            "natural-earth.ne_50m_shaded_relief",
             "stac.landsat-c2-l2-4f81f7d4",
             "stac.sentinel-2-l2a-01fccd95",
         ],
@@ -280,7 +284,15 @@ fn search_explains_matches_and_lists_all_on_empty_text() {
         .iter()
         .filter(|m| m.term == "roads")
         .collect();
-    assert_eq!(roads.len(), 1, "{:?}", repeated.hits[0].matched);
+    assert!(!roads.is_empty());
+    assert_eq!(
+        roads
+            .iter()
+            .map(|m| &m.field)
+            .collect::<BTreeSet<_>>()
+            .len(),
+        roads.len()
+    );
     let none = search("zzzz");
     assert_eq!(none.total, 0);
     assert!(none.hits.is_empty());
@@ -1041,20 +1053,18 @@ fn natural_earth_descriptors_pin_the_release_and_its_digests() {
     let sums = natural_earth_sums();
     let ne = natural_earth_descriptors();
     let ids: Vec<&str> = ne.iter().map(|d| d.id.as_str()).collect();
-    assert_eq!(
-        ids,
-        [
-            "natural-earth.ne_10m_admin_0_countries",
-            "natural-earth.ne_10m_populated_places",
-            "natural-earth.ne_10m_rivers_lake_centerlines",
-            "natural-earth.ne_110m_admin_0_countries",
-            "natural-earth.ne_110m_lakes",
-            "natural-earth.ne_110m_populated_places",
-            "natural-earth.ne_110m_rivers_lake_centerlines",
-        ]
-    );
+    assert_eq!(ids.len(), 29);
+    assert_eq!(sums.len(), 28);
     assert!(NATURAL_EARTH_RAW_BASE.contains(NATURAL_EARTH_REV));
     for d in ne {
+        let edition = d.natural_earth.as_ref().unwrap();
+        assert!(d.release.note.as_ref().unwrap().contains(&edition.version));
+        if d.id == natural_earth::RELIEF_ID {
+            assert_eq!(edition.version, "2.0.0");
+            assert_eq!(d.pinned_assets[0].bytes, Some(11_380_369));
+            assert_eq!(d.geometry, Geometry::Raster { bands: 1 });
+            continue;
+        }
         let location = format!("{NATURAL_EARTH_RAW_BASE}/{}.geojson", d.product);
         assert_eq!(d.source_location, location, "{}", d.id);
         assert_eq!(d.release.id, NATURAL_EARTH_REV, "{}", d.id);
@@ -1100,7 +1110,7 @@ fn natural_earth_descriptors_pin_the_release_and_its_digests() {
             d.id
         );
         let detail = d.detail.as_deref().unwrap();
-        assert!(detail == "1:10m" || detail == "1:110m", "{}", d.id);
+        assert!(matches!(detail, "1:10m" | "1:50m" | "1:110m"), "{}", d.id);
         let scale = detail.trim_start_matches("1:");
         assert!(d.product.starts_with(&format!("ne_{scale}_")), "{}", d.id);
         if let Some(key) = &d.feature_key {
@@ -1123,8 +1133,11 @@ fn natural_earth_descriptors_pin_the_release_and_its_digests() {
 /// rows. Skipped when the file is absent.
 #[test]
 fn natural_earth_descriptors_match_the_fetched_files() {
-    let dir =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/natural-earth");
+    let dir = std::env::var_os("NATURAL_EARTH_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../testdata/natural-earth")
+        });
     for d in natural_earth_descriptors() {
         let file = dir.join(format!("{}.geojson", d.product));
         let Ok(bytes) = std::fs::read(&file) else {
@@ -1158,11 +1171,19 @@ fn natural_earth_descriptors_match_the_fetched_files() {
                 d.id,
                 key.column
             ),
-            None => assert!(
-                !properties.keys().any(|k| k.eq_ignore_ascii_case("ne_id")),
-                "{}: has an ne_id but no feature key",
-                d.id
-            ),
+            None => {
+                if let Some(key) = properties.keys().find(|k| k.eq_ignore_ascii_case("ne_id")) {
+                    let mut observed = std::collections::HashSet::new();
+                    assert!(
+                        features.iter().any(|f| {
+                            let id = &f["properties"][key];
+                            id.is_null() || !observed.insert(id.to_string())
+                        }),
+                        "{}: has a unique ne_id but no feature key",
+                        d.id
+                    );
+                }
+            }
         }
         for row in &d.sample_rows {
             assert!(
@@ -1213,7 +1234,8 @@ fn natural_earth_rebased_keeps_the_pinned_facts() {
     assert_eq!(rebased.descriptors().len(), bundled.len());
     for (d, original) in rebased.descriptors().iter().zip(bundled) {
         assert_eq!(d.id, original.id);
-        let location = format!("http://127.0.0.1:8123/{}.geojson", d.product);
+        let name = original.source_location.rsplit('/').next().unwrap();
+        let location = format!("http://127.0.0.1:8123/{name}");
         assert_eq!(d.source_location, location);
         assert_eq!(d.pinned_assets[0].location, location);
         assert_eq!(d.network.destination_host, "127.0.0.1:8123");

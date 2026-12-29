@@ -13,6 +13,12 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
 
 ## What it checks
 
+- Browse Natural Earth in a fresh Catalog. Compare scales, reject the UK
+  viewpoint at 1:110M and choose de facto. Add Rivers from an isolated,
+  preverified cache and use Prepare Offline. Check the edition, credit and
+  retained digest. The captures are `natural-earth-scales.png` and
+  `natural-earth-offline.png`. No public endpoint is needed for this test.
+
 - Import three trailheads into a fresh map. In **View → Geoprocessing → Extract Vector**,
   cancel a run, preview two selected keys and add the result. Exercise Undo and Redo.
   Edit the source, preview the changed rows and verify replacement and Undo retain the
