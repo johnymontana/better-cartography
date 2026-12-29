@@ -29,6 +29,8 @@ public final class TurnContext: Sendable {
         var proposalRequired = false
         var labelOverlapRequired = false
         var catalogLookouts = false
+        var catalogHealth = false
+        var catalogLibrary = false
         var catalogPlanRequired = false
         var catalogNamedArea = false
         var catalogMapConfirmed = false
@@ -51,17 +53,22 @@ public final class TurnContext: Sendable {
     /// proposal, and it never adds data. Only the trusted host goal sets this
     /// latch (`requireRoute(forGoal:ranking:)`); model-authored `switch_phase`
     /// text goes through `requireProposal` alone and cannot set it.
+    var catalogLibrary: Bool { state.withLock { $0.catalogLibrary } }
     var catalogLookouts: Bool { state.withLock { $0.catalogLookouts } }
+    var catalogHealth: Bool { state.withLock { $0.catalogHealth } }
 
     func requireCatalogPlan(forGoal request: RoutingRequest, ranking: PhaseRanking) {
         guard PhaseRouter.isCatalogDataRequest(request), ranking.catalog.manifest.row(id: "catalog.proposal.get") != nil else { return }
         let words = request.text.lowercased().split { !$0.isLetter }
         let asksForLookouts = words.contains { ["gnis", "lookout", "lookouts"].contains($0) }
+        let asksForHealth = words.contains { ["availability", "available", "retired", "health", "registry"].contains($0) }
         state.withLock {
             if !$0.proposalRequired {
                 $0.catalogPlanRequired = true
                 $0.catalogNamedArea = $0.catalogNamedArea || PhaseRouter.needsCatalogAreaReview(request)
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
+                $0.catalogHealth = $0.catalogHealth || asksForHealth
+                $0.catalogLibrary = $0.catalogLibrary || PhaseRouter.asksForLibrary(words.map(String.init))
             }
         }
     }
@@ -85,7 +92,7 @@ public final class TurnContext: Sendable {
     }
 
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String) -> Outcome? {
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             return .denied(reasonCode: "catalog.plan_only", scope: row.id,

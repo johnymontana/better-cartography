@@ -652,6 +652,112 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
+        id: "catalog.library.query",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Find enabled saved sources in My Sources or This Project. Returns stable references, last validation, and matching layer counts offline. A reference is not a layer or a grant.",
+        arguments: &[
+            arg(
+                "scope",
+                ValueType::Enum {
+                    values: &["user", "project"],
+                },
+                Unit::None,
+                "The current user's library or this open project only.",
+            ),
+            arg(
+                "text",
+                ValueType::String,
+                Unit::None,
+                "Search saved titles, groups and tags. Empty lists enabled references.",
+            ),
+            opt(
+                "offset",
+                ValueType::Integer,
+                Unit::None,
+                "Skip this many matching items, five per page.",
+            )
+            .integer_range(0, 512),
+        ],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/LibraryPage",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#1141",
+        tests: &[
+            "catalog_library_query_is_an_offline_inspection",
+            "catalog_ffi_library_matches_saved_references",
+            "catalog_cli_library_reads_project_references",
+        ],
+        bindings: Bindings {
+            session: &["Session.catalog_library_query"],
+            ffi: &["Engine.catalog_library_query"],
+            cli: &["catalog library"],
+            native: &["CatalogLibraryView"],
+        },
+    },
+    Capability {
+        id: "catalog.library.set",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Action,
+        summary: "Save selected descriptors or manage local references after review. Project edits form one Undo step. Account preferences and read-only folder grants are host managed.",
+        arguments: &[
+            arg(
+                "scope",
+                ValueType::Enum {
+                    values: &["user", "project"],
+                },
+                Unit::None,
+                "My Sources or This Project.",
+            ),
+            arg(
+                "version",
+                ValueType::String,
+                Unit::None,
+                "Current scoped version from catalog.library.query.",
+            ),
+            arg(
+                "edit",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/LibraryEdit",
+                },
+                Unit::None,
+                "Reviewed reference edit, without any file path.",
+            ),
+        ],
+        result: ValueType::Boolean,
+        availability: Availability::HostOnly,
+        effect: Effect::HostMediated,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::UserConsent],
+        cancellable: false,
+        undoable: false,
+        owner: "#1141",
+        tests: &[
+            "library_saves_exact_selections_atomically_without_source_data",
+            "catalog_references_raise_the_reader_only_while_present",
+            "catalog_libraries_reopen_independently_offline",
+        ],
+        bindings: Bindings {
+            session: &[
+                "Session.catalog_library_edit",
+                "Session.catalog_folder_bookmark",
+            ],
+            ffi: &[
+                "Engine.catalog_library_edit",
+                "Engine.catalog_folder_bookmark",
+                "PreparedPackageContents.catalog_folder_bookmarks",
+            ],
+            cli: &["catalog library-edit"],
+            native: &["CatalogLibraryView", "CatalogServiceSheet"],
+        },
+    },
+    Capability {
         id: "catalog.connection.set",
         version: 1,
         domain: Domain::Catalog,

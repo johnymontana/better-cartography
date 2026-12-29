@@ -349,6 +349,9 @@ class MapDocument: DraftAwareDocument {
         let copy = try super.duplicate()
         if let copy = copy as? MapDocument {
             if DocumentIdentitySaves.didDuplicate(copy.engine, of: engine) {
+                let sourceFolders = try copy.engine.preparePackageWrite().catalogFolderBookmarks()
+                try LinkedImageGrantStore.catalogFolders.copyGrants(sourceFolders, from: engine.documentId(),
+                                                                  to: copy.engine.documentId())
                 let inventory = try LinkedImageInventory.read(copy.engine)
                 try linkedImages.store.copyGrants(inventory.links.map(\.bookmark),
                                                  from: engine.documentId(), to: inventory.documentId)

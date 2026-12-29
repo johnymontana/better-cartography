@@ -227,7 +227,7 @@ struct ProposalRoutingTests {
         #expect(bridge.generationTools(phase: .documentData, request: .init(text: goal)).map(\.name) == SkillReadState.toolNames)
         bridge.skillState?.completeBoundary()
         let names = bridge.generationTools(phase: .documentData, request: .init(text: goal)).map(\.name)
-        #expect(names == ControlToolName.all + ["catalog_proposal_get", "catalog_dataset_describe", "catalog_dataset_query", "catalog_comparison_get", "host_selection_get", "catalog_registry_get"])
+        #expect(names == ControlToolName.all + ["catalog_proposal_get", "catalog_dataset_describe", "catalog_dataset_query", "catalog_comparison_get", "host_selection_get"])
         // Switching phase keeps the same tools; a later subjective reason does not
         // turn it into a map proposal.
         let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn, skillState: bridge.skillState)
@@ -249,6 +249,16 @@ struct ProposalRoutingTests {
         let design = try ToolBridge(invoker: Engine(), runID: UUID())
         design.turn.requireRoute(forGoal: .init(text: "Make this map easier to read"), ranking: design.router.ranking)
         #expect(design.turn.requiresProposal && !design.turn.requiresCatalogPlan)
+    }
+
+    @Test func catalogHealthFitsTheOfflineToolBudget() throws {
+        let request = RoutingRequest(text: "Get available buildings here")
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        bridge.turn.requireRoute(forGoal: request, ranking: bridge.router.ranking)
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(names.count <= PhaseRouter.maximumTools)
+        #expect(names.contains("catalog_registry_get") && names.contains("catalog_proposal_get"))
+        #expect(!names.contains("catalog_registry_apply"))
     }
 
     @Test func catalogAreaNeedsAHumanAnswerAndTheRouteRejectsOtherReads() throws {
@@ -280,6 +290,16 @@ struct ProposalRoutingTests {
         let first = try #require(result["candidates"]?.arrayValue?.first)
         #expect(first["dataset_id"]?.stringValue?.contains("rivers") == true)
         #expect(engine.revision() == revision && engine.jobList().isEmpty)
+    }
+
+    @Test func savedSourceGoalOffersOnlyInspection() throws {
+        let request = RoutingRequest(text: "Find my saved station collection")
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let tools = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(bridge.turn.requiresCatalogPlan)
+        #expect(tools.contains("catalog_library_query") && !tools.contains("catalog_library_set"))
+        #expect(!tools.contains("catalog_acquisition_run"))
+        #expect(tools.count <= PhaseRouter.maximumTools)
     }
 
     @Test func lookoutGoalExposesSourceInspectionInsideTheCatalogPlan() throws {

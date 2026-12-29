@@ -9791,6 +9791,147 @@
       }
     },
     {
+      "id": "catalog.library.query",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Find enabled saved sources in My Sources or This Project. Returns stable references, last validation, and matching layer counts offline. A reference is not a layer or a grant.",
+      "arguments": [
+        {
+          "name": "scope",
+          "type": "enum",
+          "values": [
+            "user",
+            "project"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "The current user's library or this open project only."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Search saved titles, groups and tags. Empty lists enabled references."
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Skip this many matching items, five per page.",
+          "minimum": 0,
+          "maximum": 512
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/LibraryPage"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1141",
+      "tests": [
+        "catalog_library_query_is_an_offline_inspection",
+        "catalog_ffi_library_matches_saved_references",
+        "catalog_cli_library_reads_project_references"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_library_query"
+        ],
+        "ffi": [
+          "Engine.catalog_library_query"
+        ],
+        "cli": [
+          "catalog library"
+        ],
+        "native": [
+          "CatalogLibraryView"
+        ]
+      }
+    },
+    {
+      "id": "catalog.library.set",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "action",
+      "summary": "Save selected descriptors or manage local references after review. Project edits form one Undo step. Account preferences and read-only folder grants are host managed.",
+      "arguments": [
+        {
+          "name": "scope",
+          "type": "enum",
+          "values": [
+            "user",
+            "project"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "My Sources or This Project."
+        },
+        {
+          "name": "version",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Current scoped version from catalog.library.query."
+        },
+        {
+          "name": "edit",
+          "type": "json",
+          "schema": "catalog.schema.json#/$defs/LibraryEdit",
+          "unit": "none",
+          "required": true,
+          "doc": "Reviewed reference edit, without any file path."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "host_mediated",
+      "prerequisites": [
+        "open_document",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1141",
+      "tests": [
+        "library_saves_exact_selections_atomically_without_source_data",
+        "catalog_references_raise_the_reader_only_while_present",
+        "catalog_libraries_reopen_independently_offline"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_library_edit",
+          "Session.catalog_folder_bookmark"
+        ],
+        "ffi": [
+          "Engine.catalog_library_edit",
+          "Engine.catalog_folder_bookmark",
+          "PreparedPackageContents.catalog_folder_bookmarks"
+        ],
+        "cli": [
+          "catalog library-edit"
+        ],
+        "native": [
+          "CatalogLibraryView",
+          "CatalogServiceSheet"
+        ]
+      }
+    },
+    {
       "id": "catalog.lookout.describe",
       "version": 1,
       "domain": "catalog",
