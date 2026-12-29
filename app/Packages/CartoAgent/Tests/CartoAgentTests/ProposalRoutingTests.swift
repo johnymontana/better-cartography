@@ -305,6 +305,15 @@ struct ProposalRoutingTests {
         #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Export Swiss terrain as PDF")))
     }
 
+    @Test(arguments: ["Map", "Find"])
+    func forestChangeInspectsLegendsOffline(_ verb: String) throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: verb + " forest change across these years")
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(names.contains("catalog_legend_get"))
+        #expect(!names.contains("catalog_acquisition_run"))
+    }
+
     @Test(arguments: ["Get", "Find"])
     func clearestImageryGoalUsesCachedMasksOnly(_ verb: String) throws {
         let request = RoutingRequest(text: verb + " the clearest image over my trail in July")
@@ -316,20 +325,22 @@ struct ProposalRoutingTests {
         #expect(!names.contains("catalog_acquisition_run"))
     }
 
-    @Test func savedAndPausedRequestsKeepTheirOfflineRoute() throws {
+    @Test(arguments: ["Sentinel-2", "WorldCover", "swissALTI3D"])
+    func savedAndPausedRequestsKeepTheirOfflineRoute(_ dataset: String) throws {
         for (goal, tool) in [
-            ("Find my saved Sentinel-2 dataset", "catalog_library_query"),
-            ("Find my paused Sentinel-2 download", "catalog_transfer_get"),
-            ("Find my saved swissALTI3D dataset", "catalog_library_query"),
-            ("Find my paused swissALTI3D download", "catalog_transfer_get")
+            ("Find my saved \(dataset) dataset", "catalog_library_query"),
+            ("Find my paused \(dataset) download", "catalog_transfer_get")
         ] {
             let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
             let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
-            #expect(names.contains(tool) && !names.contains("catalog_scene_get"))
+            #expect(names.contains(tool))
+            #expect(!names.contains("catalog_scene_get") && !names.contains("catalog_legend_get"))
             let words = PhaseRouter.catalogRequestText(.init(text: goal)).split { !$0.isLetter && !$0.isNumber }.map(String.init)
             #expect(!PhaseRouter.asksForSwissSurvey(words))
-            let scene = try #require(bridge.catalog.manifest.row(id: "catalog.scene.get"))
-            #expect(bridge.turn.collaborationRefusal(row: scene, argumentsJSON: "{}") != nil)
+            for id in ["catalog.scene.get", "catalog.legend.get"] {
+                let inspect = try #require(bridge.catalog.manifest.row(id: id))
+                #expect(bridge.turn.collaborationRefusal(row: inspect, argumentsJSON: "{}") != nil)
+            }
         }
     }
 

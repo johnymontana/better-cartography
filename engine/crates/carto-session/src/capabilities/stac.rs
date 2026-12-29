@@ -16,6 +16,91 @@ const AREA_VALUES: &[&str] = &["map_extent", "current_view"];
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
+        id: "catalog.legend.get",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Inspect raw codes, published colours and methods offline. Compare land cover or water editions without asserting a change or starting Add. Defaults to WorldCover 2021.",
+        arguments: &[
+            opt(
+                "dataset_id",
+                ValueType::String,
+                Unit::None,
+                "One edition ID such as worldcover.map-2021-v200.",
+            ),
+            opt(
+                "compare_with",
+                ValueType::String,
+                Unit::None,
+                "Other edition ID such as worldcover.map-2020-v100.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/CoverReview",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#1160",
+        tests: &[
+            "catalog_legend_checks_methods_offline",
+            "land_cover_profiles_preserve_domain_and_method",
+        ],
+        bindings: Bindings {
+            session: &["Session.catalog_land_cover"],
+            ffi: &["Engine.catalog_land_cover"],
+            cli: &["catalog legend"],
+            native: &["CatalogLandCoverLegend"],
+        },
+    },
+    Capability {
+        id: "catalog.source.import_cover",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Action,
+        summary: "Add one local GeoTIFF as a managed land cover or water layer. The user declares the edition and chooses the file. The import validates the grid and raw values.",
+        arguments: &[
+            arg(
+                "dataset_id",
+                ValueType::String,
+                Unit::None,
+                "The edition selected from the land cover or water legends.",
+            ),
+            arg(
+                "path",
+                ValueType::Path,
+                Unit::None,
+                "The local single-band GeoTIFF chosen by the user.",
+            ),
+        ],
+        result: OBJECT_SUMMARY,
+        availability: Availability::HostOnly,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::FileRead,
+            Prerequisite::UserConsent,
+        ],
+        cancellable: false,
+        undoable: true,
+        owner: "#1160",
+        tests: &[
+            "land_cover_local_chip_pins_raw_values_and_declared_edition_without_path",
+            "land_cover_annual_water_keeps_zero_unobserved_dry_water_and_nodata_distinct",
+        ],
+        bindings: Bindings {
+            session: &["Session.add_local_cover"],
+            ffi: &[
+                "Engine.prepare_cover_chip",
+                "Engine.commit_cover_chip_native",
+            ],
+            cli: &["catalog import-cover"],
+            native: &["CatalogLocalCoverSheet"],
+        },
+    },
+    Capability {
         id: "catalog.scene.get",
         version: 1,
         domain: Domain::Catalog,

@@ -54,7 +54,18 @@ fn evidence(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(result_json(&page)?, page.guidance.clone()))
 }
 
+fn cover(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.opt_str("dataset_id")?;
+    let compare = a.opt_str("compare_with")?;
+    let result = s.catalog_land_cover(
+        id.as_deref().unwrap_or("worldcover.map-2021-v200"),
+        compare.as_deref(),
+    )?;
+    Ok(Reply::value(result_json(&result)?, result.guidance.clone()))
+}
+
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("catalog.legend.get", cover),
     ("catalog.stac.query", query),
     ("catalog.scene.get", evidence),
 ];
@@ -82,6 +93,39 @@ mod tests {
         let d = s.catalog_describe_service(base).unwrap();
         s.take_change_events();
         (s, d.datasets[0].id.clone())
+    }
+
+    #[test]
+    fn catalog_legend_checks_methods_offline() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("Forest");
+        let other = "worldcover.map-2020-v100";
+        let result = s
+            .catalog_land_cover("worldcover.map-2021-v200", Some(other))
+            .unwrap();
+        assert_eq!(result.comparable, Some(false));
+        assert_inspect_matches(
+            &mut s,
+            "catalog.legend.get",
+            json!({"compare_with":other}),
+            result_json(&result).unwrap(),
+        );
+        // Reverse the editions to catch a handler that always chooses the default.
+        let current = "worldcover.map-2021-v200";
+        let explicit = json!({"dataset_id": other, "compare_with": current});
+        let reversed = s.catalog_land_cover(other, Some(current)).unwrap();
+        assert_inspect_matches(
+            &mut s,
+            "catalog.legend.get",
+            explicit.clone(),
+            result_json(&reversed).unwrap(),
+        );
+        assert_reads_every_argument(&mut s, "catalog.legend.get", explicit);
+        assert_eq!(rule_for(find("catalog.legend.get").unwrap()), Rule::Allow);
+        assert!(
+            s.catalog_land_cover("https://example.invalid/path", None)
+                .is_err()
+        );
     }
 
     /// The row through invoke, once approved, is the direct call.

@@ -124,6 +124,9 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
             // the benchmark's file live on 2026-10-22.
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-22"));
             assert_eq!(d.licence.checked_on.as_deref(), Some("2026-10-22"));
+        } else if d.provider_id == "worldcover" {
+            assert_eq!(d.release.verified_on.as_deref(), Some("2026-12-29"));
+            assert_eq!(d.licence.checked_on, d.release.verified_on);
         } else if d.provider_id == STAC_PROVIDER_ID {
             // Collection 1 has its own recipe and verification date.
             let date = if d.id == SENTINEL_C1 {
@@ -254,6 +257,8 @@ fn search_explains_matches_and_lists_all_on_empty_text() {
             "stac.landsat-c2-l2-4f81f7d4",
             "stac.sentinel-2-c1-l2a-a7f9cdcd",
             "stac.sentinel-2-l2a-01fccd95",
+            "worldcover.map-2020-v100",
+            "worldcover.map-2021-v200",
         ],
         "ties by id"
     );
@@ -666,6 +671,7 @@ fn descriptor_plan_snapshot_round_trip_json() {
     assert_eq!(serde_json::from_value::<SearchPage>(json).unwrap(), page);
     let snapshot = SourceSnapshot {
         survey: None,
+        class_legend: None,
         lookout: None,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),
@@ -775,7 +781,7 @@ fn every_family_declares_its_stage_table() {
         let expected: &[&str] = match d.provider_id.as_str() {
             "overture" => &overture,
             "natural-earth" | "gnis" | "ffla" => &pinned,
-            "copernicus" | "swisstopo" | "aws" | "usgs" => &tiles,
+            "copernicus" | "swisstopo" | "aws" | "usgs" | "worldcover" => &tiles,
             // STAC composites (#347; bundled by #835).
             "stac" => &pinned,
             other => panic!("no stage table for provider {other}"),
@@ -783,6 +789,11 @@ fn every_family_declares_its_stage_table() {
         let plan = catalog.plan(&request(&d.id), alps.clone()).unwrap();
         let stages: Vec<&str> = plan.stages.iter().map(Stage::as_str).collect();
         assert_eq!(stages, expected, "{}", d.id);
+        if matches!(d.provider_id.as_str(), "swisstopo" | "worldcover") {
+            let transfer = plan.transfer.as_ref().expect("reviewed COG provider");
+            assert_eq!(transfer.unit, TransferUnit::CogWindow, "{}", d.id);
+            assert!(transfer.checkpoint_budget.is_some(), "{}", d.id);
+        }
     }
 }
 
@@ -1241,6 +1252,7 @@ fn attribution_text_prefers_the_snapshot_then_the_licence() {
         .unwrap();
     let mut snapshot = SourceSnapshot {
         survey: None,
+        class_legend: None,
         lookout: None,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),

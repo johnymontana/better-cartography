@@ -412,6 +412,18 @@ extension PhaseRouter {
 
     private static let qualityWords: Set<String> = ["clearest", "clear", "cloud", "clouds", "cloudless", "mask"]
 
+    private static let changeWords: Set<String> = ["change", "loss", "gains", "changes"]
+
+    static func asksForLandCover(_ words: [String]) -> Bool {
+        let terms = Set(words)
+        guard !asksForLibrary(words), !asksForTransfer(words),
+              terms.isDisjoint(with: ["opacity", "style", "color", "colour", "rename", "hide", "legend", "export"]) else { return false }
+        return !terms.isDisjoint(with: ["worldcover", "nlcd", "corine"])
+            || terms.isSuperset(of: ["land", "cover"])
+            || (terms.contains("forest") && !changeWords.isDisjoint(with: terms))
+            || (terms.contains("jrc") && terms.contains("water"))
+    }
+
     static func asksForScenes(_ words: [String]) -> Bool {
         let terms = Set(words)
         guard let first = words.first, ["get", "find", "compare", "show", "check"].contains(first),
@@ -443,7 +455,7 @@ extension PhaseRouter {
     }
 
     /// A normal Find request opens descriptor search. The saved-source
-    /// library, transfer journal, survey spacing and scene quality need
+    /// library, transfer journal, survey spacing, scene quality and change analysis need
     /// offline inspections.
     public static func prefersCatalogAssistant(_ draft: String) -> Bool {
         let text = catalogRequestText(RoutingRequest(text: draft))
@@ -451,6 +463,7 @@ extension PhaseRouter {
         return asksForLibrary(words) || asksForTransfer(words)
             || (asksForSwissSurvey(words) && words != ["find", "swissalti3d"])
             || (asksForScenes(words) && !qualityWords.isDisjoint(with: words))
+            || (asksForLandCover(words) && !changeWords.isDisjoint(with: words))
     }
 
     /// The trusted goal names data or asks for local Catalog evidence.
@@ -460,7 +473,7 @@ extension PhaseRouter {
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
         if asksForLibrary(words) { return true }
-        if asksForTransfer(words) || asksForScenes(words) || asksForSwissSurvey(words) { return true }
+        if asksForTransfer(words) || asksForScenes(words) || asksForSwissSurvey(words) || asksForLandCover(words) { return true }
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
         guard verbs.contains(first) || addData else { return false }
@@ -514,19 +527,20 @@ extension PhaseRanking {
     /// The catalog route's tools (#362): the proposal and the catalog's other
     /// offline inspections. Give the requested transfer status priority
     /// within the domain tool limit, including for a lookout transfer.
-    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false, scenes: Bool = false) -> [String] {
+    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false, scenes: Bool = false, cover: Bool = false) -> [String] {
         var ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query",
                    "catalog.comparison.get", "host.selection.get"]
         if health { ids.insert("catalog.registry.get", at: 1) }
         if lookouts { ids.insert("catalog.lookout.describe", at: 1) }
         if library { ids.insert("catalog.library.query", at: 1) }
         if transfer { ids.insert("catalog.transfer.get", at: 1) }
+        if cover { ids.insert("catalog.legend.get", at: 0) }
         if scenes { ids.insert("catalog.scene.get", at: 1) }
         return Array(ids.prefix(PhaseRouter.maximumDomainTools))
     }
 
-    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false, scenes: Bool = false) -> [ManifestTool] {
-        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer, scenes: scenes)
+    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false, scenes: Bool = false, cover: Bool = false) -> [ManifestTool] {
+        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer, scenes: scenes, cover: cover)
         return Array(ids.compactMap { id -> ManifestTool? in
             guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }

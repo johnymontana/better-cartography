@@ -18,7 +18,12 @@ struct RasterGridRequest: Codable, Equatable, Sendable {
     let writeMask: Bool
 }
 
+struct RasterGridLegend: Decodable, Sendable {
+    let datasetId: String
+}
+
 struct RasterGridInput: Decodable, Sendable {
+    let classLegend: RasterGridLegend?
     struct Band: Decodable, Sendable {
         let band: UInt32
         let datatype: String
@@ -43,6 +48,7 @@ struct RasterGridPlan: Decodable, Sendable {
 }
 
 struct RasterGridRecipe: Decodable, Sendable {
+    let classLegend: RasterGridLegend?
     let request: RasterGridRequest
     let input: RasterGridInput
     let validPixels, roundedSamples: UInt64
@@ -74,6 +80,7 @@ struct RasterGridDraft: Equatable {
     var epsg = ""
     var west = "", north = "", xStep = "", yStep = "", columns = "", rows = ""
     var polygon = ""
+    private(set) var classDatasetID: String?
     var categorical = false
     var resampling = ""
     var datatype = "float32"
@@ -83,6 +90,15 @@ struct RasterGridDraft: Equatable {
 
     mutating func useGrid(_ grid: RasterGridInput, source: String) {
         self.source = source
+        if classDatasetID != nil || grid.classLegend != nil {
+            classDatasetID = grid.classLegend?.datasetId
+            categorical = classDatasetID != nil
+            resampling = categorical ? "nearest" : ""
+            scaling = "preserve"
+            let worldCover = classDatasetID?.hasPrefix("worldcover.map-") == true
+            datatype = worldCover ? "uint8" : "float32"
+            nodata = worldCover ? "0" : "-9999"
+        }
         epsg = String(grid.epsg)
         if grid.affine.count == 6, grid.size.count == 2 {
             west = String(grid.affine[0])
@@ -95,7 +111,8 @@ struct RasterGridDraft: Equatable {
         bands = grid.bands.filter { !$0.alpha }.prefix(4).map { String($0.band) }.joined(separator: ", ")
     }
 
-    mutating func useRecipe(_ request: RasterGridRequest) {
+    mutating func useRecipe(_ request: RasterGridRequest, legend: RasterGridLegend? = nil) {
+        classDatasetID = legend?.datasetId
         source = request.source
         name = request.name
         bands = request.bands.map { String($0) }.joined(separator: ", ")
@@ -124,6 +141,7 @@ struct RasterGridDraft: Equatable {
         let numbers = selected.compactMap { UInt32($0) }
         guard !source.isEmpty, !name.trimmingCharacters(in: .whitespaces).isEmpty,
               !numbers.isEmpty, numbers.count == selected.count,
+              classDatasetID == nil || (categorical && numbers == [1]),
               let code = UInt32(epsg), let x = Double(west), let y = Double(north),
               let dx = Double(xStep), let dy = Double(yStep), let sentinel = Double(nodata),
               [x, y, dx, dy, sentinel].allSatisfy(\.isFinite),
@@ -242,7 +260,7 @@ final class RasterPreparationModel {
     func reuse(_ result: RasterGridStatus) {
         discard()
         info = result.recipe.input
-        draft.useRecipe(result.recipe.request)
+        draft.useRecipe(result.recipe.request, legend: result.recipe.classLegend)
         notice = "Using the saved settings. Recheck the current input before creating a new layer."
     }
 

@@ -60,6 +60,7 @@ public final class TurnContext: Sendable {
         var catalogLookouts = false
         var catalogHealth = false
         var swissGoal: String?
+        var catalogCover = false
         var catalogScenes = false
         var catalogTransfer = false
         var catalogLibrary = false
@@ -88,6 +89,7 @@ public final class TurnContext: Sendable {
     var catalogLibrary: Bool { state.withLock { $0.catalogLibrary } }
     var catalogLookouts: Bool { state.withLock { $0.catalogLookouts } }
     var catalogHealth: Bool { state.withLock { $0.catalogHealth } }
+    var catalogCover: Bool { state.withLock { $0.catalogCover } }
     var catalogScenes: Bool { state.withLock { $0.catalogScenes } }
     var catalogTransfer: Bool { state.withLock { $0.catalogTransfer } }
 
@@ -102,6 +104,7 @@ public final class TurnContext: Sendable {
                 $0.catalogNamedArea = $0.catalogNamedArea || PhaseRouter.needsCatalogAreaReview(request)
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
                 $0.catalogHealth = $0.catalogHealth || asksForHealth
+                $0.catalogCover = $0.catalogCover || PhaseRouter.asksForLandCover(words)
                 $0.catalogScenes = $0.catalogScenes || PhaseRouter.asksForScenes(words)
                 if PhaseRouter.asksForSwissSurvey(words) { $0.swissGoal = request.text }
                 $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
@@ -205,7 +208,7 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "style.preserve_labels", scope: row.id,
                 diagnostic: "Propose only the requested feature paint with style.simple.set. Leave labels and manual overrides intact.")
         }
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, scenes: catalogScenes).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, scenes: catalogScenes, cover: catalogCover).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             return .denied(reasonCode: "catalog.plan_only", scope: row.id,

@@ -75,6 +75,29 @@ struct RasterPreparationTests {
         #expect(model.input == report.recipe.request)
     }
 
+    @Test func classMapsKeepTheirEditionAndNearestSamplingAcrossReruns() throws {
+        let grid = #"""
+        {"epsg":4326,"size":[2,2],"affine":[0,1,0,2,0,-1],
+        "bands":[{"band":1,"datatype":"Byte","nodata":"0","scale":1,"offset":0,"unit":"","masked":false,"alpha":false}],
+        "class_legend":{"dataset_id":"worldcover.map-2021-v200","classes":[[10,"#006400","Tree cover"]]}}
+        """#
+        let info = try CatalogJSON.decode(RasterGridInput.self, from: grid)
+        var draft = RasterGridDraft()
+        draft.resampling = "bilinear"
+        draft.useGrid(info, source: UUID().uuidString)
+        let request = try #require(draft.request)
+        #expect(request.categorical && request.resampling == "nearest")
+        #expect(request.bands == [1] && request.scaling == "preserve")
+        #expect(request.datatype == "uint8" && request.nodata == 0)
+        draft.categorical = false
+        #expect(draft.request == nil)
+        draft.useRecipe(request, legend: info.classLegend)
+        #expect(draft.classDatasetID == "worldcover.map-2021-v200" && draft.request == request)
+        let ordinary = try CatalogJSON.decode(RasterGridInput.self, from: grid.replacingOccurrences(of: "class_legend", with: "other"))
+        draft.useGrid(ordinary, source: UUID().uuidString)
+        #expect(draft.classDatasetID == nil && !draft.categorical && draft.request == nil)
+    }
+
     @Test func malformedFieldsNeverFallBackToPreviousValues() throws {
         var draft = RasterGridDraft()
         draft.source = UUID().uuidString

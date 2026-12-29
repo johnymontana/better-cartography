@@ -7,6 +7,7 @@ import Observation
 enum CatalogCollection: Hashable, Sendable {
     case suggested
     case overture(product: String)
+    case landCover
     case naturalEarth
     case elevation
     /// STAC imagery (#347): the bundled Earth Search collections (#835) and
@@ -21,6 +22,7 @@ enum CatalogCollection: Hashable, Sendable {
         switch self {
         case .suggested: "Suggested for This Map"
         case .overture(let product): "Overture · \(product.replacingOccurrences(of: "_", with: " ").capitalized)"
+        case .landCover: "Land Cover"
         case .naturalEarth: "Natural Earth"
         case .elevation: "Elevation"
         case .imagery: "Imagery"
@@ -35,6 +37,7 @@ enum CatalogCollection: Hashable, Sendable {
         switch self {
         case .suggested, .mySources, .projectFolder: break
         case .overture(let product): result.datasetIds = ["overture.\(product)"]
+        case .landCover: result.datasetIds = ["worldcover.map-2021-v200", "worldcover.map-2020-v100"]
         case .naturalEarth: result.role = "natural_earth"
         case .elevation: result.role = "elevation"
         case .imagery: result.role = "imagery"
@@ -49,9 +52,10 @@ enum CatalogCollection: Hashable, Sendable {
         switch self {
         case .suggested: true
         case .overture(let product): hit.datasetId == "overture.\(product)"
+        case .landCover: hit.datasetId.hasPrefix("worldcover.")
         case .naturalEarth: hit.datasetId.hasPrefix("natural-earth.")
         // STAC imagery (#347) is raster too, but it is not elevation.
-        case .elevation: hit.geometry.isRaster && !CatalogStac.isStac(hit.datasetId) && !Self.services.contains(hit)
+        case .elevation: hit.geometry.isRaster && !Self.landCover.contains(hit) && !CatalogStac.isStac(hit.datasetId) && !Self.services.contains(hit)
         case .imagery: CatalogStac.isStac(hit.datasetId)
         case .mySources, .projectFolder: false
         case .services: ["wfs.", "ogc-features.", "wms.", "wmts."].contains { hit.datasetId.hasPrefix($0) }
@@ -322,7 +326,7 @@ final class CatalogSearchModel {
         if chip.editable { interpretationState.userEdited = true }
         switch chip.kind {
         case .data:
-            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .imagery, .mySources, .projectFolder, .services]
+            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .imagery, .landCover, .mySources, .projectFolder, .services]
                 + overtureProducts.map { .overture(product: $0.product) }
             let match = all.first { $0.title.localizedCaseInsensitiveCompare(value) == .orderedSame }
             if value.isEmpty { chooseCollection(.suggested) } else if let match { chooseCollection(match) }

@@ -1,9 +1,11 @@
 ---
 id: catalog-plans
-version: "10"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "catalog.scene.get"]
+version: "11"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "catalog.scene.get", "catalog.legend.get"]
 ---
 # Catalog plans
+
+For forest change, inspect each edition with catalog_legend_get and compare_with. Give IDs and relevant classes. WorldCover 2020 and 2021 use different methods. Require a documented crosswalk and comparable observation quality before calculating change. Keep percentages, counts and class codes separate. Never start Add.
 
 For half-metre Alpine terrain or swissALTI3D use catalog_proposal_get
 with the original request verbatim and swisstopo.swissalti3d only.
