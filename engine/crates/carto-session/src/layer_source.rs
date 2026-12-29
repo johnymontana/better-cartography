@@ -226,6 +226,7 @@ impl Session {
             layer_name: layer.name.clone(),
             provider_name: provider_name(self.catalog(), &snapshot),
             attribution_text: snapshot.attribution_text(),
+            rights: snapshot.edition_rights(self.catalog()),
             release_review: self
                 .catalog()
                 .describe(&snapshot.dataset_id)
@@ -233,7 +234,6 @@ impl Session {
                 .and_then(|d| {
                     carto_catalog::OvertureReleaseReview::for_release(d, &snapshot.release.id)
                 }),
-            rights: snapshot.edition_rights(self.catalog()),
             snapshot,
         }))
     }
@@ -449,6 +449,7 @@ mod tests {
         assert_eq!(source.attribution_text, added.snapshot.attribution_text());
         let p = reopened
             .catalog_propose(crate::ProposalRequest {
+                filters: Default::default(),
                 text: "Find places here".into(),
                 area: AreaKind::MapExtent,
                 dataset_ids: vec!["overture.places".into(), "overture.buildings".into()],

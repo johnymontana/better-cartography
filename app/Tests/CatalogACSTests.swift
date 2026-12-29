@@ -43,6 +43,26 @@ struct CatalogACSTests {
         #expect(launcher.planIds.isEmpty && document.engine.jobList().isEmpty)
     }
 
+    @Test func acsChipFiltersToCompatibleBoundariesBeforePaging() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let model = CatalogSearchModel(document: document, client: document.engine,
+                                       launcher: RecordingLauncher(), pageSize: 2)
+        model.browse(.census)
+        model.apply(CatalogFilterChip(kind: .data, value: "ACS five-year", editable: true))
+        await model.settle()
+        #expect(model.choosingACS && !model.canLoadNextPage && model.visibleHits.isEmpty)
+        #expect(model.selectedDatasetId == model.acs.request.boundaryId)
+        model.query = "county"
+        model.search()
+        await model.settle()
+        #expect(!model.choosingACS && model.canLoadNextPage && model.visibleHits.count == 2)
+        model.nextPage()
+        await model.settle()
+        #expect(!model.canLoadNextPage && model.visibleHits.count == 3)
+        #expect(model.visibleHits.allSatisfy(CatalogCollection.acs.contains))
+    }
+
     @Test func acsRefusesMismatchedVintageAndUnauthorizedRetrieval() throws {
         let engine = Engine()
         var request = CatalogACSRequest()

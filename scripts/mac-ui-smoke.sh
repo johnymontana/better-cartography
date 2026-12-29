@@ -17,7 +17,13 @@ xcodegen generate --spec project-smoke.yml
 ../testdata/fetch.sh --census
 python3 ../scripts/catalog-fixture-serve.py --census --port 0 --port-file "$root/fixture-port" --rate 180 >"$root/fixture.log" 2>&1 &
 fixture_pid=$!
-trap 'kill "$fixture_pid" 2>/dev/null || true; wait "$fixture_pid" 2>/dev/null || true' EXIT
+stop_catalog_fixtures() {
+  if [[ -n "${fixture_pid:-}" ]]; then
+    kill "$fixture_pid" 2>/dev/null || true
+    wait "$fixture_pid" 2>/dev/null || true
+  fi
+}
+trap stop_catalog_fixtures EXIT
 # Keep the private fixture log out of CI. Report only a bounded startup
 # phase, a known exception type and the child status, never a traceback.
 fixture_failed() {
@@ -31,7 +37,7 @@ for _ in {1..300}; do
   if ! kill -0 "$fixture_pid" 2>/dev/null; then
     fixture_status=0
     wait "$fixture_pid" || fixture_status=$?
-    trap - EXIT
+    fixture_pid=""
     fixture_failed "exit $fixture_status"
   fi
   [[ -s "$root/fixture-port" ]] && break
@@ -87,8 +93,12 @@ summary = json.loads((evidence / "summary.json").read_text())
 if (summary.get("result") != "Passed" or summary.get("passedTests") != 5
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
     sys.exit("Expected exactly five passed Mac smoke tests, with no failures or skips")
-for name in ("welcome", "sample", "sample-metal", "catalog-connections", "contours", "reopened", "reopened-metal",
-             "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer",
+for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
+             "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-connections",
+             "iceland-advice", "compose-page", "compose-layout",
+             "projection-skill", "projection-paraphrase", "direct-hide-lakes", "river-style",
+             "visitor-plan", "visitor-plan-needs-elevation",
+             "workflow-catalog", "workflow-review", "workflow-continued",
              "catalog-census", "catalog-acs-join", "catalog-acs-applied"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")

@@ -34,6 +34,26 @@ struct CatalogCensusTests {
         #expect(launcher.planIds.isEmpty)
     }
 
+    @Test func censusChipReplacesPagedSearchAndLimitsLaterQueries() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let model = CatalogSearchModel(document: document, client: document.engine,
+                                       launcher: RecordingLauncher(), pageSize: 2)
+        model.browse(.naturalEarth)
+        await model.settle()
+        #expect(model.canLoadNextPage)
+        model.nextPage()
+        model.apply(CatalogFilterChip(kind: .data, value: "US Census", editable: true))
+        await model.settle()
+        #expect(model.comparingCensus && !model.canLoadNextPage && model.visibleHits.isEmpty)
+        #expect(model.selectedDatasetId == "census.county-2025-tiger")
+        model.query = "county"
+        model.search()
+        await model.settle()
+        #expect(!model.comparingCensus && model.canLoadNextPage && model.visibleHits.count == 2)
+        #expect(model.visibleHits.allSatisfy(CatalogCollection.census.contains))
+    }
+
     @Test func censusRefusesIncompatibleVintageAndUnavailableScale() throws {
         let engine = Engine()
         let table = CatalogCensusRequest.Table(level: "county", vintage: 2024, geoidTextWidth: 5, hasMeasure: true)

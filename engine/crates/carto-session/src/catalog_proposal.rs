@@ -21,8 +21,8 @@ use std::collections::BTreeSet;
 
 use carto_catalog::{
     AreaRule, CatalogProposal, CredentialRef, PROPOSAL_MAX_CANDIDATES, PROPOSAL_MAX_TEXT,
-    ProposalCandidate, ProposalRequest, SearchHit, SearchRequest, choose_candidates, proposal_id,
-    proposal_words, uncovered_words, unmatched_words, unsearched_words,
+    ProposalCandidate, ProposalRequest, choose_candidates, proposal_id, proposal_words,
+    uncovered_words, unmatched_words, unsearched_words,
 };
 
 use crate::catalog::{Frozen, invalid};
@@ -170,50 +170,11 @@ impl Session {
                 ),
             ));
         }
-        let mut seen = BTreeSet::new();
-        for (i, id) in request.dataset_ids.iter().enumerate() {
-            if !seen.insert(id.as_str()) {
-                return Err(invalid(
-                    &format!("/dataset_ids/{i}"),
-                    "conflict",
-                    format!("{id} is already in the proposal"),
-                ));
-            }
-            if self.catalog().describe(id).is_none() {
-                return Err(invalid(
-                    &format!("/dataset_ids/{i}"),
-                    "missing_target",
-                    format!("no catalog dataset {id}; catalog.dataset.query lists them"),
-                ));
-            }
-        }
-        // The area once, before any plan: a view snapshot that is not one
-        // lon/lat rectangle is refused here as catalog_plan refuses it.
-        let frozen = match self.freeze_area(request.area.clone())? {
-            Frozen::Area(area) => area,
-            Frozen::Unsupported { envelope, .. } => envelope,
-        };
-        let words = proposal_words(&request.text);
-        let hits: Vec<SearchHit> = if words.is_empty() {
-            Vec::new()
-        } else {
-            self.catalog()
-                .search(
-                    &SearchRequest {
-                        text: words.join(" "),
-                        area: None,
-                        limit: carto_catalog::MAX_SEARCH_LIMIT,
-                        offset: 0,
-                    },
-                    None,
-                )
-                .hits
-        };
         // A population map needs a boundary and an independently reviewed
         // statistics table. The search tokenizer drops numeric years, so
         // choose the named vintage explicitly before ranking generic hits.
-        let mut requested = request.dataset_ids;
-        let intent = CensusIntent::parse(&request.text)?;
+        let mut request = request;
+        let census = CensusIntent::parse(&request.text)?;
         let lower = request.text.to_ascii_lowercase();
         let terms: BTreeSet<_> = lower
             .split(|c: char| !c.is_ascii_alphanumeric())
@@ -225,7 +186,7 @@ impl Session {
                 || (terms.contains("margin") && terms.contains("error")));
         let mut statistics = None;
         if uncertainty {
-            let Some(intent) = intent else {
+            let Some(intent) = census else {
                 return Err(invalid(
                     "/text",
                     "conflict",
@@ -234,7 +195,7 @@ impl Session {
             };
             let level = intent.level;
             let scale = intent.product;
-            if requested.len() > 1
+            if request.dataset_ids.len() > 1
                 || !(intent.years.is_empty()
                     || intent.years == BTreeSet::from([2024])
                     || intent.years == BTreeSet::from([2020, 2024]))
@@ -252,7 +213,7 @@ impl Session {
             let female = has(&["female", "women", "females"]);
             let share =
                 has(&["share", "percent", "percentage", "proportion"]) || lower.contains('%');
-            const SUPPORTED: &str = "a an the this these my map maps draw show create please make with for and of by to in on get display at using use from per all each area current extent view population census acs american community survey 5 year five county counties state states united us u s estimate estimates uncertainty margin margins error moe 90 confidence intervals interval 2020 2024 generalized generalised cartographic boundary boundaries scale 1 500k 5m 20m 20 500 000 500000 5000000 20000000 female women females male men males share percent percentage proportion count counts total";
+            const SUPPORTED: &str = "a an the this these my map maps draw show create please make with for and of by to in on get find fetch display at using use from per all each area current extent view population census acs american community survey 5 year five county counties state states united us u s estimate estimates uncertainty margin margins error moe 90 confidence intervals interval 2020 2024 generalized generalised cartographic boundary boundaries scale 1 500k 5m 20m 20 500 000 500000 5000000 20000000 female women females male men males share percent percentage proportion count counts total";
             if male && female
                 || share && !(male || female)
                 || terms
@@ -272,10 +233,12 @@ impl Session {
             } else {
                 carto_catalog::acs::TOTAL
             };
-            if requested.is_empty() {
-                requested.push(format!("census.{level}-2024-{}", scale.unwrap_or("20m")));
+            if request.dataset_ids.is_empty() {
+                request
+                    .dataset_ids
+                    .push(format!("census.{level}-2024-{}", scale.unwrap_or("20m")));
             }
-            let boundary_id = requested[0].clone();
+            let boundary_id = request.dataset_ids[0].clone();
             if carto_catalog::census::archive(&boundary_id)
                 .is_none_or(|a| a.level != level || scale.is_some_and(|s| a.product != s))
             {
@@ -317,7 +280,7 @@ impl Session {
                 key,
                 status.plan.notice
             ));
-        } else if let Some(intent) = intent {
+        } else if let Some(intent) = census {
             if intent.years.len() > 1 {
                 return Err(invalid(
                     "/text",
@@ -325,11 +288,12 @@ impl Session {
                     "Choose one Census boundary year. Matching GEOID across vintages requires a reviewed crosswalk.",
                 ));
             }
-            let supplied = requested
+            let supplied = request
+                .dataset_ids
                 .first()
                 .and_then(|id| carto_catalog::census::archive(id));
-            if !requested.is_empty()
-                && (requested.len() != 1
+            if !request.dataset_ids.is_empty()
+                && (request.dataset_ids.len() != 1
                     || supplied.is_none_or(|a| {
                         a.level != intent.level
                             || !intent.years.is_empty() && !intent.years.contains(&a.vintage)
@@ -379,26 +343,79 @@ impl Session {
                 product: product.into(),
                 table: None,
             })?;
-            requested = vec![review.selected_id];
+            request.dataset_ids = vec![review.selected_id];
         }
-        let chosen: Vec<(String, Vec<carto_catalog::MatchReason>)> = if requested.is_empty() {
-            choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES)
-                .into_iter()
-                .map(|h| (h.dataset_id.clone(), h.matched.clone()))
-                .collect()
-        } else {
-            requested
-                .iter()
-                .map(|id| {
-                    let matched = hits
-                        .iter()
-                        .find(|h| &h.dataset_id == id)
-                        .map(|h| h.matched.clone())
-                        .unwrap_or_default();
-                    (id.clone(), matched)
-                })
-                .collect()
+        let mut seen = BTreeSet::new();
+        for (i, id) in request.dataset_ids.iter().enumerate() {
+            if !seen.insert(id.as_str()) {
+                return Err(invalid(
+                    &format!("/dataset_ids/{i}"),
+                    "conflict",
+                    format!("{id} is already in the proposal"),
+                ));
+            }
+            if self.catalog().describe(id).is_none() {
+                return Err(invalid(
+                    &format!("/dataset_ids/{i}"),
+                    "missing_target",
+                    format!("no catalog dataset {id}; catalog.dataset.query lists them"),
+                ));
+            }
+        }
+        // The area once, before any plan: a view snapshot that is not one
+        // lon/lat rectangle is refused here as catalog_plan refuses it.
+        let frozen = match self.freeze_area(request.area.clone())? {
+            Frozen::Area(area) => area,
+            // An unsupported map extent has a placeholder envelope for
+            // blocked plans. It cannot provide footprint evidence.
+            Frozen::Unsupported { .. } if request.filters.intersects_area => {
+                return Err(invalid(
+                    "/filters",
+                    "range",
+                    "choose one supported area to filter by footprint",
+                ));
+            }
+            Frozen::Unsupported { envelope, .. } => envelope,
         };
+        let words = proposal_words(&request.text);
+        request
+            .filters
+            .validate(Some(&frozen))
+            .map_err(|reason| invalid("/filters", "range", reason))?;
+        for (i, id) in request.dataset_ids.iter().enumerate() {
+            if let Some(d) = self.catalog().describe(id)
+                && !request.filters.matches(d, Some(&frozen))
+            {
+                return Err(invalid(
+                    &format!("/dataset_ids/{i}"),
+                    "conflict",
+                    "dataset excluded by filters",
+                ));
+            }
+        }
+        let hits =
+            self.catalog()
+                .proposal_hits(&words, &request.filters, &frozen, &request.dataset_ids);
+        let chosen: Vec<(String, Vec<carto_catalog::MatchReason>)> =
+            if request.dataset_ids.is_empty() {
+                choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES)
+                    .into_iter()
+                    .map(|h| (h.dataset_id.clone(), h.matched.clone()))
+                    .collect()
+            } else {
+                request
+                    .dataset_ids
+                    .iter()
+                    .map(|id| {
+                        let matched = hits
+                            .iter()
+                            .find(|h| &h.dataset_id == id)
+                            .map(|h| h.matched.clone())
+                            .unwrap_or_default();
+                        (id.clone(), matched)
+                    })
+                    .collect()
+            };
         let mut candidates = Vec::with_capacity(chosen.len());
         for (dataset_id, matched) in chosen {
             // What the catalog sends for a selected dataset: the area, clip
@@ -452,6 +469,7 @@ impl Session {
             not_searched: unsearched_words(&request.text),
             text: request.text,
             words,
+            filters: request.filters,
             area_request: request.area,
             area: frozen,
             cached_on: self.catalog().cached_on().to_string(),
@@ -535,12 +553,24 @@ mod tests {
         }
         for text in [
             "Map county population of children with uncertainty",
+            "Map county and state population with uncertainty",
+            "Map Natural Earth county population with uncertainty at 1:5,000,000",
             "Map female and male county population with uncertainty",
             "Map county population share with uncertainty",
             "Map county population with uncertainty at 1:100,000",
         ] {
             assert!(s.catalog_propose(request(text)).is_err(), "{text}");
         }
+        let mut lookup = request("Find county population with uncertainty");
+        lookup.filters.role = Some(carto_catalog::SearchRole::Acs);
+        let candidate = s.catalog_propose(lookup).unwrap();
+        assert_eq!(candidate.candidates[0].dataset_id, "census.county-2024-20m");
+        let mut limited = request(text);
+        limited.filters.role = Some(carto_catalog::SearchRole::NaturalEarth);
+        assert!(s.catalog_propose(limited).is_err());
+        let mut filtered = request(text);
+        filtered.filters.dataset_ids = vec!["census.state-2024-20m".into()];
+        assert!(s.catalog_propose(filtered).is_err());
         let mut incompatible = request(text);
         incompatible.dataset_ids = vec!["census.state-2024-20m".into()];
         assert!(s.catalog_propose(incompatible).is_err());
@@ -598,6 +628,12 @@ mod tests {
             wrong.dataset_ids = vec![id.into()];
             assert!(session.catalog_propose(wrong).is_err(), "{id}");
         }
+        let mut excluded = request("county population map");
+        excluded.filters.role = Some(carto_catalog::SearchRole::NaturalEarth);
+        assert!(session.catalog_propose(excluded).is_err());
+        let mut filtered = request("2024 county population map at 1:20,000,000");
+        filtered.filters.dataset_ids = vec!["census.state-2024-20m".into()];
+        assert!(session.catalog_propose(filtered).is_err());
         let mut matching = request("2024 county population map at 1:20,000,000");
         matching.dataset_ids = vec!["census.county-2024-20m".into()];
         assert_eq!(
@@ -609,6 +645,7 @@ mod tests {
 
     fn request(text: &str) -> ProposalRequest {
         ProposalRequest {
+            filters: Default::default(),
             text: text.into(),
             area: AreaKind::MapExtent,
             dataset_ids: vec![],

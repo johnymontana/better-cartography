@@ -104,10 +104,15 @@ fn invalid(message: &str) -> CatalogError {
     CatalogError::InvalidRequest(message.into())
 }
 
+/// Keep boundary search and join validation on the same published vintage.
+pub(crate) fn compatible_boundary(archive: &census::Archive) -> bool {
+    archive.vintage == 2024 && archive.product != "tiger"
+}
+
 pub fn plan(request: AcsRequest) -> Result<AcsPlan, CatalogError> {
     let archive = census::archive(&request.boundary_id)
         .ok_or_else(|| invalid("Choose a Census state or county boundary for the ACS join."))?;
-    if archive.vintage != 2024 || archive.product == "tiger" {
+    if !compatible_boundary(archive) {
         return Err(invalid(
             "Use 2024 Census cartographic boundaries. Different vintages need a reviewed crosswalk.",
         ));
@@ -377,6 +382,36 @@ mod tests {
             denominator: None,
             comparison_end_year: Some(2022),
         }
+    }
+
+    #[test]
+    fn acs_role_filters_before_paging_and_matches_preflight() {
+        let catalog = crate::Catalog::bundled();
+        let mut query: crate::SearchRequest = serde_json::from_value(serde_json::json!({
+            "filters": {"role": "acs"}, "limit": 2
+        }))
+        .unwrap();
+        let mut ids = std::collections::BTreeSet::new();
+        for _ in 0..3 {
+            let page = catalog.search(&query, None).unwrap();
+            assert_eq!(page.total, 6);
+            assert_eq!(page.hits.len(), 2);
+            for hit in page.hits {
+                assert!(ids.insert(hit.dataset_id.clone()));
+                let p = plan(AcsRequest {
+                    boundary_id: hit.dataset_id,
+                    ..request()
+                })
+                .unwrap();
+                assert_eq!(p.vintage, 2024);
+            }
+            query.cursor = page.next_cursor;
+        }
+        assert!(query.cursor.is_none());
+        assert!(ids.contains("census.county-2024-20m"));
+        assert!(ids.contains("census.state-2024-5m"));
+        query.filters.provider = Some("natural-earth".into());
+        assert_eq!(catalog.search(&query, None).unwrap().total, 0);
     }
 
     #[test]
