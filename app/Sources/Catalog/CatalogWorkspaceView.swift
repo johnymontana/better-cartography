@@ -238,6 +238,7 @@ private struct CatalogChipView: View {
                     Text("Overture · \(item.title)").tag(CatalogCollection.overture(product: item.product))
                 }
                 Text(CatalogCollection.naturalEarth.title).tag(CatalogCollection.naturalEarth)
+                Text(CatalogCollection.water.title).tag(CatalogCollection.water)
                 Text(CatalogCollection.elevation.title).tag(CatalogCollection.elevation)
                 Text(CatalogCollection.imagery.title).tag(CatalogCollection.imagery)
                 Text(CatalogCollection.projectFolder.title).tag(CatalogCollection.projectFolder)
@@ -428,6 +429,7 @@ struct CatalogCollectionsView: View {
                     }
                 }
                 Section("Open Data") {
+                    Label(CatalogCollection.water.title, systemImage: "drop").tag(CatalogCollection.water)
                     Label(CatalogCollection.elevation.title, systemImage: "mountain.2").tag(CatalogCollection.elevation)
                     Label(CatalogCollection.imagery.title, systemImage: "photo.on.rectangle.angled").tag(CatalogCollection.imagery)
                     Label(CatalogCollection.naturalEarth.title, systemImage: "globe.europe.africa").tag(CatalogCollection.naturalEarth)

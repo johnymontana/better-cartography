@@ -9,6 +9,7 @@ enum CatalogCollection: Hashable, Sendable {
     case overture(product: String)
     case naturalEarth
     case elevation
+    case water
     /// STAC imagery (#347): the bundled Earth Search collections (#835) and
     /// any STAC collection described in this window.
     case imagery
@@ -22,6 +23,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .suggested: "Suggested for This Map"
         case .overture(let product): "Overture · \(product.replacingOccurrences(of: "_", with: " ").capitalized)"
         case .naturalEarth: "Natural Earth"
+        case .water: "USGS Water Data"
         case .elevation: "Elevation"
         case .imagery: "Imagery"
         case .mySources: "My Sources"
@@ -36,6 +38,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .suggested, .mySources, .projectFolder: break
         case .overture(let product): result.datasetIds = ["overture.\(product)"]
         case .naturalEarth: result.role = "natural_earth"
+        case .water: result.datasetIds = [CatalogWater.stations, CatalogWater.observations]
         case .elevation: result.role = "elevation"
         case .imagery: result.role = "imagery"
         case .services: result.role = "services"
@@ -52,6 +55,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .naturalEarth: hit.datasetId.hasPrefix("natural-earth.")
         // STAC imagery (#347) is raster too, but it is not elevation.
         case .elevation: hit.geometry.isRaster && !CatalogStac.isStac(hit.datasetId) && !Self.services.contains(hit)
+        case .water: [CatalogWater.stations, CatalogWater.observations].contains(hit.datasetId)
         case .imagery: CatalogStac.isStac(hit.datasetId)
         case .mySources, .projectFolder: false
         case .services: ["wfs.", "ogc-features.", "wms.", "wmts."].contains { hit.datasetId.hasPrefix($0) }
@@ -132,6 +136,7 @@ final class CatalogSearchModel {
     var layerName: String? { didSet { if layerName != oldValue { replan() } } }
     /// A STAC dataset's imagery (#347): sent with every plan of one.
     private(set) var imagery = CatalogImageryRequest()
+    var waterSelection: CatalogWaterSelection?
     /// The latest scene search, after the user clicked Find Scenes….
     private(set) var sceneSearch: CatalogSceneSearch?
     private(set) var sceneSearchError: String?
@@ -189,7 +194,7 @@ final class CatalogSearchModel {
     private var showingLibrary: Bool { collection == .mySources || collection == .projectFolder }
 
     func chooseCollection(_ value: CatalogCollection) {
-        if value == .mySources || value == .projectFolder { browse(value); return }
+        if value == .mySources || value == .projectFolder || value == .water { browse(value); return }
         interpretationState.userEdited = true
         collection = value
         manualCollection = value != .suggested
@@ -299,7 +304,7 @@ final class CatalogSearchModel {
         if chip.editable { interpretationState.userEdited = true }
         switch chip.kind {
         case .data:
-            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .imagery, .mySources, .projectFolder, .services]
+            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .water, .imagery, .mySources, .projectFolder, .services]
                 + overtureProducts.map { .overture(product: $0.product) }
             let match = all.first { $0.title.localizedCaseInsensitiveCompare(value) == .orderedSame }
             if value.isEmpty { chooseCollection(.suggested) } else if let match { chooseCollection(match) }
@@ -341,6 +346,7 @@ final class CatalogSearchModel {
         self.collection = collection
         manualCollection = collection != .suggested
         filters.datasetIds = []; filters.role = nil
+        if collection == .water { filters = CatalogSearchFilters() }
         query = ""; categoryWords = ""
         resetInterpretation()
         if showingLibrary {
@@ -352,7 +358,8 @@ final class CatalogSearchModel {
         startSearch { [weak self] in
             guard let self, self.collection == collection,
                   let first = self.visibleHits.first else { return }
-            self.select(first.datasetId)
+            let stations = self.visibleHits.first { $0.datasetId == CatalogWater.stations }
+            self.select(collection == .water ? (stations ?? first).datasetId : first.datasetId)
         }
     }
 
@@ -488,6 +495,7 @@ final class CatalogSearchModel {
     /// Select a dataset: describe it, then plan it for the chosen area.
     func select(_ datasetId: String?) {
         guard datasetId != selectedDatasetId || (datasetId != nil && descriptor?.id != datasetId) else { return }
+        if let datasetId, datasetId != CatalogWater.observations { waterSelection = nil }
         selectedDatasetId = datasetId
         selectSequence &+= 1
         let sequence = selectSequence
@@ -521,8 +529,21 @@ final class CatalogSearchModel {
         }
     }
 
+    /// The sheet edits a draft. Only Review changes the current plan.
+    func chooseWater(_ selection: CatalogWaterSelection) {
+        waterSelection = selection
+        if selectedDatasetId == CatalogWater.observations {
+            replan()
+        } else if collection == .water && visibleHits.contains(where: { $0.datasetId == CatalogWater.observations }) {
+            select(CatalogWater.observations)
+        } else {
+            reviewSavedSource(CatalogWater.observations)
+        }
+    }
+
     func chooseArea(_ kind: CatalogAreaKind) {
         guard kind != areaKind else { return }
+        waterSelection = nil
         areaKind = kind
         search()
         replan()
@@ -532,6 +553,7 @@ final class CatalogSearchModel {
     /// again; panning later never changes it.
     func chooseCurrentView() {
         let e = document.state.extent
+        waterSelection = nil
         areaKind = .currentView(extent: CatalogBbox(minX: e.minX, minY: e.minY, maxX: e.maxX, maxY: e.maxY))
         search()
         replan()
@@ -576,7 +598,9 @@ final class CatalogSearchModel {
                                          layerName: name?.isEmpty == false ? name : nil,
                                          ogcImagery: isOgcImagery && !ogcImagery.isEmpty ? ogcImagery : nil,
                                          areaRule: clip && areaRule == .clip && !CatalogAreaChoices.isRaster(descriptor) ? .clip : nil)
-        if CatalogStac.isStac(datasetId) {
+        if datasetId == CatalogWater.observations, let waterSelection {
+            request.serviceOptions = CatalogServiceOptions(water: waterSelection)
+        } else if CatalogStac.isStac(datasetId) {
             request.serviceOptions = CatalogServiceOptions(imagery: imagery)
         }
         let client = client

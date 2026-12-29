@@ -33,6 +33,7 @@ public final class TurnContext: Sendable {
         var catalogLibrary = false
         var catalogTransfer = false
         var waterGoal: String?
+        var waterNeedsArea = false
         var editableGoal: String?
         var catalogPlanRequired = false
         var catalogNamedArea = false
@@ -69,7 +70,10 @@ public final class TurnContext: Sendable {
         state.withLock {
             if !$0.proposalRequired {
                 $0.catalogPlanRequired = true
-                if words.contains("streamflow"), $0.waterGoal == nil { $0.waterGoal = request.text }
+                if words.contains("streamflow"), $0.waterGoal == nil {
+                    $0.waterGoal = request.text
+                    $0.waterNeedsArea = words.contains("watershed")
+                }
                 if words.contains("editable"), $0.editableGoal == nil { $0.editableGoal = request.text }
                 $0.catalogNamedArea = $0.catalogNamedArea || PhaseRouter.needsCatalogAreaReview(request)
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
@@ -93,7 +97,7 @@ public final class TurnContext: Sendable {
     func acceptCatalogAreaAnswer(_ text: String) {
         let answer = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
         state.withLock {
-            guard $0.catalogNamedArea else { return }
+            guard $0.catalogNamedArea || $0.waterNeedsArea else { return }
             $0.catalogMapConfirmed = ["map extent", "use map extent", "use the map extent"].contains(answer)
         }
     }
@@ -113,10 +117,18 @@ public final class TurnContext: Sendable {
                     diagnostic: "Ask whether the map extent covers the named place. Use ask_user and wait for “Use map extent”, or have the user choose Area in Catalog. Never guess bounds.")
             }
         }
-        if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.waterGoal }),
-           (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal {
-            return .denied(reasonCode: "catalog.water_goal", scope: row.id,
-                diagnostic: "Use the original streamflow request verbatim to preserve the measurement and date range.")
+        if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.waterGoal }) {
+            let args = try? JSONValue.parse(argumentsJSON)
+            guard args?["text"]?.stringValue == goal else {
+                return .denied(reasonCode: "catalog.water_goal", scope: row.id,
+                    diagnostic: "Use the original streamflow request verbatim to preserve the measurement and date range.")
+            }
+            let area = args?["area"]?.stringValue
+            if state.withLock({ $0.waterNeedsArea }), area != "selected_polygon",
+               !(area == "map_extent" && state.withLock({ $0.catalogMapConfirmed })) {
+                return .denied(reasonCode: "catalog.confirm_area", scope: row.id,
+                    diagnostic: "Use the selected watershed polygon from host_selection_get or ask whether to use the map extent. Never invent bounds.")
+            }
         }
         if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.editableGoal }) {
             guard (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue == goal else {

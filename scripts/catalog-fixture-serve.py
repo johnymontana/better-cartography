@@ -25,6 +25,8 @@ import argparse
 import hashlib
 import hmac
 import http.server
+import json
+import socketserver
 import re
 import time
 from pathlib import Path
@@ -36,11 +38,13 @@ KEYED = "/keyed/"
 OVERTURE = re.compile(r"/release/[0-9.-]+/theme=places/type=place/(part-\d+\.parquet)")
 
 
-def handler(rate: int, key):
+def handler(rate: int, key, water=None):
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
         def resolve(self):
+            if water and self.path in water:
+                return water[self.path]
             route = self.path.split("?", 1)[0]
             if route.startswith(KEYED):
                 sent = self.headers.get("Authorization", "")
@@ -96,7 +100,7 @@ def handler(rate: int, key):
             status, start, end = self.span(body)
             if not self.headers_for(body, status, start, end):
                 return
-            step = max(1, rate // 10)
+            step = len(body) if water and self.path in water else max(1, rate // 10)
             try:
                 for offset in range(start, end, step):
                     self.wfile.write(body[offset:min(offset + step, end)])
@@ -108,6 +112,14 @@ def handler(rate: int, key):
     return Handler
 
 
+class LoopbackServer(http.server.ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer.server_bind calls socket.getfqdn() before publishing
+        # the port. Offline QA does not need or want a reverse DNS lookup.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--port", type=int, default=8765)
@@ -115,10 +127,17 @@ def main():
     parser.add_argument("--rate", type=int, default=100, help="bytes per second")
     parser.add_argument("--require-key", metavar="TOKEN",
                         help="serve /keyed/ only with Authorization: Bearer TOKEN")
+    parser.add_argument("--water", action="store_true", help="serve exact synthetic USGS and USFWS page requests")
     args = parser.parse_args()
-    server = http.server.ThreadingHTTPServer(
-        ("127.0.0.1", args.port), handler(args.rate, args.require_key))
+    water = {}
+    if args.water:
+        data = json.loads((PACK.parent / "water" / "pages.json").read_text(encoding="utf-8"))
+        water = {url: json.dumps(page).encode() for url, page in data.items()}
+    print("fixture-start: bind loopback", flush=True)
+    server = LoopbackServer(
+        ("127.0.0.1", args.port), handler(args.rate, args.require_key, water))
     if args.port_file:
+        print("fixture-start: publish port", flush=True)
         with args.port_file.open("x", encoding="ascii") as out:
             print(server.server_port, file=out)
     keyed = "; /keyed/ needs the key" if args.require_key else "; /keyed/ refused (no --require-key)"

@@ -15,6 +15,9 @@ struct CatalogDetailView: View {
         if let d = model.descriptor {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if let plan = model.plan, let review = plan.water {
+                        CatalogWaterSection(model: model, plan: plan, review: review).id(d.id)
+                    }
                     CatalogRegistrySection(engine: model.document.engine, datasetID: d.id, onChange: model.replan).id(d.id)
                     CatalogDescriptorFacts(descriptor: d, plan: model.plan, cachedOn: model.plan?.cachedOn ?? model.page?.cachedOn,
                                            preview: preview, areaKind: model.areaKind)
@@ -382,7 +385,11 @@ struct CatalogActionBar: View {
     @ViewBuilder private var clipControls: some View {
         Toggle("Clip to area", isOn: $model.clip)
             .fixedSize()
-        CatalogAreaRulePicker(model: model)
+        if let id = model.selectedDatasetId, CatalogWater.isContext(id) {
+            Text("Cut to study area").font(.caption)
+        } else {
+            CatalogAreaRulePicker(model: model)
+        }
     }
 
     @ViewBuilder private var addButton: some View {

@@ -169,6 +169,7 @@ final class CatalogPlanProposal {
             catalog.areaRule = first.planRequest.areaRule ?? .intersect
             catalog.select(nil)
             catalog.resetImagery()
+            catalog.waterSelection = first.planRequest.serviceOptions?.water
             catalog.select(first.datasetId)
         }
     }
