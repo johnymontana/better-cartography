@@ -151,6 +151,9 @@ mod tests {
             .unwrap()
             .layer
             .id;
+        // Adding the fixture is the only mutation. Consume its events
+        // before checking that the direct read and adapter emit none.
+        assert!(!s.take_change_events().is_empty());
         s.set_host_context(crate::HostContext {
             document_id: s.document_id().to_string(),
             revision: s.revision(),
