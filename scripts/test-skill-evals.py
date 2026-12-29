@@ -120,6 +120,20 @@ def mock_failure(output, code):
         if events.is_file():
             ready = sum(json.loads(line).get("type") == "turn_ready" for line in events.read_bytes().splitlines())
             summary.append(f"acknowledged={ready}")
+        if not (output / "runner-done.json").is_file():
+            # Only publish a fixed category. Other errors can contain paths,
+            # prompt text, or diagnostic output from a child process.
+            category = {
+                "runner wall-clock deadline exceeded": "deadline",
+                "runner exited before done": "early-exit",
+                "runner exited unsuccessfully after its result": "exit-status",
+                "runner did not exit after its result": "exit-timeout",
+                "runner sent further messages after its single final result": "trailing-output",
+                "runner closed its protocol": "protocol-closed",
+                "invalid runner reproducibility metadata": "metadata",
+            }.get(read(output / "result.json").get("message"))
+            if category:
+                summary.append(f"failure={category}")
         done = read(output / "runner-done.json")
         outcome = done["outcome"]
         if outcome in ("completed", "clarification", "proposal", "refused", "unavailable"):
