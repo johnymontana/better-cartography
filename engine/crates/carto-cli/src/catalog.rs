@@ -320,6 +320,11 @@ pub(crate) enum CatalogAction {
     /// per line, then `store <path>`. --json prints the CatalogConnections
     /// JSON `catalog.connection.list` returns.
     Connections {
+        /// Test only this account against the named local fixture, without map data.
+        #[arg(long, requires = "fixture_base_url", conflicts_with = "json")]
+        test: Option<String>,
+        #[arg(long, requires = "test")]
+        fixture_base_url: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -677,7 +682,37 @@ pub(crate) enum ServiceAction {
         /// (#348).
         #[arg(long)]
         permits_storage: bool,
+        #[command(flatten)]
+        publication: PublicationArgs,
     },
+}
+
+/// A service edition's host-reviewed publication decisions. An omitted
+/// use remains unknown even after access and storage have been reviewed.
+#[derive(clap::Args, Debug, Clone, Default)]
+pub(crate) struct PublicationArgs {
+    /// Release ID displayed by catalog service describe.
+    #[arg(long)]
+    licence_release: Option<String>,
+    #[arg(long, requires = "licence_release", action = clap::ArgAction::Set)]
+    licence_printing: Option<bool>,
+    #[arg(long, requires = "licence_release", action = clap::ArgAction::Set)]
+    licence_embedding: Option<bool>,
+    #[arg(long, requires = "licence_release", action = clap::ArgAction::Set)]
+    licence_redistribution: Option<bool>,
+}
+
+impl PublicationArgs {
+    fn review(&self) -> Option<carto_session::PublicationReview> {
+        self.licence_release
+            .as_ref()
+            .map(|id| carto_session::PublicationReview {
+                release_id: id.clone(),
+                printing: self.licence_printing,
+                embedding: self.licence_embedding,
+                redistribution: self.licence_redistribution,
+            })
+    }
 }
 
 /// The licence the user read for a service dataset, entered with
@@ -697,6 +732,8 @@ pub(crate) struct ServiceLicenceArgs {
     /// checkpoints. Record this only after reviewing the licence.
     #[arg(long, requires = "licence_name")]
     licence_permits_storage: bool,
+    #[command(flatten)]
+    publication: PublicationArgs,
 }
 
 /// WMS/WMTS options of `catalog plan` and `catalog add` (#348): they build
@@ -783,6 +820,9 @@ fn describe_into(
     dataset_id: Option<&str>,
     licence: &ServiceLicenceArgs,
 ) -> Result<Option<carto_session::ServiceDescription>> {
+    if licence.publication.licence_release.is_some() && licence.licence_name.is_none() {
+        bail!("--licence-release requires --licence-name and --licence-attribution");
+    }
     let Some(url) = service else {
         return Ok(None);
     };
@@ -797,6 +837,7 @@ fn describe_into(
             .set_service_licence(
                 dataset_id,
                 carto_session::ServiceLicence {
+                    publication: licence.publication.review(),
                     name: name.clone(),
                     attribution: attribution.clone(),
                     url: licence.licence_url.clone(),
@@ -1613,7 +1654,28 @@ pub(crate) fn lines(
                 secret,
             )
         }
-        CatalogAction::Connections { json } => {
+        CatalogAction::Connections {
+            json,
+            test,
+            fixture_base_url,
+        } => {
+            if let (Some(id), Some(base)) = (test, fixture_base_url) {
+                let mut session = Session::new("Connection test");
+                session.set_catalog_fixture_base_url(Some(&base))?;
+                load_credentials(&mut session)?;
+                let destination = session
+                    .catalog_describe("fixture.places_keyed")?
+                    .network
+                    .destination_host;
+                if !session.prepare_connection_check(&id, &destination)?.run()? {
+                    bail!(
+                        "Access refused. Replace the expired or revoked key with carto catalog connect."
+                    );
+                }
+                return Ok(vec![format!(
+                    "Access verified for {id} at {destination}. No charge."
+                )]);
+            }
             connections_lines(&FileCredentialStore::default_path(), json)
         }
         CatalogAction::Disconnect { profile } => {
@@ -1783,6 +1845,7 @@ pub(crate) fn lines(
                     attribution,
                     url,
                     permits_storage,
+                    publication,
                 },
         } => {
             let mut session = open(&package)?;
@@ -1795,6 +1858,7 @@ pub(crate) fn lines(
                     licence_attribution: Some(attribution),
                     licence_url: url,
                     licence_permits_storage: permits_storage,
+                    publication,
                 },
             )?;
             let mut out = describe_lines(&session.catalog_describe(&dataset)?);
@@ -2248,6 +2312,15 @@ fn source_lines(r: &carto_session::LayerSourceReport) -> Vec<String> {
             a.sha256.as_deref().unwrap_or("unknown")
         ));
     }
+    let rights = &r.rights;
+    out.push(format!(
+        "usage viewing {} · processing {} · caching {} · printing {} · embedding {} · redistribution {}",
+        rights.viewing.as_str(), rights.processing.as_str(), rights.caching.as_str(),
+        rights.printing.as_str(), rights.embedding.as_str(), rights.redistribution.as_str()
+    ));
+    if let Some(notice) = &rights.notice {
+        out.push(format!("review {notice}"));
+    }
     out
 }
 
@@ -2384,7 +2457,7 @@ fn connections_lines(path: &Path, json: bool) -> Result<Vec<String>> {
 fn disconnect(path: &Path, profile: &str) -> Result<Vec<String>> {
     let store = FileCredentialStore::open(path.to_path_buf())?;
     if !path.exists() || !store.remove(profile)? {
-        bail!("no connection profile {profile}");
+        bail!("no matching connection profile");
     }
     Ok(vec![format!("disconnected {profile}")])
 }
@@ -4695,6 +4768,8 @@ mod tests {
             "attribution ",
             "retrieved ",
             "asset ",
+            "usage ",
+            "review ",
         ];
         assert_eq!(out.len(), keys.len(), "{out:?}");
         for (line, key) in out.iter().zip(keys) {
@@ -4733,6 +4808,8 @@ mod tests {
         // --json is the engine's report, exactly.
         let session = open(&package).unwrap();
         let direct = session.layer_source(&id).unwrap().unwrap();
+        assert_eq!(direct.rights.printing, carto_session::UseDecision::Unknown);
+        assert!(out[16].contains("printing unknown"));
         assert_eq!(
             run_lines(&["source", p, &id, "--json"]),
             [serde_json::to_string(&direct).unwrap()]

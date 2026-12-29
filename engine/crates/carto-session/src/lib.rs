@@ -1099,6 +1099,7 @@ pub struct RasterExport {
 /// engine lock) is free; see [`Session::prepare_raster_export`].
 #[derive(Debug, Clone)]
 pub struct RasterExportJob {
+    preview_only: bool,
     agent: Option<publication::AgentExportBinding>,
     dl: DisplayList,
     options: RasterExportOptions,
@@ -1184,6 +1185,9 @@ impl RasterExportJob {
     ) {
         let mut publication = None;
         let result = (|| {
+            if self.preview_only {
+                return Err(SessionError::Other("A viewing preview cannot be saved as an export. Review the layer’s printing rights.".into()));
+            }
             if cancelled()
                 || self
                     .agent
@@ -3305,7 +3309,7 @@ impl Session {
             },
             ..RasterExportOptions::default()
         };
-        self.prepare_raster_export(&options)
+        self.prepare_raster_for_use(&options, catalog_rights::CatalogUse::Viewing)
     }
 
     /// Build the display list of a PNG or GeoTIFF export and return the job
@@ -3325,10 +3329,21 @@ impl Session {
         &self,
         options: &RasterExportOptions,
     ) -> Result<RasterExportJob, SessionError> {
+        self.prepare_raster_for_use(options, catalog_rights::CatalogUse::Printing(&[]))
+    }
+
+    fn prepare_raster_for_use(
+        &self,
+        options: &RasterExportOptions,
+        intended: catalog_rights::CatalogUse<'_>,
+    ) -> Result<RasterExportJob, SessionError> {
         let geometry = raster_export_geometry(&self.project, options)?;
+        let scale = map_scale_denominator(&self.project, &geometry.viewport);
+        self.require_layer_uses(&self.project.layers, Some(scale), intended)?;
         require_legacy_terrain_free(&self.project, &geometry.viewport)?;
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
         let mut job = raster_job(db, &self.project, options, self.export_scene_options())?;
+        job.preview_only = matches!(intended, catalog_rights::CatalogUse::Viewing);
         job.agent = self.agent_export_binding();
         self.last_warnings.replace(job.dl.warnings.clone());
         Ok(job)
@@ -3432,6 +3447,7 @@ fn raster_job_with_admission(
         None
     };
     Ok(RasterExportJob {
+        preview_only: false,
         agent: None,
         dl,
         options,
@@ -3543,6 +3559,16 @@ impl Session {
         options: &SvgExportOptions,
     ) -> Result<SvgSceneSnapshot, SessionError> {
         options.check_page(width, height)?;
+        let vp = Viewport::fit(
+            options.extent.unwrap_or(self.project.view.extent),
+            width,
+            height,
+        );
+        self.require_layer_uses(
+            &self.project.layers,
+            Some(map_scale_denominator(&self.project, &vp)),
+            catalog_rights::CatalogUse::Printing(&[]),
+        )?;
         let db = self
             .db
             .as_ref()
@@ -3601,6 +3627,11 @@ impl Session {
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
         let extent = extent.unwrap_or(self.project.view.extent);
         let vp = Viewport::fit(extent, width, height);
+        self.require_layer_uses(
+            &self.project.layers,
+            Some(map_scale_denominator(&self.project, &vp)),
+            catalog_rights::CatalogUse::Printing(&[]),
+        )?;
         let dl = build_scene_with(db, &self.project, &vp, self.export_scene_options())?;
         self.last_warnings.replace(dl.warnings.clone());
         Ok(dl)
@@ -11787,6 +11818,7 @@ pub use carto_catalog::{AreaFootprint, AreaOutline, AreaRule, CUT_TO_AREA, Featu
 pub use carto_catalog::{
     EARTH_SEARCH_API, LANDSAT_UNAVAILABLE, SCENES_NOT_CHOSEN, UNTIL_SCENES_CHOSEN,
 };
+pub use carto_catalog::{EditionRights, PublicationReview, UseDecision};
 pub use catalog::CatalogSearchRequest;
 // Compare up to three catalog datasets for one area, offline (#779).
 mod catalog_compare;
@@ -11850,8 +11882,8 @@ pub use carto_catalog::{
 // Connection profiles and their secrets (#338).
 mod credentials;
 pub use credentials::{
-    CatalogConnections, ConnectionProfile, CredentialError, CredentialStore, FileCredentialStore,
-    MemoryCredentialStore, Secret,
+    CatalogConnections, ConnectionCheck, ConnectionProfile, CredentialError, CredentialStore,
+    FileCredentialStore, MemoryCredentialStore, Secret,
 };
 pub mod style_patch;
 
@@ -12038,6 +12070,7 @@ pub use proposal::{
 
 // Every catalog layer shows its source (#57): the record an acquisition
 // stores on its layer, read back for the inspector, the CLI and credits.
+mod catalog_rights;
 mod layer_source;
 pub use carto_catalog::{Completeness, ResolvedAsset};
 pub use layer_source::{

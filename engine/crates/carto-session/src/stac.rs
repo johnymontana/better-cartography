@@ -1756,6 +1756,7 @@ fn describe_collection(
             )),
         },
         licence: Licence {
+            publication: None,
             status,
             name: None,
             url: None,
