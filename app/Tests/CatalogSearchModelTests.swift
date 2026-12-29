@@ -285,6 +285,17 @@ struct CatalogSearchModelTests {
         #expect(model.visibleHits.first?.listing == "blocked")
     }
 
+    @Test func dataChipSelectsBothWorldCoverEditions() async {
+        let (catalog, document) = model(RecordingCatalogClient())
+        defer { document.close() }
+        catalog.apply(.init(kind: .data, value: " land cover ", editable: true))
+        await catalog.settle()
+        #expect(catalog.collection == .landCover)
+        #expect(Set(catalog.visibleHits.map(\.datasetId)) == [
+            "worldcover.map-2020-v100", "worldcover.map-2021-v200",
+        ])
+    }
+
     @Test func collectionsFilterBeforePagingAndChipsEdit() async throws {
         let client = RecordingCatalogClient()
         let (model, document) = model(client)
