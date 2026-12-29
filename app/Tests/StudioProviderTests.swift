@@ -7,6 +7,8 @@ struct StudioProviderTests {
     @Test func neverRepeatCredentialMaterialInDisclosures() {
         for address in ["https://name:private-value@example.org/imagery", "https://example.org/img?token=private-value",
                         "https://example.org/img#private-value", "https://example.org/wfs?x-api-key=private-value",
+                        "https://example.org/a b?token=private-value", "https://example.org/wfs?private-value",
+                        "https://example.org/token=private-value/{z}/{x}/{y}.png",
                         "https://example.org/%3Fkey%3Dprivate-value"] {
             for route in [StudioEndpoint.Route.service, .archive, .raster, .terms, .tiles] {
                 let check = StudioEndpoint(address, route: route)
@@ -24,6 +26,16 @@ struct StudioProviderTests {
         let local = StudioEndpoint("/tmp/Alpine places.pmtiles", route: .archive)
         #expect(local.allowed && local.isLocal)
         #expect(!StudioEndpoint("/tmp/Alpine places.pmtiles", route: .raster).allowed)
+        let template = "https://tiles{s}.example.org/{z}/{x}/{y}.png"
+        #expect(!StudioEndpoint(template, route: .tiles).allowed)
+        #expect(StudioEndpoint(template, route: .tiles, subdomains: ["b", "c"]).provider == "tilesb.example.org")
+        #expect(!StudioEndpoint(template, route: .tiles, subdomains: ["x@example.org"]).allowed)
+        let typing = "https://example.org/wfs?SERVICE=WFS&REQUEST=GetCapabilities"
+        for end in typing.indices {
+            let draft = String(typing[...end])
+            #expect(StudioEndpoint.publicInput(draft, route: .service) == draft)
+        }
+        #expect(!StudioEndpoint.failure("https://example.org/403.tif").contains("Access denied"))
         let service = StudioEndpoint("https://example.org/wfs?SERVICE=WFS&REQUEST=GetCapabilities", route: .service)
         #expect(service.allowed && service.provider == "example.org")
         #expect(StudioEndpoint("http://127.0.0.1:8080/ogc", route: .service).allowed)
@@ -37,7 +49,8 @@ struct StudioProviderTests {
 
     @Test func failureMessagesAreActionableWithoutEchoingServerText() {
         let cases = [("HTTP 403", "access"), ("HTTP 429", "limit"), ("invalid URL", "address"),
-                     ("network is offline", "offline"), ("opaque server details", "request")]
+                     ("network is offline", "offline"), ("opaque server details", "request"),
+                     ("this service needs sign-in", "access"), ("networking is denied", "offline")]
         for (reason, word) in cases {
             let message = StudioEndpoint.failure(reason + " private-value")
             #expect(message.localizedCaseInsensitiveContains(word))

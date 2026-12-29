@@ -17,7 +17,7 @@ struct RasterURLSheet: View {
 
     var body: some View {
         StudioProviderSheet(title: "Add from URL", symbol: "photo", provider: endpoint.provider,
-                            area: "Current and future map views",
+                            area: StudioEndpoint.area(document.state),
                             sends: "Add reads metadata and raster data. Byte ranges can reveal the viewed area.",
                             estimate: "Transfer size and provider fees unknown",
                             destination: "Linked raster and public address in this map",
@@ -30,11 +30,17 @@ struct RasterURLSheet: View {
                 .font(.callout).foregroundStyle(.secondary)
         } actions: {
             if loading { ProgressView().controlSize(.small); Text("Opening raster…") }
-            Button("Cancel") { request.cancel(); close() }.keyboardShortcut(.cancelAction)
+            Button(loading ? "Stop Waiting" : "Cancel", role: .cancel) {
+                if loading {
+                    request.cancel()
+                    error = "Stopped waiting. A read may finish, but no layer will be added."
+                } else { close() }
+            }.keyboardShortcut(.cancelAction)
             Button("Add") { add() }.keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent).disabled(!canAdd)
         }
         .onChange(of: url) { error = nil }
+        .interactiveDismissDisabled(loading)
         .onDisappear { request.cancel() }
     }
 
@@ -48,6 +54,10 @@ struct RasterURLSheet: View {
             let admission = try document.beginNativeEngineEdit()
             request.start(nativeAdmission: admission, prepare: { try engine.prepareRasterImport(path: path) }, apply: { prepared in
                 guard !document.terrainRequests.isClosed else { return }
+                guard !document.isLocked else {
+                    error = "The map is locked. Unlock it to add the layer."
+                    return
+                }
                 let layer = try engine.importPreparedRasterNative(admission: admission, prepared: prepared, name: nil)
                 document.registerEngineUndo(actionName: "Import “\(layer.name)”")
                 document.changed()

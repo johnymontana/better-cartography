@@ -21,41 +21,34 @@ struct TileLayerSheet: View {
     @State private var allLayers = false
     private var loading: Bool { request.isLoading }
 
+    private var tileSubdomains: [String] {
+        guard kind == .raster, url.contains("{s}") else { return [] }
+        return subdomains.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
     private var endpoint: StudioEndpoint {
-        StudioEndpoint(url, route: kind == .pmtiles ? .archive : .tiles)
-    }
-
-    private var invalidSubdomains: Bool {
-        guard kind == .raster, url.contains("{s}") else { return false }
-        let names = subdomains.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-        return names.contains { $0.isEmpty || $0.contains { !($0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-")) } }
-    }
-
-    private var problem: String? {
-        if invalidSubdomains { return "Enter public subdomain names separated by commas." }
-        if url.isEmpty { return nil }
-        return endpoint.problem
+        StudioEndpoint(url, route: kind == .pmtiles ? .archive : .tiles, subdomains: tileSubdomains)
     }
 
     private var canAdd: Bool {
-        guard !loading, !document.isLocked, endpoint.allowed, !invalidSubdomains else { return false }
+        guard !loading, !document.isLocked, endpoint.allowed else { return false }
         if kind == .pmtiles { return pmtilesInfo != nil }
         return kind != .vector || !sourceLayer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var outbound: String {
         if endpoint.isLocal { return "Nothing. Read Archive inspects local metadata." }
-        if kind == .pmtiles { return "Read Archive requests metadata. Reading tiles after Add can reveal the viewed area." }
+        if kind == .pmtiles { return "Read Archive and Add each request metadata. Later tile reads can reveal the view." }
         return "Tile coordinates and zoom can reveal the viewed area. Requests begin after Add."
     }
 
     var body: some View {
         StudioProviderSheet(title: "Add Tile Layer", symbol: "square.grid.2x2",
-                            provider: endpoint.provider, area: "Current and future map views",
+                            provider: endpoint.provider, area: StudioEndpoint.area(document.state),
                             sends: outbound,
                             estimate: endpoint.isLocal ? "No network transfer" : "Tile count, size and fees unknown",
-                            destination: kind == .pmtiles ? "Archive link in this map" : "Layer and visited tile cache in this map",
-                            error: error ?? problem) {
+                            destination: kind == .pmtiles ? "Archive link and visited vector tile cache in this map" : "Layer and visited tile cache in this map",
+                            error: error ?? (url.isEmpty ? nil : endpoint.problem)) {
             Form {
                 Picker("Kind", selection: $kind) {
                     ForEach(TileKind.allCases) { Text($0.rawValue).tag($0) }
@@ -104,16 +97,22 @@ struct TileLayerSheet: View {
             Text(kind == .pmtiles
                  ? "Read a local or remote PMTiles archive to choose its layers. The map fetches tiles as needed for the view."
                  : kind == .raster
-                 ? "Use {z}, {x} and {y}; use {-y} for TMS tiles. Tiles are drawn under your data and cached in saved maps."
+                 ? "XYZ uses {z}, {x}, {y}. TMS uses {-y}. Only the first subdomain is used."
                  : "Choose a named source layer in the MVT tile set. Style its attributes with SQL such as properties->>'class'. Visited tiles are cached in saved maps.")
                 .font(.caption).foregroundStyle(.secondary)
-            Text("Review the provider’s terms for attribution, caching and reuse before adding.")
+            Text("Check the provider’s terms for credit, caching and reuse.")
                 .font(.callout).foregroundStyle(.secondary)
         } actions: {
-            Button("Cancel", role: .cancel) { request.cancel(); close() }.keyboardShortcut(.cancelAction)
+            Button(loading ? "Stop Waiting" : "Cancel", role: .cancel) {
+                if loading {
+                    request.cancel()
+                    error = "Stopped waiting. A read may finish, but no layer will be added."
+                } else { close() }
+            }.keyboardShortcut(.cancelAction)
             Button("Add Tile Layer", action: add).keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent).disabled(!canAdd)
         }
+        .interactiveDismissDisabled(loading)
         .onDisappear { request.cancel() }
         .onChange(of: kind) { _, value in
             if value == .vector {
@@ -185,6 +184,10 @@ struct TileLayerSheet: View {
             let admission = try document.beginNativeEngineEdit()
             request.start(nativeAdmission: admission, prepare: { try engine.preparePmtilesImport(pathOrUrl: address) }, apply: { prepared in
                 guard !document.terrainRequests.isClosed else { return }
+                guard !document.isLocked else {
+                    error = "The map is locked. Unlock it to add the layer."
+                    return
+                }
                 let layer = try engine.addPreparedPmtilesNative(admission: admission, prepared: prepared, spec: spec)
                 document.registerEngineUndo(actionName: "Add “\(layer.name)”")
                 document.state.selectedLayerIDs = [layer.id]
@@ -212,7 +215,7 @@ struct TileLayerSheet: View {
                 layer = try engine.addTileLayer(spec: TileLayerSpec(
                     name: cleanName, url: cleanURL,
                     minZoom: 0, maxZoom: UInt8(maximumZoom), tileSize: 256,
-                    subdomains: (cleanURL.contains("{s}") ? subdomains : "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) },
+                    subdomains: tileSubdomains,
                     attribution: credits.isEmpty ? nil : credits))
             }
             document.state.selectedLayerIDs = [layer.id]

@@ -71,7 +71,7 @@ struct CatalogServiceSheet: View {
     var body: some View {
         StudioProviderSheet(title: "Connect a Service", symbol: "network", provider: endpoint.provider,
                             area: "None for discovery",
-                            sends: "Describe requests service metadata and any named collection. No map or prompts are shared.",
+                            sends: "Describe requests metadata and may read sample features for each collection. It sends no map or prompts.",
                             estimate: "Metadata size and service fees unknown",
                             destination: "This window’s catalog", error: error ?? (trimmed.isEmpty ? nil : endpoint.problem)) {
             Text(Self.subset).font(.callout).foregroundStyle(.secondary)
@@ -82,7 +82,14 @@ struct CatalogServiceSheet: View {
             Text(Self.note).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         } actions: {
             if describing { ProgressView().controlSize(.small) }
-            Button("Cancel") { control?.cancel(); control = nil; dismiss() }.keyboardShortcut(.cancelAction)
+            Button(describing ? "Stop" : "Cancel") {
+                if describing {
+                    control?.cancel()
+                    control = nil
+                    describing = false
+                    error = "Stopped waiting for discovery. A request may already have reached the service."
+                } else { dismiss() }
+            }.keyboardShortcut(.cancelAction)
             Button(described?.datasets.isEmpty == false ? "Browse" : "Describe") {
                 if let described, !described.datasets.isEmpty { onDescribed(described); dismiss() } else { describe() }
             }
@@ -91,6 +98,7 @@ struct CatalogServiceSheet: View {
             .disabled(!canDescribe)
         }
         .onChange(of: url) { described = nil; error = nil }
+        .interactiveDismissDisabled(describing)
         .onDisappear { control?.cancel(); control = nil }
     }
 
