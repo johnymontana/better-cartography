@@ -48,8 +48,17 @@ private enum PreparedTerrainVectors: Sendable {
     }
 }
 
+@MainActor protocol StudioTerrainStage: AnyObject {
+    var jobID: String? { get }
+    var hasPrivateResult: Bool { get }
+    func discardFromActivity()
+}
+
 @MainActor @Observable
-final class TerrainVectorRecipeRun {
+final class TerrainVectorRecipeRun: StudioTerrainStage {
+    var hasPrivateResult: Bool { result != nil }
+    func discardFromActivity() { discard("Discarded. Check Activity for the final result.") }
+
     let request: MetadataRequest
     private var result: PreparedTerrainVectors?
     /// Kept after preparation so discarding a reviewed result also retires
@@ -149,41 +158,6 @@ final class TerrainVectorRecipeRun {
         } catch {
             discard(tableErrorMessage(error))
             return false
-        }
-    }
-}
-
-struct TerrainVectorRecipeActions: View {
-    let run: TerrainVectorRecipeRun
-    let progress: String
-    let replace: Bool
-    let canRun: Bool
-    let canAdd: Bool
-    let start: () -> Void
-    let add: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let message = run.message {
-                TerrainDiagnosticsView(messages: [message], maximumHeight: 100)
-            }
-            if run.request.isLoading {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text(progress)
-                    Button("Stop") { run.discard("Run stopped. The map has no changes from this run.") }
-                }
-            } else if let count = run.featureCount {
-                Text("Staged result · \(count.formatted()) features")
-                HStack {
-                    Button("Discard") { run.discard() }
-                    Button(replace ? "Replace" : "Add to Map", action: add)
-                        .keyboardShortcut(.defaultAction).disabled(!canAdd)
-                }
-            } else {
-                Text("Run to preview the feature count.").font(.caption).foregroundStyle(.secondary)
-                Button("Run", action: start).keyboardShortcut(.defaultAction).disabled(!canRun)
-            }
         }
     }
 }

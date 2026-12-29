@@ -586,10 +586,9 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         composerSelection = text?.selectedRanges
         preparePanelFocusMove()
     }
-    private var runningRecipe: DerivedVectorRecipeModel? {
-        guard isProcessingVisible, let workspace = processingWorkspace,
-              workspace.recipe.usesVectorEditor, workspace.derived.request.isLoading else { return nil }
-        return workspace.derived
+    private var runningRecipe: TerrainWorkspaceController? {
+        guard isProcessingVisible, let workspace = processingWorkspace, workspace.running else { return nil }
+        return workspace
     }
 
     @IBAction func stopAssistant(_ sender: Any?) {

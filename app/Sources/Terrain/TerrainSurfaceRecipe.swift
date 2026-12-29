@@ -19,6 +19,11 @@ final class TerrainSurfaceRecipeModel {
 
     init(document: MapDocument) { self.document = document }
 
+    var hasEdits: Bool {
+        azimuth != "315" || altitude != "45" || zFactor != "1" ||
+            fillSmallVoids || contourInterval != "100" || name != "Terrain surface"
+    }
+
     var sources: [LayerSummary] { document.state.layers.filter { $0.kind == "terrain" } }
     var options: TerrainSurfaceOptions? {
         guard sources.contains(where: { $0.id == sourceID }),
@@ -134,11 +139,8 @@ struct TerrainSurfaceRecipeForm: View {
                 Text("Enter an azimuth from 0 to 360°, an altitude above 0 and up to 90°, and positive values for exaggeration and contour interval.")
                     .font(.caption)
             }
-            if !model.stage.request.isLoading {
-                Button("Run") { model.run() }.disabled(model.options == nil || locked || model.stoppingID != nil)
-            }
         }
-        .disabled(model.stage.request.isLoading || locked)
+        .disabled(locked)
         .frame(maxWidth: 520, alignment: .leading)
         .onAppear { model.selectInitialSource() }
         .onChange(of: model.document.state.refreshGeneration) {

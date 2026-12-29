@@ -47,11 +47,11 @@ extension MapWindowController {
             catalogWorkspace?.sidebar?.show(.processing)
             catalogWorkspace?.mapCenter?.show(.processing)
             inspector?.setWorkspaceOverride(workspace.results)
-            presentCatalogInspector(openOverlay: !(recipe ?? workspace.recipe).usesVectorEditor)
+            presentCatalogInspector(openOverlay: (recipe ?? workspace.recipe) == .settings)
             composerPresentation.hide()
         }
         workspace.present(recipe, sourceID: sourceID)
-        if workspace.recipe.usesVectorEditor, overlay == .layers || catalogWorkspace?.openedInspectorOverlay == true {
+        if workspace.recipe != .settings, overlay == .layers || catalogWorkspace?.openedInspectorOverlay == true {
             dismissOverlay()
         }
     }

@@ -117,7 +117,7 @@ final class StudioActivity {
     @ObservationIgnored private var ended = Set<String>()
     @ObservationIgnored private var attempted = Set<String>()
     @ObservationIgnored private var reviews: [String: StudioJobReview] = [:]
-    @ObservationIgnored private var stages: [String: () -> TerrainVectorRecipeRun?] = [:]
+    @ObservationIgnored private var stages: [String: () -> (any StudioTerrainStage)?] = [:]
     @ObservationIgnored private var pending = false
     @ObservationIgnored private var reading = false
 
@@ -221,12 +221,12 @@ final class StudioActivity {
 
     // Prepared terrain remains a live engine job until Add or Discard.
     // Go through its owner so the preview and the one-use handle retire together.
-    func track(_ stage: TerrainVectorRecipeRun, id: String) {
+    func track(_ stage: any StudioTerrainStage, id: String) {
         stages[id] = { [weak stage] in stage?.jobID == id ? stage : nil }
     }
 
     func hasPreview(_ job: StudioJob) -> Bool {
-        job.owner == owner && stages[job.id]?()?.featureCount != nil
+        job.owner == owner && stages[job.id]?()?.hasPrivateResult == true
     }
 
     func contains(_ job: StudioJob) -> Bool {
@@ -241,7 +241,7 @@ final class StudioActivity {
         attempted.insert(job.id)
         defer { refresh() }
         if let stage = stages[job.id]?() {
-            stage.discard("Discarded. Check Activity for the final result.")
+            stage.discardFromActivity()
             return true
         }
         do {
