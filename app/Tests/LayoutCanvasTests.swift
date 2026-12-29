@@ -2,6 +2,7 @@
 import AppKit
 import CartoEngine
 import Foundation
+import MetalKit
 import Testing
 
 /// The Layout canvas (#843): the page's artwork as the engine compiles it
@@ -30,6 +31,20 @@ struct LayoutCanvasTests {
         #expect(model.document.performEngineEdit("Add Rectangle") { _ = try $0.artAddRect(pageId: page.id, specJson: rect); return true })
         #expect(model.document.performEngineEdit("Add Path") { _ = try $0.artAddPath(pageId: page.id, specJson: path); return true })
         return page
+    }
+
+    @Test func unavailableReviewSurfaceReportsFailureInsteadOfBlankPaper() throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let model = LayoutWorkspaceModel(document: document, defaults: try defaults("review-failure"))
+        _ = try pageWithArtwork(model)
+        let renderer = LayoutPageRenderer(engine: document.engine, queue: nil)
+        renderer.request = try #require(model.drawRequest)
+        var failure: String?
+        renderer.onRenderFailure = { failure = $0 }
+        renderer.draw(in: MTKView(frame: NSRect(x: 0, y: 0, width: 320, height: 400), device: nil))
+        #expect(failure?.contains("unavailable") == true)
+        #expect(renderer.framesDrawn == 0)
     }
 
     @Test func aPageWithARectangleAndAPathProducesItsScene() throws {
