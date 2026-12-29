@@ -29,6 +29,8 @@ pub(crate) fn fetch_of(
         let mut headers = BTreeMap::new();
         headers.insert("etag".into(), vec!["\"caps\"".into()]);
         Ok(HttpResponse {
+            request_bytes: 0,
+            header_bytes: 0,
             status: 200,
             headers,
             bytes,
@@ -494,6 +496,7 @@ pub(crate) fn planned_session(
     s.set_service_licence(
         &id,
         ServiceLicence {
+            publication: None,
             name: "Fixture terms".into(),
             attribution: "Fixture Survey".into(),
             url: None,

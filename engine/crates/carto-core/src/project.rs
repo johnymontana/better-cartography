@@ -43,8 +43,9 @@ pub(crate) const EDITABLE_SCHEMA_VERSION: u32 = 27;
 const RASTER_SAMPLE_SCHEMA_VERSION: u32 = 28;
 pub(crate) const COVERAGE_SCHEMA_VERSION: u32 = 29;
 pub(crate) const PROFILE_SCHEMA_VERSION: u32 = 30;
-pub const SCHEMA_VERSION: u32 = PROFILE_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–30";
+const CATALOG_SCHEMA_VERSION: u32 = 31;
+pub const SCHEMA_VERSION: u32 = CATALOG_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–31";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(ART_PAINT_SCHEMA_VERSION)).contains(&version)
@@ -64,6 +65,7 @@ pub(crate) fn supported_schema_version(version: u64) -> bool {
         || version == u64::from(RASTER_PREPARATION_SCHEMA_VERSION)
         || version == u64::from(RASTER_SAMPLE_SCHEMA_VERSION)
         || version == u64::from(PROFILE_SCHEMA_VERSION)
+        || version == u64::from(CATALOG_SCHEMA_VERSION)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -492,13 +494,24 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
     );
     schema.insert("else".into(), older);
     variants.push(json!({"properties":{"schema_version":{"const":PROFILE_SCHEMA_VERSION}}}));
+    let older = json!({"if":schema.get("if"),"then":schema.get("then"),"else":schema.get("else")});
+    schema.insert(
+        "if".into(),
+        field("catalog_sources", json!({"type":"array","minItems":1})),
+    );
+    schema.insert(
+        "then".into(),
+        field("schema_version", json!({"const":CATALOG_SCHEMA_VERSION})),
+    );
+    schema.insert("else".into(), older);
+    variants.push(json!({"properties":{"schema_version":{"const":CATALOG_SCHEMA_VERSION}}}));
     schema.insert("oneOf".into(), readers);
 }
 
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 #[schemars(transform = project_reader_schema)]
 pub struct Project {
-    #[schemars(range(min = 6, max = 30))]
+    #[schemars(range(min = 6, max = 31))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -513,6 +526,10 @@ pub struct Project {
     pub crs: Crs,
     pub view: View,
     pub layers: Vec<Layer>,
+    /// Saved references only. Older documents omit this field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = 512))]
+    pub catalog_sources: Vec<crate::catalog_library::SavedSource>,
     /// Project-owned, undoable user terrain presets.
     pub terrain_presets: BTreeMap<String, TerrainPreset>,
     /// The project's pages, in page order (schema 6, #837): each with its
@@ -567,6 +584,8 @@ struct ProjectWire {
     crs: Crs,
     view: View,
     layers: Vec<Layer>,
+    #[serde(default)]
+    catalog_sources: Vec<crate::catalog_library::SavedSource>,
     #[serde(default)]
     terrain_presets: BTreeMap<String, TerrainPreset>,
     #[serde(default)]
@@ -752,6 +771,7 @@ impl<'de> Deserialize<'de> for Project {
             crs: wire.crs,
             view: wire.view,
             layers: wire.layers,
+            catalog_sources: wire.catalog_sources,
             terrain_presets: wire.terrain_presets,
             pages: wire.pages,
             swatches: wire.swatches,
@@ -784,6 +804,8 @@ impl Serialize for Project {
             crs: &'a Crs,
             view: &'a View,
             layers: &'a [Layer],
+            #[serde(skip_serializing_if = "<[crate::catalog_library::SavedSource]>::is_empty")]
+            catalog_sources: &'a [crate::catalog_library::SavedSource],
             terrain_presets: &'a BTreeMap<String, TerrainPreset>,
             pages: &'a [Page],
             #[serde(skip_serializing_if = "<[Swatch]>::is_empty")]
@@ -812,6 +834,7 @@ impl Serialize for Project {
             crs: &self.crs,
             view: &self.view,
             layers: &self.layers,
+            catalog_sources: &self.catalog_sources,
             terrain_presets: &self.terrain_presets,
             pages: &self.pages,
             swatches: &self.swatches,
@@ -829,6 +852,9 @@ impl Serialize for Project {
 
 impl Project {
     pub(crate) fn required_schema_version(&self) -> u32 {
+        if !self.catalog_sources.is_empty() {
+            return CATALOG_SCHEMA_VERSION;
+        }
         if self
             .resource_nodes()
             .any(|node| node.route_profile.is_some())
@@ -935,6 +961,7 @@ impl Project {
 
     /// Validate before any project publication, replacement or package write.
     pub fn validate_terrain_storage(&self) -> Result<(), String> {
+        crate::catalog_library::validate_sources(&self.catalog_sources)?;
         let required = self.required_schema_version();
         if self.schema_version != required {
             return Err(format!(
@@ -1014,6 +1041,7 @@ impl Project {
             crs: Crs::default(),
             view: View::default(),
             layers: Vec::new(),
+            catalog_sources: Vec::new(),
             terrain_presets: BTreeMap::new(),
             pages: Vec::new(),
             swatches: Vec::new(),

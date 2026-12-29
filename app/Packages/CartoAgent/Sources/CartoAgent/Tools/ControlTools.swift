@@ -238,14 +238,17 @@ public struct SwitchPhaseTool: Tool, Sendable {
         turn.requireProposal(for: request, ranking: ranking)
         if let id = SkillReadState.requestedID(reason: reason) { skillState?.request(id) }
         let domain: [ManifestTool]
-        if turn.inspectionOnly {
+        if let inspections = turn.catalogRightsTools(ranking) {
+            domain = inspections
+        } else if turn.inspectionOnly {
             domain = ranking.domainTools(for: phase, request: request).filter { $0.row.kind == "inspect" }
         } else if turn.requiresImportReview {
             domain = ranking.catalog.tool(named: "layer_tree_list").map { [$0] } ?? []
+        } else if turn.requiresCatalogPlan {
+            domain = ranking.catalogPlanTools(limit: PhaseRouter.maximumDomainTools, lookouts: turn.catalogLookouts,
+                health: turn.catalogHealth, library: turn.catalogLibrary, transfer: turn.catalogTransfer)
         } else if turn.requiresAdviceOnly {
             domain = ranking.adviceTools(for: phase, request: request)
-        } else if turn.requiresCatalogPlan {
-            domain = ranking.catalogPlanTools(limit: PhaseRouter.maximumDomainTools, lookouts: turn.catalogLookouts)
         } else if let task = turn.spatialAnalysis {
             domain = ranking.analysisTools(task, request: request)
         } else if turn.requiresProposal {

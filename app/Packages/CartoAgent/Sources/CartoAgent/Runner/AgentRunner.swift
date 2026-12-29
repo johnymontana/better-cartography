@@ -467,7 +467,10 @@ public actor AgentRunner {
         guard !current.monitor.snapshot.stopped else { throw AgentRunnerError.explicitResumeRequired }
         let event = try store.record(ConversationEvent(conversationID: conversationID, runID: current.id,
                                                        kind: .userPrompt, text: text))
-        if let question = current.questionID { try store.answerQuestion(question, eventID: event) }
+        if let question = current.questionID {
+            try store.answerQuestion(question, eventID: event)
+            current.bridge.turn.acceptCatalogAreaAnswer(text)
+        }
         current.bridge.skillState?.answered()
         current.questionID = nil
         current.userEventID = event
