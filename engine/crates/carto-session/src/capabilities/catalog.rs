@@ -143,6 +143,69 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
+        id: "catalog.terrain.get",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Compare Copernicus GLO-30, GLO-90 and Terrarium for a download budget. Reports gaps, surface, datum, spacing, zoom and byte estimates. Offline. Use bare_earth for ground-only requests. Only the user can start Add.",
+        arguments: &[
+            opt(
+                "bounds",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/GeographicBounds",
+                },
+                Unit::Degrees,
+                "Optional west, south, east, north bounds. Default to the map extent. A local date-line crossing yields two separate review areas.",
+            ),
+            opt(
+                "max_download_bytes",
+                ValueType::Integer,
+                Unit::Bytes,
+                "HTTP body budget. Defaults to the build limit, 256 MiB.",
+            )
+            .integer_range(1, 268435456),
+            opt(
+                "zoom",
+                ValueType::Integer,
+                Unit::ZoomLevel,
+                "Terrarium zoom. Without it choose the finest zoom that fits.",
+            )
+            .integer_range(0, 15),
+            opt(
+                "bare_earth",
+                ValueType::Boolean,
+                Unit::None,
+                "True when the user requires bare earth. Never substitute surface or mixed elevations.",
+            ),
+            opt(
+                "require_known_datum",
+                ValueType::Boolean,
+                Unit::None,
+                "Exclude sources without one verified vertical datum.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/TerrainOptions",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#1155",
+        tests: &[
+            "catalog_terrain_inspection_preserves_limits_and_redaction",
+            "catalog_terrain_ffi_matches_session",
+            "catalog_terrain_cli_matches_session",
+        ],
+        bindings: Bindings {
+            session: &["Session.catalog_terrain_options"],
+            ffi: &["Engine.catalog_terrain_options"],
+            cli: &["catalog terrain"],
+            native: &["CatalogTerrainReview"],
+        },
+    },
+    Capability {
         id: "catalog.transfer.get",
         version: 1,
         domain: Domain::Catalog,

@@ -1067,16 +1067,14 @@ fn copernicus_resumes_verified_ranges_after_stop_and_reopen() {
 fn copernicus_rejects_an_ignored_range_at_the_headers() {
     use carto_testkit::catalog::server::Fault;
     let server = FaultServer::start();
-    let (mut s, len) = small_session(&server);
+    let (mut s, _) = small_session(&server);
     server.script(
         SMALL_ROUTE,
-        vec![
-            Fault::Ok(Resource::new(small_tile(), SMALL_ETAG, "image/tiff")),
-            Fault::Malformed {
-                mime: "image/tiff",
-                body: vec![0; 1024 * 1024],
-            },
-        ],
+        vec![Fault::Status {
+            code: 200,
+            headers: vec![("ETag".into(), SMALL_ETAG.into())],
+            body: vec![0; 1024 * 1024],
+        }],
     );
     let err = s
         .run_acquisition(
@@ -1090,7 +1088,7 @@ fn copernicus_rejects_an_ignored_range_at_the_headers() {
     assert!(
         err.contains("HTTP 200")
             && err.contains("1048576 bytes")
-            && err.contains(&format!("{len}-byte range")),
+            && err.contains("262144-byte range"),
         "{err}"
     );
     assert!(s.list_layers().is_empty());
@@ -1248,4 +1246,42 @@ fn copernicus_glo90_native_windows_keep_seam_posts_and_valid_zero() {
             assert_eq!(copy.rasterband(1).unwrap().no_data_value(), None);
         }
     }
+}
+
+#[test]
+fn copernicus_explicit_body_cap_is_bound_and_enforced_without_a_journal() {
+    let server = FaultServer::start();
+    let (mut s, bytes) = small_session(&server);
+    let normal = plan(&s);
+    let request: PlanRequest = serde_json::from_value(
+        serde_json::json!({"dataset_id":DATASET,"area":{"kind":"map_extent"}}),
+    )
+    .unwrap();
+    let limited = s.catalog_plan_with_limit(request, Some(bytes - 1)).unwrap();
+    assert_ne!(limited.plan_id, normal.plan_id);
+    assert_eq!(limited.plan_id, limited.expected_id());
+    let mut edited = limited.clone();
+    edited.transfer.as_mut().unwrap().max_download_bytes = Some(bytes);
+    assert!(
+        s.run_acquisition(edited, JobRequest::default(), AcquisitionOptions::default())
+            .is_err()
+    );
+    assert!(server.requests().is_empty());
+    let err = s
+        .run_acquisition(
+            limited,
+            JobRequest::default(),
+            AcquisitionOptions::default(),
+        )
+        .err()
+        .unwrap();
+    assert!(
+        matches!(
+            err,
+            SessionError::Acquisition(AcquisitionFailure::SizeCap { .. })
+        ),
+        "{err}"
+    );
+    assert!(server.requests().iter().all(|r| r.method == "HEAD"));
+    assert!(s.list_layers().is_empty());
 }

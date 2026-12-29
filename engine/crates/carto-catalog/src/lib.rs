@@ -40,6 +40,7 @@ mod recipe;
 mod service;
 mod snapshot;
 mod stac;
+mod terrain_options;
 mod transfer;
 mod usgs;
 mod xyz;
@@ -100,6 +101,7 @@ pub use snapshot::{
     AssetItem, CUT_TO_AREA, Completeness, KEPT_INTERSECTING_AREA, PinnedCopy, ResolvedAsset,
     SourceSnapshot,
 };
+pub use terrain_options::*;
 pub use transfer::*;
 pub use xyz::*;
 // USGS 3DEP through The National Map (#354).
@@ -183,6 +185,8 @@ struct CatalogSchemas {
     area_footprint: AreaFootprint,
     area_rule: AreaRule,
     area_outline: AreaOutline,
+    terrain_options_request: TerrainOptionsRequest,
+    terrain_options: TerrainOptions,
     compare_request: CompareRequest,
     comparison: Comparison,
     proposal_request: ProposalRequest,

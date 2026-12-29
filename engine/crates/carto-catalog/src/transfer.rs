@@ -68,6 +68,9 @@ impl TransferBudget {
 #[serde(deny_unknown_fields)]
 pub struct TransferPlan {
     pub unit: TransferUnit,
+    /// A lower terrain download cap applies with or without a job journal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_download_bytes: Option<u64>,
     pub checkpoint_budget: Option<TransferBudget>,
 }
 
@@ -105,6 +108,7 @@ impl TransferPlan {
             .then(|| TransferBudget::for_limits(DEFAULT_TRANSFER_CAP, buffer));
         Self {
             unit,
+            max_download_bytes: None,
             checkpoint_budget,
         }
     }

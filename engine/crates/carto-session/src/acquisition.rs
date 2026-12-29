@@ -862,6 +862,9 @@ impl Session {
         // running the normal catalog, revision and transfer checks.
         transfer::refresh_service_dates(self, &mut plan);
         let mut capture = self.capture_role(&plan)?;
+        if let Some(limit) = plan.transfer.as_ref().and_then(|t| t.max_download_bytes) {
+            options.limits.max_download_bytes = options.limits.max_download_bytes.min(limit);
+        }
         if self.job_journal_root.is_some()
             && let Some(budget) = plan
                 .transfer
@@ -1202,7 +1205,10 @@ impl Session {
                     "the catalog can no longer produce this plan",
                 )
             })?;
-        let expected = self.refine_imagery_plan(&request, expected)?;
+        let mut expected = self.refine_imagery_plan(&request, expected)?;
+        if let Some(limit) = plan.transfer.as_ref().and_then(|t| t.max_download_bytes) {
+            crate::catalog_terrain::limit_terrain(&mut expected, limit)?;
+        }
         let differs = [
             (expected.blockers != plan.blockers, "blockers"),
             (expected.acquirable != plan.acquirable, "acquirable"),
@@ -1486,6 +1492,12 @@ pub(crate) fn prepare_role(
     let mut cx = StageContext {
         provider_id: &plan.provider_id,
         checkpoint: checkpoint.as_ref(),
+        local_budget: std::cell::Cell::new(
+            plan.transfer
+                .as_ref()
+                .and_then(|t| t.max_download_bytes)
+                .map(|n| n.min(options.limits.max_download_bytes)),
+        ),
         job,
         cancel: &cancel,
         staging: staging.path(),
