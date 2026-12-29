@@ -422,19 +422,22 @@ extension PhaseRouter {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// A data request (#362): "Get trails and huts for this valley", "Fetch
-    /// buildings for this map", "Add data: rivers". The trusted goal starts with a
-    /// request verb and names data, not a layer edit; the run then presents the
-    /// catalog inspections, proposes plans and never adds data itself. "Find …"
-    /// is not one: the ⌘K composer opens the catalog for it (#777) and the
-    /// assistant reads it as a question. Quoted names and code spans are
-    /// arguments, not intent.
     static func asksForLibrary(_ words: [String]) -> Bool {
         let terms = Set(words)
         return terms.isSuperset(of: ["my", "sources"])
             || (terms.contains("saved") && !terms.isDisjoint(with: ["collection", "collections", "source", "sources", "stations", "station", "dataset", "datasets"]))
     }
 
+    /// A normal Find request opens descriptor search. The saved-source
+    /// library and transfer journal need their own offline inspections.
+    public static func prefersCatalogAssistant(_ draft: String) -> Bool {
+        let text = catalogRequestText(RoutingRequest(text: draft))
+        let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        return asksForLibrary(words) || asksForTransfer(words)
+    }
+
+    /// The trusted goal names data or asks for local Catalog evidence.
+    /// Quoted names and code spans are arguments. Only the host can start Add.
     public static func isCatalogDataRequest(_ request: RoutingRequest) -> Bool {
         let text = catalogRequestText(request)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
