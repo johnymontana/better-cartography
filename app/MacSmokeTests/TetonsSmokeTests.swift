@@ -319,7 +319,6 @@ private struct Journey {
             throw Failure("Saved document identity, contours or Lakes opacity did not survive reopen")
         }
         try log("Reopened a new document instance with the recipe and Lakes opacity at 50%.")
-        try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
         let saved = try await CatalogLibraryPage.read(engine: reopened.engine, scope: "project")
         XCTAssertEqual(Set(saved.items.compactMap(\.datasetId)), Set(selected))
         XCTAssertTrue(saved.items.allSatisfy { $0.dependencies == 0 })
@@ -327,8 +326,8 @@ private struct Journey {
         let savedController = try XCTUnwrap(savedWindow.windowController as? MapWindowController)
         // Leave room for the sidebar, detail and plan in the capture.
         let libraryFrame = savedWindow.frame
-        savedWindow.setContentSize(NSSize(width: 1440, height: 960))
         savedController.showCatalog()
+        savedWindow.setContentSize(NSSize(width: 1440, height: 960))
         let libraryModel = try XCTUnwrap(savedController.catalogWorkspace?.model)
         libraryModel.browse(.projectFolder)
         try await wait("Project library did not mount") {
@@ -336,8 +335,11 @@ private struct Journey {
         }
         try await Task.sleep(for: .milliseconds(700))
         try capture(savedWindow, "catalog-library")
-        savedController.showMap()
         savedWindow.setFrame(libraryFrame, display: true)
+        savedController.showMap()
+        // The library resize schedules a new terrain preview. Wait for that
+        // final frame at the restored size before allocating the export tiles.
+        try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
         try await export(reopened)
         try log("Verified PNG and SVG exports.")
     }
