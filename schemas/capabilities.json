@@ -17196,6 +17196,7 @@
           "DocumentNativeHostAdapter",
           "NativeHostRouter",
           "NSDocument.saveAs",
+          "NSDocument.duplicate",
           "DocumentIdentitySaves",
           "MapDocument"
         ]
