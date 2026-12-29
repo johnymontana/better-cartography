@@ -123,12 +123,14 @@ struct RasterGridDraft: Equatable {
         let selected = bands.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
         let numbers = selected.compactMap { UInt32($0) }
         guard !source.isEmpty, !name.trimmingCharacters(in: .whitespaces).isEmpty,
-              !numbers.isEmpty, numbers.count == selected.count,
+              (1...4).contains(numbers.count), numbers.count == selected.count, !numbers.contains(0),
+              Set(numbers).count == numbers.count,
               let code = UInt32(epsg), let x = Double(west), let y = Double(north),
               let dx = Double(xStep), let dy = Double(yStep), let sentinel = Double(nodata),
               [x, y, dx, dy, sentinel].allSatisfy(\.isFinite),
               let width = UInt32(columns), let height = UInt32(rows),
-              categorical || !resampling.isEmpty else { return nil }
+              dx > 0, dy > 0, code > 0, width > 0, height > 0,
+              categorical || ["nearest", "bilinear"].contains(resampling) else { return nil }
         var points: [[Double]] = []
         for line in polygon.split(whereSeparator: \.isNewline) {
             let pair = line.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
@@ -197,7 +199,9 @@ final class RasterPreparationModel {
     @ObservationIgnored private var inputOwner: (history: DocumentLifecycleControl, revision: UInt64)?
     var draft = RasterGridDraft() {
         didSet {
-            if oldValue != draft && review != nil { discard() }
+            if (oldValue != draft || !oldValue.name.utf8.elementsEqual(draft.name.utf8)), review != nil {
+                discard("Settings changed. Estimate the revised grid.")
+            }
         }
     }
 
@@ -209,19 +213,40 @@ final class RasterPreparationModel {
         document.state.layers.first { $0.id == draft.source }?.name ?? "Unavailable source"
     }
 
+    var needsInspection: Bool { info == nil || inputOwner == nil }
+
+    var blocker: String? {
+        if needsInspection { return "Check the current source." }
+        if draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Name the new layer." }
+        if !draft.categorical && draft.resampling.isEmpty { return "Choose sampling in Band values." }
+        guard let input else { return "Check grid edges, pixel sizes, bands, mask vertices and NoData." }
+        if let info, input.bands.contains(where: { number in !info.bands.contains { !$0.alpha && $0.band == number } }) {
+            return "Choose available data bands. Alpha supplies the mask."
+        }
+        return nil
+    }
+
     @discardableResult
-    func inspect(_ id: String) -> Task<Void, Never>? {
-        guard document.terrainRequests.register(request) else { return nil }
+    func recheck() -> Task<Void, Never>? { inspect(draft.source, preserving: true) }
+
+    @discardableResult
+    func inspect(_ id: String, preserving: Bool = false) -> Task<Void, Never>? {
+        guard !id.isEmpty, document.terrainRequests.register(request) else { return nil }
         discard()
         info = nil
         let engine = document.engine
-        inputOwner = (engine.documentLifecycleControl(), engine.revision())
+        let history = engine.documentLifecycleControl()
+        let revision = engine.revision()
+        inputOwner = (history, revision)
         return request.start(prepare: {
             try CatalogJSON.decode(RasterGridInput.self, from: engine.rasterInputInfo(layerId: id))
         }, apply: { input in
+            guard !history.isClosed(), history.incarnationId() == self.document.engine.documentLifecycleControl().incarnationId(),
+                  revision == self.document.engine.revision() else { self.mapChanged(); return }
             self.info = input
-            self.draft.useGrid(input, source: id)
-        }, failure: { self.notice = tableErrorMessage($0) })
+            if !preserving { self.draft.useGrid(input, source: id) }
+            else { self.notice = "Source rechecked. Review the target coordinates and bands before estimating." }
+        }, failure: { self.inputOwner = nil; self.notice = tableErrorMessage($0) })
     }
 
     @discardableResult
@@ -241,6 +266,7 @@ final class RasterPreparationModel {
 
     func reuse(_ result: RasterGridStatus) {
         discard()
+        inputOwner = nil
         info = result.recipe.input
         draft.useRecipe(result.recipe.request)
         notice = "Using the saved settings. Recheck the current input before creating a new layer."
@@ -263,7 +289,8 @@ final class RasterPreparationModel {
         inputOwner = nil
         listing.cancel()
         saved = []
-        discard("The map changed. Reopen this sheet to review the current layers.")
+        info = nil
+        discard("The map changed. Recheck the source to keep working with your settings.")
     }
 
     @discardableResult
@@ -301,7 +328,7 @@ final class RasterPreparationModel {
     }
 
     var canEstimate: Bool {
-        !delivery.isLoading && !request.isLoading && input != nil
+        !delivery.isLoading && !request.isLoading && blocker == nil && input != nil
             && !document.isLocked && !document.terrainRequests.isClosed
     }
 
@@ -346,14 +373,15 @@ final class RasterPreparationModel {
     }
 
     var canApply: Bool {
-        !request.isLoading && preview != nil && !document.isLocked
-            && !document.terrainRequests.isClosed
+        guard let preview, let review, work?.job != nil, !request.isLoading, !delivery.isLoading else { return false }
+        return current(review) && preview.revision == review.revision && preview.recipe.request == review.input
     }
 
     @discardableResult
     func apply() -> Bool {
-        guard canApply, let review, let job = work?.job else { return false }
+        guard let review, let job = work?.job else { return false }
         guard current(review) else { mapChanged(); return false }
+        guard canApply else { return false }
         var layerID = ""
         let changed = document.performScopedEngineEdit("Prepare Raster",
             changesSchema: true, expectedHistory: review.history, onError: { self.discard(tableErrorMessage($0)) }) {

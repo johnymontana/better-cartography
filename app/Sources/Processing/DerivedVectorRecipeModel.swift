@@ -101,7 +101,7 @@ final class DerivedVectorRecipeModel {
     private(set) var repairMode = false
     private(set) var processMode = false
     private(set) var sampleMode = false
-    var sampling = RasterSampleDraft() { didSet { if oldValue != sampling { inputsChanged() } } }
+    var sampling = RasterSampleDraft() { didSet { if oldValue != sampling || !sameWireInput(oldValue.options, sampling.options) { inputsChanged() } } }
     var spatial = SpatialOptions() {
         didSet {
             // Swift canonical equality can conceal a different SQL literal or field.

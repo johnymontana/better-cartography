@@ -67,7 +67,7 @@ struct RasterSampleEditor: View {
                             Text("Band \(band.band) · \(band.datatype) \(band.unit)").tag(String(band.band))
                         }
                     }
-                    Text("Raster CRS  EPSG:\(String(input.epsg))")
+                    StudioGridFacts(source: input)
                     if let band = input.bands.first(where: { String($0.band) == model.sampling.band }) {
                         Text("Scale \(String(band.scale)) · Offset \(String(band.offset)) · Nodata \(band.nodata ?? "unset")")
                     }
@@ -103,9 +103,17 @@ struct RasterSampleEditor: View {
         let id = model.sampling.raster
         guard !id.isEmpty, model.document.terrainRequests.register(metadata) else { return }
         let engine = model.document.engine
+        let history = engine.documentLifecycleControl()
+        let revision = engine.revision()
         metadata.start(prepare: {
             try CatalogJSON.decode(RasterGridInput.self, from: engine.rasterInputInfo(layerId: id))
         }, apply: { facts in
+            guard model.sampling.raster == id, !history.isClosed(),
+                  history.incarnationId() == model.document.engine.documentLifecycleControl().incarnationId(),
+                  model.document.engine.revision() == revision else {
+                issue = "The source changed. Reselect the raster to check its current bands."
+                return
+            }
             input = facts
             if !facts.bands.contains(where: { !$0.alpha && String($0.band) == model.sampling.band }) {
                 model.sampling.band = facts.bands.first(where: { !$0.alpha }).map { String($0.band) } ?? ""
@@ -121,21 +129,18 @@ struct RasterSampleReview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            LabeledContent("Valid", value: "\(report.valid) of \(report.rows.count)")
+            let unit = StudioGridText.unit(report.recipe)
+            StudioSourceRow("Valid", "\(report.valid) of \(report.rows.count)")
+            StudioSourceRow("Missing", report.rows.filter { !$0.valid }.count.formatted())
+            StudioSourceRow("Unit", unit.isEmpty ? "Unspecified" : unit)
+            StudioGridFacts(source: report.recipe.input)
             Text(report.recipe.fields.joined(separator: ", ")).font(.caption.monospaced()).textSelection(.enabled)
-            DisclosureGroup("Values by key") {
-                LazyVStack(alignment: .leading) {
-                    ForEach(report.rows, id: \.key) { row in
-                        LabeledContent {
-                            if row.valid, let value = row.value {
-                                Text(String(value))
-                            } else {
-                                Text((row.reason ?? "missing").replacingOccurrences(of: "_", with: " "))
-                                    .foregroundStyle(.secondary)
-                            }
-                        } label: { Text(row.key) }
-                    }
-                }.textSelection(.enabled)
+            StudioHeading("Values by key")
+            LazyVStack(alignment: .leading, spacing: 5) {
+                ForEach(report.rows.indices, id: \.self) { index in
+                    let row = report.rows[index]
+                    StudioSourceRow(row.key, StudioGridText.value(row, unit: unit))
+                }
             }
             DisclosureGroup("Raster snapshot") {
                 Text(report.recipe.rasterSha256).font(.caption.monospaced()).textSelection(.enabled)
