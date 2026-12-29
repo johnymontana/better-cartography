@@ -1,0 +1,28 @@
+"""Exercise the actual startup failure path without Xcode or a network."""
+
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+
+class CatalogSmokeStartup(unittest.TestCase):
+    def test_reports_exit_and_known_failure_but_never_raw_log(self):
+        script = (Path(__file__).resolve().parents[1] / "mac-ui-smoke.sh").read_text()
+        wait = script[script.index("fixture_pid=$!"):script.index('result="$root/Smoke.xcresult"')]
+        with tempfile.TemporaryDirectory() as directory:
+            command = '''set -euo pipefail
+root=$1
+evidence=$1
+(
+  echo "fixture-start: publish port"
+  echo "PermissionError: private-path-and-secret"
+  exit 17
+) >"$root/fixture.log" 2>&1 &
+''' + wait
+            result = subprocess.run(["bash", "-c", command, "smoke", directory],
+                                    capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("exit 17, phase: publish port, error: PermissionError", result.stderr)
+            self.assertNotIn("private-path-and-secret", result.stderr + result.stdout)
+            self.assertEqual((Path(directory) / "smoke.log").read_text(), result.stderr)

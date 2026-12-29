@@ -187,7 +187,7 @@ pub struct ProposalCandidate {
     pub title: String,
     pub provider_name: String,
     pub geometry: Geometry,
-    /// The descriptor's summary, verbatim.
+    /// Source description or the engine's offline eligibility and join advice.
     pub summary: String,
     /// Native resolution or source scale, as the descriptor states it.
     pub detail: Option<String>,
@@ -219,6 +219,16 @@ pub struct ProposalCandidate {
 }
 
 impl ProposalCandidate {
+    /// Limit the separate review line to local, engine-authored guidance.
+    /// A connected service's abstract may contain arbitrary provider text.
+    pub fn review_text(&self) -> Option<&str> {
+        ((self.dataset_id.starts_with("census.") || self.dataset_id == "opentopography.usgs-1m")
+            && !self.summary.is_empty()
+            && self.summary.len() <= 2048
+            && !self.summary.chars().any(char::is_control))
+        .then_some(self.summary.as_str())
+    }
+
     /// `d` with its plan, made from `request`.
     pub fn new(
         d: &DatasetDescriptor,

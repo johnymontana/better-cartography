@@ -26,6 +26,8 @@ import hashlib
 import hmac
 import http.server
 import re
+import socketserver
+import sys
 import time
 from pathlib import Path
 
@@ -119,6 +121,14 @@ def handler(rate: int, key, census=None):
     return Handler
 
 
+class LoopbackServer(http.server.ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer.server_bind calls socket.getfqdn() before publishing
+        # the port. Offline QA does not need or want a reverse DNS lookup.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--port", type=int, default=8765)
@@ -130,6 +140,7 @@ def main():
     args = parser.parse_args()
     census = None
     if args.census:
+        print("fixture-start: verify census", file=sys.stderr, flush=True)
         census = {}
         for route, (size, sha) in CENSUS_ROUTES.items():
             path = PACK.parent / "downloads" / "census" / route[1:]
@@ -138,9 +149,11 @@ def main():
             census[route] = path.read_bytes()
             if hashlib.sha256(census[route]).hexdigest() != sha:
                 parser.error("unexpected Census ZIP contents")
-    server = http.server.ThreadingHTTPServer(
+    print("fixture-start: bind loopback", file=sys.stderr, flush=True)
+    server = LoopbackServer(
         ("127.0.0.1", args.port), handler(args.rate, args.require_key, census))
     if args.port_file:
+        print("fixture-start: publish port", file=sys.stderr, flush=True)
         with args.port_file.open("x", encoding="ascii") as out:
             print(server.server_port, file=out)
     keyed = "; /keyed/ needs the key" if args.require_key else "; /keyed/ refused (no --require-key)"

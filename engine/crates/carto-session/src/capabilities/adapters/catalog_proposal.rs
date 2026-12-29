@@ -40,6 +40,10 @@ fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         )
     };
     for candidate in &proposal.candidates {
+        if let Some(text) = candidate.review_text() {
+            summary.push_str(". ");
+            summary.push_str(text);
+        }
         if let Some(review) = &candidate.release_review {
             summary.push_str(". ");
             summary.push_str(&review.message);
