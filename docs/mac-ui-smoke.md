@@ -13,6 +13,13 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
 
 ## What it checks
 
+- Search the Tetons map for **1 m DEM** with local interpretation disabled.
+  Wait for the coverage map in `catalog-search.png`. Compare USGS 3DEP,
+  Copernicus and AWS Terrain Tiles in `catalog-compare.png`. Check the three
+  sources against the same area without starting a job or changing the map.
+  The bundled Natural Earth collection fits on one normal page. A separate
+  two-row model exercises Show More on the same engine, verifying cursor
+  progress, row order and the selected plan. This step does not click Show More.
 - Import three trailheads into a fresh map. In **View → Geoprocessing → Extract Vector**,
   cancel a run, preview two selected keys and add the result. Exercise Undo and Redo.
   Edit the source, preview the changed rows and verify replacement and Undo retain the
