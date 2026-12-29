@@ -472,6 +472,8 @@ struct LayerOfflineSection: View {
     /// copies its remote DEM into the map.
     var operation: LayerOfflineModel.Operation = .catalog
     var locations: [String] = []
+    var credential: CatalogCredentialRef = .none
+    var missingLink = false
     @State private var confirming = false
     @State private var reviewedKey: String?
 
@@ -529,7 +531,7 @@ struct LayerOfflineSection: View {
     @ViewBuilder private func rows(_ r: CatalogLayerOfflineReadiness) -> some View {
         Divider()
         StudioHeading("Offline coverage")
-        StudioSourceRow("Working layer", LayerOfflineText.offline(r))
+        StudioSourceRow("Working layer", StudioSourceText.availability(r, missing: missingLink))
         if let files = LayerOfflineText.sourceFiles(r) {
             StudioSourceRow("Source files", files)
         }
@@ -590,6 +592,10 @@ struct LayerOfflineSection: View {
                 Label(LayerOfflineText.refusal(refusal), systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.red).textSelection(.enabled)
             }
+            let unresolved = StudioSourceText.hosts(locations).isEmpty
+            if canPrepare(r) && unresolved {
+                Text("The download destination is unavailable. Check the source before preparing it.").font(.caption)
+            }
             HStack {
                 if let last = model?.last, model?.refusal == nil {
                     Text(outcome(last)).font(.caption)
@@ -602,17 +608,17 @@ struct LayerOfflineSection: View {
                     confirming = true
                 }
                 .controlSize(.small)
-                .disabled(!canPrepare(r) || document.isLocked || document.state.isLocked(layerID))
+                .disabled(unresolved || !canPrepare(r) || document.isLocked || document.state.isLocked(layerID))
                 .help(prepareHelp(r))
                 .alert("Prepare \(r.layerName) offline?", isPresented: $confirming) {
                     Button("Download") {
-                        guard reviewedKey == key, r == report, model?.layerID == r.layerId,
+                        guard !unresolved, reviewedKey == key, r == report, model?.layerID == r.layerId,
                               layerID == r.layerId, canPrepare(r) else { return }
                         model?.prepare()
                     }
                     Button("Cancel", role: .cancel) {}
                 } message: {
-                    Text(StudioSourceText.disclosure(r, locations: locations))
+                    Text(StudioSourceText.disclosure(r, locations: locations, credential: credential))
                 }
             }
         }

@@ -166,6 +166,9 @@ struct TerrainSourceSection: View {
                     .font(.caption).foregroundStyle(.red).textSelection(.enabled)
             }
             VStack(alignment: .leading, spacing: 5) {
+                if document.isLocked || document.state.isLocked(layerID) {
+                    Text("Unlock the map and layer to change the elevation source.").font(.caption)
+                }
                 Button("Replace DEM…") { document.replaceTerrainSource(layerID: layerID) }
                 Button(isLinked ? "Copy into Map" : "Relink…") {
                     if isLinked { document.copyTerrainSourceIntoMap(layerID: layerID) }
@@ -182,7 +185,8 @@ struct TerrainSourceSection: View {
                     .controlSize(.small).disabled(document.isLocked || document.state.isLocked(layerID))
             }
             LayerOfflineSection(document: document, layerID: layerID, operation: .terrain,
-                                locations: report?.recorded.locations ?? [])
+                                locations: remoteLocations,
+                                missingLink: report?.conflicts.contains { $0.code == "linked_file_missing" } == true)
         }
         .font(.callout)
         .textSelection(.enabled)
@@ -198,6 +202,13 @@ struct TerrainSourceSection: View {
     /// prepared offline instead.
     private var canRelink: Bool {
         TerrainSourceText.canRelink(report)
+    }
+
+    private var remoteLocations: [String] {
+        guard let f = report?.recorded else { return [] }
+        return zip(f.locations, f.locationKinds).compactMap { location, kind in
+            ["https", "terrain_tiles"].contains(kind) ? location : nil
+        }
     }
 
     private func load() {

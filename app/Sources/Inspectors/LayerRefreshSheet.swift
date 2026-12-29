@@ -50,6 +50,9 @@ struct LayerRefreshSheet: View {
         }.frame(width: 704, height: 416)
         .onAppear { heading = true; reading = true }
         .task { if case .inspecting = model.phase { await model.inspect() } }
+        .onChange(of: model.busy) { _, busy in
+            if !busy { heading = true; reading = true }
+        }
         .onDisappear { model.close() }
     }
 
@@ -65,6 +68,7 @@ struct LayerRefreshSheet: View {
             Text(source.network.sends)
             if source.network.canRevealArea { Text("Requests may reveal your area.") }
             Text("Access · \(CatalogText.credential(original.credential))")
+            Text("Dataset · \(source.id) · Review each update manually")
             Text("Download size and request count unknown. Provider fees unknown.")
             Text(CatalogText.licence(source.licence))
             ForEach(source.licence.restrictions, id: \.self) { Text($0) }
@@ -87,8 +91,10 @@ struct LayerRefreshSheet: View {
             if !p.blockers.isEmpty { StudioNotice(text: LayerRefreshText.blockers(p), isError: true) }
             Divider()
             StudioHeading("Feature identity · \(p.featureKey.column)")
-            Text("\(p.counts.liveTotal) current · \(p.counts.candidateTotal) incoming · \(p.counts.ambiguous) ambiguous keys")
-            Text("\(impact.retainedLabels) label edits retained · \(impact.lostLabels.count) lost · \(impact.orphaned) orphaned paths · \(impact.held) ambiguous paths")
+            Text("\(p.counts.liveTotal) current · \(p.counts.candidateTotal) incoming · Ambiguous keys \(p.counts.ambiguous)")
+            StudioSourceRow("Label edits", "\(impact.retainedLabels) retained · \(impact.lostLabels.count) lost")
+            StudioSourceRow("Feature edits", "\(impact.retained) retained · \(impact.orphaned) orphaned · \(impact.held) ambiguous · \(impact.geometryChanged) changed paths · \(impact.previouslyHeld) previously held")
+            Text(LayerRefreshText.samples(p)).font(.caption).foregroundStyle(.secondary)
             if !p.removed.isEmpty { StudioSourceRow("Removed keys", p.removed.joined(separator: ", ")) }
             if !p.added.isEmpty { StudioSourceRow("Added keys", p.added.joined(separator: ", ")) }
             if !p.ambiguous.isEmpty { StudioSourceRow("Ambiguous keys", p.ambiguous.joined(separator: ", ")) }
@@ -105,6 +111,8 @@ struct LayerRefreshSheet: View {
             ForEach(Array(LayerRefreshText.editRows(p).enumerated()), id: \.offset) { _, row in
                 StudioSourceRow(row.0, row.1)
             }
+            edits(p.overrides?.kept, "Retained feature edits")
+            edits(p.overrides?.previouslyHeld, "Previously held")
             edits(p.overrides?.geometryChanged, "Changed geometry")
             edits(p.overrides?.orphaned, "Held · missing source key")
             edits(p.overrides?.ambiguous, "Held · non-unique source key")
@@ -135,8 +143,10 @@ struct LayerRefreshSheet: View {
             }
             Spacer()
             if case .running = model.phase {
+                Button("Dismiss") { model.close(); dismiss() }.keyboardShortcut(.cancelAction)
+                    .help("Continue without replacing the layer. The finished preview will be discarded.")
                 Button(model.stopping ? "Stopping…" : "Stop") { model.stop() }
-                    .disabled(model.stopping).keyboardShortcut(.cancelAction)
+                    .disabled(model.stopping).keyboardShortcut(".", modifiers: .command)
             } else {
                 Button("Cancel") { model.close(); dismiss() }.keyboardShortcut(.cancelAction)
                 switch model.phase {
@@ -223,12 +233,15 @@ enum LayerRefreshText {
         }
     }
 
-    /// Why every changed feature is listed, and what is lost of the label
-    /// overrides.
+    static func samples(_ p: CatalogRefreshPreview) -> String {
+        let c = p.counts
+        return "Examples shown · \(p.added.count) of \(c.added) added, \(p.removed.count) of \(c.removed) removed, \(p.changed.count) of \(c.changed) changed, \(p.ambiguous.count) of \(c.ambiguous) ambiguous. Up to 50 per list and 10 attributes per feature. Choices apply to all matches."
+    }
+
     static func editsNote(_ p: CatalogRefreshPreview) -> String {
         var note = "Matched by \(p.featureKey.column) only, never by name. "
         if p.edits.detection == "unknown" {
-            note += "Hand edits cannot be told from provider updates in this build, so every changed feature is listed; Keep my edits keeps your values for all of them."
+            note += "Hand edits and provider updates appear together. Keep current values preserves matched edits."
         }
         let dropped = p.schema.mapping.filter { $0.kind == "dropped" }.map(\.from)
         if !dropped.isEmpty {

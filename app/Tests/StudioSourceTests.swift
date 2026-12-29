@@ -21,11 +21,26 @@ struct StudioSourceTests {
         #expect(!impact.canApply(layer: preview.layerId, revision: preview.revision, locked: true, reviewed: true))
     }
 
+    @Test func examplesDoNotPromiseAnExhaustiveList() throws {
+        var p = try CatalogJSON.decode(CatalogRefreshPreview.self, from: LayerRefreshTextTests.previewJSON)
+        p.counts.changed = 200
+        #expect(LayerRefreshText.samples(p).contains("3 of 200 changed"))
+        p.overrides = try CatalogJSON.decode(CatalogRefreshRepresentations.self,
+            from: #"{"kept":[{"key":"A","scope":"layer"}],"previously_held":[{"key":"B","scope":"frame:1"}]}"#)
+        #expect(StudioRefreshImpact(p).retained == 1)
+        #expect(StudioRefreshImpact(p).previouslyHeld == 1)
+    }
+
     @Test func offlineAndPortableAreSeparate() {
         let r = CatalogLayerOfflineReadiness(layerId: "mine", layerName: "DEM", kind: "terrain",
             state: .offline, coveredArea: nil, requestedArea: nil, linkedFiles: ["/moved/file.tif"],
             sourcePinning: .notApplicable)
         #expect(StudioSourceText.scope(r).contains("external"))
+        #expect(StudioSourceText.availability(r, missing: true).contains("Unavailable"))
+        #expect(!StudioSourceText.availability(r, missing: false).contains("Ready"))
+        #expect(StudioSourceText.hosts(["https://example.org", "unresolved"]).isEmpty)
+        #expect(StudioSourceText.disclosure(r, locations: ["https://example.org:8443/path"],
+                                           credential: .profile(profileId: "Field")).contains("Field"))
         #expect(!StudioSourceText.scope(r).contains("qualified"))
         var remote = r
         remote.linkedFiles = []

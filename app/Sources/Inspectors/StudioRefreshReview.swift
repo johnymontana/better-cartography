@@ -13,12 +13,16 @@ struct StudioRefreshImpact {
     var removed: [String] { preview.removed }
     var ambiguous: [String] { preview.ambiguous }
     var changed: UInt64 { preview.counts.changed }
+    var retained: Int { preview.overrides?.kept?.count ?? 0 }
+    var previouslyHeld: Int { preview.overrides?.previouslyHeld?.count ?? 0 }
+    var geometryChanged: Int { preview.overrides?.geometryChanged?.count ?? 0 }
     var orphaned: Int { preview.overrides?.orphaned?.count ?? 0 }
     var held: Int { preview.overrides?.ambiguous?.count ?? 0 }
     var requiresDecision: Bool {
         let c = preview.counts
         return c.removed > 0 || c.changed > 0 || c.ambiguous > 0 || c.unkeyedLive > 0
             || c.unkeyedCandidate > 0 || !lostLabels.isEmpty || orphaned > 0 || held > 0
+            || geometryChanged > 0 || preview.schema.crsFrom != preview.schema.crsTo
             || preview.schema.mapping.contains { $0.kind != "same" }
     }
 
@@ -29,8 +33,24 @@ struct StudioRefreshImpact {
 }
 
 enum StudioSourceText {
-    static func disclosure(_ source: CatalogLayerOfflineReadiness, locations: [String]) -> String {
-        let hosts = Set(locations.compactMap { URL(string: $0)?.host }).sorted()
+    static func hosts(_ locations: [String]) -> [String] {
+        let destinations = locations.compactMap { raw -> String? in
+            guard let url = URL(string: raw), let host = url.host, !host.isEmpty,
+                  ["http", "https"].contains(url.scheme) else { return nil }
+            return host + (url.port.map { ":\($0)" } ?? "")
+        }
+        return destinations.count == locations.count ? Set(destinations).sorted() : []
+    }
+
+    static func availability(_ r: CatalogLayerOfflineReadiness, missing: Bool) -> String {
+        if missing { return "Unavailable · check the missing source link" }
+        if !r.linkedFiles.isEmpty, case .offline = r.state { return "External file required" }
+        return LayerOfflineText.offline(r)
+    }
+
+    static func disclosure(_ source: CatalogLayerOfflineReadiness, locations: [String],
+                           credential: CatalogCredentialRef = .none) -> String {
+        let hosts = hosts(locations)
         let destination = hosts.isEmpty ? "Host unavailable" : hosts.joined(separator: ", ")
         let size: String
         if case .needsNetwork(_, _, let estimate) = source.state {
@@ -38,7 +58,7 @@ enum StudioSourceText {
         } else if case .notPinned(_, let estimate, _) = source.sourcePinning, let n = estimate.value {
             size = CatalogText.bytes(n)
         } else { size = "Download size unknown" }
-        return "Download the recorded source files into this map. Requests can reveal the area to the provider.\n\(destination) · \(size)\nRequest count and provider fees unknown."
+        return "Download the recorded source files into this map. Requests can reveal the area to the provider.\n\(destination) · \(size)\nAccess · \(CatalogText.credential(credential))\nRequest count and provider fees unknown."
     }
 
     static func scope(_ source: CatalogLayerOfflineReadiness) -> String {
@@ -118,7 +138,7 @@ final class StudioRefreshReview {
 
     /// Only cached metadata is read until the explicit Compare action.
     func inspect() async {
-        guard !busy else { return }
+        guard !closed, !busy else { return }
         busy = true
         defer { busy = false }
         stopping = false
@@ -161,7 +181,8 @@ final class StudioRefreshReview {
             document.catalogJobs.attach()
             phase = .running(id, "Starting")
             while !owner.isClosed() {
-                if Task.isCancelled { stop() }
+                // Hiding the sheet leaves the request running. The terminal
+                // result is still reconciled and an unseen preview released.
                 guard let record = engine.jobRecord(jobId: id) else {
                     phase = .failed("The preview job was not found. Check Activity.")
                     return
@@ -213,7 +234,7 @@ final class StudioRefreshReview {
         if case .ready(let p) = phase {
             _ = try? document.engine.catalogRefreshDiscard(refreshId: p.refreshId)
             phase = .stopped("Preview discarded. No data was replaced.")
-        } else { stop() }
+        }
     }
 
     func apply() -> Bool {

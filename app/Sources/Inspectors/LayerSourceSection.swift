@@ -38,6 +38,10 @@ struct LayerSourceSection: View {
             if let loaded, loaded.key == key {
                 if let report = loaded.report {
                     section(report)
+                } else if loaded.error == nil, let id = selectedLayerID ?? document.state.selectedLayerID,
+                          let layer = document.state.layers.first(where: { $0.id == id }),
+                          layer.kind != "terrain", layer.kind != "group" {
+                    LayerOfflineSection(document: document, layerID: id)
                 } else if let error = loaded.error {
                     VStack(alignment: .leading, spacing: 6) {
                         Divider()
@@ -80,7 +84,26 @@ struct LayerSourceSection: View {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 StudioSourceRow(row.0, row.1)
             }
-            if let key = report.snapshot.featureKey { StudioSourceRow("Feature key", key.column) }
+            let snapshot = report.snapshot
+            if let key = snapshot.featureKey {
+                StudioSourceRow("Feature key", key.column)
+                StudioSourceRow("Identity", "\(key.scope) · \(key.stability)")
+            }
+            if let detail = snapshot.requestedDetail { StudioSourceRow("Requested detail", detail) }
+            if let date = snapshot.licence.checkedOn { StudioSourceRow("Licence checked", CatalogText.date(date)) }
+            if !snapshot.resolvedAssets.isEmpty {
+                DisclosureGroup("Source assets (\(snapshot.resolvedAssets.count))") {
+                    ForEach(Array(snapshot.resolvedAssets.enumerated()), id: \.offset) { _, asset in
+                        let url = URL(string: asset.location)
+                        StudioSourceRow(url?.host ?? "Source", url?.lastPathComponent ?? "File")
+                        if let bytes = asset.bytes { StudioSourceRow("Size", CatalogText.bytes(bytes)) }
+                        if let hash = asset.sha256 { StudioSourceRow("SHA-256", hash) }
+                    }
+                }
+            }
+            if document.isLocked || document.state.isLocked(report.layerId) {
+                Text("Unlock the map and layer to refresh or prepare source files.").font(.caption)
+            }
             if !report.snapshot.transformations.isEmpty {
                 DisclosureGroup("Transformations") {
                     ForEach(Array(report.snapshot.transformations.enumerated()), id: \.offset) { _, step in
@@ -112,7 +135,7 @@ struct LayerSourceSection: View {
                 .help(text == nil ? "No attribution given by the descriptor" : "Copy “\(text ?? "")”")
             }
             LayerOfflineSection(document: document, layerID: report.layerId,
-                                locations: report.snapshot.resolvedAssets.map(\.location))
+                                locations: snapshot.resolvedAssets.map(\.location), credential: snapshot.credential)
         }
         .padding(.vertical, 6)
         .sheet(item: $refreshing) { report in
