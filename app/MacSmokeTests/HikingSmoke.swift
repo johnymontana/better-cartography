@@ -14,9 +14,11 @@ extension Journey {
         let manager = NSDocumentController.shared
         defer { if manager.documents.contains(document) { document.close() } }
         let engine = document.engine
-        _ = try engine.setCrs(crs: "EPSG:4326")
-        try engine.setViewExtent(extent: .init(minX: -100, minY: 40.49555, maxX: -99.99555, maxY: 40.5))
-        document.consumeNativeHistory()
+        try nativeEdit(document) {
+            _ = try engine.setCrs(crs: "EPSG:4326")
+            try engine.setViewExtent(extent: .init(minX: -100, minY: 40.49555, maxX: -99.99555, maxY: 40.5))
+            document.registerEngineUndo(actionName: "Set hiking map view")
+        }
         document.state.refresh(from: engine)
         let prompt = "Make a hiking map for this valley with trails, landmarks, contour lines and a key. I want a printable page."
         var script: [FakeTurn] = []
@@ -145,8 +147,10 @@ extension Journey {
             XCTAssertEqual(draft.layer.rows, UInt64(count))
             draft.include = true
             draft.accepted = true
-            let publication = try XCTUnwrap(model.add())
-            await publication.value
+            try await nativeAsyncEdit(document) {
+                let publication = try XCTUnwrap(model.add())
+                await publication.value
+            }
             XCTAssertNil(model.message)
             try await wait("Read \(file)") { !card.layers.isEmpty && window.attachedSheet == nil }
             let id = try XCTUnwrap(card.layers.first?.id)
@@ -159,7 +163,9 @@ extension Journey {
         let projection = try XCTUnwrap(chat.projectionReview)
         await projection.check(document: document, chat: chat, analysis: true)
         XCTAssertTrue(projection.message?.contains("scale error") == true, projection.message ?? "No measurement check")
-        XCTAssertTrue(document.performEngineEdit("Choose UTM 14N") { try $0.setCrs(crs: "EPSG:26914") })
+        try nativeEdit(document) {
+            XCTAssertTrue(document.performEngineEdit("Choose UTM 14N") { try $0.setCrs(crs: "EPSG:26914") })
+        }
 
         try await run(.terrain)
         let source = repo.appending(path: "testdata/catalog-fixtures/raster/dem-4269-1as.tif")
@@ -171,29 +177,38 @@ extension Journey {
         dem.confirmed = true
         await dem.prepare()?.value
         XCTAssertNotNil(dem.prepared, dem.problem ?? "Missing grid")
-        await dem.add()?.value
+        try await nativeAsyncEdit(document) {
+            let publication = try XCTUnwrap(dem.add(), dem.problem ?? "Cannot add elevation")
+            await publication.value
+        }
         try await wait("Verify prepared DEM") { !intake.layers.isEmpty && window.attachedSheet == nil }
         let elevation = try XCTUnwrap(intake.layers.first?.id)
         let bounds = try XCTUnwrap(engine.dataExtent())
-        if bounds != engine.viewExtent() {
-            XCTAssertTrue(document.performEngineEdit("Fit hiking inputs", onError: { XCTFail(String(describing: $0)) }) {
-                try $0.setViewExtent(extent: bounds)
-                return true
-            })
+        try nativeEdit(document) {
+            if bounds != engine.viewExtent() {
+                XCTAssertTrue(document.performEngineEdit("Fit hiking inputs", onError: { XCTFail(String(describing: $0)) }) {
+                    try $0.setViewExtent(extent: bounds)
+                    return true
+                })
+            }
         }
         try await confirm(.elevation, elevation)
         guide.interval = "20"
         try await run(.contours)
         let contour = try XCTUnwrap(chat.contourReview)
         await contour.prepare(document: document, chat: chat)
-        XCTAssertTrue(contour.add(document: document, chat: chat), contour.message ?? "No contours")
+        try nativeEdit(document) {
+            XCTAssertTrue(contour.add(document: document, chat: chat), contour.message ?? "No contours")
+        }
         let lines = try XCTUnwrap(contour.resultID)
         let index = try engine.queryTable(layerId: lines, query: .init(offset: 0, limit: 1, sort: nil,
             filter: "is_index AND elevation_m = 1600"))
         XCTAssertGreaterThan(index.total, 0)
-        for id in [trail, sites] {
-            let end = engine.listLayers().filter { $0.parentId == nil }.count
-            _ = document.performEngineEdit("Place above contours") { try $0.moveLayer(id: id, parentId: nil, index: UInt32(end - 1)) }
+        try nativeEdit(document) {
+            for id in [trail, sites] {
+                let end = engine.listLayers().filter { $0.parentId == nil }.count
+                _ = document.performEngineEdit("Place above contours") { try $0.moveLayer(id: id, parentId: nil, index: UInt32(end - 1)) }
+            }
         }
         try await confirm(.elevation, elevation)
         try await confirm(.contours, lines)
@@ -207,16 +222,18 @@ extension Journey {
         XCTAssertTrue(chat.hike === guide)
         XCTAssertNil(chat.workflow, "The hiking design must not also offer a separate PNG workflow")
         try capture(window, "hiking-design")
-        await proposal.apply()
+        try await nativeAsyncEdit(document) { await proposal.apply() }
         XCTAssertTrue(chat.hike === guide)
         XCTAssertNil(chat.workflow)
         try await confirm(.trails, trail)
         try await confirm(.sites, sites)
         let independent = guide.inputs[.contours]
-        XCTAssertTrue(document.performEngineEdit("Edit the trail") { engine in
-            try engine.setColumn(layerId: trail, name: "name", expr: "CASE WHEN trail_id = 'T1' THEN 'High path' ELSE name END")
-            return true
-        })
+        try nativeEdit(document) {
+            XCTAssertTrue(document.performEngineEdit("Edit the trail") { engine in
+                try engine.setColumn(layerId: trail, name: "name", expr: "CASE WHEN trail_id = 'T1' THEN 'High path' ELSE name END")
+                return true
+            })
+        }
         try await wait("Recheck trail") { !guide.reading }
         await guide.check(document: document, chat: chat)
         XCTAssertNil(guide.inputs[.trails])
@@ -234,17 +251,25 @@ extension Journey {
         try await document.synchronizeAgentContext(attachSelection: false)
         try await rendered(document, "hiking-map", terrainIDs: [elevation])
 
+        // The engine refuses agent page commits during a native Undo group.
+        // The synthetic clicks above can otherwise share one AppKit event.
+        let undo = try XCTUnwrap(document.undoManager)
+        XCTAssertEqual(undo.groupingLevel, 0)
         let layoutRevision = engine.revision()
         try await run(.layout)
         let question = try XCTUnwrap(chat.question, chat.rows.last?.text ?? "Missing page review")
         XCTAssertEqual(question.options, ["Set up page", "Cancel"])
         XCTAssertTrue(question.question.contains("210 × 297 mm"))
         XCTAssertEqual(engine.revision(), layoutRevision)
+        XCTAssertEqual(undo.groupingLevel, 0, "A native Undo group would block page setup")
         AgentQuestionOptions(model: chat, question: question).choose("Set up page")
         try await wait("Approve hiking page") { !chat.busy }
         let status = chat.unavailable ?? chat.rows.last?.text ?? chat.activity
         try log("Hiking page setup \(chat.stage), revision \(layoutRevision) → \(engine.revision()). \(status)")
-        let frame = try XCTUnwrap(chat.pageResult, status)
+        let operation = chat.rows.last {
+            $0.kind == .verified && ($0.text.hasPrefix("page.tree.add:") || $0.text.hasPrefix("art.frame.add:"))
+        }
+        let frame = try XCTUnwrap(chat.pageResult, status + " " + (operation?.text ?? "No page edit observed"))
         XCTAssertEqual(frame.revision, layoutRevision + 2, "Expected a new page and a new frame")
         chat.includesSelection = includeSelection
         try await wait("Open hiking layout") { frame.isCurrent(document) }
@@ -291,30 +316,34 @@ extension Journey {
         let layout = try XCTUnwrap(controller.layoutWorkspace?.model)
         // Manual page edits. This very short walk calls for metres. The
         // kilometre furniture preset would give an inappropriate scale bar.
-        XCTAssertTrue(layout.setFrameBox(frame.frameID, .init(origin: [62, 84], size: [470, 565]), actionName: "Make room for key"))
-        XCTAssertTrue(layout.setFrame(frame.frameID, .scale(2800), actionName: "Review print scale"))
-        for (y, title, size) in [(46, "Fictional Valley", 24), (68, "Practice walk   /   1:2,800   /   Contours 20 m", 11),
-                                 (776, "Trails, landmarks and sample DEM: Better Cartography, CC0", 10),
-                                 (797, "Synthetic exercise only. Do not use for navigation.", 10)] {
-            XCTAssertTrue(document.performEngineEdit("Add map text") { engine in
-                _ = try engine.artAddText(pageId: frame.pageID,
-                    specJson: #"{"at_pt":[62,\#(y)],"content":"\#(title)","font":{"family":"Helvetica","size_pt":\#(size)}}"#)
+        try nativeEdit(document) {
+            XCTAssertTrue(layout.setFrameBox(frame.frameID, .init(origin: [62, 84], size: [470, 565]), actionName: "Make room for key"))
+            XCTAssertTrue(layout.setFrame(frame.frameID, .scale(2800), actionName: "Review print scale"))
+            for (y, title, size) in [(46, "Fictional Valley", 24), (68, "Practice walk   /   1:2,800   /   Contours 20 m", 11),
+                                     (776, "Trails, landmarks and sample DEM: Better Cartography, CC0", 10),
+                                     (797, "Synthetic exercise only. Do not use for navigation.", 10)] {
+                XCTAssertTrue(document.performEngineEdit("Add map text") { engine in
+                    _ = try engine.artAddText(pageId: frame.pageID,
+                        specJson: #"{"at_pt":[62,\#(y)],"content":"\#(title)","font":{"family":"Helvetica","size_pt":\#(size)}}"#)
+                    return true
+                })
+            }
+            XCTAssertTrue(document.performEngineEdit("Link legend to walking map") { engine in
+                _ = try engine.pageLegendAdd(pageId: frame.pageID, specJson:
+                    #"{"name":"Key","frame":"\#(frame.frameID)","columns":2,"at_pt":[62,666],"heading":"Walking map key","entries_policy":"visible_in_frame"}"#)
                 return true
             })
         }
-        XCTAssertTrue(document.performEngineEdit("Link legend to walking map") { engine in
-            _ = try engine.pageLegendAdd(pageId: frame.pageID, specJson:
-                #"{"name":"Key","frame":"\#(frame.frameID)","columns":2,"at_pt":[62,666],"heading":"Walking map key","entries_policy":"visible_in_frame"}"#)
-            return true
-        })
         let key = try XCTUnwrap(layout.pageItems.first { $0.kind == .legend })
         let rows = try XCTUnwrap(JSONValue.parse(engine.pageLegendGet(artId: key.id))["entries"]?.arrayValue)
-        for (role, label) in [(AgentHikingGuide.Role.trails, "Trail"), (.sites, "Landmark")] {
-            let source = try XCTUnwrap(guide.inputs[role]?.id)
-            let id = try XCTUnwrap(rows.first { $0["id"]?["layer_id"] == .string(source) }?["id"])
-            let settings = try JSONSerialization.jsonObject(with: Data(id.jsonText.utf8))
-            XCTAssertTrue(layout.editLegend(key.id, revision: engine.revision(),
-                action: ["op": "set", "entry_id": settings, "label": label], name: "Name \(label) swatch"))
+        try nativeEdit(document) {
+            for (role, label) in [(AgentHikingGuide.Role.trails, "Trail"), (.sites, "Landmark")] {
+                let source = try XCTUnwrap(guide.inputs[role]?.id)
+                let id = try XCTUnwrap(rows.first { $0["id"]?["layer_id"] == .string(source) }?["id"])
+                let settings = try JSONSerialization.jsonObject(with: Data(id.jsonText.utf8))
+                XCTAssertTrue(layout.editLegend(key.id, revision: engine.revision(),
+                    action: ["op": "set", "entry_id": settings, "label": label], name: "Name \(label) swatch"))
+            }
         }
         let legend = try JSONValue.parse(engine.pageLegendGet(artId: key.id))
         XCTAssertEqual(legend["overflow"], .array([]))
