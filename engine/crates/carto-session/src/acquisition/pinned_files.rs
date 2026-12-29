@@ -253,6 +253,49 @@ pub(super) fn strong(etag: Option<&str>) -> Option<&str> {
     })
 }
 
+/// Validate an identity-encoded slice of the exact approved object. A 200
+/// response to a partial request must never be used as a full-file fallback.
+pub(super) fn check_interval(
+    response: &HttpResponse,
+    url: &str,
+    etag: &str,
+    bytes: u64,
+    at: u64,
+    len: u64,
+) -> Result<(), SessionError> {
+    let last = at + len - 1;
+    if response.status == 412
+        || (response.status == 206 && strong(response.header("etag")) != Some(etag))
+    {
+        return Err(AcquisitionFailure::Changed {
+            location: without_query(url),
+        }
+        .into());
+    }
+    if response.status != 206 {
+        return Err(Client::failed(url, response).into());
+    }
+    let expected = format!("bytes {at}-{last}/{}", bytes);
+    if response.header("content-range") != Some(expected.as_str())
+        || response.bytes.len() as u64 != len
+        || (response.headers.contains_key("content-length")
+            && response
+                .header("content-length")
+                .and_then(|v| v.parse::<u64>().ok())
+                != Some(len))
+        || (response.headers.contains_key("content-encoding")
+            && !response
+                .header("content-encoding")
+                .is_some_and(|s| s.eq_ignore_ascii_case("identity")))
+    {
+        return Err(AcquisitionFailure::Verify {
+            reason: "Invalid pinned byte range or encoding.".into(),
+        }
+        .into());
+    }
+    Ok(())
+}
+
 /// `Retry-After` in whole seconds (the HTTP-date form is not read).
 fn retry_after(response: &HttpResponse) -> Option<u64> {
     response.header("retry-after")?.parse().ok()
@@ -281,6 +324,15 @@ impl Client<'_> {
         self.send_as(cx, request, false, true)
     }
 
+    /// A conditional interval. Refuse 200 at the headers, before any body.
+    pub(super) fn send_partial(
+        &self,
+        cx: &StageContext<'_>,
+        request: HttpRequest<'_>,
+    ) -> Result<HttpResponse, SessionError> {
+        self.retry(cx, request, false, |cx, req| cx.fetch_partial(req))
+    }
+
     fn send_as(
         &self,
         cx: &StageContext<'_>,
@@ -288,15 +340,27 @@ impl Client<'_> {
         head: bool,
         same_origin: bool,
     ) -> Result<HttpResponse, SessionError> {
+        self.retry(cx, request, head, |cx, req| {
+            if head {
+                cx.head(req)
+            } else if same_origin {
+                cx.fetch_same_origin(req)
+            } else {
+                cx.fetch(req)
+            }
+        })
+    }
+
+    fn retry(
+        &self,
+        cx: &StageContext<'_>,
+        request: HttpRequest<'_>,
+        head: bool,
+        send: impl Fn(&StageContext<'_>, HttpRequest<'_>) -> Result<HttpResponse, SessionError>,
+    ) -> Result<HttpResponse, SessionError> {
         let mut throttled = 0;
         loop {
-            let response = if head {
-                cx.head(request)?
-            } else if same_origin {
-                cx.fetch_same_origin(request)?
-            } else {
-                cx.fetch(request)?
-            };
+            let response = send(cx, request)?;
             match response.status {
                 429 => {
                     let wait = retry_after(&response);
@@ -380,6 +444,9 @@ impl Client<'_> {
     ) -> Result<Probe, SessionError> {
         let response = self.send(cx, self.request(cx, location, 0), true)?;
         let (response, length) = if matches!(response.status, 403 | 405 | 501) {
+            if cap.is_none() {
+                return super::cog::probe_window(cx, self, location);
+            }
             self.range_probe(cx, location)?
         } else {
             let length = response

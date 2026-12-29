@@ -95,6 +95,10 @@ struct LayerSourceSection: View {
                 .disabled(text == nil)
                 .help(text == nil ? "No attribution given by the descriptor" : "Copy “\(text ?? "")”")
             }
+            if report.snapshot.providerId == "gebco" {
+                GebcoSourceSection(engine: document.engine, layerID: report.layerId,
+                                   redistribution: report.rights?.redistribution).id(key)
+            }
             LayerOfflineSection(document: document, layerID: report.layerId)
         }
         .padding(12)
@@ -123,6 +127,11 @@ enum LayerSourceText {
             ("Requested area", CatalogText.area(s.requestedArea)),
             ("Delivered", delivered(s)),
         ]
+        for tile in s.resolvedAssets.compactMap({ $0.item?.survey }) {
+            let footprint = tile.footprint
+            rows.append(("Survey", "\(footprint.projectId) · UTM \(footprint.utmZone)N · x\(footprint.x)y\(footprint.y)"))
+            rows.append(("Reported period", "\(tile.acquiredFrom) – \(tile.acquiredThrough). \(tile.timeBasis)"))
+        }
         if let review = report.releaseReview {
             rows.append(("Edition review", review.message))
             rows.append(("Checked", CatalogText.date(review.checkedOn)))

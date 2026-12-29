@@ -14,6 +14,12 @@ final class CatalogJobModel {
     private(set) var live: JobRecord?
     /// The last one that ended.
     private(set) var last: JobRecord?
+    // Read only the identity fields once, even for a large asset inventory.
+    private struct Receipt: Decodable {
+        struct Source: Decodable { let datasetId, planId: String }
+        let snapshot: Source
+    }
+    private var receipt: Receipt?
     @ObservationIgnored private weak var document: MapDocument?
     @ObservationIgnored private var subscription: UUID?
     @ObservationIgnored private var relay: Relay?
@@ -25,6 +31,19 @@ final class CatalogJobModel {
 
     init(document: MapDocument) {
         self.document = document
+    }
+
+    // The selection and plan can change before the job finishes. Only
+    // label the job returned for this particular offline Add as bundled.
+    private var bundledJobID: String?
+
+    func rememberLaunch(_ id: String, plan: CatalogAcquisitionPlan) {
+        bundledJobID = plan.usesBundledSolent ? id : nil
+    }
+
+    func presentation(for record: JobRecord, stages: [String]) -> NetworkJobPresentation? {
+        NetworkJobPresentation(record: record, stages: stages,
+                               bundled: record.id == bundledJobID && record.operationId == NetworkJobPresentation.operationID)
     }
 
     /// Follow the engine's job events, then read its current jobs, so a job
@@ -58,19 +77,29 @@ final class CatalogJobModel {
         TransferKey(planId: planId, live: live?.id, last: last?.id)
     }
 
+    /// Add changes the plan revision. Match a successful receipt to the
+    /// dataset instead, keeping Stop and failures available across selections.
+    func cardRecord(for datasetId: String?,
+                    operations: Set<String> = [NetworkJobPresentation.operationID]) -> JobRecord? {
+        guard let record = live ?? last, let operation = record.operationId,
+              operations.contains(operation) else { return nil }
+        if operation == NetworkJobPresentation.operationID, record.state == .completed {
+            guard let datasetId, receipt?.snapshot.datasetId == datasetId else { return nil }
+        }
+        return record
+    }
+
     /// A successful Add advances the revision, so the current plan will
     /// already be different. Read actual storage only for the completed job.
     func completedTransfer(_ job: JobRecord) async -> CatalogTransferStatus? {
-        struct Result: Decodable { var snapshot: CatalogSourceSnapshot }
-        guard let document, job.state == .completed, let json = job.resultJson,
-              let result = try? CatalogJSON.decode(Result.self, from: json) else { return nil }
+        guard let document, job.state == .completed, last?.id == job.id, let receipt else { return nil }
         let engine = document.engine
-        let id = result.snapshot.planId
+        let id = receipt.snapshot.planId
         let status = await Task.detached(priority: .utility) {
             try? CatalogJSON.decode(CatalogTransferStatus.self, from: engine.catalogTransferStatus(planId: id))
         }.value
         guard let status,
-              status.verifiedDelivery(plan: id, job: job.id, role: result.snapshot.datasetId,
+              status.verifiedDelivery(plan: id, job: job.id, role: receipt.snapshot.datasetId,
                                       revision: engine.revision(), acceptedJobs: []) != nil,
               !Task.isCancelled else { return nil }
         return status
@@ -102,6 +131,10 @@ final class CatalogJobModel {
             ended.insert(record.id)
             sequences[record.id] = nil
             if live?.id == record.id || live == nil { live = nil }
+            receipt = nil
+            if operation == NetworkJobPresentation.operationID, record.state == .completed, let json = record.resultJson {
+                receipt = try? CatalogJSON.decode(Receipt.self, from: json)
+            }
             last = record
             if let document { document.activeChat?.workflowJob(record, document: document) }
         }

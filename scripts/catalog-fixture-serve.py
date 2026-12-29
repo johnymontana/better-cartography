@@ -25,6 +25,7 @@ import argparse
 import hashlib
 import hmac
 import http.server
+import json
 import re
 import socketserver
 import sys
@@ -32,6 +33,28 @@ import time
 from pathlib import Path
 
 PACK = Path(__file__).resolve().parent.parent / "testdata" / "catalog-fixtures"
+
+
+SURVEY = PACK.parent / "terrain" / "usgs-project"
+PRODUCTS = "/api/v1/products"
+PROJECTS = "/StagedProducts/Elevation/1m/Projects/"
+
+
+def survey_fixture(route, port):
+    """Only the fixed two-survey Boulder replay is available, in reverse order."""
+    listing = json.loads((SURVEY / "products.json").read_text(encoding="utf-8"))
+    items = listing["items"][1::-1]
+    if route == PRODUCTS:
+        return json.dumps({"total": 2, "errors": [], "items": items}).replace(
+            "{{base}}", f"http://127.0.0.1:{port}").encode()
+    for item in items:
+        tile = item["downloadURL"].removeprefix("{{base}}")
+        metadata = tile.replace("/TIFF/", "/metadata/").replace(".tif", ".xml")
+        if route == metadata:
+            return (SURVEY / metadata.rsplit("/", 1)[-1]).read_bytes()
+        if route == tile and item["sourceId"] == "69c20ed7b66b01d6ebf33c9a":
+            return (SURVEY / "x47y443.tif").read_bytes().ljust(item["sizeInBytes"], b"\0")
+    return None
 
 
 KEYED = "/keyed/"
@@ -44,6 +67,12 @@ def handler(rate: int, key):
 
         def resolve(self):
             route = self.path.split("?", 1)[0]
+            self.survey = route == PRODUCTS or route.startswith(PROJECTS)
+            if self.survey:
+                body = survey_fixture(route, self.server.server_port)
+                if body is None:
+                    self.send_error(404)
+                return body
             if route.startswith(KEYED):
                 sent = self.headers.get("Authorization", "")
                 if key is None or not hmac.compare_digest(sent.encode(), f"Bearer {key}".encode()):
@@ -98,7 +127,7 @@ def handler(rate: int, key):
             status, start, end = self.span(body)
             if not self.headers_for(body, status, start, end):
                 return
-            step = max(1, rate // 10)
+            step = 262144 if self.survey else max(1, rate // 10)
             try:
                 for offset in range(start, end, step):
                     self.wfile.write(body[offset:min(offset + step, end)])
