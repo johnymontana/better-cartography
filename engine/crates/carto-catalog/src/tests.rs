@@ -223,6 +223,28 @@ fn every_known_licence_has_name_and_attribution() {
 }
 
 #[test]
+fn natural_earth_city_points_rank_populated_places_before_region_labels() {
+    let page = search("I need city points from Natural Earth.");
+    let mut scales = BTreeSet::new();
+    for hit in page.hits.iter().take(3) {
+        assert!(
+            hit.matched
+                .iter()
+                .any(|reason| reason.field == "keywords" && reason.term == "city")
+        );
+        scales.insert(hit.dataset_id.as_str());
+    }
+    assert_eq!(
+        scales,
+        BTreeSet::from([
+            "natural-earth.ne_10m_populated_places",
+            "natural-earth.ne_50m_populated_places",
+            "natural-earth.ne_110m_populated_places",
+        ])
+    );
+}
+
+#[test]
 fn search_explains_matches_and_lists_all_on_empty_text() {
     let page = search("buildings");
     let first = &page.hits[0];
