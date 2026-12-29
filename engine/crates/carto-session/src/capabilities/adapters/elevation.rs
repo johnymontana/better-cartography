@@ -141,4 +141,47 @@ mod tests {
         );
         assert!(server.requests().is_empty());
     }
+
+    #[test]
+    fn boulder_choices_require_approval_and_hide_query_credentials() {
+        use crate::tnm::tests::{route, session_at};
+        use carto_testkit::catalog::{
+            server::{FaultServer, Resource},
+            usgs_project as fx,
+        };
+        let server = FaultServer::start();
+        let path = route(&server, "3dep-1m", fx::NEAR, 0);
+        fx::serve(&server, &path, false, false);
+        let mut page = fx::products(&server);
+        for item in page["items"].as_array_mut().unwrap() {
+            for key in ["downloadURL", "metaUrl"] {
+                item[key] =
+                    format!("{}?token=never-in-history", item[key].as_str().unwrap()).into();
+            }
+        }
+        server.set_resource(
+            &path,
+            Resource::new(
+                serde_json::to_vec(&page).unwrap(),
+                r#""tnm""#,
+                "application/json",
+            ),
+        );
+        let mut s = session_at(&server, fx::NEAR);
+        let request =
+            InvokeRequest::new(QUERY, json!({"dataset_id":fx::DATASET,"area":"map_extent"}));
+        assert!(matches!(
+            s.invoke(request.clone()),
+            Outcome::NeedsApproval { .. }
+        ));
+        assert!(server.requests().is_empty());
+        let outcome = crate::capabilities::conformance::invoke_approved(&mut s, request);
+        let text = outcome.to_json();
+        assert!(!text.contains("never-in-history"));
+        assert!(
+            text.contains(fx::PROJECT) && text.contains(fx::OTHER) && text.contains("NAVD88"),
+            "{text}"
+        );
+        assert!(s.list_layers().is_empty());
+    }
 }

@@ -81,6 +81,12 @@ pub(super) const ROWS: &[Capability] = &[Capability {
     undoable: false,
     owner: "#354",
     tests: &[
+        "boulder_choices_require_approval_and_hide_query_credentials",
+        "boulder_requires_an_explicit_project_and_keeps_the_exact_choice",
+        "boulder_interrupt_resumes_verified_blocks_with_identical_seam_and_halo",
+        "boulder_refuses_vertical_conflicts_gaps_and_ignored_ranges",
+        "catalog_cli_boulder_project_choice_and_refusal",
+        "catalog_ffi_boulder_project_choice_and_refusal",
         "catalog_elevation_products_query_matches_session_after_approval",
         "catalog_elevation_products_query_unapproved_makes_no_request",
         "tnm_query_pages_until_total",

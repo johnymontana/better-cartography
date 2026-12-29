@@ -422,4 +422,64 @@ mod tests {
         let found: carto_session::ElevationProductSearch = serde_json::from_str(&out[0]).unwrap();
         assert_eq!(found.total, 3);
     }
+    #[test]
+    fn catalog_cli_boulder_project_choice_and_refusal() {
+        use carto_testkit::catalog::{server::FaultServer, usgs_project as fx};
+        let server = FaultServer::start();
+        let base = server.base_url();
+        let [west, south, east, north] = fx::NEAR;
+        let area = carto_session::GeographicBounds {
+            west,
+            south,
+            east,
+            north,
+        };
+        let path = carto_session::tnm_products_url("/api/v1/products", fx::TNM, &area, 0);
+        fx::serve(&server, &path, true, false);
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("Boulder.bcarto");
+        let mut s = Session::new("Boulder");
+        s.set_crs("EPSG:4326").unwrap();
+        s.save_package(&package).unwrap();
+        let mut args = vec![
+            "query",
+            package.to_str().unwrap(),
+            "--dataset",
+            fx::DATASET,
+            "--area",
+            "place",
+            "--place-bounds",
+            "-105.34254,39.99389,-105.34105,39.99503",
+            "--tnm-base-url",
+            &base,
+        ];
+        let options = run_lines(&args).unwrap().join("\n");
+        assert!(
+            options.contains(fx::PROJECT)
+                && options.contains(fx::OTHER)
+                && options.contains("NAVD88")
+        );
+        args[0] = "add";
+        assert!(run_lines(&args).is_err());
+        assert!(server.requests().iter().all(|r| !r.route.ends_with(".tif")));
+        server.set_resource(&fx::route(443, fx::PROJECT, false), fx::tile(443));
+        args.extend(["--project-id", fx::PROJECT, "--utm-zone", "13"]);
+        let added = run_lines(&args).unwrap();
+        assert!(added.iter().any(|l| l.starts_with("added ")));
+        drop(server);
+        let reopened = Session::open_package(&package).unwrap();
+        let source = reopened
+            .layer_source(&reopened.list_layers()[0].id)
+            .unwrap()
+            .unwrap();
+        let tile = source.snapshot.resolved_assets[0]
+            .item
+            .as_ref()
+            .unwrap()
+            .survey
+            .as_ref()
+            .unwrap();
+        assert_eq!(tile.footprint.project_id, fx::PROJECT);
+        assert_eq!(tile.acquired_from, "2023-07-26");
+    }
 }

@@ -635,7 +635,7 @@ fn candidate(
     };
     let url = without_query(&url);
     let Ok(parsed) = url::Url::parse(&url) else {
-        return Err(exclude(format!("{url} is not a URL")));
+        return Err(exclude("malformed product URL".into()));
     };
     if !authority_matches(&url, &p.destination_host) {
         return Err(exclude(format!(
@@ -643,6 +643,13 @@ fn candidate(
             parsed.host_str().unwrap_or("no host"),
             p.destination_host
         )));
+    }
+    if p.dataset_id == carto_catalog::PROJECT_1M
+        && (!url.starts_with(&p.prefix)
+            || url.contains(['%', '\\', '@'])
+            || url.split('/').any(|part| part == "." || part == ".."))
+    {
+        return Err(exclude("unexpected project tile path".into()));
     }
     let path = parsed.path().to_string();
     if !path.to_ascii_lowercase().ends_with(".tif") {
@@ -678,7 +685,7 @@ fn candidate(
         (crs, cell)
     };
     Ok(ElevationCandidate {
-        source_id: id,
+        source_id: id.clone(),
         title,
         publication_date: text(item, "publicationDate"),
         last_updated: text(item, "lastUpdated"),
@@ -686,7 +693,12 @@ fn candidate(
         size_bytes: item.get("sizeInBytes").and_then(Value::as_u64),
         bounds,
         format: text(item, "format").unwrap_or_else(|| "GeoTIFF".into()),
-        metadata_url: text(item, "metaUrl").map(|u| without_query(&u)),
+        metadata_url: text(item, "metaUrl")
+            .map(|u| without_query(&u))
+            .filter(|url| {
+                p.dataset_id != carto_catalog::PROJECT_1M
+                    || url == &format!("https://www.sciencebase.gov/catalog/item/{id}")
+            }),
         cell,
         horizontal_crs,
         native_resolution: product.native_resolution.to_string(),

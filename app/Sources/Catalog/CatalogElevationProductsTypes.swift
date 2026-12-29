@@ -13,6 +13,7 @@ struct CatalogAssetItem: Codable, Equatable, Sendable {
     var published: String?
     var updated: String?
     var metadataUrl: String?
+    var survey: CatalogSurveyTile?
 }
 
 /// One product The National Map listed for the area.
@@ -26,6 +27,7 @@ struct CatalogElevationCandidate: Codable, Equatable, Sendable, Identifiable {
     var bounds: CatalogGeographicBounds
     var format: String
     var metadataUrl: String?
+    var survey: CatalogSurveyTile?
     var cell: String?
     var horizontalCrs: String
     var nativeResolution: String
@@ -69,6 +71,8 @@ struct CatalogElevationProductSearch: Codable, Equatable, Sendable {
     var requestUrl: String
     var total: UInt64
     var candidates: [CatalogElevationCandidate]
+    var surveys: [CatalogSurveyChoice]?
+    var coarserAlternative: String?
     var excluded: [CatalogExcludedProduct]
     var conflicts: [CatalogSelectionConflict]
     var selection: CatalogTnmSelection?
@@ -80,6 +84,8 @@ struct CatalogElevationProductQuery: Encodable, Equatable, Sendable {
     var datasetId: String
     var area: CatalogAreaKind
     var accept: [String]
+    var projectId: String?
+    var utmZone: Int?
 }
 
 /// The one search of The National Map the catalog makes before Add (#354):
@@ -93,5 +99,45 @@ protocol CatalogElevationProductsClient: Sendable {
 extension Engine: CatalogElevationProductsClient {
     func catalogQueryElevationProducts(requestJson: String, control: ServiceDescribeControl) throws -> String {
         try catalogQueryElevationProductsCancellable(requestJson: requestJson, control: control)
+    }
+}
+
+/// The project and the nominal tile are independent identities. The
+/// reported interval is not the date TNM published its record.
+struct CatalogSurveyTile: Codable, Equatable, Sendable {
+    struct Footprint: Codable, Equatable, Sendable {
+        var projectId: String
+        var utmZone: Int
+        var x: Int
+        var y: Int
+    }
+    var footprint: Footprint
+    var acquiredFrom: String
+    var acquiredThrough: String
+    var timeBasis: String
+    var metadataLocation: String
+    var metadataSha256: String
+    var verticalReference: String
+    var verticalUnit: String
+    var objectBytes: UInt64
+}
+
+struct CatalogSurveyChoice: Codable, Equatable, Sendable, Identifiable {
+    static let dataset = "usgs.3dep-1m"
+    var projectId: String
+    var utmZone: Int
+    var horizontalCrs: String
+    var verticalReference: String
+    var verticalUnit: String
+    var acquiredFrom: String
+    var acquiredThrough: String
+    var sourceIds: [String]
+    var uncovered: [String]
+    var overlapPriority: String
+    var blocker: String?
+
+    var id: String { "\(projectId)/\(utmZone)" }
+    var period: String {
+        acquiredFrom.isEmpty ? "Period unverified" : "\(acquiredFrom) – \(acquiredThrough)"
     }
 }

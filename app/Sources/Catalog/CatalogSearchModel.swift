@@ -113,6 +113,11 @@ final class CatalogSearchModel {
     @ObservationIgnored private var sceneControl: ServiceDescribeControl?
     @ObservationIgnored private var sceneSequence: UInt64 = 0
     @ObservationIgnored private var imageryDatasetId: String?
+    private(set) var surveySearch: CatalogElevationProductSearch?
+    private(set) var surveyError: String?
+    private(set) var findingSurveys = false
+    @ObservationIgnored private var surveyControl: ServiceDescribeControl?
+
     /// A WMS/WMTS dataset's options (#348); each change plans again.
     var ogcImagery = CatalogOgcImageryRequest() { didSet { if ogcImagery != oldValue { replan() } } }
 
@@ -264,7 +269,16 @@ final class CatalogSearchModel {
         }
     }
 
+    private var requiresSurveyChoice: Bool {
+        guard selectedDatasetId == CatalogSurveyChoice.dataset else { return false }
+        guard !findingSurveys, let found = surveySearch, found.stored,
+              let selection = found.selection, let plan, found.area.bounds == plan.area.bounds,
+              plan.release.id == selection.release.id else { return true }
+        return false
+    }
+
     var canAdd: Bool {
+        guard !requiresSurveyChoice else { return false }
         guard let plan, planError == nil, !isPlanning, plan.acquirable, plan.blockers.isEmpty else { return false }
         return launcher.availability == .available
     }
@@ -274,6 +288,7 @@ final class CatalogSearchModel {
     /// is selected.
     var addDisabledReason: String? {
         if let planError { return planError }
+        if requiresSurveyChoice { return "Find surveys and choose a project for this area." }
         guard let plan else { return nil }
         if let blocker = plan.blockers.first { return blocker.reason }
         if case .notInThisBuild(let reason) = launcher.availability { return reason }
@@ -352,6 +367,7 @@ final class CatalogSearchModel {
     /// Select a dataset: describe it, then plan it for the chosen area.
     func select(_ datasetId: String?) {
         guard datasetId != selectedDatasetId || (datasetId != nil && descriptor?.id != datasetId) else { return }
+        resetSurvey()
         selectedDatasetId = datasetId
         selectSequence &+= 1
         let sequence = selectSequence
@@ -387,6 +403,7 @@ final class CatalogSearchModel {
 
     func chooseArea(_ kind: CatalogAreaKind) {
         guard kind != areaKind else { return }
+        resetSurvey()
         areaKind = kind
         search()
         replan()
@@ -395,6 +412,7 @@ final class CatalogSearchModel {
     /// Current view: a snapshot of what the map shows now, kept until chosen
     /// again; panning later never changes it.
     func chooseCurrentView() {
+        resetSurvey()
         let e = document.state.extent
         areaKind = .currentView(extent: CatalogBbox(minX: e.minX, minY: e.minY, maxX: e.maxX, maxY: e.maxY))
         search()
@@ -481,6 +499,58 @@ final class CatalogSearchModel {
               document.catalogJobs.live == nil else { return nil }
         do { addError = nil; return try launcher.restart(planJson: planJSON, priorJobId: id) }
         catch { addError = CatalogText.message(error); return nil }
+    }
+
+    // MARK: USGS 1 m project selection
+
+    /// Find and Choose are separate authorized searches. Recheck metadata
+    /// for the exact chosen id and zone, then preview the returned selection.
+    func findSurveys(choosing choice: CatalogSurveyChoice? = nil) {
+        guard selectedDatasetId == CatalogSurveyChoice.dataset, !findingSurveys else { return }
+        if let choice {
+            guard choice.blocker == nil, surveySearch?.surveys?.contains(choice) == true else { return }
+        }
+        let control = ServiceDescribeControl()
+        surveyControl = control
+        surveyError = nil
+        findingSurveys = true
+        surveySearch = nil
+        let query = CatalogElevationProductQuery(datasetId: CatalogSurveyChoice.dataset, area: areaKind,
+                                                 accept: [], projectId: choice?.projectId, utmZone: choice?.utmZone)
+        let engine = document.engine
+        track { [weak self] in
+            let reply: Result<CatalogElevationProductSearch, Error>
+            do {
+                let json = try CatalogJSON.encodeText(query)
+                let text = try await Task.detached {
+                    try engine.catalogQueryElevationProducts(requestJson: json, control: control)
+                }.value
+                reply = .success(try CatalogJSON.decode(CatalogElevationProductSearch.self, from: text))
+            } catch { reply = .failure(error) }
+            guard let self, !control.isCancelled(), self.surveyControl === control,
+                  self.selectedDatasetId == query.datasetId, self.areaKind == query.area else { return }
+            self.surveyControl = nil
+            self.findingSurveys = false
+            switch reply {
+            case .success(let found):
+                self.surveySearch = found
+                await self.performPlan()
+            case .failure(let error):
+                self.surveyError = CatalogText.message(error)
+            }
+        }
+    }
+
+    func cancelSurveySearch() {
+        surveyControl?.cancel()
+        surveyControl = nil
+        findingSurveys = false
+    }
+
+    private func resetSurvey() {
+        cancelSurveySearch()
+        surveySearch = nil
+        surveyError = nil
     }
 
     // MARK: STAC scenes (#347)
