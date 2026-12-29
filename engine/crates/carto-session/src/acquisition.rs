@@ -1220,6 +1220,12 @@ impl Session {
             (expected.attribution != plan.attribution, "attribution"),
             (expected.destination != plan.destination, "destination"),
             (expected.transfer != plan.transfer, "transfer budget"),
+            (
+                expected.provider_id == "osm"
+                    && expected.estimates.download_bytes.value
+                        != plan.estimates.download_bytes.value,
+                "whole PBF size",
+            ),
             (expected.stages != plan.stages, "stages"),
             (expected.release != plan.release, "release"),
             (expected.provider_id != plan.provider_id, "provider"),

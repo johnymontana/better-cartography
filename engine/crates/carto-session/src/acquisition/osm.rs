@@ -229,9 +229,10 @@ pub(super) fn prepare(
         duplicate_ids: Vec::new(),
         delivered_count: Some(stats.features),
         delivered_detail: Some(format!(
-            "OSM {preset} · {} incomplete relations · {} missing or unsupported members · {} dropped features · {} version conflicts",
+            "OSM {preset} · {} incomplete relations · {} missing or unsupported members · {} invalid ways · {} dropped features · {} version conflicts",
             stats.incomplete_relations,
             stats.missing_members,
+            stats.invalid_ways,
             stats.dropped,
             stats.version_conflicts
         )),
