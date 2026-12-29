@@ -22,9 +22,12 @@ final class CatalogNaturalEarthSmoke: XCTestCase {
         let controller = try XCTUnwrap(document.windowControllers.first as? MapWindowController)
         let window = try XCTUnwrap(controller.window)
         NSApp.activate()
-        window.setContentSize(NSSize(width: 1440, height: 960))
         document.showWindows()
         window.makeKeyAndOrderFront(nil)
+        // Resize after the first display so the compact inspector does not
+        // cover the scale comparison on a small runner screen.
+        window.setContentSize(NSSize(width: 1440, height: 960))
+        XCTAssertGreaterThanOrEqual(window.frame.width, MapShellLayout.inspectorCollapseWidth)
         // This is a full-world sheet. The default Web Mercator projection
         // cannot include either pole and correctly refuses those bounds.
         guard document.performEngineEdit("Change Projection", onError: { XCTFail(String(describing: $0)) }, {
