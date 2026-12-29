@@ -60,7 +60,17 @@ public final class TurnContext: Sendable {
         var catalogLookouts = false
         var catalogHealth = false
         var catalogTransfer = false
+        var catalogDirectory = false
+        var catalogCensus = false
+        var censusGoal: String?
+        var districtOutlinesGoal: String?
+        var naturalEarthGoal: String?
+        var catalogGebco = false
         var catalogLibrary = false
+        var catalogPlaces = false
+        var catalogSurvey = false
+        var catalogTerrain = false
+        var catalogBareEarth = false
         var catalogPlanRequired = false
         var catalogNamedArea = false
         var catalogMapConfirmed = false
@@ -83,24 +93,49 @@ public final class TurnContext: Sendable {
     /// proposal, and it never adds data. Only the trusted host goal sets this
     /// latch (`requireRoute(forGoal:ranking:)`); model-authored `switch_phase`
     /// text goes through `requireProposal` alone and cannot set it.
+    var catalogDirectory: Bool { state.withLock { $0.catalogDirectory } }
+    var catalogPlaces: Bool { state.withLock { $0.catalogPlaces } }
+    var catalogNaturalEarth: Bool { state.withLock { $0.naturalEarthGoal != nil } }
     var catalogLibrary: Bool { state.withLock { $0.catalogLibrary } }
     var catalogLookouts: Bool { state.withLock { $0.catalogLookouts } }
+    var catalogGebco: Bool { state.withLock { $0.catalogGebco } }
     var catalogHealth: Bool { state.withLock { $0.catalogHealth } }
+    var catalogCensus: Bool { state.withLock { $0.catalogCensus } }
+    var catalogTerrain: Bool { state.withLock { $0.catalogTerrain } }
     var catalogTransfer: Bool { state.withLock { $0.catalogTransfer } }
+    var catalogSurvey: Bool { state.withLock { $0.catalogSurvey } }
 
     func requireCatalogPlan(forGoal request: RoutingRequest, ranking: PhaseRanking) {
         guard PhaseRouter.isCatalogDataRequest(request), ranking.catalog.manifest.row(id: "catalog.proposal.get") != nil else { return }
-        let words = PhaseRouter.catalogRequestText(request).split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        let lower = PhaseRouter.catalogRequestText(request)
+        let words = lower.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        let naturalEarth = lower.contains("natural earth") || words.contains("world") || words.contains("global")
+            || lower.range(of: #"\b(10|50|110)m\b"#, options: .regularExpression) != nil
+        let district = PhaseRouter.asksForDistrictOutlines(words)
         let asksForHealth = words.contains { ["availability", "available", "retired", "health", "registry"].contains($0) }
         let asksForLookouts = words.contains { ["gnis", "lookout", "lookouts"].contains($0) }
         state.withLock {
             if !$0.proposalRequired {
                 $0.catalogPlanRequired = true
+                if district, $0.districtOutlinesGoal == nil { $0.districtOutlinesGoal = request.text }
+                if naturalEarth, $0.naturalEarthGoal == nil { $0.naturalEarthGoal = request.text }
                 $0.catalogNamedArea = $0.catalogNamedArea || PhaseRouter.needsCatalogAreaReview(request)
+                $0.catalogPlaces = $0.catalogPlaces || PhaseRouter.asksForPlaces(request)
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
+                $0.catalogGebco = $0.catalogGebco || PhaseRouter.asksForGebcoEvidence(words)
                 $0.catalogHealth = $0.catalogHealth || asksForHealth
+                if PhaseRouter.asksForCensus(words) {
+                    $0.catalogCensus = true
+                    if $0.censusGoal == nil { $0.censusGoal = request.text }
+                }
+                $0.catalogTerrain = $0.catalogTerrain || PhaseRouter.asksForTerrain(words)
+                $0.catalogBareEarth = $0.catalogBareEarth || PhaseRouter.asksForBareEarth(words)
                 $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
+                // District outlines require a selected polygon and Overture Buildings.
+                // A generic public lookup would displace host.selection.get.
+                $0.catalogDirectory = $0.catalogDirectory || (words.contains("public") && !district)
                 $0.catalogLibrary = $0.catalogLibrary || PhaseRouter.asksForLibrary(words)
+                $0.catalogSurvey = $0.catalogSurvey || PhaseRouter.asksForSurvey(words)
             }
         }
     }
@@ -200,16 +235,53 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "style.preserve_labels", scope: row.id,
                 diagnostic: "Propose only the requested feature paint with style.simple.set. Leave labels and manual overrides intact.")
         }
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain, gebco: catalogGebco, naturalEarth: catalogNaturalEarth, census: catalogCensus, places: catalogPlaces, directory: catalogDirectory).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
-            return .denied(reasonCode: "catalog.plan_only", scope: row.id,
-                diagnostic: "A data request proposes catalog plans with catalog.proposal.get; only the user adds data, from the catalog.")
+            let diagnostic: String
+            if catalogGebco {
+                diagnostic = "Read the selected layer with catalog.gebco.describe only. No new data or export is needed."
+            } else if catalogPlaces {
+                diagnostic = "Locate offline only with catalog.place.query. Ask which candidate before the user chooses an area or label."
+            } else {
+                diagnostic = "This request can only inspect the catalog. The user adds data in Catalog."
+            }
+            return .denied(reasonCode: "catalog.plan_only", scope: row.id, diagnostic: diagnostic)
         }
-        if requiresCatalogPlan, ["catalog.proposal.get", "catalog.comparison.get"].contains(row.id),
-           state.withLock({ $0.catalogNamedArea }) {
+        if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.censusGoal }),
+           (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal {
+            return .denied(reasonCode: "catalog.census_goal", scope: row.id,
+                diagnostic: "Pass the original Census request verbatim so its geography, year and scale can be checked.")
+        }
+        // An inspection cannot silently reword a requested scale or
+        // boundary viewpoint before opening a proposal for review.
+        if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.naturalEarthGoal }),
+           (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal {
+            return .denied(reasonCode: "catalog.preserve_request", scope: row.id,
+                           diagnostic: "Propose the original Natural Earth request verbatim. Keep its scale and viewpoint.")
+        }
+        if row.id == "catalog.terrain.get", state.withLock({ $0.catalogBareEarth }) {
+            struct Request: Decodable { let bare_earth: Bool }
+            guard (try? JSONDecoder().decode(Request.self, from: Data(argumentsJSON.utf8)))?.bare_earth == true else {
+                return .denied(reasonCode: "catalog.plan_only", scope: row.id,
+                    diagnostic: "The user requested ground heights. Set bare_earth to true. Do not substitute a surface model.")
+            }
+        }
+        // “In this district” requires a selected polygon even if the user
+        // confirms the map extent for a separate named-area comparison.
+        if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.districtOutlinesGoal }) {
             let args = try? JSONValue.parse(argumentsJSON)
-            guard state.withLock({ $0.catalogMapConfirmed }), args?["area"]?.stringValue == "map_extent" else {
+            guard args?["text"]?.stringValue == goal, args?["area"]?.stringValue == "selected_polygon" else {
+                return .denied(reasonCode: "catalog.district_required", scope: row.id,
+                    diagnostic: "Keep the original request and use the selected district polygon. Ask for one if missing.")
+            }
+        } else if requiresCatalogPlan, ["catalog.proposal.get", "catalog.comparison.get", "catalog.elevation_products.query", "catalog.terrain.get"].contains(row.id),
+                  state.withLock({ $0.catalogNamedArea }) {
+            let args = try? JSONValue.parse(argumentsJSON)
+            let usesMap = row.id == "catalog.terrain.get"
+                ? args?.objectValue != nil && args?["bounds"] == nil
+                : args?["area"]?.stringValue == "map_extent"
+            guard state.withLock({ $0.catalogMapConfirmed }), usesMap else {
                 return .denied(reasonCode: "catalog.confirm_area", scope: row.id,
                     diagnostic: "Ask whether the map extent covers the named place. Use ask_user and wait for “Use map extent”, or have the user choose Area in Catalog. Never guess bounds.")
             }

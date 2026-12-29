@@ -43,6 +43,145 @@ fn has_retired_source(layers: &[carto_core::Layer], dataset: &str) -> bool {
     })
 }
 
+/// The search index keeps only eight content words and drops all-numeric
+/// tokens. Match any explicit Census constraints against the complete human
+/// request before allowing either a proposed id or an automatic choice.
+struct CensusIntent {
+    level: &'static str,
+    years: BTreeSet<u16>,
+    product: Option<&'static str>,
+    generalized: bool,
+}
+
+impl CensusIntent {
+    fn parse(text: &str) -> Result<Option<Self>, SessionError> {
+        let normalized = text.to_ascii_lowercase().replace("united states", "us");
+        let terms: BTreeSet<_> = normalized
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .collect();
+        let county = terms.contains("county") || terms.contains("counties");
+        let state = terms.contains("state") || terms.contains("states");
+        if !(county || state)
+            || !["population", "census", "geoid", "tiger"]
+                .iter()
+                .any(|t| terms.contains(t))
+        {
+            return Ok(None);
+        }
+        if county && state {
+            return Err(invalid(
+                "/text",
+                "conflict",
+                "Choose county or state boundaries for a single Census proposal.",
+            ));
+        }
+        let level = if county { "county" } else { "state" };
+        let years = terms
+            .iter()
+            .filter(|t| t.len() == 4)
+            .filter_map(|t| t.parse().ok())
+            .collect();
+        let generalized = ["generalized", "generalised", "cartographic"]
+            .iter()
+            .any(|t| terms.contains(t));
+        let mut products = BTreeSet::new();
+        if terms.contains("tiger") || terms.contains("detailed") {
+            products.insert("tiger");
+        }
+        // Check scale ratios separately so 1:5000000 is never mistaken
+        // for 1:500000. Support the short labels used by the inspector.
+        for (left, right) in normalized
+            .match_indices(':')
+            .map(|(i, _)| (&normalized[..i], &normalized[i + 1..]))
+        {
+            if left
+                .trim_end()
+                .rsplit(|c: char| !c.is_ascii_alphanumeric())
+                .next()
+                != Some("1")
+            {
+                continue;
+            }
+            let scale = right
+                .trim_start()
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != ',')
+                .next()
+                .unwrap_or_default()
+                .trim_end_matches(',');
+            products.insert(match scale {
+                "500k" | "500000" | "500,000" => "500k",
+                "5m" | "5000000" | "5,000,000" => "5m",
+                "20m" | "20000000" | "20,000,000" => "20m",
+                _ => return Err(invalid("/text","conflict","Choose one supported Census scale: 1:500,000, 1:5,000,000 or 1:20,000,000.")),
+            });
+        }
+        for product in ["500k", "5m", "20m"] {
+            if terms.contains(product) {
+                products.insert(product);
+            }
+        }
+        if products.len() > 1 || generalized && products.contains("tiger") {
+            return Err(invalid(
+                "/text",
+                "conflict",
+                "Choose detailed TIGER/Line or one generalized Census scale.",
+            ));
+        }
+        Ok(Some(Self {
+            level,
+            years,
+            product: products.first().copied(),
+            generalized,
+        }))
+    }
+}
+
+/// Match PhaseRouter.catalogRequestText: quoted names do not select a
+/// provider or require a polygon. Keep the original text in the proposal.
+fn unquoted_goal(text: &str) -> String {
+    let mut goal = String::with_capacity(text.len());
+    let mut rest = text.chars();
+    'scan: while let Some(open) = rest.next() {
+        let close = match open {
+            '“' => '”',
+            '‘' => '’',
+            '"' | '\'' | '`' => open,
+            _ => {
+                goal.push(open);
+                continue;
+            }
+        };
+        let mut quoted = rest.clone();
+        while let Some(c) = quoted.next() {
+            if c == close {
+                rest = quoted;
+                goal.push(' ');
+                continue 'scan;
+            }
+            if c == '\\' && matches!(open, '"' | '\'') {
+                let _ = quoted.next();
+            }
+        }
+        goal.push(open);
+    }
+    goal.to_lowercase()
+}
+
+pub(crate) fn district_outlines(text: &str) -> bool {
+    district_goal(&unquoted_goal(text))
+}
+
+fn district_goal(goal: &str) -> bool {
+    let words: Vec<_> = goal
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    words.contains(&"district")
+        && words
+            .windows(2)
+            .any(|pair| pair == ["building", "outlines"])
+}
+
 impl Session {
     /// A catalog plan proposal for `request`: the content words of
     /// `request.text`, the bundled datasets that match them (or
@@ -56,7 +195,7 @@ impl Session {
     /// candidate. Offline; commits nothing.
     pub fn catalog_propose(
         &self,
-        request: ProposalRequest,
+        mut request: ProposalRequest,
     ) -> Result<CatalogProposal, SessionError> {
         let _offline = carto_data::http::NetworkDenied::enter();
         let length = request.text.chars().count();
@@ -76,6 +215,150 @@ impl Session {
                     request.dataset_ids.len()
                 ),
             ));
+        }
+        let goal = unquoted_goal(&request.text);
+        let district_outlines = district_goal(&goal);
+        if district_outlines {
+            if !matches!(
+                &request.area,
+                carto_catalog::AreaKind::SelectedPolygon { .. }
+            ) {
+                return Err(invalid(
+                    "/area",
+                    "required",
+                    "Select one district polygon before planning building outlines. The map extent may be much larger.",
+                ));
+            }
+            // Route the implicit district target through the same filter and
+            // descriptor validation as a user-specified dataset.
+            if request.dataset_ids.is_empty() {
+                request.dataset_ids.push("overture.buildings".into());
+            } else if request.dataset_ids != ["overture.buildings"] {
+                return Err(invalid(
+                    "/dataset_ids",
+                    "conflict",
+                    "Choose Overture Buildings for district outlines.",
+                ));
+            }
+        }
+        // Keep named providers on a world map. Explicit Natural Earth
+        // requests still require scale and viewpoint checks.
+        let names_other_provider = goal.split(|c: char| !c.is_alphanumeric()).any(|word| {
+            matches!(
+                word,
+                carto_catalog::OVERTURE_PROVIDER_ID
+                    | carto_catalog::hydrosheds::PROVIDER
+                    | "hydrolakes"
+                    | "hydrorivers"
+                    | "hydrobasins"
+            )
+        });
+        let names_natural_earth = goal.contains("natural earth");
+        // A population map needs a boundary and an independently reviewed
+        // statistics table. The search tokenizer drops numeric years, so
+        // choose the named vintage explicitly before ranking generic hits.
+        let census = CensusIntent::parse(&goal)?;
+        if let Some(intent) = &census {
+            if names_other_provider || names_natural_earth {
+                return Err(invalid(
+                    "/text",
+                    "conflict",
+                    "Review Census boundaries separately from other providers.",
+                ));
+            }
+            if intent.years.len() > 1 {
+                return Err(invalid(
+                    "/text",
+                    "conflict",
+                    "Choose one Census boundary year. Matching GEOID across vintages requires a reviewed crosswalk.",
+                ));
+            }
+            let supplied = request
+                .dataset_ids
+                .first()
+                .and_then(|id| carto_catalog::census::archive(id));
+            if !request.dataset_ids.is_empty()
+                && (request.dataset_ids.len() != 1
+                    || supplied.is_none_or(|a| {
+                        a.level != intent.level
+                            || !intent.years.is_empty() && !intent.years.contains(&a.vintage)
+                            || intent.product.is_some_and(|p| p != a.product)
+                            || intent.generalized && a.product == "tiger"
+                    }))
+            {
+                return Err(invalid(
+                    "/dataset_ids",
+                    "conflict",
+                    "Choose one boundary matching the requested Census level, vintage and scale.",
+                ));
+            }
+            let product = intent
+                .product
+                .or_else(|| supplied.map(|a| a.product.as_str()))
+                .unwrap_or("500k");
+            let current = carto_catalog::census::index()
+                .iter()
+                .filter(|a| a.level == intent.level && a.product == product)
+                .map(|a| a.vintage)
+                .max();
+            let vintage = intent
+                .years
+                .first()
+                .copied()
+                .or_else(|| supplied.map(|a| a.vintage))
+                .or(current)
+                .ok_or_else(|| {
+                    invalid(
+                        "/text",
+                        "missing_target",
+                        "No indexed Census boundary edition.",
+                    )
+                })?;
+            let product = if !intent.generalized
+                && intent.product.is_none()
+                && current.is_some_and(|latest| vintage > latest)
+            {
+                "tiger"
+            } else {
+                product
+            };
+            let review = self.catalog_census_review(carto_catalog::census::CensusRequest {
+                level: intent.level.into(),
+                vintage,
+                product: product.into(),
+                table: None,
+            })?;
+            request.dataset_ids = vec![review.selected_id];
+        }
+        // A Census boundary ratio belongs to the requested vintage, even
+        // when the same words could describe Natural Earth print scales.
+        let natural_earth = if census.is_some() || (names_other_provider && !names_natural_earth) {
+            None
+        } else {
+            self.natural_earth_intent(&goal)?
+        };
+        if let Some(comparison) = &natural_earth {
+            let choice = comparison.selected();
+            if let Some(reason) = choice.unavailable.as_ref() {
+                return Err(invalid("/text", "conflict", reason.clone()));
+            }
+            let id = choice.dataset_id.clone().ok_or_else(|| {
+                invalid(
+                    "/text",
+                    "missing_target",
+                    "Choose an available Natural Earth edition.",
+                )
+            })?;
+            if !request.dataset_ids.is_empty()
+                && request.dataset_ids.as_slice() != std::slice::from_ref(&id)
+            {
+                return Err(invalid(
+                    "/dataset_ids",
+                    "conflict",
+                    "The named layer does not match the requested Natural Earth theme, scale and viewpoint.",
+                ));
+            }
+            request.dataset_ids = vec![id];
         }
         let mut seen = BTreeSet::new();
         for (i, id) in request.dataset_ids.iter().enumerate() {
@@ -143,8 +426,9 @@ impl Session {
                 .catalog()
                 .provider(carto_catalog::hydrosheds::PROVIDER)
                 .is_some()
-            && let Some(ids) = carto_catalog::hydrosheds::watershed_products(&words, frozen.bounds)
-                .map_err(|reason| invalid("/area", "conflict", reason))?
+            && let Some(ids) =
+                carto_catalog::hydrosheds::watershed_products(&proposal_words(&goal), frozen.bounds)
+                    .map_err(|reason| invalid("/area", "conflict", reason))?
         {
             Some(
                 ids.into_iter()
@@ -194,7 +478,13 @@ impl Session {
                 layer_name: None,
                 credential: CredentialRef::None,
                 zoom: None,
-                service_options: None,
+                service_options: district_outlines.then(|| carto_catalog::ServiceOptions {
+                    overture: Some(carto_catalog::OvertureOptions {
+                        fields: vec!["id".into(), "geometry".into()],
+                        split: true,
+                    }),
+                    imagery: None,
+                }),
                 ogc_imagery: None,
             };
             let plan = self.catalog_plan(plan_request.clone())?;
@@ -204,6 +494,12 @@ impl Session {
                 .describe(&dataset_id)
                 .ok_or_else(|| SessionError::Other(format!("no catalog dataset {dataset_id}")))?;
             let mut candidate = ProposalCandidate::new(descriptor, matched, plan_request, &plan);
+            if district_outlines {
+                candidate.summary = format!(
+                    "Outlines for the selected polygon. Keep id and geometry. Split local batches. Up to {} MiB including metadata. The total is unknown until Add checks the footers. Ask before changing any limit.",
+                    carto_catalog::DEFAULT_TRANSFER_CAP / (1024 * 1024)
+                );
+            }
             let retired = carto_catalog::RETIRED_OVERTURE_RELEASE;
             if descriptor.provider_id == carto_catalog::OVERTURE_PROVIDER_ID
                 && (request
@@ -223,6 +519,7 @@ impl Session {
             .flat_map(|c| c.matched.iter().cloned())
             .collect();
         Ok(CatalogProposal {
+            natural_earth,
             proposal_id: proposal_id(&request.text, &words, &frozen, &plan_ids),
             unmatched: unmatched_words(&words, &hits),
             uncovered: uncovered_words(&words, &hits, &reasons),
@@ -269,6 +566,76 @@ mod tests {
         s
     }
 
+    #[test]
+    fn census_county_population_proposes_only_geography_for_one_year() {
+        let mut session = Session::new("County statistics");
+        session.set_crs("EPSG:4326").unwrap();
+        session
+            .set_view_extent(Bbox::new(-86.7, 32.47, -86.65, 32.51))
+            .unwrap();
+        for (text, edition) in [
+            ("county population map", "2025-500k"),
+            ("2024 county population map", "2024-500k"),
+            ("2026 county population map", "2026-tiger"),
+            ("2024 county population map at 1:20,000,000", "2024-20m"),
+            ("2024 county population map at 1:5000000", "2024-5m"),
+            (
+                "Get 2024 Census county boundaries at 1:20,000,000 for “Natural Earth 2025”",
+                "2024-20m",
+            ),
+            (
+                "Draw a county population map for this area where the user specifically requested 2024 at 1 : 500,000",
+                "2024-500k",
+            ),
+        ] {
+            let proposal = session.catalog_propose(request(text)).unwrap();
+            assert_eq!(proposal.candidates.len(), 1);
+            assert!(proposal.natural_earth.is_none());
+            let candidate = &proposal.candidates[0];
+            assert_eq!(candidate.dataset_id, format!("census.county-{edition}"));
+            assert!(
+                candidate.summary.contains("separate")
+                    && candidate.summary.contains("5-digit GEOID text")
+            );
+        }
+        for text in [
+            "county population map 2024 and 2025",
+            "county population map 2010",
+            "detailed generalized county population map",
+            "county population map 5m 20m",
+            "county population map 1:100,000",
+            "generalized county population map 2026",
+            "Get Census county boundaries and Natural Earth roads",
+            "Get Census county boundaries and Overture places",
+            "Get Census county boundaries and HydroRIVERS",
+        ] {
+            assert!(session.catalog_propose(request(text)).is_err());
+        }
+        for id in [
+            "census.state-2025-tiger",
+            "census.state-2024-20m",
+            "census.county-2025-20m",
+            "census.county-2024-5m",
+        ] {
+            let mut wrong = request("2024 county population map at 1:20,000,000");
+            wrong.dataset_ids = vec![id.into()];
+            assert!(session.catalog_propose(wrong).is_err(), "{id}");
+        }
+        let mut excluded = request("county population map");
+        excluded.filters.role = Some(carto_catalog::SearchRole::NaturalEarth);
+        assert!(session.catalog_propose(excluded).is_err());
+        let mut filtered = request("2024 county population map at 1:20,000,000");
+        filtered.filters.dataset_ids = vec!["census.state-2024-20m".into()];
+        assert!(session.catalog_propose(filtered).is_err());
+        let mut matching = request("2024 county population map at 1:20,000,000");
+        matching.dataset_ids = vec!["census.county-2024-20m".into()];
+        assert_eq!(
+            session.catalog_propose(matching).unwrap().candidates[0].dataset_id,
+            "census.county-2024-20m"
+        );
+        assert!(session.job_list().is_empty() && session.list_layers().is_empty());
+    }
+
     fn request(text: &str) -> ProposalRequest {
         ProposalRequest {
             filters: Default::default(),
@@ -276,6 +643,50 @@ mod tests {
             area: AreaKind::MapExtent,
             dataset_ids: vec![],
         }
+    }
+
+    #[test]
+    fn quoted_names_do_not_select_a_district_or_provider() {
+        let s = Session::new("Names");
+        let text = r#"Get trails for the valley named "building outlines district""#;
+        let p = s.catalog_propose(request(text)).unwrap();
+        assert_eq!(p.text, text);
+        assert!(!super::district_outlines(text));
+        assert!(super::district_outlines(
+            "Get building outlines for this district named ‘West’"
+        ));
+        let goal = r#"Get places for a world map named "An \"Overture\"""#;
+        let p = s.catalog_propose(request(goal)).unwrap();
+        assert_eq!(
+            p.candidates[0].dataset_id,
+            "natural-earth.ne_110m_populated_places"
+        );
+        for name in ["`global roads`", "“Natural Earth roads”", "'world roads'"] {
+            let goal = format!("Get trails for the valley named {name}");
+            let p = s.catalog_propose(request(&goal)).unwrap();
+            assert!(p.natural_earth.is_none());
+        }
+    }
+
+    #[test]
+    fn global_overture_goals_keep_the_named_provider() {
+        let s = Session::new("Global");
+        for (goal, id) in [
+            ("Get global Overture places", "overture.places"),
+            ("Get global Overture roads", "overture.transportation"),
+        ] {
+            let mut query = request(goal);
+            let found = s.catalog_propose(query.clone()).unwrap();
+            assert!(found.natural_earth.is_none());
+            assert_eq!(found.candidates[0].dataset_id, id);
+            query.dataset_ids.push(id.into());
+            let named = s.catalog_propose(query).unwrap();
+            assert_eq!(named.candidates[0].dataset_id, id);
+        }
+        let mut conflict = request("Get Natural Earth places for a world map");
+        conflict.dataset_ids.push("overture.places".into());
+        assert!(s.catalog_propose(conflict).is_err());
+        assert!(s.job_list().is_empty());
     }
 
     /// #362's acceptance in the engine: "Get trails and huts for this

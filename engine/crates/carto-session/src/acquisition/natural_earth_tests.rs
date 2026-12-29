@@ -170,7 +170,13 @@ fn natural_earth_add_is_one_undo_step_with_snapshot() {
     assert_eq!(snapshot.plan_id, plan.plan_id);
     assert_eq!(snapshot.requested_area, plan.area);
     assert_eq!(snapshot.requested_detail.as_deref(), Some("1:110m"));
-    assert_eq!(snapshot.delivered_detail, None);
+    assert!(
+        snapshot
+            .delivered_detail
+            .as_deref()
+            .unwrap()
+            .contains("Natural Earth de facto")
+    );
     assert_eq!(snapshot.delivered_count, Some(FEATURES));
     assert!(snapshot.delivered_area.is_some());
     assert_eq!(snapshot.completeness, Completeness::Complete);
@@ -484,4 +490,213 @@ fn natural_earth_cut_keeps_countries_inside_the_bounds() {
     // A country touching the bounds only along an edge may drop out of the
     // cut; none is gained.
     assert!(counts[1] <= counts[0] && counts[1] > 10, "{counts:?}");
+}
+
+fn cached(dir: &std::path::Path) -> AcquisitionOptions {
+    AcquisitionOptions {
+        natural_earth_cache: Some(dir.into()),
+        ..Default::default()
+    }
+}
+
+fn world_layer(s: &Session, id: &str) -> AcquisitionPlan {
+    s.catalog_plan(PlanRequest {
+        dataset_id: id.into(),
+        area: AreaKind::TypedBounds {
+            bounds: carto_catalog::natural_earth::WORLD,
+        },
+        area_rule: Default::default(),
+        clip: false,
+        layer_name: None,
+        credential: CredentialRef::None,
+        zoom: None,
+        service_options: None,
+        ogc_imagery: None,
+    })
+    .unwrap()
+}
+
+#[test]
+fn natural_earth_prepare_offline_reuses_verified_file_and_names_corruption() {
+    const NAME: &str = "ne_110m_rivers_lake_centerlines";
+    let data = include_bytes!(
+        "../../../../../testdata/natural-earth-examples/ne_110m_rivers_lake_centerlines.geojson"
+    );
+    let server = FaultServer::start();
+    let (mut s, _dir) = session(&server, vec![]);
+    let cache = tempfile::tempdir().unwrap();
+    let route = format!("/{NAME}.geojson");
+    server.set_resource(
+        &route,
+        Resource::new(data.to_vec(), ETAG, "application/geo+json"),
+    );
+    let id = format!("natural-earth.{NAME}");
+    let added = s
+        .run_acquisition(
+            world_layer(&s, &id),
+            JobRequest::default(),
+            cached(cache.path()),
+        )
+        .unwrap()
+        .into_new()
+        .unwrap();
+    assert_eq!(server.requests_for(&route).len(), 2);
+    let hash = added.snapshot.resolved_assets[0].sha256.as_ref().unwrap();
+    let _offline = carto_data::http::NetworkDenied::enter();
+    s.run_offline_preparation(&added.layer.id, JobRequest::default(), cached(cache.path()))
+        .unwrap()
+        .into_new()
+        .unwrap();
+    let mut broken = data.to_vec();
+    broken[10] ^= 1;
+    std::fs::write(cache.path().join(hash), broken).unwrap();
+    let Err(err) = s.run_acquisition(
+        world_layer(&s, &id),
+        JobRequest::default(),
+        cached(cache.path()),
+    ) else {
+        panic!("a corrupt cache must not import offline")
+    };
+    let err = err.to_string();
+    assert!(
+        err.contains(hash) && err.contains(NAME) && err.contains("retry online"),
+        "{err}"
+    );
+    assert!(!err.contains(&cache.path().display().to_string()));
+    assert_eq!(server.requests_for(&route).len(), 2);
+}
+
+/// Optional public files, always served on loopback. The default tests
+/// above need no public downloads or external network access.
+#[test]
+fn natural_earth_50m_world_pack_once_then_airplane_mode() {
+    let Some(root) = std::env::var_os("NATURAL_EARTH_DIR").map(PathBuf::from) else {
+        return;
+    };
+    let server = FaultServer::start();
+    let cache = tempfile::tempdir().unwrap();
+    let request = RecipePlanRequest {
+        recipe_id: "natural-earth-50m-de-facto".into(),
+        area: AreaKind::TypedBounds {
+            bounds: carto_catalog::natural_earth::WORLD,
+        },
+        keep_completed: false,
+    };
+    let catalog = Catalog::bundled();
+    let roles = &catalog.recipe(&request.recipe_id).unwrap().roles;
+    for role in roles {
+        let name = format!(
+            "{}.geojson",
+            catalog.describe(&role.dataset_id).unwrap().product
+        );
+        server.set_resource(
+            &format!("/{name}"),
+            Resource::new(
+                std::fs::read(root.join(name)).unwrap(),
+                ETAG,
+                "application/geo+json",
+            ),
+        );
+    }
+    let mut sent = 0;
+    for pass in 0..3 {
+        let (mut s, _dir) = session(&server, vec![]);
+        let _offline = (pass == 2).then(carto_data::http::NetworkDenied::enter);
+        let plan = s.catalog_recipe_plan(request.clone()).unwrap();
+        assert!(plan.acquirable, "{:?}", plan.missing_roles);
+        let outcome = s
+            .run_recipe(plan, JobRequest::default(), cached(cache.path()))
+            .unwrap()
+            .into_new()
+            .unwrap();
+        assert_eq!(outcome.roles.len(), 5);
+        for role in &outcome.roles {
+            let source = role.snapshot.as_ref().unwrap();
+            let detail = source.delivered_detail.as_deref().unwrap();
+            assert!(detail.contains("1:50M") && detail.contains("edition"));
+            if source.dataset_id.contains("countries") {
+                assert!(detail.contains("de facto"));
+            }
+            let credit = source.attribution_text().unwrap();
+            assert!(credit.contains("1:50M") && credit.contains("edition"));
+            if pass == 2 && source.dataset_id.contains("countries") {
+                let refreshed = s
+                    .run_refresh(
+                        role.layer_id.as_deref().unwrap(),
+                        RefreshApplyRequest {
+                            refresh_id: String::new(),
+                            edits: EditPolicy::KeepMine,
+                            mapping: None,
+                        },
+                        JobRequest::default(),
+                        cached(cache.path()),
+                    )
+                    .unwrap()
+                    .into_new()
+                    .unwrap();
+                assert_eq!(refreshed.snapshot.attribution_text(), Some(credit));
+                assert_eq!(refreshed.snapshot.release, source.release);
+                assert_eq!(refreshed.snapshot.delivered_detail, source.delivered_detail);
+            }
+            let asset = &source.resolved_assets[0];
+            let name = asset.location.rsplit('/').next().unwrap();
+            let log = server.requests_for(&format!("/{name}"));
+            assert_eq!(
+                log.len() as u64,
+                1 + asset.bytes.unwrap().div_ceil(256 * 1024)
+            );
+            assert_eq!(log.iter().filter(|r| r.method == "HEAD").count(), 1);
+        }
+        if pass == 0 {
+            sent = server.requests().len();
+        }
+        assert_eq!(server.requests().len(), sent);
+    }
+}
+
+#[test]
+fn natural_earth_relief_uses_verified_pixel_edges() {
+    let Some(root) = std::env::var_os("NATURAL_EARTH_DIR").map(PathBuf::from) else {
+        return;
+    };
+    let server = FaultServer::start();
+    let (mut s, _dir) = session(&server, vec![]);
+    let cache = tempfile::tempdir().unwrap();
+    server.set_resource(
+        "/SR_50M.zip",
+        Resource::new(
+            std::fs::read(root.join("SR_50M.zip")).unwrap(),
+            ETAG,
+            "application/zip",
+        ),
+    );
+    let plan = s
+        .catalog_plan(PlanRequest {
+            dataset_id: carto_catalog::natural_earth::RELIEF_ID.into(),
+            area: europe(),
+            area_rule: Default::default(),
+            clip: true,
+            layer_name: None,
+            credential: CredentialRef::None,
+            zoom: None,
+            service_options: None,
+            ogc_imagery: None,
+        })
+        .unwrap();
+    assert!(plan.acquirable, "{:?}", plan.blockers);
+    let added = s
+        .run_acquisition(plan, JobRequest::default(), cached(cache.path()))
+        .unwrap()
+        .into_new()
+        .unwrap();
+    let b = added.snapshot.delivered_area.unwrap();
+    assert_eq!([b.west, b.south, b.east, b.north], EUROPE);
+    assert!(
+        added
+            .snapshot
+            .delivered_detail
+            .as_deref()
+            .unwrap()
+            .contains("2.0.0")
+    );
 }

@@ -35,6 +35,9 @@ pub struct DescriptorBundle {
     /// When the descriptors were cached, `YYYY-MM-DD`.
     pub cached_on: String,
     pub descriptors: Vec<DatasetDescriptor>,
+    /// Include the compact, edition-specific U.S. Census archive index.
+    #[serde(default)]
+    pub include_census: bool,
     /// Include the compact HydroSHEDS regional archive index.
     #[serde(default)]
     pub include_hydrosheds: bool,
@@ -189,6 +192,13 @@ impl Catalog {
         let mut by_provider: BTreeMap<String, Vec<DatasetDescriptor>> = BTreeMap::new();
         let mut seen = std::collections::BTreeSet::new();
         let mut entries = bundle.descriptors;
+        if bundle.include_census {
+            entries.extend(
+                crate::census::index()
+                    .iter()
+                    .map(crate::census::Archive::descriptor),
+            );
+        }
         if bundle.include_hydrosheds {
             entries.extend(crate::hydrosheds::descriptors());
         }
@@ -316,7 +326,10 @@ impl Catalog {
 
     /// The recipe `id`.
     pub fn recipe(&self, id: &str) -> Option<&crate::recipe::BasemapRecipe> {
-        self.recipes.iter().find(|r| r.id == id)
+        self.recipes
+            .iter()
+            .chain(crate::natural_earth::world_packs())
+            .find(|r| r.id == id)
     }
 
     /// The catalog with `extra` recipes added (one of the same id replaces
@@ -443,10 +456,16 @@ impl Catalog {
                     .map_err(|e| {
                         CatalogError::InvalidRequest(format!("service_options.imagery.{e}"))
                     })?;
-                Some(crate::stac::ServiceOptions { imagery }).filter(|o| !o.is_empty())
+                let overture = options
+                    .overture
+                    .as_ref()
+                    .map(|o| o.normalized(descriptor))
+                    .transpose()?;
+                Some(crate::stac::ServiceOptions { imagery, overture }).filter(|o| !o.is_empty())
             }
             // A STAC plan always records its (default) imagery request.
             None if stac => Some(crate::stac::ServiceOptions {
+                overture: None,
                 imagery: Some(
                     crate::stac::normalize_imagery(&crate::stac::ImageryRequest::default())
                         .map_err(CatalogError::InvalidRequest)?,
@@ -461,7 +480,11 @@ impl Catalog {
         } else {
             provider.plan(descriptor, area, request, &self.cached_on)
         };
-        Ok(with_area_estimate(plan))
+        let mut plan = with_area_estimate(plan);
+        if descriptor.id == "overture.buildings" {
+            crate::overture::guide_plan(descriptor, &mut plan);
+        }
+        Ok(plan)
     }
 }
 

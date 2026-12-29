@@ -139,4 +139,126 @@ mod tests {
         assert_eq!(parsed["release"]["id"], release);
         assert_eq!(parsed["acquirable"], true, "{plan}");
     }
+    #[test]
+    fn catalog_ffi_boulder_project_choice_and_refusal() {
+        use carto_testkit::catalog::usgs_project as fx;
+        let server = FaultServer::start();
+        let [west, south, east, north] = fx::NEAR;
+        let bounds = GeographicBounds {
+            west,
+            south,
+            east,
+            north,
+        };
+        fx::serve(
+            &server,
+            &tnm_products_url("/api/v1/products", fx::TNM, &bounds, 0),
+            true,
+            false,
+        );
+        let engine = Engine::new();
+        engine
+            .set_catalog_usgs_base_url(Some(server.base_url()))
+            .unwrap();
+        let request = json!({"dataset_id":fx::DATASET,
+            "area":{"kind":"place","name":"Boulder","provider":"manual","bounds":bounds}});
+        let mut query = request.clone();
+        let mut plan = request.clone();
+        plan["clip"] = true.into();
+        let search = |query: &serde_json::Value| -> ElevationProductSearch {
+            serde_json::from_str(
+                &engine
+                    .catalog_query_elevation_products(query.to_string())
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+        assert_eq!(search(&query).surveys.len(), 2);
+        let preview = || -> serde_json::Value {
+            serde_json::from_str(&engine.catalog_plan(plan.to_string()).unwrap()).unwrap()
+        };
+        assert_eq!(preview()["acquirable"], false);
+        query["project_id"] = fx::PROJECT.into();
+        query["utm_zone"] = 14.into();
+        assert!(!search(&query).stored);
+        query["utm_zone"] = 13.into();
+        let selected = search(&query).selection.unwrap();
+        let tile = selected.assets[0]
+            .item
+            .as_ref()
+            .unwrap()
+            .survey
+            .as_ref()
+            .unwrap();
+        assert_eq!(tile.acquired_from, "2023-07-26");
+        assert_eq!(tile.footprint.project_id, fx::PROJECT);
+        let n = server.requests().len();
+        assert_eq!(preview()["release"]["id"], selected.release.id);
+        assert_eq!(preview()["transfer"]["unit"], "cog_window");
+        assert_eq!(server.requests().len(), n);
+    }
+
+    #[test]
+    fn catalog_ffi_s1m_plan_and_refusal() {
+        use carto_testkit::catalog::usgs_seamless as fx;
+        let server = FaultServer::start();
+        let [west, south, east, north] = fx::AREA;
+        let bounds = GeographicBounds {
+            west,
+            south,
+            east,
+            north,
+        };
+        fx::serve(
+            &server,
+            &tnm_products_url("/api/v1/products", fx::TNM, &bounds, 0),
+            true,
+        );
+        let engine = Engine::new();
+        engine
+            .set_catalog_usgs_base_url(Some(server.base_url()))
+            .unwrap();
+        let mut request = json!({"dataset_id":fx::DATASET,
+            "area":{"kind":"place","name":"Florida","provider":"manual","bounds":bounds}});
+        let mut wrong = request.clone();
+        wrong["project_id"] = "Wrong".into();
+        assert!(
+            engine
+                .catalog_query_elevation_products(wrong.to_string())
+                .is_err()
+        );
+        assert!(server.requests().is_empty());
+        let search: ElevationProductSearch = serde_json::from_str(
+            &engine
+                .catalog_query_elevation_products(request.to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(search.stored && search.surveys.is_empty());
+        let selected = search.selection.unwrap();
+        assert_eq!(selected.assets.len(), 2);
+        for (tile, x, kind) in [
+            (0, 1519999, "blend"),
+            (1, 1520000, "backfill"),
+            (1, 1520009, "unknown"),
+        ] {
+            let record = selected.assets[tile]
+                .item
+                .as_ref()
+                .unwrap()
+                .seamless
+                .as_ref()
+                .unwrap();
+            let cell = record.cell(x, 445000).unwrap();
+            assert_eq!(json!(cell.kind), kind);
+            assert_eq!(record.verified_bytes - record.listed_bytes, 12);
+        }
+        let n = server.requests().len();
+        request["clip"] = true.into();
+        let plan: serde_json::Value =
+            serde_json::from_str(&engine.catalog_plan(request.to_string()).unwrap()).unwrap();
+        assert_eq!(plan["release"]["id"], selected.release.id);
+        assert_eq!(plan["transfer"]["unit"], "cog_window");
+        assert_eq!(server.requests().len(), n);
+    }
 }

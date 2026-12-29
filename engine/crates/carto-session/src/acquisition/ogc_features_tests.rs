@@ -756,7 +756,12 @@ fn service_pages_restart_from_the_first_request_after_reopen() {
 
 #[test]
 fn service_restart_rechecks_the_terms_before_requesting_any_page() {
-    for wfs in [false, true] {
+    for licence in [
+        None,
+        Some("https://example.org/terms?private=abc"),
+        Some("/terms?private=abc"),
+    ] {
+        let wfs = licence.is_none();
         let server = FaultServer::start();
         let base = if wfs {
             serve_wfs(&server, "ogc/wfs-capabilities.xml")
@@ -775,18 +780,20 @@ fn service_restart_rechecks_the_terms_before_requesting_any_page() {
             .unwrap()
             .attempt
             .unwrap();
-        if wfs {
+        if let Some(href) = licence {
+            let changed =
+                serde_json::json!({"id":"places","links":[{"rel":"license","href":href}]});
+            server.set_resource(
+                "/ogc/collections/places",
+                json(serde_json::to_vec(&changed).unwrap()),
+            );
+        } else {
             let caps = String::from_utf8(service_document("ogc/wfs-capabilities.xml", &base))
                 .unwrap()
                 .replace("<ows:Fees>none", "<ows:Fees>New terms per download");
             server.set_resource(
                 &route(&crate::catalog_service::wfs_capabilities_url(&base)),
                 Resource::new(caps.into_bytes(), "\"fixture\"", "application/xml"),
-            );
-        } else {
-            server.set_resource(
-                "/ogc/collections/places",
-                json(br#"{"id":"places","links":[{"rel":"license","href":"https://example.org/terms?private=abc"}]}"#.to_vec()),
             );
         }
         let count = server.requests().len();
@@ -818,7 +825,7 @@ fn collection_terms_bind_the_edition_even_when_the_landing_page_is_unchanged() {
         serde_json::from_slice(&read("ogc/collections.json")).unwrap();
     list["collections"][0]["links"] = serde_json::json!([
         {"rel":"license", "href":"https://example.org/use"},
-        {"rel":"license", "href":"https://example.org/credit"}
+        {"rel":"license", "href":"/credit/v1"}
     ]);
     server.set_resource("/ogc/collections", json(serde_json::to_vec(&list).unwrap()));
     let updated = s
@@ -834,6 +841,14 @@ fn collection_terms_bind_the_edition_even_when_the_landing_page_is_unchanged() {
     refused_and_nothing_added(&mut s, plan.clone(), "the advertised terms changed");
     assert!(server.requests_for(&first).is_empty());
     let collection = &mut list["collections"][0];
+    let mut changed = collection.clone();
+    changed["links"][1]["href"] = serde_json::json!("/credit/v2");
+    server.set_resource(
+        "/ogc/collections/places",
+        json(serde_json::to_vec(&changed).unwrap()),
+    );
+    refused_and_nothing_added(&mut s, plan.clone(), "the advertised terms changed");
+    assert!(server.requests_for(&first).is_empty());
     collection["links"].as_array_mut().unwrap().reverse();
     server.set_resource(
         "/ogc/collections/places",
@@ -1839,6 +1854,7 @@ impl ConformanceSubject for Subject {
         let (hook_job, hook_control, reached) =
             (job.clone(), control.clone(), self.reached.clone());
         let options = AcquisitionOptions {
+            natural_earth_cache: None,
             limits: AcquisitionLimits {
                 request_timeout: control.request_timeout,
                 ..AcquisitionLimits::default()

@@ -256,6 +256,7 @@ impl crate::Session {
         assert!(test_transport(&d).is_some());
         self.set_acquisition_catalog(std::sync::Arc::new(
             Catalog::from_bundle(carto_catalog::DescriptorBundle {
+                include_census: false,
                 include_hydrosheds: false,
                 schema_version: 1,
                 cached_on: "2026-12-29".into(),

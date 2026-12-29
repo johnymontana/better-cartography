@@ -10,14 +10,16 @@ struct CatalogJobCard: View {
     @State private var completed: CatalogTransferStatus?
     let model: CatalogJobModel
     let stages: [String]
+    let datasetId: String?
     /// The job operations this card shows: the acquisition under a
     /// dataset's plan, the recipe job under a basemap card (#361).
     let operations: Set<String>
 
-    init(model: CatalogJobModel, stages: [String],
+    init(model: CatalogJobModel, stages: [String], datasetId: String? = nil,
          operations: Set<String> = [NetworkJobPresentation.operationID]) {
         self.model = model
         self.stages = stages
+        self.datasetId = datasetId
         self.operations = operations
     }
 
@@ -28,18 +30,17 @@ struct CatalogJobCard: View {
     @ViewBuilder private var content: some View {
         // The plan's stages describe an acquisition; a refresh preview (#360)
         // shows in its own sheet and the toolbar pill, not under a plan.
-        let record = model.live ?? model.last
-        if let record, let operation = record.operationId, operations.contains(operation),
-           let job = NetworkJobPresentation(record: record, stages: stages) {
+        if let record = model.cardRecord(for: datasetId, operations: operations),
+           let job = model.presentation(for: record, stages: stages) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.down.circle.fill").foregroundStyle(.tint)
                     Text(job.title).font(.subheadline.weight(.semibold))
                     Spacer()
-                    Text("Network").font(.caption2.weight(.semibold))
+                    Text(job.sourceLabel).font(.caption2.weight(.semibold))
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(.orange.opacity(0.18), in: .capsule)
-                        .accessibilityLabel("Network job")
+                        .accessibilityLabel(job.bundled ? "Offline job" : "Network job")
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(stages.enumerated()), id: \.offset) { index, stage in
@@ -54,7 +55,7 @@ struct CatalogJobCard: View {
                                 }
                             }
                             .frame(width: 14)
-                            Text(NetworkJobPresentation.stageTitle(stage)).font(.callout)
+                            Text(job.displayedStage(stage)).font(.callout)
                                 .foregroundStyle(index <= job.currentStageIndex ? .primary : .tertiary)
                         }
                         if ["download", "list_tiles"].contains(NetworkJobPresentation.baseStage(stage))
@@ -83,7 +84,7 @@ struct CatalogJobCard: View {
                     Spacer()
                     Button("Stop") { model.cancel() }
                         .disabled(!job.canCancel)
-                        .accessibilityLabel("Stop Download")
+                        .accessibilityLabel(job.bundled ? "Stop Import" : "Stop Download")
                 }
             }
             .padding(16)
@@ -121,7 +122,7 @@ struct CatalogTransferMeasurements: View {
             if let bytes = usage.finalDiskBytes {
                 if providerId == "stac" {
                     Text("Managed image · \(CatalogText.bytes(bytes))")
-                } else if ["aws", "copernicus", "usgs"].contains(providerId ?? "") {
+                } else if ["aws", "copernicus", "gebco", "usgs"].contains(providerId ?? "") {
                     Text("Managed terrain files · \(CatalogText.bytes(bytes))")
                 } else {
                     Text("Whole working database including journal · \(CatalogText.bytes(bytes))")

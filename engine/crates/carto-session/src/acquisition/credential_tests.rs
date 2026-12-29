@@ -193,6 +193,71 @@ fn bearer_for_matches_only_the_declared_authority() {
 }
 
 #[test]
+fn signed_add_rechecks_the_reviewed_area_before_sending() {
+    let server = FaultServer::start();
+    require_key(&server, Fault::Ok(places()));
+    let (mut s, _dir) = session(&server, store(true));
+    let mut plan = s.catalog_plan(request(CredentialRef::None)).unwrap();
+    assert!(plan.transfer.as_ref().unwrap().checkpoint_budget.is_none());
+    plan.area.bounds.east += 0.01;
+    plan.plan_id = plan.expected_id();
+    let sent = server.requests().len();
+    let revision = s.revision();
+    let layers = s.list_layers().len();
+    let result = run(&mut s, plan);
+    assert_eq!(server.requests().len(), sent);
+    assert!(matches!(result, Err(SessionError::Validation(ref problems))
+        if problems[0].path == "/plan/area" && problems[0].code == "stale"));
+    assert_eq!(s.revision(), revision);
+    assert_eq!(s.list_layers().len(), layers);
+}
+
+#[test]
+fn profile_add_proves_delivery_without_writing_a_checkpoint() {
+    let server = FaultServer::start();
+    require_key(&server, Fault::Ok(places()));
+    let profiles = store(true);
+    let (mut s, _dir) = session(&server, profiles.clone());
+    let journal = tempfile::tempdir().unwrap();
+    s.set_job_journal_directory(Some(journal.path().to_path_buf()));
+    let plan = s.catalog_plan(request(CredentialRef::None)).unwrap();
+    let id = plan.plan_id.clone();
+    assert!(plan.transfer.as_ref().unwrap().checkpoint_budget.is_none());
+    assert!(s.catalog_transfer_status(&id).unwrap().delivery.is_none());
+    let added = run(&mut s, plan).unwrap();
+    let sent = server.requests().len();
+    assert!(profiles.remove("fixture"));
+    let status = s.catalog_transfer_status(&id).unwrap();
+    assert!(!status.can_resume && status.attempt.is_none());
+    assert!(!serde_json::to_string(&status).unwrap().contains(SECRET));
+    let delivered = status.delivery.unwrap();
+    assert_eq!(delivered.plan_id, id);
+    assert_eq!(delivered.job_id, added.job_id.as_str());
+    assert_eq!(delivered.layer_id, added.layer.id);
+    assert_eq!(delivered.role_id, FIXTURE_KEYED_DATASET_ID);
+    assert_eq!(delivered.revision, s.revision());
+    assert!(!delivered.snapshot_id.is_empty());
+    assert!(
+        s.catalog_transfer_status(&"0".repeat(64))
+            .unwrap()
+            .delivery
+            .is_none()
+    );
+    assert!(
+        !journal
+            .path()
+            .join(s.document_id().to_string())
+            .join("transfers-v1")
+            .exists()
+    );
+    s.undo().unwrap();
+    assert!(s.catalog_transfer_status(&id).unwrap().delivery.is_none());
+    s.redo().unwrap();
+    assert!(s.catalog_transfer_status(&id).unwrap().delivery.is_none());
+    assert_eq!(server.requests().len(), sent);
+}
+
+#[test]
 fn connected_plan_names_the_profile() {
     let server = FaultServer::start();
     let profiles = store(false);

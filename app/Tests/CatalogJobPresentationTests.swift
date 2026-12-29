@@ -12,11 +12,48 @@ struct CatalogJobPresentationTests {
 
     private func record(_ state: JobState, stage: String?, done: UInt64 = 0, total: UInt64? = nil,
                         cancelRequested: Bool = false, diagnostic: String? = nil,
-                        operation: String = "catalog.acquisition.run") -> JobRecord {
+                        operation: String = "catalog.acquisition.run", result: String? = nil) -> JobRecord {
         JobRecord(id: "job-1", kind: .import, operationId: operation, idempotencyKey: nil,
                   label: "Adding Places", state: state, cancelRequested: cancelRequested,
                   progress: stage.map { JobProgress(stage: $0, done: done, total: total) },
-                  outputs: [], resultJson: nil, diagnostic: diagnostic, recoveryDirectory: nil)
+                  outputs: [], resultJson: result, diagnostic: diagnostic, recoveryDirectory: nil)
+    }
+
+    @Test func acquisitionReceiptFollowsItsDatasetWithoutHidingStopOrFailures() {
+        let document = MapDocument(); defer { document.close() }
+        let jobs = CatalogJobModel(document: document)
+        jobs.observe(record(.running, stage: "download"))
+        #expect(jobs.cardRecord(for: "other")?.state == .running)
+        jobs.observe(record(.completed, stage: "add_layer",
+                            result: #"{"snapshot":{"dataset_id":"places","plan_id":"prior-plan"}}"#))
+        #expect(jobs.cardRecord(for: "other") == nil)
+        #expect(jobs.cardRecord(for: "places")?.state == .completed)
+
+        let failed = CatalogJobModel(document: document)
+        failed.observe(record(.failed, stage: "verify", diagnostic: "Invalid archive"))
+        #expect(failed.cardRecord(for: "other")?.diagnostic == "Invalid archive")
+        let recipe = CatalogJobModel(document: document)
+        recipe.observe(record(.completed, stage: nil, operation: NetworkJobPresentation.recipeOperationID))
+        #expect(recipe.cardRecord(for: "places") == nil)
+        #expect(recipe.cardRecord(for: nil, operations: [NetworkJobPresentation.recipeOperationID])?.state == .completed)
+    }
+
+    @Test func bundledSolentLabelFollowsOnlyTheLaunchedJob() throws {
+        let document = MapDocument(); defer { document.close() }
+        let request = CatalogPlanRequest(datasetId: "gebco.2026-surface-tid", area: CatalogGebco.solent)
+        let json = try document.engine.catalogPlan(requestJson: CatalogJSON.encodeText(request))
+        let plan = try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: json)
+        let jobs = document.catalogJobs
+        let running = record(.running, stage: "download")
+        jobs.rememberLaunch("different", plan: plan)
+        #expect(jobs.presentation(for: running, stages: stages)?.sourceLabel == "Network")
+        jobs.rememberLaunch(running.id, plan: plan)
+        let local = try #require(jobs.presentation(for: running, stages: stages))
+        #expect(local.sourceLabel == "Offline" && local.canCancel)
+        #expect(local.detail.hasPrefix("Reading bundled cells"))
+        #expect(local.displayedStage("download") == "Reading bundled cells")
+        let recipe = record(.running, stage: "download", operation: NetworkJobPresentation.recipeOperationID)
+        #expect(jobs.presentation(for: recipe, stages: stages)?.sourceLabel == "Network")
     }
 
     @Test func transferInspectionRejectsWrongPlanAndNeverStartsAdd() throws {
@@ -63,6 +100,9 @@ struct CatalogJobPresentationTests {
         }
         #expect(accept() == "l")
         #expect(accept(["j"]) == nil)
+        status.canResume = true
+        #expect(accept() == nil)
+        status.canResume = false
         status.attempt?.state = "paused"
         #expect(accept() == nil)
         status.attempt?.state = "committed"
@@ -76,6 +116,38 @@ struct CatalogJobPresentationTests {
         #expect(accept() == nil)
         status.delivery = nil
         #expect(accept() == nil)
+    }
+
+    @Test func onlyAnExplicitUncheckpointedPlanAcceptsAReceiptWithoutAnAttempt() {
+        let reviewed = CatalogTransferPlan(unit: "file_range", checkpointBudget: nil)
+        var tracked = reviewed
+        tracked.checkpointBudget = .init(requests: 4, bodyBytes: 512, metadataBytes: 128,
+                                          bufferBytes: 256, scratchBytes: 1024, approvedChargeCents: 0)
+        var status = CatalogTransferStatus(planId: "p", canResume: false,
+            delivery: .init(jobId: "j", planId: "p", datasetId: "places", providerId: "fixture",
+                            roleId: "places", snapshotId: "s", layerId: "l", revision: 7))
+        func accept(_ transfer: CatalogTransferPlan?, seen: Set<String> = []) -> String? {
+            status.verifiedDelivery(plan: "p", job: "j", role: "places", revision: 7,
+                                    acceptedJobs: seen, reviewedTransfer: transfer)?.layerId
+        }
+        #expect(accept(nil) == nil)
+        #expect(accept(tracked) == nil)
+        #expect(accept(reviewed) == "l")
+        #expect(accept(reviewed, seen: ["j"]) == nil)
+        status.canResume = true
+        #expect(accept(reviewed) == nil)
+        status.canResume = false
+        status.delivery?.jobId = "unrelated"
+        #expect(accept(reviewed) == nil)
+        status.delivery?.jobId = "j"
+        status.attempt = .init(jobId: "j", state: "committed",
+            usage: .init(requests: 1, observedBodyBytes: 120, reservedBodyBytes: 120, metadataBytes: 0,
+                         peakBufferBytes: 120, checkpointBytes: 0, reusedBytes: 0, stagedBytes: 120))
+        #expect(accept(tracked) == "l")
+        #expect(accept(reviewed) == nil)
+        status.attempt = nil
+        status.delivery = nil
+        #expect(accept(reviewed) == nil)
     }
 
     @Test func firstStopRefreshesTheSelectedPlansTransferStatus() {
@@ -92,6 +164,7 @@ struct CatalogJobPresentationTests {
         let stopped = jobs.transferKey(for: "p")
         #expect(stopped != running && stopped != initial)
         #expect(stopped.live == nil && stopped.last == running.live)
+        #expect(jobs.cardRecord(for: "other")?.state == .cancelled)
         #expect(stopped != jobs.transferKey(for: "another"))
     }
 
@@ -165,6 +238,7 @@ struct CatalogJobPresentationTests {
         model.observe(record(.running, stage: "verify"), sequence: 6)
         #expect(model.live == nil)
         #expect(model.last?.state == .completed)
+        #expect(model.cardRecord(for: "places") == nil) // No snapshot identifies the dataset.
         // A listed record read after the event is not newer than it.
         model.observe(record(.running, stage: "download"))
         #expect(model.live == nil)
