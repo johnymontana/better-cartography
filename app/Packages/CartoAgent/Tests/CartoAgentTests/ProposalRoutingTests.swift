@@ -308,8 +308,9 @@ struct ProposalRoutingTests {
         #expect(engine.revision() == revision && engine.jobList().isEmpty)
     }
 
-    @Test func editableTrailGoalOnlyOffersVerifiedArcGISAccess() throws {
-        let request = RoutingRequest(text: "editable USFS trails")
+    @Test(arguments: ["editable USFS trails", "Find editable USFS trails", "Find editable ArcGIS layers"])
+    func editableTrailGoalOnlyOffersVerifiedArcGISAccess(_ goal: String) throws {
+        let request = RoutingRequest(text: goal)
         let engine = Engine()
         let bridge = try ToolBridge(invoker: engine, runID: UUID())
         let tools = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)

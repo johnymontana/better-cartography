@@ -396,13 +396,13 @@ extension PhaseRouter {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// A data request (#362): "Get trails and huts for this valley", "Fetch
-    /// buildings for this map", "Add data: rivers". The trusted goal starts with a
-    /// request verb and names data, not a layer edit; the run then presents the
-    /// catalog inspections, proposes plans and never adds data itself. "Find …"
-    /// is not one: the ⌘K composer opens the catalog for it (#777) and the
-    /// assistant reads it as a question. Quoted names and code spans are
-    /// arguments, not intent.
+    /// Distinguish an explicit request for editable data from a quoted dataset title.
+    public static func asksForArcGIS(_ request: RoutingRequest) -> Bool {
+        guard request.text.lowercased().contains("editable") else { return false }
+        let words = catalogRequestText(request).split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        return asksForArcGIS(words)
+    }
+
     static func asksForArcGIS(_ words: [String]) -> Bool {
         let terms = Set(words)
         return terms.contains("editable") && (terms.contains("arcgis") || terms.isSuperset(of: ["usfs", "trails"]))

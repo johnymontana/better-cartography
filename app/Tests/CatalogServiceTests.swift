@@ -10,6 +10,9 @@ import Testing
 @MainActor
 struct CatalogServiceTests {
     @Test func arcGISLayerChoiceInvalidatesStaleAccess() throws {
+        #expect(CatalogComposerRoute.query(from: "Find editable USFS trails") == nil)
+        #expect(CatalogComposerRoute.query(from: "Find “editable USFS trails”") == "“editable USFS trails”")
+        #expect(CatalogComposerRoute.query(from: "Find USFS trails") == "USFS trails")
         let record = CatalogDirectoryPage.Record(id: "fixture", publisherId: String(repeating: "a", count: 32),
             publisher: "USFS", title: "Synthetic trails", edition: "42", terms: "Public", stale: false, distributions: [])
         let draft = CatalogArcGISReview(record: record, host: "example.invalid")
