@@ -49,6 +49,16 @@ extension StudioSmokeTests {
         let canvas = try XCTUnwrap(host.canvas)
         canvas.board.choose(.anchors)
         let editor = canvas.anchorEditor
+        // Direct calls here have no intervening AppKit gesture events.
+        let undo = try XCTUnwrap(doc.undoManager)
+        while undo.groupingLevel > 0 { undo.endUndoGrouping() }
+        undo.groupsByEvent = false
+        defer { undo.groupsByEvent = true }
+        func event<T>(_ body: () -> T) -> T {
+            undo.beginUndoGrouping()
+            defer { undo.endUndoGrouping() }
+            return body()
+        }
         func settle() async throws {
             for _ in 0..<50 {
                 try await sample.settle()
@@ -106,7 +116,7 @@ extension StudioSmokeTests {
         XCTAssertEqual(doc.engine.revision(), revision)
         editor.down(point)
         editor.drag(to: end)
-        editor.up(at: end)
+        event { editor.up(at: end) }
         try await settle()
         XCTAssertEqual(doc.engine.revision(), revision + 1, editor.message ?? "Move refused")
         let drawn = try XCTUnwrap(editor.inspection)
@@ -120,19 +130,22 @@ extension StudioSmokeTests {
         editor.showSource = true
         let after = try await export("after")
         XCTAssertEqual(original, after)
-        XCTAssertTrue(canvas.zoomToDrawing(13_000))
+        XCTAssertTrue(event { canvas.zoomToDrawing(13_000) })
         let outside = try await pick()
         XCTAssertNil(outside.drawing)
         XCTAssertNotNil(outside.editBlocked)
         XCTAssertEqual(outside.sourceDisplay, outside.drawnDisplay)
         try await sample.capture("anchor-outside")
-        XCTAssertTrue(canvas.zoomToDrawing(5_000))
+        XCTAssertTrue(event { canvas.zoomToDrawing(5_000) })
         let returned = try await pick()
         XCTAssertEqual(returned.drawing?.edited, true)
-        editor.reset()
+        event { editor.reset() }
         try await settle()
         XCTAssertEqual(editor.inspection?.drawing?.edited, false)
-        doc.undoManager?.undo()
+        XCTAssertEqual(undo.undoActionName, "Reset Scale Drawing")
+        let afterReset = doc.engine.revision()
+        undo.undo()
+        XCTAssertEqual(doc.engine.revision(), afterReset + 1)
         let restored = try await pick()
         XCTAssertEqual(restored.drawing?.edited, true)
         XCTAssertEqual(restored.geometry.sourcePath, start.geometry.sourcePath)
