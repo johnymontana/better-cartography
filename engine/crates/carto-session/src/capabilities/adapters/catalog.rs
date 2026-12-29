@@ -641,6 +641,8 @@ mod tests {
             json!({"request":{"files":["/private/local.pbf"]}}),
         ));
         assert!(!matches!(refused, Outcome::Success { .. }));
+        let selection = s.invoke(InvokeRequest::new("catalog.osm.pick", json!({})));
+        assert!(matches!(selection, Outcome::Unavailable { state, .. } if state == "host-only"));
         assert!(s.job_list().is_empty());
     }
 
