@@ -18,11 +18,26 @@ xcodegen generate --spec project-smoke.yml
 python3 ../scripts/catalog-fixture-serve.py --census --port 0 --port-file "$root/fixture-port" --rate 180 >"$root/fixture.log" 2>&1 &
 fixture_pid=$!
 trap 'kill "$fixture_pid" 2>/dev/null || true; wait "$fixture_pid" 2>/dev/null || true' EXIT
-for _ in {1..100}; do
+# Keep the private fixture log out of CI. Report only a bounded startup
+# phase, a known exception type and the child status, never a traceback.
+fixture_failed() {
+  local phase cause
+  phase=$(sed -E -n 's/^fixture-start: (verify census|bind loopback|publish port)$/\1/p' "$root/fixture.log" | tail -1)
+  cause=$(sed -E -n 's/^(FileNotFoundError|FileExistsError|PermissionError|ImportError|ModuleNotFoundError|OSError|SyntaxError|TypeError|ValueError):.*/\1/p' "$root/fixture.log" | tail -1)
+  echo "Loopback fixture failed to start ($1, phase: ${phase:-launch}, error: ${cause:-unknown})." | tee -a "$evidence/smoke.log" >&2
+  exit 1
+}
+for _ in {1..300}; do
+  if ! kill -0 "$fixture_pid" 2>/dev/null; then
+    fixture_status=0
+    wait "$fixture_pid" || fixture_status=$?
+    trap - EXIT
+    fixture_failed "exit $fixture_status"
+  fi
   [[ -s "$root/fixture-port" ]] && break
   sleep 0.1
 done
-[[ -s "$root/fixture-port" ]] || { echo "Loopback fixture failed to start."; exit 1; }
+[[ -s "$root/fixture-port" ]] || fixture_failed "timeout"
 result="$root/Smoke.xcresult"
 xcodebuild test -project BetterCartographySmoke.xcodeproj -scheme MacSmoke \
   -configuration Debug -destination 'platform=macOS' -derivedDataPath build \
