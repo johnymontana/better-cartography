@@ -117,15 +117,22 @@ final class LocalCoverSmoke: XCTestCase {
     @MainActor
     private func checkMap(_ data: Data) throws {
         let image = try XCTUnwrap(NSBitmapImageRep(data: data))
-        XCTAssertEqual(image.pixelsWide, 1224)
-        XCTAssertEqual(image.pixelsHigh, 696)
+        guard image.pixelsWide == 1224, image.pixelsHigh == 696,
+              image.bitsPerSample == 8, image.colorSpace.colorSpaceModel == .rgb,
+              image.samplesPerPixel == (image.hasAlpha ? 4 : 3) else {
+            return XCTFail("Expected a 1224 × 696, 8-bit RGB or RGBA page")
+        }
+        // The PNG is untagged. Converting via NSColor applies the runner's display
+        // profile, so compare the exported class samples directly.
+        var samples = [Int](repeating: 0, count: image.samplesPerPixel)
+        let alphaFirst = image.hasAlpha && image.bitmapFormat.contains(.alphaFirst)
         // Inside each quadrant of the map, well away from the legend and frame edges.
         for (x, y, rgb) in [(230, 230, 0x006400), (386, 230, 0xffff4c),
                             (230, 386, 0xfa0000), (386, 386, 0x0064c8)] {
-            let color = try XCTUnwrap(image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
-            XCTAssertEqual(color.redComponent, CGFloat(rgb >> 16) / 255, accuracy: 0.02)
-            XCTAssertEqual(color.greenComponent, CGFloat((rgb >> 8) & 255) / 255, accuracy: 0.02)
-            XCTAssertEqual(color.blueComponent, CGFloat(rgb & 255) / 255, accuracy: 0.02)
+            image.getPixel(&samples, atX: x, y: y)
+            var expected = [rgb >> 16, (rgb >> 8) & 255, rgb & 255]
+            if image.hasAlpha { expected.insert(255, at: alphaFirst ? 0 : 3) }
+            XCTAssertEqual(samples, expected, "Exported class at (\(x), \(y))")
         }
     }
 }
