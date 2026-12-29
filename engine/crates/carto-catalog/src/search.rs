@@ -269,7 +269,7 @@ struct Ranked<'a> {
     matched: u64,
     listing: ListingStatus,
     retired: bool,
-    rank: (bool, u32, bool, bool, u32, bool, bool),
+    rank: (bool, u32, bool, bool, u32, u32, bool, bool),
 }
 
 impl Ranked<'_> {
@@ -461,6 +461,11 @@ impl Catalog {
                 } + u32::from(retired),
                 (imagery || question) && status == ListingStatus::Supported,
                 question && matched & (1u64 << subjects.trailing_zeros()) != 0,
+                // Prefer subject evidence to a publisher name repeated in
+                // keywords, e.g. "National Hydrography" on a watershed layer
+                // is weaker than both "national" and "boundaries" on countries.
+                (fields[0] | fields[1] | (fields[3] & !fields[2]) | fields[4] | fields[5])
+                    .count_ones(),
                 fields.iter().filter(|&&mask| mask != 0).count() as u32,
                 fields[0] != 0,
                 words.len() > 1 && matched & 1 != 0 && fields[0] != 0,

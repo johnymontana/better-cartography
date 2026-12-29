@@ -88,6 +88,39 @@ fn coverage_and_time_alone_cannot_supply_a_missing_topic() {
 }
 
 #[test]
+fn repeated_publisher_keywords_do_not_outrank_subject_matches() {
+    let base = std::sync::Arc::new(Catalog::from_json(BUNDLED_DESCRIPTORS).unwrap());
+    let mut descriptor = test_descriptor("map", LicenceStatus::Check, CredentialNeed::None);
+    descriptor.provider_id = "wms".into();
+    descriptor.provider_name = "Fixture National Hydrography".into();
+    descriptor.id = "wms.watershed".into();
+    descriptor.product = "watershed".into();
+    descriptor.geometry = Geometry::Raster { bands: 1 };
+    descriptor.title = "Watershed boundaries".into();
+    descriptor.keywords = vec![descriptor.provider_name.clone()];
+    descriptor.columns.clear();
+    descriptor.set_part_index(Vec::new());
+    let catalog = Catalog::with_service_providers(
+        &base,
+        vec![ServiceProvider::new(ServiceKind::Wms, vec![descriptor])],
+    )
+    .unwrap();
+    let top = |text: &str| {
+        let request: SearchRequest = serde_json::from_value(json!({"text": text})).unwrap();
+        catalog
+            .search(&request, None)
+            .unwrap()
+            .hits
+            .remove(0)
+            .dataset_id
+    };
+    assert!(top("national boundaries").contains("admin_0_countries"));
+    assert!(top("hydrography").starts_with("natural-earth."));
+    assert_eq!(top("Fixture watershed boundaries"), "wms.watershed");
+    assert_eq!(top("Fixture National Hydrography"), "wms.watershed");
+}
+
+#[test]
 fn publisher_matches_do_not_supply_a_missing_topic() {
     assert!(search("What does Overture offer?").total > 0);
     assert!(search("What Natural Earth data is available?").total > 0);
