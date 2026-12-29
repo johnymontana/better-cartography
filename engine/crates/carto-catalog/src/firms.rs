@@ -148,6 +148,16 @@ fn verified(d: &Detection, bounds: &GeographicBounds, retrieved: i64, days: u8) 
         && matches!(d.processing.as_str(), "2.0NRT" | "2.0RT" | "2.0URT")
 }
 
+/// The generic source date must correspond to retrieval, even if
+/// verification and publication finish on the next UTC day.
+pub fn retrieval_date(delivery: &FirmsDelivery) -> Option<String> {
+    Some(
+        chrono::DateTime::from_timestamp(delivery.retrieved_at, 0)?
+            .date_naive()
+            .to_string(),
+    )
+}
+
 pub fn verify_snapshot(snapshot: &SourceSnapshot) -> Result<(), &'static str> {
     if snapshot.provider_id != "firms"
         && !snapshot.dataset_id.starts_with("firms.")
@@ -162,6 +172,8 @@ pub fn verify_snapshot(snapshot: &SourceSnapshot) -> Result<(), &'static str> {
         || d.instrument != "VIIRS NOAA-20"
         || d.citation != CITATION
         || d.retrieved_at <= 0
+        || retrieval_date(d).as_deref() != Some(snapshot.retrieved_on.as_str())
+        || utc(d.expires_at).is_none()
         || d.retrieved_at.checked_add(TTL) != Some(d.expires_at)
         || !(1..=MAX_ROWS).contains(&d.detections.len())
         || snapshot.delivered_count != Some(d.detections.len() as u64)

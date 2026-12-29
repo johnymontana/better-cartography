@@ -66,7 +66,14 @@ impl Session {
         at: i64,
     ) -> Result<carto_catalog::firms::FirmsReport, SessionError> {
         let _offline = carto_data::http::NetworkDenied::enter();
-        let snapshot = layer.map(|id| self.layer_source(id)).transpose()?.flatten();
+        let snapshot = layer
+            .map(|id| {
+                self.layer_source(id).map_err(|_| {
+                    invalid("/layer_id", "missing_target", "Choose a saved FIRMS layer.")
+                })
+            })
+            .transpose()?
+            .flatten();
         let delivery = if layer.is_some() {
             Some(
                 snapshot
@@ -130,6 +137,13 @@ impl Session {
         // networking denied on this thread, anything that tried to send
         // would fail instead of reaching a provider.
         let _offline = carto_data::http::NetworkDenied::enter();
+        if crate::catalog_service::contains_firms_key(&request.text) {
+            return Err(invalid(
+                "/text",
+                "format",
+                "Choose FIRMS and enter the MAP_KEY only in Catalog Connections.",
+            ));
+        }
         let max = carto_catalog::MAX_SEARCH_LIMIT;
         if !(1..=max).contains(&request.limit) {
             return Err(invalid(

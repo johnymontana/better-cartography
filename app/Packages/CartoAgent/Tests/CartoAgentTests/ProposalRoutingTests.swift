@@ -262,6 +262,7 @@ struct ProposalRoutingTests {
         #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Hide the FIRMS layer")))
         #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Show recent fire lookouts")))
         #expect(PhaseRouter.isCatalogDataRequest(.init(text: "Is the route safe from wildfires?")))
+        #expect(PhaseRouter.isCatalogDataRequest(.init(text: "Is my saved FIRMS layer stale?")))
         let request = RoutingRequest(text: "Show recent fires here")
         let bridge = try ToolBridge(invoker: engine, runID: UUID())
         let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)

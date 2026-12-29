@@ -1688,6 +1688,11 @@ fn write_working_copy(
         }
         .into());
     }
+    let retrieved_on = delivered
+        .firms
+        .as_ref()
+        .and_then(carto_catalog::firms::retrieval_date)
+        .unwrap_or_else(utc_today);
     let snapshot = SourceSnapshot {
         firms: delivered.firms,
         lookout: delivered.lookout,
@@ -1706,7 +1711,7 @@ fn write_working_copy(
         feature_key: descriptor.feature_key.clone(),
         licence: plan.licence.clone(),
         attribution: plan.attribution.clone(),
-        retrieved_on: utc_today(),
+        retrieved_on,
         credential: plan.credential.clone(),
         imagery: None,
         ogc_imagery: None,

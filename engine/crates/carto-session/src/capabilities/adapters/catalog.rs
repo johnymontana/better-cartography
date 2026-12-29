@@ -636,6 +636,25 @@ mod tests {
             json!({"dataset_id":id}),
         ));
         assert!(matches!(result, Outcome::Success { .. }));
+        let private = format!(
+            "{}csv/never-echo/VIIRS_NOAA20_NRT/world/1",
+            carto_catalog::firms::ENDPOINT
+        );
+        for (op, args) in [
+            (
+                "catalog.firms.describe",
+                json!({"dataset_id":id,"layer_id":private}),
+            ),
+            (
+                "catalog.proposal.get",
+                json!({"text":format!("Show fires {private}"),"area":"map_extent"}),
+            ),
+            ("catalog.dataset.query", json!({"text":private})),
+        ] {
+            let result = s.invoke(InvokeRequest::new(op, args));
+            assert!(!result.is_ok());
+            assert!(!result.to_json().contains("never-echo"));
+        }
         let denied = s.invoke(InvokeRequest::new(
             "catalog.firms.describe",
             json!({"dataset_id":"world"}),

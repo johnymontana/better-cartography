@@ -380,7 +380,10 @@ extension PhaseRouter {
                "when", "which", "how", "can", "should", "could", "would", "please", "add", "firms"].contains(first)
         else { return false }
         let safety = !terms.isDisjoint(with: ["safe", "safely", "safety", "evacuate", "evacuation"])
-        guard safety || terms.isDisjoint(with: nonCatalogWords) else { return false }
+        let freshness = terms.contains("firms")
+            && !terms.isDisjoint(with: ["stale", "fresh", "expired", "expires", "expiry", "retrieved", "observed", "current"])
+            && terms.isDisjoint(with: ["hide", "rename", "style", "delete", "export", "print"])
+        guard safety || freshness || terms.isDisjoint(with: nonCatalogWords) else { return false }
         if terms.contains("firms") { return true }
         guard terms.isDisjoint(with: ["lookout", "lookouts"]),
               !terms.isDisjoint(with: ["fire", "fires", "wildfire", "wildfires"]) else { return false }

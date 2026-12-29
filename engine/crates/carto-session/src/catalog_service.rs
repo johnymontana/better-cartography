@@ -123,16 +123,40 @@ pub(crate) fn without_query(url: &str) -> String {
     public.to_owned()
 }
 
+/// FIRMS puts the MAP_KEY in an unlabeled path component, including
+/// when a user pastes the Area API address instead of choosing Connect.
+/// Inspect the original text before URL normalization or tokenization.
+pub(crate) fn contains_firms_key(text: &str) -> bool {
+    if !text.contains(['/', '%', ':', '=']) {
+        return false;
+    }
+    let decoded = percent_encoding::percent_decode_str(text).decode_utf8_lossy();
+    let lower = decoded.to_ascii_lowercase();
+    lower.contains("map_key=")
+        || lower.contains("map-key=")
+        || lower.contains("map_key:")
+        || ["api/area/", "api/country/"].into_iter().any(|prefix| {
+            lower.split(prefix).skip(1).any(|suffix| {
+                let mut fields = suffix.split('/');
+                matches!(
+                    fields.next(),
+                    Some("csv" | "json" | "geojson" | "kml" | "shp")
+                ) && fields.next().is_some_and(|key| !key.trim().is_empty())
+            })
+        })
+}
+
 /// Decode the entire path before splitting. Treat nested percent escapes
 /// and malformed UTF-8 as ambiguous instead of recording a possible secret.
 fn private_path(raw: &str) -> bool {
     let Ok(decoded) = percent_encoding::percent_decode_str(raw).decode_utf8() else {
         return true;
     };
-    if decoded
-        .as_bytes()
-        .windows(3)
-        .any(|s| s[0] == b'%' && s[1].is_ascii_hexdigit() && s[2].is_ascii_hexdigit())
+    if contains_firms_key(raw)
+        || decoded
+            .as_bytes()
+            .windows(3)
+            .any(|s| s[0] == b'%' && s[1].is_ascii_hexdigit() && s[2].is_ascii_hexdigit())
     {
         return true;
     }

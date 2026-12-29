@@ -92,6 +92,9 @@ fn request(plan: &AcquisitionPlan, cx: &StageContext<'_>) -> Result<(Vec<u8>, i6
         let gate = AtomicI64::new(0);
         return Ok((response(&gate, at, reply)?, at));
     }
+    if http::network_denied() {
+        return Err(invalid("FIRMS is offline. No request was sent."));
+    }
     reserve(&NEXT, firms::now())?;
     let reply = cx.bounded(public, |safe, cancel| {
         let private = format!(
@@ -291,6 +294,10 @@ mod tests {
         let data = report.snapshot.firms.as_ref().unwrap();
         assert_eq!(data.detections.len(), 15);
         assert_eq!(data.retrieved_at, AT);
+        assert_eq!(report.snapshot.retrieved_on, "2026-12-29");
+        let mut shifted = report.snapshot.clone();
+        shifted.retrieved_on = "2026-12-30".to_owned();
+        assert!(firms::verify_snapshot(&shifted).is_err());
         let fresh = reopened.firms_at(firms::THREE_DAYS, Some(&id), AT).unwrap();
         assert_eq!(fresh.freshness, firms::Freshness::Fresh);
         let stale = reopened

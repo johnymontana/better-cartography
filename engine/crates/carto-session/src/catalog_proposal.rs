@@ -52,6 +52,18 @@ impl Session {
                 format!("the request is 1 to {PROPOSAL_MAX_TEXT} characters, not {length}"),
             ));
         }
+        if crate::catalog_service::contains_firms_key(&request.text)
+            || request
+                .dataset_ids
+                .iter()
+                .any(|id| crate::catalog_service::contains_firms_key(id))
+        {
+            return Err(invalid(
+                "/text",
+                "format",
+                "Use the public FIRMS product name. Enter the MAP_KEY only in Catalog Connections.",
+            ));
+        }
         if request.dataset_ids.len() > PROPOSAL_MAX_CANDIDATES {
             return Err(invalid(
                 "/dataset_ids",

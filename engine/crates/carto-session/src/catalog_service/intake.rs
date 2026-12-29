@@ -19,6 +19,9 @@ pub(crate) struct Index {
 // Inspect a path as data. Reject ambiguous nested escapes and obvious
 // credential markers before requesting or presenting publisher-controlled IDs.
 fn public_path(path: &str) -> bool {
+    if super::contains_firms_key(path) {
+        return false;
+    }
     let decoded = url::form_urlencoded::parse(path.as_bytes())
         .flat_map(|(a, b)| [a, b])
         .map(|v| v.into_owned())
