@@ -209,9 +209,9 @@ fn gebco_verified_headers_and_exact_intervals_cover_both_contiguous_layouts() {
         let asset = &d.pinned_assets[i];
         let source = Source::new(asset, layout).unwrap();
         let header: &[u8] = if i == 0 {
-            include_bytes!("../../../carto-catalog/assets/gebco/elevation-header.bin")
+            include_bytes!("../../../carto-catalog/assets/gebco/elevation-header.h5.header")
         } else {
-            include_bytes!("../../../carto-catalog/assets/gebco/tid-header.bin")
+            include_bytes!("../../../carto-catalog/assets/gebco/tid-header.nc.header")
         };
         let mut probes = 0;
         layout
@@ -404,9 +404,9 @@ fn gebco_remote_ranges_enforce_total_without_a_journal() {
                 body,
             };
             let header: &[u8] = if i == 0 {
-                include_bytes!("../../../carto-catalog/assets/gebco/elevation-header.bin")
+                include_bytes!("../../../carto-catalog/assets/gebco/elevation-header.h5.header")
             } else {
-                include_bytes!("../../../carto-catalog/assets/gebco/tid-header.bin")
+                include_bytes!("../../../carto-catalog/assets/gebco/tid-header.nc.header")
             };
             let mut replies = vec![partial(0, header.to_vec())];
             for (offset, origin, count, first, span) in [

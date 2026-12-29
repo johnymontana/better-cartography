@@ -2417,7 +2417,7 @@ fn gebco_solent_source_bytes_are_pinned_without_sign_based_masks() {
     use sha2::{Digest, Sha256};
     assert_eq!(
         gebco::SOLENT_ELEVATION,
-        include_bytes!("../assets/gebco/sub-solent.bin")
+        include_bytes!("../assets/gebco/sub-solent.i16le")
     );
     assert_eq!(
         format!("{:x}", Sha256::digest(gebco::SOLENT_ELEVATION)),

@@ -22,9 +22,9 @@ pub const SOLENT: Window = Window {
     width: 144,
     height: 8,
 };
-pub const SOLENT_ELEVATION: &[u8] = include_bytes!("../assets/gebco/ice-solent.bin");
-pub const SOLENT_SUB_ICE: &[u8] = include_bytes!("../assets/gebco/sub-solent.bin");
-pub const SOLENT_TID: &[u8] = include_bytes!("../assets/gebco/tid-solent.bin");
+pub const SOLENT_ELEVATION: &[u8] = include_bytes!("../assets/gebco/ice-solent.i16le");
+pub const SOLENT_SUB_ICE: &[u8] = include_bytes!("../assets/gebco/sub-solent.i16le");
+pub const SOLENT_TID: &[u8] = include_bytes!("../assets/gebco/tid-solent.i8");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
