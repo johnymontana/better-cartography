@@ -20,6 +20,7 @@ pub enum SearchRole {
     Imagery,
     Services,
     NaturalEarth,
+    Acs,
     Vector,
     /// The small built-in index used for the sidebar, never connected services.
     Bundled,
@@ -129,6 +130,9 @@ impl SearchFilters {
                 "wms" | "wmts" | "wfs" | "ogc-features"
             ),
             Some(SearchRole::NaturalEarth) => d.provider_id == crate::NATURAL_EARTH_PROVIDER_ID,
+            Some(SearchRole::Acs) => {
+                crate::census::archive(&d.id).is_some_and(crate::acs::compatible_boundary)
+            }
             Some(SearchRole::Vector) => !matches!(d.geometry, Geometry::Raster { .. }),
             Some(SearchRole::Bundled) => Catalog::bundled()
                 .describe(&d.id)
@@ -242,7 +246,7 @@ struct Ranked<'a> {
     // One bit per query term in each field. No descriptor clones while ranking.
     fields: [u64; FIELDS.len()],
     matched: u64,
-    rank: (bool, u32, bool, u32, bool, bool),
+    rank: (bool, u32, bool, u32, bool, bool, bool, u8),
 }
 
 impl Ranked<'_> {
@@ -347,6 +351,30 @@ impl Catalog {
                 fields.iter().filter(|&&mask| mask != 0).count() as u32,
                 fields[0] != 0,
                 words.len() > 1 && matched & 1 != 0 && fields[0] != 0,
+                // A complete title ("Buildings") beats a tied partial one ("Building parts").
+                fields[0] != 0
+                    && words
+                        .iter()
+                        .any(|word| descriptor.title.eq_ignore_ascii_case(word)),
+                // Regional archives often match exactly the same words. Keep
+                // a stronger named match, but don't break a tie by choosing
+                // an unsupported or out-of-area HydroSHEDS archive by ID.
+                if descriptor.provider_id == crate::hydrosheds::PROVIDER
+                    && area.is_some()
+                    && !words.is_empty()
+                {
+                    match coverage(descriptor, area) {
+                        CoverageMatch::Contains
+                            if listing(descriptor) == ListingStatus::Supported =>
+                        {
+                            2
+                        }
+                        CoverageMatch::Contains | CoverageMatch::Partial => 1,
+                        _ => 0,
+                    }
+                } else {
+                    2
+                },
             );
             rows.push(Ranked {
                 descriptor,
@@ -408,7 +436,8 @@ impl Catalog {
     }
 
     /// Sort by exact native resolution, distinct matched terms, imagery
-    /// support, field count, title and stable dataset ID. The full filtered
+    /// support, field count, title, exact title, regional HydroSHEDS coverage
+    /// and stable dataset ID. The full filtered
     /// result determines both counts and interpretation, independent of page.
     pub fn search(
         &self,

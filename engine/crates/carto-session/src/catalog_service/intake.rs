@@ -60,15 +60,46 @@ pub(crate) fn public_path(path: &str) -> bool {
     .any(|part| key.contains(part))
 }
 
+/// Licence links are evidence only. Keep public relative paths verbatim so
+/// a change of advertised terms also changes the OGC edition. Never resolve
+/// them into a request, guess a host or retain query and fragment secrets.
 pub(crate) fn licence_href(href: &str) -> Option<String> {
-    let mut url = url::Url::parse(href).ok()?;
-    if !matches!(url.scheme(), "https" | "http") || !public_path(url.path()) {
+    let raw = href.split(['?', '#']).next()?;
+    if raw.is_empty()
+        || raw.contains('\\')
+        || raw.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return None;
+    }
+    let Some((scheme, rest)) = raw.split_once("://") else {
+        // A path cannot introduce an authority, user info, scheme or
+        // escaped separator, including after percent decoding.
+        if raw.contains("//") || !public_path(raw) {
+            return None;
+        }
+        for part in raw.split('/') {
+            let segment = percent_encoding::percent_decode_str(part)
+                .decode_utf8()
+                .ok()?;
+            if segment.contains([':', '@', '/', '\\', '?', '#'])
+                || segment.trim() != segment.as_ref()
+            {
+                return None;
+            }
+        }
+        return Some(raw.to_owned());
+    };
+    if !(scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
+        || rest.starts_with('/')
+    {
+        return None;
+    }
+    let mut url = url::Url::parse(raw).ok()?;
+    if !public_path(url.path()) {
         return None;
     }
     url.set_username("").ok()?;
     url.set_password(None).ok()?;
-    url.set_query(None);
-    url.set_fragment(None);
     (!private_path(url.as_str())).then(|| url.into())
 }
 

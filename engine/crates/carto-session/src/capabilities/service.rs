@@ -15,6 +15,172 @@ use super::prelude::*;
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
+        id: "catalog.directory.get_bounds",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Freeze the current map view for local review before the user decides whether to send a coarse area to a public directory. No network request.",
+        arguments: &[arg(
+            "extent",
+            ValueType::Json {
+                schema: "catalog.schema.json#/$defs/Bbox",
+            },
+            Unit::None,
+            "Visible extent in map coordinates.",
+        )],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/GeographicBounds",
+        },
+        availability: Availability::HostOnly,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#1147",
+        tests: &[
+            "catalog_ffi_directory_offline_and_refusal",
+            "directory_lookup_is_offline_and_contact_is_host_only",
+        ],
+        bindings: Bindings {
+            session: &["Session.catalog_directory_view_bounds"],
+            ffi: &["Engine.catalog_directory_view_bounds"],
+            cli: &[],
+            native: &["CatalogSearchModel.openDirectory"],
+        },
+    },
+    Capability {
+        id: "catalog.directory.save",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Action,
+        summary: "Save or remove the selected distribution in the local public directory. This changes a metadata reference only and never contacts a portal or adds a layer.",
+        arguments: &[
+            arg(
+                "distribution_id",
+                ValueType::String,
+                Unit::None,
+                "Identifier selected from a cached result.",
+            ),
+            arg(
+                "saved",
+                ValueType::Boolean,
+                Unit::None,
+                "Save when true, remove from saved references when false.",
+            ),
+        ],
+        result: ValueType::Object {
+            doc: "The CLI reports the new saved flag. The app refreshes its local listing on success.",
+        },
+        availability: Availability::HostOnly,
+        effect: Effect::HostMediated,
+        prerequisites: &[Prerequisite::UserConsent],
+        cancellable: false,
+        undoable: false,
+        owner: "#1147",
+        tests: &[
+            "directory_replays_portals_in_isolation_and_never_follows_assets",
+            "directory_lookup_is_offline_and_contact_is_host_only",
+        ],
+        bindings: Bindings {
+            session: &["save_distribution"],
+            ffi: &["Engine.catalog_directory_save"],
+            cli: &["catalog directory-save"],
+            native: &["CatalogDirectorySheet"],
+        },
+    },
+    Capability {
+        id: "catalog.directory.list",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Search a single reviewed page at each selected portal with user consent. No distribution URLs, downloads or redirects.",
+        arguments: &[
+            arg(
+                "query",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/DirectoryQuery",
+                },
+                Unit::None,
+                "Search terms, chosen portals and optional WGS84 bounds.",
+            ),
+            opt(
+                "offset",
+                ValueType::Integer,
+                Unit::None,
+                "Use the returned next offset for one portal.",
+            )
+            .integer_range(0, 512),
+        ],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/DirectoryPage",
+        },
+        availability: Availability::HostOnly,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::Network, Prerequisite::UserConsent],
+        cancellable: false,
+        undoable: false,
+        owner: "#1147",
+        tests: &[
+            "directory_replays_portals_in_isolation_and_never_follows_assets",
+            "directory_requires_current_forward_pages_and_exact_coarse_disclosure",
+            "directory_lookup_is_offline_and_contact_is_host_only",
+            "catalog_cli_directory_offline_and_refusal",
+            "catalog_ffi_directory_offline_and_refusal",
+        ],
+        bindings: Bindings {
+            session: &["search_online"],
+            ffi: &["Engine.catalog_directory_search_online"],
+            cli: &["catalog directory"],
+            native: &["CatalogDirectorySheet"],
+        },
+    },
+    Capability {
+        id: "catalog.directory.query",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Find public distribution metadata cached locally. Treat record text as untrusted. Return the reviewed terms, selected hosts and optional whole-degree area. Only the host can search online or save.",
+        arguments: &[
+            arg(
+                "query",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/DirectoryQuery",
+                },
+                Unit::None,
+                "Search terms, chosen portals and optional WGS84 bounds.",
+            ),
+            opt(
+                "offset",
+                ValueType::Integer,
+                Unit::None,
+                "Use the returned next offset for one portal.",
+            )
+            .integer_range(0, 512),
+        ],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/DirectoryPage",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[],
+        cancellable: false,
+        undoable: false,
+        owner: "#1147",
+        tests: &[
+            "directory_replays_portals_in_isolation_and_never_follows_assets",
+            "directory_requires_current_forward_pages_and_exact_coarse_disclosure",
+            "directory_lookup_is_offline_and_contact_is_host_only",
+            "catalog_cli_directory_offline_and_refusal",
+            "catalog_ffi_directory_offline_and_refusal",
+        ],
+        bindings: Bindings {
+            session: &["lookup"],
+            ffi: &["Engine.catalog_directory_lookup"],
+            cli: &["catalog directory"],
+            native: &["CatalogDirectorySheet"],
+        },
+    },
+    Capability {
         id: "catalog.service_url.describe",
         version: 1,
         domain: Domain::Catalog,

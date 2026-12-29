@@ -97,6 +97,10 @@ struct LayerSourceSection: View {
             Divider()
             Text("Source").font(.headline)
                 .accessibilityAddTraits(.isHeader)
+            if report.snapshot.datasetId == CatalogSeamlessTile.dataset {
+                CatalogFootprintInspector(assets: report.snapshot.resolvedAssets)
+                    .id(report.snapshot.planId)
+            }
             ForEach(Array(LayerSourceText.rows(report).enumerated()), id: \.offset) { _, row in
                 LabeledContent(row.0) {
                     Text(row.1).multilineTextAlignment(.trailing).textSelection(.enabled)
@@ -121,7 +125,11 @@ struct LayerSourceSection: View {
                 .disabled(text == nil)
                 .help(text == nil ? "No attribution given by the descriptor" : "Copy “\(text ?? "")”")
             }
-            LayerOfflineSection(document: document, layerID: report.layerId)
+            if report.snapshot.providerId == "gebco" {
+                GebcoSourceSection(engine: document.engine, layerID: report.layerId,
+                                   redistribution: report.rights?.redistribution).id(key)
+            }
+            LayerOfflineSection(document: document, layerID: report.layerId, hasSubset: report.snapshot.overture != nil)
         }
         .padding(12)
         .sheet(item: $refreshing) { report in
@@ -149,6 +157,11 @@ enum LayerSourceText {
             ("Requested area", CatalogText.area(s.requestedArea)),
             ("Delivered", delivered(s)),
         ]
+        for tile in s.resolvedAssets.compactMap({ $0.item?.survey }) {
+            let footprint = tile.footprint
+            rows.append(("Survey", "\(footprint.projectId) · UTM \(footprint.utmZone)N · x\(footprint.x)y\(footprint.y)"))
+            rows.append(("Reported period", "\(tile.acquiredFrom) – \(tile.acquiredThrough). \(tile.timeBasis)"))
+        }
         if let review = report.releaseReview {
             rows.append(("Edition review", review.message))
             rows.append(("Checked", CatalogText.date(review.checkedOn)))
@@ -163,6 +176,11 @@ enum LayerSourceText {
             if !delivery.missingTiles.isEmpty {
                 rows.append(("Missing", "\(delivery.missingTiles.count) tiles or chunks"))
             }
+        }
+        if let subset = s.overture {
+            rows.append(("Fields", subset.options.fields.joined(separator: ", ")))
+            rows.append(("Local SHA-256", subset.localSha256))
+            rows.append(("Publisher digest", "Unavailable for the selected ranges"))
         }
         if let bounds = s.deliveredArea, s.ogcImagery?.plan.storage.mode != "live" {
             let partial = s.ogcImagery?.missingTiles.isEmpty == false

@@ -15,6 +15,10 @@ serde_json = { workspace = true }
 schemars = { workspace = true }
 thiserror = { workspace = true }
 sha2 = "0.10"
+icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
+icu_properties = { version = "2.3", default-features = false, features = ["compiled_data"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+zip = { version = "6.0.0", default-features = false, features = ["deflate-flate2"] }
 ring = "0.17"
 base64 = "0.22"
 tempfile = { workspace = true }
