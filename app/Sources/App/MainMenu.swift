@@ -115,7 +115,9 @@ enum MainMenu {
         m.addItem(withTitle: "Zoom Out", action: #selector(MapCanvasViewController.zoomOut(_:)), keyEquivalent: "-")
         m.addItem(withTitle: "Go to Place…", action: #selector(MapWindowController.goToPlace(_:)), keyEquivalent: "G")
         m.addItem(.separator())
+        m.addItem(withTitle: "Pan Tool", action: #selector(MapWindowController.choosePan(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Labels Tool", action: #selector(MapWindowController.toggleLabels(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Edit Anchors Tool", action: #selector(MapWindowController.chooseAnchors(_:)), keyEquivalent: "")
         let sidebar = m.addItem(withTitle: "Toggle Layers Sidebar",
                                 action: #selector(MapWindowController.toggleLayersSidebar(_:)), keyEquivalent: "l")
         sidebar.keyEquivalentModifierMask = [.command, .control]

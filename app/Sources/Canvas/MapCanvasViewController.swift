@@ -108,7 +108,14 @@ final class MapCanvasViewController: NSViewController {
         v.onAnchorDrag = { [weak self] p in self?.anchorEditor.drag(to:p) }
         v.onAnchorUp = { [weak self] p in self?.anchorEditor.up(at:p) }
         v.onAnchorEscape = { [weak self] in self?.anchorEditor.cancel() == true }
-        v.onChooseAnchors = { [weak self] in self?.setAnchorsMode() }
+        v.onChooseAnchors = { [weak self] in
+            guard let self, self.acceptsToolKey else { return }
+            self.setAnchorsMode()
+        }
+        v.onChoosePan = { [weak self] in
+            guard let self, self.acceptsToolKey else { return }
+            self.setLabelsMode(false)
+        }
         let resourceStatus = CanvasResourceStatusView()
         v.addSubview(resourceStatus)
         NSLayoutConstraint.activate([
@@ -139,7 +146,10 @@ final class MapCanvasViewController: NSViewController {
             return editor?.contextMenu(at: point)
         }
         v.onClearLabelSelection = { [weak editor] in editor?.clearSelection() }
-        v.onToggleLabels = { [weak self] in self?.toggleLabels(nil) }
+        v.onToggleLabels = { [weak self] in
+            guard let self, self.acceptsToolKey else { return }
+            self.toggleLabels(nil)
+        }
         renderer.onUnsettledFrame = { [weak self, weak editor] in
             editor?.suspend(); self?.settledAnchorSurface = nil; self?.anchorEditor.suspendCanvasFrame()
         }
@@ -296,7 +306,15 @@ final class MapCanvasViewController: NSViewController {
         onLabelsModeChanged?(false)
     }
 
-    @IBAction func toggleLabels(_ sender: Any?) { setLabelsMode(!labelsMode) }
+    private var studioWindow: MapWindowController? { viewIfLoaded?.window?.windowController as? MapWindowController }
+    private var acceptsToolKey: Bool {
+        guard let owner = studioWindow else { return true }
+        return owner.canvas === self && owner.allowsCanvasTool && !(owner.window?.firstResponder is NSText)
+    }
+    @IBAction func toggleLabels(_ sender: Any?) {
+        if let owner = studioWindow, !owner.allowsCanvasTool { return }
+        setLabelsMode(!labelsMode)
+    }
 
     func setLabelsMode(_ enabled: Bool) {
         guard !document.proposalModel.hasComparison else { return }
@@ -385,6 +403,7 @@ final class MapCanvasViewController: NSViewController {
     }
 
     @IBAction func zoomToFit(_ sender: Any?) {
+        if let owner = studioWindow, !owner.allowsViewportCommand || owner.isLayoutVisible { return }
         guard !document.proposalModel.hasComparison else { resetComparisonViewport(); return }
         do {
             let admission = try document.beginNativeEngineEdit()
@@ -420,11 +439,13 @@ final class MapCanvasViewController: NSViewController {
     }
 
     @IBAction func zoomIn(_ sender: Any?) {
+        if let owner = studioWindow, !owner.allowsViewportCommand || owner.isLayoutVisible { return }
         zoom(factor: 0.5, at: CGPoint(x: view.bounds.midX, y: view.bounds.midY))
         commitExtent(actionName: "Zoom In")
     }
 
     @IBAction func zoomOut(_ sender: Any?) {
+        if let owner = studioWindow, !owner.allowsViewportCommand || owner.isLayoutVisible { return }
         zoom(factor: 2.0, at: CGPoint(x: view.bounds.midX, y: view.bounds.midY))
         commitExtent(actionName: "Zoom Out")
     }
