@@ -411,8 +411,8 @@ pub(crate) enum CatalogAction {
         /// Legacy layers only. Take the new release's values for changed rows.
         #[arg(long)]
         take_theirs: bool,
-        /// Read layer column FROM from the new release's column TO (same
-        /// type), overriding the proposed mapping; repeatable.
+        /// Legacy layers only. Read layer column FROM from the new release's
+        /// column TO of the same type. Repeat to override more mappings.
         #[arg(long = "map", value_name = "FROM=TO")]
         map: Vec<String>,
         /// Print `{"preview": <RefreshPreview>}`, with --apply also
@@ -1934,7 +1934,7 @@ pub(crate) fn refresh(
         package,
         layer,
         apply,
-        keep_my_edits: _,
+        keep_my_edits,
         inspect,
         review,
         decisions,
@@ -1975,6 +1975,13 @@ pub(crate) fn refresh(
             &serde_json::json!({"review":report,"history":history}),
         )?);
         return Ok(());
+    }
+    if (keep_my_edits || take_theirs || !mapping.is_empty())
+        && session.refresh_review(&layer)?.has_baseline
+    {
+        bail!(
+            "This layer has a provider baseline. --keep-my-edits, --take-theirs and --map are only for legacy layers. Preview the comparison and use --review and --decisions for field conflicts."
+        );
     }
     let decisions: Vec<carto_session::RefreshResolution> =
         serde_json::from_str(decisions.as_deref().unwrap_or("[]"))
@@ -3351,6 +3358,23 @@ mod tests {
         .unwrap();
         s.save_package(&package).unwrap();
         let saved = std::fs::read(package.join("project.json")).unwrap();
+        // A field-level comparison cannot honor legacy row or mapping overrides.
+        let before = server.requests().len();
+        for args in [
+            &["--keep-my-edits"][..],
+            &["--take-theirs"],
+            &["--map", "name=name"],
+        ] {
+            let mut argv = vec!["refresh", p, &layer, "--apply", "--fixture-base-url", &base];
+            argv.extend_from_slice(args);
+            let error = lines(action(&argv), open).unwrap_err();
+            assert!(
+                format!("{error:#}").contains("only for legacy layers"),
+                "{error:#}"
+            );
+        }
+        assert_eq!(server.requests().len(), before);
+        assert_eq!(std::fs::read(package.join("project.json")).unwrap(), saved);
         // The preview: stages, counts, the edited feature; nothing saved.
         let out = lines(
             action(&["refresh", p, &layer, "--fixture-base-url", &base]),
