@@ -41,7 +41,9 @@ struct AgentActivityToolbarView: View {
                          onShow: onShow, onStop: stopAction,
                          showAccessibilityLabel: "Show Assistant", stopAccessibilityLabel: "Stop Assistant",
                          isStopEnabled: activity.canStop)
-            .frame(minWidth: 150, idealWidth: 220, maxWidth: 260)
+            .frame(minWidth: activity.kind == .idle ? 94 : 150,
+                   idealWidth: activity.kind == .idle ? 94 : 220,
+                   maxWidth: activity.kind == .idle ? 94 : 260)
             .frame(height: 32)
             .onAppear { document.catalogJobs.attach() }
     }

@@ -17,7 +17,8 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use serde::Deserialize;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 use crate::CatalogError;
 use crate::area::GeographicBounds;
@@ -29,8 +30,54 @@ use crate::snapshot::ResolvedAsset;
 /// The provider id, the first segment of every Overture dataset id.
 pub const OVERTURE_PROVIDER_ID: &str = "overture";
 
-/// The pinned release (checked live 2026-10-21).
-pub const OVERTURE_RELEASE: &str = "2026-09-23.1";
+/// Checked against the STAC release list and S3 on 2026-12-28.
+pub const OVERTURE_RELEASE: &str = "2026-12-16.0";
+
+/// The previous bundle's entire S3 prefix was empty on 2026-12-28.
+/// A single missing asset or a temporary HTTP failure is not that evidence.
+pub const RETIRED_OVERTURE_RELEASE: &str = "2026-09-23.1";
+
+/// Offline comparison for an explicitly requested or saved retired edition.
+/// This is a review offer. It never changes a plan or a stored snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OvertureReleaseReview {
+    pub retired: String,
+    pub replacement: String,
+    pub checked_on: String,
+    pub replacement_licence: String,
+    pub message: String,
+}
+
+impl OvertureReleaseReview {
+    /// Limit the offer to the three reviewed products and the same dataset.
+    pub fn for_release(d: &DatasetDescriptor, release: &str) -> Option<Self> {
+        if release != RETIRED_OVERTURE_RELEASE
+            || d.provider_id != OVERTURE_PROVIDER_ID
+            || d.release.id != OVERTURE_RELEASE
+            || !matches!(
+                d.product.as_str(),
+                "places" | "buildings" | "transportation"
+            )
+            || d.licence.status != crate::LicenceStatus::Known
+            || d.part_index.is_empty()
+        {
+            return None;
+        }
+        let licence = d.licence.name.clone()?;
+        Some(Self {
+            retired: release.into(),
+            replacement: d.release.id.clone(),
+            checked_on: d.release.verified_on.clone()?,
+            replacement_licence: licence.clone(),
+            message: format!(
+                "Overture retired {release}. Review {} ({licence}) in Catalog. \
+                 Keep existing local layers or use Preview Refresh to compare before replacing.",
+                d.release.id
+            ),
+        })
+    }
+}
 
 /// Anonymous HTTPS to Overture's us-west-2 bucket: `<base>/<key>`.
 pub const OVERTURE_HTTPS_BASE: &str = "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com";
@@ -89,14 +136,14 @@ pub fn overture_fixture_key(n: u32) -> String {
 
 /// The two fixture parts as pinned assets, relative to no host (their
 /// `location` is the key; [`overture_rebased`] prefixes the base URL):
-/// sizes and bboxes are the fixture manifest's literals. No ETag is pinned,
-/// as for a part the job has not seen.
+/// sizes and bboxes are the fixture manifest's literals. The strong ETags
+/// are the SHA-256 prefixes served by scripts/catalog-fixture-serve.py.
 pub fn overture_fixture_parts() -> Vec<ResolvedAsset> {
-    let part = |n: u32, bytes: u64, bbox: [f64; 4]| ResolvedAsset {
+    let part = |n: u32, bytes: u64, etag: &str, bbox: [f64; 4]| ResolvedAsset {
         location: overture_fixture_key(n),
         bytes: Some(bytes),
         sha256: None,
-        etag: None,
+        etag: Some(format!("\"{etag}\"")),
         last_modified: None,
         bbox: Some(GeographicBounds {
             west: bbox[0],
@@ -109,8 +156,8 @@ pub fn overture_fixture_parts() -> Vec<ResolvedAsset> {
         item: None,
     };
     vec![
-        part(0, 68_220, [10.01, 50.01, 10.19, 50.07]),
-        part(1, 34_184, [20.01, 60.01, 20.02, 60.02]),
+        part(0, 68_220, "414e0e4240461a34", [10.01, 50.01, 10.19, 50.07]),
+        part(1, 34_184, "465699a4b527502d", [20.01, 60.01, 20.02, 60.02]),
     ]
 }
 

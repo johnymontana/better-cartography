@@ -189,6 +189,7 @@ final class MapSidebarController: NSViewController {
 /// hidden, never reparented.
 @MainActor
 final class MapCenterController: NSViewController {
+    private(set) var review: NSViewController?
     let map: NSViewController
     let catalog: NSViewController
     let layout: NSViewController?
@@ -216,13 +217,25 @@ final class MapCenterController: NSViewController {
     func show(_ workspace: MapWorkspace) {
         self.workspace = workspace
         loadViewIfNeeded()
-        map.view.isHidden = workspace != .map
-        map.view.setAccessibilityHidden(workspace != .map)
-        catalog.view.isHidden = workspace != .catalog
-        catalog.view.setAccessibilityHidden(workspace != .catalog)
-        layout?.view.isHidden = workspace != .layout
-        layout?.view.setAccessibilityHidden(workspace != .layout)
-        processing?.view.isHidden = workspace != .processing
-        processing?.view.setAccessibilityHidden(workspace != .processing)
+        for (space, child) in [(MapWorkspace.map, map), (.catalog, catalog), (.layout, layout), (.processing, processing)] {
+            let hidden = review != nil || workspace != space
+            child?.view.isHidden = hidden
+            child?.view.setAccessibilityHidden(hidden)
+        }
+    }
+
+    /// Leave the editor mounted behind a read-only review. Retire the
+    /// review and its render task when the editor returns.
+    func showReview(_ next: NSViewController?) {
+        review?.view.removeFromSuperview()
+        review?.removeFromParent()
+        review = next
+        if let next {
+            addChild(next)
+            next.view.frame = view.bounds
+            next.view.autoresizingMask = [.width, .height]
+            view.addSubview(next.view)
+        }
+        show(workspace)
     }
 }

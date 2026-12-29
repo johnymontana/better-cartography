@@ -249,6 +249,7 @@ impl Key {
             // Ground measurements do not change map drawing.
             measurement_policy: _,
             export_presets: _,
+            catalog_sources: _,
         } = &self.project;
         self.data_version == other.data_version
             && self.terrain_compatibility == other.terrain_compatibility
@@ -288,6 +289,7 @@ fn same_project(a: &Project, b: &Project) -> bool {
         // Ground measurements do not change map drawing.
         measurement_policy: _,
         export_presets: _,
+        catalog_sources: _,
     } = a;
     *schema_version == b.schema_version
         && *name == b.name
