@@ -18,6 +18,7 @@ struct CatalogDetailView: View {
                     if CatalogTerrainOptions.includes(d.id) {
                         CatalogTerrainReview(model: model)
                     }
+                    CatalogRegistrySection(engine: model.document.engine, datasetID: d.id, onChange: model.replan).id(d.id)
                     CatalogDescriptorFacts(descriptor: d, plan: model.plan, cachedOn: model.plan?.cachedOn ?? model.page?.cachedOn,
                                            preview: preview, areaKind: model.areaKind)
                     // #347: a STAC dataset's scenes, searched on request;
