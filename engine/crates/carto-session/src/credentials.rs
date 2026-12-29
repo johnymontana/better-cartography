@@ -146,7 +146,7 @@ fn check_profile(profile: &ConnectionProfile) -> Result<(), CredentialError> {
 /// The in-memory store's entries, by profile id.
 type Entries = BTreeMap<String, (ConnectionProfile, Secret, Option<String>)>;
 
-/// Landsat has one reviewed commercial endpoint. Its access keys require
+/// Each AWS product has one reviewed commercial endpoint. Its keys require
 /// a separately approved payer on each Add and never serve fixture requests.
 fn eligible(profile: &ConnectionProfile, destination: &str) -> bool {
     if profile.provider_profile == carto_catalog::naip::PROFILE {
@@ -187,7 +187,10 @@ impl MemoryCredentialStore {
         destination: Option<String>,
     ) -> Result<(), CredentialError> {
         check_connection(&profile, &secret)?;
-        if (profile.provider_profile == carto_catalog::LANDSAT_PROFILE && destination.is_none())
+        if (matches!(
+            profile.provider_profile.as_str(),
+            carto_catalog::LANDSAT_PROFILE | carto_catalog::naip::PROFILE
+        ) && destination.is_none())
             || destination
                 .as_deref()
                 .is_some_and(|host| !eligible(&profile, host))

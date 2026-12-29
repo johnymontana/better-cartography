@@ -71,9 +71,19 @@ fn naip_payer_precedes_range_reads_and_reopen_retains_nir_and_survey() {
         profile_id: "aerial".into(),
         provider_profile: naip::PROFILE.into(),
     };
-    let fake = Secret::new(format!("AKIA{}:{}", "A".repeat(16), "z".repeat(40))).unwrap();
+    let fake = || Secret::new(format!("AKIA{}:{}", "A".repeat(16), "z".repeat(40))).unwrap();
+    assert!(store.set(profile.clone(), fake()).is_err());
+    assert!(
+        store
+            .set_scoped(
+                profile.clone(),
+                fake(),
+                Some(carto_catalog::LANDSAT_HOST.into())
+            )
+            .is_err()
+    );
     store
-        .set_scoped(profile, fake, Some(naip::HOST.into()))
+        .set_scoped(profile, fake(), Some(naip::HOST.into()))
         .unwrap();
     s.set_credential_store(Some(Arc::new(store)));
     let plan = s.catalog_plan(request()).unwrap();
