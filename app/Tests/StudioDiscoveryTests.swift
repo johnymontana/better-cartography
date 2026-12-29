@@ -2,9 +2,32 @@
 import AppKit
 import CartoEngine
 import Testing
+import SwiftUI
 
 @MainActor @Suite(.serialized)
 struct StudioDiscoveryTests {
+    @Test func planNameSurvivesInspectorReconstructionWithoutReturn() async throws {
+        let doc = MapDocument()
+        defer { doc.close() }
+        let model = CatalogSearchModel(document: doc, client: doc.engine, launcher: RecordingLauncher())
+        model.select("copernicus.glo-30")
+        await model.settle()
+        let name = Binding<String?>(get: { model.layerName }, set: { model.layerName = $0 })
+        let original = try #require(model.plan)
+        let entry = CatalogPlanForm(plan: original, layerName: name, attributionRequired: nil).nameInput
+        entry.wrappedValue = "T"
+        entry.wrappedValue = "Tetons terrain"
+        #expect(model.planJSON == nil && !model.canAdd)
+        await model.settle()
+        let revised = try #require(model.plan)
+        #expect(revised.layerName == "Tetons terrain")
+        let restored = CatalogPlanForm(plan: revised, layerName: name, attributionRequired: nil).nameInput
+        #expect(restored.wrappedValue == "Tetons terrain")
+        restored.wrappedValue = ""
+        await model.settle()
+        #expect(model.layerName == nil && model.plan?.layerName == original.layerName)
+    }
+
     @Test func staleSceneSearchCannotPublishAfterAreaOrCloudEdits() async throws {
         let doc = MapDocument()
         defer { doc.close() }
