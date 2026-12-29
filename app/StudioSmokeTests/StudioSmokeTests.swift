@@ -8,6 +8,76 @@ import XCTest
 /// directory. Nothing here opens an existing package or drives another app.
 final class StudioSmokeTests: XCTestCase {
     @MainActor
+    func testKeyboardStrokeAndAppearance() async throws {
+        let sample = try await StudioSample.open()
+        defer { sample.document.close() }
+        let document = sample.document
+        try await sample.resize(1280, 800)
+        sample.controller.showStyle(nil)
+        let original = try document.engine.styleRules(layerId: sample.rivers)
+        let width = try await sample.field("Width")
+        try await sample.reveal(width)
+        let value = width.string == "1.75" ? "2.25" : "1.75"
+        let editor = try XCTUnwrap(width.delegate as? SQLTextView.Coordinator)
+        XCTAssertTrue(editor.textView(width, doCommandBy: #selector(NSResponder.insertTab(_:))))
+        try await sample.settle()
+        let following = try XCTUnwrap(sample.window.firstResponder as? NSView)
+        XCTAssertFalse(following === width)
+        if let field = following as? NSTextView, let next = field.delegate as? SQLTextView.Coordinator {
+            XCTAssertTrue(next.textView(field, doCommandBy: #selector(NSResponder.insertBacktab(_:))))
+            try await sample.settle()
+            XCTAssertTrue(sample.window.firstResponder === width, "Backtab must leave the next field")
+        }
+        try await sample.reveal(width)
+        width.insertText(value, replacementRange: NSRange(location: 0, length: width.string.utf16.count))
+        XCTAssertTrue(editor.textView(width, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        for _ in 0..<15 {
+            try await sample.settle()
+            if try document.engine.styleRules(layerId: sample.rivers) != original { break }
+        }
+        let edited = try document.engine.styleRules(layerId: sample.rivers)
+        var expected = original
+        let rule = try XCTUnwrap(expected.rules.indices.last)
+        let index = try XCTUnwrap(expected.rules[rule].layers.firstIndex { $0.kind == .stroke })
+        guard case var .stroke(stroke) = expected.rules[rule].layers[index] else { return XCTFail("Expected Rivers stroke") }
+        stroke.width = .constant(try XCTUnwrap(Double(value)))
+        expected.rules[rule].layers[index] = .stroke(stroke: stroke)
+        XCTAssertEqual(edited, expected)
+        let revision = document.engine.revision()
+        try await sample.reveal(width)
+        let selected = NSRange(location: 0, length: value.utf16.count)
+        width.setSelectedRange(selected)
+        for (appearance, name) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark"),
+                                   (.accessibilityHighContrastDarkAqua, "contrast")] {
+            let preview = CartoAccessibilityPreviewOptions(increasedContrast: name == "contrast",
+                                                           reduceTransparency: name == "contrast")
+            sample.controller.inspector?.previewStyle(preview)
+            sample.controller.layersContext?.smokeAppearance = preview
+            sample.window.appearance = try XCTUnwrap(NSAppearance(named: appearance))
+            try await sample.settle()
+            XCTAssertTrue(sample.window.firstResponder === width)
+            XCTAssertEqual(width.selectedRange(), selected)
+            XCTAssertEqual(width.string, value)
+            XCTAssertTrue(width.accessibilityHelp()?.contains("pt") == true)
+            XCTAssertGreaterThanOrEqual(width.enclosingScrollView?.layer?.borderWidth ?? 0, name == "contrast" ? 3 : 2)
+            XCTAssertGreaterThanOrEqual(width.visibleRect.height, 15)
+            XCTAssertEqual(try document.engine.styleRules(layerId: sample.rivers), expected)
+            XCTAssertEqual(document.engine.revision(), revision)
+            try await sample.capture("stroke-\(name)")
+        }
+        try await sample.resize(800, 500)
+        sample.controller.showStyle(nil)
+        try await sample.reveal(width)
+        XCTAssertEqual(width.string, value)
+        XCTAssertGreaterThanOrEqual(width.visibleRect.width, 70)
+        try await sample.capture("stroke-compact")
+        sample.controller.preparePanelFocusMove()
+        document.undoManager?.undo()
+        try await sample.settle()
+        XCTAssertEqual(try document.engine.styleRules(layerId: sample.rivers), original)
+    }
+
+    @MainActor
     func testResizeWhileEditing() async throws {
         let sample = try await StudioSample.open()
         defer { sample.document.close() }

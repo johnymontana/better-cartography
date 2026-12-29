@@ -17,6 +17,11 @@ With the same bindings and bundled sample, run `scripts/studio-ui-smoke.sh` loca
 The separate StudioSmoke scheme opens disposable sample copies with isolated defaults.
 It tests the Rivers SQL draft and insertion range at outer widths of 1100, 1099, 900,
 899 and 800 points, including a 500-point window height and expansion to 1280.
+It also edits the Rivers stroke width, checks the complete engine rule before and after
+Undo and verifies focus, units and selection in light, dark and high-contrast appearances.
+For the contrast capture, the test adds the same Increase Contrast and Reduce Transparency
+inputs used by the native component previews. Only the sample panels receive those inputs.
+The test leaves system accessibility preferences alone.
 The script prints the local output directory for the Xcode result and window captures.
 ScreenCaptureKit sees only the sample window belonging to this test process.
 Run this separately from other Xcode builds in the same worktree.

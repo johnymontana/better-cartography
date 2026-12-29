@@ -281,8 +281,15 @@ struct SQLTextView: NSViewRepresentable {
         textView.isEditable = enabled
         textView.textColor = enabled ? .textColor : .disabledControlTextColor
         textView.placeholder = prompt
+        if let unit = context.environment.studioMeasurementUnit {
+            textView.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+            textView.alignment = .right
+            textView.setAccessibilityHelp(unit.isEmpty ? "Press Return to apply" : "Value in \(unit). Press Return to apply.")
+        }
         textView.setAccessibilityLabel(accessibilityName)
         textView.setAccessibilityPlaceholderValue(prompt)
+        let preview = context.environment.cartoAccessibilityPreview
+        context.coordinator.increasedContrast = context.environment.colorSchemeContrast == .increased || preview.increasedContrast
         textView.needsDisplay = true
     }
 
@@ -381,18 +388,28 @@ struct SQLTextView: NSViewRepresentable {
             guard let layer = scrollView.layer else { return }
             layer.cornerRadius = 4
             layer.masksToBounds = true
-            layer.borderWidth = focused ? 2 : 1
+            layer.borderWidth = focused ? (increasedContrast ? 3 : 2) : 1
             // Resolve the dynamic colours for the view's (light or dark) look.
             scrollView.effectiveAppearance.performAsCurrentDrawingAppearance {
-                layer.borderColor = (focused ? NSColor.keyboardFocusIndicatorColor : NSColor.separatorColor).cgColor
+                let outline = increasedContrast ? NSColor.labelColor : NSColor.separatorColor
+                layer.borderColor = (focused ? NSColor.keyboardFocusIndicatorColor : outline).cgColor
                 layer.backgroundColor = NSColor.textBackgroundColor.cgColor
             }
         }
 
+        var increasedContrast = false {
+            didSet { if oldValue != increasedContrast { drawBorder(focused: hasFocus) } }
+        }
         private var hasFocus = false
 
         func appearanceChanged() {
-            drawBorder(focused: hasFocus)
+            // The scroll view may replace its backing layer after its text
+            // view receives the appearance change. Resolve dynamic colors on
+            // that final layer, using the current responder, not a stale flag.
+            Task { @MainActor [weak self] in
+                guard let self, let editor = scrollView?.documentView else { return }
+                drawBorder(focused: editor.window?.firstResponder === editor)
+            }
         }
 
         private func commit() {
@@ -453,6 +470,9 @@ struct SQLTextView: NSViewRepresentable {
                 return true
             case #selector(NSResponder.insertBacktab(_:)):
                 textView.window?.selectPreviousKeyView(nil)
+                if textView.window?.firstResponder === textView {
+                    (textView as? SQLNSTextView)?.backtabInInspector()
+                }
                 return true
             case #selector(NSResponder.moveUp(_:)):
                 guard open else { return false }
@@ -571,6 +591,36 @@ private final class SQLNSTextView: NSTextView {
         let completing = hasMarkedText()
         super.insertText(string, replacementRange: replacementRange)
         if completing { window?.contentView?.needsLayout = true }
+    }
+
+    /// AppKit can return to this same field when a SwiftUI scroll view
+    /// provides no reverse key loop. Fall back to the preceding editable
+    /// field in this panel, in visual order. Never cross a document or tab.
+    func backtabInInspector() {
+        guard let window, !hasMarkedText(),
+              let panel = enclosingScrollView?.superview?.enclosingScrollView?.documentView else { return }
+        var fields: [(SQLNSTextView, NSRect)] = []
+        func collect(_ view: NSView) {
+            guard !view.isHidden else { return }
+            if let field = view as? SQLNSTextView {
+                if field.isEditable && field.window === window && !field.bounds.isEmpty {
+                    fields.append((field, field.convert(field.bounds, to: window.contentView)))
+                }
+            } else {
+                view.subviews.forEach { collect($0) }
+            }
+        }
+        collect(panel)
+        let flipped = window.contentView?.isFlipped == true
+        fields.sort { a, b in
+            if a.1.minY == b.1.minY { return a.1.minX < b.1.minX }
+            return flipped ? a.1.minY < b.1.minY : a.1.minY > b.1.minY
+        }
+        guard let index = fields.firstIndex(where: { $0.0 === self }), index > 0 else { return }
+        let previous = fields[index - 1].0
+        if window.makeFirstResponder(previous), let control = previous.enclosingScrollView {
+            control.scrollToVisible(control.bounds)
+        }
     }
 
     override func viewDidChangeEffectiveAppearance() {
