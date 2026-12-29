@@ -184,6 +184,26 @@ pub struct ImageryRecipe {
 /// (#835), checked against it when the bundle loads
 /// ([`check_bundled_stac`]); changing one means changing the other.
 pub const IMAGERY_RECIPES: &[ImageryRecipe] = &[
+    // Collection 1 is separate from the original L2A recipe. Its COGs
+    // use a different host, EO names and a nonzero reflectance offset.
+    ImageryRecipe {
+        id: "earth-search-sentinel-2-c1-l2a",
+        api_host: "earth-search.aws.element84.com",
+        collection: "sentinel-2-c1-l2a",
+        red: "red",
+        green: "green",
+        blue: "blue",
+        scale: 0.0001,
+        offset: -0.1,
+        nodata: 0.0,
+        data_type: "uint16",
+        resolution_m: 10.0,
+        cloud_cover_property: "eo:cloud_cover",
+        info_assets: &["scl"],
+        processing_level: "L2A",
+        doc_url: "https://element84.com/earth-search/",
+        verified_on: "2026-12-29",
+    },
     ImageryRecipe {
         id: "earth-search-sentinel-2-l2a",
         api_host: "earth-search.aws.element84.com",
@@ -478,6 +498,9 @@ impl ServiceOptions {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SceneAsset {
+    /// Collection 1 RGB facts actually used, including any per-item overrides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radiometry: Option<BandRef>,
     pub key: String,
     /// `red`, `green`, `blue` or `info`.
     pub role: String,
@@ -491,6 +514,99 @@ pub struct SceneAsset {
     pub published_size: Option<u64>,
 }
 
+/// Collection 1 scene classification evidence for the exact frozen
+/// footprint. Denominator includes unobserved sites, never just valid cells.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClearCoverage {
+    pub area_key: String,
+    pub scene_id: String,
+    pub asset_key: String,
+    pub etag: String,
+    pub bytes_read: u64,
+    pub inside: u64,
+    pub observed: u64,
+    pub clear: u64,
+    pub clear_percent: Option<f64>,
+}
+
+impl ClearCoverage {
+    /// Nearest-neighbour SCL. Only vegetation, bare ground and water (4–6)
+    /// count as clear. Shadows, uncertain pixels and snow are conservative
+    /// exclusions. No data or defective samples alone give no estimate.
+    pub fn from_scl(
+        area_key: String,
+        scene_id: String,
+        etag: String,
+        bytes_read: u64,
+        classes: &[f32],
+        inside: &[bool],
+    ) -> Result<Self, &'static str> {
+        if classes.len() != inside.len() {
+            return Err("The classification grid and area do not align.");
+        }
+        let (mut total, mut observed, mut clear) = (0, 0, 0);
+        for (&v, &include) in classes.iter().zip(inside) {
+            if !include {
+                continue;
+            }
+            total += 1;
+            if v.is_nan() || v == 0. || v == 1. {
+                continue;
+            }
+            if !v.is_finite() || v.fract() != 0. || !(2.0..=11.0).contains(&v) {
+                return Err(
+                    "Expected integer Sentinel-2 SCL classes 0–11. Check the mask and resampling.",
+                );
+            }
+            observed += 1;
+            if (4.0..=6.0).contains(&v) {
+                clear += 1;
+            }
+        }
+        Ok(Self {
+            area_key,
+            scene_id,
+            asset_key: "scl".into(),
+            etag,
+            bytes_read,
+            inside: total,
+            observed,
+            clear,
+            clear_percent: (observed > 0).then(|| 100. * clear as f64 / total as f64),
+        })
+    }
+}
+
+pub const SENTINEL_C1_DATASET: &str = "stac.sentinel-2-c1-l2a-a7f9cdcd";
+pub const SENTINEL_C1_HOST: &str = "e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com";
+
+/// Only scene IDs from the reviewed search can be supplied, never asset URLs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SceneReadRequest {
+    pub area: AreaKind,
+    pub search_id: String,
+    pub item_id: String,
+    pub purpose: SceneReadPurpose,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SceneReadPurpose {
+    ClearCoverage,
+    PreviewBands,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SceneReadResult {
+    pub request: SceneReadRequest,
+    pub bytes_read: u64,
+    pub coverage: Option<ClearCoverage>,
+    pub preview_png: Option<String>,
+    pub band_ranges: Option<[[f64; 2]; 3]>,
+}
+
 /// One scene of a composite.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -501,6 +617,8 @@ pub struct SceneRecord {
     pub cloud_cover: Option<f64>,
     pub processing_level: Option<String>,
     pub epsg: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<ClearCoverage>,
     pub assets: Vec<SceneAsset>,
 }
 
@@ -576,15 +694,68 @@ pub struct SceneCandidate {
     pub epsg: Option<u32>,
     /// The item's thumbnail, without its query.
     pub thumbnail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<ClearCoverage>,
     pub assets: Vec<SceneAsset>,
     /// Why it cannot be composited (a missing band, an unreadable href).
     pub problem: Option<String>,
+}
+
+/// Unknown coverage stays last. Global cloud cover is a tie-breaker,
+/// never a substitute for local evidence.
+pub fn compare_scene_coverage(a: &SceneCandidate, b: &SceneCandidate) -> std::cmp::Ordering {
+    let pct = |s: &SceneCandidate| {
+        s.coverage
+            .as_ref()
+            .and_then(|c| c.clear_percent)
+            .unwrap_or(-1.)
+    };
+    pct(b)
+        .total_cmp(&pct(a))
+        .then_with(|| {
+            a.cloud_cover
+                .unwrap_or(101.)
+                .total_cmp(&b.cloud_cover.unwrap_or(101.))
+        })
+        .then_with(|| a.item_id.cmp(&b.item_id))
+}
+
+/// Bounded Assistant response. It never carries raw asset links or
+/// coordinates from an unrelated document.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SceneEvidence {
+    pub item_id: String,
+    pub datetime: Option<String>,
+    pub global_cloud_percent: Option<f64>,
+    pub local_clear_percent: Option<f64>,
+    pub observed_cells: Option<u64>,
+    pub area_cells: Option<u64>,
+    pub mask_available: bool,
+    pub usable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SceneEvidencePage {
+    pub area_key: Option<String>,
+    pub date_filter: Option<String>,
+    pub scenes: Vec<SceneEvidence>,
+    pub incomplete: bool,
+    pub next: Option<u32>,
+    pub guidance: String,
 }
 
 /// What a scene search found.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SceneSearch {
+    /// Digest of the original result and area. Ranking annotations do not
+    /// change the identity of the reviewed metadata.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub search_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub area_key: String,
     pub dataset_id: String,
     /// `YYYY-MM-DD`.
     pub searched_on: String,
@@ -1284,5 +1455,36 @@ mod tests {
         assert!(!datetime_matches("2026-09-01T00:00:00Z/..", at));
         assert!(datetime_matches("2026-08-01T10:00:00Z", at));
         assert!(!datetime_matches("2026-07-01T00:00:00Z/..", None));
+    }
+}
+
+#[cfg(test)]
+mod scene_coverage_tests {
+    use super::*;
+    #[test]
+    fn clear_mask_counts_the_site_and_rejects_interpolated_classes() {
+        let read = |v: &[f32]| {
+            ClearCoverage::from_scl(
+                "area".into(),
+                "scene".into(),
+                "etag".into(),
+                52,
+                v,
+                &[true, true, true, true, false],
+            )
+        };
+        let c = read(&[4., 5., 0., 9., 6.]).unwrap();
+        assert_eq!(
+            (c.inside, c.observed, c.clear, c.clear_percent),
+            (4, 3, 2, Some(50.))
+        );
+        assert!(
+            read(&[0., f32::NAN, 1., 0., 4.])
+                .unwrap()
+                .clear_percent
+                .is_none()
+        );
+        assert!(read(&[4., 4.5, 0., 0., 1.]).is_err());
+        assert!(read(&[4.]).is_err());
     }
 }

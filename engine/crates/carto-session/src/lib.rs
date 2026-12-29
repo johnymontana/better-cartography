@@ -11833,9 +11833,11 @@ pub use acquisition::{
     ACQUISITION_OPERATION, AcquisitionFailure, AcquisitionLimits, AcquisitionOptions,
     AcquisitionOutcome, AcquisitionSnapshot, AuthReason, PreparedAcquisition, Sleeper,
 };
+pub use acquisition::{PreparedSceneRead, VerifiedSceneRead};
 pub use carto_catalog::{
     FIXTURE_ASSET_PATH, FixtureProvider, OVERTURE_RELEASE, overture_fixture_key, plan_id,
 };
+pub use carto_catalog::{SceneReadRequest, SceneReadResult};
 // A suggested basemap: one recipe, one job, one grouped Undo step (#361).
 pub use acquisition::{
     PreparedRecipe, RECIPE_ADD_GROUP_STAGE, RECIPE_OPERATION, RecipeOutcome, RecipePlanRequest,

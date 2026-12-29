@@ -232,6 +232,24 @@ private struct Journey {
         try await Task.sleep(for: .milliseconds(500))
         try capture(window, "catalog-search")
         try await inspectSource(sample, model: catalog, window: window)
+
+        // The first Collection 1 review must be usable without an account
+        // or a public request. The network path has separate fixture tests.
+        XCTAssertTrue(controller.showCatalog(query: "Sentinel-2 Collection 1"))
+        await catalog.settleInterpretation()
+        let c1 = "stac.sentinel-2-c1-l2a-a7f9cdcd"
+        XCTAssertTrue(catalog.visibleHits.contains { $0.datasetId == c1 })
+        catalog.select(c1)
+        await catalog.settle()
+        catalog.setSceneDates("2026-07-01T00:00:00Z/2026-07-31T23:59:59Z")
+        await catalog.settle()
+        XCTAssertNil(catalog.sceneSearch)
+        XCTAssertNil(catalog.sceneRead)
+        XCTAssertFalse(catalog.canAdd)
+        XCTAssertEqual(catalog.descriptor?.title, "Sentinel-2 Collection 1 Level-2A")
+        XCTAssertEqual(sample.engine.revision(), beforeSearch)
+        try await Task.sleep(for: .milliseconds(500))
+        try capture(window, "catalog-sentinel-c1")
         controller.showMap()
         window.setFrame(searchFrame, display: true)
 

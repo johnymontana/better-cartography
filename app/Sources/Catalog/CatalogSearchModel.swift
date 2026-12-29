@@ -134,10 +134,14 @@ final class CatalogSearchModel {
     private(set) var imagery = CatalogImageryRequest()
     /// The latest scene search, after the user clicked Find Scenes….
     private(set) var sceneSearch: CatalogSceneSearch?
+    private(set) var scenePreviews: [String: CatalogSceneReadResult] = [:]
+    private(set) var sceneRead: CatalogSceneRead?
+    @ObservationIgnored private var pixelControl: ServiceDescribeControl?
     private(set) var sceneSearchError: String?
     private(set) var isSearchingScenes = false
     @ObservationIgnored private var sceneControl: ServiceDescribeControl?
     @ObservationIgnored private var sceneSequence: UInt64 = 0
+    @ObservationIgnored private var sceneRevision: UInt64?
     @ObservationIgnored private var imageryDatasetId: String?
     /// A WMS/WMTS dataset's options (#348); each change plans again.
     var ogcImagery = CatalogOgcImageryRequest() { didSet { if ogcImagery != oldValue { replan() } } }
@@ -523,6 +527,7 @@ final class CatalogSearchModel {
 
     func chooseArea(_ kind: CatalogAreaKind) {
         guard kind != areaKind else { return }
+        invalidateScenes()
         areaKind = kind
         search()
         replan()
@@ -532,6 +537,7 @@ final class CatalogSearchModel {
     /// again; panning later never changes it.
     func chooseCurrentView() {
         let e = document.state.extent
+        invalidateScenes()
         areaKind = .currentView(extent: CatalogBbox(minX: e.minX, minY: e.minY, maxX: e.maxX, maxY: e.maxY))
         search()
         replan()
@@ -551,6 +557,9 @@ final class CatalogSearchModel {
         // catches up when it is shown again.
         guard isActive else { return }
         let revision = UInt64(clamping: document.state.revision)
+        if let sceneRevision, sceneRevision != document.engine.revision() {
+            invalidateScenes()
+        }
         if let plan, plan.area.frozenAtRevision == revision { return }
         if isSearching || page != nil { search() }
         replan()
@@ -623,11 +632,87 @@ final class CatalogSearchModel {
 
     /// Find Scenes…: the one call that searches the STAC API, off the main
     /// actor; a later click or Cancel supersedes it.
+    func stopPixelRead() {
+        pixelControl?.cancel()
+        pixelControl = nil
+        sceneRead = nil
+    }
+
+    private func invalidateScenes() {
+        sceneRevision = nil
+        cancelSceneSearch()
+        stopPixelRead()
+        scenePreviews.removeAll()
+        sceneSearch = nil
+        sceneSearchError = nil
+        imagery.scenes = []
+    }
+
+    func setSceneDates(_ text: String) {
+        let dates = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = dates.isEmpty ? nil : dates
+        guard value != imagery.datetime else { return }
+        invalidateScenes()
+        imagery.datetime = value
+        replan()
+    }
+
+    /// One explicit read. Bind the approval to the same search and area
+    /// before dispatch and again before applying the response.
+    func readScene(_ request: CatalogSceneRead) {
+        guard sceneRevision == document.engine.revision(), let search = sceneSearch, search.searchId == request.searchId,
+              selectedDatasetId == search.datasetId, areaKind == request.area,
+              search.candidates.contains(where: { $0.itemId == request.itemId && $0.problem == nil }),
+              sceneRead == nil, !isSearchingScenes else { return }
+        let control = ServiceDescribeControl()
+        pixelControl = control
+        sceneRead = request
+        sceneSearchError = nil
+        let engine = document.engine
+        track { [weak self] in
+            do {
+                let result = try await Task.detached(priority: .userInitiated) {
+                    let json = try CatalogJSON.encodeText(request)
+                    let text = try engine.catalogSceneRead(requestJson: json, control: control)
+                    return try CatalogJSON.decode(CatalogSceneReadResult.self, from: text)
+                }.value
+                guard let self, self.pixelControl === control else { return }
+                self.stopPixelRead()
+                guard self.sceneRevision == self.document.engine.revision(), self.sceneSearch?.searchId == request.searchId, result.request == request,
+                      self.areaKind == request.area else { return }
+                if let evidence = result.coverage, var latest = self.sceneSearch,
+                   let index = latest.candidates.firstIndex(where: { $0.id == request.itemId }) {
+                    latest.candidates[index].coverage = evidence
+                    latest.candidates.sort { a, b in
+                        let l = a.coverage?.clearPercent ?? -1
+                        let r = b.coverage?.clearPercent ?? -1
+                        if l != r { return l > r }
+                        let ca = a.cloudCover ?? 101, cb = b.cloudCover ?? 101
+                        return ca == cb ? a.itemId < b.itemId : ca < cb
+                    }
+                    self.sceneSearch = latest
+                    if self.imagery.scenes.contains(request.itemId) { self.replan() }
+                } else if result.previewPng != nil {
+                    if self.scenePreviews.count >= 6, let old = self.scenePreviews.keys.sorted().first {
+                        self.scenePreviews.removeValue(forKey: old)
+                    }
+                    self.scenePreviews[request.itemId] = result
+                }
+            } catch {
+                guard let self, self.pixelControl === control else { return }
+                self.stopPixelRead()
+                self.sceneSearchError = CatalogText.message(error)
+            }
+        }
+    }
+
     func findScenes() {
         guard let datasetId = selectedDatasetId, CatalogStac.isStac(datasetId) else { return }
+        stopPixelRead()
         sceneControl?.cancel()
         let control = ServiceDescribeControl()
         sceneControl = control
+        sceneRevision = document.engine.revision()
         sceneSequence &+= 1
         let sequence = sceneSequence
         isSearchingScenes = true
@@ -644,8 +729,17 @@ final class CatalogSearchModel {
             } catch { reply = .failure(error) }
             guard let self, sequence == self.sceneSequence, datasetId == self.selectedDatasetId else { return }
             self.isSearchingScenes = false
+            guard self.sceneRevision == self.document.engine.revision() else { self.invalidateScenes(); return }
             switch reply {
-            case .success(let search): self.sceneSearch = search
+            case .success(let search):
+                self.scenePreviews.removeAll()
+                self.sceneSearch = search
+                if !self.imagery.scenes.isEmpty {
+                    self.imagery.scenes = self.imagery.scenes.filter { id in
+                        search.candidates.contains { $0.itemId == id && $0.problem == nil }
+                    }
+                    self.replan()
+                }
             case .failure(let error):
                 if !control.isCancelled() { self.sceneSearchError = CatalogText.message(error) }
             }
@@ -680,6 +774,7 @@ final class CatalogSearchModel {
 
     func setMaxCloud(_ maxCloud: Double?) {
         guard maxCloud != imagery.maxCloud else { return }
+        invalidateScenes()
         imagery.maxCloud = maxCloud
         replan()
     }
@@ -692,8 +787,11 @@ final class CatalogSearchModel {
 
     /// A STAC dataset's choices start fresh for each dataset.
     func resetImagery() {
+        sceneRevision = nil
         sceneControl?.cancel()
         sceneSequence &+= 1
+        stopPixelRead()
+        scenePreviews.removeAll()
         imagery = CatalogImageryRequest()
         sceneSearch = nil
         sceneSearchError = nil

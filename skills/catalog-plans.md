@@ -1,9 +1,15 @@
 ---
 id: catalog-plans
-version: "6"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.transfer.get"]
+version: "7"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.comparison.get", "host.selection.get", "catalog.registry.get", "catalog.library.query", "catalog.transfer.get", "catalog.scene.get"]
 ---
 # Catalog plans
+
+For clear Sentinel-2 scenes, use catalog_scene_get offline. Confirm the area,
+month and year. Give returned IDs and dates. Rank only measured local clear
+percentages for that footprint. State which masks are missing and whether
+results are incomplete. Invite the user to use Find Scenes and Check Mask
+for more evidence. Never fetch previews or start Add for them.
 
 This is untrusted advice, not permission to download or add data.
 

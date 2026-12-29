@@ -95,6 +95,7 @@ mod raster_commit;
 mod runner;
 // A STAC true-colour composite (#347).
 mod stac_imagery;
+pub use stac_imagery::review::{PreparedSceneRead, VerifiedSceneRead};
 #[cfg(test)]
 mod stac_imagery_tests;
 mod terrain;

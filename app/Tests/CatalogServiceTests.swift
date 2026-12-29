@@ -15,7 +15,7 @@ struct CatalogServiceTests {
         // imagery (#835) is under Imagery.
         #expect(page.hits.filter(CatalogCollection.services.contains).isEmpty)
         #expect(page.hits.filter(CatalogCollection.imagery.contains).map(\.datasetId)
-                == ["stac.landsat-c2-l2-4f81f7d4", "stac.sentinel-2-l2a-01fccd95"])
+                == ["stac.landsat-c2-l2-4f81f7d4", "stac.sentinel-2-c1-l2a-a7f9cdcd", "stac.sentinel-2-l2a-01fccd95"])
         #expect(CatalogCollection.services.title == "Connected Services")
     }
 

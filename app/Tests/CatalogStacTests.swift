@@ -9,6 +9,26 @@ import Testing
 /// user's click, never a side effect of selecting a dataset.
 @MainActor
 struct CatalogStacTests {
+    @Test func collectionOneEvidenceAndPixelRefusalAreOffline() throws {
+        let engine = Engine()
+        let before = engine.revision()
+        let report = try engine.catalogSceneEvidence(offset: 0)
+        #expect(report.contains(#""scenes":[]"#))
+        let choice = CatalogSceneRead(searchId: "old", itemId: "not-returned", purpose: .mask, area: .mapExtent)
+        let request = try CatalogJSON.encodeText(choice)
+        #expect(request.contains(#""purpose":"clear_coverage""#))
+        #expect(!request.contains("href"))
+        #expect(throws: (any Error).self) {
+            _ = try engine.catalogSceneRead(requestJson: request, control: ServiceDescribeControl())
+        }
+        let wire = #"{"search_id":"July","dataset_id":"stac.sentinel-2-c1-l2a-a7f9cdcd","requests":2,"candidates":[{"item_id":"later","cloud_cover":78,"coverage":{"observed":4,"inside":4,"clear":3,"clear_percent":75}},{"item_id":"missing","cloud_cover":0}]}"#
+        let search = try CatalogJSON.decode(CatalogSceneSearch.self, from: wire)
+        #expect(search.searchId == "July")
+        #expect(search.candidates.first?.coverage?.clearPercent == 75)
+        #expect(search.candidates.last?.coverage == nil)
+        #expect(engine.revision() == before)
+    }
+
     static let search = #"""
     {"dataset_id":"stac.s2-fixture-01234567","searched_on":"2026-10-22",
      "request":{"collections":["s2-fixture"],"bbox":{"west":10,"south":50,"east":10.1,"north":50.08},"datetime":null,"limit":100},
@@ -106,7 +126,8 @@ struct CatalogStacTests {
         #expect(model.page?.text == "sentinel")
         #expect(client.calls.count == 1)
         let hit = try #require(model.visibleHits.first)
-        #expect(hit.datasetId == "stac.sentinel-2-l2a-01fccd95")
+        #expect(hit.datasetId == "stac.sentinel-2-c1-l2a-a7f9cdcd")
+        #expect(model.visibleHits.contains { $0.datasetId == "stac.sentinel-2-l2a-01fccd95" })
         #expect(hit.providerName.hasPrefix("Earth Search by Element 84"))
         #expect(hit.licenceStatus == .known && hit.licenceName == "Copernicus Sentinel data terms")
         #expect(hit.unavailable == nil)

@@ -167,7 +167,7 @@ impl Session {
             && !imagery.scenes.is_empty()
             && imagery.selection.is_none()
         {
-            imagery.selection = self.scene_selection(&request.dataset_id, &imagery.scenes);
+            imagery.selection = self.scene_selection(&request.dataset_id, &imagery.scenes, &area);
         }
         let plan = self.catalog().plan(&request, area).map_err(|e| match e {
             CatalogError::UnknownDataset(id) => {
