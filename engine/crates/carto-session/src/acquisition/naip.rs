@@ -258,8 +258,14 @@ impl RasterRunner for Naip {
             }
             let source = Rect::of(tile);
             let expected = [tile.shape[1], tile.shape[0]];
-            let (bands, mut asset, _) =
-                pinned_window(cx, &client, &tile.url(), &control, &mut read, |path| {
+            let (bands, mut asset, _) = pinned_window(
+                cx,
+                &client,
+                &tile.url(),
+                None,
+                &control,
+                &mut read,
+                |path| {
                     Ok(carto_data::naip::read(
                         path,
                         expected,
@@ -267,7 +273,8 @@ impl RasterRunner for Naip {
                         part.offset(source),
                         part.size(),
                     )?)
-                })?;
+                },
+            )?;
             if cx.cancelled() {
                 return Err(SessionError::Cancelled);
             }

@@ -50,7 +50,7 @@ struct CatalogAerialReview: View {
                             .accessibilityLabel("West, south, east and north bounds")
                     }
                 }
-                if let detail = model.plan?.requestedDetail { Text(detail).font(.callout) }
+                if !model.isPlanning, let detail = model.plan?.requestedDetail { Text(detail).font(.callout) }
                 GroupBox("Delivery") {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(review.deliveryHost).textSelection(.enabled)

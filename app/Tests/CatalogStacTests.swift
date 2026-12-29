@@ -10,6 +10,9 @@ import Testing
 @MainActor
 struct CatalogStacTests {
     @Test func naipReviewsBothEditionsAndRefusesRenderedNIR() throws {
+        #expect(CatalogComposerRoute.query(from: "Find the sharpest aerial imagery from 2023") == nil)
+        #expect(CatalogComposerRoute.query(from: "Find NAIP") == "NAIP")
+        #expect(CatalogComposerRoute.query(from: "Find “sharpest aerial imagery”") == "“sharpest aerial imagery”")
         let engine = Engine()
         let before = engine.revision()
         for (id, cm) in [("naip.co-2023-30cm", 30), ("naip.co-2021-60cm", 60)] {
@@ -171,6 +174,11 @@ struct CatalogStacTests {
         await model.settle()
         #expect(model.plan?.blockers.isEmpty == true)
         #expect(model.canAdd)
+        let sentinel = try #require(model.plan)
+        // A payment confirmation must never fall through to a free Add,
+        // even if the selection changes while the dialog is visible.
+        #expect(model.add(approvedPlan: sentinel) == nil)
+        #expect(launcher.planIds.isEmpty)
 
         model.query = "satellite imagery"
         model.search()

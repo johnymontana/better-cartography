@@ -63,9 +63,11 @@ class Runner:
                 raise AssertionError("runner exceeded IPC line limit")
         raise AssertionError(f"runner did not emit {kind}")
 
-    def prompt(self):
+    def prompt(self, crs="EPSG:4326"):
+        # The mock requests a direct edit. Without a target the first turn
+        # offers the projection-selection playbook instead of a CRS change.
         self.send({"protocol": 1, "type": "turn", "index": 0,
-                   "turn": {"turn": "prompt", "text": "Reproject the document."}})
+                   "turn": {"turn": "prompt", "text": f"Reproject the document to {crs}."}})
 
     def close(self):
         try:
@@ -159,15 +161,14 @@ class ExecutableTests(unittest.TestCase):
                 "outcome": "done", "summary": f"Reprojected the document to {crs}."}}])
             return self.runner(configuration, wall_seconds=30)
 
-        first = isolated("EPSG:4326")
-        second = isolated("EPSG:8857")
-        for runner in (first, second):
+        jobs = [(isolated(crs), crs) for crs in ("EPSG:4326", "EPSG:8857")]
+        for runner, crs in jobs:
             runner.wait("ready")
-            runner.prompt()
-        for runner in (first, second):
+            runner.prompt(crs)
+        for runner, _ in jobs:
             runner.wait("turn_ready")
             runner.send({"protocol": 1, "type": "finish"})
-        for runner, crs in ((first, "EPSG:4326"), (second, "EPSG:8857")):
+        for runner, crs in jobs:
             done = runner.wait("done")
             self.assertEqual(runner.process.wait(timeout=5), 0)
             self.assertEqual(done["outcome"], "completed")

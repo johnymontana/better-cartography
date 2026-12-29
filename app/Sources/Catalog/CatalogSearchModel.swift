@@ -126,6 +126,7 @@ final class CatalogSearchModel {
 
     let document: MapDocument
     @ObservationIgnored private let client: any CatalogEngineClient
+    @ObservationIgnored var workflowSource: (id: UUID, proposalID: String)?
     @ObservationIgnored private let launcher: any CatalogAcquisitionLauncher
 
     var query = ""
@@ -339,7 +340,10 @@ final class CatalogSearchModel {
     }
 
     var canAdd: Bool {
-        guard let plan, planError == nil, !isPlanning, plan.acquirable, plan.blockers.isEmpty else { return false }
+        // A new search can replace scene IDs and a pixel read can change
+        // the reviewed evidence. Wait for the resulting plan before Add.
+        guard let plan, planError == nil, !isPlanning, !isSearchingScenes, sceneRead == nil,
+              plan.acquirable, plan.blockers.isEmpty else { return false }
         return launcher.availability == .available
     }
 
@@ -347,6 +351,7 @@ final class CatalogSearchModel {
     /// build's missing acquisition job; `nil` when Add is enabled or nothing
     /// is selected.
     var addDisabledReason: String? {
+        if isSearchingScenes || sceneRead != nil { return "Finish or cancel the scene review before Add." }
         if let planError { return planError }
         guard let plan else { return nil }
         if let blocker = plan.blockers.first { return blocker.reason }
@@ -409,7 +414,7 @@ final class CatalogSearchModel {
 
     /// Append in place. Existing row IDs, selection and the scroll anchor survive.
     var canLoadNextPage: Bool {
-        !isSearching && page?.nextCursor != nil && loadedRequest == searchRequest
+        !showingLibrary && !isSearching && page?.nextCursor != nil && loadedRequest == searchRequest
             && loadedRevision == UInt64(clamping: document.state.revision)
     }
 
@@ -521,7 +526,7 @@ final class CatalogSearchModel {
         layerName = nil
         // A STAC dataset's scene choices belong to it (#347); reselecting
         // the same one (after Record Licence…) keeps them.
-        if datasetId != nil, datasetId != imageryDatasetId {
+        if datasetId != imageryDatasetId {
             resetImagery()
             imageryDatasetId = datasetId
         }
@@ -585,7 +590,15 @@ final class CatalogSearchModel {
 
     func replan() {
         guard selectedDatasetId != nil else { return }
-        track { [weak self] in await self?.performPlan() }
+        // A changed input invalidates Add and retry actions synchronously.
+        // Ignore any older reply even before the replacement task starts.
+        planSequence &+= 1
+        let requested = planSequence
+        isPlanning = true
+        track { [weak self] in
+            guard let self, self.planSequence == requested else { return }
+            await self.performPlan()
+        }
     }
 
     private func performPlan() async {
@@ -622,18 +635,25 @@ final class CatalogSearchModel {
     @discardableResult
     func add(approvedPlan: CatalogAcquisitionPlan? = nil) -> String? {
         guard canAdd, let planJSON, let plan, document.catalogJobs.live == nil else { return nil }
-        if let scope = plan.connectionScope, scope.cost == "aws_requester_pays" {
-            guard approvedPlan == plan else {
-                addError = "Review the current plan and approve its AWS payer for this Add."
-                return nil
+        do {
+            let jobID: String
+            if let scope = plan.connectionScope, scope.cost == "aws_requester_pays" {
+                guard approvedPlan == plan else {
+                    addError = "Review the current plan and approve its AWS payer for this Add."
+                    return nil
+                }
+                jobID = try launcher.runApproved(planJson: planJSON, planId: plan.planId, awsPayer: scope.profileId)
+            } else {
+                guard approvedPlan == nil else { return nil }
+                jobID = try launcher.run(planJson: planJSON, planId: plan.planId)
             }
-            do {
-                addError = nil
-                return try launcher.runApproved(planJson: planJSON, planId: plan.planId, awsPayer: scope.profileId)
-            } catch { addError = CatalogText.message(error); return nil }
+            addError = nil
+            if let source = workflowSource {
+                document.activeChat?.workflowAdded(source.id, proposalID: source.proposalID,
+                    plan: plan, jobID: jobID, document: document)
+            }
+            return jobID
         }
-        guard approvedPlan == nil else { return nil }
-        do { addError = nil; return try launcher.run(planJson: planJSON, planId: plan.planId) }
         catch { addError = CatalogText.message(error); return nil }
     }
 
