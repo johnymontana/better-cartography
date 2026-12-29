@@ -32,6 +32,14 @@ use clap::{Subcommand, ValueEnum};
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum CatalogAction {
+    /// Replay the fixed offline search corpus with synthetic WMS listings.
+    /// Outputs JSON observations. Use scripts/catalog/replay.py for scoring.
+    Replay {
+        #[arg(long, default_value_t = 1000)]
+        rows: u32,
+        #[arg(long, default_value_t = 3)]
+        repetitions: u32,
+    },
     /// Inspect cached registry metadata, sample and export evidence as JSON.
     Health { dataset: String },
     /// Preview a signed local update. Repeat with --apply REVIEW_ID after review.
@@ -1431,6 +1439,10 @@ pub(crate) fn lines(
     open: impl Fn(&Path) -> Result<Session>,
 ) -> Result<Vec<String>> {
     match action {
+        CatalogAction::Replay { rows, repetitions } => {
+            let run = carto_catalog::replay::measure(rows, repetitions)?;
+            Ok(vec![serde_json::to_string(&run)?])
+        }
         CatalogAction::Health { dataset } => Ok(vec![serde_json::to_string(
             &Session::new("Source health").catalog_registry_status(&dataset)?,
         )?]),
@@ -2810,6 +2822,17 @@ mod tests {
             Command::Catalog { action } => action,
             _ => panic!("expected carto catalog"),
         }
+    }
+
+    #[test]
+    fn catalog_replay_cli_uses_the_frozen_rows_and_refuses_arbitrary_sizes() {
+        let output = run_lines(&["replay", "--rows", "1000", "--repetitions", "1"]);
+        let run: serde_json::Value = serde_json::from_str(&output[0]).unwrap();
+        let corpus = carto_catalog::replay::questions().unwrap();
+        assert_eq!(run["samples"].as_array().unwrap().len(), corpus.len());
+        assert_eq!(run["samples"][0]["id"], corpus[0].id);
+        assert_eq!(run["samples"][0]["times_ms"].as_array().unwrap().len(), 1);
+        assert!(lines(action(&["replay", "--rows", "1001"]), |_| unreachable!()).is_err());
     }
 
     #[test]

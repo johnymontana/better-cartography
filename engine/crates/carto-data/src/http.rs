@@ -94,6 +94,9 @@ pub const NETWORK_DENIED: &str = "networking is denied";
 static PROCESS_DENIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 thread_local! {
+    // Thread-local so unrelated background transfers cannot affect an
+    // offline replay. Only count calls that reached the transport guard.
+    static DENIED_ATTEMPTS: Cell<u64> = const { Cell::new(0) };
     static THREAD_DENIED: Cell<u32> = const { Cell::new(0) };
 }
 
@@ -115,6 +118,11 @@ pub struct NetworkDenied {
 }
 
 impl NetworkDenied {
+    /// Attempts rejected on this thread across all denial scopes.
+    pub fn rejected_requests() -> u64 {
+        DENIED_ATTEMPTS.with(Cell::get)
+    }
+
     pub fn enter() -> NetworkDenied {
         THREAD_DENIED.with(|d| d.set(d.get() + 1));
         NetworkDenied {
@@ -392,6 +400,7 @@ fn perform(
         return Err(HttpError::Cancelled);
     }
     if network_denied() {
+        DENIED_ATTEMPTS.with(|n| n.set(n.get().saturating_add(1)));
         return Err(HttpError::Transport(NETWORK_DENIED.into()));
     }
     check_url(request.url)?;
@@ -563,6 +572,7 @@ mod tests {
         let (server, url) = served();
         let never = AtomicBool::new(false);
         {
+            let rejected = NetworkDenied::rejected_requests();
             let _outer = NetworkDenied::enter();
             {
                 let _inner = NetworkDenied::enter();
@@ -577,6 +587,7 @@ mod tests {
             ] {
                 assert_eq!(result, Err(HttpError::Transport(NETWORK_DENIED.into())));
             }
+            assert_eq!(NetworkDenied::rejected_requests() - rejected, 4);
             let other = std::thread::spawn(network_denied).join().unwrap();
             assert!(!other, "a scope denies its own thread only");
         }

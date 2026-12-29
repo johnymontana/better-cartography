@@ -751,6 +751,29 @@ mod tests {
     }
 
     #[test]
+    fn catalog_replay_refuses_overflow_and_a_checkpoint_evicted_after_review() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let first = id();
+        let mut transfer = request(root, None).start(first.clone()).unwrap();
+        let key = transfer
+            .bind("https://example.test/a", "\"v1\"", 16)
+            .unwrap();
+        transfer.store(&key, 0, b"abcdefgh").unwrap();
+        // An untrusted length must never wrap the staging estimate or the interval.
+        assert!(transfer.staged(u64::MAX).is_err());
+        assert!(transfer.store(&key, u64::MAX, b"abcdefgh").is_err());
+        assert_eq!(transfer.ledger.attempt.usage.staged_bytes, 0);
+        drop(transfer);
+
+        let reviewed = request(root, Some(&first)).preflight().unwrap();
+        let directory = root.join(digest("plan"));
+        fs::rename(&directory, root.join("evicted")).unwrap();
+        assert!(reviewed.start(id()).is_err());
+        assert!(!directory.exists(), "no silent fallback to a fresh Add");
+    }
+
+    #[test]
     fn only_locked_matching_attempts_reuse_verified_bytes() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();

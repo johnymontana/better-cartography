@@ -25,6 +25,43 @@ fn encoded(result: serde_json::Result<String>) -> Result<String, EngineError> {
     result.map_err(|e| EngineError::from(SessionError::from(e)))
 }
 
+/// Owned by a qualification run, isolated from every open map.
+#[derive(uniffi::Object)]
+pub struct CatalogReplayIndex(std::sync::Mutex<carto_session::CatalogReplay>);
+
+impl CatalogReplayIndex {
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, carto_session::CatalogReplay>, EngineError> {
+        self.0
+            .lock()
+            .map_err(|_| EngineError::Failed("The catalog replay stopped.".into()))
+    }
+}
+
+#[uniffi::export]
+impl CatalogReplayIndex {
+    #[uniffi::constructor]
+    pub fn new(rows: u32) -> Result<Arc<Self>, EngineError> {
+        Ok(Arc::new(Self(std::sync::Mutex::new(
+            carto_session::CatalogReplay::new(rows)?,
+        ))))
+    }
+
+    pub fn questions_json(&self) -> String {
+        carto_session::CatalogReplay::QUESTIONS.to_owned()
+    }
+
+    pub fn rejected_requests(&self) -> Result<u64, EngineError> {
+        Ok(self.lock()?.rejected_requests())
+    }
+
+    pub fn catalog_search(&self, request_json: String) -> Result<String, EngineError> {
+        let request: CatalogSearchRequest =
+            serde_json::from_str(&request_json).map_err(|e| invalid("catalog replay", e))?;
+        let page = self.lock()?.search(request)?;
+        encoded(serde_json::to_string(&page))
+    }
+}
+
 #[uniffi::export]
 impl Engine {
     pub fn catalog_registry_status(&self, dataset_id: String) -> Result<String, EngineError> {
@@ -507,6 +544,31 @@ mod tests {
                 .catalog_layer_lookout_inventory("missing".into())
                 .is_err()
         );
+    }
+
+    #[test]
+    fn catalog_replay_ffi_matches_session_and_denies_unbounded_queries() {
+        let _denied = carto_data::http::NetworkDenied::enter();
+        let mut session = carto_session::CatalogReplay::new(1000).unwrap();
+        let replay = CatalogReplayIndex::new(1000).unwrap();
+        let questions = carto_catalog::replay::questions().unwrap();
+        assert_eq!(replay.questions_json(), carto_catalog::replay::QUESTIONS);
+        for q in questions.iter().take(3) {
+            let input = serde_json::json!({"text":q.text});
+            let expected = session
+                .search(serde_json::from_value(input.clone()).unwrap())
+                .unwrap();
+            let actual = replay.catalog_search(input.to_string()).unwrap();
+            assert_eq!(actual, serde_json::to_string(&expected).unwrap());
+        }
+        assert!(CatalogReplayIndex::new(1001).is_err());
+        assert!(replay.catalog_search(r#"{"limit":51}"#.into()).is_err());
+        assert!(
+            replay
+                .catalog_search(r#"{"endpoint":"https://invalid.test/"}"#.into())
+                .is_err()
+        );
+        assert_eq!(replay.rejected_requests().unwrap(), 0);
     }
 
     #[test]
