@@ -92,17 +92,16 @@ impl Session {
                 .into_iter()
                 .find_map(|table| self.discharge_summary(table, &month));
         }
-        if let Some(s) = selected {
-            if s.end > today
+        if let Some(s) = selected
+            && (s.end > today
                 || s.station_ids
                     .iter()
-                    .any(|id| !review.station_ids.contains(id))
-            {
-                plan.blockers.push(Blocker::ProviderUnavailable {
+                    .any(|id| !review.station_ids.contains(id)))
+        {
+            plan.blockers.push(Blocker::ProviderUnavailable {
                     owner: "Confirm each station in a matching monitoring layer for this exact study area and select dates through today. Narrow the area if it has over 2,000 stations.".into(),
                 });
-                plan.acquirable = false;
-            }
+            plan.acquirable = false;
         }
         plan.water = Some(review);
         Ok(())
