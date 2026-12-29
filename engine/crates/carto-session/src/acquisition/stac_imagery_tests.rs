@@ -22,7 +22,7 @@ use crate::{AreaKind, Bbox, JobState, PlanRequest, ServiceLicence};
 
 /// A lon/lat map viewing the conformance area, empty (so the first layer
 /// sets the view).
-fn session() -> Session {
+pub(super) fn session() -> Session {
     let mut s = Session::new("STAC");
     s.set_crs("EPSG:4326").unwrap();
     s.set_view_extent(Bbox::new(AREA[0], AREA[1], AREA[2], AREA[3]))
@@ -32,7 +32,7 @@ fn session() -> Session {
 }
 
 /// Describe the fixture API and record a licence for its dataset.
-fn describe(s: &mut Session, base: &str) -> String {
+pub(super) fn describe(s: &mut Session, base: &str) -> String {
     describe_with_storage(s, base, false)
 }
 
@@ -53,7 +53,7 @@ fn describe_with_storage(s: &mut Session, base: &str, permits_storage: bool) -> 
     id
 }
 
-fn imagery(request: ImageryRequest) -> Option<ServiceOptions> {
+pub(super) fn imagery(request: ImageryRequest) -> Option<ServiceOptions> {
     Some(ServiceOptions {
         imagery: Some(request),
     })
@@ -102,7 +102,10 @@ fn add(
     run(s, p)
 }
 
-fn run(s: &mut Session, plan: AcquisitionPlan) -> Result<AcquisitionOutcome, SessionError> {
+pub(super) fn run(
+    s: &mut Session,
+    plan: AcquisitionPlan,
+) -> Result<AcquisitionOutcome, SessionError> {
     s.run_acquisition(plan, JobRequest::default(), AcquisitionOptions::default())
         .map(|started| started.into_new().unwrap())
 }
@@ -151,7 +154,7 @@ fn pixel(path: &std::path::Path, col: usize, row: usize) -> [u8; 4] {
     out
 }
 
-fn composite_path(s: &Session, layer: &str) -> std::path::PathBuf {
+pub(super) fn composite_path(s: &Session, layer: &str) -> std::path::PathBuf {
     let l = s.project.layer(layer.parse().unwrap()).unwrap();
     let LayerKind::Raster { source, .. } = &l.kind else {
         panic!("a raster layer")

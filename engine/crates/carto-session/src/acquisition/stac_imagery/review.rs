@@ -617,3 +617,6 @@ mod tests {
         assert_eq!(server.requests().len(), before);
     }
 }
+
+#[cfg(test)]
+mod pixel_tests;
