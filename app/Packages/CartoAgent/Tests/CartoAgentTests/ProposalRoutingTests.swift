@@ -5,6 +5,35 @@ import Testing
 @testable import CartoAgent
 
 struct ProposalRoutingTests {
+    @Test func workflowOnlyAllowsOneReviewedActionAtTheSameRevision() throws {
+        let manifest = try CapabilityManifest(json: Engine().capabilitiesJson())
+        let export = try #require(manifest.row(id: "export.raster.run"))
+        let generic = try #require(manifest.row(id: "capability.registry.run"))
+        let design = try #require(manifest.row(id: "agent.proposal.begin"))
+        let apply = try #require(manifest.row(id: "agent.proposal.apply"))
+        let turn = TurnContext(runID: UUID(), startingRevision: 7)
+        turn.requireWorkflowStep(.design(revision: 7))
+        #expect(turn.collaborationRefusal(row: export, argumentsJSON: "{}")?.tag == "denied")
+        #expect(turn.collaborationRefusal(row: apply, argumentsJSON: "{}")?.tag == "denied")
+        #expect(turn.collaborationRefusal(row: design, argumentsJSON: "{}") == nil)
+        #expect(turn.collaborationRefusal(row: design, argumentsJSON: "{}")?.tag == "denied")
+        let output = TurnContext(runID: UUID(), startingRevision: 8)
+        output.requireWorkflowStep(.png(revision: 8, path: "/tmp/reviewed.png"))
+        let args = #"{"path":"/tmp/reviewed.png","format":"png"}"#
+        #expect(output.collaborationRefusal(row: generic, argumentsJSON: args)?.tag == "denied")
+        for changed in [#"{"path":"/tmp/other.png","format":"png"}"#,
+                        #"{"path":"/tmp/reviewed.png","format":"png","world_file":true}"#,
+                        #"{"path":"/tmp/reviewed.png","format":"png","extent_mode":"all_layers"}"#] {
+            #expect(output.collaborationRefusal(row: export, argumentsJSON: changed)?.tag == "denied")
+        }
+        #expect(output.collaborationRefusal(row: export, argumentsJSON: args) == nil)
+        #expect(output.collaborationRefusal(row: export, argumentsJSON: args)?.tag == "denied")
+        let stale = TurnContext(runID: UUID(), startingRevision: 8)
+        stale.requireWorkflowStep(.png(revision: 8, path: "/tmp/reviewed.png"))
+        stale.resync(to: 9)
+        #expect(stale.collaborationRefusal(row: export, argumentsJSON: args)?.tag == "denied")
+    }
+
     @Test func layoutInstructionsAreLimitedToLayoutProposals() {
         func instructions(_ goal: String) -> String {
             AgentRunner.instructions(documentID: "doc", revision: 3, skillHint: "", goal: goal,
