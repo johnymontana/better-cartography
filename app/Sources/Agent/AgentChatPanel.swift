@@ -93,6 +93,10 @@ struct AgentChatPanel: View {
             if let review = model.workflow, !model.busy {
                 MapWorkflowReviewView(review: review, model: model, document: document)
             }
+            if let result = model.pageResult, result.runID == model.rows.last?.runID,
+               !model.busy, !model.loadingHistory, result.isCurrent(document) {
+                Button("Open in Layout") { result.open(document) }
+            }
             if let unavailable = model.unavailable {
                 Label(unavailable, systemImage: "exclamationmark.triangle").font(.callout).textSelection(.enabled)
             }
