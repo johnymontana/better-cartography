@@ -8,6 +8,9 @@ import SwiftUI
 final class InspectorPresentationContext {
     weak var document: MapDocument?
     private(set) var incarnation: String
+    #if CARTO_MAC_UI_SMOKE
+    var smokeAppearance: CartoAccessibilityPreviewOptions?
+    #endif
     var isPresented = true
     private var pendingFields: Set<UUID> = []
     private var initialLoadClaimed = false

@@ -144,9 +144,7 @@ fn renders(s: &Session, extent: Option<Bbox>) {
         assert!(!s.render_png(128, 64).unwrap().is_empty());
         return;
     }
-    use crate::map_export::{
-        ExportCommitState, MapExportControl, MapExportFormat, MapExportOptions,
-    };
+    use crate::map_export::{MapExportControl, MapExportFormat, MapExportOptions};
     let control = MapExportControl::from_terrain(TerrainReadControl::new(256 << 20).unwrap());
     let options = MapExportOptions {
         size: crate::ExportSize::Pixels {
@@ -163,24 +161,20 @@ fn renders(s: &Session, extent: Option<Bbox>) {
             world_file: false,
         },
     };
-    let job = s
-        .finish_map_export(
-            s.capture_map_export(options, &control)
+    // Offline access includes viewing an acquired terrain snapshot. A
+    // standalone exported PNG lacks the required visible page attribution.
+    assert!(s.capture_map_export(options, &control).is_err());
+    let preview = s
+        .finish_map_preview(
+            s.capture_map_preview(options, &control)
                 .unwrap()
                 .prepare()
                 .unwrap(),
         )
+        .unwrap()
+        .render_preview()
         .unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("offline.png");
-    let result = job.run(&path, &mut |_| true);
-    assert_eq!(
-        result.publication.state,
-        ExportCommitState::Committed,
-        "{:?}",
-        result.publication.diagnostic
-    );
-    assert!(std::fs::metadata(&path).unwrap().len() > 0);
+    assert!(preview.png().is_some_and(|png| !png.is_empty()));
 }
 
 /// The acceptance, for one prepared layer: save, the server dropped, the
@@ -688,7 +682,10 @@ fn overture_assets_report_no_digest_and_the_layer_stays_offline() {
             &format!("/{}", carto_catalog::overture_fixture_key(n)),
             Resource::new(
                 fixtures::read(part),
-                &format!("\"part-{n}-1\""),
+                carto_catalog::overture_fixture_parts()[n as usize]
+                    .etag
+                    .as_deref()
+                    .unwrap(),
                 "application/vnd.apache.parquet",
             ),
         );
