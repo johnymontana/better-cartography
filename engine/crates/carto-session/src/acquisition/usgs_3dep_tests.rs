@@ -1430,7 +1430,7 @@ mod seamless {
         s.set_job_journal_directory(Some(dir.path().join("jobs")));
         let first = fx::route(fx::TILES[0], "tif");
         let last = fx::route(fx::TILES[1], "tif");
-        server.script(&last, vec![Fault::Ok(fx::file(fx::TILES[1])), Fault::Reset]);
+        server.script(&last, vec![Fault::Reset]);
         assert!(
             s.run_acquisition(p.clone(), Default::default(), Default::default())
                 .is_err()
