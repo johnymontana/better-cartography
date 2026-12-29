@@ -296,11 +296,11 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         let reposition = state != layoutState || previousSize != size || previousTableVisible != tableVisible
         previousTableVisible = tableVisible
         if overlay == .layers && !composingSidebar
-            && (inspector.hasPendingEdits || state.sidebarDocked || window.frame.width >= MapShellLayout.sidebarCollapseWidth) {
+            && (inspector.hasPendingEdits || state.sidebarDocked || (!drawingPage && window.frame.width >= MapShellLayout.sidebarCollapseWidth)) {
             overlay = nil
         }
         if overlay == .inspector && !composingInspector
-            && (state.inspectorDocked || window.frame.width >= MapShellLayout.inspectorCollapseWidth) {
+            && (state.inspectorDocked || (!drawingPage && window.frame.width >= MapShellLayout.inspectorCollapseWidth)) {
             overlay = nil
         }
         // Undoing the last character releases the forced dock. Keep the
@@ -342,7 +342,16 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         // The catalog hides the layer list in place: hidden, it is not presented.
         layersContext?.isPresented = (state.sidebarDocked || overlay == .layers) && !isCatalogVisible && !isLayoutVisible && !isProcessingVisible
         inspector.setPresented(state.inspectorDocked || overlay == .inspector)
-        shell.showOverlay(overlay, width: overlay == .layers ? shellPreferences.sidebarWidth : shellPreferences.inspectorWidth)
+        shell.showOverlay(overlay, width: overlay == .layers ? shellPreferences.sidebarWidth : shellPreferences.inspectorWidth,
+                          pages: isLayoutVisible)
+        if let item = window.toolbar?.items.first(where: { $0.itemIdentifier == Self.layersToolbar }) {
+            let title = isLayoutVisible ? "Pages and Items" : "Layers"
+            if item.label != title {
+                item.label = title
+                item.toolTip = title
+                item.view?.setAccessibilityLabel(title)
+            }
+        }
         if reposition {
             shell.split.view.layoutSubtreeIfNeeded()
             let total = shell.split.splitView.bounds.width
@@ -499,8 +508,21 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         applyShellLayout()
     }
     @IBAction func toggleAgentChat(_ sender: Any?) { showAssistant(sender) }
+    private var drawingPage: Bool { studio.mode == .drawing && isLayoutVisible }
+
+    /// The two panels in Drawing Board float over the page at every width.
+    /// Neither should rewrite the saved Workbench dock requests.
+    private func togglePagePanel(_ panel: MapShellOverlay) {
+        if overlay == panel { dismissOverlay(); return }
+        guard canChangeStudioPresentation() else { return }
+        preparePanelFocusMove()
+        overlay = panel
+        applyShellLayout()
+    }
+
     @IBAction func toggleInspector(_ sender: Any?) {
         guard canPresentInspector() else { return }
+        if drawingPage { togglePagePanel(.inspector); return }
         if studio.mode != .workbench {
             guard switchStudio(to: .workbench) else { return }
             if layoutState.inspectorDocked || overlay == .inspector { return }
@@ -520,6 +542,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     }
     @IBAction func toggleLayersSidebar(_ sender: Any?) {
         guard canMovePanel() else { return }
+        if drawingPage { togglePagePanel(.layers); return }
         if studio.mode != .workbench {
             guard switchStudio(to: .workbench) else { return }
             if isLayersVisible { return }
@@ -545,7 +568,10 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         } ?? false
         if ownsFocus { preparePanelFocusMove() }
         overlay = nil; clearRefusal(); applyShellLayout()
-        if ownsFocus { window?.makeFirstResponder(canvas?.view) }
+        if ownsFocus {
+            if isLayoutVisible { layoutWorkspace?.model.focusPageCanvas?() }
+            else { window?.makeFirstResponder(canvas?.view) }
+        }
     }
     override func cancelOperation(_ sender: Any?) {
         // Field composition/menu/drag gets first refusal via the responder

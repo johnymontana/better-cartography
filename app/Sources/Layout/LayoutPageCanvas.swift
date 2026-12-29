@@ -66,12 +66,9 @@ struct LayoutPageCanvas: View {
                 Self.drawPaper(&context, geometry: geometry)
             }
             LayoutPageArtworkView(model: model, request: model.drawRequest, crosshair: model.tool == .pen || model.tool.isShape)
-            Canvas { context, size in
-                guard let geometry = pasteboard.geometry(page, in: size) else { return }
-                Self.drawGuides(&context, page: page, geometry: geometry)
-            }
-            .allowsHitTesting(false)
-            if let geometry = pasteboard.geometry(page, in: size) {
+            if model.guidesVisible, let geometry = pasteboard.geometry(page, in: size) {
+                Canvas { context, _ in Self.drawGuides(&context, page: page, geometry: geometry) }
+                    .allowsHitTesting(false)
                 LayoutRulers(geometry: geometry, unit: model.unit, feedback: model.snapFeedback,
                              gridSpacingPt: model.gridEnabled ? model.gridSpacingPt : nil, drag: model.guideDrag)
             }
@@ -114,6 +111,15 @@ struct LayoutPageCanvas: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            if let page = model.selectedPage {
+                StudioPageBar(model: model, page: page, custom: { addingCustom = true })
+            }
+            pasteboardContent
+        }
+    }
+
+    private var pasteboardContent: some View {
         ZStack {
             Color(nsColor: .underPageBackgroundColor).ignoresSafeArea()
             if let page = model.selectedPage {
@@ -202,11 +208,8 @@ struct LayoutPageCanvas: View {
                         }
                     }
                     .overlay(alignment: .bottomTrailing) {
-                        HStack(spacing: 8) {
-                            LayoutZoomControl(model: model, page: page, size: proxy.size)
-                            LayoutPageStrip(page: page, unit: model.unit)
-                        }
-                        .padding(16)
+                        LayoutZoomControl(model: model, page: page, size: proxy.size)
+                            .padding(16)
                     }
                     .overlay(alignment: .topLeading) {
                         if model.activeFrameContents == nil {
@@ -216,7 +219,7 @@ struct LayoutPageCanvas: View {
                                     .toggleStyle(.button)
                                     .accessibilityLabel("Snap to artwork and guides")
                                     .help("Snap to artwork and guides (⌘;). Hold Control to suppress snapping.")
-                                Button { showingGuides = true } label: { Image(systemName: "ruler") }
+                                Button { model.guidesVisible = true; showingGuides = true } label: { Image(systemName: "ruler") }
                                     .accessibilityLabel("Rulers and Guides").help("Rulers, guides and grid spacing")
                                     .popover(isPresented: $showingGuides) { LayoutGuideControls(model: model) }
                                 Button { model.addRectangle() } label: {
