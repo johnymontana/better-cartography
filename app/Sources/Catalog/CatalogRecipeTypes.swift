@@ -113,4 +113,11 @@ struct CatalogRecipeOutcome: Codable, Equatable, Sendable {
     var groupName: String
     var partial: Bool
     var roles: [CatalogRecipeRoleOutcome]
+
+    func matchesChildren(_ children: [String]) -> Bool {
+        let added = roles.filter { $0.status == "added" }
+        guard !added.isEmpty, added.count == children.count,
+              partial || roles.allSatisfy({ $0.status == "added" || $0.status == "omitted" }) else { return false }
+        return added.compactMap(\.layerId) == children
+    }
 }

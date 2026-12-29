@@ -187,6 +187,37 @@ struct CatalogRecipeTests {
         #expect(CatalogRecipeModel.line(role).missing == nil)
     }
 
+    @Test func hikingReviewShowsWholeRegionalDownloadAndCoverage() throws {
+        let document = try tetonsDocument()
+        defer { document.close() }
+        try document.engine.setViewExtent(extent: ViewExtent(minX: 9.50, minY: 47.12, maxX: 9.53, maxY: 47.15))
+        let request = CatalogRecipePlanRequest(recipeId: "hiking", area: .mapExtent, keepCompleted: false,
+            choices: ["paths": .init(kind: "download", datasetId: "osm.liechtenstein-trails")])
+        let text = try document.engine.catalogRecipePlan(requestJson: CatalogJSON.encodeText(request))
+        let plan = try CatalogJSON.decode(CatalogRecipePlan.self, from: text)
+        let paths = try #require(plan.roles.first { $0.role == "paths" })
+        let estimate = try #require(paths.plan?.estimates.downloadBytes)
+        let bytes = try #require(estimate.value)
+        let reason = try #require(estimate.reason)
+        let line = CatalogRecipeModel.line(paths)
+        #expect(line.download.contains(bytes.formatted()))
+        #expect(line.download.contains(reason))
+        #expect(document.engine.jobList().isEmpty)
+    }
+
+    @Test func deliveryRequiresTheRecordedChildrenInDrawingOrder() throws {
+        let group = try CatalogJSON.decode(CatalogRecipeOutcome.self, from: #"""
+            {"group_id":"g","group_name":"Hiking","partial":false,
+             "roles":[{"role":"relief","status":"added","layer_id":"a","duplicate_ids":[]},
+                      {"role":"water","status":"omitted","duplicate_ids":[]},
+                      {"role":"paths","status":"added","layer_id":"b","duplicate_ids":[]}]}
+            """#)
+        #expect(group.matchesChildren(["a", "b"]))
+        #expect(!group.matchesChildren(["a"]))
+        #expect(!group.matchesChildren(["b", "a"]))
+        #expect(!group.matchesChildren(["a", "b", "c"]))
+    }
+
     @Test func stageTitlesNameTheRoleAndTheGroup() {
         #expect(NetworkJobPresentation.stageTitle("places/download") == "Places · Downloading")
         #expect(NetworkJobPresentation.stageTitle("relief/list_tiles") == "Relief · Listing tiles")

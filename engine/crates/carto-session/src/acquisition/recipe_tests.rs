@@ -613,6 +613,35 @@ fn recipe_progress_reports_role_prefixed_stages() {
     assert_eq!(*recorder.0.lock().unwrap(), plan.stages);
 }
 
+#[test]
+fn recipe_close_at_publication_leaves_layers_and_data_unchanged() {
+    let server = FaultServer::start();
+    let mut s = session(&server);
+    let dir = tempfile::tempdir().unwrap();
+    let reviewed = plan(&s, true);
+    let before = s.project_json().unwrap();
+    let revision = s.revision();
+    let undo = s.undo_label().map(str::to_owned);
+    let prepared = s
+        .begin_recipe(reviewed, JobRequest::default(), staging(dir.path()))
+        .unwrap()
+        .into_new()
+        .unwrap()
+        .prepare()
+        .unwrap();
+
+    // Simulate Close entering before the job cancellation callback.
+    s.agent_document_control().invalidate();
+    assert!(s.commit_recipe(prepared).is_err());
+    assert_eq!(s.project_json().unwrap(), before);
+    assert_eq!(s.revision(), revision);
+    assert_eq!(s.undo_label(), undo.as_deref());
+    assert!(s.list_layers().is_empty());
+    assert_eq!(table_count(&s), 0);
+    assert_ne!(last_job(&s).state, JobState::Completed);
+    assert_eq!(staged(dir.path()), 0);
+}
+
 /// Closing the document (`cancel_acquisitions`, which the window's close
 /// and the session's drop call) cancels a recipe registered for preparing
 /// off the lock: nothing is sent or published, even with keep_completed.

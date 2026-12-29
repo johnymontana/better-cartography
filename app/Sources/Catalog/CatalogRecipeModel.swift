@@ -115,7 +115,11 @@ final class CatalogRecipeModel {
               let outcome = try? CatalogJSON.decode(CatalogRecipeOutcome.self, from: json),
               outcome.recipeId == suggested?.recipeId, let group = outcome.groupId,
               let reviewed = outcome.recipePlanId, job.idempotencyKey?.split(separator: "#").first.map(String.init) == reviewed,
-              document.state.layers.contains(where: { $0.id == group }) else { return nil }
+              document.state.layers.contains(where: { $0.id == group && $0.kind == "group" }) else { return nil }
+        // The job records what was added. A later move, deletion or reorder
+        // can leave the group itself intact while changing its contents.
+        let children = document.state.layers.filter { $0.parentId == group }.map(\.id)
+        guard outcome.matchesChildren(children) else { return nil }
         return outcome
     }
 
@@ -217,8 +221,13 @@ final class CatalogRecipeModel {
         } else if role.choice?.kind == "omit" {
             download = role.required ? "Required source missing" : "Omitted"
         } else if let estimate = role.plan?.estimates.downloadBytes {
-            download = estimate.value.map { "≈ " + CatalogText.bytes($0) }
-                ?? "unknown: \(estimate.reason ?? "not estimated")"
+            if let bytes = estimate.value, role.plan?.providerId == "osm" {
+                let size = "\(bytes.formatted()) bytes"
+                download = estimate.reason.map { "\(size) · \($0)" } ?? size
+            } else {
+                download = estimate.value.map { "≈ " + CatalogText.bytes($0) }
+                    ?? "unknown: \(estimate.reason ?? "not estimated")"
+            }
         } else {
             download = "unknown: not in this build"
         }

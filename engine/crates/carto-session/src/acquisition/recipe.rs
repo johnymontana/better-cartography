@@ -138,6 +138,7 @@ pub struct RecipeSnapshot {
     job: JobHandle,
     plan: RecipePlan,
     cancel: Arc<AtomicBool>,
+    publication: Arc<carto_core::command::CommitControl>,
     /// Runnable roles in order, each with its capture.
     roles: Vec<(String, RoleCapture)>,
     options: AcquisitionOptions,
@@ -159,6 +160,7 @@ pub struct PreparedRecipe {
     job: JobHandle,
     plan: RecipePlan,
     cancel: Arc<AtomicBool>,
+    publication: Arc<carto_core::command::CommitControl>,
     completed: Vec<(String, RolePrepared)>,
     /// Failed roles, by role.
     failed: Vec<RecipeRoleOutcome>,
@@ -533,9 +535,15 @@ impl Session {
             capture.cancel = cancel.clone();
         }
         let flag = cancel.clone();
+        // Keep Stop and Close effective until history, layers and data publish together.
+        let publication = self.agent_document_control().native_commit_control()?;
+        let stop = publication.clone();
         let mut spec = JobSpec::import(RECIPE_OPERATION, request)
             .labelled(format!("Adding {}", plan.group_name))
-            .on_cancel(move || flag.store(true, Ordering::Release));
+            .on_cancel(move || {
+                stop.stop();
+                flag.store(true, Ordering::Release);
+            });
         if inline {
             spec = spec.run_inline();
         }
@@ -547,6 +555,7 @@ impl Session {
             job,
             plan,
             cancel,
+            publication,
             roles: captures,
             options,
             basis: Basis {
@@ -668,6 +677,7 @@ impl Session {
             job,
             plan,
             cancel,
+            publication,
             completed,
             failed,
             basis,
@@ -701,7 +711,9 @@ impl Session {
                     .into(),
             ))
         } else {
-            Ok(())
+            // A local source or its eligibility may change independently
+            // of the document revision while another role downloads.
+            self.check_recipe_plan(&plan)
         };
         if let Err(error) = checked {
             drop(completed);
@@ -713,7 +725,7 @@ impl Session {
         } else {
             plan.group_name.clone()
         };
-        let result = self.publish_group(&plan, &group_name, completed);
+        let result = self.publish_group(&plan, &group_name, completed, &publication);
         let outcome = result.map(|(group_id, added)| {
             let roles = plan
                 .roles
@@ -756,6 +768,7 @@ impl Session {
         plan: &RecipePlan,
         group_name: &str,
         completed: Vec<(String, RolePrepared)>,
+        publication: &carto_core::command::CommitControl,
     ) -> Result<(String, Vec<RecipeRoleOutcome>), SessionError> {
         let mut children = Vec::with_capacity(completed.len());
         let mut added = Vec::with_capacity(completed.len());
@@ -860,10 +873,11 @@ impl Session {
         let slot = &mut self.db;
         let revision = &mut self.data_revision;
         let current_assets = &mut self.terrain_assets;
-        let result = self.history.transaction_for_with_publication(
+        let result = self.history.transaction_for_with_job_publication(
             &mut self.project,
             label,
             None,
+            Some(publication),
             |history, project| {
                 history.execute(
                     project,
@@ -958,6 +972,7 @@ impl RecipeSnapshot {
             job,
             plan,
             cancel,
+            publication,
             roles,
             options,
             basis,
@@ -1052,6 +1067,7 @@ impl RecipeSnapshot {
             job,
             plan,
             cancel,
+            publication,
             completed,
             failed,
             basis,
