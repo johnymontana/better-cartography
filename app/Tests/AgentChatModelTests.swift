@@ -24,10 +24,12 @@ final class ChatPresentationBackend: AgentChatBackend {
     var holdPrepare = false
     var heldPrepare: [CheckedContinuation<Void, Never>] = []
     var prepareCalls = 0
+    var exceedsContext = false
     func prepare(conversationID: UUID?, title: String, attachSelection: Bool) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
         prepareCalls += 1
         preparedAttachSelection.append(attachSelection)
         if holdPrepare { await withCheckedContinuation { heldPrepare.append($0) } }
+        if exceedsContext { throw ProviderError.contextExceeded }
         throw AgentRunnerError.noRun
     }
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool { nativePending }
@@ -198,6 +200,36 @@ struct AgentChatModelTests {
             value: .ended(.init(goal: "Edit", stage: .cancelled, toolCompletions: [], message: "Stopped", finalRevision: 0,
                                 completion: .done, finishSummary: "Done successfully."))))
         #expect(model.rows.filter { $0.kind == .generated }.map(\.text) == ["Accepted partial prose"])
+    }
+
+    @Test func legacyFirmsGoalCannotAppearInResumeOrStartPreparation() async throws {
+        let backend = ChatPresentationBackend()
+        let model = AgentChatModel(backend: backend)
+        let root = FileManager.default.temporaryDirectory.appending(path: "FirmsResume-\(UUID())", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = ConversationService(rootDirectory: root)
+        let (store, _) = try service.store(for: backend.documentID, parentDocumentID: nil,
+                                          currentRevision: 0, jobs: NoJobOutcomes(), packagePath: nil)
+        let conversation = try store.createConversation(title: "Legacy")
+        let run = try store.beginRun(conversationID: conversation,
+            model: .init(reference: .init(kind: .system, repo: "apple.system.default"), runtime: "fixture"),
+            goal: "Show roads", baseRevision: 0)
+        try store.endRun(run, state: .interrupted, finalRevision: nil, transcript: nil)
+        let safe = try #require(store.runs(conversationID: conversation).first)
+        #expect(AgentChatModel.recoveryGoal(for: safe) == "Show roads")
+        var legacy = safe
+        legacy.goal = "Show /api/area/csv/fixture-only/VIIRS_NOAA20_NRT/world/1"
+        #expect(AgentChatModel.recoveryGoal(for: legacy) == nil)
+        backend.immediateHistory = AgentChatHistory(selected: conversation, runs: [legacy])
+        model.reload()
+        for _ in 0..<1_000 where model.loadingHistory { await Task.yield() }
+        model.composer = "Keep this draft"
+        model.resume(safe)  // Same ID, stale caller. The saved record decides.
+        await Task.yield()
+        #expect(model.unavailable == CatalogFirmsReport.keyHint)
+        #expect(!model.busy && model.rows.isEmpty && backend.prepareCalls == 0)
+        #expect(model.composer == "Keep this draft")
+        model.invalidate(closing: true)
     }
 
     @Test func heldHistorySelectionCannotResumeThePreviousConversation() async throws {
@@ -541,6 +573,28 @@ struct AgentChatModelTests {
         let busy = ResourceRefusal(reason: .busy(holder: .userRequest, role: .text), choices: [.retry])
         #expect(AgentChatModel.errorText(busy).contains("its work was preserved"))
     }
+    @Test func contextFailurePreservesBothDraftsAndDoesNotResend() async throws {
+        let backend = ChatPresentationBackend()
+        backend.holdPrepare = true
+        backend.exceedsContext = true
+        let model = AgentChatModel(backend: backend)
+        let original = "  Keep my original wording.  "
+        model.composer = original
+        model.send()
+        let deadline = ContinuousClock.now + .seconds(5)
+        while backend.heldPrepare.isEmpty && ContinuousClock.now < deadline { await Task.yield() }
+        let pending = try #require(backend.heldPrepare.first)
+        model.composer = "A newer draft"
+        pending.resume()
+        while model.busy && ContinuousClock.now < deadline { await Task.yield() }
+        #expect(model.unavailable?.contains("context limit") == true)
+        model.restoreFailedDraft()
+        #expect(model.composer == "A newer draft" && model.failedDraft == original)
+        model.composer = ""
+        model.restoreFailedDraft()
+        #expect(model.composer == original && backend.prepareCalls == 1 && !model.busy)
+    }
+
     @Test func unknownEffectSummaryNeverClaimsRollbackOrCompletedSuccess() {
         let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend); let run = UUID()
         let summary = AgentRunSummary(goal: "Save", stage: .cancelled, toolCompletions: [], message: "Stopped by the user.", finalRevision: 12, hasInFlightEffect: true)
