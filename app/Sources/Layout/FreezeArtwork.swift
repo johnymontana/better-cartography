@@ -41,6 +41,11 @@ final class FreezeArtworkModel {
     private(set) var errorMessage: String?
     private var reviewed: Options?
     private let layout: LayoutWorkspaceModel
+    private let observed: SpecialistSelection
+    var targetIsCurrent: Bool {
+        observed.matches(layout, history: history, revision: revision)
+    }
+
     private let history: DocumentLifecycleControl
     private let revision: UInt64
     @ObservationIgnored private var generation: UInt64 = 0
@@ -67,17 +72,21 @@ final class FreezeArtworkModel {
         self.name = layer.name
         self.layerID = layer.id
         self.layout = layout
+        self.observed = SpecialistSelection(layout)
         self.frames = choices
         self.options = Options(frame: preferred?.id ?? "")
     }
 
+    var locked: Bool { layout.document.isLocked }
+
     var canApply: Bool {
-        reviewed == options && report?.unavailable.isEmpty == true && !preparing && errorMessage == nil
+        !locked && targetIsCurrent && reviewed == options && report?.unavailable.isEmpty == true && !preparing && errorMessage == nil
     }
 
     /// Capturing the handles and publishing the result are short operations
     /// on the document. All queries, layout and conversion run on a worker.
     func prepare() async {
+        guard targetIsCurrent else { stop(); errorMessage = SpecialistSelection.stale; return }
         guard !options.frame.isEmpty, !Task.isCancelled else { return }
         let scope = options
         stop()
@@ -99,7 +108,7 @@ final class FreezeArtworkModel {
                 try await Task.detached(priority: .userInitiated) { try work.prepare() }.value
             } onCancel: { work.cancel() }
             guard operation === work, scope == options, !Task.isCancelled else { return }
-            guard !history.isClosed(), revision == engine.revision(),
+            guard targetIsCurrent, revision == engine.revision(),
                   history.incarnationId() == engine.documentLifecycleControl().incarnationId() else {
                 stop()
                 errorMessage = "The document changed. Close this sheet and prepare a new copy."
@@ -137,6 +146,8 @@ final class FreezeArtworkModel {
 
     @discardableResult
     func apply() -> Bool {
+        guard targetIsCurrent else { stop(); errorMessage = SpecialistSelection.stale; return false }
+        guard !locked else { errorMessage = SpecialistSelection.locked; return false }
         guard canApply, let operation, let report else { return false }
         let document = layout.document
         var group = ""
@@ -179,7 +190,7 @@ struct FreezeArtworkSheet: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Freeze \(model.name) to Artwork").font(.headline).lineLimit(2)
-                    Text("Create an editable copy above a map frame.").foregroundStyle(.secondary)
+                    Text("Create an editable group above one frame.").foregroundStyle(.secondary)
                 }
             }
             .padding(20)
@@ -194,8 +205,14 @@ struct FreezeArtworkSheet: View {
                         }
                         Toggle("Hide the original in this frame", isOn: $model.options.hideOriginal)
                         Toggle("Clip to frame", isOn: $model.options.clip)
+                        Text("The new group is a snapshot. It will not follow map edits or scale changes. Other live frames stay unchanged.")
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
-                    if model.preparing {
+                    if model.locked {
+                        Label(SpecialistSelection.locked, systemImage: "lock")
+                    } else if !model.targetIsCurrent {
+                        Label(SpecialistSelection.stale, systemImage: "exclamationmark.triangle")
+                    } else if model.preparing {
                         HStack(spacing: 10) {
                             ProgressView().controlSize(.small)
                             Text("Building final artwork from source data…")
