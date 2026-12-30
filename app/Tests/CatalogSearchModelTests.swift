@@ -248,6 +248,24 @@ struct CatalogSearchModelTests {
         #expect(document.engine.listLayers().count == layers)
     }
 
+    @Test func projectFolderSuspendsProviderActionsWithoutClearingInputs() async throws {
+        let client = RecordingCatalogClient()
+        let (model, document) = model(client)
+        defer { document.close() }
+        model.query = "buildings"
+        model.search()
+        await model.settle()
+        model.select("overture.buildings")
+        await model.settle()
+        let id = try #require(model.plan?.planId)
+        let calls = client.calls.count
+        model.browse(.projectFolder)
+        #expect(!model.canAdd && model.add() == nil)
+        model.leaveProjectFolder()
+        #expect(model.query == "buildings" && model.collection == .suggested)
+        #expect(model.plan?.planId == id && client.calls.count == calls)
+    }
+
     @Test func pagingAppendsMatchingRowsAndKeepsSelection() async throws {
         let client = RecordingCatalogClient()
         let document = MapDocument()

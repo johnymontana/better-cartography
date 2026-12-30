@@ -436,28 +436,7 @@ class MapDocument: DraftAwareDocument {
     // MARK: - Actions
 
     @IBAction func importData(_ sender: Any?) {
-        let panel = NSOpenPanel()
-        panel.title = "Import Data"
-        panel.message = "Choose vector data (GeoJSON, GeoPackage, Shapefile, GeoParquet, FlatGeobuf, KML, KMZ, GPX…) "
-            + "or a raster (GeoTIFF, JPEG 2000, ERDAS .img, VRT, NetCDF, ASCII grid, PNG or JPEG with a world file)"
-        panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
-        panel.allowedContentTypes = Self.importableTypes
-        guard panel.runModal() == .OK else { return }
-        if let file = panel.urls.first(where: { Self.requiresImportReview($0) }) {
-            guard panel.urls.count == 1 else {
-                let alert = NSAlert()
-                alert.messageText = "Choose one GPX, KML, KMZ or Parquet file at a time to review its layers and metadata."
-                alert.informativeText = "No files were imported."
-                alert.runModal()
-                return
-            }
-            inspectLocalFile(file)
-            return
-        }
-        for url in panel.urls {
-            importFile(at: url)
-        }
+        chooseLocalInput(inspect: false)
     }
 
     /// File › Import Symbol…: copy SVG symbols and PNG pattern tiles into
@@ -495,10 +474,11 @@ class MapDocument: DraftAwareDocument {
 
     /// Add a layer for the file: the engine tells a raster (read in place,
     /// by its path) from vector data (copied into the project database).
-    func importFile(at url: URL) {
+    @discardableResult
+    func importFile(at url: URL) -> Bool {
         if Self.requiresImportReview(url) {
             inspectLocalFile(url)
-            return
+            return false
         }
         do {
             let admission = try beginNativeEngineEdit()
@@ -506,8 +486,10 @@ class MapDocument: DraftAwareDocument {
             let layer = try engine.importFile(path: url.path, name: nil)
             registerEngineUndo(actionName: "Import “\(layer.name)”")
             changed()
+            return true
         } catch {
-            presentError(error)
+            presentEngineError(error, title: "Couldn’t import “\(url.lastPathComponent)”.")
+            return false
         }
     }
 
@@ -935,10 +917,10 @@ class MapDocument: DraftAwareDocument {
     }
 
     static func requiresImportReview(_ url: URL) -> Bool {
-        ["kml", "kmz", "gpx", "parquet", "geoparquet"].contains(url.pathExtension.lowercased())
+        StudioLocalInput.reviewFormats.contains(url.pathExtension.lowercased())
     }
 
-    private static let importableTypes: [UTType] = [
+    static let importableTypes: [UTType] = [
         .json, .commaSeparatedText,
         UTType(filenameExtension: "geojson"), UTType(filenameExtension: "gpkg"),
         UTType(filenameExtension: "shp"), UTType(filenameExtension: "parquet"),
