@@ -440,6 +440,21 @@ extension Journey {
         }
         let legend = try JSONValue.parse(engine.pageLegendGet(artId: key.id))
         XCTAssertEqual(legend["overflow"], .array([]))
+        let entries = try XCTUnwrap(legend["entries"]?.arrayValue)
+        // Words such as "trail" also occur in the title and credits. Verify
+        // the exact swatch, source and caption independently of PDF text.
+        let swatches: [(AgentHikingGuide.Role, String, String)] = [
+            (.trails, "Trail", "line"), (.sites, "Landmark", "marker"),
+            (.contours, "Index contours", "line"), (.contours, "Intermediate contours", "line")
+        ]
+        for (role, label, kind) in swatches {
+            let source = try XCTUnwrap(guide.inputs[role]?.id)
+            let matches = entries.filter {
+                $0["id"]?["layer_id"] == .string(source) && $0["label"] == .string(label)
+            }
+            XCTAssertEqual(matches.count, 1, label)
+            XCTAssertEqual(matches.first?["sample_kind"], .string(kind), label)
+        }
         layout.selectItems([frame.frameID])
         let beforeProof = pageExportIDs(document)
         try await pageProof(document, pageID: frame.pageID, name: "\(slug)-proof")
