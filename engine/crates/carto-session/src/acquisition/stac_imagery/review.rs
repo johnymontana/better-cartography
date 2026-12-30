@@ -672,9 +672,71 @@ mod tests {
         assert_eq!(report.scenes[0].local_clear_percent, Some(75.));
         assert_eq!(report.scenes[1].local_clear_percent, Some(25.));
         assert_eq!(report.scenes[2].local_clear_percent, None);
+        check_mask_provenance(&mut session, &later.item_id);
         session.set_view_extent(Bbox::new(1., 2., 3., 4.)).unwrap();
         assert!(session.prepare_scene_read(request(&later)).is_err());
         assert_eq!(server.requests().len(), before);
+    }
+
+    fn check_mask_provenance(s: &mut crate::Session, item_id: &str) {
+        use crate::acquisition::stac_imagery_tests::imagery;
+        use carto_catalog::{AreaKind, CredentialRef, PlanRequest};
+
+        let mut request = PlanRequest {
+            dataset_id: SENTINEL_C1_DATASET.into(),
+            area: AreaKind::MapExtent,
+            area_rule: Default::default(),
+            clip: true,
+            layer_name: None,
+            credential: CredentialRef::None,
+            zoom: None,
+            service_options: imagery(ImageryRequest {
+                scenes: vec![item_id.into()],
+                ..Default::default()
+            }),
+            ogc_imagery: None,
+        };
+        let plan = s.catalog_plan(request.clone()).unwrap();
+        assert!(plan.acquirable, "{:?}", plan.blockers);
+        let refused = |s: &crate::Session, p: AcquisitionPlan| {
+            let Err(error) = s.begin_acquisition(p, Default::default(), Default::default()) else {
+                panic!("unverified mask accepted");
+            };
+            assert!(error.to_string().contains("Check Mask"), "{error}");
+        };
+
+        // A plausible count, even with the same footprint, ETag and a
+        // recomputed plan id, is not evidence of what was actually read.
+        let mut forged = plan.clone();
+        let mut edited = plan.service_options.clone().unwrap().imagery.unwrap();
+        let scene = &mut edited.selection.as_mut().unwrap().scenes[0];
+        let mask = scene.coverage.as_mut().unwrap();
+        assert_eq!(mask.clear_percent, Some(75.));
+        mask.clear = 4;
+        mask.clear_percent = Some(100.);
+        forged.service_options = imagery(edited.clone());
+        forged.plan_id = forged.expected_id();
+        request.service_options = forged.service_options.clone();
+        let error = s.catalog_plan(request.clone()).unwrap_err();
+        assert!(error.to_string().contains("Check Mask"), "{error}");
+        refused(s, forged);
+
+        let mut moved = request.clone();
+        moved.service_options = plan.service_options.clone();
+        moved.area = AreaKind::CurrentView {
+            extent: Bbox::new(10., 50., 10.01, 50.01),
+        };
+        let error = s.catalog_plan(moved).unwrap_err();
+        assert!(error.to_string().contains("Check Mask"), "{error}");
+
+        // A replayed search cannot restore a mask. An ordinary saved scene
+        // choice without a coverage claim remains valid.
+        let replay = s.scene_searches[SENTINEL_C1_DATASET].search.clone();
+        s.catalog_add_scene_search(replay);
+        refused(s, plan);
+        edited.selection.as_mut().unwrap().scenes[0].coverage = None;
+        request.service_options = imagery(edited);
+        assert!(s.catalog_plan(request).unwrap().acquirable);
     }
 }
 

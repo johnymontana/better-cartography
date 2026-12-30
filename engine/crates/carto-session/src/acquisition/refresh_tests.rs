@@ -1592,6 +1592,65 @@ fn refresh_review_distinguishes_document_forks_at_the_same_revision() {
 }
 
 #[test]
+fn refresh_long_conflicts_distinguish_hidden_edits_and_apply_the_full_value() {
+    let server = FaultServer::start();
+    let name = |suffix| format!("{}private-{suffix}", "山".repeat(256));
+    let places = |bytes: &[u8], suffix| {
+        let mut doc: Value = serde_json::from_slice(bytes).unwrap();
+        let d = doc["features"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|v| v["id"] == "D")
+            .unwrap();
+        d["properties"]["name"] = json!(name(suffix));
+        serde_json::to_vec(&doc).unwrap()
+    };
+    let initial = places(&fixtures::read("vector/places-v1.geojson"), "A");
+    let mut f = fixture_with_source(&server, Some(initial));
+    f.s.set_column(
+        &f.layer,
+        "name",
+        &format!("CASE WHEN id = 'D' THEN '{}' ELSE name END", name("B")),
+    )
+    .unwrap();
+    serve(&server, places(&mutated(), "C"), "\"v3\"");
+    let p = preview(&mut f);
+    assert_eq!(p.analysis.conflict_count, 1);
+    let conflict = &p.analysis.conflicts[0];
+    for (suffix, preview) in [
+        ("A", &conflict.base),
+        ("B", &conflict.live),
+        ("C", &conflict.candidate),
+    ] {
+        let fingerprint = crate::catalog_service::sha256_hex(name(suffix).as_bytes());
+        let text = preview.as_str().unwrap();
+        assert!(text.len() <= 256 && text.contains(&fingerprint));
+    }
+    let d = p.changed.iter().find(|row| row.key == "D").unwrap();
+    assert_eq!(d.attributes[0].live, conflict.live);
+    assert_eq!(d.attributes[0].candidate, conflict.candidate);
+    assert!(!serde_json::to_string(&p).unwrap().contains("private-"));
+    f.s.apply_refresh(RefreshApplyRequest {
+        refresh_id: p.refresh_id,
+        edits: EditPolicy::KeepMine,
+        mapping: None,
+        review: Some(RefreshApproval {
+            review_id: p.analysis.review_id,
+            decisions: vec![RefreshResolution {
+                key: "D".into(),
+                column: "name".into(),
+                choice: EditPolicy::TakeTheirs,
+            }],
+        }),
+    })
+    .unwrap();
+    assert_eq!(rows_by_key(&f.s, &f.layer)["D"][0], name("C"));
+    f.s.undo().unwrap();
+    assert_eq!(rows_by_key(&f.s, &f.layer)["D"][0], name("B"));
+}
+
+#[test]
 fn refresh_field_conflicts_bind_to_the_reviewed_values_and_survive_reopening() {
     let server = FaultServer::start();
     let mut f = fixture(&server);
