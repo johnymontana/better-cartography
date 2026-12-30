@@ -809,7 +809,7 @@ final class AgentChatModel {
         }
         if let error = error as? AgentRunnerError {
             switch error {
-            case .recoveryRequiresInspection: return "This run needs a fresh review. Inspect the map and Conversation History before requesting another preview. Nothing was replayed."
+            case .recoveryRequiresInspection: return "This run needs a fresh review and nothing was replayed. Inspect the map and Conversation History before continuing."
             case .wrongDocument: return "The map was replaced. Start a fresh run for the current map."
             case .busy: return "The previous run is still finishing. Wait for its actual result before starting another."
             default: return "The run cannot continue in its current state. Inspect its activity and try a fresh run."
