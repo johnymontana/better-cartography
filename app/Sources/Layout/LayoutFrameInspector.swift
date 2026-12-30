@@ -41,7 +41,11 @@ struct LayoutFrameInspector: View {
             Section {
                 // #852: drag in the frame pans its map; Escape or Done returns.
                 let editing = model.activeFrameContents?.frameID == frame.id
-                Button(editing ? "Done" : "Edit Map Contents") { model.toggleFrameContents() }
+                Button(editing ? "Done" : "Edit Map Contents") {
+                    if model.toggleFrameContents() { model.focusPageCanvas?() }
+                }
+                    .disabled(!model.canEditMapContents || model.activeFrameContents?.gesture != nil ||
+                              model.activeFrameAnchorEditor?.hasDrag == true)
                     .help(editing ? "Return to moving the frame (Escape)"
                                   : "Drag in the frame to pan its map and pinch to zoom it; Escape returns to the frame")
                     .accessibilityIdentifier("EditMapContents")
@@ -62,7 +66,7 @@ struct LayoutFrameInspector: View {
                 }
                 coordinate("Centre X", axis: 0)
                 coordinate("Centre Y", axis: 1)
-                LabeledContent("Rotation") {
+                LabeledContent("Map rotation") {
                     HStack(spacing: 4) {
                         LayoutCommitField(text: LayoutFrameRecord.formatCoordinate(frame.rotationDeg),
                                           accessibilityName: "Map rotation in degrees clockwise",

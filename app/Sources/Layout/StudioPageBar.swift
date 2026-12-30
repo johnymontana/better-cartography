@@ -33,19 +33,23 @@ struct StudioPageBar: View {
                 Label(page.name, systemImage: "doc.richtext")
                     .lineLimit(1).truncationMode(.middle)
             }
-            .frame(minWidth: 92, idealWidth: 154, maxWidth: 198)
+            .frame(minWidth: 92, idealWidth: 124, maxWidth: model.studioFramePath == nil ? 198 : 132, alignment: .leading)
             .disabled(!model.canSwitchSheet)
             .accessibilityLabel("Page")
             .accessibilityValue("\(page.name), \(page.index + 1) of \(model.pages.count)")
             .help("Select, add or reorder pages")
-            ViewThatFits(in: .horizontal) {
-                Text(LayoutPageStrip.text(page, unit: model.unit)).fixedSize()
-                Text(page.dimensions(in: model.unit)).fixedSize()
-                Text(page.sizeTitle).fixedSize()
-                Color.clear.frame(width: 0)
+            if let path = model.studioFramePath {
+                StudioFramePathView(model: model, path: path)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    Text(LayoutPageStrip.text(page, unit: model.unit)).fixedSize()
+                    Text(page.dimensions(in: model.unit)).fixedSize()
+                    Text(page.sizeTitle).fixedSize()
+                    Color.clear.frame(width: 0)
+                }
+                .font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                .help(LayoutPageCanvas.spokenSummary(page, unit: model.unit))
             }
-            .font(.callout).monospacedDigit().foregroundStyle(.secondary)
-            .help(LayoutPageCanvas.spokenSummary(page, unit: model.unit))
             Spacer(minLength: 0)
             Picker("Units", selection: $model.unit) {
                 ForEach(LayoutLengthUnit.allCases) { unit in
