@@ -89,8 +89,9 @@ extension LocalIntakeModel {
         let job = engine.localInspector(path: path.path)
         message = nil
         revisionPreview = nil
-        return request.start(cancelPreparation: { job.cancel() }, prepare: {
-            try engine.parquetRevision(layerId: destination, job: job)
+        return request.start(cancelPreparation: { job.cancel() }, prepare: { [access] in
+            defer { withExtendedLifetime(access) {} }
+            return try engine.parquetRevision(layerId: destination, job: job)
         }, apply: { [self] text in
             revisionPreview = try ParquetReview(text)
         }, failure: { [self] error in message = tableErrorMessage(error) })

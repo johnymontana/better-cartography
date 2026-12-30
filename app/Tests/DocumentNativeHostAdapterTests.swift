@@ -138,7 +138,12 @@ struct DocumentNativeHostAdapterTests {
         // #52 wraps the map's center in MapCenterController (map | catalog).
         let center = try #require(shell.splitViewItems[1].viewController as? MapCenterController)
         let content = try #require(center.map as? NSSplitViewController)
-        let canvas = try #require(content.splitViewItems[0].viewController as? MapCanvasViewController)
+        // The HUD sits beside the one live map inside the canvas surface.
+        let surface = content.splitViewItems[0].viewController
+        let canvases = surface.children.compactMap { $0 as? MapCanvasViewController }
+        let canvas = try #require(canvases.first)
+        #expect(canvases.count == 1)
+        #expect(canvas.view.isDescendant(of: surface.view))
         return (shell.splitViewItems[0], content.splitViewItems[1], canvas)
     }
 
@@ -238,6 +243,42 @@ struct DocumentNativeHostAdapterTests {
             #expect(result["outcome"] == .string("failed"))
             #expect(result["result"] == nil)
         }
+    }
+
+    @Test func closeWithRunningExportRetiresItsOwnerWithoutTouchingTheOtherMap() async throws {
+        let dir = try directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = dir.appending(path: "river.geojson")
+        try Data(#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[0,0],[1,1]]}}]}"#.utf8).write(to: source)
+        let owner = MapDocument(), other = MapDocument()
+        let lifetime = owner.engine.documentLifecycleControl()
+        defer { if !lifetime.isClosed() { owner.close() }; other.close() }
+        _ = try owner.engine.importVector(path: source.path, name: "River")
+        owner.engine.setJobJournalDirectory(path: dir.appending(path: "Jobs").path)
+        let original = try other.engine.projectJson()
+        let chat = owner.chatModel
+        let barrier = NativeOwnerExportBarrier()
+        let target = dir.appending(path: "export.png")
+        let job = try owner.engine.prepareRasterExport(options: RasterExportOptions(
+            format: .png, size: .pixels(width: 64, height: 2048, dpi: 72), bits: 8,
+            background: nil, worldFile: false, extent: nil))
+        let worker = Task.detached { () -> Bool in
+            do { _ = try job.run(path: target.path, listener: barrier); return true }
+            catch { return false }
+        }
+        defer { barrier.resume() }
+        for _ in 0..<500 where !barrier.reached { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(barrier.reached)
+        let live = try #require(owner.engine.jobList().first { $0.kind == .export && $0.state == .running })
+        owner.close()
+        #expect(lifetime.isClosed() && !chat.canSend)
+        barrier.resume()
+        let published = await worker.value
+        let state = owner.engine.jobRecord(jobId: live.id)?.state
+        #expect(published == FileManager.default.fileExists(atPath: target.path))
+        #expect(published ? state == .completed : state == .cancelled || state == .failed)
+        #expect(try other.engine.projectJson() == original)
+        #expect(!other.isDocumentEdited && !other.engine.canUndo())
     }
 
     @Test func actualNativeAdapterCancelsRealFFIExportAndRetainsPhysicalTruth() async throws {
