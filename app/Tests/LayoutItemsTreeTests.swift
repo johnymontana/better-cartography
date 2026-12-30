@@ -285,3 +285,83 @@ extension LayoutItemsTreeTests {
         #expect(f.manager.undoActionName == "Lock Item")
     }
 }
+
+extension LayoutItemsTreeTests {
+    @Test func pathConstructionScopesSelectionAndLeavesTheLayerListAlone() throws {
+        let (f, ids) = try fixture("path-construction")
+        defer { f.document.close() }
+        let m = f.model
+        let layers = f.document.state.layers.map(\.id)
+        m.selectItems(Array(ids.prefix(2)))
+        let start = try pagesJSON(f)
+        let observed = try #require(m.pathScope)
+        #expect(step(f) { m.applyPathAction(.boolean("union"), scope: observed) })
+        #expect(m.selection.items.first?.kind == .path)
+        #expect(m.selection.ids == [ids[1]])
+        #expect(m.pageItems.count == 2)
+        f.manager.undo()
+        #expect(try pagesJSON(f) == start)
+        m.selectItems(Array(ids.prefix(2)))
+        #expect(!m.applyPathAction(.compound("evenodd"), scope: observed))
+        #expect(try pagesJSON(f) == start)
+        let pair = try #require(m.pathScope)
+        #expect(step(f) { m.applyPathAction(.compound("evenodd"), scope: pair) })
+        let compound = try #require(m.pathScope)
+        #expect(step(f) { m.applyPathAction(.separate, scope: compound) })
+        #expect(m.selection.items.count == 2)
+        f.manager.undo()
+        f.manager.undo()
+        #expect(try pagesJSON(f) == start)
+        m.selectItems(ids)
+        #expect(step(f) { m.groupSelection() })
+        let grouped = try pagesJSON(f)
+        func apply(_ action: StudioPathAction) throws {
+            let snapshot = try #require(m.pathScope)
+            #expect(step(f) { m.applyPathAction(action, scope: snapshot) })
+        }
+        try apply(.clip(ids[0]))
+        #expect(m.selection.items.first?.clipID == ids[0])
+        try apply(.releaseClip)
+        #expect(try pagesJSON(f) == grouped)
+        try apply(.mask(ids[1], kind: "alpha", invert: true, clip: true))
+        #expect(m.selection.items.first?.groupMask?.by == ids[1])
+        #expect(m.selection.items.first?.groupMask?.invert == true)
+        try apply(.mask(ids[1], kind: "luminance", invert: false, clip: false))
+        #expect(m.selection.items.first?.groupMask?.kind == "luminance")
+        #expect(m.selection.items.first?.groupMask?.clip == false)
+        let child = try #require(m.pageItems.first { $0.id == ids[2] })
+        let group = m.selection.ids
+        #expect(step(f) { m.setLocked(child, true) })
+        m.selectItems(group)
+        try apply(.releaseMask)
+        let locked = try #require(m.pageItems.first { $0.id == ids[2] })
+        #expect(locked.locked)
+        #expect(step(f) { m.setLocked(locked, false) })
+        #expect(try pagesJSON(f) == grouped)
+        #expect(f.document.state.layers.map(\.id) == layers)
+    }
+}
+
+extension LayoutItemsTreeTests {
+    @Test func inspectorUsesTheEngineOutlineForEveryShape() throws {
+        for tool in [LayoutTool.ellipse, .star, .polygon, .line] {
+            let (f, ids) = try fixture("outline-" + tool.rawValue)
+            defer { f.document.close() }
+            let m = f.model
+            #expect(m.chooseTool(tool))
+            m.beginShape(at: f.geometry.viewPoint(CGPoint(x: 120, y: 118)))
+            m.dragShape(to: f.geometry.viewPoint(CGPoint(x: 180, y: 180)), shift: false)
+            #expect(step(f) { m.finishShape() })
+            let child = try #require(m.selection.items.first)
+            #expect(child.canClip == (tool != .line))
+            #expect(m.chooseTool(.select))
+            m.selectItems([ids[0], child.id])
+            let scope = try #require(m.pathScope)
+            #expect(scope.operands)
+            #expect(scope.closedOperands == (tool != .line))
+            let operation: StudioPathAction = tool == .line ? .compound("nonzero") : .boolean("union")
+            #expect(step(f) { m.applyPathAction(operation, scope: scope) })
+            #expect(m.selection.items.first?.kind == .path)
+        }
+    }
+}
