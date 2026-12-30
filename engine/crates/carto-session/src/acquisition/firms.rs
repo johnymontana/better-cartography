@@ -3,12 +3,40 @@
 use super::{AcquisitionFailure, AcquisitionRunner, Delivered, StageContext};
 use crate::SessionError;
 use carto_catalog::{AcquisitionPlan, Completeness, DatasetDescriptor, Stage, firms};
-use carto_data::http::{self, HttpError, HttpRequest, HttpResponse};
+#[cfg(any(test, not(feature = "mac-smoke")))]
+use carto_data::http::{self, HttpError};
+use carto_data::http::{HttpRequest, HttpResponse};
 use serde_json::json;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 pub(super) struct FirmsRunner;
 static NEXT: AtomicI64 = AtomicI64::new(0);
+
+#[cfg(any(test, feature = "mac-smoke"))]
+const AT: i64 = 1_798_502_400;
+#[cfg(any(test, feature = "mac-smoke"))]
+const DATA: &[u8] = include_bytes!("../../../../../testdata/firms/noaa20.csv");
+
+#[cfg(feature = "mac-smoke")]
+fn smoke_profile(credential: &carto_catalog::CredentialRef) -> bool {
+    matches!(credential, carto_catalog::CredentialRef::Profile { profile_id } if profile_id == "firms-smoke")
+}
+
+#[cfg(feature = "mac-smoke")]
+impl crate::Session {
+    /// The recorded Add uses a fixed retrieval time. Inspect and export that
+    /// receipt at its exact cutoff even on a Mac with a different wall clock.
+    pub(crate) fn firms_smoke_time(source: &carto_catalog::SourceSnapshot, now: i64) -> i64 {
+        if let Some(feed) = &source.firms
+            && smoke_profile(&source.credential)
+            && feed.retrieved_at == AT
+            && feed.source_sha256 == crate::catalog_service::sha256_hex(DATA)
+        {
+            return AT + firms::TTL;
+        }
+        now
+    }
+}
 
 fn invalid(reason: &'static str) -> SessionError {
     AcquisitionFailure::Verify {
@@ -53,6 +81,7 @@ fn response(next: &AtomicI64, at: i64, reply: HttpResponse) -> Result<Vec<u8>, S
     }
 }
 
+#[cfg(any(test, not(feature = "mac-smoke")))]
 fn sanitized(error: HttpError) -> HttpError {
     match error {
         HttpError::InvalidUrl(_) | HttpError::Transport(_) => {
@@ -92,31 +121,60 @@ fn request(plan: &AcquisitionPlan, cx: &StageContext<'_>) -> Result<(Vec<u8>, i6
         let gate = AtomicI64::new(0);
         return Ok((response(&gate, at, reply)?, at));
     }
-    if http::network_denied() {
-        return Err(invalid("FIRMS is offline. No request was sent."));
+    // The app starts Add on a worker, so the unit test's thread-local
+    // replay cannot carry it. Compile out the live path in the smoke host.
+    #[cfg(feature = "mac-smoke")]
+    {
+        if !smoke_profile(&plan.credential)
+            || key.as_bytes() != [b'0'; 32]
+            || days != 3
+            || [b.west, b.south, b.east, b.north] != [22.5, -28.6, 22.6, -28.5]
+        {
+            return Err(invalid("No matching FIRMS recording. No request was sent."));
+        }
+        reserve(&NEXT, AT)?;
+        let reply = cx.bounded(public, |safe, _| {
+            if DATA.len() > safe.limit {
+                return Err(carto_data::http::HttpError::TooLarge { limit: safe.limit });
+            }
+            Ok(HttpResponse {
+                status: 200,
+                header_bytes: 0,
+                request_bytes: 0,
+                headers: Default::default(),
+                bytes: DATA.to_vec(),
+            })
+        })?;
+        Ok((response(&NEXT, AT, reply)?, AT))
     }
-    reserve(&NEXT, firms::now())?;
-    let reply = cx.bounded(public, |safe, cancel| {
-        let private = format!(
-            "{}csv/{key}/VIIRS_NOAA20_NRT/{},{},{},{}/{days}",
-            firms::ENDPOINT,
-            b.west,
-            b.south,
-            b.east,
-            b.north
-        );
-        // The transfer ledger and HTTP error adapter only see the safe base.
-        http::fetch_one(
-            &HttpRequest {
-                url: &private,
-                ..*safe
-            },
-            cancel,
-        )
-        .map_err(sanitized)
-    })?;
-    let at = firms::now();
-    Ok((response(&NEXT, at, reply)?, at))
+    #[cfg(not(feature = "mac-smoke"))]
+    {
+        if http::network_denied() {
+            return Err(invalid("FIRMS is offline. No request was sent."));
+        }
+        reserve(&NEXT, firms::now())?;
+        let reply = cx.bounded(public, |safe, cancel| {
+            let private = format!(
+                "{}csv/{key}/VIIRS_NOAA20_NRT/{},{},{},{}/{days}",
+                firms::ENDPOINT,
+                b.west,
+                b.south,
+                b.east,
+                b.north
+            );
+            // The transfer ledger and HTTP error adapter only see the safe base.
+            http::fetch_one(
+                &HttpRequest {
+                    url: &private,
+                    ..*safe
+                },
+                cancel,
+            )
+            .map_err(sanitized)
+        })?;
+        let at = firms::now();
+        Ok((response(&NEXT, at, reply)?, at))
+    }
 }
 
 impl AcquisitionRunner for FirmsRunner {
@@ -196,8 +254,6 @@ mod tests {
         MemoryCredentialStore, PlanRequest, Secret, Session,
     };
     use std::sync::Arc;
-    const AT: i64 = 1_798_502_400;
-    const DATA: &[u8] = include_bytes!("../../../../../testdata/firms/noaa20.csv");
     const TEST_KEY: &str = "offlineexample0123456789abcdefgh";
 
     #[test]
