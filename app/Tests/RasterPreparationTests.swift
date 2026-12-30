@@ -86,6 +86,7 @@ struct RasterPreparationTests {
         draft.resampling = "bilinear"
         draft.useGrid(info, source: UUID().uuidString)
         let request = try #require(draft.request)
+        #expect(request.targetEpsg == 4326 && request.origin == [0, 2])
         #expect(request.categorical && request.resampling == "nearest")
         #expect(request.bands == [1] && request.scaling == "preserve")
         #expect(request.datatype == "uint8" && request.nodata == 0)
@@ -105,8 +106,8 @@ struct RasterPreparationTests {
         var draft = RasterGridDraft()
         draft.source = UUID().uuidString
         draft.epsg = "4326"
-        draft.west = "-110"
-        draft.north = "41"
+        draft.west = "-110.25"
+        draft.north = "41.5"
         draft.xStep = "0.125"
         draft.yStep = "0.25"
         draft.columns = "5"
@@ -116,9 +117,21 @@ struct RasterPreparationTests {
         #expect(draft.request == nil)
         draft.categorical = true
         let request = try #require(draft.request)
+        #expect(request.targetEpsg == 4326 && request.origin == [-110.25, 41.5])
+        #expect(request.polygon?.first == [-110, 41])
         #expect(request.bands == [3, 1] && request.resampling == "nearest" && request.polygon?.count == 3)
         let json = try CatalogJSON.encodeText(request)
         #expect(json.contains("\"target_epsg\"") && json.contains("\"write_mask\""))
+        draft.epsg = ""
+        #expect(draft.request == nil)
+        draft.epsg = "26912"
+        draft.north = "nan"
+        #expect(draft.request == nil)
+        draft.north = "4200000"
+        draft.west = "500000"
+        draft.polygon = ""
+        let revised = try #require(draft.request)
+        #expect(revised.targetEpsg == 26912 && revised.origin == [500000, 4200000])
         draft.bands = "3, , 1"
         #expect(draft.request == nil)
         draft.bands = "1"
