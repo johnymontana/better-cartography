@@ -312,6 +312,17 @@ struct LocalIntakeTests {
 }
 
 extension LocalIntakeTests {
+    @Test func guidedImportCannotBecomeAJoinAgainstTheSelectedLayer() {
+        let doc = MapDocument()
+        defer { doc.close() }
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent("data.csv")
+        let model = LocalIntakeModel(document: doc, path: source, joinDestination: "selected")
+        #expect(model.destination == "selected")
+        model.reviewIsCurrent = { true }
+        #expect(model.destination == nil)
+        #expect(model.reviewJoin(refresh: false) == nil)
+    }
+
     @Test func guidedImportPublishesOnlyTheSelectedGeoPackageTable() async throws {
         let folder = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../testdata/intake").standardized
         let doc = MapDocument()
@@ -326,6 +337,7 @@ extension LocalIntakeTests {
         sites.include = true
         sites.accepted = true
         model.reviewIsCurrent = { false }
+        #expect(!model.canPublish)
         await model.add()?.value
         #expect(doc.engine.listLayers().isEmpty && published.isEmpty)
         model.reviewIsCurrent = { true }
