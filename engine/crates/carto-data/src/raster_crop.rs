@@ -430,6 +430,22 @@ pub fn worldcover_window(
             "WorldCover grid, encoding or window does not match the selected edition.".into(),
         ));
     }
+    worldcover_codes(&band, offset, size)
+}
+
+fn worldcover_codes(
+    band: &gdal::raster::RasterBand<'_>,
+    offset: [usize; 2],
+    size: [usize; 2],
+) -> Result<Vec<u8>, DataError> {
+    // Raw reads ignore independent validity masks. A masked nonzero code
+    // would otherwise be counted as an observed land-cover class.
+    let mask = band.mask_flags()?;
+    if !mask.is_all_valid() && !mask.is_nodata() {
+        return Err(DataError::Other(
+            "WorldCover has a separate validity mask. Only NoData marks missing cells in the reviewed edition.".into(),
+        ));
+    }
     let dims = (size[0], size[1]);
     let buf = band.read_as::<u8>((offset[0] as isize, offset[1] as isize), dims, dims, None)?;
     Ok(buf.into_shape_and_vec().1)
@@ -464,6 +480,40 @@ pub fn write_worldcover(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worldcover_refuses_a_masked_nonzero_class() {
+        let dir = tempfile::tempdir().unwrap();
+        let _internal = crate::raster::ThreadConfig::set("GDAL_TIFF_INTERNAL_MASK", "YES");
+        for masked in [false, true] {
+            let path = dir.path().join(format!("cover-{masked}.tif"));
+            let ds = DriverManager::get_driver_by_name("GTiff")
+                .unwrap()
+                .create_with_band_type::<u8, _>(&path, 2, 1, 1)
+                .unwrap();
+            let mut band = ds.rasterband(1).unwrap();
+            band.set_no_data_value(Some(0.)).unwrap();
+            band.write((0, 0), (2, 1), &mut Buffer::new((2, 1), vec![10u8, 80]))
+                .unwrap();
+            if masked {
+                band.create_mask_band(true).unwrap();
+                band.open_mask_band()
+                    .unwrap()
+                    .write((0, 0), (2, 1), &mut Buffer::new((2, 1), vec![255u8, 0]))
+                    .unwrap();
+            }
+            ds.close().unwrap();
+            let ds = crate::raster::open_geotiff_only(&path).unwrap();
+            let band = ds.rasterband(1).unwrap();
+            assert_eq!(band.no_data_value(), Some(0.));
+            let codes = worldcover_codes(&band, [0, 0], [2, 1]);
+            if masked {
+                assert!(matches!(codes, Err(DataError::Other(reason)) if reason.contains("mask")));
+            } else {
+                assert_eq!(codes.unwrap(), [10, 80]);
+            }
+        }
+    }
 
     /// The committed GLO-30 window, or `None` (with a note) when absent.
     fn alps() -> Option<std::path::PathBuf> {

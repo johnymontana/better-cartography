@@ -1709,9 +1709,12 @@ fn compare(
         let mut select = vec!["lu.__carto_refresh_key AS key".to_string()];
         for (i, m) in compared.iter().enumerate() {
             select.push(format!(
-                "lu.{a} AS l{i}, cu.{b} AS c{i}",
-                a = quote_ident(&m.from),
-                b = quote_ident(m.to.as_deref().unwrap_or_default())
+                "{} AS l{i}, {} AS c{i}",
+                cells::preview_value(&format!("lu.{}", quote_ident(&m.from))),
+                cells::preview_value(&format!(
+                    "cu.{}",
+                    quote_ident(m.to.as_deref().unwrap_or_default())
+                ))
             ));
         }
         let keys: Vec<String> = differing.iter().map(|(k, ..)| literal(k)).collect();
