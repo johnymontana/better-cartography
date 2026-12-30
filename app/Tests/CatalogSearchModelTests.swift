@@ -11,7 +11,12 @@ final class RecordingCatalogClient: CatalogEngineClient {
     private let engine: Engine
     private let recorded = Mutex<[Call]>([])
     private let failPlans: Bool
-    init(engine: Engine = Engine(), failPlans: Bool = false) { self.engine = engine; self.failPlans = failPlans }
+    private let sceneResponse: String?
+    init(engine: Engine = Engine(), failPlans: Bool = false, sceneResponse: String? = nil) {
+        self.engine = engine
+        self.failPlans = failPlans
+        self.sceneResponse = sceneResponse
+    }
     var calls: [Call] { recorded.withLock { $0 } }
 
     func catalogSearch(requestJson: String) throws -> String {
@@ -37,6 +42,7 @@ final class RecordingCatalogClient: CatalogEngineClient {
     }
     func catalogStacSearch(requestJson: String, control: ServiceDescribeControl) throws -> String {
         recorded.withLock { $0.append(.stac(requestJson)) }
+        if let sceneResponse { return sceneResponse }
         return try engine.catalogStacSearch(requestJson: requestJson, control: control)
     }
 }
@@ -182,6 +188,29 @@ struct CatalogSearchModelTests {
     }
 
     /// The single Add call site hands on the plan exactly as the engine sent it.
+    @Test func activityReopensOriginalDatasetWithoutSendingAnotherRequest() async throws {
+        let client = RecordingCatalogClient(), launcher = RecordingLauncher()
+        let (model, document) = model(client, launcher: launcher)
+        defer { document.close() }
+        let dataset = "natural-earth.ne_110m_admin_0_countries"
+        model.select(dataset)
+        await model.settle()
+        model.layerName = "Original countries"
+        await model.settle()
+        let id = try #require(model.add())
+        model.select("fixture.places")
+        await model.settle()
+        guard case .dataset(let inputs) = document.studioActivity.review(for: id) else {
+            Issue.record("Expected reviewed acquisition inputs"); return
+        }
+        model.review(inputs)
+        #expect(model.planJSON == nil)
+        await model.settle()
+        #expect(model.selectedDatasetId == dataset && model.layerName == "Original countries")
+        #expect(model.plan?.datasetId == dataset)
+        #expect(launcher.planIds.count == 1)
+    }
+
     @Test func addPassesThePlanBytesToTheLauncher() async throws {
         let client = RecordingCatalogClient(), launcher = RecordingLauncher()
         let (model, document) = model(client, launcher: launcher)
@@ -223,6 +252,24 @@ struct CatalogSearchModelTests {
         #expect(record?.diagnostic?.contains("download failed") == true)
         #expect(document.engine.revision() == revision)
         #expect(document.engine.listLayers().count == layers)
+    }
+
+    @Test func projectFolderSuspendsProviderActionsWithoutClearingInputs() async throws {
+        let client = RecordingCatalogClient()
+        let (model, document) = model(client)
+        defer { document.close() }
+        model.query = "buildings"
+        model.search()
+        await model.settle()
+        model.select("overture.buildings")
+        await model.settle()
+        let id = try #require(model.plan?.planId)
+        let calls = client.calls.count
+        model.browse(.projectFolder)
+        #expect(!model.canAdd && model.add() == nil)
+        model.leaveProjectFolder()
+        #expect(model.query == "buildings" && model.collection == .suggested)
+        #expect(model.plan?.planId == id && client.calls.count == calls)
     }
 
     @Test func pagingAppendsMatchingRowsAndKeepsSelection() async throws {
