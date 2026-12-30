@@ -66,7 +66,7 @@ struct AgentProposalOverlay: View {
                                         })
                                     }
                                 }
-                            }.frame(minHeight: 44, maxHeight: 190)
+                            }.frame(minHeight: 44, maxHeight: model.hasAppliedCard ? 272 : 190)
                             if model.isBusy { ProgressView(model.applying ? "Applying proposal…" : "Updating preview and change status…").controlSize(.small) }
                             if model.locked && model.hasProposal {
                                 Label("Unlock the document to apply.", systemImage: "lock").font(.callout)

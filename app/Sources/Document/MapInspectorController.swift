@@ -17,6 +17,8 @@ struct MapHistoryEntry: Identifiable {
     let action: String
     let revision: UInt64
     let operationID: String?
+    let incarnation: String
+    var proposalTargets: [String: String]?
     private(set) var targets: [Target]
     private(set) var resolved = false
     let scope: String
@@ -36,6 +38,7 @@ struct MapHistoryEntry: Identifiable {
         label = receipt.label
         revision = receipt.revision
         operationID = receipt.operationId
+        incarnation = receipt.incarnationId
         // The tree may still describe the previous revision, e.g. on
         // removal. Retain a known name, never attribute its release to
         // the change until we have the matching post-commit snapshot.
@@ -77,6 +80,12 @@ final class MapHistoryPresentation {
         for i in rows.indices where !rows[i].resolved {
             rows[i].resolve(revision: revision, layers: layers)
         }
+    }
+    func noteApplied(_ operation: String, originalNames: [String: String]) {
+        guard let index = rows.lastIndex(where: {
+            $0.operationID == operation && $0.actor == "Assistant" && $0.action == "Applied"
+        }) else { return }
+        rows[index].proposalTargets = originalNames
     }
     func reset() { rows.removeAll() }
 }
@@ -350,6 +359,7 @@ extension MapDocument {
 private struct InspectorHistoryView: View {
     let model: MapHistoryPresentation
     let document: MapDocument
+    @State private var earlier: MapHistoryEntry?
 
     var body: some View {
         ScrollView {
@@ -391,15 +401,14 @@ private struct InspectorHistoryView: View {
                         }
                         if let operation = row.operationID {
                             let proposal = document.proposalModel
-                            if row.actor == "Assistant", row.action == "Applied" {
-                                if proposal.hasAppliedCard, proposal.record?.operationID == operation {
-                                    Button("Review applied changes", systemImage: "list.bullet.rectangle") {
-                                        guard proposal.hasAppliedCard, proposal.record?.operationID == operation else { return }
+                            if row.proposalTargets != nil {
+                                Button("Review applied changes", systemImage: "list.bullet.rectangle") {
+                                    if proposal.hasAppliedCard, proposal.record?.operationID == operation {
                                         proposal.showCard()
-                                    }.controlSize(.small)
-                                } else {
-                                    Text("No active proposal receipt for this entry.").font(.caption).foregroundStyle(.secondary)
-                                }
+                                    } else {
+                                        earlier = row
+                                    }
+                                }.controlSize(.small)
                             }
                             Text(operation).font(.caption.monospaced()).foregroundStyle(.secondary)
                                 .textSelection(.enabled)
@@ -409,6 +418,9 @@ private struct InspectorHistoryView: View {
             }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
         }
         .modifier(StudioPanel())
+        .sheet(item: $earlier) { entry in
+            EarlierProposalSheet(entry: entry, document: document)
+        }
     }
 }
 

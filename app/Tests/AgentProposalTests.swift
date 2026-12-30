@@ -444,6 +444,45 @@ extension AgentProposalTests {
         while model.isBusy, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
         #expect(!model.isBusy)
     }
+    @Test func oldReceiptLeavesTheParkedCandidateInPlace() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        try await stage(document, layer: layer, id: "old-receipt")
+        let model = document.proposalModel
+        await model.apply()
+        let entry = try #require(document.inspectorHistory.rows.last)
+        try #require(entry.proposalTargets != nil)
+        try await stage(document, layer: layer, id: "pending-change")
+        model.hideCard()
+        let archived = AgentProposalModel(document: document)
+        await archived.openEarlier(entry)
+        let earlier = try #require(archived.revertReview(rowID: 0))
+        #expect(model.hasProposal && !model.isCardVisible && model.record?.operationID == "pending-change")
+        await archived.revert(review: earlier)
+        #expect(document.engine.listLayers().first?.opacity == 1)
+        try await settle(model)
+        #expect(model.hasProposal && !model.isCardVisible && model.record?.operationID == "pending-change")
+        await model.discard()
+    }
+
+    @Test func historyNamesClearedFillsLabelIDsAndOnlyCountsExecutedEdits() throws {
+        func row(_ path: String, _ operation: String, _ state: String, _ before: JSONValue,
+                 _ after: JSONValue? = nil, conflicts: [JSONValue] = []) -> AgentProposalStatus.Row {
+            .init(rowID: 0, operation: operation, layerID: nil, path: path, before: before,
+                  after: after, revertState: state, conflicts: conflicts)
+        }
+        let fill = row("/pages/art/title/fill", "art.node.set", "available", .string("#111122"))
+        #expect(fill.changes.first?.label.contains("Fill") == true && fill.changes.first?.after == "Removed")
+        let label = row("/labels/29", "label.override.remove", "available", .object([:]))
+        #expect(label.changes.first?.label.contains("29") == true)
+        let noop = row("/visible", "layer.visibility.set", "not_applied", .bool(true), .bool(true))
+        #expect(AppliedProposalGroup(id: "1", name: "Rivers", rows: [label, noop]).editCount == 1)
+        let opacity = row("/opacity", "layer.opacity.set", "conflict", .number(0.6), .number(0.60001),
+                          conflicts: [.object(["kind": .string("target_removed")])])
+        #expect(opacity.explanation.contains("removed"))
+        #expect(opacity.changes.first?.before != opacity.changes.first?.after)
+    }
+
     @Test func lockedLayerAndForeignDocumentRefuseRowRevert() async throws {
         let (doc, layer, directory) = try fixture()
         let (other, otherLayer, otherDirectory) = try fixture()

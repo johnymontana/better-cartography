@@ -426,6 +426,9 @@ final class AgentProposalModel {
             applying = false
             document.consumeNativeHistory()
             let outcome = Outcome.decode(text)
+            if case .success = outcome {
+                document.inspectorHistory.noteApplied(id, originalNames: originalNames)
+            }
             isBusy = false
             if outcome.tag != "success" && outcome.tag != "unchanged" {
                 lastApplyFailure = Self.description(outcome)
@@ -447,6 +450,45 @@ final class AgentProposalModel {
             }
         }
     }
+    /// Read an earlier applied receipt into a separate sheet model. Never
+    /// replace the document’s current candidate, its selection, or its run.
+    func openEarlier(_ entry: MapHistoryEntry) async {
+        guard let document, !isBusy, record == nil, let operation = entry.operationID,
+              let names = entry.proposalTargets else { return }
+        let engine = document.engine
+        let lifecycle = engine.documentLifecycleControl()
+        guard !lifecycle.isClosed(), lifecycle.incarnationId() == entry.incarnation else {
+            message = "The original document was replaced."
+            return
+        }
+        let token = request
+        isBusy = true
+        defer { if request == token { isBusy = false; control = nil } }
+        do {
+            let owned = try engine.beginAgentRunScoped(documentId: lifecycle.documentId(),
+                allowedOperationIds: ["agent.proposal.check"], refuseConstrainedMutations: false)
+            control = owned
+            defer { owned.stop() }
+            let status = try Self.decodeStatus(await Self.invoke(engine, owned,
+                "agent.proposal.check", .object(["operation_id": .string(operation)])))
+            let current = engine.documentLifecycleControl()
+            guard request == token, !Task.isCancelled, !current.isClosed(),
+                  current.incarnationId() == entry.incarnation,
+                  status.record.operationID == operation, status.record.state == "applied",
+                  status.record.documentID == current.documentId() else {
+                throw CancellationError()
+            }
+            incarnation = entry.incarnation
+            originalNames = names
+            adopt(status)
+            isCardVisible = true
+        } catch {
+            if request == token {
+                message = "The original receipt is unavailable. This entry can’t be reverted separately."
+            }
+        }
+    }
+
     struct RevertReview: Equatable {
         let request: UUID
         let visibility: UUID
@@ -481,6 +523,7 @@ final class AgentProposalModel {
         guard revertReview(rowID: rowID) == review, let document, let record else { return }
         let token = request; let id = record.operationID
         guard isCurrent(token, id) else { invalidate(); return }
+        lastApplyFailure = nil
         do {
             try document.flushPendingDocumentEdits()
             guard isCurrent(token, id) else { invalidate(); return }
@@ -512,10 +555,18 @@ final class AgentProposalModel {
             // explicit attempt needs a fresh key/current revision; preserve
             // the original key when delivery is uncertain or succeeded.
             if case .staleRevision = outcome { revertRequests[rowID] = nil }
-            message = outcome.tag == "success" ? nil : Self.description(outcome)
+            lastApplyFailure = outcome.tag == "success" ? nil : Self.description(outcome)
+            message = lastApplyFailure
             refreshStatus()
             await task?.value
-        } catch { if isCurrent(token, id) { isBusy = false; message = error.localizedDescription; refreshStatus() } }
+        } catch {
+            if isCurrent(token, id) {
+                isBusy = false
+                lastApplyFailure = error.localizedDescription
+                message = lastApplyFailure
+                refreshStatus()
+            }
+        }
     }
     func discard() async {
         guard !isBusy, hasProposal, let document, let record else { return }
@@ -625,7 +676,11 @@ extension AgentProposalRecord {
                 func value(_ v: JSONValue) -> String {
                     if (strokeWidth || path.hasSuffix("_pt")) && v.doubleValue != nil { return v.jsonText + " pt" }
                     if path == "/opacity", let opacity = v.doubleValue {
-                        return opacity.formatted(.percent.precision(.fractionLength(0...2)))
+                        if let exact = Decimal(string: v.jsonText, locale: Locale(identifier: "en_US_POSIX")),
+                           exact != 0 || opacity == 0 {
+                            return (exact * 100).formatted(.number.precision(.significantDigits(1...17))) + "%"
+                        }
+                        return v.jsonText
                     }
                     return v.stringValue ?? v.jsonText
                 }
@@ -635,10 +690,14 @@ extension AgentProposalRecord {
             }
         }
         for step in steps {
-            if step.after == nil, step.operation == "label.override.remove", step.before != .null {
+            let removedLabel = step.operation == "label.override.remove"
+            let clearedFill = step.operation == "art.node.set" && step.path.hasSuffix("/fill")
+            if step.after == nil, removedLabel || clearedFill, step.before != .null {
                 guard rows.count < 64 else { omitted += 1; continue }
-                rows.append(.init(id: "\(rows.count):\(step.path)", label: "Label override",
-                                  before: step.before.jsonText, after: "Removed"))
+                rows.append(.init(id: "\(rows.count):\(step.path)", label: removedLabel
+                    ? "Label override · Feature \(step.path.split(separator: "/").last ?? "unknown")"
+                    : Self.layoutLabel(step.path) ?? "Fill",
+                    before: step.before.stringValue ?? step.before.jsonText, after: "Removed"))
             } else {
                 walk(step.before, step.after ?? step.before, path: step.path, depth: 0)
             }

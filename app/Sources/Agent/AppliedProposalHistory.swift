@@ -7,6 +7,7 @@ struct AppliedProposalGroup: Identifiable {
     let id: String
     let name: String
     var rows: [AgentProposalStatus.Row]
+    var editCount: Int { rows.filter { $0.revertState != "not_applied" }.count }
 }
 
 extension AgentProposalStatus {
@@ -39,9 +40,15 @@ extension AgentProposalStatus.Row {
     }
 
     var explanation: String {
-        switch revertState {
+        if conflicts.contains(where: { $0["kind"]?.stringValue == "target_removed" }) {
+            return "The original target was removed."
+        }
+        if conflicts.contains(where: { $0["kind"]?.stringValue == "document_replaced" }) {
+            return "The original document was replaced."
+        }
+        return switch revertState {
         case "available": "Adds one Undo step"
-        case "conflict": "Keep current. The value or its source has changed."
+        case "conflict": "Keep current. This change or its dependencies no longer match."
         case "reverted": "Reverted · the earlier value was restored"
         case "not_applied": "No change to revert"
         default: "This change can’t be reverted separately."
@@ -65,13 +72,14 @@ struct AppliedProposalHistory: View {
                             Text(group.id.prefix(8)).font(.caption.monospaced()).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Text(group.rows.count == 1 ? "1 edit" : "\(group.rows.count) edits").font(.caption)
+                        Text(group.editCount == 1 ? "1 edit" : "\(group.editCount) edits").font(.caption)
                     }.help(group.id).accessibilityElement(children: .combine)
                     ForEach(group.rows) { row in
                         let changes = row.changes
                         let action = model.revertReview(rowID: row.rowID)
-                        let label = changes.count == 1 ? changes.first?.label ?? "Edit" : "Entire Edit"
-                        CartoProposalChangeTable(changes: changes)
+                        let label = changes.count == 1 ? changes.first?.label ?? "Edit" :
+                            (row.path.hasPrefix("/labels/") ? "Label \(row.path.dropFirst(8))" : "Entire Edit")
+                        CartoProposalChangeTable(changes: changes, tableLabel: "Applied values")
                         ViewThatFits(in: .horizontal) {
                             HStack {
                                 explanation(row)
@@ -91,7 +99,7 @@ struct AppliedProposalHistory: View {
     }
 
     private func explanation(_ row: AgentProposalStatus.Row) -> some View {
-        Text(model.rowIsLocked(row) ? "Unlock the document or layer to revert." : row.explanation)
+        Text(row.revertState == "available" && model.rowIsLocked(row) ? "Unlock the document or layer to revert." : row.explanation)
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 
@@ -104,5 +112,40 @@ struct AppliedProposalHistory: View {
         .disabled(review == nil)
         .accessibilityLabel("Revert \(label) on \(target)")
         .help("Restore this edit on \(target) as a new Undo step.")
+    }
+}
+
+struct EarlierProposalSheet: View {
+    let entry: MapHistoryEntry
+    let document: MapDocument
+    @State private var model: AgentProposalModel
+    @Environment(\.dismiss) private var dismiss
+
+    init(entry: MapHistoryEntry, document: MapDocument) {
+        self.entry = entry
+        self.document = document
+        _model = State(initialValue: AgentProposalModel(document: document))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            StudioHeading(entry.label, isTarget: true)
+            if model.isBusy { ProgressView().controlSize(.small) }
+            if let status = model.status {
+                ScrollView { AppliedProposalHistory(model: model, status: status) }
+            }
+            if let message = model.message { Text(message).fixedSize(horizontal: false, vertical: true) }
+            HStack {
+                if model.hasAppliedCard { Button("Refresh status") { model.refreshStatus() }.disabled(model.isBusy) }
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction).disabled(model.isBusy)
+            }
+        }
+        .frame(width: 380, height: 340)
+        .padding(18)
+        .interactiveDismissDisabled(model.isBusy)
+        .task { await model.openEarlier(entry) }
+        .onChange(of: document.state.revision) { model.refreshBinding() }
+        .onDisappear { model.invalidate() }
     }
 }
