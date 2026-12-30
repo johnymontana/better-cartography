@@ -89,7 +89,15 @@ final class AgentChatModel {
     static let rowLimit = 200
     static let textLimit = 16_384
     private(set) var rows: [AgentChatRow] = []
+    /// Only an actual terminal event supplies a receipt. Brief work has its
+    /// own cancellation path and must not reuse an earlier run's evidence.
+    private(set) var stopReceipt: String?
+    private var effects = AgentTerminalEffects()
+    var pendingResult: String? { effects.warning }
     var latestAskReply: String? {
+        if let pendingResult { return pendingResult }
+        if let stopReceipt { return stopReceipt }
+        guard stage != .cancelled else { return nil }
         guard !busy, let currentRunID, let row = rows.last(where: {
             $0.runID == currentRunID && ($0.kind == .generated || $0.kind == .verified)
         }) else { return nil }
@@ -119,7 +127,9 @@ final class AgentChatModel {
             }
         }
     }
-    private(set) var stage: AgentRunStage = .idle
+    private(set) var stage: AgentRunStage = .idle {
+        didSet { if stage != .cancelled { stopReceipt = nil } }
+    }
     private(set) var activity = "Idle"
     private(set) var modelName = "Local assistant"
     private(set) var unavailable: String?
@@ -143,7 +153,7 @@ final class AgentChatModel {
     private(set) var nativeInput: AgentToolCompletion?
     private(set) var busy = false
     private(set) var stopping = false
-    private(set) var hasInFlightEffect = false
+    var hasInFlightEffect: Bool { pendingResult != nil }
     private(set) var loadingHistory = false
     private(set) var selectedCapabilityScopeName: String?
     private(set) var retainedConstraints = false
@@ -315,18 +325,26 @@ final class AgentChatModel {
     }
 
     var canReprepareProposal: Bool { !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight }
-    func reprepareProposal(_ context: ProposalRequestContext) {
+    func reportReprepareChange() {
+        unavailable = "The map changed again. Check the current selection and request a fresh preview."
+    }
+
+    func reprepareProposal(_ context: ProposalRequestContext, revision: UInt64, replay: ProposalReplay) {
         guard canReprepareProposal, backend.documentID == context.documentID,
               backend.incarnation?.uuidString.lowercased() == context.incarnation else { return }
         let layout = context.targetLayerIDs.contains { $0.hasPrefix("art:") || $0.hasPrefix("setup:") }
         let kind = layout ? "artwork or page IDs (prefix before the colon identifies the type)" : "layer IDs"
-        let goal = "Re-prepare this original user request using current reads and ONLY these original \(kind): \(context.targetLayerIDs.joined(separator: ", ")). If any target is unavailable or ambiguous, ask the user. Stage a fresh unapplied proposal. Original user request: \(context.humanRequest)"
-        beginAction(goal: goal, recovery: nil, proposalContext: context)
+        let values = JSONValue.array(replay.steps).jsonText
+        let other = replay.alternative.map { " Alternative steps: " + JSONValue.array($0).jsonText } ?? ""
+        let goal = "Re-prepare this original user request using current reads and ONLY these original \(kind): \(context.targetLayerIDs.joined(separator: ", ")). If any target is unavailable or ambiguous, ask the user. Use a new operation_id distinct from \(replay.previousID) and base_revision \(revision). Stage a fresh unapplied proposal with exactly these operations, targets and values. Steps: \(values)\(other) Original user request: \(context.humanRequest)"
+        beginAction(goal: goal, recovery: nil, attachSelection: false, proposalContext: context,
+                    replay: .design(revision: revision, replay: replay))
     }
 
     private func beginAction(goal: String, recovery: UUID?, attachSelection: Bool = true,
                              proposalContext: ProposalRequestContext? = nil, step: WorkflowRunStep? = nil,
-                             subject: StudioAskSubject? = nil, draft: String? = nil) {
+                             subject: StudioAskSubject? = nil, draft: String? = nil,
+                             replay: WorkflowRunStep? = nil) {
         guard bindingIsCurrent else { refreshBinding(); return }
         if let step {
             workflow?.begin(step)
@@ -403,7 +421,7 @@ final class AgentChatModel {
                 if let recovery { _ = try await prepared.resume(interruptedRunID: recovery, profile: profile, explicitlyRequested: true) }
                 else {
                     _ = try await prepared.start(goal: goal, profile: profile, history: history,
-                                                 skillFocus: attachSelection ? backend.skillFocus : [], workflowStep: step,
+                                                 skillFocus: attachSelection ? backend.skillFocus : [], workflowStep: replay ?? step,
                                                  requestSelection: selectionBoundary)
                 }
             } catch {
@@ -451,8 +469,22 @@ final class AgentChatModel {
         composer = ""; question = nil; append(.init(kind: .user, text: answer))
         perform { try await runner.answer(answer) }
     }
+    enum RequestDecision { case allow, deny, keepProtected }
+
+    /// Never apply a retained button's decision to the next outstanding
+    /// request, even when that request names exactly the same operation.
+    func respond(to displayed: AgentToolCompletion, decision: RequestDecision) {
+        guard bindingIsCurrent, approval == displayed, currentRunID == displayed.key.runID,
+              case .needsApproval = displayed.outcome, !stopping, stage == .waitingForApproval else { return }
+        switch decision {
+        case .allow: allow()
+        case .deny: deny()
+        case .keepProtected: keepProtected()
+        }
+    }
+
     func allow() {
-        guard !stopping, stage == .waitingForApproval, let approval, case .needsApproval(let id, _, _) = approval.outcome, let runner else { return }
+        guard bindingIsCurrent, !stopping, stage == .waitingForApproval, let approval, case .needsApproval(let id, _, _) = approval.outcome, let runner else { return }
         guard selectionBoundary?.isCurrent != false, targetWarning == nil else {
             stop()
             return
@@ -529,7 +561,7 @@ final class AgentChatModel {
         historyGeneration = UUID()
         loadingHistory = false
         busy = false; stopping = false; transitioning = false; currentRunID = nil; question = nil; approval = nil; nativeInput = nil
-        hasInFlightEffect = false; conversationID = nil; conversations = []; rows = []; recoveryRuns = []; stage = .idle
+        effects = AgentTerminalEffects(); conversationID = nil; conversations = []; rows = []; recoveryRuns = []; stage = .idle
         selectionBoundary?.invalidate(); selectionBoundary = nil; originalDraft = nil
         requestSubject = nil; targetWarning = nil
         pendingProposalRequest = ""; pendingProposalTargets = nil
@@ -615,6 +647,12 @@ final class AgentChatModel {
                          thematicKey: AgentThematicKey(operation: completion.operationID, outcome: completion.outcome)))
             if !stopping, case .needsInput = completion.outcome, backend.hasNativeRequest(completion) { nativeInput = completion }
         case .job(let job):
+            if endedRunIDs.contains(event.runID) {
+                guard let result = effects.receive(job, run: event.runID) else { return }
+                append(.init(kind: .verified, text: result, runID: event.runID, operationKey: job.idempotencyKey))
+                if stage == .cancelled && !hasInFlightEffect { stopReceipt = effects.receipt }
+                return
+            }
             activity = "\(job.label): \(job.state)"
             if let progress = job.progress { activity += " · \(progress.stage): \(progress.done)\(progress.total.map { " of \($0)" } ?? "")" }
         case .compacted: append(.init(kind: .status, text: "Earlier context summarized; recorded changes remain in history.", runID: event.runID))
@@ -646,8 +684,10 @@ final class AgentChatModel {
             runReadyForCorrections = false
             stage = summary.stage; activity = transitioning ? "Finishing the previous run for the revised goal" : Self.stageText(summary.stage)
             busy = transitioning; if !transitioning { stopping = false }
-            hasInFlightEffect = summary.hasInFlightEffect; question = nil; approval = nil; nativeInput = nil
-            append(.init(kind: .status, text: summary.message + (summary.hasInFlightEffect ? " An issued effect is still in flight; inspect its actual result before retrying." : ""), runID: event.runID))
+            effects = AgentTerminalEffects(summary)
+            question = nil; approval = nil; nativeInput = nil
+            stopReceipt = stage == .cancelled && !hasInFlightEffect ? summary.message : nil
+            append(.init(kind: .status, text: summary.message + (pendingResult.map { " " + $0 } ?? ""), runID: event.runID))
             refreshConversationList()
         }
     }
@@ -782,7 +822,7 @@ final class AgentChatModel {
         }
         if let error = error as? AgentRunnerError {
             switch error {
-            case .recoveryRequiresInspection: return "Earlier work has an unknown or prepared effect. Inspect the map and Conversation History before resuming; nothing was replayed."
+            case .recoveryRequiresInspection: return "This run needs a fresh review and nothing was replayed. Inspect the map and Conversation History before continuing."
             case .wrongDocument: return "The map was replaced. Start a fresh run for the current map."
             case .busy: return "The previous run is still finishing. Wait for its actual result before starting another."
             default: return "The run cannot continue in its current state. Inspect its activity and try a fresh run."
