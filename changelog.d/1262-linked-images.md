@@ -1,0 +1,1 @@
+- See where linked images are used, check portable copy permissions, and fit an image’s visible crop to the page in a single undoable step.

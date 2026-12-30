@@ -96,6 +96,11 @@ struct LayoutImageTests {
         #expect(added)
         doc.linkedImages = LinkedImageCoordinator(document: doc, store: store)
         try await doc.linkedImages.refresh(force: true)
+        let inventory = try #require(doc.linkedImages.inventory)
+        let link = try #require(inventory.links.first)
+        #expect(link.canEmbed)
+        #expect(link.placements(on: [f.page]).first?.contains(f.page.name) == true)
+        #expect(!link.placements(on: [f.page]).joined().contains(token))
         let review = doc.printReview
         review.request.profile = "proof"
         let before = review.key(doc)
@@ -135,6 +140,41 @@ struct LayoutImageTests {
         #expect(finding.remedies.first?.operationID == "asset.link.list")
         f.model.locatePreflight(finding.target)
         #expect(doc.state.selectedArtIDs.first == finding.target.artID)
+        let id = try #require(finding.target.artID)
+        #expect(step(f) { f.model.setCrop(id, [1, 1, 35, 16]) })
+        let cropped = try #require(f.model.imageRecord(id))
+        let missing = try await doc.linkedImages.refresh(force: true)
+        let old = try #require(missing.links.first)
+        #expect(!old.canEmbed)
+        let moved = f.directory.appendingPathComponent("Moved.png")
+        let replacement = try LinkedImageGrant(url: moved, portability: "permitted", documentID: missing.documentId)
+        let next = try store.register(replacement)
+        let linked = step(f) {
+            doc.performScopedEngineEdit("Relink Image") { engine, admission in
+                _ = try engine.assetLinkRelink(admission: admission, documentId: missing.documentId,
+                    instance: missing.instance, expectedRevision: missing.revision, oldBookmark: old.bookmark,
+                    bookmark: next, sourceName: moved.lastPathComponent, bytes: data, portability: "permitted")
+                return true
+            }
+        }
+        #expect(linked)
+        let updated = try await doc.linkedImages.refresh(force: true)
+        #expect(updated.links.first?.canEmbed == true)
+        let fixed = try #require(f.model.imageRecord(id))
+        #expect(fixed.transform == cropped.transform && fixed.cropPx == cropped.cropPx)
+        let portable = f.directory.appendingPathComponent("Portable.bcarto")
+        _ = try doc.engine.saveAsPortable(documentId: updated.documentId, instance: updated.instance,
+            expectedRevision: updated.revision, destination: portable.path)
+        let copy = MapDocument()
+        defer { copy.close() }
+        try copy.read(from: portable, ofType: "com.bettercartography.bcarto.project")
+        #expect(try LinkedImageInventory.read(copy.engine).links.isEmpty)
+        #expect(try LinkedImageInventory.read(doc.engine).links.first?.bookmark == next)
+        f.manager.undo()
+        doc.consumeNativeHistory()
+        let restored = try #require(f.model.imageRecord(id))
+        #expect(restored.linkedBookmark == old.bookmark)
+        #expect(restored.transform == cropped.transform && restored.cropPx == cropped.cropPx)
     }
 
     // MARK: Pure
@@ -166,6 +206,10 @@ struct LayoutImageTests {
         """#
         let image = try #require(LayoutImageRecord.decode(json))
         #expect(image.ppiText == "300 ppi" && image.pixelsText == "945 × 630 px" && !image.isLowResolution)
+        let fitted = try #require(LayoutImageBoxPatch.fit(image, on: [300, 300]))
+        #expect(fitted.size == [150, 100])
+        #expect(fitted.transform == [2, 0, 0, 2, 0, 50])
+        #expect(LayoutImageBoxPatch.fit(image, on: [300, 0]) == nil)
         #expect(LayoutImageBoxPatch.x(5, of: image).jsonText == #"{"transform":[2,0,0,2,5,20]}"#)
         // 189 pt wide on the page is 94.5 in the node's space at × 2, and
         // the crop's 3 : 2 aspect makes it 126 × 84 pt on the page.

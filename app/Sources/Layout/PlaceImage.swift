@@ -19,7 +19,7 @@ enum PlaceImage {
         guard model.selectedPage != nil else { NSSound.beep(); return }
         let panel = NSOpenPanel()
         panel.title = "Place Image"
-        panel.message = "Choose PNG, JPEG or TIFF images to place on the page"
+        panel.message = "Embed selected PNG, JPEG or TIFF images in this document. For a file reference, use Place Linked Image."
         panel.prompt = "Place"
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
@@ -31,7 +31,7 @@ enum PlaceImage {
 
 extension MapWindowController {
     /// Enabled while the Layout workspace shows a page.
-    var canPlaceImage: Bool { isLayoutVisible && layoutWorkspace?.model.selectedPage != nil }
+    var canPlaceImage: Bool { studio.mode != .proof && isLayoutVisible && layoutWorkspace?.model.selectedPage != nil }
 
     @IBAction func placeImage(_ sender: Any?) {
         guard canPlaceImage, let model = layoutWorkspace?.model else { NSSound.beep(); return }
