@@ -1,0 +1,1 @@
+Review what a local conversation or diagnostic export contains before choosing where to save it. Recover the original wording after a failed request, keep newer drafts, and confirm shorter retention across all maps.
