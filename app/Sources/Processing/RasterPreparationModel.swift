@@ -119,16 +119,30 @@ struct RasterGridDraft: Equatable {
         writeMask = request.writeMask
     }
 
+    var correction: String? {
+        guard !source.isEmpty else { return "Choose a local raster." }
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "Name the new layer." }
+        let selected = bands.components(separatedBy: ",").map { UInt32($0.trimmingCharacters(in: .whitespaces)) ?? 0 }
+        guard (1...4).contains(selected.count), !selected.contains(0), Set(selected).count == selected.count
+            else { return "Enter one to four distinct positive band numbers." }
+        guard (UInt32(epsg) ?? 0) > 0 else { return "Enter a positive target EPSG code." }
+        guard Double(west)?.isFinite == true else { return "Enter a finite left edge." }
+        guard Double(north)?.isFinite == true else { return "Enter a finite top edge." }
+        guard let dx = Double(xStep), dx.isFinite, dx > 0 else { return "Enter a positive pixel width." }
+        guard let dy = Double(yStep), dy.isFinite, dy > 0 else { return "Enter a positive pixel height." }
+        guard (UInt32(columns) ?? 0) > 0 else { return "Enter a positive number of columns." }
+        guard (UInt32(rows) ?? 0) > 0 else { return "Enter a positive number of rows." }
+        guard Double(nodata)?.isFinite == true else { return "Enter a finite output NoData value in Band values." }
+        guard categorical || ["nearest", "bilinear"].contains(resampling) else { return "Choose sampling in Band values." }
+        return nil
+    }
+
     var request: RasterGridRequest? {
         let selected = bands.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
         let numbers = selected.compactMap { UInt32($0) }
-        guard !source.isEmpty, !name.trimmingCharacters(in: .whitespaces).isEmpty,
-              !numbers.isEmpty, numbers.count == selected.count,
-              let code = UInt32(epsg), let x = Double(west), let y = Double(north),
+        guard correction == nil, let code = UInt32(epsg), let x = Double(west), let y = Double(north),
               let dx = Double(xStep), let dy = Double(yStep), let sentinel = Double(nodata),
-              [x, y, dx, dy, sentinel].allSatisfy(\.isFinite),
-              let width = UInt32(columns), let height = UInt32(rows),
-              categorical || !resampling.isEmpty else { return nil }
+              let width = UInt32(columns), let height = UInt32(rows) else { return nil }
         var points: [[Double]] = []
         for line in polygon.split(whereSeparator: \.isNewline) {
             let pair = line.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
@@ -197,7 +211,9 @@ final class RasterPreparationModel {
     @ObservationIgnored private var inputOwner: (history: DocumentLifecycleControl, revision: UInt64)?
     var draft = RasterGridDraft() {
         didSet {
-            if oldValue != draft && review != nil { discard() }
+            if (oldValue != draft || !oldValue.name.utf8.elementsEqual(draft.name.utf8)), review != nil {
+                discard("Settings changed. Estimate the revised grid.")
+            }
         }
     }
 
@@ -209,19 +225,39 @@ final class RasterPreparationModel {
         document.state.layers.first { $0.id == draft.source }?.name ?? "Unavailable source"
     }
 
+    var needsInspection: Bool { info == nil || inputOwner == nil }
+
+    var blocker: String? {
+        if needsInspection { return "Check the current source." }
+        if let correction = draft.correction { return correction }
+        guard let input else { return "Enter one finite x, y pair per line in Polygon mask." }
+        if let info, input.bands.contains(where: { number in !info.bands.contains { !$0.alpha && $0.band == number } }) {
+            return "Choose available data bands. Alpha supplies the mask."
+        }
+        return nil
+    }
+
     @discardableResult
-    func inspect(_ id: String) -> Task<Void, Never>? {
-        guard document.terrainRequests.register(request) else { return nil }
+    func recheck() -> Task<Void, Never>? { inspect(draft.source, preserving: true) }
+
+    @discardableResult
+    func inspect(_ id: String, preserving: Bool = false) -> Task<Void, Never>? {
+        guard !id.isEmpty, document.terrainRequests.register(request) else { return nil }
         discard()
         info = nil
         let engine = document.engine
-        inputOwner = (engine.documentLifecycleControl(), engine.revision())
+        let history = engine.documentLifecycleControl()
+        let revision = engine.revision()
+        inputOwner = (history, revision)
         return request.start(prepare: {
             try CatalogJSON.decode(RasterGridInput.self, from: engine.rasterInputInfo(layerId: id))
         }, apply: { input in
+            guard !history.isClosed(), history.incarnationId() == self.document.engine.documentLifecycleControl().incarnationId(),
+                  revision == self.document.engine.revision() else { self.mapChanged(); return }
             self.info = input
-            self.draft.useGrid(input, source: id)
-        }, failure: { self.notice = tableErrorMessage($0) })
+            if !preserving { self.draft.useGrid(input, source: id) }
+            else { self.notice = "Source rechecked. Review the target coordinates and bands before estimating." }
+        }, failure: { self.inputOwner = nil; self.notice = tableErrorMessage($0) })
     }
 
     @discardableResult
@@ -241,6 +277,7 @@ final class RasterPreparationModel {
 
     func reuse(_ result: RasterGridStatus) {
         discard()
+        inputOwner = nil
         info = result.recipe.input
         draft.useRecipe(result.recipe.request)
         notice = "Using the saved settings. Recheck the current input before creating a new layer."
@@ -263,7 +300,8 @@ final class RasterPreparationModel {
         inputOwner = nil
         listing.cancel()
         saved = []
-        discard("The map changed. Reopen this sheet to review the current layers.")
+        info = nil
+        discard("The map changed. Recheck the source to keep working with your settings.")
     }
 
     @discardableResult
@@ -301,7 +339,7 @@ final class RasterPreparationModel {
     }
 
     var canEstimate: Bool {
-        !delivery.isLoading && !request.isLoading && input != nil
+        !delivery.isLoading && !request.isLoading && blocker == nil && input != nil
             && !document.isLocked && !document.terrainRequests.isClosed
     }
 
@@ -346,14 +384,15 @@ final class RasterPreparationModel {
     }
 
     var canApply: Bool {
-        !request.isLoading && preview != nil && !document.isLocked
-            && !document.terrainRequests.isClosed
+        guard let preview, let review, work?.job != nil, !request.isLoading, !delivery.isLoading else { return false }
+        return current(review) && preview.revision == review.revision && preview.recipe.request == review.input
     }
 
     @discardableResult
     func apply() -> Bool {
-        guard canApply, let review, let job = work?.job else { return false }
+        guard let review, let job = work?.job else { return false }
         guard current(review) else { mapChanged(); return false }
+        guard canApply else { return false }
         var layerID = ""
         let changed = document.performScopedEngineEdit("Prepare Raster",
             changesSchema: true, expectedHistory: review.history, onError: { self.discard(tableErrorMessage($0)) }) {

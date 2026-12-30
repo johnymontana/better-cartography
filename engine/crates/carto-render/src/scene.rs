@@ -1233,7 +1233,7 @@ fn build_fragment_turned(
     // entirely for this layer. Outside a named range or on a stale source,
     // preserve the complete original coverage, including protected keys.
     let generalized = if !layer.coverage.is_empty() {
-        layer.coverage.iter().find(|v|style.generalize && v.settings.matches(scale_denominator)).and_then(|v|{
+        carto_core::coverage::at_scale(&layer.coverage, scale_denominator).filter(|_|style.generalize).and_then(|v|{
             if db.coverage_current(table,geometry_column,&source_crs,v).unwrap_or(false){
                 Some(v.table.clone())
             }else{
@@ -1272,6 +1272,28 @@ fn build_fragment_turned(
     // Per-feature overrides (#876), by rowid; none read for a layer without.
     let mut overrides =
         feature_overrides::by_rowid(db, layer, table, tile_filter.is_some(), &mut warnings)?;
+    if let Some(variant) = layer
+        .coverage
+        .iter()
+        .find(|v| Some(v.table.as_str()) == generalized.as_deref() && !v.drawings.is_empty())
+    {
+        // Resolve only the reviewed scale's keys. Explicit layer and frame
+        // paths win, even when they are indexed by a different column.
+        let mut keys = Vec::new();
+        db.reserve_export_row_storage(&mut keys, variant.drawings.len())?;
+        keys.extend(variant.drawings.keys().map(String::as_str));
+        let existing: HashSet<_> = overrides.paths.iter().map(|(id, _)| *id).collect();
+        for (key, row, count) in
+            db.feature_key_counts(table, Some(&variant.settings.key_column), &keys)?
+        {
+            if count == 1
+                && !existing.contains(&row)
+                && let Some(path) = variant.drawings.get(&key)
+            {
+                overrides.paths.push((row, path));
+            }
+        }
+    }
     let edit_paths = carto_data::style_query::RepresentationQuery::for_table(
         db,
         &source,

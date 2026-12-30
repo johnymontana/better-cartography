@@ -20,16 +20,26 @@ extension MapWindowController {
     }
 
     @IBAction func showTextStyles(_ sender: Any?) {
+        showLayoutLibrary(symbols: false)
+    }
+
+    func showLayoutLibrary(symbols: Bool) {
         showLayout()
-        guard isLayoutVisible, let layoutWorkspace else { return }
-        presentLayoutInspector()
-        layoutWorkspace.model.openLayoutLibrary(symbols: false)
+        guard studio.mode != .proof, isLayoutVisible, let layoutWorkspace else { return }
+        if studio.mode == .drawing || overlay == .layers {
+            if overlay != .inspector { toggleInspector(nil) }
+            guard overlay == .inspector || layoutState.inspectorDocked else { return }
+        } else {
+            presentLayoutInspector()
+        }
+        layoutWorkspace.model.openLayoutLibrary(symbols: symbols)
     }
 
     func showLayout() {
         if studio.mode == .proof, !switchStudio(to: .workbench) { return }
         defer { updateStudioTools() }
         guard let layoutWorkspace, isLayoutAvailable, !isLayoutVisible else { return }
+        if canvas?.board.light != nil, !canChangeStudioPresentation() { return }
         // The layout hides the layer list and the inspector tabs (or the
         // catalog's plan): it never hides an unfinished field.
         if layersContext?.hasPendingFields == true { refuse("Layers"); return }
@@ -43,7 +53,11 @@ extension MapWindowController {
         catalogWorkspace?.sidebar?.show(.layout)
         catalogWorkspace?.mapCenter?.show(.layout)
         inspector?.setWorkspaceOverride(layoutWorkspace.inspector)
-        presentLayoutInspector()
+        if studio.mode == .drawing {
+            layoutWorkspace.inspectorRequest = true
+            setOverlay(nil)
+            applyShellLayout()
+        } else { presentLayoutInspector() }
         composerPresentation.hide()
     }
 
@@ -53,7 +67,9 @@ extension MapWindowController {
         guard isLayoutVisible else { return true }
         if studio.mode == .proof, !switchStudio(to: .workbench) { return false }
         defer { updateStudioTools() }
-        guard layoutWorkspace?.model.finishTextEditing() != false else { return false }
+        // A presentation command cannot accept text or discard a live gesture.
+        guard canChangeStudioPresentation() else { return false }
+        if studio.mode == .drawing { setOverlay(nil) }
         // The inspector's pending edits include the document's (the page
         // fields register there).
         if inspector?.hasPendingEdits == true { refuse("Layout"); return false }
@@ -110,6 +126,7 @@ extension MapWindowController {
             return
         }
         catalogWorkspace?.sidebar?.setLayoutAvailable(enabled)
+        canvas?.board.layoutAvailable = isLayoutAvailable
         updateAddDataItem()
     }
 }
@@ -120,7 +137,20 @@ extension MapWindowController {
     /// Enabled while the Layout workspace shows a page.
     var canAddMapFrame: Bool { isLayoutVisible && layoutWorkspace?.model.selectedPage != nil }
 
-    var canAddLegend: Bool { canAddMapFrame && layoutWorkspace?.model.pageItems.contains { $0.kind == .frame } == true }
+    var canAddLegend: Bool {
+        guard canAddMapFrame, let model = layoutWorkspace?.model else { return false }
+        return model.canAddFurniture && model.defaultFurnitureTarget != nil
+    }
+
+    @IBAction func addScaleBar(_ sender: Any?) {
+        guard canAddLegend, let model = layoutWorkspace?.model else { NSSound.beep(); return }
+        model.addFurniture(.scaleBar, to: model.defaultFurnitureTarget)
+    }
+
+    @IBAction func addNorthArrow(_ sender: Any?) {
+        guard canAddLegend, let model = layoutWorkspace?.model else { NSSound.beep(); return }
+        model.addFurniture(.northArrow, to: model.defaultFurnitureTarget)
+    }
 
     @IBAction func addLegend(_ sender: Any?) {
         guard canAddLegend else { NSSound.beep(); return }

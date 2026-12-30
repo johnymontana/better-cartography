@@ -908,7 +908,17 @@ impl Path {
     }
 }
 
-/// A run of text. Each field maps 1:1 onto SVG (`<text>`, or `<textPath>`
+/// Canvas picking metadata. A rotated straight baseline can itself be
+/// represented by a path, so retain how it was placed before turning it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LabelOrigin {
+    /// Zero-based rule and symbol layer, from the actual label request.
+    pub class: [usize; 2],
+    /// Rotation needs a manual anchor to leave this automatic path.
+    pub follows_path: bool,
+}
+
+/// A run of text. Each drawing field maps 1:1 onto SVG (`<text>`, or `<textPath>`
 /// when [`path`](Self::path) is set), so the vector writers can emit real,
 /// selectable text that matches the raster backends.
 #[derive(Debug, Clone, PartialEq)]
@@ -946,6 +956,8 @@ pub struct TextItem {
     /// The feature a label labels; `None` for other text. Lets the SVG
     /// writer name a label after its feature and the canvas find it.
     pub feature: Option<FeatureRef>,
+    /// Only for a placed feature label. Does not affect rendered output.
+    pub label_origin: Option<LabelOrigin>,
 }
 
 impl TextItem {
@@ -975,6 +987,7 @@ impl Default for TextItem {
             align: TextAlign::default(),
             path: None,
             feature: None,
+            label_origin: None,
         }
     }
 }
