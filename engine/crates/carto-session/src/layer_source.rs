@@ -33,6 +33,9 @@ pub struct LayerSourceSummary {
     pub release_id: String,
     /// `YYYY-MM-DD`.
     pub retrieved_on: String,
+    /// A feed with a time-bounded receipt, in UTC seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feed_expires_at: Option<i64>,
     /// [`SourceSnapshot::attribution_text`].
     pub attribution: Option<String>,
     /// `complete`, `partial` or `unknown`.
@@ -167,6 +170,7 @@ pub(crate) fn summary_of(catalog: &Catalog, layer: &Layer) -> Option<LayerSource
         dataset_id: snapshot.dataset_id.clone(),
         release_id: snapshot.release.id.clone(),
         retrieved_on: snapshot.retrieved_on.clone(),
+        feed_expires_at: snapshot.firms.as_ref().map(|feed| feed.expires_at),
         attribution: snapshot.attribution_text(),
         completeness: completeness_word(&snapshot.completeness).into(),
     })
@@ -201,7 +205,12 @@ pub(crate) fn validate_frozen_sources(layers: &[Layer]) -> Result<(), SessionErr
     walk(layers, &mut all);
     for layer in all {
         if let Some(LayerSource::Catalog { snapshot }) = &layer.source
-            && SourceSnapshot::claims_frozen_lookout(snapshot)
+            && (SourceSnapshot::claims_frozen_lookout(snapshot)
+                || snapshot["provider_id"] == "firms"
+                || !snapshot["firms"].is_null()
+                || snapshot["dataset_id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("firms.")))
         {
             snapshot_of(layer)?;
         }

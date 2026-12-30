@@ -1,0 +1,112 @@
+[
+  {
+    "recipe_id": "tetons",
+    "scale": 100000,
+    "roles": [
+      "relief",
+      "countries",
+      "transportation",
+      "buildings",
+      "places"
+    ],
+    "required": [
+      "relief",
+      "countries",
+      "transportation",
+      "buildings",
+      "places"
+    ],
+    "bytes": null,
+    "choices": {},
+    "missing": []
+  },
+  {
+    "recipe_id": "world-reference",
+    "scale": 110000000,
+    "roles": [
+      "land",
+      "lakes",
+      "rivers",
+      "places"
+    ],
+    "required": [
+      "land",
+      "places"
+    ],
+    "bytes": 867219,
+    "choices": {},
+    "missing": []
+  },
+  {
+    "recipe_id": "regional-editorial",
+    "scale": 10000000,
+    "roles": [
+      "land",
+      "rivers",
+      "roads",
+      "places"
+    ],
+    "required": [
+      "land",
+      "places"
+    ],
+    "bytes": 87298807,
+    "choices": {},
+    "missing": []
+  },
+  {
+    "recipe_id": "hiking",
+    "scale": 25000,
+    "roles": [
+      "relief",
+      "water",
+      "paths",
+      "places"
+    ],
+    "required": [
+      "paths"
+    ],
+    "bytes": null,
+    "choices": {},
+    "missing": []
+  },
+  {
+    "recipe_id": "urban-context",
+    "scale": 15000,
+    "roles": [
+      "water",
+      "buildings",
+      "streets",
+      "places"
+    ],
+    "required": [
+      "buildings",
+      "streets"
+    ],
+    "bytes": null,
+    "choices": {},
+    "missing": []
+  },
+  {
+    "recipe_id": "hiking",
+    "scale": 25000,
+    "roles": [
+      "relief",
+      "water",
+      "paths",
+      "places"
+    ],
+    "required": [
+      "paths"
+    ],
+    "bytes": null,
+    "choices": {
+      "paths": {
+        "kind": "omit"
+      }
+    },
+    "missing": [
+      "paths"
+    ]
+  }
+]

@@ -55,7 +55,7 @@ fn words(s: &str) -> Vec<String> {
         .into_iter()
         .map(|s| {
             s.replace(['é', 'è', 'ê'], "e")
-                .replace('á', "a")
+                .replace(['á', 'ã'], "a")
                 .replace('ç', "c")
         })
         .collect()
@@ -65,7 +65,7 @@ fn words(s: &str) -> Vec<String> {
 /// URL supplied in place of a distribution. The host asks separately for Add.
 pub fn lookup(terms: &str) -> Result<&'static RegionalSource, &'static str> {
     if terms.len() > 200
-        || terms.contains(['?', ':', '/', '@', '=', '&'])
+        || terms.contains(['?', ':', '/', '\\', '@', '=', '&', '%'])
         || terms.chars().any(char::is_control)
     {
         return Err("Search by region and product, without a URL or credentials.");
@@ -76,13 +76,48 @@ pub fn lookup(terms: &str) -> Result<&'static RegionalSource, &'static str> {
     let tokens = words(terms);
     let mut found = sources().iter().filter(|r| {
         let labels = words(&format!("{} {} {}", r.title, r.aliases, r.publisher));
-        tokens.iter().any(|s| s.len() > 2 && labels.contains(s))
+        tokens.iter().any(|s| {
+            s.len() > 2
+                && !matches!(
+                    s.as_str(),
+                    "from" | "new" | "digital" | "earth" | "use" | "annual"
+                )
+                && labels.contains(s)
+        })
     });
     let first = found
         .next()
         .ok_or("No verified regional distribution matches this request.")?;
     if found.next().is_some() {
         return Err("Choose one region before reviewing a distribution.");
+    }
+    // The regional chips each have one reviewed band and edition. A
+    // name match alone cannot substitute them for a different request.
+    let other_year = |year: &str| {
+        tokens
+            .iter()
+            .any(|s| s.parse::<u16>().is_ok_and(|v| (1900..2100).contains(&v)) && s != year)
+    };
+    match first.dataset_id.as_str() {
+        AFRICA
+            if other_year("2023")
+                || tokens.iter().any(|s| {
+                    matches!(s.as_str(), "wet" | "frequency" | "frequencies" | "countwet")
+                }) =>
+        {
+            return Err("Only the 2023 WOfS count_clear band has been reviewed.");
+        }
+        BRASIL
+            if other_year("2024")
+                || tokens.windows(2).any(|pair| {
+                    matches!(pair[0].as_str(), "collection" | "colecao")
+                        && pair[1].bytes().all(|c| c.is_ascii_digit())
+                        && pair[1] != "11"
+                }) =>
+        {
+            return Err("Only MapBiomas Brasil Collection 11 for 2024 has been reviewed.");
+        }
+        _ => {}
     }
     Ok(first)
 }
@@ -109,6 +144,14 @@ fn regional_discovery_checks_each_distribution_and_edge() {
         ("awa", NZ),
         ("Australian shorelines", AU),
         ("eau Afrique", AFRICA),
+        ("Get WOfS count_clear 2023", AFRICA),
+        ("WOfS annual observations EPSG 6933", AFRICA),
+        ("Get DEAfrica", AFRICA),
+        ("Get Digital Earth Africa water", AFRICA),
+        ("Get DEA Coastlines", AU),
+        ("Get hydrographie from Québec", QC),
+        ("Get MapBiomas land cover", BRASIL),
+        ("MapBiomas Brasil Coleção 11 2024", BRASIL),
         ("cobertura", BRASIL),
     ] {
         let r = lookup(phrase).unwrap();
@@ -123,6 +166,18 @@ fn regional_discovery_checks_each_distribution_and_edge() {
         assert!(tampered.verify(&r.delivery, &r.bounds).is_err());
     }
     assert!(lookup("https://example.invalid/?token=hidden").is_err());
+    for terms in [
+        "WOfS https%3A%2F%2Fexample.invalid",
+        r"LINZ C\files\lines",
+        "WOfS count_wet",
+        "DEAfrica frequency",
+        "Water Observations 2022",
+        "MapBiomas Brasil 2023",
+        "MapBiomas Collection 10",
+        "Brasil Coleção 9",
+    ] {
+        assert!(lookup(terms).is_err(), "{terms}");
+    }
     assert!(lookup("Quebec Brasil").is_err());
 }
 
@@ -152,6 +207,29 @@ impl RegionalSource {
         )
     }
 
+    // Recheck the original input receipt, never a local path. A matching
+    // digest binds this declaration to the reviewed chip, not its publisher.
+    fn matches_input(&self, snapshot: &crate::SourceSnapshot) -> bool {
+        let digest = match self.dataset_id.as_str() {
+            NZ => snapshot
+                .transformations
+                .get(1)
+                .and_then(|line| line.strip_prefix(&format!("{} · SHA-256 ", self.host))),
+            BRASIL | AFRICA => snapshot
+                .transformations
+                .first()
+                .and_then(|line| line.strip_prefix("Local source SHA-256 ")),
+            _ => None,
+        };
+        digest.is_some_and(|value| {
+            value.len() == 64
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                && snapshot.plan_id == self.plan_id(value)
+        })
+    }
+
     fn matches_delivery(&self, snapshot: &crate::SourceSnapshot) -> bool {
         let crs = if self.dataset_id == AFRICA {
             "EPSG:6933"
@@ -171,11 +249,13 @@ impl RegionalSource {
                     })
             }
             NZ => {
-                snapshot.class_legend.is_none()
+                self.matches_input(snapshot)
+                    && snapshot.class_legend.is_none()
                     && matches!(snapshot.delivered_count, Some(1..=2000))
             }
             BRASIL | AFRICA => {
-                snapshot.delivered_count.is_none()
+                self.matches_input(snapshot)
+                    && snapshot.delivered_count.is_none()
                     && snapshot.delivered_detail.as_deref() == Some(self.edition.as_str())
                     && match (&snapshot.class_legend, self.dataset_id.as_str()) {
                         (Some(saved), BRASIL) => {
@@ -212,6 +292,8 @@ pub(crate) fn rights(snapshot: &crate::SourceSnapshot) -> Option<crate::EditionR
         || snapshot.credential != crate::CredentialRef::None
         || !snapshot.resolved_assets.is_empty()
         || snapshot.feature_key.is_some()
+        || snapshot.firms.is_some()
+        || snapshot.overture.is_some()
         || snapshot.survey.is_some()
         || snapshot.lookout.is_some()
         || snapshot.imagery.is_some()

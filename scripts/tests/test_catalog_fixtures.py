@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import struct
@@ -32,6 +33,32 @@ class CatalogFixtures(unittest.TestCase):
                                      hashlib.sha256(committed).hexdigest())
                     self.assertEqual(generated, committed)
         self.assertEqual(fixtures.check(PACK), [])
+
+    def test_regional_metadata_must_be_complete_and_bounded(self):
+        spec = importlib.util.spec_from_file_location(
+            "regional", ROOT / "scripts/catalog/check_regional_source.py"
+        )
+        regional = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(regional)
+        for status, headers, body, valid in [
+            (200, {"Content-Length": "4"}, b"data", True),
+            (200, {}, b"data", True),
+            (206, {}, b"data", False),
+            (200, {"Content-Range": "bytes 0-3/5"}, b"data", False),
+            (200, {"Content-Length": "4"}, b"dat", False),
+            (200, {"Content-Length": "3"}, b"data", False),
+            (200, {"Content-Length": "unknown"}, b"data", False),
+            (200, {}, b"extra", False),
+        ]:
+            with self.subTest(status=status, headers=headers, body=body):
+                response = io.BytesIO(body)
+                response.status = status
+                response.headers = headers
+                if valid:
+                    self.assertEqual(regional.read_metadata(response, 4), body)
+                else:
+                    with self.assertRaises(ValueError):
+                        regional.read_metadata(response, 4)
 
     def test_regional_smoke_grids_preserve_signed_counts_and_distinct_crs(self):
         files = fixtures.regional_smoke_grids()

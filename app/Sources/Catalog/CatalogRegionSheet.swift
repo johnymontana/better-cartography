@@ -4,9 +4,10 @@ import CartoEngine
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct CatalogRegionSource: Decodable, Sendable {
+struct CatalogRegionSource: Decodable, Sendable, Identifiable {
     let datasetId, title, language, publisher, edition, delivery, host, limits, terms, credit: String
     let bounds: CatalogGeographicBounds
+    var id: String { datasetId }
     static func lookup(_ terms: String, in engine: Engine) throws -> Self {
         try CatalogJSON.decode(Self.self, from: engine.catalogRegion(terms: terms))
     }
@@ -14,6 +15,12 @@ struct CatalogRegionSource: Decodable, Sendable {
     /// The sheet and the app-hosted test both take the same scoped edit path.
     @MainActor
     func addVector(to document: MapDocument, from url: URL?, control: ServiceDescribeControl) async throws -> String {
+        // Never reinterpret the path of a service URL as a local export.
+        if let url {
+            guard url.isFileURL, ["", "localhost"].contains(url.host()?.lowercased() ?? "") else {
+                throw URLError(.unsupportedURL)
+            }
+        }
         let engine = document.engine
         let history = engine.documentLifecycleControl()
         let reviewed = try await Task.detached { [datasetId] in
@@ -45,15 +52,16 @@ struct CatalogRegionSheet: View {
     @State private var failure: String?
     @State private var active: ServiceDescribeControl?
     @State private var selected: URL?
-    @State private var cover = false
+    @State private var cover: CatalogRegionSource?
     private var document: MapDocument { model.document }
 
-    private func lookup() {
+    private func lookup(_ query: String) {
+        terms = query
         active?.cancel()
         active = nil
         failure = nil
         selected = nil
-        do { record = try CatalogRegionSource.lookup(terms, in: document.engine) }
+        do { record = try CatalogRegionSource.lookup(query, in: document.engine) }
         catch { record = nil; failure = tableErrorMessage(error) }
     }
 
@@ -87,14 +95,14 @@ struct CatalogRegionSheet: View {
             Label("Regional sources", systemImage: "globe").font(.title2.bold())
             HStack {
                 Menu("Choose a region") {
-                    Button("Canada · Québec") { terms = "hydrographie Québec" }
-                    Button("Switzerland") { terms = "Höhenmodell" }
-                    Button("New Zealand") { terms = "LINZ" }
-                    Button("Australia") { terms = "Shorelines" }
-                    Button("Africa") { terms = "eau Afrique" }
-                    Button("Brasil") { terms = "Cobertura" }
+                    Button("Canada · Québec") { lookup("hydrographie Québec") }
+                    Button("Switzerland") { lookup("Höhenmodell") }
+                    Button("New Zealand") { lookup("LINZ") }
+                    Button("Australia") { lookup("Shorelines") }
+                    Button("Africa") { lookup("eau Afrique") }
+                    Button("Brasil") { lookup("Cobertura") }
                 }.fixedSize()
-                TextField("Search in the local language", text: $terms)
+                TextField("Search in the local language", text: Binding(get: { terms }, set: lookup))
             }.disabled(active != nil)
             ScrollView {
                 if let row = record {
@@ -112,13 +120,10 @@ struct CatalogRegionSheet: View {
                 }
             }
         }.padding(22).frame(width: 570, height: 492)
-            .onAppear { lookup() }
-            .onChange(of: terms) { _, _ in lookup() }
+            .onAppear { lookup(terms) }
             .onDisappear { active?.cancel() }
-            .sheet(isPresented: $cover) {
-                if let record {
-                    CatalogLocalCoverSheet(document: document, regionalID: record.datasetId)
-                }
+            .sheet(item: $cover) { source in
+                CatalogLocalCoverSheet(document: document, regionalID: source.datasetId)
             }
     }
 
@@ -148,7 +153,7 @@ struct CatalogRegionSheet: View {
                 dismiss()
             }
         case "deafrica.clear-2023", "mapbiomas.cover-11":
-            Button("Review GeoTIFF…") { cover = true }
+            Button("Review GeoTIFF…") { cover = row }
         case "linz.rivers-50327":
             Button("Choose GeoJSON…", action: choose)
             Button("Add to Map") { add(row) }.disabled(selected == nil)

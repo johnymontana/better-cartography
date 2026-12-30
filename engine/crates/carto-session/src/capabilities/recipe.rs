@@ -7,6 +7,15 @@
 
 use super::prelude::*;
 
+const CHOICES: Parameter = opt(
+    "choices",
+    ValueType::Object {
+        doc: "Map of role names to RecipeChoice (catalog.schema.json). Use {kind: omit}, {kind: existing, layer_id} or {kind: download, dataset_id}. Missing keys prefer compatible saved layers.",
+    },
+    Unit::None,
+    "Explicit source choices to include in the reviewed plan.",
+);
+
 const AREA_VALUES: &[&str] = &["map_extent", "current_view"];
 
 const VIEW_EXTENT: Parameter = opt(
@@ -66,13 +75,13 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Catalog,
         kind: Kind::Inspect,
-        summary: "Plan a basemap recipe without acquiring, offline: one acquisition plan per role over one area frozen as EPSG:4326 lon/lat bounds at this revision (each with its release, destination, licence, blockers and estimates or unknown with a reason), the roles that cannot be acquired for the area and why, the job's stages (<role>/<stage>, then add_group), the total download (known only when every role's is), and whether it can run. Missing roles need keep_completed. Commits nothing; catalog.recipe.run runs the plan.",
+        summary: "Plan a basemap recipe without acquiring, offline: one acquisition plan per role over one area frozen as EPSG:4326 lon/lat bounds at this revision (each with its release, destination, licence, blockers and estimates or unknown with a reason), the roles that cannot be acquired for the area and why, the job's stages (<role>/<stage>, then add_group), the total download (known only when every role's is), and whether it can run. Required gaps prevent Add. Optional gaps need explicit omission or keep_completed. Commits nothing; catalog.recipe.run runs the plan.",
         arguments: &[
             arg(
                 "recipe_id",
                 ValueType::String,
                 Unit::None,
-                "A recipe id, as catalog.recipe.list reports it (tetons).",
+                "A recipe id, as catalog.recipe.list reports it (for example, hiking).",
             ),
             opt(
                 "area",
@@ -83,6 +92,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "map_extent (default): the document's view extent; current_view: a snapshot of view_extent, frozen now.",
             ),
             VIEW_EXTENT,
+            CHOICES,
             opt(
                 "keep_completed",
                 ValueType::Boolean,
@@ -114,6 +124,69 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
+        id: "catalog.recipe.get",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Offline role-to-plan mapping for a bundled recipe, with required inputs, saved layers, gaps and download totals. With both job_id and recipe_plan_id, reconcile that job against its actual children before reporting completion or offline readiness. Never starts Add.",
+        arguments: &[
+            arg(
+                "recipe_id",
+                ValueType::String,
+                Unit::None,
+                "Bundled preset id such as hiking.",
+            ),
+            opt(
+                "area",
+                ValueType::Enum {
+                    values: AREA_VALUES,
+                },
+                Unit::None,
+                "Planning only. Defaults to map_extent.",
+            ),
+            VIEW_EXTENT,
+            CHOICES,
+            opt(
+                "keep_completed",
+                ValueType::Boolean,
+                Unit::None,
+                "Planning only. Request a partial group on failure.",
+            ),
+            opt(
+                "job_id",
+                ValueType::String,
+                Unit::None,
+                "The recipe job the user started in Catalog.",
+            ),
+            opt(
+                "recipe_plan_id",
+                ValueType::String,
+                Unit::None,
+                "The plan id the user reviewed for that job.",
+            ),
+        ],
+        result: ValueType::Object {
+            doc: "Planning gives recipe_id, recipe_plan_id, scale_denominator, roles, missing_roles, total_download_bytes and acquirable. Reconciliation gives state, job_id, group_id, role and layer ids, complete and offline_ready.",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#1157",
+        tests: &["catalog_recipe_rows_match_session"],
+        bindings: Bindings {
+            session: &[
+                "Session.catalog_recipe_plan",
+                "Session.job_record",
+                "Session.offline_readiness",
+            ],
+            ffi: &["Engine.invoke"],
+            cli: &["capability invoke"],
+            native: &["PhaseRouter"],
+        },
+    },
+    Capability {
         id: "catalog.recipe.run",
         version: 1,
         domain: Domain::Catalog,
@@ -136,7 +209,7 @@ pub(super) const ROWS: &[Capability] = &[
             ),
         ],
         result: ValueType::Object {
-            doc: "job_id, group_id, group_name, partial, roles[] ({role, status: added|failed|missing|not_run, layer_id, snapshot (catalog.schema.json#/$defs/SourceSnapshot), duplicate_ids, code, reason}) and warnings; a replayed idempotency key returns the recorded job and adds nothing.",
+            doc: "job_id, group_id, group_name, partial, roles[] ({role, status: added|failed|missing|omitted|not_run, layer_id, snapshot (catalog.schema.json#/$defs/SourceSnapshot), duplicate_ids, code, reason}) and warnings; a replayed idempotency key returns the recorded job and adds nothing.",
         },
         availability: Availability::Implemented,
         effect: Effect::Download,

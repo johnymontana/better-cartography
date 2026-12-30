@@ -37,6 +37,17 @@ struct LayerSourceTextTests {
         #expect(rows["Retrieved"] == CatalogText.date("2026-10-20"))
     }
 
+    @Test func osmFileVerificationKeepsTopologyGapsVisible() throws {
+        var r = try report()
+        for provider in ["osm", "osm-local"] {
+            r.snapshot.providerId = provider
+            r.snapshot.deliveredDetail = "1 incomplete relation · 3 missing members"
+            let rows = Dictionary(uniqueKeysWithValues: LayerSourceText.rows(r).map { ($0.0, $0.1) })
+            #expect(rows["Delivered"] == "7 features · file verified")
+            #expect(rows["Before area filtering"] == r.snapshot.deliveredDetail)
+        }
+    }
+
     @Test func copyAttributionIsTheEngineStringExactly() throws {
         let r = try report()
         let raw = try #require(
@@ -72,12 +83,15 @@ struct LayerSourceTextTests {
     @Test func theSourcesListNamesProviderAndRelease() {
         let bundled = LayerSourceSummary(
             providerId: "natural-earth", providerName: "Natural Earth", datasetId: "natural-earth.ne_110m_lakes",
-            releaseId: "ca96624", retrievedOn: "2026-10-20", attribution: "Made with Natural Earth",
+            releaseId: "ca96624", retrievedOn: "2026-10-20", feedExpiresAt: nil, attribution: "Made with Natural Earth",
             completeness: "complete")
         #expect(LayerSourcesList.subtitle(bundled) == "Natural Earth · ca96624")
         var fixture = bundled
         fixture.providerName = nil
         fixture.providerId = "fixture"
         #expect(LayerSourcesList.subtitle(fixture) == "fixture · ca96624")
+        fixture.feedExpiresAt = 100
+        #expect(LayerSourcesList.subtitle(fixture, at: 99).contains("Expires"))
+        #expect(LayerSourcesList.subtitle(fixture, at: 100).hasPrefix("Stale"))
     }
 }

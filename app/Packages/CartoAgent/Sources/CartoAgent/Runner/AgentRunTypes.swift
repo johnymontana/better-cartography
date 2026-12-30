@@ -92,6 +92,7 @@ public struct ProposedCatalogPlan: Sendable, Equatable {
     /// three-dataset cap), and words past the eight-word cap.
     public let uncovered: [String]
     public let notSearched: [String]
+    public let printIntent: String
 
     init?(operationID: String, arguments: JSONValue, outcome: Outcome) {
         var id = operationID
@@ -101,6 +102,23 @@ public struct ProposedCatalogPlan: Sendable, Equatable {
               case .array(let candidates)? = result["candidates"], !candidates.isEmpty else { return nil }
         let titles = candidates.compactMap { $0["title"]?.stringValue }
         guard titles.count == candidates.count else { return nil }
+        if let comparison = result["natural_earth"], let reason = comparison["rationale"]?.stringValue,
+           let choice = comparison["choices"]?.arrayValue?.first(where: { $0["scale_millions"] == comparison["selected_millions"] }),
+           let edition = choice["edition"]?.stringValue {
+            self.printIntent = " \(reason) Layer edition \(edition)."
+        } else {
+            var notes: [String] = []
+            for candidate in candidates where candidate["boundary"] != nil {
+                if candidate["acquirable"]?.boolValue == true,
+                   let detail = candidate["detail"]?.stringValue,
+                   let credit = candidate["attribution"]?.stringValue {
+                    notes.append("\(detail). Credit \(credit).")
+                } else if let reason = candidate["blockers"]?.arrayValue?.compactMap({ $0["owner"]?.stringValue }).first {
+                    notes.append(reason)
+                }
+            }
+            self.printIntent = notes.isEmpty ? "" : " " + notes.joined(separator: " ")
+        }
         self.proposalID = proposalID
         self.titles = titles
         self.blocked = candidates.filter { $0["acquirable"]?.boolValue != true }.count

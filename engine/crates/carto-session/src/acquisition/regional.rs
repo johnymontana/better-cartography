@@ -120,6 +120,8 @@ impl RegionalVector {
         };
         let credit = Some(r.credit.clone());
         let snapshot = SourceSnapshot {
+            firms: None,
+            overture: None,
             survey: None,
             class_legend: None,
             dataset_id: r.dataset_id.clone(),
@@ -279,8 +281,18 @@ pub(super) fn check_print(s: &mut Session, page: &str, dir: &Path, snapshot: &So
     refused(|a| a.requested_detail = Some("HTML".into()));
     refused(|a| a.requested_area.source_crs = "EPSG:3857".into());
     refused(|a| a.requested_area.bounds.west -= 0.01);
+    refused(|a| a.plan_id.clear());
+    refused(|a| {
+        a.overture = Some(carto_catalog::OvertureSubset {
+            options: Default::default(),
+            local_sha256: "a".repeat(64),
+        });
+    });
+    if regional::sample(&snapshot.dataset_id).is_none() {
+        refused(|a| a.transformations.clear());
+    }
     match snapshot.dataset_id.as_str() {
-        regional::QC | regional::AU => refused(|a| a.plan_id.clear()),
+        regional::QC | regional::AU => refused(|a| a.delivered_count = Some(2)),
         regional::NZ => refused(|a| a.delivered_count = Some(2001)),
         regional::AFRICA => refused(|a| a.delivered_detail = Some("count_wet".into())),
         regional::BRASIL => {

@@ -86,7 +86,21 @@ final class ExtractSmoke: XCTestCase {
             let plan = try XCTUnwrap(model.plan, model.notice ?? model.listingError ?? "Estimation failed")
             XCTAssertEqual(plan.sourceRows, 3)
             let run = try XCTUnwrap(model.run(), model.notice ?? "Run did not start")
-            await run.value
+            if name == "extract" {
+                XCTAssertTrue(controller.switchStudio(to: .drawing))
+                XCTAssertFalse(controller.isProcessingVisible)
+                await run.value
+                controller.toggleProcessing(nil)
+                XCTAssertTrue(controller.isProcessingVisible)
+                XCTAssertEqual(model.keys, "A\nB")
+                XCTAssertNotNil(model.preview, "Leaving the task must not stop the job")
+                controller.toggleProcessing(nil)
+                XCTAssertEqual(controller.studio.mode, .drawing)
+                controller.toggleProcessing(nil)
+                XCTAssertTrue(model.canApply, "Returning to the recipe must preserve its review")
+            } else {
+                await run.value
+            }
             let report = try XCTUnwrap(model.preview, model.notice ?? "Missing preview")
             XCTAssertEqual(report.rows, 2)
             XCTAssertTrue(model.canApply, report.conflicts.joined(separator: ", "))

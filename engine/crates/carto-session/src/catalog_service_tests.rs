@@ -635,6 +635,9 @@ fn private_service_and_terms_urls_cannot_reach_saved_evidence_or_diagnostics() {
         "/api/%2574oken/",
         "/v=1/access_token:",
         "/service;api-key=",
+        "/api/area/csv/",
+        "/api%2Farea%2Fcsv%2F",
+        "/api/country/csv/",
     ] {
         let url = format!("https://example.org{path}{KEY}");
         let refusal = canonical_service_url(&url).unwrap_err();
@@ -965,11 +968,44 @@ fn intake_never_replaces_a_bundled_descriptor_or_a_different_protocol() {
 }
 
 #[test]
+fn intake_preserves_public_relative_licence_paths_only() {
+    for path in [
+        "/terms/v1",
+        "../terms",
+        "./legal/terms%20of%20use",
+        "license",
+    ] {
+        let signed = format!("{path}?signature=never-echo#private");
+        assert_eq!(super::intake::licence_href(&signed).as_deref(), Some(path));
+    }
+    for invalid in [
+        "//other.example/terms",
+        "/%2Fother.example/terms",
+        r"/\other.example/terms",
+        "%5C%5Cother.example/terms",
+        "https:/other.example/terms",
+        "https:///other.example/terms",
+        "mailto:help@example.org",
+        "user%40other.example/terms",
+        "file%3A/terms",
+        "/legal/%00terms",
+        " terms",
+        "#terms",
+        "?terms",
+    ] {
+        assert!(super::intake::licence_href(invalid).is_none(), "{invalid}");
+    }
+}
+
+#[test]
 fn intake_rejects_embedded_keys_and_redacts_signed_licence_links() {
     let server = FaultServer::start();
     let base = serve_ogc(&server);
     for key in [
         "api_key/never-echo",
+        "api/area/csv/never-echo/VIIRS_NOAA20_NRT/world/1",
+        "api%2Farea%2Fcsv%2Fnever-echo",
+        "map_key=never-echo",
         "authorization/never-echo",
         "%61uthorization%2Fnever-echo",
         "Auth/never-echo",
@@ -985,6 +1021,7 @@ fn intake_rejects_embedded_keys_and_redacts_signed_licence_links() {
         "%FF/never-echo",
     ] {
         assert!(super::intake::licence_href(&format!("{base}/{key}")).is_none());
+        assert!(super::intake::licence_href(&format!("../{key}")).is_none());
         for (url, collection) in [(format!("{base}/{key}"), None), (base.clone(), Some(key))] {
             let error = super::intake::inspect_service(
                 &url,

@@ -20,6 +20,8 @@ pub enum SearchRole {
     Imagery,
     Services,
     NaturalEarth,
+    Acs,
+    AdministrativeBoundaries,
     Vector,
     /// The small built-in index used for the sidebar, never connected services.
     Bundled,
@@ -57,13 +59,22 @@ fn coverage(d: &DatasetDescriptor, area: Option<&Area>) -> CoverageMatch {
     }
 }
 
-fn listing(d: &DatasetDescriptor) -> ListingStatus {
+fn retired_match(d: &DatasetDescriptor, requested_retired: bool) -> bool {
+    requested_retired
+        && crate::OvertureReleaseReview::for_release(d, crate::RETIRED_OVERTURE_RELEASE).is_some()
+}
+
+fn listing(d: &DatasetDescriptor, retired: bool) -> ListingStatus {
     if d.unavailable.is_some()
         || (d.provider_id == crate::USGS_PROVIDER_ID
             && crate::three_dep_product(&d.product).is_some_and(|p| !p.addable))
     {
         ListingStatus::Blocked
-    } else if d.licence.status != LicenceStatus::Known {
+    } else if retired
+        || d.licence.status != LicenceStatus::Known
+        || d.id == crate::LANDSAT_DATASET
+        || d.provider_id == "naip"
+    {
         ListingStatus::Review
     } else {
         ListingStatus::Supported
@@ -121,14 +132,41 @@ impl SearchFilters {
     }
 
     pub fn matches(&self, d: &DatasetDescriptor, area: Option<&Area>) -> bool {
+        self.matches_for_request(d, area, false)
+    }
+
+    /// Explicitly named candidates must pass the same edition-aware
+    /// availability check as ranked results.
+    pub fn matches_for_request(
+        &self,
+        d: &DatasetDescriptor,
+        area: Option<&Area>,
+        requested_retired: bool,
+    ) -> bool {
+        let retired = retired_match(d, requested_retired);
+        (!requested_retired || retired) && self.matches_listing(d, area, listing(d, retired))
+    }
+
+    fn matches_listing(
+        &self,
+        d: &DatasetDescriptor,
+        area: Option<&Area>,
+        status: ListingStatus,
+    ) -> bool {
         let role = match self.role {
-            Some(SearchRole::Elevation) => d.elevation.is_some(),
-            Some(SearchRole::Imagery) => d.provider_id == crate::STAC_PROVIDER_ID,
+            Some(SearchRole::Elevation) => is_elevation_listing(d),
+            Some(SearchRole::Imagery) => {
+                d.provider_id == crate::STAC_PROVIDER_ID || d.provider_id == "naip"
+            }
             Some(SearchRole::Services) => matches!(
                 d.provider_id.as_str(),
-                "wms" | "wmts" | "wfs" | "ogc-features"
+                "wms" | "wmts" | "wfs" | "ogc-features" | "arcgis"
             ),
             Some(SearchRole::NaturalEarth) => d.provider_id == crate::NATURAL_EARTH_PROVIDER_ID,
+            Some(SearchRole::Acs) => {
+                crate::census::archive(&d.id).is_some_and(crate::acs::compatible_boundary)
+            }
+            Some(SearchRole::AdministrativeBoundaries) => d.boundary.is_some(),
             Some(SearchRole::Vector) => !matches!(d.geometry, Geometry::Raster { .. }),
             Some(SearchRole::Bundled) => Catalog::bundled()
                 .describe(&d.id)
@@ -143,7 +181,7 @@ impl SearchFilters {
                     CoverageMatch::Contains | CoverageMatch::Partial
                 ))
             && self.rights.is_none_or(|r| r == d.licence.status)
-            && self.availability.is_none_or(|a| a == listing(d))
+            && self.availability.is_none_or(|a| a == status)
             && self
                 .released_since
                 .as_ref()
@@ -242,7 +280,9 @@ struct Ranked<'a> {
     // One bit per query term in each field. No descriptor clones while ranking.
     fields: [u64; FIELDS.len()],
     matched: u64,
-    rank: (bool, u32, bool, u32, bool, bool),
+    listing: ListingStatus,
+    retired: bool,
+    rank: (bool, u32, bool, bool, bool, u32, u32, bool, bool, bool, u8),
 }
 
 impl Ranked<'_> {
@@ -277,16 +317,23 @@ impl Ranked<'_> {
             score: self.fields.iter().filter(|&&mask| mask != 0).count() as u32,
             unavailable: d.unavailable.clone(),
             coverage_match: coverage(d, area),
-            listing: listing(d),
+            listing: self.listing,
         }
     }
+}
+
+// Eligibility belongs in Elevation even though the upstream grid and
+// its vertical reference are unverified and cannot be used as terrain.
+fn is_elevation_listing(d: &DatasetDescriptor) -> bool {
+    d.elevation.is_some() || d.id == crate::opentopography::DATASET
 }
 
 fn collection(d: &DatasetDescriptor) -> &str {
     match d.provider_id.as_str() {
         crate::OVERTURE_PROVIDER_ID => &d.id,
         crate::NATURAL_EARTH_PROVIDER_ID => "natural-earth",
-        _ if d.elevation.is_some() => "elevation",
+        _ if d.boundary.is_some() => "administrative-boundaries",
+        _ if is_elevation_listing(d) => "elevation",
         _ => "other",
     }
 }
@@ -297,13 +344,19 @@ impl Catalog {
         words: &[String],
         filters: &SearchFilters,
         area: Option<&Area>,
+        edition: Option<&str>,
     ) -> Vec<Ranked<'_>> {
+        let requested_retired = edition == Some(crate::RETIRED_OVERTURE_RELEASE);
         let count = self.providers.iter().map(|p| p.descriptors().len()).sum();
         let mut masks = vec![[0u64; FIELDS.len()]; count];
+        let mut provider_words = 0u64;
         for (i, word) in words.iter().enumerate() {
             let mut apply = |term: &str| {
                 if let Some(postings) = self.index.postings.get(term) {
                     for &(row, mut fields) in postings {
+                        if fields & (1 << 2) != 0 {
+                            provider_words |= 1 << i;
+                        }
                         while fields != 0 {
                             masks[row][fields.trailing_zeros() as usize] |= 1 << i;
                             fields &= fields - 1;
@@ -321,38 +374,170 @@ impl Catalog {
                 }
             }
             match word.as_str() {
+                // Preserve the original search term in the match reason.
+                "image" | "images" => apply("imagery"),
+                "país" | "países" | "paises" => apply("countries"),
+                "límites" | "limites" => apply("boundaries"),
+                "río" | "ríos" | "rios" => apply("rivers"),
+                "gebäude" => apply("buildings"),
                 "s2" => apply("sentinel"),
                 "elevations" | "height" => apply("elevation"),
                 "hydrology" => apply("hydrography"),
                 _ => {}
             }
         }
+        // A single verified region should not displace worldwide trails
+        // for generic requests without matching geography.
+        let wants_osm = words.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "osm" | "editable" | "openstreetmap" | "pbf" | "geofabrik" | "liechtenstein"
+            )
+        });
         let imagery = words
             .iter()
             .any(|w| matches!(w.as_str(), "imagery" | "satellite"));
+        // A match on the generic word "imagery" must not turn a
+        // satellite-only query into an offer of aerial photography.
+        let satellite_only = words.iter().any(|w| w == "satellite")
+            && !words
+                .iter()
+                .any(|w| matches!(w.as_str(), "aerial" | "naip"));
+        // A title containing "and" or "the" is not evidence for a
+        // subject. Keep literal one-word and connector-only searches.
+        let mut subjects = 0u64;
+        let mut topics = 0u64;
+        let mut qualifiers = 0u64;
+        for (i, term) in words.iter().enumerate() {
+            if !crate::PROPOSAL_STOP_WORDS.contains(&term.as_str())
+                && !matches!(
+                    term.as_str(),
+                    "historical" | "historic" | "latest" | "recent"
+                )
+            {
+                subjects |= 1 << i;
+                // Coverage and timeliness describe the requested data. They
+                // cannot by themselves identify its subject. Keep standalone
+                // column searches such as Res_time distinct from "real time".
+                if matches!(
+                    term.as_str(),
+                    "global" | "worldwide" | "regional" | "local" | "realtime"
+                ) {
+                    qualifiers |= 1 << i;
+                }
+                if term == "time" && i > 0 && words[i - 1] == "real" {
+                    qualifiers |= 3 << (i - 1);
+                }
+                // A request to list a provider's offerings has no extra topic.
+                if !matches!(
+                    term.as_str(),
+                    "are"
+                        | "available"
+                        | "do"
+                        | "does"
+                        | "has"
+                        | "have"
+                        | "offer"
+                        | "offers"
+                        | "product"
+                        | "products"
+                        | "provide"
+                        | "provides"
+                        | "what"
+                ) {
+                    topics |= 1 << i;
+                }
+            }
+        }
+        // A query can mention publishers or qualifiers without a topic.
+        let context = provider_words | qualifiers;
+        let independent = topics & !context;
+        let question = subjects.count_ones() as usize != words.len() && subjects != 0;
         let mut rows = Vec::new();
         let all = self
             .providers
             .iter()
             .flat_map(|p| p.descriptors().iter().map(move |d| (p.as_ref(), d)));
         for ((provider, descriptor), fields) in all.zip(masks) {
+            if satellite_only && descriptor.provider_id == "naip" {
+                continue;
+            }
             let matched = fields.iter().fold(0, |acc, v| acc | v);
-            if (!words.is_empty() && matched == 0) || !filters.matches(descriptor, area) {
+            if (!words.is_empty() && matched == 0) || (question && matched & subjects == 0) {
+                continue;
+            }
+            // Preserve context-only searches, but require a subject match
+            // when the request specifies an independent topic.
+            if context != 0 && independent != 0 && matched & independent == 0 {
+                continue;
+            }
+            let retired = retired_match(descriptor, requested_retired);
+            // Filtering away the reviewed replacement must never substitute
+            // a different source for an explicitly retired release.
+            if requested_retired && !retired {
+                continue;
+            }
+            if words.is_empty()
+                && filters.dataset_ids.is_empty()
+                && edition == Some(crate::OVERTURE_RELEASE)
+                && (descriptor.provider_id != crate::OVERTURE_PROVIDER_ID
+                    || descriptor.release.id != crate::OVERTURE_RELEASE)
+            {
+                continue;
+            }
+            let status = listing(descriptor, retired);
+            if !filters.matches_listing(descriptor, area, status) {
                 continue;
             }
             let rank = (
                 fields[6] != 0,
-                matched.count_ones(),
-                imagery && listing(descriptor) == ListingStatus::Supported,
+                if question {
+                    (matched & subjects).count_ones()
+                } else {
+                    matched.count_ones()
+                } + u32::from(retired),
+                (imagery || question) && status == ListingStatus::Supported,
+                question && matched & (1u64 << subjects.trailing_zeros()) != 0,
+                descriptor.provider_id != "osm"
+                    || wants_osm
+                    || words.is_empty()
+                    || matches!(coverage(descriptor, area), CoverageMatch::Contains),
+                // Prefer subject evidence to a publisher name repeated in
+                // keywords, e.g. "National Hydrography" on a watershed layer
+                // is weaker than both "national" and "boundaries" on countries.
+                (fields[0] | fields[1] | (fields[3] & !fields[2]) | fields[4] | fields[5])
+                    .count_ones(),
                 fields.iter().filter(|&&mask| mask != 0).count() as u32,
                 fields[0] != 0,
                 words.len() > 1 && matched & 1 != 0 && fields[0] != 0,
+                // A complete title ("Buildings") beats a tied partial one ("Building parts").
+                fields[0] != 0
+                    && words
+                        .iter()
+                        .any(|word| descriptor.title.eq_ignore_ascii_case(word)),
+                // Regional archives often match exactly the same words. Keep
+                // a stronger named match, but don't break a tie by choosing
+                // an unsupported or out-of-area HydroSHEDS archive by ID.
+                if descriptor.provider_id == crate::hydrosheds::PROVIDER
+                    && area.is_some()
+                    && !words.is_empty()
+                {
+                    match coverage(descriptor, area) {
+                        CoverageMatch::Contains if status == ListingStatus::Supported => 2,
+                        CoverageMatch::Contains | CoverageMatch::Partial => 1,
+                        _ => 0,
+                    }
+                } else {
+                    2
+                },
             );
             rows.push(Ranked {
                 descriptor,
                 provider,
                 fields,
                 matched,
+                listing: status,
+                retired,
                 rank,
             });
         }
@@ -374,12 +559,53 @@ impl Catalog {
         area: &Area,
         named: &[String],
     ) -> Vec<SearchHit> {
+        self.proposal_hits_for(words, filters, area, named, false)
+    }
+
+    /// Filter before selecting a representative for each term. A WMS
+    /// display match must never hide a connected, editable WFS layer.
+    pub fn proposal_hits_for(
+        &self,
+        words: &[String],
+        filters: &SearchFilters,
+        area: &Area,
+        named: &[String],
+        editable: bool,
+    ) -> Vec<SearchHit> {
+        self.proposal_hits_for_edition(words, filters, area, named, false, editable)
+    }
+
+    /// An explicit retired release is a qualifier, not a content word
+    /// in the Assistant's coverage calculation.
+    pub fn proposal_hits_for_edition(
+        &self,
+        words: &[String],
+        filters: &SearchFilters,
+        area: &Area,
+        named: &[String],
+        requested_retired: bool,
+        editable: bool,
+    ) -> Vec<SearchHit> {
         if words.is_empty() || words.len() > crate::PROPOSAL_MAX_WORDS {
             return Vec::new();
         }
         let mut matched = 0;
-        self.ranked(words, filters, Some(area))
-            .into_iter()
+        let edition = requested_retired.then_some(crate::RETIRED_OVERTURE_RELEASE);
+        let mut rows = self.ranked(words, filters, Some(area), edition);
+        if editable {
+            rows.retain(|row| !matches!(row.descriptor.geometry, Geometry::Raster { .. }));
+            // Prefer editable connected collections, then a regional PBF
+            // whose declared coverage contains the entire frozen area.
+            rows.sort_by_key(|row| {
+                let d = row.descriptor;
+                (
+                    d.service.is_none(),
+                    !(d.provider_id == "osm"
+                        && matches!(coverage(d, Some(area)), CoverageMatch::Contains)),
+                )
+            });
+        }
+        rows.into_iter()
             .filter(|row| {
                 let new = row.matched & !matched;
                 matched |= row.matched;
@@ -389,8 +615,10 @@ impl Catalog {
             .collect()
     }
 
-    /// Sort by exact native resolution, distinct matched terms, imagery
-    /// support, field count, title and stable dataset ID. The full filtered
+    /// Prefer exact resolution and distinct subject terms. For questions
+    /// prefer supported matches for the leading subject before field/title
+    /// tie breakers. Favor regional OSM and HydroSHEDS data in coverage.
+    /// Preserve stable dataset ID order for equal scores. The full filtered
     /// result determines both counts and interpretation, independent of page.
     pub fn search(
         &self,
@@ -404,7 +632,8 @@ impl Catalog {
         if request.text.len() > 4096 {
             return Err(SearchError::Text);
         }
-        let mut words = search_words(&request.text);
+        let (content, edition) = crate::OvertureReleaseReview::query_parts(&request.text);
+        let mut words = search_words(&content);
         let mut seen = std::collections::BTreeSet::new();
         words.retain(|w| seen.insert(w.clone()));
         if words.len() > 64 {
@@ -436,7 +665,7 @@ impl Catalog {
             }
             None => request.offset,
         };
-        let rows = self.ranked(&words, &request.filters, area);
+        let rows = self.ranked(&words, &request.filters, area, edition);
         let total = rows.len() as u32;
         let mut terms = BTreeMap::new();
         let mut title_match = false;
@@ -466,7 +695,19 @@ impl Catalog {
             .into_iter()
             .skip(offset as usize)
             .take(limit as usize)
-            .map(|row| row.hit(&words, area))
+            .map(|row| {
+                let mut hit = row.hit(&words, area);
+                // Proposals have their own typed release review. Search
+                // reports the exact matched edition alongside the pinned ID.
+                if row.retired {
+                    hit.matched.push(MatchReason {
+                        field: "retired_release".into(),
+                        term: crate::RETIRED_OVERTURE_RELEASE.into(),
+                    });
+                    hit.score += 1;
+                }
+                hit
+            })
             .collect();
         Ok(SearchPage {
             text: request.text.clone(),

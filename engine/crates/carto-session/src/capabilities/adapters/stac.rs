@@ -50,8 +50,20 @@ fn query(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
 }
 
 fn evidence(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
-    let page = s.catalog_scene_evidence(a.opt::<u32>("offset")?.unwrap_or(0));
+    let page = s.catalog_scene_evidence_for(
+        a.opt::<u32>("offset")?.unwrap_or(0),
+        a.opt::<bool>("landsat")?.unwrap_or(false),
+    );
     Ok(Reply::value(result_json(&page)?, page.guidance.clone()))
+}
+
+fn aerial(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let survey = s.catalog_naip(
+        &a.str("dataset_id")?,
+        a.opt::<bool>("rendered")?.unwrap_or(false),
+        a.opt::<bool>("nir")?.unwrap_or(false),
+    )?;
+    Ok(Reply::value(result_json(&survey)?, survey.cost.clone()))
 }
 
 fn cover(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
@@ -65,6 +77,7 @@ fn cover(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
 }
 
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("catalog.aerial.get", aerial),
     ("catalog.legend.get", cover),
     ("catalog.stac.query", query),
     ("catalog.scene.get", evidence),
@@ -84,6 +97,23 @@ mod tests {
     use carto_testkit::catalog::server::FaultServer;
 
     const QUERY: &str = "catalog.stac.query";
+    #[test]
+    fn naip_offline_inspection_matches_host() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("NAIP");
+        let id = "naip.co-2023-30cm";
+        let result = s.catalog_naip(id, false, true).unwrap();
+        let args = json!({"dataset_id":id,"rendered":false,"nir":true});
+        assert_inspect_matches(
+            &mut s,
+            "catalog.aerial.get",
+            args.clone(),
+            result_json(&result).unwrap(),
+        );
+        assert_reads_every_argument(&mut s, "catalog.aerial.get", args);
+        assert_eq!(rule_for(find("catalog.aerial.get").unwrap()), Rule::Allow);
+        assert!(s.catalog_naip(id, true, true).is_err());
+    }
 
     fn session(base: &str) -> (Session, String) {
         let mut s = Session::new("STAC");
@@ -141,7 +171,21 @@ mod tests {
             json!({"offset":0}),
             result_json(&expected).unwrap(),
         );
+        let paid = s.catalog_scene_evidence_for(0, true);
+        assert!(paid.scenes.is_empty() && paid.guidance.contains("No Landsat AWS credential"));
+        assert!(paid.guidance.contains(carto_catalog::LANDSAT_HOST));
+        let args = json!({"offset":0,"landsat":true});
+        assert_inspect_matches(
+            &mut s,
+            "catalog.scene.get",
+            args.clone(),
+            result_json(&paid).unwrap(),
+        );
+        assert_reads_every_argument(&mut s, "catalog.scene.get", args);
         assert_eq!(rule_for(find("catalog.scene.get").unwrap()), Rule::Allow);
+        assert!(
+            matches!(s.invoke(InvokeRequest::new("catalog.acquisition.run_paid",json!({}))),Outcome::Unavailable{ref state,..} if state=="host-only")
+        );
         assert!(
             matches!(s.invoke(InvokeRequest::new("catalog.scene.preview",json!({}))),Outcome::Unavailable{ref state,..} if state=="host-only")
         );

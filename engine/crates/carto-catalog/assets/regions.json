@@ -79,7 +79,7 @@
     "dataset_id": "deafrica.clear-2023",
     "title": "Water Observations from Space · count_clear",
     "language": "en",
-    "aliases": "Africa eau observations Afrique maji água África water",
+    "aliases": "WOfS DEAfrica Africa eau observations Afrique maji água África water",
     "publisher": "Digital Earth Africa",
     "edition": "WOfS annual summary · 2023",
     "delivery": "GeoTIFF · EPSG:6933 · 30 m",

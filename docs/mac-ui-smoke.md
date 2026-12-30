@@ -6,12 +6,39 @@ exact revision to a branch under `codex/mac-ui-smoke/`. Each such push starts on
 Ordinary pull requests, approvals and pushes to main do not trigger it. It is separate
 from the required merge checks and never installs a model.
 
-The standard `xcode-27` runner builds the shipping app sources in Debug with the release
+The standard `xcode-27` runner builds the shipping app sources in Debug with a release-profile
 Rust engine, the verified Tetons sample and one test-only Metal readback hook.
+The smoke build enables a loopback replay of the synthetic HydroRIVERS archive.
+It exercises Add without contacting the publisher or accepting data terms.
+Rebuild with `scripts/build-engine.sh release` for normal app use.
 `app/project-smoke.yml` includes the normal XcodeGen project. The MacSmoke scheme loads
 XCTest inside the running AppKit application. The normal `make app-test` stays hostless.
 
-## What it checks
+## Focused Studio checks
+
+With the same bindings and bundled sample, run `scripts/studio-ui-smoke.sh` locally.
+The separate StudioSmoke scheme opens disposable sample copies with isolated defaults.
+It tests the Rivers SQL draft and insertion range at outer widths of 1100, 1099, 900,
+899 and 800 points, including a 500-point window height and expansion to 1280.
+It also edits the Rivers stroke width, checks the complete engine rule before and after
+Undo and verifies focus, units and selection in light, dark and high-contrast appearances.
+For the contrast capture, the test adds the same Increase Contrast and Reduce Transparency
+inputs used by the native component previews. Only the sample panels receive those inputs.
+The test leaves system accessibility preferences alone.
+The script prints the local output directory for the Xcode result and window captures.
+ScreenCaptureKit sees only the sample window belonging to this test process.
+Run this separately from other Xcode builds in the same worktree.
+
+## What MacSmoke checks
+
+- Browse Natural Earth in a fresh Catalog. Compare scales, reject the UK
+  viewpoint at 1:110M and choose de facto. Add Rivers from an isolated,
+  preverified cache and use Prepare Offline. Check the edition, credit and
+  retained digest. Compare the regional recommendation without changing
+  the chosen edition and verify river strokes in the fitted Metal canvas.
+  See `natural-earth-scales.png`, `natural-earth-inset.png`,
+  `natural-earth-offline.png` and `natural-earth-rivers.png`.
+  The test uses no public endpoints.
 
 - Search the Tetons map for **1 m DEM** with local interpretation disabled.
   Wait for the coverage map in `catalog-search.png`. Compare USGS 3DEP,
@@ -21,13 +48,51 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
   two-row model exercises Show More on the same engine, verifying cursor
   progress, row order and the selected plan. This step does not click Show More.
 - Import three trailheads into a fresh map. In **View → Geoprocessing → Extract Vector**,
-  cancel a run, preview two selected keys and add the result. Exercise Undo and Redo.
+  cancel a run, then run again with two selected keys. Switch to Drawing Board while
+  it runs, return to Geoprocessing and check the same preview after a second round trip.
+  Add the result and exercise Undo and Redo.
   Edit the source, preview the changed rows and verify replacement and Undo retain the
   layer identity. The two previews are saved in `extract.png` and `extract-rerun.png`.
+- In **Catalog → Elevation**, add GEBCO 2026 with source types for the bundled Solent coast.
+  Check the 1,152 category assignments and credit, capture `catalog-gebco.png`, then require
+  identical native GeoTIFF exports and source evidence before and after reopening offline.
+- Select the synthetic Berlin district, choose Buildings and keep height with split
+  batches. Review the plan in `overture-district.png`, reject an unlisted field, then
+  run Add against two local GeoParquet parts. Expect three clipped features, 17,419
+  downloaded bytes and a matching local subset checksum. Capture the resulting
+  map in `overture-subset.png`.
+- Browse the loopback WMS in **Catalog → My Sources → Add Source**. Refuse
+  an unknown layer, inspect route 200 of 205 and save `catalog-layer-200.png`.
+  Check the preview in `catalog-display-plan.png`. The server returns an image
+  only for the reviewed style, date, size and latitude-first extent. Add the
+  image and use **Prepare Offline** to verify its local checksum.
+- Review **OpenStreetMap → Liechtenstein · Trails** and verify that Add requires
+  confirmation of the entire file in `catalog-osm.png`. No regional download starts.
+  Decline and then confirm ODbL for the synthetic border fixture. Run **Add to Map**
+  through the mounted Catalog and capture its completed job in `catalog-osm-add.png`.
+  Check the resulting editable vector layer, both rows, the incomplete relation,
+  the reviewed digest and the OpenStreetMap credit.
+- Compare all three unchecked outdoor listings in `catalog-outdoors.png`.
+  The app verifies the synthetic USFS MapServer layer on loopback. A test-only
+  comparison row shows this local service in `catalog-outdoors-review.png`.
+  Exercise **Review Layers**, refuse Add before licence review, then add the
+  editable trail and verify the winter closure and motor-use field. Rust tests
+  separately cover the portal identity checks and the three publishers.
+- Open **Suggested for This Map → Hiking → Customize sources**. Remove
+  relief and water, review the group in `catalog-hiking-review.png` and run
+  Add with only the loopback paths and places fixtures. Prepare Offline
+  verifies the saved paths subset. Capture `catalog-hiking-offline.png` after
+  checking the job, group and child IDs.
 - Start a transfer from the local Catalog fixture. Stop after the first verified range,
   close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
   Resume the exact job, verify range reuse and measured storage, then prepare the layer
-  offline and reopen the saved copy.
+  offline and reopen the saved copy. Edit a name, compare against the pinned fixture
+  and capture the running Preview Refresh sheet in `catalog-refresh.png`. Verify
+  unreviewed replacement is refused, then apply, undo and redo the refresh.
+- Compare Census county boundary editions in `catalog-census.png` and add the selected
+  counties. Preview a simulated population join against the 2024 boundaries in
+  `catalog-acs-join.png`. Check the joined estimate, margin, annotations and source,
+  then capture the applied choropleth from the map canvas in `catalog-acs-applied.png`.
 - In **Add Source**, inspect the connected `s2-fixture` collection on loopback and record
   its synthetic licence. **Find Scenes** reads four scenes across two pages. Choose
   `s2-32632`, set the fixed 0–0.3 stretch, then **Add to Map**. Save and close the map,
@@ -43,6 +108,11 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
 - Open **Window → Welcome** through the responder chain and press the native **Open Sample**
   button. Require an untitled Tetons document with its four layers, a current Final terrain
   image, placed vector labels and a nonblank Metal drawable.
+- Use View to switch the same document through Workbench, Drawing Board and Proof Room.
+  Require a rendered map preview, then restore the map, selection, revision and Undo name.
+  Verify a nonblank Metal frame with Final terrain and placed labels both before leaving
+  Workbench and after returning. The three mode comparisons use ScreenCaptureKit
+  restricted to this test host’s own sample window, including its native toolbar.
 - Read the bundled projection skill through a scripted provider. Reopen its conversation
   in Assistant, compare the observed ID, version, hash and operation key, and capture
   `projection-skill.png`. Check that the revision and Undo availability stay unchanged.
@@ -99,10 +169,21 @@ The hosted workflow checks [the audited PROJ version](../.github/actions/native-
 From the repository root run
 
 ```sh
-scripts/build-engine.sh release
+scripts/build-engine.sh smoke
 python3 scripts/prepare-beta-sample.py --fetch-inputs
 python3 scripts/prepare-beta-sample.py --profile release
 scripts/mac-ui-smoke.sh
+```
+
+To also exercise **Add to Map** with a local copy of the
+[verified Liechtenstein edition](osm-pbf.md), supply its path after reviewing
+the ODbL terms. The smoke test checks the file against the selected region’s
+size and SHA-256 before Add. It uses the local importer and captures the
+completed job in `catalog-osm-pinned-add.png`. The Geofabrik transport is
+outside this offline test.
+
+```sh
+CARTO_SMOKE_OSM_PBF=/path/to/liechtenstein-260101.osm.pbf scripts/mac-ui-smoke.sh
 ```
 
 The script prints the private evidence directory under `/private/tmp`. Its parent

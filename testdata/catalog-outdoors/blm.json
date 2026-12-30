@@ -1,0 +1,105 @@
+{
+  "modified": 1762547157000,
+  "metadata": {
+    "id": 0,
+    "name": "Outdoor fixture",
+    "type": "Feature Layer",
+    "capabilities": "Query",
+    "supportedQueryFormats": "JSON, geoJSON",
+    "geometryType": "esriGeometryPolygon",
+    "hasZ": false,
+    "hasM": false,
+    "maxRecordCount": 2000,
+    "fields": [
+      {
+        "name": "OBJECTID",
+        "type": "esriFieldTypeOID"
+      },
+      {
+        "name": "SMA_ID",
+        "type": "esriFieldTypeSmallInteger"
+      },
+      {
+        "name": "HOLD_ID",
+        "type": "esriFieldTypeSmallInteger"
+      },
+      {
+        "name": "ADMIN_ST",
+        "type": "esriFieldTypeString"
+      },
+      {
+        "name": "ADMIN_UNIT_NAME",
+        "type": "esriFieldTypeString"
+      },
+      {
+        "name": "ADMIN_AGENCY_CODE",
+        "type": "esriFieldTypeString"
+      },
+      {
+        "name": "HOLD_AGENCY_CODE",
+        "type": "esriFieldTypeString"
+      },
+      {
+        "name": "SMA_13",
+        "type": "esriFieldTypeString"
+      }
+    ],
+    "extent": {
+      "spatialReference": {
+        "wkid": 4326
+      }
+    }
+  },
+  "page": {
+    "type": "FeatureCollection",
+    "features": [
+      {
+        "type": "Feature",
+        "id": 7,
+        "properties": {
+          "OBJECTID": 7,
+          "SMA_ID": 3,
+          "HOLD_ID": 5,
+          "ADMIN_ST": "CO",
+          "ADMIN_UNIT_NAME": "Fixture district",
+          "ADMIN_AGENCY_CODE": "BLM",
+          "HOLD_AGENCY_CODE": "US",
+          "SMA_13": "BLM"
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                10.01,
+                50.01
+              ],
+              [
+                10.07,
+                50.01
+              ],
+              [
+                10.07,
+                50.05
+              ],
+              [
+                10.01,
+                50.05
+              ],
+              [
+                10.01,
+                50.01
+              ]
+            ]
+          ]
+        }
+      }
+    ],
+    "crs": {
+      "type": "name",
+      "properties": {
+        "name": "EPSG:4326"
+      }
+    }
+  }
+}

@@ -449,6 +449,8 @@ struct CatalogResolvedAsset: Codable, Equatable, Sendable {
 
 /// One bundled dataset, as `catalog_describe` returns it.
 struct CatalogDatasetDescriptor: Codable, Equatable, Sendable {
+    var boundary: CatalogBoundaryEdition?
+    var naturalEarth: CatalogNaturalEarthEdition?
     var id: String
     var providerId: String
     var providerName: String
@@ -485,6 +487,8 @@ struct CatalogDatasetDescriptor: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         providerId = try c.decode(String.self, forKey: .providerId)
+        boundary = try c.decodeIfPresent(CatalogBoundaryEdition.self, forKey: .boundary)
+        naturalEarth = try c.decodeIfPresent(CatalogNaturalEarthEdition.self, forKey: .naturalEarth)
         providerName = try c.decode(String.self, forKey: .providerName)
         product = try c.decode(String.self, forKey: .product)
         title = try c.decode(String.self, forKey: .title)
@@ -592,10 +596,15 @@ struct CatalogSearchHit: Codable, Equatable, Identifiable, Sendable {
     var score: UInt32
     var listing: String?
     var coverageMatch: String?
-    /// Why this build cannot add the dataset (#835: Earth Search Landsat);
-    /// `nil` when it can. Absent from the JSON then.
+    /// Why this build cannot add the dataset. A supported dataset can
+    /// still require a credential or approval in the acquisition plan.
     var unavailable: String?
     var id: String { datasetId }
+
+    var retiredEditionNotice: String? {
+        guard let old = matched.first(where: { $0.field == "retired_release" }) else { return nil }
+        return "\(old.term) retired. Review the replacement \(releaseId) before Add."
+    }
 
     private enum CodingKeys: String, CodingKey {
         case datasetId, title, providerName, geometry, licenceStatus, licenceName, credential, releaseId
@@ -739,7 +748,7 @@ struct CatalogPlanRequest: Codable, Equatable, Sendable {
     /// The tile zoom of a tiled dataset; `nil` uses its default (z13 for
     /// AWS Terrain Tiles) and is the only value for other datasets.
     var zoom: UInt8?
-    /// A STAC imagery or federal elevation survey request.
+    /// Optional STAC imagery, federal elevation survey or Overture field request.
     var serviceOptions: CatalogServiceOptions?
     /// WMS/WMTS options (#348); `nil` for other datasets.
     var ogcImagery: CatalogOgcImageryRequest?
@@ -750,6 +759,8 @@ struct CatalogPlanRequest: Codable, Equatable, Sendable {
 
 /// What adding a dataset would do, disclosed before anything is sent.
 struct CatalogAcquisitionPlan: Codable, Equatable, Sendable {
+    var water: CatalogWaterReview?
+    var opentopography: CatalogOpenTopographyReview?
     var transfer: CatalogTransferPlan?
     var planId: String
     var datasetId: String
@@ -823,6 +834,12 @@ enum CatalogCompleteness: Codable, Equatable, Sendable {
 /// What an acquisition delivered (`catalog.schema.json#/$defs/SourceSnapshot`),
 /// stored with the layer it added.
 struct CatalogSourceSnapshot: Codable, Equatable, Sendable {
+    struct Display: Codable, Equatable, Sendable {
+        var plan: CatalogOgcImageryPlan
+        var missingTiles: [String]
+    }
+    var ogcImagery: Display?
+    var overture: CatalogOvertureSubset?
     var datasetId: String
     var providerId: String
     var release: CatalogRelease
@@ -866,6 +883,7 @@ struct CatalogTransferPlan: Codable, Equatable, Sendable {
     }
     var unit: String
     var checkpointBudget: Budget?
+    var maxDownloadBytes: UInt64?
 }
 
 struct CatalogTransferStatus: Decodable, Sendable {
@@ -910,12 +928,19 @@ struct CatalogTransferStatus: Decodable, Sendable {
     /// Offline receipt check for a host waiting on a reviewed single-source
     /// Add. The caller owns the set of job IDs it has already accepted.
     func verifiedDelivery(plan: String, job: String, role: String, revision: UInt64,
-                          acceptedJobs: Set<String>) -> Delivery? {
-        guard planId == plan, attempt?.jobId == job, attempt?.state == "committed",
+                          acceptedJobs: Set<String>, reviewedTransfer: CatalogTransferPlan? = nil) -> Delivery? {
+        guard planId == plan, !canResume,
               !acceptedJobs.contains(job), let delivery,
               delivery.planId == plan, delivery.jobId == job, delivery.roleId == role,
               delivery.datasetId == role, delivery.revision == revision,
               !delivery.layerId.isEmpty, !delivery.snapshotId.isEmpty else { return nil }
+        // Only an explicit plan without checkpoint storage can rely on the
+        // engine's completed-job receipt alone. Missing plan data stays strict.
+        if let reviewedTransfer, reviewedTransfer.checkpointBudget == nil {
+            guard attempt == nil else { return nil }
+        } else {
+            guard attempt?.jobId == job, attempt?.state == "committed" else { return nil }
+        }
         return delivery
     }
 

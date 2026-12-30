@@ -1,4 +1,4 @@
-"""Offline structural checks for the unscheduled Studio design handoff."""
+"""Offline structural checks for the Studio design kit."""
 
 import json
 import re
@@ -50,7 +50,10 @@ def check_routes(issues):
         owners = re.findall(r"\[([A-Z]\d\d)\]\(" + re.escape(URL) + r"(\d+)\)", line)
         require(owners and all(issues.get(c) == n for c, n in owners), f"Check owners: {line}")
         count += 1
-    require(count >= 85, "Incomplete menu inventory relative to 43ad539b")
+    require(count >= 88, "Incomplete menu inventory relative to 43ad539b and S01")
+    for title in ("Workbench", "Drawing Board", "Proof Room"):
+        require(any(f"View → {title} |" in row and "chooseStudioMode" in row for row in routes),
+                f"Missing Studio mode route: {title}")
     return count
 
 

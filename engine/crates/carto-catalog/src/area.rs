@@ -107,8 +107,8 @@ impl GeographicBounds {
 
 /// The providers a [`AreaKind::Place`] may name: `apple_maps` for a place
 /// the app looked up through MapKit (#56), `manual` for bounds typed by
-/// hand (the CLI, which never contacts a geocoder).
-pub const PLACE_PROVIDERS: &[&str] = &["apple_maps", "manual"];
+/// hand, or an approximate window around a locally reviewed GNIS or GeoNames point.
+pub const PLACE_PROVIDERS: &[&str] = &["apple_maps", "manual", "gnis", "geonames"];
 
 /// Which area the caller asked for, before it is frozen.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -269,6 +269,11 @@ impl Area {
         if let Some(footprint) = &self.footprint {
             return footprint.area_km2;
         }
+        self.envelope_km2()
+    }
+
+    /// Size of the full request rectangle, even for a narrow corridor.
+    pub fn envelope_km2(&self) -> f64 {
         let b = &self.bounds;
         let dlon = (b.east - b.west).max(0.0).to_radians();
         let band = b.north.to_radians().sin() - b.south.to_radians().sin();

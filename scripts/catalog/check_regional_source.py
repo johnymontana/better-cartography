@@ -8,6 +8,7 @@ import argparse
 import csv
 import io
 import json
+from http.client import HTTPException
 from pathlib import Path
 from urllib.request import HTTPRedirectHandler, build_opener
 
@@ -56,14 +57,31 @@ def verify(publisher, body):
     return False
 
 
+def read_metadata(response, limit):
+    """Only complete, bounded responses can qualify a distribution."""
+    if response.status != 200 or "Content-Range" in response.headers:
+        raise ValueError("Expected a complete metadata document")
+    length = response.headers.get("Content-Length")
+    if length is not None and (not length.isdecimal() or int(length) > limit):
+        raise ValueError("Invalid or excessive metadata length")
+    data = response.read(limit + 1)
+    if len(data) > limit or (length is not None and len(data) != int(length)):
+        raise ValueError("Incomplete or excessive metadata document")
+    return data
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", required=True, choices=URLS)
     publisher = parser.parse_args().live
     limit = 2 << 20
-    with build_opener(NoRedirect()).open(URLS[publisher], timeout=15) as response:
-        data = response.read(limit + 1)
-    if len(data) > limit or not verify(publisher, data.decode("utf-8-sig")):
+    try:
+        with build_opener(NoRedirect()).open(URLS[publisher], timeout=15) as response:
+            data = read_metadata(response, limit)
+        matched = verify(publisher, data.decode("utf-8-sig"))
+    except (HTTPException, OSError, ValueError, KeyError, TypeError, AttributeError, csv.Error) as exc:
+        raise SystemExit(f"{publisher} verification failed ({type(exc).__name__})") from None
+    if not matched:
         raise SystemExit(f"{publisher} needs distribution review")
     print(f"{publisher} matched the reviewed fields in {len(data)} bytes")
 

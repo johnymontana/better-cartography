@@ -12,9 +12,11 @@ struct LayerSourcesList: View {
     let document: MapDocument
 
     @State private var expanded = true
+    @State private var asOf = Int64(Date.now.timeIntervalSince1970)
 
     var body: some View {
         let sources = state.layers.filter { $0.source != nil }
+        let cutoffs = Set(sources.compactMap { $0.source?.feedExpiresAt }).sorted()
         if !sources.isEmpty {
             DisclosureGroup(isExpanded: $expanded) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -28,7 +30,7 @@ struct LayerSourcesList: View {
                                         .foregroundStyle(.secondary)
                                     VStack(alignment: .leading, spacing: 0) {
                                         Text(layer.name).lineLimit(1)
-                                        Text(Self.subtitle(source))
+                                        Text(Self.subtitle(source, at: asOf))
                                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                     }
                                     Spacer(minLength: 0)
@@ -40,7 +42,7 @@ struct LayerSourcesList: View {
                             .background(state.selectedLayerIDs == [layer.id] ? Color.accentColor.opacity(0.15) : .clear,
                                         in: RoundedRectangle(cornerRadius: 4))
                             .help("Added from the catalog: \(source.datasetId) \(source.releaseId)")
-                            .accessibilityLabel("\(layer.name), \(Self.subtitle(source))")
+                            .accessibilityLabel("\(layer.name), \(Self.subtitle(source, at: asOf))")
                         }
                     }
                 }
@@ -50,12 +52,27 @@ struct LayerSourcesList: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
+            .task(id: cutoffs) {
+                // Repaint once per distinct expiry, even when no layer is selected.
+                asOf = Int64(Date.now.timeIntervalSince1970)
+                for end in cutoffs where end > asOf {
+                    do {
+                        try await Task.sleep(for: .seconds(max(0, Double(end) - Date.now.timeIntervalSince1970)))
+                        try Task.checkCancellation()
+                    } catch { return }
+                    asOf = Int64(Date.now.timeIntervalSince1970)
+                }
+            }
         }
     }
 
     /// `<provider> · <release>`: the provider's name when the dataset is
     /// bundled, else its id.
-    static func subtitle(_ source: LayerSourceSummary) -> String {
-        "\(source.providerName ?? source.providerId) · \(source.releaseId)"
+    static func subtitle(_ source: LayerSourceSummary, at: Int64 = Int64(Date.now.timeIntervalSince1970)) -> String {
+        if let end = source.feedExpiresAt {
+            if end <= at { return "Stale · \(source.providerName ?? source.providerId)" }
+            return "Expires \(CatalogFirmsReport.date(end))"
+        }
+        return "\(source.providerName ?? source.providerId) · \(source.releaseId)"
     }
 }

@@ -11,6 +11,28 @@ from unittest.mock import patch
 
 
 class CatalogSmokeStartup(unittest.TestCase):
+    def test_failed_census_fetch_never_starts_listeners(self):
+        script = (Path(__file__).resolve().parents[1] / "mac-ui-smoke.sh").read_text()
+        start = script.index("xcodegen generate --spec project-smoke.yml")
+        setup = script[start:script.index("fixture_pid=$!", start)]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "app").mkdir()
+            (root / "testdata").mkdir()
+            fetch = root / "testdata/fetch.sh"
+            fetch.write_text("#!/bin/sh\nexit 23\n")
+            fetch.chmod(0o700)
+            command = """set -euo pipefail
+root=$1
+xcodegen() { :; }
+python3() { touch "$root/started"; }
+""" + setup
+            result = subprocess.run(["bash", "-c", command, "smoke", directory],
+                                    cwd=root / "app", capture_output=True, timeout=5)
+            self.assertEqual(result.returncode, 23)
+            self.assertFalse((root / "started").exists())
+            self.assertFalse(any(root.glob("*.log")))
+
     def test_reports_exit_and_known_failure_but_never_raw_log(self):
         script = (Path(__file__).resolve().parents[1] / "mac-ui-smoke.sh").read_text()
         wait = script[script.index("fixture_pid=$!"):script.index('result="$root/Smoke.xcresult"')]
