@@ -54,7 +54,7 @@ python3 ../scripts/catalog/connected_stac_smoke.py "$root" >"$root/stac.log" 2>&
 stac_pid=$!
 # Serve only the pinned fixture pack, slowly enough to stop between ranges.
 ../testdata/fetch.sh --census
-python3 ../scripts/catalog-fixture-serve.py --census --water --port 0 --port-file "$root/fixture-port" --rate 180 >"$root/fixture.log" 2>&1 &
+python3 ../scripts/catalog-fixture-serve.py --census --water --refresh --port 0 --port-file "$root/fixture-port" --rate 180 >"$root/fixture.log" 2>&1 &
 fixture_pid=$!
 stop_catalog_fixtures() {
   if [[ -n "${stac_pid:-}" ]]; then
@@ -200,7 +200,8 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "catalog-acs-join", "catalog-acs-applied",
              "catalog-gebco-plan", "catalog-gebco",
              "catalog-3dep-surveys", "catalog-3dep-review", "catalog-s1m-footprints",
-             "catalog-intake", "catalog-intake-cancel", "catalog-refresh", "catalog-directory",
+             "catalog-intake", "catalog-intake-cancel", "catalog-saved-service", "catalog-saved-feature-plan",
+             "catalog-refresh", "catalog-directory", "catalog-directory-online",
              "catalog-records", "catalog-dcat",
              "catalog-layer-200", "catalog-display-plan",
              "natural-earth-scales", "natural-earth-inset", "natural-earth-offline", "natural-earth-rivers",

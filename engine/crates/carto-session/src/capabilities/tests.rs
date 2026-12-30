@@ -65,6 +65,10 @@ const EXCLUDED: &[(&str, &str)] = &[
         "#345 test-support-only pinned HydroSHEDS archives on loopback. Unavailable to clients and models in production.",
     ),
     (
+        "search_online_smoke",
+        "#1147 test-support only. Replay the reviewed directory query against a fixed loopback fixture in the isolated Mac host. No production or model entry point.",
+    ),
+    (
         "Session.set_database_query_test_configuration",
         "#728 test-support-only per-Session native execution fixture; absent from production and model authority",
     ),
