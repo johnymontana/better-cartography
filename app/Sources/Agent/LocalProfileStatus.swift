@@ -36,6 +36,9 @@ extension ModelManagerSnapshot {
         guard let selected = profiles.first(where: { $0.id == selectedProfileID }) else {
             return .init(name: nil, available: false, detail: "The saved profile is missing. Choose a current profile in Models.")
         }
+        if let providerProblem {
+            return .init(name: selected.name, available: false, detail: providerProblem)
+        }
         if !selected.blockingEntryIDs.isEmpty {
             let missing = selected.blockingEntryIDs.map { id in
                 guard let row = rows.first(where: { $0.id == id }) else { return id }
@@ -55,11 +58,13 @@ extension ModelManagerSnapshot {
 
 struct LocalProfileSummary: View {
     let status: LocalProfileStatus
+    var compact = false
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Label(status.title, systemImage: status.available ? "checkmark.circle" : "desktopcomputer")
                 .font(.callout.weight(.medium)).lineLimit(1).help(status.title)
             Text(status.detail).font(.caption).foregroundStyle(.secondary)
+                .lineLimit(compact ? 2 : nil).help(status.detail)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         }
     }

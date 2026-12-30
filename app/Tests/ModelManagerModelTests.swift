@@ -20,6 +20,9 @@ struct ModelManagerModelTests {
         #expect(snapshot.readiness.detail.contains("reader"))
         snapshot.selectedProfileID = "system-local"
         #expect(snapshot.readiness.available && snapshot.readiness.name == "On this Mac")
+        snapshot.providerProblem = "Verification in progress"
+        #expect(!snapshot.readiness.available && snapshot.readiness.detail == "Verification in progress")
+        snapshot.providerProblem = nil
         snapshot.systemModel = .modelNotReady
         #expect(!snapshot.readiness.available && snapshot.readiness.detail.contains("ready"))
         snapshot.selectedProfileID = "removed"

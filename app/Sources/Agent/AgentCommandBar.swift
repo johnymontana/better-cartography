@@ -135,7 +135,7 @@ struct AgentCanvasOverlay: View {
                         .background(boundsReader)
                     }
                     if focused, document.chatModel.composer.isEmpty, !document.chatModel.busy,
-                       presentation.profile?.available != false, document.chatModel.rows.isEmpty, !document.proposalModel.hasCard,
+                       document.chatModel.rows.isEmpty, !document.proposalModel.hasCard,
                        !document.chatModel.hasInFlightEffect, presentation.isPresented {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack {
@@ -185,8 +185,12 @@ struct AgentCanvasOverlay: View {
             .onReceive(NotificationCenter.default.publisher(for: .localProfilesUpdated)) { _ in
                 presentation.checkProfile(for: document.chatModel)
             }
+            .onChange(of: document.chatModel.busy) { _, busy in
+                if !busy { presentation.checkProfile(for: document.chatModel) }
+            }
             .onChange(of: presentation.isPresented) { _, visible in
-                if !visible { showsConversation = false }
+                if visible { presentation.checkProfile(for: document.chatModel) }
+                else { showsConversation = false }
             }
             .onChange(of: focused) { _, editing in
                 if !editing { presentation.expandedInSmallCanvas = false }
@@ -256,22 +260,24 @@ struct AgentCanvasOverlay: View {
                         .buttonStyle(.plain).accessibilityLabel("Dismiss Ask").help("Keep draft and return to the editor (Esc)")
                 }.font(.callout).padding(.horizontal, 10).padding(.vertical, 5)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-                if let profile = presentation.profile, !model.busy, !conflict, !stale {
+                if let profile = presentation.profile, !model.busy, !conflict, !stale, !document.proposalModel.hasProposal {
                     HStack(spacing: 8) {
-                        LocalProfileSummary(status: profile)
+                        LocalProfileSummary(status: profile, compact: true)
                         Spacer(minLength: 0)
-                        VStack(alignment: .trailing) {
+                        HStack(spacing: 5) {
                             Button("Models…") {
                                 NSApp.sendAction(#selector(AppDelegate.showModels(_:)), to: nil, from: nil)
                             }
                             if !profile.available {
-                                Button(presentation.isPage ? "Page Inspector" : "Edit Style") {
+                                Button(presentation.isPage ? "Page Inspector" :
+                                        (document.state.selectedLayerIDs.isEmpty ? "Choose Layer" : "Edit Style")) {
                                     guard isCurrent(incarnation) else { return }
                                     presentation.onDismiss?()
                                     presentation.onInspect?()
                                 }
                             }
-                            Button("Check Again") { presentation.checkProfile(for: model) }
+                            Button { presentation.checkProfile(for: model) } label: { Image(systemName: "arrow.clockwise") }
+                                .help("Check Again").accessibilityLabel("Check Again")
                         }.controlSize(.small)
                     }
                     .padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))

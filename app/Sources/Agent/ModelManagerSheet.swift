@@ -259,12 +259,21 @@ final class ModelManagerController: ModelManagerBackend {
             saved = nil
             problem = "The saved profile cannot be read. Choose a profile again. " + error.localizedDescription
         }
+        var providerProblem: String?
+        if let saved, problem == nil, profiles.first(where: { $0.id == saved.id })?.selectable == true {
+            do {
+                let checked = try await management.checkSelectedProfile()
+                if checked.id != saved.id || checked.text != saved.text || checked.vision != saved.vision {
+                    providerProblem = "The local profile changed. Check again before sending."
+                }
+            } catch { providerProblem = AgentChatModel.errorText(error) }
+        }
         // An unreadable setup record asks the first-run question again, visibly.
         let setup = (try? ModelSetupStore(url: store.setupURL).load())?.kind
         let choice = setup.map(Self.choice)
         return ModelManagerSnapshot(rows: rows, profiles: profiles, selectedProfileID: saved?.id ?? profile.id,
                                     profileChosen: saved != nil, systemModel: system, setupChoice: choice,
-                                    profileProblem: problem)
+                                    profileProblem: problem, providerProblem: providerProblem)
     }
 
     static func profileRows(catalog: ModelCatalog, verified: Set<String>, system: SystemModelStatus) -> [ProfileRow] {
@@ -286,7 +295,7 @@ final class ModelManagerController: ModelManagerBackend {
         switch status.state {
         case .missing: mapped = .missing
         case .installing(let progress):
-            return handles[status.entry.id] != nil
+            return status.installingNow || handles[status.entry.id] != nil
                 ? .installing(bytesDone: progress.bytesDone, bytesTotal: progress.bytesTotal, elapsedMs: nil)
                 : .staged(bytesDone: progress.bytesDone, bytesTotal: progress.bytesTotal)
         case .installedUnverified: mapped = .installedUnverified

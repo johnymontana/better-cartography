@@ -116,7 +116,7 @@ final class AgentChatModel {
     }
     private(set) var stage: AgentRunStage = .idle
     private(set) var activity = "Idle"
-    private(set) var modelName = "No model used yet"
+    private(set) var modelName = "Local assistant"
     private(set) var unavailable: String?
     private(set) var conversations: [ConversationSummary] = []
     private(set) var conversationID: UUID?
@@ -524,7 +524,7 @@ final class AgentChatModel {
         streamingRowID = nil; endedRunIDs.removeAll()
         runReadyForCorrections = false
         selectedCapabilityScopeName = nil; retainedConstraints = false
-        modelName = "No model used yet"; unavailable = nil
+        modelName = "Local assistant"; unavailable = nil
         activity = closing ? "Map closed" : hadConversation ? "Map changed. Start a new request." : "Idle"
         boundDocumentID = backend.documentID; boundIncarnation = backend.incarnation
         if !closing { reload() }
@@ -771,7 +771,7 @@ final class AgentChatModel {
     }
     static func stageText(_ stage: AgentRunStage) -> String {
         switch stage {
-        case .idle: "Ready"
+        case .idle: "Idle"
         case .planning: "Planning"
         case .inspecting: "Inspecting the map"
         case .preparing: "Preparing tools"
@@ -863,7 +863,7 @@ extension AgentChatModel {
         formatTask?.cancel(); formatTask = nil
         mapBrief = nil; briefStore = nil
         unavailable = nil
-        activity = "Ready"
+        activity = "Idle"
     }
 
     func suggestBriefFormat() {

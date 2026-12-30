@@ -91,6 +91,7 @@ struct ModelManagerSnapshot: Equatable, Sendable {
     var setupChoice: SetupChoice?
     /// Keep the manager usable when a saved choice needs repair.
     var profileProblem: String? = nil
+    var providerProblem: String? = nil
 }
 
 /// One to one with CartoAgent's `InstallEvent`; `message` is `InstallError.errorDescription`.

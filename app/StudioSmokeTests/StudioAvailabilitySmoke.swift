@@ -20,6 +20,13 @@ extension StudioSmokeTests {
         XCTAssertFalse(ask.allowsRequest(doc.chatModel))
         XCTAssertFalse(doc.chatModel.busy)
         try await ui.capture("no-profile")
+        XCTAssertTrue(host.switchStudio(to: .drawing))
+        XCTAssertTrue(host.switchStudio(to: .workbench))
+        try await ui.settle()
+        for _ in 0..<50 where ask.profile == .checking { try await ui.settle() }
+        XCTAssertTrue(ask.isPresented)
+        XCTAssertEqual(ask.profile, status)
+        XCTAssertEqual(doc.chatModel.composer, draft)
         let settings = AgentChatSettingsWindowController()
         settings.present()
         defer { settings.close() }
