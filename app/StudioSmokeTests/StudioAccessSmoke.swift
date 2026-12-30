@@ -37,7 +37,10 @@ extension StudioSmokeTests {
         canvas.board.choose(.labels)
         var previous: CanvasRegistration?
         for width: CGFloat in [800, 1100] {
+            let appearance: NSAppearance.Name = width == 800 ? .accessibilityHighContrastDarkAqua : .aqua
+            window.appearance = try XCTUnwrap(NSAppearance(named: appearance))
             try await ui.resize(width, width == 800 ? 500 : 760)
+            try await ui.settle()
             try await wait { editor.registration() != nil && !doc.engine.placedLabels().isEmpty }
             let frame = try XCTUnwrap(editor.registration())
             let labels = doc.engine.placedLabels()
@@ -52,13 +55,16 @@ extension StudioSmokeTests {
             XCTAssertTrue(map.isAccessibilityElement())
             XCTAssertEqual(map.accessibilityRole(), .group)
             XCTAssertEqual(map.accessibilityLabel(), "Map canvas")
-            let appearance: NSAppearance.Name = width == 800 ? .accessibilityHighContrastDarkAqua : .aqua
-            window.appearance = try XCTUnwrap(NSAppearance(named: appearance))
             editor.findLabel()
             try await wait { window.attachedSheet != nil }
             try await ui.settle()
             try await ui.capture("find-name-\(Int(width))")
             let alert = try XCTUnwrap(window.attachedSheet)
+            func containsList(_ view: NSView) -> Bool {
+                if view is NSHostingView<StudioLabelSearch> { return true }
+                return view.subviews.contains { containsList($0) }
+            }
+            XCTAssertTrue(containsList(try XCTUnwrap(alert.contentView)))
             window.endSheet(alert, returnCode: .alertSecondButtonReturn)
             try await wait { window.attachedSheet == nil && window.firstResponder === map }
             // A contrast change may shift the drawable. Check the target
