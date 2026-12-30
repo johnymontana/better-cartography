@@ -1967,28 +1967,44 @@ struct Journey {
     /// credentials are installed on the smoke host.
     func reviewBrief(_ document: MapDocument) async throws {
         let window = try XCTUnwrap(document.windowForSheet)
-        let initialSize = try XCTUnwrap(window.contentView).bounds.size
-        window.setContentSize(NSSize(width: 1320, height: 1260))
-        defer { window.setContentSize(initialSize) }
+        let content = try XCTUnwrap(window.contentView)
+        let initialSize = content.bounds.size
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
+        let canvas = try XCTUnwrap(controller.canvas)
         let revision = document.engine.revision()
         let canUndo = document.engine.canUndo()
         let chat = document.chatModel
         try showAssistantInspector(controller)
+        // Docking the inspector can change the canvas even after the Final
+        // readback. The brief accepts only a frame the Labels tool can pick.
+        content.layoutSubtreeIfNeeded()
         try await wait("Assistant history for the reopened map") { !chat.loadingHistory }
+        try await wait("Settled label frame with Assistant open", timeout: .seconds(300)) {
+            canvas.settledLabelFrame != nil
+        }
+        let frame = try XCTUnwrap(canvas.settledLabelFrame)
+        let placed = document.engine.placedLabels()
         chat.composer = "Make an A4 visitor map for families"
         XCTAssertTrue(chat.canSubmitComposer)
         chat.submitComposer()
         try await wait("Read-only map brief") { !chat.busy }
+        XCTAssertEqual(canvas.settledLabelFrame, frame)
         let label = try XCTUnwrap(chat.mapBrief?.labels.first, chat.unavailable ?? "Expected a placed label in the map brief")
+        XCTAssertTrue(placed.contains {
+            $0.layerId == label.layerID && $0.featureId == label.featureID && $0.text == label.text
+        }, "The brief must offer a label from the settled map")
         chat.changeBriefOrientation("Landscape")
         try await wait("Brief orientation") { !chat.busy }
         chat.toggleBriefPin(label)
         try await wait("Brief pin") { !chat.busy }
         XCTAssertEqual(chat.mapBrief?.orientation, "Landscape")
         XCTAssertTrue(chat.mapBrief?.pins.contains(label) == true)
+        // Enlarge the transcript only after the brief has frozen the drawing.
+        window.setContentSize(NSSize(width: 1320, height: 1260))
+        defer { window.setContentSize(initialSize) }
         XCTAssertEqual(controller.inspector?.selectedTab, .assistant)
         try await Task.sleep(for: .milliseconds(350))
+        XCTAssertEqual(chat.mapBrief?.pins, [label])
         try capture(window, "map-brief")
         try await compareVisitorPlans(document, window: window)
         XCTAssertEqual(document.engine.revision(), revision)
