@@ -125,10 +125,12 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         composerPresentation.onOpenCatalog = { [weak self] query in self?.showCatalog(query: query) ?? false }
         composerPresentation.onOpenCatalogPlan = { [weak self] plan in self?.openCatalogPlan(plan) ?? false }
         let center = NSSplitViewController(); center.splitView.isVertical = false; self.center = center
-        let canvasItem = NSSplitViewItem(viewController: canvas); canvasItem.minimumThickness = 160
+        let canvasItem = NSSplitViewItem(viewController: canvas.makeSurface())
+        canvasItem.minimumThickness = 160 + CanvasStatusBar.height
         center.addSplitViewItem(canvasItem)
         let model = AttributeTableModel(reader: .init(engine: document.engine))
         tableModel = model
+        canvas.table = model
         let table = NSSplitViewItem(viewController: NSHostingController(rootView: AttributeTableView(document: document, model: model)))
         table.minimumThickness = 160; table.canCollapse = true; table.isCollapsed = true
         center.addSplitViewItem(table); attributeTable = table

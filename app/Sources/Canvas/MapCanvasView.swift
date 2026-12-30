@@ -35,6 +35,37 @@ final class MapCanvasView: MTKView {
     var onToggleLabels: (() -> Void)?
     var onClearLabelSelection: (() -> Void)?
     private var mousePanPoint: CGPoint?
+    var onPointer: ((CGPoint?) -> Void)?
+    var onInspect: ((CGPoint) -> Void)?
+    var onBackingChanged: (() -> Void)?
+    private var hover: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hover { removeTrackingArea(hover) }
+        let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hover = area
+    }
+
+    private func isMap(_ event: NSEvent) -> Bool {
+        guard let root = window?.contentView else { return true }
+        let p = root.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
+        return root.hitTest(p) === self
+    }
+
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseExited(with event: NSEvent) { onPointer?(nil) }
+    override func mouseMoved(with event: NSEvent) {
+        onPointer?(isMap(event) ? canvasPoint(event) : nil)
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        onBackingChanged?()
+        needsDisplay = true
+    }
 
     /// After the fingers lift, how long to wait for momentum scrolling to
     /// start before the scroll counts as ended. Momentum follows at once.
@@ -74,11 +105,16 @@ final class MapCanvasView: MTKView {
             if event.modifierFlags.contains(.control) { rightMouseDown(with: event); return }
             onLabelMouseDown?(canvasPoint(event), event.clickCount)
         } else {
+            if event.modifierFlags.contains(.option) {
+                onInspect?(canvasPoint(event))
+                return
+            }
             mousePanPoint = canvasPoint(event)
         }
     }
 
     override func mouseDragged(with event: NSEvent) {
+        mouseMoved(with: event)
         let point = canvasPoint(event)
         if anchorsMode { onAnchorDrag?(point); return }
         if labelsMode {
@@ -90,6 +126,7 @@ final class MapCanvasView: MTKView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        mouseMoved(with: event)
         if anchorsMode { onAnchorUp?(canvasPoint(event)); return }
         if labelsMode {
             onLabelMouseUp?(canvasPoint(event), event.modifierFlags.contains(.shift))
@@ -134,8 +171,25 @@ final class MapCanvasView: MTKView {
         return CGPoint(x: point.x, y: bounds.height - point.y)
     }
 
+    func cancelViewportGesture() {
+        cancelPendingGesture()
+        _ = onCancelLabelGesture?()
+    }
+
     override func scrollWheel(with event: NSEvent) {
-        guard permitsInput?() != false else { return }
+        handleScroll(event, overMap: isMap(event))
+    }
+
+    /// Direct benchmark events have no window location. Their target is
+    /// already the canvas, while AppKit events first pass the overlay test.
+    func handleScroll(_ event: NSEvent, overMap: Bool) {
+        guard event.phase != .cancelled, event.momentumPhase != .cancelled,
+              permitsInput?() != false else { cancelViewportGesture(); return }
+        // Scroll and pinch can bubble through an overlay's responder chain.
+        guard overMap else {
+            if event.phase == .ended || event.momentumPhase == .ended { endGesture() }
+            return
+        }
         if event.phase == .began || event.phase == .mayBegin || event.momentumPhase == .began {
             // Fingers are back on the trackpad, or momentum carries the
             // scroll on: the gesture continues.
@@ -144,9 +198,9 @@ final class MapCanvasView: MTKView {
         if event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 {
             onPan?(event.scrollingDeltaX, event.scrollingDeltaY)
         }
-        if event.momentumPhase == .ended || event.momentumPhase == .cancelled {
+        if event.momentumPhase == .ended {
             endGesture()
-        } else if event.phase == .ended || event.phase == .cancelled {
+        } else if event.phase == .ended {
             // Fingers lifted; a flick continues as momentum events.
             endGesture(after: Self.momentumWait)
         } else if event.phase == [] && event.momentumPhase == [] {
@@ -156,7 +210,11 @@ final class MapCanvasView: MTKView {
     }
 
     override func magnify(with event: NSEvent) {
-        guard permitsInput?() != false else { return }
+        guard event.phase != .cancelled, permitsInput?() != false else { cancelViewportGesture(); return }
+        guard isMap(event) else {
+            if event.phase == .ended { endGesture() }
+            return
+        }
         if event.phase == .began {
             cancelPendingEnd()
         }
@@ -166,7 +224,7 @@ final class MapCanvasView: MTKView {
             let point = convert(event.locationInWindow, from: nil)
             onMagnify?(event.magnification, CGPoint(x: point.x, y: bounds.height - point.y))
         }
-        if event.phase == .ended || event.phase == .cancelled {
+        if event.phase == .ended {
             endGesture()
         }
     }

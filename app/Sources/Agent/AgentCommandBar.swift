@@ -219,7 +219,8 @@ struct AgentCanvasOverlay: View {
         if count == 1, let id = state.selectedLayerIDs.first {
             parts.append(state.layers.first(where: { $0.id == id })?.name ?? "Selected layer unavailable")
         } else if count > 1 { parts.append("\(count) layers") }
-        if !state.selectedFeatureIDs.isEmpty { parts.append("\(state.selectedFeatureIDs.count) features") }
+        let features = state.selectedFeatureIDs.count
+        if features > 0 { parts.append(features == 1 ? "1 feature" : "\(features) features") }
         if state.selectedLabel != nil { parts.append("1 label") }
         switch state.selectedArtIDs.count {
         case 0: break

@@ -19,6 +19,9 @@ final class MapCanvasViewController: NSViewController {
     private let renderer: MapCanvasRenderer
     private var canvas: MapCanvasView?
     private var observing = false
+    weak var table: AttributeTableModel?
+    let inspection = CanvasInspection()
+    private var lastCanvasSize: CGSize = .zero
     private var labelEditor: CanvasLabelEditor?
     private(set) lazy var anchorEditor = RepresentationAnchorEditor(document: document, followsCanvasFrames: true)
     private var anchorBar: NSView?
@@ -31,6 +34,7 @@ final class MapCanvasViewController: NSViewController {
     /// view; `commitExtent` pushes it.
     private(set) var extent: ViewExtent {
         didSet {
+            inspection.suspend()
             renderer.extent = extent
             redraw()
         }
@@ -64,6 +68,39 @@ final class MapCanvasViewController: NSViewController {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// The strip lives outside the fitted map. A narrow table split cannot
+    /// hide a selected feature behind it or pan the map through its controls.
+    func makeSurface() -> NSViewController {
+        let surface = NSViewController()
+        surface.view = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 628))
+        surface.addChild(self)
+        loadViewIfNeeded()
+        let map = self.view
+        map.translatesAutoresizingMaskIntoConstraints = false
+        surface.view.addSubview(map)
+        let hud = NSHostingView(rootView: CanvasStatusBar(document: document, model: inspection,
+            zoom: { [weak self] step in
+                if step == 0 { self?.zoomToFit(nil) }
+                else if step < 0 { self?.zoomOut(nil) }
+                else { self?.zoomIn(nil) }
+            }, locate: { [weak self] in self?.zoomToSelection() }, retry: { [weak self] in self?.redraw() }))
+        hud.sizingOptions = []
+        hud.translatesAutoresizingMaskIntoConstraints = false
+        hud.setAccessibilityIdentifier("map-status")
+        surface.view.addSubview(hud)
+        NSLayoutConstraint.activate([
+            map.topAnchor.constraint(equalTo: surface.view.topAnchor),
+            map.leadingAnchor.constraint(equalTo: surface.view.leadingAnchor),
+            map.trailingAnchor.constraint(equalTo: surface.view.trailingAnchor),
+            map.bottomAnchor.constraint(equalTo: hud.topAnchor),
+            hud.leadingAnchor.constraint(equalTo: surface.view.leadingAnchor),
+            hud.trailingAnchor.constraint(equalTo: surface.view.trailingAnchor),
+            hud.bottomAnchor.constraint(equalTo: surface.view.bottomAnchor),
+            hud.heightAnchor.constraint(equalToConstant: CanvasStatusBar.height),
+        ])
+        return surface
+    }
+
     override func loadView() {
         let v = MapCanvasView(frame: NSRect(x: 0, y: 0, width: 900, height: 600), device: CanvasGPU.device)
         v.delegate = renderer
@@ -87,6 +124,16 @@ final class MapCanvasViewController: NSViewController {
             }
             guard document.proposalModel.hasCard, document.proposalModel.isCardVisible else { return false }
             document.proposalModel.hideCard(); return true
+        }
+        let marquee = CanvasMarquee(frame: v.bounds)
+        marquee.autoresizingMask = [.width, .height]
+        v.addSubview(marquee)
+        inspection.overlay = marquee
+        v.onPointer = { [weak self] point in self?.inspection.pointer = point }
+        v.onInspect = { [weak self] point in self?.inspect(point) }
+        v.onBackingChanged = { [weak self] in
+            self?.inspection.pointer = nil
+            self?.suspendFrame()
         }
         let overlay = LabelOverlayView(frame: v.bounds)
         overlay.autoresizingMask = [.width, .height]
@@ -158,8 +205,9 @@ final class MapCanvasViewController: NSViewController {
             guard let self, self.acceptsToolKey else { return }
             self.toggleLabels(nil)
         }
-        renderer.onUnsettledFrame = { [weak self, weak editor] in
-            editor?.suspend(); self?.settledAnchorSurface = nil; self?.anchorEditor.suspendCanvasFrame()
+        renderer.onUnsettledFrame = { [weak self] in self?.suspendFrame() }
+        renderer.onFailure = { [weak self] reason in
+            if self?.inspection.failure != reason { self?.inspection.failure = reason }
         }
         renderer.redrawWhenScenesAreReady(in: v)
         renderer.onSceneReady = { [weak self] in self?.document.state.schemas.sceneDidLoad() }
@@ -170,9 +218,10 @@ final class MapCanvasViewController: NSViewController {
         renderer.onSettledFrame = { [weak self] in
             guard let self else { return }
             document.state.updateRenderWarnings(document.engine.lastRenderWarnings())
-            if document.engine.lastFrameWasStale() {
-                labelEditor?.suspend(); settledAnchorSurface = nil; anchorEditor.suspendCanvasFrame()
+            if document.engine.lastFrameWasStale() || registration == nil {
+                suspendFrame()
             } else {
+                settleInspection()
                 labelEditor?.refresh()
                 settledAnchorSurface = anchorSurface
                 if anchorsMode, let surface = settledAnchorSurface { anchorEditor.settleCanvasFrame(surface) }
@@ -211,6 +260,7 @@ final class MapCanvasViewController: NSViewController {
         if !observing {
             observing = true
             observeState()
+            observeSelection()
         }
         // The engine is the source of truth: the document may have read a
         // file between init and now.
@@ -223,6 +273,7 @@ final class MapCanvasViewController: NSViewController {
     override func viewWillDisappear() {
         super.viewWillDisappear()
         canvas?.finishPendingGesture()
+        inspection.suspend()
         anchorEditor.retire()
     }
 
@@ -231,8 +282,76 @@ final class MapCanvasViewController: NSViewController {
         if anchorsMode, let surface = anchorSurface { anchorEditor.activate(surface) }
         // The map scale, which the layer list checks scale ranges at,
         // depends on the canvas size.
+        guard lastCanvasSize != view.bounds.size else { return }
+        lastCanvasSize = view.bounds.size
+        inspection.pointer = nil
+        suspendFrame()
         document.state.setCanvasSize(view.bounds.size, engine: document.engine)
         redraw()
+    }
+
+    private var matchesDrawable: Bool {
+        guard let canvas, let window = canvas.window else { return false }
+        let pixels = canvas.drawableSize
+        let size = canvas.bounds.size
+        return abs(pixels.width - size.width * window.backingScaleFactor) <= 1 &&
+            abs(pixels.height - size.height * window.backingScaleFactor) <= 1
+    }
+
+    private var registration: CanvasRegistration? {
+        guard let canvas, let window = canvas.window, !gestureActive, matchesDrawable,
+              document.state.extent == extent, canvas.bounds.width > 0, canvas.bounds.height > 0 else { return nil }
+        let history = document.engine.documentLifecycleControl()
+        guard !history.isClosed(), Int(clamping: document.engine.revision()) == document.state.revision else { return nil }
+        return CanvasRegistration(incarnation: history.incarnationId(), revision: document.state.revision,
+            generation: document.state.refreshGeneration, size: canvas.bounds.size, backing: window.backingScaleFactor, extent: extent)
+    }
+
+    private func suspendFrame() {
+        if inspection.frame != nil { inspection.suspend() }
+        labelEditor?.suspend()
+        settledAnchorSurface = nil
+        anchorEditor.suspendCanvasFrame()
+    }
+
+    private var selected: CanvasSelection? { CanvasSelection.current(document.state, table: table) }
+
+    private func observeSelection() {
+        withObservationTracking { _ = selected } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                if let ready = self.inspection.frame, ready == self.registration { self.settleInspection() }
+                else { self.inspection.suspend() }
+                self.observeSelection()
+            }
+        }
+    }
+
+    private func settleInspection() {
+        guard let frame = registration else { inspection.suspend(); return }
+        let selection = selected
+        inspection.settle(frame, selected: selection, engine: document.engine) { [weak self] in
+            self?.registration == frame && self?.selected == selection
+        }
+    }
+
+    var canZoomToSelection: Bool {
+        inspection.canZoom && inspection.selection == selected && inspection.frame == registration
+    }
+
+    func zoomToSelection() {
+        guard canZoomToSelection, allowsInput, studioWindow?.allowsViewportCommand != false else { return }
+        selected?.zoom(in: document)
+    }
+
+    func inspect(_ point: CGPoint) {
+        guard allowsInput, let frame = registration, inspection.frame == frame else { return }
+        let layers = LayerNode.tree(document.state.layers).flatMap(\.flattened).filter {
+            $0.layer.kind == "vector" && $0.layer.visible && $0.hiddenParent == nil && document.state.hiddenByScale[$0.id] == nil
+        }.map(\.layer)
+        inspection.inspect(point, engine: document.engine, visible: layers) { [weak self] in
+            self?.registration == frame && self?.allowsInput == true
+        }
     }
 
     var hasActiveCanvasGesture: Bool { gestureActive || hasActiveLabelGesture }
@@ -296,6 +415,7 @@ final class MapCanvasViewController: NSViewController {
     /// redraw for whatever else changed (a layer, a style).
     private func syncWithEngine() {
         document.proposalModel.refreshBinding()
+        inspection.suspend()
         settledAnchorSurface = nil
         renderer.clearSupersededResourceStatus()
         anchorEditor.suspendCanvasFrame()
@@ -354,7 +474,7 @@ final class MapCanvasViewController: NSViewController {
         labelEditor?.enabled = enabled
         canvas?.toolTip = enabled
             ? "Click a label to select; drag to move; drag its handle to rotate (Shift snaps 15°). Double-click to edit text. Restore hidden labels with Reset All Labels in the layer menu. L switches to Pan; Escape clears selection."
-            : "Drag to pan; scroll or pinch to zoom. Press L to edit labels."
+            : "Drag or scroll to pan. Pinch to zoom. Option-click to inspect an imported feature. L edits labels."
         onLabelsModeChanged?(enabled)
         redraw()
     }
@@ -383,7 +503,7 @@ final class MapCanvasViewController: NSViewController {
     }
 
     private func magnify(by delta: CGFloat, at point: CGPoint) {
-        guard allowsInput else { cancelCanvasGesture(); return }
+        guard allowsInput, delta.isFinite, delta > -1 else { cancelCanvasGesture(); return }
         gestureActive = true
         zoom(factor: 1.0 / (1.0 + Double(delta)), at: point)
     }
@@ -420,6 +540,7 @@ final class MapCanvasViewController: NSViewController {
                 benchmarkCommits += 1
                 #endif
             } catch {
+                extent = committedExtent
                 document.presentError(error)
             }
         }
@@ -489,7 +610,7 @@ final class MapCanvasViewController: NSViewController {
     /// trackpad pan with momentum, a pinch and a burst of mouse-wheel ticks,
     /// one step per display refresh, and log the frame times of each gesture
     /// and the number of view commits (see `CanvasFrameStats`). Scrolls go
-    /// through `MapCanvasView.scrollWheel(with:)` as synthesized events with
+    /// through `MapCanvasView.handleScroll(_:overMap:)` as synthesized events with
     /// real phases, so the deferred commits and the rebuilds after them are
     /// measured too. Runs once per canvas, on its first appearance.
     private func startBenchmarkIfRequested() {
@@ -556,7 +677,7 @@ final class MapCanvasViewController: NSViewController {
         }
         cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue))
         guard let event = NSEvent(cgEvent: cg) else { return }
-        canvas.scrollWheel(with: event)
+        canvas.handleScroll(event, overMap: true)
     }
     #endif
 }

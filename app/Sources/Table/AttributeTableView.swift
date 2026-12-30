@@ -41,7 +41,9 @@ struct AttributeTableView: View {
             }
         }
         .onChange(of: layer?.id, initial: true) { _, id in model.show(layerID: id) }
-        .onChange(of: document.state.refreshGeneration) { _, _ in model.reload() }
+        .onChange(of: document.state.refreshGeneration) { _, _ in
+            model.refresh(afterViewportRevision: document.viewportRevision)
+        }
         .onChange(of: model.sortOrder) { _, _ in model.reload() }
         .onChange(of: model.filterText) { _, _ in model.validateFilter() }
         // The engine's host context follows the table's selection (#323).
@@ -142,23 +144,18 @@ struct AttributeTableView: View {
         Button("Zoom to Selection", systemImage: "arrow.up.left.and.arrow.down.right") {
             zoomToSelection(layerID: layer.id)
         }
-        .disabled(model.hostSelection.isEmpty)
+        .disabled(CanvasSelection.fromTable(model, state: document.state) == nil ||
+                  document.proposalModel.hasComparison || model.hasPendingFilter)
     }
 
     /// Frame the selected rows, as one Undo step. A tile layer's rows are
     /// framed through their snapshot: only features still current are.
     private func zoomToSelection(layerID: String) {
-        if let snapshot = model.tileScope?.snapshotId {
-            let ids = model.hostSelection.sorted()
-            document.performEngineEdit("Zoom to Selection") {
-                try TileSelectionInfo.decode(
-                    $0.zoomToTileFeatures(layerId: layerID, snapshotId: snapshot, featureIds: ids)).zoomed
-            }
-            return
-        }
-        document.performEngineEdit("Zoom to Selection") {
-            try $0.zoomToFeatures(layerId: layerID, featureIds: model.selection.sorted())
-        }
+        guard model.layerID == layerID, !model.hasPendingFilter,
+              let owner = document.windowForSheet?.windowController as? MapWindowController,
+              owner.allowsViewportCommand, !owner.isLayoutVisible,
+              let current = CanvasSelection.fromTable(model, state: document.state) else { return }
+        current.zoom(in: document)
     }
 
     /// Copies the selected rows into the document state, which pushes them
