@@ -69,9 +69,4 @@ extension MapWindowController {
         dismissCatalogInspector()
         return true
     }
-
-    @objc func stopProcessingOnClose(_ notification: Notification) {
-        processingWorkspace?.surface.stop()
-        processingWorkspace?.retire()
-    }
 }
