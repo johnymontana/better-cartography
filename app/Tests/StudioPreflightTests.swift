@@ -33,6 +33,13 @@ struct StudioPreflightTests {
         check.select(index)
         check.review.accept(index, at: check.key)
         #expect(check.report?.isAccepted(index) == true)
+        let approved = try #require(check.review.raw)
+        let export = PageExportRunner(engine: document.engine, documentName: "Notes", directory: nil,
+                                      studio: check, preflight: {})
+        #expect(export.review.raw == approved)
+        #expect(export.review.report?.isAccepted(index) == true)
+        export.dismissed()
+        #expect(check.report?.isAccepted(index) == true)
         model.locatePreflight(target)
         #expect(model.selectedPage?.id == target.pageID)
         let selected = try #require(target.artID)

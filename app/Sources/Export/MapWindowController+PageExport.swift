@@ -13,10 +13,14 @@ extension MapWindowController {
     /// workspace is shown, the map's export sheet otherwise.
     enum FileExportRoute { case map, pages }
 
-    var fileExportRoute: FileExportRoute { isLayoutVisible ? .pages : .map }
+    private var exportingPages: Bool {
+        if let proof = studio.review { return proof.layoutAvailable && proof.pageID != nil }
+        return isLayoutVisible
+    }
+    var fileExportRoute: FileExportRoute { exportingPages ? .pages : .map }
 
     /// Enabled while the Layout workspace shows a document with pages.
-    var canExportPages: Bool { isLayoutVisible && layoutWorkspace?.model.pages.isEmpty == false }
+    var canExportPages: Bool { exportingPages && layoutWorkspace?.model.pages.isEmpty == false }
 
     @IBAction func exportPages(_ sender: Any?) {
         guard canExportPages, let document = inspector?.document, window?.attachedSheet == nil else {
@@ -28,10 +32,15 @@ extension MapWindowController {
         do { try document.flushPendingDocumentEdits() }
         catch { document.presentError(error); return }
         guard let presenter = window?.contentViewController else { return }
+        let reviewed = studio.review?.check
+        if let reviewed, reviewed.review.owner.isClosed() || reviewed.acting || reviewed.observing {
+            refuse("Preflight")
+            return
+        }
         let runner = PageExportRunner(
             engine: document.engine,
             documentName: Self.exportName(of: document),
-            directory: document.fileURL?.deletingLastPathComponent(),
+            directory: document.fileURL?.deletingLastPathComponent(), studio: reviewed,
             preflight: { [weak document] in
                 guard let document, !document.windowControllers.isEmpty else {
                     throw EngineError.Failed(message: "The document was closed before export capture.")
@@ -39,6 +48,7 @@ extension MapWindowController {
                 try document.flushPendingDocumentEdits()
             })
         runner.review.document = document
+        runner.formHeight = min(460, max(208, (window?.contentLayoutRect.height ?? 600) - 210))
         let sheet = NSHostingController(rootView: PageExportSheet(runner: runner))
         sheet.sizingOptions = .preferredContentSize
         runner.host = sheet

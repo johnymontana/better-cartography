@@ -396,8 +396,13 @@ class MapDocument: DraftAwareDocument {
 
     nonisolated override func writeSafely(to url: URL, ofType typeName: String,
                                           for saveOperation: NSDocument.SaveOperationType) throws {
-        let contents = try identitySaves.contents(for: saveOperation, engine: engine,
-                                                 nativeBinding: nativeSaveOwnership.binding(for: saveOperation))
+        let contents = try {
+            let autosave = saveOperation == .autosaveInPlaceOperation || saveOperation == .autosaveElsewhereOperation
+            let wait = autosave ? PageExportTiming.start("Autosave snapshot wait") : nil
+            defer { if let wait { PageExportTiming.end("Autosave snapshot wait", wait) } }
+            return try identitySaves.contents(for: saveOperation, engine: engine,
+                                              nativeBinding: nativeSaveOwnership.binding(for: saveOperation))
+        }()
         // The snapshot is complete. Never leave UI blocked while another
         // process is registering a large Finder copy under the claim lock.
         unblockUserInteraction()
