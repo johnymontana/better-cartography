@@ -1756,17 +1756,18 @@ pub(crate) fn add_session(
         Started::New(outcome) => outcome,
         Started::Existing(record) => bail!("job {} already ran", record.id),
     };
-    if json {
+    // Serialize before saving so a formatting error cannot follow a successful
+    // save. The CLI only delivers the layer once the package has been saved.
+    let receipt = if json {
         let record = session
             .job_record(outcome.job_id.as_str())
             .context("the job's record")?;
-        sink(serde_json::to_string(
-            &serde_json::json!({"job": record, "outcome": outcome}),
-        )?);
+        serde_json::to_string(&serde_json::json!({"job": record, "outcome": outcome}))?
     } else {
-        sink(format!("added {}", outcome.layer.id));
-    }
+        format!("added {}", outcome.layer.id)
+    };
     crate::save_cli_session(&mut session, package, events)?;
+    sink(receipt);
     Ok(())
 }
 
@@ -2786,17 +2787,13 @@ pub(crate) fn refresh(
             mapping: (!mapping.is_empty()).then_some(mapping),
         })
         .context("applying the refresh")?;
-    if json {
-        sink(serde_json::to_string(
-            &serde_json::json!({"preview": preview, "outcome": outcome}),
-        )?);
+    let receipt = if json {
+        serde_json::to_string(&serde_json::json!({"preview": preview, "outcome": outcome}))?
     } else {
-        sink(format!(
-            "refreshed {} table {}",
-            outcome.layer_id, outcome.table
-        ));
-    }
+        format!("refreshed {} table {}", outcome.layer_id, outcome.table)
+    };
     crate::save_cli_session(&mut session, &package, events)?;
+    sink(receipt);
     Ok(())
 }
 
@@ -5503,6 +5500,70 @@ mod tests {
             feature(&["conflicts", p, &layer]).unwrap(),
             ["layer C orphaned from v1 fill=#cc0000 kept"]
         );
+    }
+
+    #[test]
+    fn catalog_cli_add_withholds_delivery_if_package_save_fails() {
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let server = FaultServer::start();
+        server.set_resource(
+            carto_session::FIXTURE_ASSET_PATH,
+            Resource::new(
+                carto_testkit::catalog::fixtures::read("vector/places-v1.geojson"),
+                "\"v1\"",
+                "application/geo+json",
+            ),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("original.bcarto");
+        let mut session = Session::new("Original");
+        session.set_crs("EPSG:4326").unwrap();
+        session
+            .set_view_extent(Bbox::new(10.0, 50.0, 10.1, 50.08))
+            .unwrap();
+        session.save_package(&original).unwrap();
+        let before = std::fs::read(original.join("project.json")).unwrap();
+
+        // Open a real session but make the destination's parent a regular file.
+        // This fails at save even when the test user can override permissions.
+        let parent = dir.path().join("unavailable");
+        std::fs::write(&parent, b"keep").unwrap();
+        let destination = parent.join("map.bcarto");
+        let base = server.base_url();
+        for json in [false, true] {
+            let mut args = vec![
+                "add",
+                destination.to_str().unwrap(),
+                "fixture.places",
+                "--fixture-base-url",
+                &base,
+            ];
+            if json {
+                args.push("--json");
+            }
+            let lines = Arc::new(Mutex::new(Vec::new()));
+            let output = lines.clone();
+            let error = add(
+                action(&args),
+                |_| crate::open_cli_session_in(&original, None),
+                false,
+                Arc::new(move |line| output.lock().unwrap().push(line)),
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("saving package"), "{error:#}");
+            let lines = lines.lock().unwrap();
+            if json {
+                assert!(lines.is_empty(), "{lines:?}");
+            } else {
+                assert!(lines.iter().any(|l| l == "stage add_layer"), "{lines:?}");
+                assert!(!lines.iter().any(|l| l.starts_with("added ")), "{lines:?}");
+            }
+            assert_eq!(std::fs::read(&parent).unwrap(), b"keep");
+            assert_eq!(
+                std::fs::read(original.join("project.json")).unwrap(),
+                before
+            );
+        }
     }
 
     #[test]
