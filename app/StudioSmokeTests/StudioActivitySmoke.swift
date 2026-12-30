@@ -81,7 +81,7 @@ extension StudioSmokeTests {
         let server = Process()
         let output = Pipe()
         server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        server.arguments = ["-u", script.path, "--port", "0", "--rate", "200"]
+        server.arguments = ["-u", script.path, "--port", "0", "--rate", "100"]
         server.standardOutput = output
         try server.run()
         defer { if server.isRunning { server.terminate() } }
@@ -145,9 +145,9 @@ extension StudioSmokeTests {
         XCTAssertTrue(transfer.network)
         XCTAssertTrue(owner.switchStudio(to: .drawing))
         let deadline = ContinuousClock.now.advanced(by: .seconds(4))
-        // The 1,230-byte pack fits in one HTTP range. Completed bytes
-        // only advance at the end of a range. Wait for HEAD and a known
-        // download size, then cancel with that range still in flight.
+        // The first checkpoint needs a complete 512-byte range. At
+        // 100 bytes/s the Activity capture has time to finish before
+        // the first checkpoint. Stop tests the zero-byte restart path.
         while doc.catalogJobs.live?.progress?.total == nil && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(80))
         }
