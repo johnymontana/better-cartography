@@ -102,7 +102,7 @@ if (summary.get("result") != "Passed" or summary.get("passedTests") != 22
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
              "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-connections",
              "iceland-advice", "compose-page", "compose-layout",
-             "projection-skill", "projection-paraphrase", "direct-hide-lakes", "river-style",
+             "projection-skill", "projection-paraphrase", "direct-hide-lakes", "river-style", "map-color", "color-accessibility",
              "visitor-plan", "visitor-plan-needs-elevation",
              "workflow-catalog", "workflow-review", "workflow-continued",
              "relief-before", "relief-before-metal", "join-inspection", "join-review", "district-preview",
@@ -114,8 +114,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "measure-parcel", "page-composition", "route-portrait", "route-landscape", "page-typography",
              "page-typography-A", "page-typography-B", "map-typography", "visual-hierarchy", "visual-hierarchy-small",
              "map-type-before-Original", "map-type-before-Grayscale", "map-type-after-Original", "map-type-after-Grayscale", "map-symbols",
-             "symbols-key-before", "symbols-key-after", "symbols-key-grayscale", "name-placement", "name-frames",
-             "map-color", "color-accessibility"):
+             "symbols-key-before", "symbols-key-after", "symbols-key-grayscale", "name-placement", "name-frames"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")
 PY
