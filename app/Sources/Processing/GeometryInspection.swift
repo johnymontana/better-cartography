@@ -80,7 +80,7 @@ struct GeometryCheckSettings: View {
                         .font(.caption)
                 }
                 Button("Check Geometry") { model.checkGeometry() }
-                    .disabled(!model.canEstimate)
+                    .disabled(!model.canInspect)
             }.padding(6)
         }
     }
@@ -121,7 +121,7 @@ struct GeometryCheckResults: View {
                 }
                 if model.resultID.isEmpty {
                     Button("Use Only This Key") { model.useIssue(issue) }
-                        .accessibilityLabel("Use only \(issue.key) for repair")
+                        .accessibilityLabel("Use only \(issue.key) in the recipe")
                 }
             }
         }
