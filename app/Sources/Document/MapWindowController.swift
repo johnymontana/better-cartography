@@ -544,7 +544,11 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     /// Neither should rewrite the saved Workbench dock requests.
     private func togglePagePanel(_ panel: MapShellOverlay) {
         if overlay == panel { dismissOverlay(); return }
-        guard canChangeStudioPresentation() else { return }
+        // Revealing formatting beside an active text range keeps the same
+        // editor mounted. Replacing another panel still needs every guard.
+        let revealType = panel == .inspector && overlay == nil && layoutWorkspace?.model.textDraft != nil
+        guard canChangeStudioPresentation(revealingTextInspector: revealType) else { return }
+        clearRefusal()
         preparePanelFocusMove()
         overlay = panel
         applyShellLayout()

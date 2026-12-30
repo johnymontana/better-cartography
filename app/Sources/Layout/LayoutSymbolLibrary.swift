@@ -203,9 +203,13 @@ struct LayoutSymbolLibrary: View {
             }
         }
         Section("Graphic Styles") {
+            Text("\(selected.count) selected · Link follows future definition edits. Apply Copy removes the style link. Global swatches stay linked.")
+                .font(.caption).foregroundStyle(.secondary)
             ForEach(library.graphicStyles) { entry in
                 VStack(alignment: .leading) {
                     Label(entry.name, systemImage: "paintbrush")
+                    Text("\(entry.users.count) users · \(entry.pages.count) pages")
+                        .font(.caption).foregroundStyle(.secondary)
                     HStack {
                         Button("Link") { applyStyle(entry, library, linked: true) }
                         Button("Apply Copy") { applyStyle(entry, library, linked: false) }
