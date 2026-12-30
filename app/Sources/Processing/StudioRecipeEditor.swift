@@ -10,6 +10,7 @@ struct StudioRecipeIdentity: View {
         if let keys = request.keys {
             DisclosureGroup("Review keys") { Text(keys.joined(separator: "\n")).font(.caption.monospaced()).textSelection(.enabled) }
         }
+        if let sample = request.sample { StudioSourceRow("Raster", model.layerName(sample.raster)) }
         if let second = request.process?.operation.other {
             StudioSourceRow("Second input", "\(model.layerName(second.layer)) · \(second.keyColumn)")
         }
