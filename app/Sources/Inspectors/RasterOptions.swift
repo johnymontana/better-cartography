@@ -43,12 +43,16 @@ enum RasterOptions {
         return max(value.rounded(), black + 1)
     }
 
-    /// The band numbers a popup offers: 1 to the raster's count, and any
-    /// band the style names beyond it (shown while the count loads, or for a
-    /// file that changed), ascending.
+    /// Retain a disabled item for a saved selection the new file lacks.
+    /// Never allocate a menu up to an untrusted saved band number.
     static func bands(count: UInt32, including used: [UInt32]) -> [UInt32] {
-        let top = max(count, used.max() ?? 0, 1)
-        return Array(1...top)
+        let present: [UInt32] = count == 0 ? [] : Array(1...count)
+        let entries = Set(present).union(used)
+        return entries.isEmpty ? [1] : entries.sorted()
+    }
+
+    static func available(_ band: UInt32, count: UInt32?) -> Bool {
+        band > 0 && band <= (count ?? 0)
     }
 
     /// The colours a ramp strip shows: `colors` blended evenly, or as
