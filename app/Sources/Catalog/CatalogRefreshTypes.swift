@@ -84,6 +84,8 @@ struct CatalogRefreshRepresentations: Codable, Equatable, Sendable {
         }
     }
     // Earlier engine previews listed other override changes but omitted this array.
+    var kept: [Edit]?
+    var previouslyHeld: [Edit]?
     var geometryChanged: [Edit]?
     var orphaned: [Edit]?
     var ambiguous: [Edit]?

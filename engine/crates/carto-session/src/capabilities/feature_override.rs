@@ -89,6 +89,12 @@ pub(super) const ROWS: &[Capability] = &[
             DOCUMENT_ID,
             REVISION,
             BASE_HASH,
+            opt(
+                "drawing_token",
+                ValueType::String,
+                Unit::None,
+                "For a named map scale, echo drawing.token from feature.anchor.get. Required for the exact reviewed generation and key.",
+            ),
             arg(
                 "surface",
                 ValueType::Json {

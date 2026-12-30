@@ -6,30 +6,8 @@ import SwiftUI
 struct AgentChatPanel: View {
     @Bindable var model: AgentChatModel
     let document: MapDocument
+    var returnToAsk: (() -> Void)?
     @Environment(\.inspectorPresentationContext) private var presentation
-
-    private var sharedComposer: some View {
-        let incarnation = document.engine.documentLifecycleControl().incarnationId()
-        let draft = Binding(get: { model.composer }, set: { value in
-            let current = document.engine.documentLifecycleControl()
-            guard !current.isClosed(), current.incarnationId() == incarnation else { return }
-            model.composer = value
-        })
-        return CartoComposerField(text: draft,
-            placeholder: model.mapBrief?.question != nil ? "Totals or density…" :
-                (model.question == nil ? "Ask or revise the goal…" : "Your answer…"),
-            isBusy: model.busy, canSubmit: model.canSubmitComposer,
-            onSubmit: {
-                let current = document.engine.documentLifecycleControl()
-                guard !current.isClosed(), current.incarnationId() == incarnation else { return }
-                model.submitComposer()
-            }, onStop: {
-                let current = document.engine.documentLifecycleControl()
-                if !current.isClosed(), current.incarnationId() == incarnation, model.canStop { model.stop() }
-            },
-            isInputEnabled: true, isStopEnabled: model.canStop)
-            .id(incarnation)
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -61,7 +39,9 @@ struct AgentChatPanel: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
-                        if let brief = model.mapBrief {
+                        // The Ask popover gives the plan its own tab. Keep
+                        // conversation history accessible above the fold.
+                        if returnToAsk == nil, let brief = model.mapBrief {
                             AgentMapBriefView(model: model, brief: brief, revision: document.state.revision, document: document)
                                 .id(brief.originalEventID)
                             Divider()
@@ -91,10 +71,10 @@ struct AgentChatPanel: View {
                         if let id { proxy.scrollTo(id, anchor: .top) }
                     }
                     .onChange(of: model.rows) { _, rows in
-                        if model.mapBrief == nil, let last = rows.last { proxy.scrollTo(last.id, anchor: .bottom) }
+                        if returnToAsk != nil || model.mapBrief == nil, let last = rows.last { proxy.scrollTo(last.id, anchor: .bottom) }
                     }
             }
-            if let review = model.workflow ?? model.pausedWorkflow, !model.busy {
+            if returnToAsk == nil, let review = model.displayedWorkflow, !model.busy {
                 MapWorkflowReviewView(review: review, model: model, document: document).id(review.id)
             }
             if let review = model.importReview, !model.busy {
@@ -164,12 +144,13 @@ struct AgentChatPanel: View {
                 Spacer()
                 Button("Stop") { model.stop() }.disabled(!model.canStop).accessibilityHint("Stops this map's run immediately; actual issued results remain visible.")
             }
-            sharedComposer
             HStack {
-                if model.question != nil {
-                    Button("Answer") { model.submitComposer() }.disabled(model.composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                } else {
-                    Button("Send") { model.submitComposer() }.disabled(!model.canSend)
+                Button(model.question == nil ? "Ask…" : "Answer…") {
+                    if let returnToAsk { returnToAsk() }
+                    else { document.askInCurrentEditor() }
+                }
+                    .help("Use the same request editor as Ask Assistant (⌘K)")
+                if model.question == nil {
                     if model.busy { Button("Revise Goal") { model.steer() }.disabled(!model.canSteer) }
                     else if model.supportsMapBrief {
                         Button("Map brief") { model.requestBrief() }.disabled(!model.canSend)
@@ -180,7 +161,7 @@ struct AgentChatPanel: View {
                 Text("Local only").font(.caption).foregroundStyle(.secondary)
             }
         }.padding(12).frame(minWidth: 300, idealWidth: 360)
-            .task { if presentation?.claimInitialLoad() != false { model.reload() } }
+            .task { if returnToAsk == nil, presentation?.claimInitialLoad() != false { model.reload() } }
             .onChange(of: document.state.refreshGeneration) { _, _ in model.refreshBinding() }
     }
 }

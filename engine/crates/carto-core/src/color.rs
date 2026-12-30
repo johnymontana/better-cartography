@@ -750,20 +750,43 @@ pub fn validate_links(pages: &[Page], swatches: &[Swatch]) -> Result<(), String>
 }
 
 impl Project {
-    /// Slot names in document order, for the native swatch review.
+    /// One description per linked paint slot in document order. Owner and
+    /// slot positions distinguish duplicate names and repeated gradient stops.
     pub fn swatch_usage(&self) -> std::collections::BTreeMap<String, Vec<String>> {
+        use crate::art::{Appearance, SlotKind, group};
         let mut out = std::collections::BTreeMap::<String, Vec<String>>::new();
-        for (name, appearance) in self
-            .resource_nodes()
-            .map(|n| (&n.name, &n.appearance))
-            .chain(self.graphic_styles.iter().map(|s| (&s.name, &s.appearance)))
-        {
-            for slot in appearance.slots() {
+        let mut record = |owner: &str, appearance: &Appearance| {
+            for (index, slot) in appearance.slots().iter().enumerate() {
+                let kind = match slot.kind {
+                    SlotKind::Fill => "Fill",
+                    SlotKind::Stroke { .. } => "Stroke",
+                };
                 let mut seen = std::collections::HashSet::new();
                 for id in slot.paint.swatch_links().filter(|id| seen.insert(*id)) {
-                    out.entry(id.to_string()).or_default().push(name.clone());
+                    out.entry(id.to_string())
+                        .or_default()
+                        .push(format!("{owner} · {kind} (slot {})", index + 1));
                 }
             }
+        };
+        let pages = self.pages.iter().map(|p| ("Page", &p.name, &p.items));
+        let symbols = self.symbols.iter().map(|s| ("Symbol", &s.name, &s.items));
+        for (index, (scope, name, items)) in pages.enumerate().chain(symbols.enumerate()) {
+            let mut context = format!("{scope} {}", index + 1);
+            if !name.is_empty() && name != &context {
+                context.push_str(" · ");
+                context.push_str(name);
+            }
+            for (item, node) in group::all_nodes(items).into_iter().enumerate() {
+                let owner = format!("{context} · {}. {}", item + 1, node.name);
+                record(&owner, &node.appearance);
+            }
+        }
+        for (index, style) in self.graphic_styles.iter().enumerate() {
+            record(
+                &format!("Graphic style {} · {}", index + 1, style.name),
+                &style.appearance,
+            );
         }
         out
     }
