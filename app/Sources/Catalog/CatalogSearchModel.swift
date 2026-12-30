@@ -208,7 +208,9 @@ final class CatalogSearchModel {
     @ObservationIgnored private var loadedRequest: CatalogSearchRequest?
     @ObservationIgnored private var loadedRevision: UInt64?
     let pageSize: UInt32
-    var selectedDatasetId: String?
+    var selectedDatasetId: String? {
+        didSet { if selectedDatasetId != oldValue { reviewingJobID = nil } }
+    }
     private(set) var censusRequest = CatalogCensusRequest(level: "county", vintage: 2025, product: "tiger")
     private(set) var censusReview: CatalogCensusReview?
     private(set) var censusError: String?
@@ -1224,7 +1226,8 @@ final class CatalogSearchModel {
         issuedPlan = nil
         document.catalogJobs.remember(id: jobID, offer: transferOffer(plan))
         document.catalogJobs.rememberLaunch(jobID, plan: plan)
-        let inputs = reviewInputs(dataset: plan.datasetId, area: plan.area.reviewArea)
+        reviewingJobID = nil
+        let inputs = reviewInputs(dataset: plan.datasetId, area: plan.area.reviewArea, jobID: jobID)
         document.studioActivity.remember(.dataset(inputs), for: jobID)
         if let source = workflowSource {
             document.activeChat?.workflowAdded(source.id, proposalID: source.proposalID,
@@ -1232,8 +1235,8 @@ final class CatalogSearchModel {
         }
     }
 
-    private func reviewInputs(dataset: String?, area: CatalogAreaKind) -> Review {
-        Review(dataset: dataset, area: area, name: layerName,
+    private func reviewInputs(dataset: String?, area: CatalogAreaKind, jobID: String? = nil) -> Review {
+        Review(jobID: jobID, dataset: dataset, area: area, name: layerName,
                clip: clip, rule: areaRule, imagery: imagery, ogc: ogcImagery,
                collection: collection, query: query, category: categoryWords,
                filters: filters, manualCollection: manualCollection,
@@ -1244,6 +1247,7 @@ final class CatalogSearchModel {
     }
 
     struct Review {
+        let jobID: String?
         let dataset: String?
         let area: CatalogAreaKind
         let name: String?
@@ -1277,6 +1281,40 @@ final class CatalogSearchModel {
     }
 
     private(set) var previousDraft: Review?
+    private var reviewingJobID: String?
+
+    /// Activity can reopen an earlier attempt for the same dataset. Never
+    /// substitute the latest job's progress or Stop button for that attempt.
+    var displayedTransfer: StudioTransfer? {
+        guard !isPlanning, let plan, plan.datasetId == selectedDatasetId else { return nil }
+        let jobs = document.catalogJobs
+        let candidate: StudioTransfer?
+        if let reviewingJobID {
+            candidate = jobs.transfers[reviewingJobID]
+        } else {
+            candidate = jobs.transfer(for: plan.datasetId)
+        }
+        guard let transfer = candidate, transfer.plan.datasetId == plan.datasetId,
+              transfer.plan.planId == plan.planId ||
+              (transfer.record?.state == .completed && StudioTransfer.sameCopy(transfer.plan, plan)) else { return nil }
+        return transfer
+    }
+
+    var transferPlanChanged: Bool {
+        guard !isPlanning, let plan, let reviewingJobID,
+              let transfer = document.catalogJobs.transfers[reviewingJobID],
+              transfer.plan.datasetId == plan.datasetId, let state = transfer.record?.state,
+              state == .cancelled || state == .failed else { return false }
+        return transfer.plan.planId != plan.planId
+    }
+
+    // A retry has the same plan key but owns a different checkpoint.
+    func reviewingOlderAttempt(_ status: CatalogTransferStatus?) -> Bool {
+        guard let reviewingJobID, let status, let attempt = status.attempt,
+              status.planId == plan?.planId,
+              document.catalogJobs.transfers[reviewingJobID]?.plan.planId == status.planId else { return false }
+        return reviewingJobID != attempt.jobId
+    }
 
     func restoreDraft() {
         guard let previousDraft else { return }
@@ -1301,11 +1339,23 @@ final class CatalogSearchModel {
         earth = inputs.earth
         query = inputs.query
         categoryWords = inputs.category
-        areaKind = inputs.area
+        // The area kind is part of the checkpoint key. Reuse it only
+        // while the map that supplied the coordinates is still current.
+        // Otherwise keep the previous geographic bounds for a fresh plan.
+        if let jobID = inputs.jobID, let original = document.catalogJobs.transfers[jobID]?.plan.area,
+           original.frozenAtRevision == document.engine.revision(), original.sourceCrs == document.engine.crs() {
+            switch original.kind {
+            case .mapExtent, .currentView: areaKind = original.kind
+            default: areaKind = inputs.area
+            }
+        } else {
+            areaKind = inputs.area
+        }
         clip = inputs.clip
         areaRule = inputs.rule
         if choosingACS { chooseACS(inputs.acs) }
         else { select(inputs.dataset, water: inputs.water) }
+        reviewingJobID = inputs.jobID
         layerName = inputs.name
         invalidateScenes()
         sceneNotice = nil
@@ -1323,7 +1373,7 @@ final class CatalogSearchModel {
     /// job. A stale reply must never turn into an ordinary Add.
     @discardableResult
     func resume(_ status: CatalogTransferStatus) -> String? {
-        guard canAdd, let planJSON, let plan, let id = status.pausedJob(for: plan.planId),
+        guard canAdd, !reviewingOlderAttempt(status), let planJSON, let plan, let id = status.pausedJob(for: plan.planId),
               document.catalogJobs.live == nil else { return nil }
         do {
             addError = nil
@@ -1338,7 +1388,7 @@ final class CatalogSearchModel {
     /// remains selected while another attempt finishes.
     @discardableResult
     func restart(_ status: CatalogTransferStatus) -> String? {
-        guard canAdd, let planJSON, let plan, let id = status.restartJob(for: plan.planId),
+        guard canAdd, !reviewingOlderAttempt(status), let planJSON, let plan, let id = status.restartJob(for: plan.planId),
               document.catalogJobs.live == nil else { return nil }
         do {
             addError = nil
