@@ -33,9 +33,12 @@ extension Engine: CatalogRecipeLauncher {
 @MainActor @Observable
 final class CatalogRecipeModel {
     let document: MapDocument
+    let inventory = StudioProductInventory()
+    var reviewing = false
     @ObservationIgnored private let client: any CatalogRecipeClient
     @ObservationIgnored private let launcher: any CatalogRecipeLauncher
 
+    private(set) var sources: [String: CatalogDatasetDescriptor] = [:]
     private(set) var recipes: [CatalogRecipeSummary] = []
     /// The plan of `suggested`, as decoded.
     private(set) var plan: CatalogRecipePlan?
@@ -44,6 +47,30 @@ final class CatalogRecipeModel {
     private(set) var error: String?
     private(set) var addError: String?
     private(set) var isPlanning = false
+    private(set) var launched: (plan: String, job: String)?
+
+    var awaitingRecipe: Bool {
+        guard let launched else { return false }
+        return switch document.catalogJobs.terminalStates[launched.job] {
+        case .cancelled, .failed: false
+        case .completed: launched.plan == plan?.recipePlanId
+        default: true
+        }
+    }
+
+    /// Match an actual previously delivered plan only. Approximate
+    /// matches are informative, never a substitute for an engine plan.
+    private var existingLayer: String? {
+        guard let plan else { return nil }
+        for role in plan.roles where role.missing == nil {
+            guard let request = role.plan, request.acquirable else { continue }
+            if let record = inventory.matching(role.datasetId).first(where: {
+                $0.snapshot.completeness == .complete && $0.snapshot.planId == request.planId
+            }) { return record.layerName }
+        }
+        return nil
+    }
+
     /// Publish the roles that complete when another fails or is missing.
     /// Off by default; changing it plans again (it is part of the plan id).
     var keepCompleted = false { didSet { if keepCompleted != oldValue { replan() } } }
@@ -61,7 +88,8 @@ final class CatalogRecipeModel {
 
     /// Add Basemap is enabled when the engine says the plan can run.
     var canAdd: Bool {
-        guard let plan, planJSON != nil, !isPlanning, error == nil else { return false }
+        guard !document.isLocked, !awaitingRecipe, !inventory.loading, existingLayer == nil, let plan, planJSON != nil,
+              !isPlanning, error == nil else { return false }
         return plan.acquirable
     }
 
@@ -76,8 +104,11 @@ final class CatalogRecipeModel {
         let sequence = sequence
         let area = area
         let keep = keepCompleted
+        let engine = document.engine
         let client = client
         isPlanning = true
+        planJSON = nil
+        addError = nil
         inFlight = Task { @MainActor [weak self] in
             let reply: Result<([CatalogRecipeSummary], (String, CatalogRecipePlan)?), Error>
             do {
@@ -93,7 +124,22 @@ final class CatalogRecipeModel {
                     reply = .success((recipes, nil))
                 }
             } catch { reply = .failure(error) }
+            var descriptors: [String: CatalogDatasetDescriptor] = [:]
+            if case .success((_, let planned?)) = reply {
+                let roles = planned.1.roles
+                descriptors = await Task.detached {
+                    var result: [String: CatalogDatasetDescriptor] = [:]
+                    for role in roles {
+                        guard let json = try? engine.catalogDescribe(datasetId: role.datasetId),
+                              let source = try? CatalogJSON.decode(CatalogDatasetDescriptor.self, from: json),
+                              source.id == role.datasetId, source.release == role.plan?.release else { continue }
+                        result[role.datasetId] = source
+                    }
+                    return result
+                }.value
+            }
             guard let self, sequence == self.sequence else { return }
+            self.sources = descriptors
             self.isPlanning = false
             switch reply {
             case .success(let (recipes, planned)):
@@ -110,7 +156,13 @@ final class CatalogRecipeModel {
     @discardableResult
     func add() -> String? {
         guard canAdd, let planJSON, let plan else { return nil }
-        do { addError = nil; return try launcher.runRecipe(planJson: planJSON, recipePlanId: plan.recipePlanId) }
+        do {
+            addError = nil
+            let id = try launcher.runRecipe(planJson: planJSON, recipePlanId: plan.recipePlanId)
+            launched = (plan.recipePlanId, id)
+            document.studioActivity.remember(.recipe(plan.area.reviewArea, plan.keepCompleted), for: id)
+            return id
+        }
         catch { addError = CatalogText.message(error); return nil }
     }
 
@@ -157,7 +209,12 @@ final class CatalogRecipeModel {
 
     /// Why Add Basemap is disabled; `nil` when enabled or nothing is planned.
     var addDisabledReason: String? {
+        if document.isLocked { return "Unlock this map to add a basemap." }
+        if awaitingRecipe { return "Already submitted. Check Activity for the result." }
         if let error { return error }
+        if let existingLayer {
+            return "“\(existingLayer)” already covers this request. Add the remaining sources individually."
+        }
         guard let plan, !plan.acquirable else { return nil }
         if !plan.fits { return "The map area is outside this basemap's coverage." }
         if !plan.missingRoles.isEmpty && !plan.keepCompleted {
