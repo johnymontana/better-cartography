@@ -30,6 +30,10 @@ final class DocumentState {
     /// Layout canvas redraws a page's artwork on it, and only on it (#843).
     private(set) var pageGeneration = 0
 
+    // Re-read selected raster metadata after a source edit, not on every pan.
+    private(set) var sourceGeneration = 0
+    func sourcesChanged() { sourceGeneration &+= 1 }
+
     func pagesChanged() { pageGeneration &+= 1 }
 
     /// Drop selected page items whose node no longer exists (#849): an
@@ -59,7 +63,23 @@ final class DocumentState {
     /// to the engine as host context (#323).
     var selectedFeatureLayerID: String?
     /// The selected attribute-table rows, as feature ids (`rowid`s).
-    var selectedFeatureIDs: Set<Int64> = []
+    var selectedFeatureIDs: Set<Int64> = [] {
+        didSet { featureSelectionRevision = UInt64(clamping: revision) }
+    }
+    /// A queued import receipt may arrive after a user already selected
+    /// rows in the refreshed layer. Only a newer edit invalidates them.
+    private(set) var featureSelectionRevision: UInt64 = 0
+    struct TableSummary: Equatable {
+        var layerID: String
+        var counts: String
+        var filtered: Bool
+        var offPage: Int
+        var sharedName: String?
+        var confirmedIDs: Set<Int64> = []
+        var revision: Int?
+        var incarnation: String?
+    }
+    var tableSummary: TableSummary?
     /// The label the Labels tool holds, if any.
     var selectedLabel: SelectedLabel?
     /// The page items selected on the Layout canvas (#849), as art ids, in
