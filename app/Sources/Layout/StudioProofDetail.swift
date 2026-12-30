@@ -88,15 +88,37 @@ final class StudioDetailCache {
     private(set) var crop: StudioDetailCrop?
     private(set) var images: [String: CGImage] = [:]
     private(set) var problem: String?
-    private var generation = UUID()
+    @ObservationIgnored private var generation = UUID()
+    @ObservationIgnored private var active: TerrainOperationControl?
+    private let render: @MainActor (Engine, ProofRegion, TerrainOperationControl) async throws -> CGImage
+
+    init(render: @escaping @MainActor (Engine, ProofRegion, TerrainOperationControl) async throws -> CGImage = {
+        try await StudioProofRaster.shared.render($0, $1, control: $2)
+    }) {
+        self.render = render
+    }
+
+    private func supersede() {
+        generation = UUID()
+        active?.cancel()
+        active = nil
+        problem = nil
+    }
+
+    func retire() {
+        supersede()
+        crop = nil
+        images.removeAll()
+    }
 
     func read(_ requested: StudioDetailCrop, variants: [String], engine: Engine) async {
         guard !Task.isCancelled else { return }
-        let ticket = UUID()
-        generation = ticket
-        problem = nil
+        supersede()
+        let ticket = generation
         let owner = engine.documentLifecycleControl()
-        guard !owner.isClosed(), owner.incarnationId() == requested.owner, engine.revision() == requested.revision else {
+        // Only one camera, three registered planes, each at most 2,048² RGBA.
+        guard !variants.isEmpty, variants.allSatisfy({ ["A", "B", "Original"].contains($0) }),
+              !owner.isClosed(), owner.incarnationId() == requested.owner, engine.revision() == requested.revision else {
             images.removeAll()
             crop = requested
             problem = "Return to the current comparison."
@@ -106,14 +128,18 @@ final class StudioDetailCache {
             images.removeAll()
             crop = requested
         }
+        guard variants.contains(where: { images[$0] == nil }) else { return }
         do {
             try await Task.sleep(for: .milliseconds(65))
+            guard ticket == generation else { return }
             let control = try TerrainOperationControl()
+            active = control
+            defer { if ticket == generation { active = nil } }
             try await withTaskCancellationHandler {
                 for name in variants where images[name] == nil {
                     try Task.checkCancellation()
                     guard ticket == generation else { return }
-                    let result = try await StudioProofRaster.shared.render(engine, requested.request(name), control: control)
+                    let result = try await render(engine, requested.request(name), control)
                     try Task.checkCancellation()
                     guard ticket == generation, engine.revision() == requested.revision,
                           engine.documentLifecycleControl().incarnationId() == requested.owner,
@@ -314,7 +340,10 @@ struct StudioProofDetail: View {
                             userInfo: [.announcement: "Detail \(visible.variant) ready. X \(crop.x), Y \(crop.y), \(crop.width) by \(crop.height) pixels.",
                                        .priority: NSAccessibilityPriorityLevel.medium.rawValue])
                     }
-                    .onDisappear { session.displayedDetail = nil }
+                    .onDisappear {
+                        cache.retire()
+                        session.displayedDetail = nil
+                    }
                     .task(id: StudioRegionLoad(crop: crop, names: names)) {
                         await cache.read(crop, variants: names, engine: engine)
                     }
