@@ -30,6 +30,10 @@ final class DocumentState {
     /// Layout canvas redraws a page's artwork on it, and only on it (#843).
     private(set) var pageGeneration = 0
 
+    // Re-read selected raster metadata after a source edit, not on every pan.
+    private(set) var sourceGeneration = 0
+    func sourcesChanged() { sourceGeneration &+= 1 }
+
     func pagesChanged() { pageGeneration &+= 1 }
 
     /// Drop selected page items whose node no longer exists (#849): an

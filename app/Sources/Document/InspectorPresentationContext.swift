@@ -24,6 +24,9 @@ final class InspectorPresentationContext {
     private var pendingFields: Set<UUID> = []
     private var initialLoadClaimed = false
     var hasPendingFields: Bool { !pendingFields.isEmpty }
+    // A rejected style retains its owner and Discard action even if
+    // Undo temporarily removes the selected raster.
+    var pendingRasterID: String?
     private(set) var pendingLayerID: String?
     func setPending(_ id: UUID, _ pending: Bool) {
         if pending {
@@ -51,7 +54,7 @@ final class InspectorPresentationContext {
         guard !current.sharesHistoryWith(other: history) else { return }
         // Read/replacement explicitly retires drafts. Identical formatted values
         // must not leave the prior incarnation's raw text or typing Undo visible.
-        pendingFields.removeAll(); pendingLayerID = nil; history = current
+        pendingFields.removeAll(); pendingLayerID = nil; pendingRasterID = nil; history = current
     }
     func withoutImplicitCommit(_ body: () -> Void) {
         moving = true

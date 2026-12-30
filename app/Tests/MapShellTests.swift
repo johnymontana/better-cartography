@@ -122,6 +122,33 @@ struct MapShellTests {
         }
     }
 
+    @Test func rejectedRasterDraftSurvivesRemovalAndRemainsDiscardable() async throws {
+        let (document, layer, directory, _, host, view) = try await rasterFixture(fieldName: "Min")
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let manager = try #require(document.undoManager)
+        let inspector = try #require(host.inspector)
+        for (label, value) in [("Min", "12"), ("Max", "1")] {
+            let field = try #require(texts(view).first { $0.accessibilityLabel() == label })
+            #expect(field.window?.makeFirstResponder(field) == true)
+            type(value, into: field)
+            _ = field.delegate?.textView?(field, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        }
+        try await settle(view)
+        #expect(document.terrainEdits.hasPendingEdits)
+        host.preparePanelFocusMove()
+        manager.beginUndoGrouping()
+        document.deleteLayers([layer])
+        manager.endUndoGrouping()
+        try await settle(view)
+        #expect(!document.state.layers.contains { $0.id == layer })
+        #expect(inspector.hasPendingEdits)
+        #expect(texts(view).contains { $0.accessibilityLabel() == "Max" && $0.string == "1" })
+        document.terrainEdits.cancelAll()
+        try await settle(view)
+        #expect(!inspector.hasPendingEdits)
+        #expect(!document.terrainEdits.hasPendingEdits)
+    }
+
     @Test(arguments: ["Gamma", "Black point", "White point", "Min", "Max"], [false, true])
     func actualAcceptedRasterFieldRemainsOwnedForImmediateSaveAndClose(
         fieldName: String, waitForPreparation: Bool

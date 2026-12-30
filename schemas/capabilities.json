@@ -13887,14 +13887,18 @@
       ],
       "bindings": {
         "session": [
-          "Session.layer_raster_info"
+          "Session.layer_raster_info",
+          "Session.retry_raster_render"
         ],
         "ffi": [
-          "Engine.layer_raster_info"
+          "Engine.layer_raster_info",
+          "Engine.layer_raster_inspection",
+          "Engine.retry_raster_render"
         ],
         "cli": [],
         "native": [
-          "RasterInspectorView"
+          "RasterInspectorView",
+          "RasterDisplay"
         ]
       }
     },
@@ -23580,6 +23584,7 @@
         "ffi": [
           "Engine.set_raster_style",
           "Engine.prepare_raster_style",
+          "Engine.prepare_inspected_raster_style",
           "Engine.apply_prepared_raster_style"
         ],
         "cli": [
