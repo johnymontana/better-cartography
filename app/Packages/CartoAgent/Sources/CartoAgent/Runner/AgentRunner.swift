@@ -393,7 +393,11 @@ public actor AgentRunner {
     public func switchModel(profile: ModelProfile) async throws {
         let generation = stopGeneration.withLock { $0 }
         guard let current = context else { throw AgentRunnerError.noRun }
-        guard current.monitor.snapshot.pendingJobIDs.isEmpty else { throw AgentRunnerError.recoveryRequiresInspection }
+        // The replacement would otherwise start the old goal as ordinary chat,
+        // dropping the reviewed operation, destination or proposal restrictions.
+        guard current.monitor.snapshot.pendingJobIDs.isEmpty, store.allowsGenericResume(current.id) else {
+            throw AgentRunnerError.recoveryRequiresInspection
+        }
         current.monitor.stop(reason: "Interrupted for the selected model change.")
         current.task?.cancel()
         await current.task?.value
