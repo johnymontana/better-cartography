@@ -35,6 +35,52 @@ struct AgentProposalTests {
         #expect(document.proposalModel.message == nil)
         #expect(document.proposalModel.beforeImage != nil && document.proposalModel.afterImage != nil)
     }
+    @Test func proposalRowsShowTheSelectedTargetsAndRemovedOverride() throws {
+        let removal = try JSONDecoder().decode(AgentProposalRecord.Step.self, from: Data(
+            #"{"operation":"label.override.remove","path":"/labels/1","before":{"text":"North"},"after":null,"layer_id":"one"}"#.utf8))
+        let other = AgentProposalRecord.Step(operation: "layer.opacity.set", path: "/opacity",
+            before: .number(1), after: .number(0.8), layerID: "two")
+        let record = AgentProposalRecord(operationID: "targets", title: "Targets", rationale: "",
+            documentID: "map", baseRevision: 4, state: "previewing", steps: [removal],
+            alternativeSteps: [removal, other], chosenVariant: nil)
+        #expect(AgentProposalRecord.targets(of: record.displayedSteps("A")) == ["one"])
+        #expect(AgentProposalRecord.targets(of: record.displayedSteps("B")) == ["one", "two"])
+        #expect(record.targets == ["one", "two"])
+        #expect(record.displayChanges.first?.after == "Removed")
+    }
+
+    @Test func refusedApplyKeepsTheDraftAndExplainsTheFailureAfterStatusRefresh() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        try await stage(document, layer: layer, id: "invalid-draft")
+        let draft = PendingTerrainEdit()
+        let original = try document.engine.projectJson()
+        let error = PendingTerrainEditError.changedDuringFlush
+        draft.set(in: document.inspectorEdits, validate: { throw error },
+                  commit: { Issue.record("Invalid draft committed") }, discard: {})
+        let proposal = document.proposalModel
+        await proposal.apply()
+        try await settle(proposal)
+        #expect(proposal.message == error.localizedDescription)
+        #expect(proposal.hasProposal && document.inspectorEdits.hasPendingEdits)
+        #expect(try document.engine.projectJson() == original)
+        document.inspectorEdits.cancelAll()
+        await proposal.discard()
+    }
+
+    @Test func changeDetailReportsActualOmissionsForEachTreatment() {
+        func step(_ count: Int) -> AgentProposalRecord.Step {
+            .init(operation: "layer.style.set", path: "/style",
+                  before: .array(Array(repeating: .number(1), count: count)),
+                  after: .array(Array(repeating: .number(2), count: count)), layerID: "river")
+        }
+        let record = AgentProposalRecord(operationID: "river-width", title: "Widths", rationale: "",
+            documentID: "map", baseRevision: 4, state: "previewing", steps: [step(64)],
+            alternativeSteps: [step(69)], chosenVariant: nil)
+        #expect(record.displayChanges.count == 64)
+        #expect(record.displayChanges(variant: "B").last?.after == "5 omitted")
+    }
+
     @Test func previewVisibilityAndDiscardLeaveMapHistoryAndDirtyStateAlone() async throws {
         let (document, layer, directory) = try fixture()
         defer { document.close(); try? FileManager.default.removeItem(at: directory) }
@@ -45,8 +91,17 @@ struct AgentProposalTests {
         #expect(model.hasProposal && model.isCardVisible)
         model.showingAfter = false; #expect(model.image === model.beforeImage)
         model.showingAfter = true; #expect(model.image === model.afterImage)
+        let displayed = try #require(model.review)
         model.hideCard(); #expect(!model.isCardVisible && model.hasProposal)
+        #expect(model.presentation == .parked)
+        #expect(!model.hasComparison && !model.canApply && model.image == nil)
+        await model.apply()
+        #expect(document.engine.revision() == revision && model.hasProposal)
+        #expect(model.beforeImage != nil && model.afterImage != nil)
         model.showCard(); #expect(model.isCardVisible)
+        #expect(model.presentation == .comparing && model.canApply && model.hasComparison)
+        await model.apply(review: displayed)
+        #expect(model.hasProposal)
         #expect(try document.engine.projectJson() == before)
         #expect(document.engine.revision() == revision)
         #expect(document.undoManager?.undoActionName == undo)
@@ -81,7 +136,7 @@ struct AgentProposalTests {
         #expect(try document.engine.projectJson() == project)
         #expect(document.engine.revision() == revision && document.undoManager?.undoActionName == undo)
         let ready = AgentActivityPresentation(document: document)
-        #expect(ready.kind == .proposalReady && !ready.canStop && !ready.showsStop)
+        #expect(ready.kind == .proposalReady && ready.title == "Proposal parked" && !ready.canStop && !ready.showsStop)
         let manager = try #require(document.undoManager); manager.beginUndoGrouping()
         document.performEngineEdit("Manual opacity") { try $0.setLayerOpacity(id: layer, opacity: 0.7) }
         manager.endUndoGrouping()
@@ -248,8 +303,9 @@ struct AgentProposalTests {
         #expect(controller.extent == base)
         #expect(document.engine.viewExtent() == base)
         #expect(document.engine.revision() == revision)
-        await document.proposalModel.discard()
+        document.proposalModel.hideCard()
         await Task.yield()
+        #expect(document.proposalModel.hasProposal && !document.proposalModel.hasComparison)
         #expect(controller.extent == base)
         canvas.onPan?(30, 10)
         #expect(controller.extent != base)
@@ -258,6 +314,10 @@ struct AgentProposalTests {
         document.undoManager?.endUndoGrouping()
         #expect(document.engine.revision() == revision + 1)
         #expect(document.engine.viewExtent() == controller.extent)
+        document.proposalModel.showCard()
+        #expect(!document.proposalModel.canApply && document.proposalModel.image == nil)
+        try await settle(document.proposalModel)
+        await document.proposalModel.discard()
     }
 
     @Test func applyFlushesTheRealPendingDraftThenRefusesItsMovedBase() async throws {
@@ -653,6 +713,10 @@ extension AgentProposalTests {
         controller.cancelOperation(nil) // hides composer only
         controller.cancelOperation(nil) // hides card only
         #expect(proposal.hasProposal && !proposal.isCardVisible && !controller.composerPresentation.isPresented)
+        #expect(proposal.image == nil && !proposal.hasComparison && !proposal.canApply)
+        #expect(!controller.acceptsAssistantProposalShortcut)
+        controller.applyAssistantProposal(nil)
+        await Task.yield()
         #expect(try document.engine.projectJson() == original)
         controller.askAssistant(nil)
         try await settleActivityToolbar(try #require(controller.canvas?.assistantOverlay))
@@ -775,7 +839,7 @@ extension AgentProposalTests {
             // With no shell transient left, the same actual canvas delivery
             // retains the existing card-only hide, without discarding its slot.
             canvas.keyDown(with: try composerKey(53, "\u{1b}", window: window))
-            #expect(!proposal.isCardVisible && proposal.hasProposal && proposal.hasComparison)
+            #expect(!proposal.isCardVisible && proposal.hasProposal && !proposal.hasComparison && proposal.hasPreparedComparison)
             #expect(controller.composerPresentation.isPresented && chat.composer == "Unsent map request")
             #expect(chat.question?.question == question && chat.stopping == stopping)
             #expect(document.engine.revision() == revision && document.undoManager?.undoActionName == history)
