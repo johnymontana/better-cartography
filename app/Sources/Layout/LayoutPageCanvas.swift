@@ -141,6 +141,16 @@ struct LayoutPageCanvas: View {
                 Button("Add Locator Frame") { model.addLocatorFrame() }
                     .disabled(!model.canAddLocatorFrame)
                     .help("Create an overview from the first map frame on this page")
+                Divider()
+                let targets = model.furnitureTargets
+                ForEach(PageFurniture.allCases, id: \.self) { type in
+                    Menu("Add " + type.rawValue) {
+                        ForEach(targets) { frame in
+                            Button(frame.title) { model.addFurniture(type, to: frame) }
+                        }
+                    }
+                    .disabled(targets.isEmpty || !model.canAddFurniture)
+                }
             } label: {
                 Label("Add Frame", systemImage: "map")
             }

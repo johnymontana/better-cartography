@@ -314,6 +314,7 @@ struct LayoutDrag: Equatable, Sendable {
 enum LayoutArtKind: String, Sendable {
     case rect, ellipse, polygon, star, line, path, text, frame, group, image, legend
     var isShape: Bool { LayoutTool(rawValue: rawValue)?.isShape == true }
+    case scaleBar = "scale_bar", northArrow = "north_arrow"
     case symbolInstance = "symbol_instance"
     /// A kind this build does not know yet (a later engine's).
     case other
@@ -331,6 +332,8 @@ enum LayoutArtKind: String, Sendable {
         case .group: "folder"
         case .image: "photo"
         case .legend: "list.bullet.rectangle"
+        case .scaleBar: "ruler"
+        case .northArrow: "location.north"
         case .symbolInstance: "square.stack.3d.up"
         case .other: "square.dashed"
         }
@@ -347,6 +350,8 @@ enum LayoutArtKind: String, Sendable {
         case .group: "group"
         case .image: "image"
         case .legend: "legend"
+        case .scaleBar: "scale bar"
+        case .northArrow: "north arrow"
         case .symbolInstance: "symbol instance"
         case .other: "item"
         }

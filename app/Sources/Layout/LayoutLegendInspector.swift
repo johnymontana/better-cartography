@@ -48,19 +48,7 @@ extension LayoutWorkspaceModel {
     }
 
     func addLegend() {
-        guard let page = selectedPage, let frame = selectedFrameItem ?? pageItems.first(where: { $0.kind == .frame }) else {
-            refuse("Add a map frame to the page before adding a legend.")
-            return
-        }
-        var added: String?
-        let changed = document.performScopedEngineEdit("Add Legend", onError: { self.fail($0) }) { engine, admission in
-            let spec: [String: Any] = ["frame": frame.id, "heading": "Legend", "at_pt": [page.margin(.left), page.height * 0.7]]
-            let data = try JSONSerialization.data(withJSONObject: spec)
-            let json = try engine.pageLegendAddNative(admission: admission, pageId: page.id, specJson: String(decoding: data, as: UTF8.self))
-            added = (try? JSONDecoder().decode(LayoutArtItem.self, from: Data(json.utf8)))?.id
-            return true
-        }
-        if changed, let added { clearError(); selectItems([added]) }
+        addFurniture(.legend, to: defaultFurnitureTarget)
     }
 
     @discardableResult
@@ -72,7 +60,7 @@ extension LayoutWorkspaceModel {
     }
 }
 
-private extension LayoutLegendEntryID {
+extension LayoutLegendEntryID {
     var object: [String: Any] { ["layer_id": layer_id, "rule_index": rule_index, "rule_name": rule_name] }
 }
 
@@ -103,7 +91,7 @@ struct LayoutLegendInspector: View {
             Section("Linked legend") {
                 if let settings {
                     Picker("Linked frame", selection: binding(settings.frame, key: "frame")) {
-                        ForEach(model.pageItems.filter { $0.kind == .frame }, id: \.id) { Text($0.name).tag($0.id) }
+                        ForEach(model.furnitureTargets) { Text($0.title).tag($0.id) }
                     }
                     Picker("Entries", selection: binding(settings.entries_policy, key: "entries_policy")) {
                         Text("All configured rules").tag("all_rules")
@@ -114,14 +102,10 @@ struct LayoutLegendInspector: View {
                 if let error { Text(error).foregroundStyle(.red) }
             }
             if let entries {
-                Section {
-                    ForEach(entries.entries) { row in entryRow(row, in: entries) }
-                    if entries.entries.isEmpty { Text("The linked frame has no configured samples.") }
-                } header: { Text("Legend entries") } footer: {
-                    Text("Drag entries to order them. Visibility at frame scale uses layer and rule settings.")
-                }
                 if !entries.orphans.isEmpty {
                     Section("Orphaned edits") {
+                        Label("\(entries.orphans.count) unmatched · kept out of print", systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.secondary)
                         ForEach(entries.orphans.keys.sorted(), id: \.self) { key in
                             if let edit = entries.orphans[key] {
                                 VStack(alignment: .leading) {
@@ -142,9 +126,15 @@ struct LayoutLegendInspector: View {
                         }
                     }
                 }
+                Section {
+                    ForEach(entries.entries) { row in entryRow(row, in: entries) }
+                    if entries.entries.isEmpty { Text("The linked frame has no configured samples.") }
+                } header: { Text("Legend entries") } footer: {
+                    Text("Drag entries to order them. Visibility at frame scale uses layer and rule settings.")
+                }
             }
         }
-        .disabled(!legend.isSelectable || model.document.isLocked)
+        .disabled(!legend.isSelectable || !model.canAddFurniture)
         .onChange(of: model.document.state.refreshGeneration, initial: true) { reload() }
         .sheet(item: $editing) { draft in
             LayoutLegendRename(text: draft.row.label) { label in
@@ -162,7 +152,10 @@ struct LayoutLegendInspector: View {
     @ViewBuilder private func entryRow(_ row: LayoutLegendEntries.Row, in list: LayoutLegendEntries) -> some View {
         HStack {
             VStack(alignment: .leading) {
-                Text(row.label)
+                Text(row.label).strikethrough(row.hidden)
+                if row.label != row.source_label {
+                    Text("Source · \(row.source_label)").font(.caption).foregroundStyle(.secondary)
+                }
                 Text("\(row.layer_name) · \(row.sample_kind)").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
@@ -217,10 +210,11 @@ struct LayoutLegendInspector: View {
         let observedOwner = owner
         return Binding(get: { current }, set: { value in
             guard let revision, let observedOwner else { return }
-            _ = model.document.performScopedEngineEdit("Edit Legend", expectedHistory: observedOwner, onError: { model.fail($0) }) { engine, admission in
+            let changed = model.document.performScopedEngineEdit("Edit Legend", expectedHistory: observedOwner, onError: { model.fail($0) }) { engine, admission in
                 let data = try JSONSerialization.data(withJSONObject: [key: value])
                 return try engine.pageLegendSetNative(admission: admission, artId: legend.id, expectedRevision: revision, patchJson: String(decoding: data, as: UTF8.self))
             }
+            if changed { model.clearError() }
             reload()
         })
     }
