@@ -1,6 +1,27 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import CartoAgent
+import CartoEngine
 import SwiftUI
+
+extension LayoutFrameOverrides {
+    /// A proof can still be produced when a frame omits relief. A guided
+    /// delivery that promised those layers must stop before file selection.
+    static func deliveryFrame(_ frameID: String, pageID: String, engine: Engine,
+                              requiring layers: Set<String>, labels: Set<String>) throws -> Self? {
+        let items = try JSONDecoder().decode([LayoutArtItem].self, from: Data(engine.artList(pageId: pageID).utf8))
+        guard items.contains(where: { $0.id == frameID && $0.kind == .frame && $0.visible && $0.parentID == nil }),
+              let frame = LayoutFrameRecord.decode(try engine.artFrameGet(artId: frameID)),
+              frame.crs == engine.crs(), let rows = decode(try engine.artFrameOverrides(artId: frameID)) else { return nil }
+        let scale = frame.scaleDenominator
+        let inRange = Set(engine.listLayers().filter { layer in
+            layer.opacity > 0 && scale >= (layer.minScale ?? 0) && scale <= (layer.maxScale ?? .infinity)
+        }.map(\.id))
+        guard let visible = rows.visibleLayerIDs(inRange: inRange),
+              layers.union(labels).isSubset(of: visible),
+              labels.isSubset(of: Set(rows.layers.filter { $0.frameLabels && $0.labelsAvailable }.map(\.id))) else { return nil }
+        return rows
+    }
+}
 
 /// A live chain of independently authorized runs. Only this window can
 /// continue it. A history replay has no destination, grant or next action.
@@ -40,6 +61,7 @@ struct VisitorPageReview: Identifiable {
     let id = UUID()
     let origin: MapWorkflowPlan.Origin
     let layers: Set<String>
+    let pins: [AgentMapBrief.Label]
     let steps: [Step]
     private(set) var revision: UInt64
     private(set) var index = 0
@@ -49,6 +71,9 @@ struct VisitorPageReview: Identifiable {
     private(set) var approved: OperationKey?
     private var proofInputs: JSONValue?
     var step: Step { steps[index] }
+    var prompt: String {
+        step == .names ? AgentMapBrief.designPrompt(step.prompt, pins: pins) : step.prompt
+    }
 
     init?(brief: AgentMapBrief, plan: MapWorkflowPlan) {
         guard plan.origin == brief.origin, plan.stop == nil, plan.target == .pagePDF,
@@ -64,6 +89,7 @@ struct VisitorPageReview: Identifiable {
         }
         steps = route + [.frame, .furniture, .credits, .proof, .pdf]
         origin = plan.origin
+        pins = brief.pins
         revision = plan.origin.revision
         layers = Set(ids + [terrain])
     }
@@ -137,7 +163,7 @@ struct VisitorPageReview: Identifiable {
     /// evidence of a completed edit or published file.
     mutating func finish(_ summary: AgentRunSummary, run: UUID, result: AgentPageResult?) {
         guard phase == .working else { return }
-        guard summary.stage == .completed, !summary.hasInFlightEffect, summary.goal == step.prompt,
+        guard summary.stage == .completed, !summary.hasInFlightEffect, summary.goal == prompt,
               summary.finalRevision >= revision, let receipt = summary.skillReads.last,
               receipt.observedByModel, receipt.delivery.status == .complete, receipt.key.runID == run,
               receipt.identity.id == step.rawValue, SkillCatalog.entries.contains(where: { $0.identity == receipt.identity }) else {
@@ -196,6 +222,18 @@ struct VisitorPageReview: Identifiable {
     }
 }
 
+struct BriefPinReminder: View {
+    let pins: [AgentMapBrief.Label]
+
+    var body: some View {
+        DisclosureGroup("Check pinned names (\(pins.count))") {
+            ForEach(pins) { label in
+                Text(verbatim: label.text).lineLimit(1).help(label.id)
+            }
+        }.font(.callout)
+    }
+}
+
 struct VisitorPageProgress: View {
     let chain: VisitorPageReview
     let model: AgentChatModel
@@ -206,6 +244,9 @@ struct VisitorPageProgress: View {
                 Text("Visitor PDF · \(chain.index + 1) of \(chain.steps.count)").font(.headline)
                 Spacer()
                 Button("Close") { model.closeVisitor(chain.id) }
+            }
+            if !chain.pins.isEmpty && (chain.step == .names || chain.step == .pdf) {
+                BriefPinReminder(pins: chain.pins)
             }
             switch chain.phase {
             case .proposal: Text("Apply the comparison or Discard to stop here.")
