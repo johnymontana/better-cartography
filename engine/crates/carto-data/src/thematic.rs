@@ -189,11 +189,33 @@ pub fn read(
     density: Option<&Density>,
     cancel: &AtomicBool,
 ) -> Result<Vec<Observation>, DataError> {
+    Ok(read_observations(snapshot, table, spec, density, cancel, false)?.rows)
+}
+
+pub struct Observations {
+    pub rows: Vec<Observation>,
+    pub ids: Option<Vec<i64>>,
+}
+
+/// Fetch row identifiers in the same SELECT as the observations. Parallel
+/// scans need not yield the same physical order as a second query.
+pub fn read_observations(
+    snapshot: &DatabaseReadSnapshot,
+    table: &str,
+    spec: &ThematicSpec,
+    density: Option<&Density>,
+    cancel: &AtomicBool,
+    include_ids: bool,
+) -> Result<Observations, DataError> {
     spec.validate().map_err(DataError::Other)?;
     let db = snapshot.database();
     scalar(db, table, &spec.value_sql)?;
     if let Some(den) = &spec.denominator_sql {
-        scalar(db, table, den)?;
+        scalar(db, table, den).map_err(|error| {
+            DataError::Other(format!(
+                "Check the denominator field or expression. {error}"
+            ))
+        })?;
     }
     let limit = if density.is_some() {
         DENSITY_ROWS
@@ -222,8 +244,16 @@ pub fn read(
         });
         format!("{missing},{numerator},{denominator},{value}{geom}")
     };
+    // A real column shadows the DuckDB pseudo-column even when qualified.
+    // Keep the portable scalar query intact and omit untrustworthy IDs.
+    let with_ids = include_ids
+        && !db
+            .describe(table)?
+            .iter()
+            .any(|c| c.name.eq_ignore_ascii_case("rowid"));
+    let identity = if with_ids { ", rowid" } else { "" };
     let sql = format!(
-        "SELECT {fields} FROM {} LIMIT {}",
+        "SELECT {fields}{identity} FROM {} LIMIT {}",
         quote_ident(table),
         limit + 1
     );
@@ -231,6 +261,7 @@ pub fn read(
     let mut stmt = db.conn().prepare(&sql)?;
     let mut rows = stmt.query([])?;
     let mut observations = Vec::new();
+    let mut ids = with_ids.then(Vec::new);
     while let Some(row) = rows.next()? {
         if cancel.load(Ordering::Acquire) {
             return Err(DataError::Other("Classification cancelled.".into()));
@@ -267,6 +298,9 @@ pub fn read(
                 _ => Observation::NonFinite,
             }
         };
+        if let Some(ids) = &mut ids {
+            ids.push(row.get::<_, i64>(row.as_ref().column_count() - 1)?);
+        }
         observations.push(observation);
     }
     if observations.len() as i64 != count {
@@ -274,7 +308,10 @@ pub fn read(
             "Expression must produce exactly one value per feature.".into(),
         ));
     }
-    Ok(observations)
+    Ok(Observations {
+        rows: observations,
+        ids,
+    })
 }
 
 /// Emit one ordinary marker-size expression. Do the physical-unit conversion
@@ -393,6 +430,21 @@ mod tests {
             "units":"per person", "low":"#abc", "high":"#456", "null_color":"#aaa","invalid_color":"#000"
         })).unwrap();
         (db, spec)
+    }
+
+    #[test]
+    fn shadowed_text_rowid_preserves_classification_but_never_exposes_ids() {
+        let (db, spec) = fixture();
+        db.execute_batch("ALTER TABLE thematic_rows ADD COLUMN RowID VARCHAR DEFAULT 'shared'")
+            .unwrap();
+        let snapshot = db.capture_read_snapshot().unwrap().prepare().unwrap();
+        let cancel = AtomicBool::default();
+        let portable = read(&snapshot, "thematic_rows", &spec, None, &cancel).unwrap();
+        let result =
+            read_observations(&snapshot, "thematic_rows", &spec, None, &cancel, true).unwrap();
+        assert!(result.ids.is_none());
+        assert_eq!(result.rows.len(), portable.len());
+        assert_eq!(result.rows.len(), 11);
     }
 
     fn classify(db: &Database, spec: ThematicSpec) -> (Binding, VectorStyle) {

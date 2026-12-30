@@ -7,6 +7,14 @@
 use crate::style::ColumnInfo;
 use crate::{Engine, EngineError, ViewExtent};
 
+/// A rendered feature with its visible bounds in top-left display points.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct CanvasFeatureHit {
+    pub layer_id: String,
+    pub feature_id: i64,
+    pub bounds: ViewExtent,
+}
+
 /// Which page of a layer's table `Engine.query_table` reads.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct TableQuery {
@@ -188,6 +196,39 @@ impl Engine {
         filter: String,
     ) -> Result<Option<String>, EngineError> {
         self.with(|s| s.check_table_filter(&layer_id, &filter))
+    }
+
+    /// Inspect the settled display list at a point in the canvas.
+    pub fn canvas_feature_at(
+        &self,
+        width: u32,
+        height: u32,
+        x: f64,
+        y: f64,
+    ) -> Result<Option<CanvasFeatureHit>, EngineError> {
+        self.with(|s| {
+            s.canvas_feature_at(width, height, x, y).map(|v| {
+                v.map(|(hit, bounds)| CanvasFeatureHit {
+                    layer_id: hit.layer_id,
+                    feature_id: hit.feature_id,
+                    bounds: bounds.into(),
+                })
+            })
+        })
+    }
+
+    /// Selection bounds in top-left display points, clipped to the viewport.
+    pub fn canvas_selection_bounds(
+        &self,
+        width: u32,
+        height: u32,
+        layer_id: String,
+        feature_ids: Vec<i64>,
+    ) -> Result<Option<ViewExtent>, EngineError> {
+        self.with(|s| {
+            s.canvas_selection_bounds(width, height, &layer_id, &feature_ids)
+                .map(|e| e.map(Into::into))
+        })
     }
 
     /// The extent, in the map CRS, of the layer's features with these ids;

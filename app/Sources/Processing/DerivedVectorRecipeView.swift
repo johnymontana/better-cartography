@@ -4,15 +4,14 @@ import SwiftUI
 
 struct DerivedVectorRecipeForm: View {
     @Bindable var model: DerivedVectorRecipeModel
-    @State private var locked = false
     private var document: MapDocument { model.document }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(model.sampleMode ? "Read a local raster at up to 4,096 stored point positions. Review values and gaps before adding the attributes to a new layer." : model.processMode ? "Prepare a separate layer in a projected coordinate system. Use one geometry family per input. Review geometry repairs first." : model.repairMode
-                ? "Inspect a local layer, then preview a separate repaired copy. MakeValid repairs invalid 2D lines and polygons. It leaves coverage gaps, overlaps and missing geometries for review."
-                : "Copy features from a local vector layer. Keep the source and its coordinate system unchanged.")
-                .foregroundStyle(.secondary)
+            Text(model.sampleMode ? "Read a local raster at up to 4,096 stored point positions. Review values and gaps before adding the attributes to a new layer." : model.processMode ? "Choose an operation and projected CRS. The source stays intact." : model.repairMode
+                ? "Inspect the whole layer. MakeValid prepares a separate 2D repair for invalid lines and polygons. Review coverage gaps, overlaps and missing geometries separately."
+                : "Copy features and preserve the source coordinate system.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Picker("Recipe", selection: $model.resultID) {
                     Text(model.sampleMode ? "New samples" : model.processMode ? "New operation" : model.repairMode ? "New repair" : "New extract").tag("")
@@ -44,37 +43,34 @@ struct DerivedVectorRecipeForm: View {
                 Text("This result is no longer available. Choose another recipe.")
             }
 
-            if model.repairMode, model.plan == nil {
-                GeometryCheckSettings(model: model)
-            }
-            if locked { Text("Unlock the document to run this recipe.") }
-            if let notice = model.notice {
-                Text(notice).textSelection(.enabled)
-            }
-            if model.request.isLoading {
-                HStack {
-                    ProgressView(model.plan == nil ? "Inspecting source…" : "Preparing the result locally…")
-                        .controlSize(.small)
-                    Button("Stop") { model.discard("Stopped. No changes were made to the map.") }
+            if model.repairMode || model.processMode {
+                if model.plan == nil {
+                    GeometryCheckSettings(model: model)
+                } else {
+                    Button("Discard and Check Geometry") {
+                        model.discard()
+                        model.checkGeometry()
+                    }.disabled(!model.canInspect)
                 }
-            } else if model.plan == nil {
-                Button(model.repairMode ? "Estimate Repair" : "Estimate") { model.estimate() }.disabled(locked || !model.canEstimate)
-            } else if model.preview == nil {
-                HStack {
-                    Button(model.repairMode ? "Preview Repair" : "Run") { model.run() }.disabled(locked)
-                    Button("Discard") { model.discard() }
+            }
+            if model.processMode, model.resultID.isEmpty {
+                DisclosureGroup("Generalization") {
+                    Text("For scale-dependent display, use Simplify when zoomed out in Style. To simplify a new contour layer, choose Generate Contours → Simplify lines. This recipe keeps the source geometry intact.")
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Button("Scale Representations…") {
+                        document.state.selectedLayerIDs = [model.sourceID]
+                        document.showScaleRepresentations(nil)
+                    }.disabled(model.sourceID.isEmpty || model.request.isLoading)
+                    Button("Show Source Style") {
+                        let controller = document.windowForSheet?.windowController as? MapWindowController
+                        document.state.selectedLayerIDs = [model.sourceID]
+                        controller?.showStyle(nil)
+                    }.disabled(model.sourceID.isEmpty || model.request.isLoading)
                 }
-            } else {
-                Text("Review the staged result in Recipe results before adding it to the map.")
-                    .foregroundStyle(.secondary)
             }
         }
-        .frame(maxWidth: 470, alignment: .leading)
+        .frame(minWidth: 350, maxWidth: 536, alignment: .leading)
         .onChange(of: document.state.refreshGeneration) { model.documentRefreshed() }
-        .onReceive(document.publisher(for: \.isLocked, options: [.initial, .new])) { value in
-            locked = value
-            if value { model.discard() }
-        }
     }
 
     private var newRecipe: some View {
@@ -155,6 +151,7 @@ struct DerivedVectorRecipeForm: View {
                     LabeledContent("Prefix", value: sample.prefix)
                     LabeledContent("Collisions", value: sample.collision)
                     if let saved = status.sample {
+                        StudioGridFacts(source: saved.input, selectedBand: saved.options.band)
                         LabeledContent("Fields", value: saved.fields.joined(separator: ", "))
                         DisclosureGroup("Saved raster snapshot") {
                             Text(saved.rasterSha256).font(.caption.monospaced()).textSelection(.enabled)
@@ -162,7 +159,7 @@ struct DerivedVectorRecipeForm: View {
                     }
                 }
                 if let process = status.request.process {
-                    LabeledContent("Operation", value: process.operation.kind.capitalized)
+                    StudioSourceRow("Operation", StudioSpatialTool.parameters(status.request))
                     if let other = process.operation.other {
                         LabeledContent("Second layer", value: model.layerName(other.layer))
                         LabeledContent("Second key", value: other.keyColumn)
@@ -184,15 +181,21 @@ struct DerivedVectorRecipeForm: View {
 
 struct DerivedVectorRecipeResults: View {
     let model: DerivedVectorRecipeModel
-    let onApplied: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             if let report = model.preview {
-                Text(model.sampleMode ? "Point samples" : model.processMode ? "Staged result" : model.repairMode ? "Staged repair" : "Staged extract").font(.headline)
+                StudioHeading(report.request.name)
                 if let sample = report.sample { RasterSampleReview(report: sample) }
+                StudioRecipeIdentity(model: model, request: report.request)
+                StudioSourceRow("Document revision", report.revision.formatted())
+                StudioSourceRow("Source features", report.sourceRows.formatted())
+                StudioSourceRow("Output features", report.rows.formatted())
+                StudioSourceRow("Estimated size", bytes(report.estimatedBytes))
+                StudioSourceRow("Output CRS", report.crs)
+                if report.rows == 0 { StudioNotice(text: "The result is empty. Review the area and predicate before continuing.", isError: false) }
+                Divider()
                 if let details = report.process {
-                    LabeledContent("Source revision", value: report.revision.formatted())
                     SpatialReview(details: details)
                     if let matches = details.location {
                         LocationPreview(details: matches)
@@ -201,10 +204,6 @@ struct DerivedVectorRecipeResults: View {
                     }
                 }
                 if let repair = report.repair { GeometryChanges(review: repair) }
-                LabeledContent("Source features", value: report.sourceRows.formatted())
-                LabeledContent("Output features", value: report.rows.formatted())
-                LabeledContent("Estimated size", value: bytes(report.estimatedBytes))
-                LabeledContent("CRS", value: report.crs)
                 if report.request.replace != nil {
                     Divider()
                     Text("Changes on replacement").font(.headline)
@@ -227,16 +226,11 @@ struct DerivedVectorRecipeResults: View {
                     Label("Resolve conflicts before continuing", systemImage: "exclamationmark.triangle")
                     ForEach(report.conflicts.indices, id: \.self) { i in Text(report.conflicts[i]).textSelection(.enabled) }
                 }
-                HStack {
-                    Button(report.request.replace == nil ? "Discard" : "Keep Previous") { model.discard() }
-                    Button(report.request.replace == nil ? "Add to Map" : "Replace") {
-                        if model.apply() { onApplied() }
-                    }.disabled(!model.canApply)
-                }
             } else if let inspection = model.inspection {
                 GeometryCheckResults(model: model, inspection: inspection)
             } else if let plan = model.plan {
-                Text("Estimate").font(.headline)
+                StudioHeading("Estimate")
+                if let input = model.input { StudioRecipeIdentity(model: model, request: input) }
                 LabeledContent("Source features", value: plan.sourceRows.formatted())
                 LabeledContent("Up to", value: "\(plan.maximumRows.formatted()) features")
                 LabeledContent("Output limit", value: bytes(plan.maxOutputBytes))

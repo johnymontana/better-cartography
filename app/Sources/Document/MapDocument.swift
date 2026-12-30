@@ -67,6 +67,7 @@ class MapDocument: DraftAwareDocument {
     /// The assistant's catalog plan card (#362).
     @MainActor lazy var catalogPlanProposal = CatalogPlanProposal(document: self)
     /// Catalog acquisition jobs for the toolbar pill and job card (#336).
+    @MainActor lazy var studioActivity = StudioActivity(document: self)
     @MainActor lazy var catalogJobs = CatalogJobModel(document: self)
     /// Native job and review callbacks must never create a chat session.
     @MainActor var activeChat: AgentChatModel? { agentChat }
@@ -200,6 +201,7 @@ class MapDocument: DraftAwareDocument {
         hostContextSync.start()
         linkedImages.start()
         if jobBridge == nil { jobBridge = AgentResources.coordinator.attach(to: engine) }
+        studioActivity.attach()
         addWindowController(MapWindowController(document: self))
         #if DEBUG
         ProviderProbe.runIfRequested(engine: engine)
@@ -235,6 +237,7 @@ class MapDocument: DraftAwareDocument {
         copySVGTask?.cancel()
         linkedImages.stop()
         hostContextSync.stop()
+        studioActivity.detach()
         jobBridge?.detach()
         jobBridge = nil
         super.close()
@@ -337,12 +340,22 @@ class MapDocument: DraftAwareDocument {
                 if let self, self.identitySaves.didSave(saveOperation, error: error, engine: self.engine) {
                     self.proof.remember()
                     self.state.refresh(from: self.engine)
-                    self.proposalModel.refreshBinding()
+                    self.refreshStudioBinding()
                 }
                 if error == nil { self?.agentChat?.refreshDocumentName() }
             }
             completionHandler(receipt, error)
         }
+    }
+
+    /// Rebind existing presentation even with the inspector parked. Never
+    /// create a chat or a provider as a side effect of file operations.
+    private func refreshStudioBinding() {
+        terrainRequests.cancelAll()
+        copySVGTask?.cancel()
+        agentChat?.refreshBinding()
+        proposalModel.refreshBinding()
+        catalogPlanProposal.invalidate()
     }
 
     /// A duplicate is a new document: it gets its own identity, this one's
@@ -401,9 +414,8 @@ class MapDocument: DraftAwareDocument {
                                          for saveOperation: NSDocument.SaveOperationType) -> Bool { true }
 
     override func revert(toContentsOf url: URL, ofType typeName: String) throws {
-        discardPendingDocumentEdits()
-        terrainRequests.cancelAll()
         try super.revert(toContentsOf: url, ofType: typeName)
+        refreshStudioBinding()
         proof.restore()
         // super.revert cleared AppKit's change count, and its read ran as a
         // snapshot read (bc_readingSnapshot), which readPackage does not mark:
@@ -424,28 +436,7 @@ class MapDocument: DraftAwareDocument {
     // MARK: - Actions
 
     @IBAction func importData(_ sender: Any?) {
-        let panel = NSOpenPanel()
-        panel.title = "Import Data"
-        panel.message = "Choose vector data (GeoJSON, GeoPackage, Shapefile, GeoParquet, FlatGeobuf, KML, KMZ, GPX…) "
-            + "or a raster (GeoTIFF, JPEG 2000, ERDAS .img, VRT, NetCDF, ASCII grid, PNG or JPEG with a world file)"
-        panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
-        panel.allowedContentTypes = Self.importableTypes
-        guard panel.runModal() == .OK else { return }
-        if let file = panel.urls.first(where: { Self.requiresImportReview($0) }) {
-            guard panel.urls.count == 1 else {
-                let alert = NSAlert()
-                alert.messageText = "Choose one GPX, KML, KMZ or Parquet file at a time to review its layers and metadata."
-                alert.informativeText = "No files were imported."
-                alert.runModal()
-                return
-            }
-            inspectLocalFile(file)
-            return
-        }
-        for url in panel.urls {
-            importFile(at: url)
-        }
+        chooseLocalInput(inspect: false)
     }
 
     /// File › Import Symbol…: copy SVG symbols and PNG pattern tiles into
@@ -455,15 +446,18 @@ class MapDocument: DraftAwareDocument {
     @IBAction func importSymbol(_ sender: Any?) {
         let panel = NSOpenPanel()
         panel.title = "Import Symbol"
-        panel.message = "Choose SVG symbols or PNG pattern tiles"
+        panel.message = "Add SVG markers or PNG pattern tiles to this document. Duplicate filenames receive a number. Import cannot be undone. To edit SVG objects on a page, choose Import Editable SVG instead."
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.allowedContentTypes = [.svg, .png]
         guard panel.runModal() == .OK else { return }
         var names: [String] = []
+        var renamed: [String] = []
         for url in panel.urls {
             do {
-                names.append(try engine.importAsset(path: url.path))
+                let stored = try engine.importAsset(path: url.path)
+                names.append(stored)
+                if stored != url.lastPathComponent { renamed.append("\(url.lastPathComponent) → \(stored)") }
             } catch {
                 presentEngineError(error, title: "“\(url.lastPathComponent)” couldn’t be imported.")
             }
@@ -474,6 +468,9 @@ class MapDocument: DraftAwareDocument {
         alert.messageText = names.count == 1 ? "Imported “\(names[0])”" : "Imported \(names.count) symbols"
         alert.informativeText = "Add a Pattern symbol layer and enter the imported file name. "
             + "SVG files can also be used in SVG marker layers."
+        if !renamed.isEmpty {
+            alert.informativeText += "\n\nSaved names\n" + renamed.joined(separator: "\n")
+        }
         if let window = windowForSheet {
             alert.beginSheetModal(for: window)
         } else {
@@ -483,10 +480,11 @@ class MapDocument: DraftAwareDocument {
 
     /// Add a layer for the file: the engine tells a raster (read in place,
     /// by its path) from vector data (copied into the project database).
-    func importFile(at url: URL) {
+    @discardableResult
+    func importFile(at url: URL) -> Bool {
         if Self.requiresImportReview(url) {
             inspectLocalFile(url)
-            return
+            return false
         }
         do {
             let admission = try beginNativeEngineEdit()
@@ -494,8 +492,10 @@ class MapDocument: DraftAwareDocument {
             let layer = try engine.importFile(path: url.path, name: nil)
             registerEngineUndo(actionName: "Import “\(layer.name)”")
             changed()
+            return true
         } catch {
-            presentError(error)
+            presentEngineError(error, title: "Couldn’t import “\(url.lastPathComponent)”.")
+            return false
         }
     }
 
@@ -559,6 +559,12 @@ class MapDocument: DraftAwareDocument {
             let result = undo ? try engine.undoNativeStep(admission: admission, stepId: step)
                               : try engine.redoNativeStep(admission: admission, stepId: step)
             guard result != nil else { return }
+            // The synchronous refresh below must see this traversal's facets.
+            // Otherwise the table can discard valid IDs before the observer's
+            // asynchronous refresh. Only .added receipts register new steps.
+            let current = engine.documentLifecycleControl()
+            nativeHistory.adopt(current.takeHistoryReceipts(), from: current)
+            nativeHistory.consume()
             if let target = nativeUndoTargets[step] {
                 registerDocumentUndo(actionName: actionName) { manager in
                     manager.registerUndo(withTarget: target) { target in target.invoke(undo: !undo) }
@@ -571,8 +577,33 @@ class MapDocument: DraftAwareDocument {
         }
     }
 
+    /// A single view or style revision never changes imported table rows.
+    /// SetStyle can also redraw a page legend. Replacement clears this proof.
+    @MainActor private(set) var rowPreservingRevision: UInt64?
+
     func nativeHistoryDidReconcile(_ receipt: NativeHistoryReceipt) {
-        inspectorHistory.append(receipt)
+        // SetCrs also changes the document facet. A visibility edit on a
+        // terrain layer cannot touch the open vector table either.
+        let viewOnly = receipt.layers.isEmpty &&
+            (receipt.document == [.view] || Set(receipt.document) == [.document, .view])
+        let terrainTreeOnly = receipt.document.isEmpty && !receipt.layers.isEmpty &&
+            receipt.layers.allSatisfy { edit in
+                edit.facets == [.tree] && state.layers.contains { $0.id == edit.id && $0.kind == "terrain" }
+            }
+        let styleOnly = (receipt.document.isEmpty || receipt.document == [.page]) &&
+            !receipt.layers.isEmpty && receipt.layers.allSatisfy { $0.facets == [.style] }
+        rowPreservingRevision = (viewOnly || styleOnly || terrainTreeOnly) && !receipt.integrityFailure ? receipt.revision : nil
+        if let layer = state.selectedFeatureLayerID,
+           receipt.integrityFailure || (receipt.revision > state.featureSelectionRevision &&
+            (receipt.document.contains(.data) || receipt.layers.contains(where: {
+                $0.id == layer && ($0.facets.contains(.data) || $0.facets.contains(.tree))
+            }))) {
+            state.selectedFeatureLayerID = nil
+            state.selectedFeatureIDs = []
+        }
+        if receipt.integrityFailure || receipt.document.contains(.data) ||
+            receipt.layers.contains(where: { $0.facets.contains(.data) }) { state.sourcesChanged() }
+        inspectorHistory.append(receipt, layers: state.layers)
         if receipt.document.contains(.page) { state.pagesChanged(); state.pruneSelectedArt(engine) }
         if receipt.document.contains(.tree) || receipt.layers.contains(where: { $0.facets.contains(.data) }) { state.schemas.reset() }
         switch receipt.stackChange {
@@ -592,8 +623,15 @@ class MapDocument: DraftAwareDocument {
     }
 
     func nativeHistoryDidReplace(_ current: DocumentLifecycleControl) {
+        rowPreservingRevision = nil
+        state.selectedFeatureLayerID = nil
+        state.selectedFeatureIDs = []
+        studioActivity.detach()
+        studioActivity.attach()
+        agentChat?.refreshBinding()
         proposalModel.refreshBinding()
         inspectorHistory.reset()
+        state.sourcesChanged()
         let removed = nativeUndoTargets.filter { !$0.value.history.sharesHistoryWith(other: current) }
         for (step, target) in removed {
             undoManager?.removeAllActions(withTarget: target)
@@ -631,7 +669,14 @@ class MapDocument: DraftAwareDocument {
                     DocumentStateSnapshot.capture(engine: engine, size: size)
                 }.value
                 guard !current.isClosed(), current.incarnationId() == engine.documentLifecycleControl().incarnationId() else { return }
-                if let snapshot { self.state.apply(snapshot) }
+                // An asynchronous history snapshot may finish on another
+                // display or after a divider drag. Its scale and hidden-layer
+                // set belong to the original logical canvas dimensions.
+                if size != self.state.canvasSize { continue }
+                if let snapshot {
+                    self.inspectorHistory.resolve(revision: UInt64(clamping: snapshot.revision), layers: snapshot.layers)
+                    self.state.apply(snapshot)
+                }
                 if self.nativeRefreshGeneration == generation { return }
             } while !Task.isCancelled
         }
@@ -639,7 +684,11 @@ class MapDocument: DraftAwareDocument {
 
     /// Call after any engine mutation.
     func changed() {
+        let revision = engine.revision()
         state.refresh(from: engine)
+        if UInt64(clamping: state.revision) == revision {
+            inspectorHistory.resolve(revision: revision, layers: state.layers)
+        }
     }
 
     /// Run one engine edit from the UI: `edit` returns whether it changed the
@@ -792,18 +841,33 @@ class MapDocument: DraftAwareDocument {
     /// It returns `false`, with no undo step, when the map is already in that
     /// CRS (however it is spelled); on error nothing has changed and the
     /// message is shown as a sheet.
-    private func applyProjection(_ crs: String) {
-        performEngineEdit("Change Projection") { try $0.setCrs(crs: crs) }
+    @discardableResult
+    func applyProjection(_ crs: String, history: DocumentLifecycleControl? = nil, revision: UInt64? = nil) -> Bool {
+        performScopedEngineEdit("Change Projection", expectedHistory: history) { engine, _ in
+            guard !self.isLocked else {
+                throw EngineError.Failed(message: "Unlock this document before changing its projection.")
+            }
+            if let history, history.incarnationId() != engine.documentLifecycleControl().incarnationId() {
+                throw EngineError.Failed(message: "The map was replaced. Reopen Projection.")
+            }
+            if let revision, revision != engine.revision() {
+                throw EngineError.Failed(message: "The map changed. Reopen Projection and review the new extent.")
+            }
+            return try engine.setCrs(crs: crs)
+        }
     }
 
     private func showProjectionPicker(tab: ProjectionPickerModel.Tab) {
         guard let presenter = windowForSheet?.contentViewController else { return }
+        let history = engine.documentLifecycleControl()
+        let revision = engine.revision()
         let model = ProjectionPickerModel(
-            engine: engine, currentCrs: state.crs, viewExtent: state.extent, tab: tab
+            engine: engine, currentCrs: state.crs, viewExtent: state.extent, tab: tab, state: state
         ) { [weak self] crs in
-            self?.applyProjection(crs)
+            self?.applyProjection(crs, history: history, revision: revision)
         }
-        let sheet = NSHostingController(rootView: ProjectionPicker(model: model))
+        model.locked = isLocked
+        let sheet = NSHostingController(rootView: ProjectionPicker(model: model, document: self))
         sheet.sizingOptions = .preferredContentSize
         model.host = sheet
         presenter.presentAsSheet(sheet)
@@ -830,6 +894,11 @@ class MapDocument: DraftAwareDocument {
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(copyAsSVG(_:)) {
             return !state.layers.isEmpty && copySVGTask == nil
+        }
+        if menuItem.action == #selector(showGeographicFeatures(_:)) {
+            guard let owner = windowForSheet?.windowController as? MapWindowController else { return false }
+            return owner.hasMapCommandTarget && !proposalModel.hasComparison && state.selectedLayerIDs.count == 1 &&
+                state.layers.contains { $0.id == state.selectedLayerID && $0.kind == "vector" }
         }
         if menuItem.action == #selector(exportGeographicData(_:)) {
             let selection = state.layers.filter { state.selectedLayerIDs.contains($0.id) }
@@ -859,10 +928,10 @@ class MapDocument: DraftAwareDocument {
     }
 
     static func requiresImportReview(_ url: URL) -> Bool {
-        ["kml", "kmz", "gpx", "parquet", "geoparquet"].contains(url.pathExtension.lowercased())
+        StudioLocalInput.reviewFormats.contains(url.pathExtension.lowercased())
     }
 
-    private static let importableTypes: [UTType] = [
+    static let importableTypes: [UTType] = [
         .json, .commaSeparatedText,
         UTType(filenameExtension: "geojson"), UTType(filenameExtension: "gpkg"),
         UTType(filenameExtension: "shp"), UTType(filenameExtension: "parquet"),

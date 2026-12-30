@@ -2,8 +2,8 @@
 import Foundation
 
 enum MapInspectorTab: String, CaseIterable, Codable {
-    case style, data, history, assistant
-    var title: String { rawValue.capitalized }
+    case style, data, history, brief, assistant
+    var title: String { self == .assistant ? "Chat" : rawValue.capitalized }
 }
 
 /// D3 widths are logical OUTER window points. Native measurements qualify them.

@@ -374,6 +374,7 @@ pub(super) const ROWS: &[Capability] = &[
             ffi: &[
                 "Engine.set_raster_style",
                 "Engine.prepare_raster_style",
+                "Engine.prepare_inspected_raster_style",
                 "Engine.apply_prepared_raster_style",
             ],
             cli: &["style set"],

@@ -4,6 +4,46 @@ import CartoEngine
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Restoring a class changes one label symbol. The feature override table,
+/// rule bounds and adjacent artwork remain outside this edit.
+struct LabelClassReset {
+    let style: StyleRules
+    let rule, symbol: Int
+    let replacement: SymbolLayerSpec
+    var scope: LabelRuleScope?
+    var count: Int64 = 0
+
+    func applying(to current: StyleRules) -> StyleRules? {
+        guard current == style, current.rules.indices.contains(rule),
+              current.rules[rule].layers.indices.contains(symbol),
+              case .label = current.rules[rule].layers[symbol], case .label = replacement else { return nil }
+        var result = current
+        result.rules[rule].layers[symbol] = replacement
+        return result
+    }
+}
+
+/// Count rows matching the actual rule, independent of the table filter,
+/// current viewport and diagnostic cap. Never call this a count of drawn names.
+struct LabelRuleScope: Equatable, Sendable {
+    let incarnation: String
+    let revision: UInt64
+    let layer: String
+    let filter: String?
+
+    func count(in engine: Engine) throws -> Int64 {
+        guard current(in: engine) else { throw LabelReview.ReviewError.changed }
+        let page = try engine.queryTable(layerId: layer, query: TableQuery(offset: 0, limit: 1, sort: nil, filter: filter))
+        guard current(in: engine) else { throw LabelReview.ReviewError.changed }
+        return page.total
+    }
+
+    func current(in engine: Engine) -> Bool {
+        let owner = engine.documentLifecycleControl()
+        return !owner.isClosed() && owner.incarnationId() == incarnation && revision == engine.revision()
+    }
+}
+
 /// Edits one vector layer's style through the engine's typed records
 /// (`Engine.styleRules`): the style-level options, the rule list, the
 /// selected rule's filter, scale range and symbol-layer stack, and the
@@ -45,6 +85,53 @@ struct StyleEditor: View {
     @State private var selectedSymbolLayer: Int?
     /// A rule to start renaming in place (one just added).
     @State private var renamingRule: Int?
+    @State private var scopeRequest = MetadataRequest()
+    @State private var countedScope: LabelRuleScope?
+    @State private var countedRows: Int64?
+    private var labelScope: LabelRuleScope? {
+        guard let i = selectedRule, let j = selectedSymbolLayer, rules.rules.indices.contains(i),
+              rules.rules[i].layers.indices.contains(j), case .label = rules.rules[i].layers[j],
+              let owner else { return nil }
+        return LabelRuleScope(incarnation: owner.incarnationId(), revision: UInt64(clamping: document.state.revision),
+                              layer: layerID, filter: rules.rules[i].filter)
+    }
+
+    private var matchingRows: Int64? { labelScope == countedScope ? countedRows : nil }
+
+    private func countMatches() {
+        scopeRequest.cancel()
+        countedScope = nil
+        countedRows = nil
+        guard let scope = labelScope, ownsCurrentDocument else { return }
+        let engine = document.engine
+        scopeRequest.start(prepare: { try scope.count(in: engine) }, apply: { count in
+            guard scope == labelScope, scope.current(in: engine) else { return }
+            countedRows = count
+            countedScope = scope
+        }, failure: { _ in countedRows = nil })
+    }
+
+    @ViewBuilder private var classScope: some View {
+        if let matchingRows {
+            let selected = document.state.selectedFeatureLayerID == layerID ? document.state.selectedFeatureIDs.count : 0
+            Text("\(matchingRows) matching features · \(selected) selected on layer")
+                .font(.callout.weight(.medium)).monospacedDigit()
+            Text("Font, halo and placement apply to the full class, regardless of table filters or selection. Rule scale limits drawing.")
+                .font(.caption).foregroundStyle(.secondary)
+        } else if scopeRequest.isLoading {
+            Text("Counting matching features…").font(.callout)
+        } else {
+            Text("Count unavailable. Check the rule filter and source.").font(.callout)
+            Button("Retry Count", action: countMatches)
+        }
+        if presentation?.hasPendingFields == true {
+            Text("Finish or cancel the current field before restoring this class.").font(.caption)
+        }
+    }
+
+    @State private var inspectedClass: LabelClassRequest?
+    @State private var classReset: LabelClassReset?
+    @State private var widthReview: StrokeWidthReview?
     @State private var pendingSave = PendingDocumentEdit()
     @State private var defaults = SymbolDefaults()
     @State private var swatches: [Swatch] = []
@@ -52,28 +139,74 @@ struct StyleEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            header
+            header.disabled(presentation?.hasPendingFields == true)
             if committed != nil {
+                if rules.rules.contains(where: { $0.layers.contains(where: { if case .label = $0 { true } else { false } }) }) {
+                    LabelDiagnosticsView(document: document, layerID: layerID, inspect: { row in
+                        guard row.layerId == layerID, rules.rules.indices.contains(row.rule),
+                              rules.rules[row.rule].layers.indices.contains(row.symbol),
+                              case .label = rules.rules[row.rule].layers[row.symbol],
+                              ownsCurrentDocument, presentation?.hasPendingFields != true, committed == rules else { return }
+                        selectedRule = row.rule
+                        selectedSymbolLayer = row.symbol
+                    }, canChangeClass: rules == committed && ownsCurrentDocument, request: inspectedClass)
+                }
                 DisclosureGroup {
                     styleOptions.padding(.vertical, 5).disabled(locked)
                 } label: {
-                    Text("Drawing options").fontWeight(.medium)
+                    HStack {
+                        Text("Drawing options").fontWeight(.medium)
+                        Spacer()
+                        Text(rules.symbolLevels ? "Symbol levels" : "By feature")
+                            .foregroundStyle(.secondary).font(.caption)
+                    }
                 }
                 Group {
                     RuleList(
                         rules: edited.rules, selection: ruleSelection, renaming: $renamingRule,
                         addRule: addRule)
+                        .disabled(renamingRule == nil && presentation?.hasPendingFields == true)
                     if let index = selectedRule, rules.rules.indices.contains(index) {
                         let rule = edited.rules.element(index, fallback: rules.rules[index])
                         RuleDetail(rule: rule)
                             .id(index)
+                        StudioSymbolSample(engine: document.engine, layerID: layerID, rule: rules.rules[index],
+                                           position: index, generation: revision, pending: rules != committed)
                         SymbolLayerStack(
                             layers: rule.layers, selection: $selectedSymbolLayer,
                             newLayer: newSymbolLayer)
+                            .disabled(presentation?.hasPendingFields == true)
                         if let layer = selectedSymbolLayer, rules.rules[index].layers.indices.contains(layer) {
+                            if case let .stroke(stroke) = rules.rules[index].layers[layer] {
+                                HStack {
+                                    let current = rules.rules[index]
+                                    Text(current.filter != nil || current.minScale != nil || current.maxScale != nil
+                                         ? "Rule limits" : stroke.width.constantValue == nil ? "Width by SQL" : "All features")
+                                        .font(.callout).foregroundStyle(.secondary)
+                                    Spacer()
+                                    Button("Scope Width…", systemImage: "scope") {
+                                        widthReview = StrokeWidthReview(document: document, layerID: layerID,
+                                            layerName: layerName, style: rules, rule: index, pass: layer, width: stroke.width)
+                                    }
+                                    .disabled(rules != committed || presentation?.hasPendingFields == true || !ownsCurrentDocument)
+                                    .help("Review all features, an exact name or selected rows before changing this stroke.")
+                                }
+                            }
+                            if case .label = rules.rules[index].layers[layer] {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    StudioHeading("Label class · Rule \(index + 1) · Symbol \(layer + 1)")
+                                    classScope
+                                    Button("Restore Class Defaults…") {
+                                        guard let replacement = newSymbolLayer(.label), let matchingRows, let labelScope else { return }
+                                        classReset = LabelClassReset(style: rules, rule: index, symbol: layer, replacement: replacement,
+                                                                     scope: labelScope, count: matchingRows)
+                                    }.disabled(presentation?.hasPendingFields == true || rules != committed || !ownsCurrentDocument || matchingRows == nil)
+                                }
+                            }
                             SymbolLayerControls(
                                 layer: rule.layers.element(layer, fallback: rules.rules[index].layers[layer]),
                                 defaults: defaults, swatches: swatches)
+                                .disabled(labelScope != nil && matchingRows == nil)
                                 // New property state (the last constant of a
                                 // property in SQL) per symbol layer.
                                 .id("\(index)/\(layer)")
@@ -88,10 +221,43 @@ struct StyleEditor: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .environment(\.styleSQLContext,
-                     StyleSQLContext(layerID: layerID, engine: document.engine, schemas: schemas))
+                     StyleSQLContext(layerID: layerID, engine: document.engine, schemas: schemas, finishField: flush))
         .environment(\.pendingDocumentEdits, document.pendingEdits)
+        .alert("Restore this label class?", isPresented: Binding(get: { classReset != nil },
+                      set: { if !$0 { classReset = nil } }), presenting: classReset) { reset in
+            Button("Restore Class Defaults") {
+                guard ownsCurrentDocument, !locked, presentation?.hasPendingFields != true,
+                      let scope = reset.scope, scope == labelScope, scope.current(in: document.engine),
+                      let next = reset.applying(to: rules), committed == rules else { return }
+                edited.wrappedValue = next
+                flush()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { reset in
+            Text("Replace label settings and text source for \(reset.count) matching features in Rule \(reset.rule + 1) · Symbol \(reset.symbol + 1). Keep filters, scale, other symbols and feature overrides.")
+        }
+        .sheet(item: $widthReview) { review in
+            StrokeWidthEditor(review: review) { widthReview = nil }
+        }
         .onChange(of: revision, initial: true) { load() }
-        .onDisappear { if presentation?.suppressesImplicitCommit != true { flush() } }
+        .onChange(of: document.state.labelClassRequest, initial: true) {
+            guard let request = document.state.labelClassRequest, request.target.layerID == layerID else { return }
+            document.state.labelClassRequest = nil
+            guard request.target == document.state.selectedLabel, request.revision == document.state.revision,
+                  request.incarnation == document.engine.documentLifecycleControl().incarnationId(),
+                  ownsCurrentDocument, presentation?.hasPendingFields != true, committed == rules,
+                  rules.rules.indices.contains(request.rule),
+                  rules.rules[request.rule].layers.indices.contains(request.symbol),
+                  case .label = rules.rules[request.rule].layers[request.symbol] else { return }
+            selectedRule = request.rule
+            selectedSymbolLayer = request.symbol
+            inspectedClass = request
+        }
+        .onChange(of: labelScope, initial: true) { countMatches() }
+        .onDisappear {
+            scopeRequest.cancel()
+            if presentation?.suppressesImplicitCommit != true { flush() }
+        }
     }
 
     // MARK: - Header and style-level options
@@ -155,7 +321,18 @@ struct StyleEditor: View {
 
     /// The edited style: a write changes the copy and schedules the commit.
     private var edited: Binding<StyleRules> {
-        Binding(get: { rules }, set: { rules = $0; scheduleCommit() })
+        Binding(get: { rules }, set: { next in
+            // Coalesce a drag or repeated steps, never two different
+            // properties submitted before the first debounce fired.
+            if let committed, committed != rules,
+               StudioStyleHistory.name(from: committed, to: rules) != StudioStyleHistory.name(from: rules, to: next) {
+                let previous = rules
+                flush()
+                guard self.committed == previous else { return }
+            }
+            rules = next
+            scheduleCommit()
+        })
     }
 
     /// Selecting another rule shows its stack, with nothing selected in it.
@@ -202,7 +379,7 @@ struct StyleEditor: View {
         pendingSave.cancel()
         guard let owner, ownsCurrentDocument, let committed, rules != committed else { return }
         let edit = rules
-        document.performScopedEngineEdit("Change Style", expectedHistory: owner) { engine, admission in
+        document.performScopedEngineEdit(StudioStyleHistory.name(from: committed, to: edit), expectedHistory: owner) { engine, admission in
             try engine.setStyleRulesNative(admission: admission, layerId: layerID, expected: committed, rules: edit)
         }
         guard ownsCurrentDocument else { return }
@@ -242,10 +419,9 @@ struct StyleEditor: View {
     /// A retained lifecycle callback still owns the prior local rules after
     /// Revert. It cannot turn them into a command in the replacement document.
     private var ownsCurrentDocument: Bool {
-        guard let owner, !owner.isClosed() else { return false }
-        let incarnation = owner.incarnationId()
-        if let presentation, presentation.incarnation != incarnation { return false }
-        return incarnation == document.engine.documentLifecycleControl().incarnationId()
+        guard let owner else { return false }
+        let current = document.engine.documentLifecycleControl()
+        return !current.isClosed() && current.sharesHistoryWith(other: owner)
     }
 
     /// Show `style`, keeping the selection where it still exists; at first

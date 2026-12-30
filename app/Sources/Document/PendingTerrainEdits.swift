@@ -27,6 +27,17 @@ final class PendingTerrainEdits {
         entries.removeAll { $0.edit == nil || $0.edit === edit }
     }
 
+    /// Return or Tab in a Studio style field accepts that field alone.
+    /// Save and Close continue to validate the entire document below.
+    fileprivate func submit(_ field: PendingTerrainEdit) throws {
+        guard !flushing else { throw PendingTerrainEditError.reentrantFlush }
+        guard let prepared = field.prepare() else { return }
+        flushing = true
+        defer { flushing = false }
+        try prepared.validate()
+        try prepared.accept()
+    }
+
     /// Validate every terrain editor before accepting any edit, including the
     /// legacy inspectors. Registration changes during validation/legacy flush
     /// require another attempt; a writer must not pass an unvalidated draft.
@@ -105,6 +116,10 @@ final class PendingTerrainEdit {
         revision &+= 1
         if pendingRegistration == nil { pendingRegistration = owner.pendingState?.register() }
         owner.add(self)
+    }
+
+    func submitField() throws {
+        try owner?.submit(self)
     }
 
     func flush() throws {

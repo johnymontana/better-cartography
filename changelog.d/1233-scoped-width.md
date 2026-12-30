@@ -1,0 +1,1 @@
+Review stroke width changes for a whole layer, all exact name matches or selected features. The inspector shows the feature count and preserves the old width for other features. An ambiguous selection or changed rule requires a new review.

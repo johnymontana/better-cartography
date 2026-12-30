@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import CartoEngine
 import Observation
 import SwiftUI
 
@@ -7,7 +8,15 @@ import SwiftUI
 @MainActor @Observable
 final class InspectorPresentationContext {
     weak var document: MapDocument?
-    private(set) var incarnation: String
+    // Save As adopts a new file identity but shares native editing history.
+    // A read/revert creates a distinct history even for identical project IDs.
+    private var history: DocumentLifecycleControl
+    var editorID: String { history.incarnationId() }
+    func acceptsEditor(_ id: String?) -> Bool {
+        guard let document, id == editorID else { return false }
+        let current = document.engine.documentLifecycleControl()
+        return !current.isClosed() && current.sharesHistoryWith(other: history)
+    }
     #if CARTO_MAC_UI_SMOKE
     var smokeAppearance: CartoAccessibilityPreviewOptions?
     #endif
@@ -15,6 +24,9 @@ final class InspectorPresentationContext {
     private var pendingFields: Set<UUID> = []
     private var initialLoadClaimed = false
     var hasPendingFields: Bool { !pendingFields.isEmpty }
+    // A rejected style retains its owner and Discard action even if
+    // Undo temporarily removes the selected raster.
+    var pendingRasterID: String?
     private(set) var pendingLayerID: String?
     func setPending(_ id: UUID, _ pending: Bool) {
         if pending {
@@ -33,15 +45,16 @@ final class InspectorPresentationContext {
     var dismissFocus: (() -> Void)?
 
     init(document: MapDocument) {
-        self.document = document; incarnation = document.engine.documentLifecycleControl().incarnationId()
+        self.document = document
+        history = document.engine.documentLifecycleControl()
     }
     func refreshBinding() {
         guard let document else { return }
-        let current = document.engine.documentLifecycleControl().incarnationId()
-        guard current != incarnation else { return }
+        let current = document.engine.documentLifecycleControl()
+        guard !current.sharesHistoryWith(other: history) else { return }
         // Read/replacement explicitly retires drafts. Identical formatted values
         // must not leave the prior incarnation's raw text or typing Undo visible.
-        pendingFields.removeAll(); pendingLayerID = nil; incarnation = current
+        pendingFields.removeAll(); pendingLayerID = nil; pendingRasterID = nil; history = current
     }
     func withoutImplicitCommit(_ body: () -> Void) {
         moving = true

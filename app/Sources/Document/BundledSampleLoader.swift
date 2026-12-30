@@ -7,6 +7,13 @@ import Foundation
 /// untitled document is returned to the Welcome window for presentation.
 @MainActor
 enum BundledSampleLoader {
+    /// Generated alongside the exact template by prepare-beta-sample.py.
+    static func preview(bundle: Bundle = .main) -> NSImage? {
+        guard let url = bundle.url(forResource: "Tetons Reference", withExtension: "png", subdirectory: "Samples")
+        else { return nil }
+        return NSImage(contentsOf: url)
+    }
+
     static func makeDocument(bundle: Bundle = .main) async throws -> MapDocument {
         guard let sample = bundle.url(forResource: "Tetons", withExtension: "bcarto", subdirectory: "Samples") else {
             throw failure(detail: "The bundled Tetons sample is missing. Reinstall Better Cartography, or choose New Map or Open Map to continue with your own files.")

@@ -34,6 +34,39 @@ pub use feature_overrides::{RuleSymbol, rule_symbol, rule_symbol_with_geometry};
 // Legend samples drawn by this module's symbol drawer (#856).
 pub(crate) mod legend_sample;
 
+/// The inspector uses the legend's synthetic feature, not a second symbol
+/// implementation. The 208 × 32 point sample is rasterized at 2×. Labels
+/// require a placement scene and SQL uses the legend's constant fallbacks.
+pub fn symbol_sample_png(
+    layer: carto_core::LayerId,
+    symbol: &carto_core::Symbol,
+    assets: &carto_core::Assets,
+) -> Result<Option<Vec<u8>>, crate::RenderError> {
+    let mut root = legend_sample::sample_items(symbol, assets, 192., 24., layer, None);
+    let Some([x0, y0, x1, y1]) = crate::effects::content_bounds(&root.items) else {
+        return Ok(None);
+    };
+    // Include the synthetic feature as well as the ink. A single offset
+    // stroke should still move relative to the sample centre. Uniformly
+    // reduce large treatments instead of cropping an outer pass.
+    let left = x0.min(0.);
+    let top = y0.min(0.);
+    let right = x1.max(192.);
+    let bottom = y1.max(24.);
+    let s = 2.0_f32.min(408. / (right - left)).min(60. / (bottom - top));
+    let tx = 208. - (left + right) * s * 0.5;
+    let ty = 32. - (top + bottom) * s * 0.5;
+    if s <= 0. || !tx.is_finite() || !ty.is_finite() {
+        return Ok(None);
+    }
+    root.transform = [s, 0., 0., s, tx, ty];
+    let list = carto_core::display_list::DisplayList {
+        root,
+        ..Default::default()
+    };
+    crate::raster::render_png(&list, 416, 64, None).map(Some)
+}
+
 use crate::export_admission::ExportSceneAdmission;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -1200,7 +1233,7 @@ fn build_fragment_turned(
     // entirely for this layer. Outside a named range or on a stale source,
     // preserve the complete original coverage, including protected keys.
     let generalized = if !layer.coverage.is_empty() {
-        layer.coverage.iter().find(|v|style.generalize && v.settings.matches(scale_denominator)).and_then(|v|{
+        carto_core::coverage::at_scale(&layer.coverage, scale_denominator).filter(|_|style.generalize).and_then(|v|{
             if db.coverage_current(table,geometry_column,&source_crs,v).unwrap_or(false){
                 Some(v.table.clone())
             }else{
@@ -1239,6 +1272,28 @@ fn build_fragment_turned(
     // Per-feature overrides (#876), by rowid; none read for a layer without.
     let mut overrides =
         feature_overrides::by_rowid(db, layer, table, tile_filter.is_some(), &mut warnings)?;
+    if let Some(variant) = layer
+        .coverage
+        .iter()
+        .find(|v| Some(v.table.as_str()) == generalized.as_deref() && !v.drawings.is_empty())
+    {
+        // Resolve only the reviewed scale's keys. Explicit layer and frame
+        // paths win, even when they are indexed by a different column.
+        let mut keys = Vec::new();
+        db.reserve_export_row_storage(&mut keys, variant.drawings.len())?;
+        keys.extend(variant.drawings.keys().map(String::as_str));
+        let existing: HashSet<_> = overrides.paths.iter().map(|(id, _)| *id).collect();
+        for (key, row, count) in
+            db.feature_key_counts(table, Some(&variant.settings.key_column), &keys)?
+        {
+            if count == 1
+                && !existing.contains(&row)
+                && let Some(path) = variant.drawings.get(&key)
+            {
+                overrides.paths.push((row, path));
+            }
+        }
+    }
     let edit_paths = carto_data::style_query::RepresentationQuery::for_table(
         db,
         &source,

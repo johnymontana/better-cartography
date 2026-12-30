@@ -129,6 +129,92 @@ fn hits(item: &PathItem, probe: &Path) -> bool {
     ) && overlaps(&outline.detach())
 }
 
+/// Bounding box of the painted parts of a selection, in display points.
+/// Visit the same feature-tagged paths as the picker. A source envelope
+/// would include suppressed marks and miss representation displacements.
+pub fn painted_bounds(
+    list: &DisplayList,
+    size: [u32; 2],
+    selected: impl Fn(FeatureRef) -> bool,
+) -> Option<[f64; 4]> {
+    fn collect(
+        group: &Group,
+        parent: &Matrix,
+        clip: &Path,
+        selected: &impl Fn(FeatureRef) -> bool,
+        bounds: &mut skia_safe::Rect,
+    ) {
+        if group.opacity <= 0. {
+            return;
+        }
+        let matrix = Matrix::concat(parent, &sk_matrix(&group.transform));
+        let clipped;
+        let clip = if let Some(mask) = &group.clip {
+            let Some(region) = clip.op(&sk_path(mask).with_transform(&matrix), PathOp::Intersect)
+            else {
+                return;
+            };
+            if region.is_empty() {
+                return;
+            }
+            clipped = region;
+            &clipped
+        } else {
+            clip
+        };
+        for item in &group.items {
+            match item {
+                Item::Group(child) => collect(child, &matrix, clip, selected, bounds),
+                Item::Path(item) if item.feature.is_some_and(selected) => {
+                    let mut include = |ink: &Path| {
+                        let ink = ink.with_transform(&matrix);
+                        if ink.bounds().intersects(clip.bounds())
+                            && let Some(part) = ink.op(clip, PathOp::Intersect)
+                        {
+                            bounds.join(part.bounds());
+                        }
+                    };
+                    let path = sk_path(&item.path);
+                    if item.fill.as_ref().is_some_and(visible_ink) {
+                        include(&path);
+                    }
+                    if let Some(stroke) = item
+                        .stroke
+                        .as_ref()
+                        .filter(|s| s.is_drawn() && visible_ink(&s.paint))
+                    {
+                        let mut outline = PathBuilder::new();
+                        if path_utils::fill_path_with_paint(
+                            &path,
+                            &stroke_shape_paint(stroke),
+                            &mut outline,
+                            None,
+                            None::<Matrix>,
+                        ) {
+                            include(&outline.detach());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let clip = Path::rect(
+        skia_safe::Rect::from_xywh(0., 0., size[0] as f32, size[1] as f32),
+        None,
+    );
+    let mut bounds = skia_safe::Rect::default();
+    collect(
+        &list.root,
+        &Matrix::default(),
+        &clip,
+        &selected,
+        &mut bounds,
+    );
+    (!bounds.is_empty())
+        .then(|| [bounds.left, bounds.top, bounds.right, bounds.bottom].map(f64::from))
+}
+
 fn visible_ink(paint: &Paint) -> bool {
     paint.gradient.as_ref().map_or_else(
         || paint.color.a != 0,
@@ -196,5 +282,12 @@ mod tests {
         assert_eq!(pick(None, [81., 15.]), Some(0)); // outside translated clip
         assert_eq!(pick(Some("front"), [81., 15.]), None);
         assert_eq!(pick(Some("different"), [25., 15.]), None);
+        let bounds = |id| painted_bounds(&scene, [78, 98], |f| f == feature(id));
+        assert_eq!(bounds(1), Some([20., 5., 78., 45.]));
+        // The final dash ends at local x=50. Its round cap contributes
+        // half the stroke width before the 20-point group translation.
+        assert_eq!(bounds(2), Some([20., 13., 72., 17.]));
+        assert_eq!(bounds(3), None);
+        assert_eq!(bounds(99), None);
     }
 }

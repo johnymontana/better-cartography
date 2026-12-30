@@ -27,6 +27,9 @@ impl LocalIntakeJob {
     pub fn inspect(&self) -> Result<String, EngineError> {
         serde_json::to_string(&self.stop.inspect(&self.path)?).map_err(failed)
     }
+    pub fn worksheet_names(&self) -> Result<Vec<String>, EngineError> {
+        Ok(self.stop.worksheet_names(&self.path)?)
+    }
     pub fn inspect_sheet(&self, options: String) -> Result<String, EngineError> {
         let options = serde_json::from_str(&options).map_err(failed)?;
         serde_json::to_string(&self.stop.inspect_with(&self.path, Some(&options))?).map_err(failed)

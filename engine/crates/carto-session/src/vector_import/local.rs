@@ -33,6 +33,12 @@ impl LocalStop {
     pub fn inspect(&self, path: &Path) -> Result<LocalReport, SessionError> {
         self.inspect_with(path, None)
     }
+    pub fn worksheet_names(&self, path: &Path) -> Result<Vec<String>, SessionError> {
+        let names = LocalFile::worksheet_names(path, &self.token)?;
+        self.check()?;
+        Ok(names)
+    }
+
     pub fn inspect_with(
         &self,
         path: &Path,

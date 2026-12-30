@@ -249,10 +249,12 @@ struct Journey {
         try menu("Window", "Welcome")
         let welcome = try XCTUnwrap(NSApp.windows.first { $0.windowController is WelcomeWindowController })
         try capture(welcome, "welcome")
-        let content = try XCTUnwrap(welcome.contentView)
-        let button = try XCTUnwrap(find(content) { (button: NSButton) in button.title == "Open Sample" })
-        guard button.isEnabled else { throw Failure("Open Sample is disabled") }
-        button.performClick(nil)
+        // Exercise the actual default action without depending on whether
+        // SwiftUI implements the control as an NSButton subview.
+        let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: welcome.windowNumber,
+            context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        guard welcome.performKeyEquivalent(with: key) else { throw Failure("Welcome did not accept Return") }
         let manager = NSDocumentController.shared
         try await wait("Open Sample did not display the Tetons map") {
             manager.documents.count == 1 && manager.documents.first?.windowForSheet?.isVisible == true
@@ -425,10 +427,24 @@ struct Journey {
         guard !sample.isDocumentEdited else { throw Failure("Save left uncommitted edits") }
         sample.close()
         try await wait("Closing the original map") { manager.documents.isEmpty }
-        let (opened, alreadyOpen) = try await manager.openDocument(withContentsOf: url, display: true)
-        let reopened = try XCTUnwrap(opened as? MapDocument)
+        // #76 opens a fresh untitled copy. After the first save, the actual
+        // package must be reachable through Welcome without a second file picker.
+        try menu("Window", "Welcome")
+        let recent = try XCTUnwrap(welcome.windowController as? WelcomeWindowController)
+        try await wait("Saved sample did not appear in Welcome") {
+            recent.model.refreshRecents()
+            return recent.model.recentMaps.contains { $0.standardizedFileURL.path == url.standardizedFileURL.path }
+        }
+        let entry = try XCTUnwrap(recent.model.recentMaps.first { $0.standardizedFileURL.path == url.standardizedFileURL.path })
+        let request = try XCTUnwrap(recent.model.openRecent(entry))
+        await request.value
+        XCTAssertNil(recent.model.problem)
+        XCTAssertFalse(welcome.isVisible)
+        XCTAssertEqual(manager.documents.count, 1)
+        let reopened = try XCTUnwrap(manager.documents.first as? MapDocument)
         defer { reopened.close() }
-        guard !alreadyOpen, reopened !== sample, reopened.engine.documentId() == identity,
+        guard reopened.fileURL?.standardizedFileURL.path == url.standardizedFileURL.path,
+              reopened !== sample, reopened.engine.documentId() == identity,
               reopened.state.layers.contains(where: { $0.id == lakes.id && $0.opacity == 0.5 }),
               reopened.state.layers.contains(where: { $0.id == contours.id && $0.parentId == group }),
               try reopened.engine.terrainSurfaceRecipe(layerId: group)?.contourIntervalM == 100 else {
@@ -1078,8 +1094,28 @@ struct Journey {
         try write(NSBitmapImageRep(cgImage: image), name)
     }
 
+    func focusForMenu(_ window: NSWindow) async throws {
+        // On a developer desktop Xcode can start the isolated smoke host
+        // in the background. Ask Launch Services to foreground this exact
+        // instance. Do not bypass the menu's native enablement or target.
+        if !NSApp.isActive {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            config.createsNewApplicationInstance = false
+            let app = try await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config)
+            guard app.processIdentifier == ProcessInfo.processInfo.processIdentifier else {
+                throw Failure("Expected the isolated smoke host")
+            }
+        }
+        window.makeKeyAndOrderFront(nil)
+        try await wait("Studio document must own the menu", timeout: .seconds(30)) {
+            NSApp.keyWindow === window && window.attachedSheet == nil
+        }
+    }
+
     func export(_ document: MapDocument) async throws {
         let window = try XCTUnwrap(document.windowForSheet)
+        try await focusForMenu(window)
         try menu("File", "Export…")
         try await wait("Export Map sheet") { window.attachedSheet?.isVisible == true }
         let sheet = try XCTUnwrap(window.attachedSheet)
@@ -1141,22 +1177,7 @@ private extension Journey {
         let selected = document.state.selectedLayerIDs
         let history = document.undoManager?.undoActionName
         let center = try XCTUnwrap(controller.catalogWorkspace?.mapCenter)
-        // On a developer desktop Xcode can start the isolated smoke host
-        // in the background. Ask Launch Services to foreground this exact
-        // instance. Do not bypass the menu's native enablement or target.
-        if !NSApp.isActive {
-            let config = NSWorkspace.OpenConfiguration()
-            config.activates = true
-            config.createsNewApplicationInstance = false
-            let app = try await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config)
-            guard app.processIdentifier == ProcessInfo.processInfo.processIdentifier else {
-                throw Failure("Expected the isolated smoke host")
-            }
-        }
-        window.makeKeyAndOrderFront(nil)
-        try await wait("Studio document must own the View menu", timeout: .seconds(30)) {
-            NSApp.keyWindow === window && window.attachedSheet == nil
-        }
+        try await focusForMenu(window)
         try await captureStudio(window, "studio-workbench")
         try menu("View", "Drawing Board")
         guard controller.studio.mode == .drawing && !controller.isLayersVisible else {

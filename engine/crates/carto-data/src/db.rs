@@ -1452,6 +1452,49 @@ impl Database {
         }
     }
 
+    /// Materialize values in a private candidate, before ALTER can change
+    /// expression semantics. The approved values are retained for Redo.
+    pub fn snapshot_column_values(
+        &self,
+        table: &str,
+        expr: &str,
+        data_type: &str,
+        snapshot: &str,
+    ) -> Result<(i64, i64, i64), DataError> {
+        if !snapshot.starts_with("__carto_undo_")
+            || self
+                .describe(table)?
+                .iter()
+                .any(|c| c.name.eq_ignore_ascii_case("rowid"))
+        {
+            return Err(refusal(
+                "The table must expose its original feature identifiers.",
+            ));
+        }
+        self.check_column_expr(table, expr, Some(data_type))?;
+        let query = format!(
+            "SELECT rowid AS fid, ({expr}\n) AS v FROM {}",
+            quote_ident(table)
+        );
+        one_select(self.parser()?, &query, 0, &[table])?;
+        let snapshot = quote_ident(snapshot);
+        self.execute_batch(&format!("CREATE TABLE {snapshot} AS {query}"))?;
+        let counts=format!("SELECT count(*),count(*) FILTER(WHERE v IS NULL),
+            count(*) FILTER(WHERE v IS NOT NULL AND TRY_CAST(v AS {data_type}) IS NULL),count(DISTINCT fid)
+            FROM {snapshot}");
+        let (rows, nulls, failed, distinct): (i64, i64, i64, i64) = self.run(|conn| {
+            conn.query_row(&counts, [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })
+        })?;
+        if rows != distinct || self.row_count(table)? != rows {
+            return Err(refusal(
+                "Use an expression with one result for each feature.",
+            ));
+        }
+        Ok((rows, nulls, failed))
+    }
+
     /// Refuse attribute types whose UPDATE can replace rows and change the
     /// feature IDs used by selections and label overrides. Shared by joins
     /// and field-calculator commands, including undo of a deleted column.

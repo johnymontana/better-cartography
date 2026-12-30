@@ -584,6 +584,32 @@ extension AgentProposalTests {
         #expect(document.engine.listLayers().first { $0.id == other }?.opacity == 0.2)
         #expect(document.engine.listLayers().first { $0.id == layer }?.opacity == 0.5)
     }
+    @Test func riversQuestionCannotAuthorizeLakesProposal() async throws {
+        let (document, rivers, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let manager = try #require(document.undoManager)
+        manager.beginUndoGrouping()
+        document.importFile(at: directory.appendingPathComponent("trail.geojson"))
+        manager.endUndoGrouping()
+        let lakes = try #require(document.engine.listLayers().first { $0.id != rivers }).id
+        document.state.selectedLayerIDs = [rivers]
+        let subject = StudioAskSubject(document: document, layout: nil)
+        #expect(subject.matches(document) && subject.targets == [rivers])
+        let before = try document.engine.projectJson()
+        let reply = try stageCompletion(document, layer: lakes, id: "lakes-instead")
+        let request = ProposalRequestContext(humanRequest: "What is selected?", runID: reply.key.runID,
+            documentID: subject.payload.documentID, incarnation: subject.incarnation, targetLayerIDs: try #require(subject.targets))
+        let model = document.proposalModel
+        model.accept(reply, expectedIncarnation: subject.incarnation, context: request)
+        try await settle(model)
+        #expect(model.requiredTargetsMismatch && !model.canApply && model.isOutOfDate)
+        await model.apply()
+        #expect(try document.engine.projectJson() == before)
+        #expect(document.state.selectedLayerIDs == [rivers])
+        await model.discard()
+        #expect(!model.requiredTargetsMismatch)
+    }
+
     @Test func capturedHumanContextKeepsStableTargetsAndRejectsForeignRunAndIncarnation() async throws {
         let (document, layer, directory) = try fixture()
         defer { document.close(); try? FileManager.default.removeItem(at: directory) }
@@ -640,6 +666,17 @@ extension AgentProposalTests {
         field.keyDown(with: try composerKey(36, "\r", modifiers: [.command], window: window))
         #expect(document.engine.revision() == revision && proposal.hasProposal)
         window.makeFirstResponder(controller.canvas?.view)
+        // A retained proposal is not necessarily visible. Escape leaves it
+        // recoverable without granting a hidden comparison shortcut authority.
+        let apply = NSMenuItem(title: "Apply", action: #selector(MapWindowController.applyAssistantProposal(_:)), keyEquivalent: "")
+        #expect(!controller.validateMenuItem(apply))
+        controller.toggleAssistantComparison(nil)
+        #expect(proposal.showingAfter == comparison)
+        controller.applyAssistantProposal(nil)
+        await Task.yield()
+        #expect(proposal.hasProposal && !proposal.isBusy && document.engine.revision() == revision)
+        proposal.showCard()
+        #expect(controller.validateMenuItem(apply))
         controller.applyAssistantProposal(nil)
         let deadline = ContinuousClock.now + .seconds(15)
         while (proposal.isBusy || !proposal.hasAppliedCard), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }

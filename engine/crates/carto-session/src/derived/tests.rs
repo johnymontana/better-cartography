@@ -1109,6 +1109,180 @@ fn coverage_variants_preserve_shared_edges_and_authoritative_source() {
     assert_eq!(rendered.matches(" data-id=").count(), 2);
     assert_eq!(raw_detail, svg(&s, 25.4));
     assert!(initial.stale.is_empty());
+    // Inspect the actual simplified ring, then move an exterior corner at
+    // 1:10,000. The second scale and authoritative database must not move.
+    use crate::{AnchorAction, AnchorEdit, AnchorQuery, AnchorSelector, AnchorSurface};
+    use carto_core::feature_override::SourcePath;
+    s.project.view.extent = carto_core::Bbox::new(-1260., -1265., 1280., 1275.);
+    let surface = AnchorSurface::Map {
+        width: 720,
+        height: 720,
+    };
+    let west = s.feature_geometry_inspect_row(&id, 0, None).unwrap();
+    let read = |s: &Session| {
+        s.feature_anchor_inspect(AnchorQuery {
+            surface: surface.clone(),
+            selector: AnchorSelector::Feature {
+                layer_id: id.clone(),
+                key: west.key.clone(),
+            },
+        })
+        .unwrap()
+        .unwrap()
+    };
+    let start = read(&s);
+    assert_eq!(start.drawn_display.vertex_count(), 5);
+    assert_eq!(start.source_display.vertex_count(), 9);
+    let SourcePath::Polygon(rings) = &start.drawn_display else {
+        panic!()
+    };
+    let (vertex, point) = rings[0]
+        .iter()
+        .enumerate()
+        .find(|(_, p)| p[0] < 359. && p[1] < 360.)
+        .unwrap();
+    let edit = |s: &Session, action: AnchorAction| {
+        let inspection = read(s);
+        let scale = inspection.drawing.unwrap();
+        assert_eq!(scale.name, "Overview");
+        assert_eq!(scale.key, "west");
+        AnchorEdit {
+            surface: surface.clone(),
+            layer_id: id.clone(),
+            key: west.key.clone(),
+            document_id: west.document_id.clone(),
+            revision: s.revision(),
+            base_hash: west.base_hash.clone(),
+            drawing_token: Some(scale.token),
+            action,
+        }
+    };
+    let shift = edit(
+        &s,
+        AnchorAction::Move {
+            vertex: vertex as u32,
+            point: [point[0] - 12., point[1]],
+            snap_radius: 0.,
+        },
+    );
+    let mut missing = shift.clone();
+    missing.drawing_token = None;
+    assert!(s.feature_anchor_edit(missing).is_err());
+    let mut resized = shift.clone();
+    resized.surface = AnchorSurface::Map {
+        width: 72,
+        height: 72,
+    };
+    assert!(s.feature_anchor_edit(resized).is_err());
+    let change = s.feature_anchor_edit(shift).unwrap();
+    assert_eq!(change.scope, "scale:Overview");
+    assert!(change.changed);
+    let displaced = svg(&s, 2540.);
+    assert_ne!(displaced, rendered);
+    assert_eq!(raw_detail, svg(&s, 25.4));
+    assert_eq!(snapshot(&s), basis);
+    assert!(
+        s.feature_geometry_get(&id, &west.key, None)
+            .unwrap()
+            .representation
+            .is_none()
+    );
+    let moved = read(&s);
+    assert_ne!(moved.drawn_display, start.drawn_display);
+    assert_eq!(moved.source_display, start.source_display);
+    let moved_url = dir.path().join("shift.bcarto");
+    s.save_package(&moved_url).unwrap();
+    let mut reopened = Session::open_package(&moved_url).unwrap();
+    assert_eq!(svg(&reopened, 2540.), displaced);
+    assert_eq!(svg(&reopened, 25.4), raw_detail);
+    assert_eq!(snapshot(&reopened), basis);
+    // A frame can override its inherited scale drawing. Resetting a second
+    // time must not bring that drawing back.
+    let page = reopened
+        .add_page(serde_json::from_value(json!({"size_pt":[240.,240.]})).unwrap())
+        .unwrap()
+        .id
+        .to_string();
+    let frame = reopened
+        .add_frame(
+            &page,
+            serde_json::from_value(json!({
+                "at_pt":[20.,20.],"size_pt":[200.,200.],"center":[10.,5.],
+                "scale_denominator":10000.,"rotation_deg":0.
+            }))
+            .unwrap(),
+        )
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    let frame_surface = AnchorSurface::Frame {
+        page_id: page,
+        frame_id: frame,
+    };
+    let probe = |s: &Session| {
+        s.feature_anchor_inspect(AnchorQuery {
+            surface: frame_surface.clone(),
+            selector: AnchorSelector::Feature {
+                layer_id: id.clone(),
+                key: west.key.clone(),
+            },
+        })
+        .unwrap()
+        .unwrap()
+    };
+    let reset_frame = |s: &Session| AnchorEdit {
+        surface: frame_surface.clone(),
+        layer_id: id.clone(),
+        key: west.key.clone(),
+        document_id: s.document_id().to_string(),
+        revision: s.revision(),
+        base_hash: west.base_hash.clone(),
+        drawing_token: None,
+        action: AnchorAction::Reset,
+    };
+    assert_ne!(
+        probe(&reopened).drawn_display,
+        probe(&reopened).source_display
+    );
+    assert!(
+        reopened
+            .feature_anchor_edit(reset_frame(&reopened))
+            .unwrap()
+            .changed
+    );
+    assert_eq!(
+        probe(&reopened).drawn_display,
+        probe(&reopened).source_display
+    );
+    assert!(
+        !reopened
+            .feature_anchor_edit(reset_frame(&reopened))
+            .unwrap()
+            .changed
+    );
+    assert_eq!(
+        probe(&reopened).drawn_display,
+        probe(&reopened).source_display
+    );
+    assert_eq!(svg(&reopened, 2540.), displaced);
+    let mut edge = initial.variants[0].clone();
+    edge.settings.max_scale = 10_000.;
+    assert!(
+        carto_core::coverage::at_scale(std::slice::from_ref(&edge), 10_000.000_000_000_09)
+            .is_some()
+    );
+    assert!(carto_core::coverage::at_scale(&[edge], 10_000.1).is_none());
+    drop(reopened);
+    s.feature_anchor_edit(edit(&s, AnchorAction::Reset))
+        .unwrap();
+    assert_eq!(svg(&s, 2540.), rendered);
+    s.undo().unwrap();
+    assert_eq!(svg(&s, 2540.), displaced);
+    s.redo().unwrap();
+    assert_eq!(svg(&s, 2540.), rendered);
+    assert_eq!(inspect(&s).variants, initial.variants);
+
     let result = quote_ident(&initial.variants[0].table);
     let areas = format!(
         "SELECT system.main.min(system.main.ST_Area(__carto_geom)),system.main.max(system.main.ST_Area(__carto_geom)),system.main.ST_Area(system.main.ST_CoverageUnion(system.main.list(__carto_geom))) FROM {result}"
