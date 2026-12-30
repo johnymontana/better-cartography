@@ -92,11 +92,16 @@ struct CatalogPlanForm: View {
     var recordLicence: (() -> Void)? = nil
     /// A STAC dataset's model (#347): the Imagery section edits its choices.
     var imagery: CatalogSearchModel? = nil
-    @State private var draftName = ""
+    /// The inspector can disappear before Return. A keystroke edits only
+    /// the plan inputs and invalidates the old Add authorization immediately.
+    var nameInput: Binding<String> {
+        Binding(get: { layerName ?? "" }, set: { layerName = $0.isEmpty ? nil : $0 })
+    }
 
     var body: some View {
         Form {
             Section("Acquisition Plan") {
+                if isPlanning { Label("Updating plan…", systemImage: "clock").font(.caption) }
                 LabeledContent("Source", value: plan.title)
                 LabeledContent("Release", value: CatalogText.release(plan.release))
                 LabeledContent("Area", value: plan.area.kind.title)
@@ -116,9 +121,8 @@ struct CatalogPlanForm: View {
                 LabeledContent("Result", value: Self.result(plan, isRaster: isRaster))
                 if let rule = Self.areaRuleRow(plan, isRaster: isRaster) { LabeledContent("Area rule", value: rule) }
                 LabeledContent("New layer") {
-                    TextField("New layer", text: $draftName, prompt: Text(plan.layerName))
+                    TextField("New layer", text: nameInput, prompt: Text(plan.layerName))
                         .labelsHidden().multilineTextAlignment(.trailing)
-                        .onSubmit { layerName = draftName.isEmpty ? nil : draftName }
                 }
             }
             if let imageryLayer { CatalogImageryOptionsView(layer: imageryLayer, plan: plan.ogcImagery, request: ogcImagery) }
@@ -170,7 +174,9 @@ struct CatalogPlanForm: View {
                     Text(attribution).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 if let rights = plan.rights {
-                    ForEach(Array(rights.rows.enumerated()), id: \.offset) { _, row in
+                    // Form flattens the rows in this section. Keep the six
+                    // fixed right names distinct from numeric blocker offsets.
+                    ForEach(rights.rows, id: \.0) { row in
                         LabeledContent(row.0, value: row.1)
                     }
                     if let notice = rights.notice {
@@ -197,9 +203,6 @@ struct CatalogPlanForm: View {
             }
         }
         .formStyle(.grouped)
-        .opacity(isPlanning ? 0.6 : 1)
-        .onAppear { draftName = layerName ?? "" }
-        .onChange(of: plan.datasetId) { draftName = layerName ?? "" }
     }
 
     /// Board 04's "Buffer of …" under the area's title (#778).

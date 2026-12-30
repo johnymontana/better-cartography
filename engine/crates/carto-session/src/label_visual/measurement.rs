@@ -245,6 +245,9 @@ pub(super) fn measure(
                         layer_id,
                         feature_id: label.feature.feature_id,
                         text: label.text,
+                        // The offscreen preview must round-trip exactly through
+                        // label.placed.list. Picking data belongs only to a live canvas.
+                        source: None,
                         quad: label.quad,
                         anchor: label.anchor,
                         rotation_deg: label.rotation_deg,
