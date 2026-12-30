@@ -61,7 +61,10 @@ final class RecordingLauncher: CatalogAcquisitionLauncher {
     var planJSONs: [String] { runs.withLock { $0.map(\.json) } }
     var planIds: [String] { runs.withLock { $0.map(\.id) } }
     func run(planJson: String, planId: String) throws -> String {
-        runs.withLock { $0.append((planJson, planId)) }; return "job-1"
+        runs.withLock { entries in
+            entries.append((planJson, planId))
+            return "job-\(entries.count)"
+        }
     }
 }
 
