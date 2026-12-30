@@ -149,9 +149,13 @@ struct LayerRefreshSheet: View {
                 ForEach(Array(comparison.conflicts.enumerated()), id: \.offset) { index, field in
                     VStack(alignment: .leading, spacing: 6) {
                         Text("\(field.key) · \(field.column)").fontWeight(.semibold)
-                        LabeledContent("Original", value: field.base ?? "Missing")
-                        LabeledContent("Local", value: field.live ?? "Missing")
-                        LabeledContent("Provider", value: field.candidate ?? "Missing")
+                        Group {
+                            LabeledContent("Original", value: field.base ?? "Missing")
+                            LabeledContent("Local", value: field.live ?? "Missing")
+                            LabeledContent("Provider", value: field.candidate ?? "Missing")
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
                         Picker("Use", selection: Binding(
                             get: { model.choices[index] ?? "" },
                             set: { model.choices[index] = $0 }
@@ -161,6 +165,7 @@ struct LayerRefreshSheet: View {
                             Text("Provider").tag("take_theirs")
                         }
                         .pickerStyle(.segmented)
+                        .accessibilityLabel("Use value for \(field.key) · \(field.column)")
                     }
                 }
             }
