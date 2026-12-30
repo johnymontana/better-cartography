@@ -154,7 +154,13 @@ Use the route owner in the menu table to find the corresponding issue. The PR co
 
 **Shared shortcuts.** Place and Projection share ⇧⌘P. Ungroup and Go to Place share ⇧⌘G. The active editor validates the two pairs. `StudioRouteTests` checks the full menu with projection presets expanded, empty targets and separate map and page windows. `StudioCommandTests` covers first-responder text, sheet and proof boundaries. A catalog or processing task can return to the last editor through any of the three mode commands.
 
-**Delta through 2736b792.** Relative to the original 85 menu declarations, Studio adds Duplicate, Workbench, Drawing Board, Proof Room, Zoom to Selection, Pan Tool, Edit Anchors Tool, Show Activity, Add Scale Bar and Add North Arrow. About and Help now open Studio content. The registration of four projection presets is one inventory row and four separate commands. Q03 and Q04 extend Style and Print Review without changing menu selectors. Test those flows in Publication, DistrictAtlas, Trail and PrintReview (#1438, #1439).
+**Delta through 51a9587e5.** Relative to the original 85 menu declarations, Studio adds Duplicate, Workbench, Drawing Board, Proof Room, Zoom to Selection, Pan Tool, Edit Anchors Tool, Show Activity, Add Scale Bar and Add North Arrow. About and Help now open Studio content. The registration of four projection presets is one inventory row and four separate commands. This gives 95 declarations and 98 commands. Q03 and Q04 add contextual actions without changing menu selectors.
+
+| Context | Action and expected result | Verification |
+| --- | --- | --- |
+| Scope Width in Style, single stroke by name | Park Width keeps the reviewed width in this document. After changing ink, Refresh Width… on the original editable layer must recheck the targets and preserve the new ink. Discard remains available if the target disappears. | Publication · #1438 |
+| Title comparison during preparation | Stop Preview leaves the page unchanged. Retry Preview requires an attached, current manual proposal with no available preview. A stale proposal cannot apply. | Publication · #1438 |
+| Print Review with limited preview memory | Retry full resolution retries both reduced previews together. Check the sheet, plate detail and overprint sampler at the same scale. Try Again retries a failed preview. Export resolution stays unchanged. | PrintReview, DistrictAtlas, Trail · #1438 #1439 |
 
 **Keys scoped to the current presentation.** The sheet or focused workspace owns these actions while it is visible. Check the enabled state before and after changing focus.
 
