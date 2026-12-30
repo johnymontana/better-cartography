@@ -973,6 +973,8 @@ public actor AgentRunner {
             guard context?.id == runID, context?.epoch == epoch else { return }
             if monitor.snapshot.stopped || error is CancellationError {
                 await finish(stage: Self.haltedStage(monitor.snapshot), message: monitor.snapshot.reason ?? "The generation was cancelled.")
+            } else if error as? ProviderError == .contextExceeded {
+                await finish(stage: .failed, message: ProviderError.contextRecovery)
             } else {
                 await finish(stage: .failed, message: "The run could not continue: \(error.localizedDescription)")
             }
@@ -1097,7 +1099,9 @@ public actor AgentRunner {
             // FoundationModels can report an empty response as a parsing failure.
             // Retain the real error and give the same factual recovery as a clean
             // empty SDK end; neither path can erase earlier action receipts.
-            await finish(stage: .failed, message: "The provider could not complete the turn: \(generationError)" + (noAnswer ? " " + noAnswerMessage : ""))
+            let message = generationError == .contextExceeded ? ProviderError.contextRecovery
+                : "The provider could not complete the turn: \(generationError)"
+            await finish(stage: .failed, message: message + (noAnswer ? " " + noAnswerMessage : ""))
             return
         }
         let bad = snapshot.completions.contains { completion in
