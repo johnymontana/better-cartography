@@ -205,3 +205,37 @@ fn layout_proposal_checks_scope_locks_new_pins_and_same_value_rewrites() {
     assert_eq!(rows[1].revert_state, ProposalRowRevertState::Conflict);
     assert_eq!(rows[0].revert_state, ProposalRowRevertState::Available);
 }
+
+#[test]
+fn registered_detail_uses_reviewed_scene_and_union_of_trim_boxes() {
+    let _guard = tests::proposal_test_guard();
+    let (mut s, page, title, _) = fixture();
+    let mut spec = request(&s, title);
+    spec.alternative_steps = Some(vec![ChangeStep {
+        operation: "page.setup.set".into(),
+        arguments: json!({"page_id": page, "patch":{"size_pt":[420,200]}}),
+    }]);
+    s.begin_proposal(spec).unwrap();
+    s.preview_proposal("layout", options()).unwrap();
+    let owner = s.agent_document_control().incarnation_id().to_string();
+    let control = carto_terrain::TerrainReadControl::new(128 << 20).unwrap();
+    let capture = |variant| {
+        s.capture_page_detail(&owner, s.revision(), "layout", &page.to_string(), variant)
+            .unwrap()
+    };
+    let a = capture("A");
+    let b = capture("B");
+    assert_eq!(a.bounds, [420., 220.]);
+    assert_eq!(a.generation, b.generation);
+    assert_eq!(b.bounds, a.bounds);
+    let rect = [360, 30, 10, 10];
+    assert_eq!(
+        a.render(rect, 1., &control).unwrap(),
+        [71, 71, 71, 255].repeat(100)
+    );
+    assert_eq!(b.render(rect, 1., &control).unwrap(), [255; 400]);
+    let png = capture("Original")
+        .render_png([0, 0, 300, 100], 2., &control)
+        .unwrap();
+    assert_eq!(&png[16..24], &[0, 0, 1, 44, 0, 0, 0, 100]);
+}

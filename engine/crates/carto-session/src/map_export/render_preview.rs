@@ -95,6 +95,7 @@ pub struct MapPreview {
     pub width: u32,
     pub height: u32,
     pub warnings: Vec<String>,
+    pub(crate) detail: Option<std::sync::Arc<crate::proposal::ProofPage>>,
     payload: Payload,
     // Field order drops owned output buffers before their allocation grant.
     _output: TerrainMemoryReservation,
@@ -109,6 +110,7 @@ impl MapPreview {
     pub(crate) fn layout_page(
         s: &Session,
         page: carto_core::art::PageId,
+        keep_detail: bool,
         width: u32,
         height: u32,
         control: &carto_terrain::TerrainReadControl,
@@ -158,6 +160,11 @@ impl MapPreview {
             width,
             height,
             warnings: vec![],
+            detail: if keep_detail {
+                crate::proposal::ProofPage::retain(dl, [w, h], control)
+            } else {
+                None
+            },
             payload: Payload::Png(png),
             _output: output,
         })
@@ -348,6 +355,7 @@ impl MapExportJob {
                 width,
                 height,
                 warnings,
+                detail: None,
                 payload: Payload::Png(bytes),
                 _output: output,
             })
@@ -491,6 +499,7 @@ impl MapExportJob {
             width,
             height,
             warnings,
+            detail: None,
             payload,
             _output: output,
         })
