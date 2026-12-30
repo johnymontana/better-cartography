@@ -126,6 +126,58 @@ final class CanvasLabelEditor: NSObject {
         }
     }
 
+    private func announce(_ text: String) {
+        guard let window = overlay.window, window.isKeyWindow else { return }
+        NSAccessibility.post(element: window, notification: .announcementRequested,
+            userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+    }
+
+    private func searchRow(_ label: PlacedLabel, at index: Int) -> LabelSearchRow {
+        let layer = document.state.layers.first { $0.id == label.layerId }?.name ?? "Unknown layer"
+        return LabelSearchRow(index: index, name: label.text, layer: layer, feature: label.featureId)
+    }
+
+    func findLabel() {
+        guard let window = overlay.window, window.attachedSheet == nil, drag == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Find a Visible Label"
+        guard current(), let frame, !labels.isEmpty else {
+            alert.informativeText = current() ? "No labels are placed in this view." : "Wait for the map to finish drawing."
+            alert.addButton(withTitle: "OK")
+            present(alert, in: window) { _ in }
+            return
+        }
+        let placed = labels
+        let rows = placed.enumerated().map { searchRow($0.element, at: $0.offset) }
+        let choose = alert.addButton(withTitle: "Select")
+        choose.isEnabled = false
+        alert.addButton(withTitle: "Cancel")
+        var index: Int?
+        let form = StudioLabelSearch(rows: rows) { value in
+            index = value
+            choose.isEnabled = value != nil
+        }
+        let content = NSHostingView(rootView: form)
+        content.frame = CGRect(x: 0, y: 0, width: 364, height: 210)
+        alert.accessoryView = content
+        present(alert, in: window) { editor in
+            guard let index, placed.indices.contains(index),
+                  editor.selectResult(placed[index], at: frame) else {
+                let message = NSAlert()
+                message.messageText = "The visible labels changed."
+                message.informativeText = "Find the label again on the updated map."
+                editor.present(message, in: window) { _ in }
+                return
+            }
+        }
+    }
+
+    func selectResult(_ label: PlacedLabel, at expected: CanvasRegistration) -> Bool {
+        guard current(), frame == expected, drag == nil, labels.contains(label) else { return false }
+        select(label)
+        return true
+    }
+
     func cycle(forward: Bool) -> Bool {
         guard current(), !labels.isEmpty, drag == nil else { return false }
         let index = selected.flatMap { labels.firstIndex(of: $0) } ?? (forward ? -1 : 0)
@@ -242,7 +294,11 @@ final class CanvasLabelEditor: NSObject {
         if document.state.selectedLabel != target { document.state.selectedLabel = target }
         readOverride(for: label)
         drawSelection()
-        overlay.setAccessibilityLabel("Selected label: \(label.text)\(locked ? ", locked" : "")")
+        if let item = panel.subject {
+            let target = searchRow(label, at: 0).spokenTarget
+            let angle = item.angle.formatted(.number.precision(.fractionLength(0...2)))
+            announce("\(target), \(angle) degrees. " + (locked ? "Locked." : "Return edits position and rotation."))
+        }
     }
 
     private func readOverride(for label: PlacedLabel) {
@@ -274,7 +330,12 @@ final class CanvasLabelEditor: NSObject {
         if document.performEngineEdit(action, { engine in
             guard registration() == frame else { return false }
             return try engine.setLabelOverride(layerId: selected.layerId, featureId: selected.featureId, labelOverride: override)
-        }) { suspend() }
+        }) {
+            suspend()
+            let target = searchRow(selected, at: 0).spokenTarget
+            let rotation = override.rotationDeg.map { ", " + $0.formatted(.number.precision(.fractionLength(0...2))) + " degrees" } ?? ""
+            announce("\(action) applied. \(target)\(rotation).")
+        }
     }
 
     private func at(_ point: CGPoint, label: PlacedLabel) -> MapPoint? {

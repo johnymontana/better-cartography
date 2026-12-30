@@ -1,0 +1,1 @@
+- In Drawing Board, press L then F to find a visible label by name, layer or feature ID. Use the arrow keys and Return to select, then Return to edit its baseline and rotation. VoiceOver receives the selected target and committed edit.

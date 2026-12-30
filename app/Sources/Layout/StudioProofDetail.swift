@@ -137,6 +137,54 @@ private struct StudioRegionLoad: Equatable {
     let names: [String]
 }
 
+/// A keyboard alternative to panning. The request is a point on the sheet,
+/// not a replacement for the rendered pixel crop (which clamps at edges).
+struct DetailPosition: View {
+    let page: CGSize
+    let show: (CGPoint) -> Void
+    @State private var x: String
+    @State private var y: String
+    @Environment(\.dismiss) private var dismiss
+
+    init(page: CGSize, target: CGPoint, show: @escaping (CGPoint) -> Void) {
+        self.page = page
+        self.show = show
+        _x = State(initialValue: String(Double(target.x)))
+        _y = State(initialValue: String(Double(target.y)))
+    }
+
+    nonisolated static func resolve(_ x: String, _ y: String, page: CGSize) -> CGPoint? {
+        func point(_ raw: String) -> Double? {
+            let separator = Locale.current.decimalSeparator ?? "."
+            return Double(raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: separator, with: "."))
+        }
+        guard let x = point(x), let y = point(y), x.isFinite, y.isFinite,
+              x >= 0, x <= page.width, y >= 0, y <= page.height else { return nil }
+        return CGPoint(x: x, y: y)
+    }
+
+    var body: some View {
+        let target = Self.resolve(x, y, page: page)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Inspect a Page Point").font(.headline)
+            Text("From top left · \(page.width.formatted()) × \(page.height.formatted()) pt")
+            Grid(alignment: .leading) {
+                GridRow { Text("X, pt"); TextField("From left in points", text: $x).accessibilityLabel("X from left in points") }
+                GridRow { Text("Y, pt"); TextField("From top in points", text: $y).accessibilityLabel("Y from top in points") }
+            }.monospacedDigit()
+            if target == nil { Text("Enter coordinates inside the page.").foregroundStyle(.red) }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Inspect") {
+                    if let target { show(target); dismiss() }
+                }.keyboardShortcut(.defaultAction).disabled(target == nil)
+            }
+        }.padding(20).frame(width: 350)
+    }
+}
+
 struct StudioProofDetail: View {
     let engine: Engine
     let page: LayoutPageSummary
@@ -151,6 +199,8 @@ struct StudioProofDetail: View {
     @Environment(\.displayScale) private var backing
     @State private var cache = StudioDetailCache()
     @State private var center: CGPoint?
+    @State private var enteringPoint = false
+    @State private var announcedVariant: String?
     @State private var zoom = 2.0
     @State private var flip = false
     @State private var fitsPair = false
@@ -185,6 +235,8 @@ struct StudioProofDetail: View {
                     }
                 }.frame(width: 135)
                 Menu("Region") {
+                    Button("Inspect a Page Point…") { enteringPoint = true }
+                    Divider()
                     Button("Top Left") { center = .zero }
                     Button("Top Right") { center = CGPoint(x: sheet.width, y: 0) }
                     if focus != nil { Button("Reviewed Artwork") { center = nil } }
@@ -192,6 +244,13 @@ struct StudioProofDetail: View {
                     Button("Bottom Left") { center = CGPoint(x: 0, y: sheet.height) }
                     Button("Bottom Right") { center = CGPoint(x: sheet.width, y: sheet.height) }
                 }.fixedSize()
+                .sheet(isPresented: $enteringPoint) {
+                    DetailPosition(page: CGSize(width: sheet.width, height: sheet.height),
+                        target: center ?? focus ?? CGPoint(x: sheet.width / 2, y: sheet.height / 2)) { target in
+                            center = target
+                            announcedVariant = nil
+                        }
+                }
                 Spacer()
                 if fitsPair {
                     Toggle("One pane", isOn: $flip).toggleStyle(.button)
@@ -237,9 +296,12 @@ struct StudioProofDetail: View {
                     .frame(width: proxy.size.width, height: proxy.size.height)
                     .onChange(of: visible, initial: true) {
                         session.displayedDetail = visible
-                        guard let visible, let window = NSApp.keyWindow else { return }
+                        guard let visible, visible.variant != announcedVariant,
+                              let window = NSApp.keyWindow,
+                              let doc = window.windowController?.document as? MapDocument, doc.engine === engine else { return }
+                        announcedVariant = visible.variant
                         NSAccessibility.post(element: window, notification: .announcementRequested,
-                            userInfo: [.announcement: "Detail \(visible.variant) ready",
+                            userInfo: [.announcement: "Detail \(visible.variant) ready, \(crop.width) by \(crop.height) pixels.",
                                        .priority: NSAccessibilityPriorityLevel.medium.rawValue])
                     }
                     .onDisappear { session.displayedDetail = nil }
