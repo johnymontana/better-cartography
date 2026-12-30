@@ -115,6 +115,8 @@ pub(super) fn history(
 
 /// Hash rows in bounded blocks. Use WKB to preserve geometry precisely
 /// and bind the review to row order (label overrides can use rowids).
+/// A field named like the table alias takes precedence in to_json, so the
+/// alias must be reserved to ensure all attributes enter the signature.
 pub(super) fn signature(
     db: &Database,
     table: &str,
@@ -125,7 +127,11 @@ pub(super) fn signature(
     let blocks = rows(
         db,
         &format!(
-            "SELECT sha256(string_agg(sha256(CAST(to_json(src) AS VARCHAR) || coalesce(hex(ST_AsWKB(src.{g})), '')), '' ORDER BY src.rowid)) AS digest FROM {t} AS src GROUP BY src.rowid // 512 ORDER BY src.rowid // 512"
+            "SELECT sha256(string_agg(sha256(CAST(to_json(__carto_refresh_row) AS VARCHAR) \
+             || coalesce(hex(ST_AsWKB(__carto_refresh_row.{g})), '')), '' \
+             ORDER BY __carto_refresh_row.rowid)) AS digest \
+             FROM {t} AS __carto_refresh_row GROUP BY __carto_refresh_row.rowid // 512 \
+             ORDER BY __carto_refresh_row.rowid // 512"
         ),
     )?;
     Ok(sha256_hex(&serde_json::to_vec(&blocks)?))
@@ -200,4 +206,13 @@ pub(super) fn records(
                 .and_then(|id| labels.get(&id).cloned()),
         })
         .collect())
+}
+
+#[test]
+fn refresh_signature_covers_every_field_even_when_src_is_null() {
+    let db = Database::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE input AS SELECT NULL::VARCHAR AS src, 1 AS population, ST_Point(1, 2) AS geom").unwrap();
+    let before = signature(&db, "input", "geom").unwrap();
+    db.execute_batch("UPDATE input SET population = 2").unwrap();
+    assert_ne!(signature(&db, "input", "geom").unwrap(), before);
 }
