@@ -150,7 +150,12 @@ struct CatalogImageryOptionsView: View {
     @Binding var request: CatalogOgcImageryRequest
 
     var body: some View {
-        Section("Display imagery") {
+        Section("Image request") {
+            LabeledContent("Service layer", value: layer.layer)
+            if let fees = layer.fees { LabeledContent("Fees", value: fees) }
+            if let terms = layer.accessConstraints {
+                Text(terms).font(.caption).foregroundStyle(.secondary)
+            }
             Text("A map image has no editable features. Only a stored image can be used offline.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !layer.styles.isEmpty {

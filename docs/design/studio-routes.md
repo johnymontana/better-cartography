@@ -115,6 +115,7 @@ This is the parity baseline at [43ad539b](https://github.com/johnymontana/better
 | Data tasks | Query chips, area and coverage, local files, services, Keychain, comparison, scenes, elevation, jobs, licenses, reconnect and acquisition plans | C01–06 |
 | Processing | Recipes, units, spatial and raster tools, verification, stage, add, rerun, lineage and terrain import | C07–09, D04 |
 | Map gestures | Trackpad, zoom, selection, label handles, numeric fields, pin and reset scope, relief manipulation, representation anchors, geographic vertices | W02, D01–06 |
+| Inspect local files | Finder file drop on the Workbench map, Layers › Inspect Local Data, Catalog › Project Folder › Choose Local Data | [C01](https://github.com/johnymontana/better-cartography/issues/1239) |
 | Page surfaces | Pages, art hierarchy and selection, text composition, styles, handles, tool palette, guide/snap, masks, frames, grids, furniture, libraries, placed media and generated art | L01–10 |
 | Local assistant | Transcript, request and target, model install, permissions, approval, clocks and job states, proposal variants, stop, retry, compensation, draft and conversation retention | S07, A01–08 |
 | Proof and delivery | No-page state, page range, A/B, detail, profile, plates, overprint, preflight repair and approval, output errors, atomic replacement and cancellation | P01–07 |
