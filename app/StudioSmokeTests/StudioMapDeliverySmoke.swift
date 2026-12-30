@@ -67,7 +67,10 @@ extension StudioSmokeTests {
         XCTAssertFalse(try hasInk(original, y: 76))
         XCTAssertFalse(try hasInk(changed, y: 100))
         XCTAssertTrue(try hasInk(changed, y: 76))
-        XCTAssertNotEqual(full, changed)
+        // The 2.4-unit padded height maps to 200 px. Check both routes.
+        XCTAssertTrue(try hasInk(full, y: 163))
+        XCTAssertFalse(try hasInk(full, y: 183))
+        XCTAssertTrue(try (12...50).contains { try hasInk(full, y: $0) })
         NSDocumentController.shared.addDocument(doc)
         doc.makeWindowControllers()
         try await StudioSample.activateHost()
@@ -128,9 +131,29 @@ extension StudioSmokeTests {
         for longitude in [-114, -112, -110] {
             XCTAssertTrue(track.contains("lat=\"46\" lon=\"\(longitude)\""))
         }
-        let intake = LocalIntakeModel(document: doc, path: file)
+        let imported = MapDocument()
+        defer { imported.close() }
+        let intake = LocalIntakeModel(document: imported, path: file)
         await intake.inspect().value
-        XCTAssertTrue(intake.report?.layers.contains { $0.name == "Tracks" } == true)
+        let layers = try XCTUnwrap(intake.report?.layers)
+        let index = try XCTUnwrap(layers.firstIndex { $0.name == "Tracks" })
+        for i in layers.indices {
+            intake.drafts[i].include = i == index
+            intake.drafts[i].accepted = true
+        }
+        let undo = try XCTUnwrap(imported.undoManager)
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        await intake.add()?.value
+        undo.endUndoGrouping()
+        undo.groupsByEvent = true
+        let id = try XCTUnwrap(imported.state.selectedLayerID, intake.message ?? "")
+        let roundTrip = GpxExportModel(document: imported, layerID: id)
+        await roundTrip.load().value
+        await roundTrip.preview()?.value
+        XCTAssertEqual(roundTrip.review?.features, 1)
+        XCTAssertEqual(roundTrip.review?.positions, 3)
+        XCTAssertEqual(roundTrip.review?.segments, 1)
         XCTAssertEqual(doc.engine.revision(), revision)
     }
 }

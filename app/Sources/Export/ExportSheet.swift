@@ -19,7 +19,7 @@ struct ExportSheet: View {
             case let .editing(message):
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("Map artwork includes committed displacement. To keep feature coordinates, use File → Export Geographic Data or Export GPX. For PDF, export a Layout page.")
+                        Text(runner.scopeSummary)
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         ExportOptionsForm(runner: runner)
                         Divider()
@@ -152,6 +152,10 @@ private struct ExportOptionsForm: View {
             }
             .accessibilityElement(children: .contain)
         }
+        if runner.extentMode == .all {
+            Text("All layers uses padded source bounds. Artwork beyond the output bounds is clipped. Choose Custom to expand the area.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
         if let bounds = runner.outputBounds {
             LabeledContent("Output bounds") {
                 VStack(alignment: .leading, spacing: 3) {
@@ -160,9 +164,9 @@ private struct ExportOptionsForm: View {
                 }.monospacedDigit().textSelection(.enabled)
             }
         }
-        LabeledContent(options.format.isRaster ? "Pixel size" : "Point size") {
+        LabeledContent("Map scale") {
             Text(pixelSizeText).monospacedDigit().foregroundStyle(.secondary)
-                .help("Map units per \(options.format.isRaster ? "pixel" : "point") once the extent is fitted to the page")
+                .help("Map units per \(runner.scaleUnit) once the extent is fitted to the page")
         }
     }
 
@@ -187,7 +191,7 @@ private struct ExportOptionsForm: View {
             }
         }
         guard let units = runner.unitsPerPageUnit else { return "—" }
-        let unit = options.format.isRaster ? "px" : "pt"
+        let unit = runner.scaleUnit
         return "1 \(unit) = \(units.formatted(.number.precision(.significantDigits(1...6)))) map units"
     }
 
@@ -391,7 +395,7 @@ private struct ExportOptionsForm: View {
             if options.svgPhysicalPage { sizeControls }
             else {
                 LabeledContent("Size") {
-                    Text("The canvas, in points").foregroundStyle(.secondary)
+                    Text(runner.canvasSVGSize).monospacedDigit().foregroundStyle(.secondary)
                 }
             }
         }

@@ -84,7 +84,7 @@ private struct DataExportLayerEditor: View {
     @Binding var layer: DataExportDraft.Layer
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("\(layer.title) · \(layer.count) source rows").font(.headline)
+            Text("\(layer.title) · ^[\(layer.count) source row](inflect: true)").font(.headline)
             Text(layer.ids.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?
                 "All rows requested" : "Only the listed feature IDs. Review to verify the count.")
                 .foregroundStyle(.secondary)
@@ -113,7 +113,7 @@ private struct DataExportSummary: View {
             Text("Export review · \(report.encoding)").font(.headline)
             Text("Document revision \(report.revision) · Data revision \(report.dataRevision)").font(.caption)
             ForEach(report.layers, id: \.layerId) { layer in
-                Text("\(layer.name) · \(layer.rows) rows · \(layer.derived ? "Derived" : "Source")").bold()
+                Text("\(layer.name) · ^[\(layer.rows) row](inflect: true) · \(layer.derived ? "Derived" : "Source")").bold()
                 Text("\(layer.sourceCrs ?? "No coordinates") → \(layer.targetCrs ?? "No coordinates")")
                 if let operation = layer.operation {
                     DisclosureGroup("Coordinate operation") {

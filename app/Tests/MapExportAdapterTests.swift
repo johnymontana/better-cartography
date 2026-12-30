@@ -37,7 +37,16 @@ struct MapExportAdapterTests {
                                   canvasSize: CGSize(width: 600, height: 300), preflight: {})
         runner.select(format: .svg)
         runner.options = ExportOptions.defaults(for: .svg, canvasSize: CGSize(width: 600, height: 300))
+        #expect(runner.scaleUnit == "CSS px")
+        #expect(runner.canvasSVGSize == "600 × 300 px")
+        runner.options.svgUnit = .pt
+        #expect(runner.scaleUnit == "pt")
+        #expect(runner.canvasSVGSize == "600 × 300 pt")
+        runner.options.svgUnit = .mm
+        #expect(runner.canvasSVGSize.hasSuffix(" mm"))
+        runner.options.svgUnit = .px
         runner.options.requirePhysicalSvg(canvasSize: CGSize(width: 600, height: 300))
+        #expect(runner.scaleUnit == "pt")
         runner.options.customWidthMm = 100
         runner.options.customHeightMm = 50
         for dpi in [150.0, 600.0] {
@@ -57,6 +66,34 @@ struct MapExportAdapterTests {
         #expect(!runner.fidelity.contains("embedded"))
         runner.select(format: .png)
         #expect(runner.fidelity.contains("pixels"))
+        runner.terrainLayerID = "terrain"
+        #expect(!runner.scopeSummary.contains("displacement"))
+        #expect(runner.fidelity.contains("Relief"))
+    }
+
+    @MainActor
+    @Test func committedChangesDuringSaveOrPreparationRefuseDelivery() throws {
+        let engine = Engine()
+        let size = CGSize(width: 200, height: 100)
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".png")
+        let prior = Data("existing".utf8)
+        try prior.write(to: path)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let runner = ExportRunner(engine: engine, documentName: "Saved", directory: nil, canvasSize: size) {
+            _ = try engine.setCrs(crs: "EPSG:4326")
+        }
+        let reviewed = runner.mapRevision
+        runner.destinationChosen(path)
+        guard case .editing(let message) = runner.phase else {
+            Issue.record("A changed document was exported under the reviewed revision")
+            return
+        }
+        #expect(message?.contains("reopen Export") == true)
+        #expect(runner.mapRevision == reviewed)
+        #expect(throws: (any Error).self) {
+            try ExportRunner.checkReview(engine, revision: reviewed)
+        }
+        #expect(try Data(contentsOf: path) == prior)
     }
     @Test func physicalSvgUsesSharedLayoutAndKeepsFootprintAcrossDpi() throws {
         var options = ExportOptions.defaults(for: .svg, canvasSize: CGSize(width: 800, height: 400))
