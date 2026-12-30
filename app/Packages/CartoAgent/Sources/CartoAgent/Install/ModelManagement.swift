@@ -55,13 +55,15 @@ public actor ModelManagement {
     public struct CatalogStatus: Sendable, Equatable {
         public var entry: ModelCatalog.Entry
         public var state: InstallState
+        /// Staged bytes alone do not identify an active installation.
+        public var installingNow = false
     }
 
     /// Every catalog entry with its state; a running install reports live progress.
     public func list() -> [CatalogStatus] {
         catalog.entries.map { entry in
             if let progress = installer.progress(entryID: entry.id) {
-                return CatalogStatus(entry: entry, state: .installing(progress))
+                return CatalogStatus(entry: entry, state: .installing(progress), installingNow: true)
             }
             return CatalogStatus(entry: entry, state: store.installState(for: entry))
         }
@@ -367,6 +369,20 @@ public actor ModelManagement {
     /// The default candidate is for discovery only: inference needs an explicit saved
     /// choice. An unreadable saved choice fails rather than selecting that candidate.
     public func prepareSelectedProviders(on coordinator: ResourceCoordinator) async throws -> ModelProfile {
+        let selected = try await checkSelectedProfile()
+        for (role, reference) in selected.references {
+            let provider: any AgentModelProvider = switch reference.kind {
+            case .system: SystemModelProvider()
+            case .mlx: MLXModelProvider(reference: reference, role: role, store: store)
+            }
+            try await coordinator.ensureProvider(provider, role: role)
+        }
+        return selected
+    }
+
+    /// Non-loading preflight shared by the Models window and the runner.
+    /// The runner always repeats it and owns actual resource admission.
+    public func checkSelectedProfile() async throws -> ModelProfile {
         guard let selected = try storedProfile() else {
             throw ProviderPreparationError.noSelectedProfile
         }
@@ -406,12 +422,9 @@ public actor ModelManagement {
                 throw ResourceRefusal(reason: .providerUnavailable(reason), choices: [.retry])
             }
         }
-        for (role, reference) in selected.references {
-            let provider: any AgentModelProvider = switch reference.kind {
-            case .system: SystemModelProvider()
-            case .mlx: MLXModelProvider(reference: reference, role: role, store: store)
-            }
-            try await coordinator.ensureProvider(provider, role: role)
+        // Availability can suspend. Verification or removal may have begun.
+        for (_, reference) in selected.references where reference.kind == .mlx {
+            if let entry = catalog.entry(repo: reference.repo) { try refuseIfBusy(entry.id) }
         }
         return selected
     }

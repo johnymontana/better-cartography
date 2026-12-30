@@ -703,7 +703,7 @@ struct Journey {
                 XCTAssertEqual(try read("terrain.layer.get", layer)["document"], old["document"])
                 XCTAssertEqual(engine.revision(), revision)
             } else {
-                controller.showAssistant(nil)
+                controller.showInspector(tab: .assistant)
                 document.chatModel.reload(conversationID: try XCTUnwrap(chat.conversationID))
                 try await wait("Display relief comparison") { !document.chatModel.loadingHistory }
                 try await Task.sleep(for: .milliseconds(350))
@@ -781,7 +781,7 @@ struct Journey {
         XCTAssertEqual(live.map(\.text), [expected])
         let key = try XCTUnwrap(live.first?.operationKey)
         let mounted = document.chatModel
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         mounted.reload(conversationID: conversation)
         try await wait("Assistant history") { !mounted.loadingHistory }
         let restored = mounted.rows.filter { $0.kind == .skill }
@@ -921,7 +921,7 @@ struct Journey {
         let engine = document.engine
         let revision = engine.revision()
         let prompt = "Add a title, legend and kilometre scale"
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         XCTAssertEqual(document.state.selectedArtIDs, [frame.frameID])
         chat.newConversation()
         chat.composer = prompt
@@ -968,7 +968,7 @@ struct Journey {
         try await Task.sleep(for: .milliseconds(500))
         try capture(window, "furniture-layout")
         try await pageProof(document, pageID: frame.pageID, name: "furniture-proof")
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         let withoutCredits = document.engine.revision()
         chat.newConversation()
         chat.composer = "Check this page proof"
@@ -986,7 +986,7 @@ struct Journey {
         let engine = document.engine
         let prompt = "Which sources should I credit?"
         let revision = engine.revision()
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         chat.newConversation()
         chat.composer = prompt
         chat.submitComposer()
@@ -1056,7 +1056,7 @@ struct Journey {
         let revision = engine.revision()
         try await wait("Inspect current title") { UInt64(document.state.revision) == revision }
         let prompt = "Can I send this to print?"
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         chat.newConversation()
         chat.composer = prompt
         chat.submitComposer()
@@ -1087,7 +1087,7 @@ struct Journey {
             await review.apply(row: row, choice: choice, from: shown, in: document)
         }
         try await wait("Retire old report") { engine.revision() == revision + 1 && !result.isCurrent(document) }
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         chat.newConversation()
         chat.composer = prompt
         chat.submitComposer()
@@ -1109,7 +1109,7 @@ struct Journey {
                     window: NSWindow, frame: AgentPageResult, continuation: UUID? = nil) async throws {
         let revision = document.engine.revision()
         let destination = evidence.appending(path: continuation == nil ? "visitor-page.pdf" : "visitor-revised.pdf")
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         if let continuation {
             chat.nextVisitor(continuation, document: document)
         } else {
@@ -1230,7 +1230,7 @@ struct Journey {
         XCTAssertEqual(chat.stage, .completed)
         XCTAssertTrue(chat.rows.contains { $0.kind == .status && $0.text.contains("Feature \(feature) is deliberately hidden") })
         XCTAssertEqual(engine.revision(), revision)
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         document.chatModel.reload(conversationID: try XCTUnwrap(chat.conversationID))
         try await wait("Reopen town label evidence") { !document.chatModel.loadingHistory }
         try await Task.sleep(for: .milliseconds(350))
@@ -1289,7 +1289,7 @@ struct Journey {
         guard model.canApply, model.record?.targets == [rivers] else {
             throw Failure(model.message ?? "No river-only comparison")
         }
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         document.chatModel.reload(conversationID: try XCTUnwrap(chat.conversationID))
         try await wait("Show river request") { !document.chatModel.loadingHistory }
         try await Task.sleep(for: .milliseconds(350))
@@ -1330,7 +1330,7 @@ struct Journey {
         }, skillLibrary: library)
         let chat = AgentChatModel(backend: backend)
         defer { chat.invalidate(closing: true) }
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         chat.composer = "Join these figures by gnis_id"
         chat.submitComposer()
         try await wait("Town key") { !chat.busy }
@@ -1663,7 +1663,7 @@ struct Journey {
             controller.showLayout()
             XCTAssertTrue(controller.isLayoutVisible)
         }
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         try await wait("Assistant review history") { !chat.loadingHistory }
         let revision = engine.revision()
         chat.composer = goal
@@ -2116,7 +2116,7 @@ struct Journey {
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
         let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
         catalog.interpreter = nil
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         try await wait("Assistant data history") { !chat.loadingHistory }
         let revision = engine.revision()
         chat.composer = "Get trails and elevation for Neverland"
@@ -2210,7 +2210,7 @@ struct Journey {
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
         let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
         catalog.interpreter = nil
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         try await wait("Workflow history") { !chat.loadingHistory }
         chat.composer = goal
         chat.submitComposer()
@@ -2253,7 +2253,7 @@ struct Journey {
         XCTAssertTrue(unproven.layers.isEmpty)
         XCTAssertEqual(provider.model.turnsPlayed, 1)
         controller.showMap()
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         try await wait("Workflow history after Add") { !chat.loadingHistory }
         chat.designWorkflow(review.id, document: document)
         try await wait("Unapplied design") { !chat.busy && !document.proposalModel.isBusy }
@@ -2331,7 +2331,7 @@ struct Journey {
         let restoredWindow = try XCTUnwrap(reopened.windowForSheet)
         restoredWindow.setContentSize(NSSize(width: 1320, height: 1260))
         let restoredController = try XCTUnwrap(restoredWindow.windowController as? MapWindowController)
-        restoredController.showAssistant(nil)
+        restoredController.showInspector(tab: .assistant)
         let restored = reopened.chatModel
         restored.reload(conversationID: stopped.origin.conversationID)
         try await wait("Inspect restored workflow") { !restored.loadingHistory }
@@ -2356,8 +2356,12 @@ struct Journey {
         let revision = document.engine.revision()
         let canUndo = document.engine.canUndo()
         let chat = document.chatModel
-        controller.showAssistant(nil)
-        try await wait("Assistant history for the reopened map") { !chat.loadingHistory }
+        controller.showInspector(tab: .assistant)
+        // The brief only accepts labels from a frame drawn at the current size.
+        window.contentView?.layoutSubtreeIfNeeded()
+        try await wait("Assistant history and settled labels for the reopened map", timeout: .seconds(300)) {
+            !chat.loadingHistory && controller.canvas?.settledLabelFrame != nil && !document.engine.placedLabels().isEmpty
+        }
         chat.composer = "Make an A4 visitor map for families"
         XCTAssertTrue(chat.canSubmitComposer)
         chat.submitComposer()
@@ -2410,7 +2414,7 @@ struct Journey {
         otherWindow.setContentSize(NSSize(width: 1320, height: 1260))
         otherWindow.makeKeyAndOrderFront(nil)
         let controller = try XCTUnwrap(otherWindow.windowController as? MapWindowController)
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         let other = copy.chatModel
         other.reload()
         try await wait("Second sample history") { !other.loadingHistory }
@@ -2564,7 +2568,7 @@ private extension Journey {
         let rivers = try XCTUnwrap(engine.listLayers().first { $0.name == "Rivers" })
         let id = rivers.id
         let undo = try XCTUnwrap(document.undoManager)
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         try await Task.sleep(for: .milliseconds(250))
         let size = document.state.canvasSize
         let scale = engine.viewScaleDenominator(width: UInt32(size.width.rounded()), height: UInt32(size.height.rounded()))
@@ -2657,7 +2661,7 @@ fileprivate extension Journey {
         window.setContentSize(NSSize(width: 1320, height: 1260))
         document.showWindows()
         window.makeKeyAndOrderFront(nil)
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         let chat = try checkChat(document, skill: "derived-refresh")
         defer { chat.invalidate(closing: true) }
         let revision = engine.revision()
@@ -2700,7 +2704,7 @@ fileprivate extension Journey {
         window.setContentSize(NSSize(width: 1320, height: 1260))
         document.showWindows()
         window.makeKeyAndOrderFront(nil)
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         let chat = try checkChat(document, skill: "offline-review")
         defer { chat.invalidate(closing: true) }
         let original = try document.engine.projectJson()

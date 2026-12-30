@@ -22,6 +22,11 @@ struct LayoutLibrarySnapshot: Decodable {
         let users: [String]
         let pages: [String]
         let usedBy: [String]
+        var usage: String {
+            let placements = users.count == 1 ? "1 use" : "\(users.count) uses"
+            let sheets = pages.count == 1 ? "1 page" : "\(pages.count) pages"
+            return "\(placements) on \(sheets)"
+        }
         var inUse: Bool { !users.isEmpty || !usedBy.isEmpty }
     }
 
@@ -42,10 +47,7 @@ struct LayoutLibraryReview: Decodable {
 
 extension MapWindowController {
     @IBAction func showSymbols(_ sender: Any?) {
-        showLayout()
-        guard isLayoutVisible, let layoutWorkspace else { return }
-        presentLayoutInspector()
-        layoutWorkspace.model.openLayoutLibrary(symbols: true)
+        showLayoutLibrary(symbols: true)
     }
 }
 
@@ -174,6 +176,10 @@ struct LayoutSymbolLibrary: View {
 
     @ViewBuilder private func catalog(_ library: LayoutLibrarySnapshot) -> some View {
         Section("From Selection") {
+            Text("Copy keeps editable artwork. Copy as SVG exports the selection without native links.")
+                .font(.caption).foregroundStyle(.secondary)
+            Text("Paste offsets artwork by 12 pt. Paste in Place keeps page coordinates.")
+                .font(.caption).foregroundStyle(.secondary)
             TextField("Name", text: $name)
             Button("New Symbol") {
                 if model.applyLibraryEdit(["type": "new_symbol", "name": cleanName, "art_ids": selected],
@@ -186,11 +192,15 @@ struct LayoutSymbolLibrary: View {
             }.disabled(cleanName.isEmpty || selected.count != 1)
         }
         Section("Symbols") {
+            Text("Across documents, matching definitions can be reused. Different definitions with the same name get a numbered name.")
+                .font(.caption).foregroundStyle(.secondary)
             if library.symbols.isEmpty { Text("Select artwork and give it a name to make a symbol.").foregroundStyle(.secondary) }
             else { Text("Drag a symbol onto the page or place it at the centre.").foregroundStyle(.secondary) }
             ForEach(library.symbols) { entry in
                 VStack(alignment: .leading) {
                     Label(entry.name, systemImage: "square.stack.3d.up").draggable(library.drag(entry))
+                    Text("Definition \(entry.version) · \(entry.usage)")
+                        .font(.caption).foregroundStyle(.secondary)
                     HStack {
                         Button("Place") {
                             if let page = model.selectedPage {
@@ -203,9 +213,13 @@ struct LayoutSymbolLibrary: View {
             }
         }
         Section("Graphic Styles") {
+            Text("\(selected.count) selected · Link follows future definition edits. Apply Copy removes the style link. Global swatches stay linked.")
+                .font(.caption).foregroundStyle(.secondary)
             ForEach(library.graphicStyles) { entry in
                 VStack(alignment: .leading) {
                     Label(entry.name, systemImage: "paintbrush")
+                    Text("\(entry.usage)")
+                        .font(.caption).foregroundStyle(.secondary)
                     HStack {
                         Button("Link") { applyStyle(entry, library, linked: true) }
                         Button("Apply Copy") { applyStyle(entry, library, linked: false) }
@@ -218,6 +232,8 @@ struct LayoutSymbolLibrary: View {
            item.kind == .symbolInstance || item.graphicStyle != nil {
             Section("Selected Artwork") {
                 if item.kind == .symbolInstance {
+                    Text("Only \(StudioArtworkScope.name(item)) changes. Reset returns it to the symbol definition.")
+                        .font(.caption).foregroundStyle(.secondary)
                     ColorPicker("Instance fill", selection: $fill, supportsOpacity: false)
                     HStack {
                         Button("Override Fill") { overrideFill(item.id, library, with: ["fill": fillHex]) }
@@ -264,7 +280,7 @@ struct LayoutSymbolLibrary: View {
         Section("Edit Definition") {
             Button("Back to Library") { back() }
             Text(entry.name).font(.headline)
-            Text("Version \(entry.version) · \(entry.users.count) users on \(entry.pages.count) pages")
+            Text("Version \(entry.version) · \(entry.usage)")
                 .foregroundStyle(.secondary)
             if !entry.usedBy.isEmpty { Text("Also used in \(entry.usedBy.count) symbol definitions.") }
             TextField("Name", text: $name)

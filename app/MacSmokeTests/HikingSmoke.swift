@@ -116,7 +116,7 @@ extension Journey {
         await catalog.settle()
         XCTAssertNotNil(catalog.plan)
         XCTAssertFalse(engine.jobList().contains { $0.operationId == "catalog.acquisition.run" })
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         chat.dismissWorkflow(review.id)
         XCTAssertTrue(chat.hike === guide)
         XCTAssertNil(chat.workflow)
@@ -371,7 +371,7 @@ extension Journey {
         XCTAssertEqual(proofs.subtracting(beforeProof).count, 1, "The proof PNG is itself a page export")
         try await Task.sleep(for: .milliseconds(350))
         try capture(window, "hiking-layout")
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         for cancel in [true, false] {
             try await wait("Ready for proof") { !guide.reading && chat.canResume }
             await chat.hikingStep(.proof, guide: guide, document: document)

@@ -90,7 +90,7 @@ extension Journey {
         XCTAssertTrue(chat.rows.contains { $0.kind == .skill && $0.text.hasPrefix("name-placement v1") })
         XCTAssertTrue(model.canApply, model.message ?? "No comparison")
         XCTAssertEqual(engine.revision(), revision)
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         document.chatModel.reload(conversationID: try XCTUnwrap(chat.conversationID))
         try await wait("Open name placement") { !document.chatModel.loadingHistory }
         try await Task.sleep(for: .milliseconds(350))
