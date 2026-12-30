@@ -5,7 +5,7 @@ import SwiftUI
 /// The scenes of a STAC imagery dataset (#347), in the detail view's
 /// grouped style (boards 04 and 14): nothing is sent until Find Scenes… is
 /// clicked; then one row per scene (date, cloud cover, coverage of the
-/// area, CRS, a thumbnail when the item has one) with a check to add it to
+/// area, CRS and band assignments) with a check to add it to
 /// the mosaic, in the order checked. The plan inspector's Imagery section
 /// shows what was chosen; the engine plans and composites.
 @MainActor
@@ -31,6 +31,11 @@ struct CatalogStacScenePicker: View {
                     } else {
                         Text("Find Scenes sends the bounds and dates to earth-search.aws.element84.com. Masks and bands need separate approval.").font(.caption)
                     }
+                } else if let source = model.descriptor {
+                    let provider = source.service?.serviceUrl.map { StudioEndpoint($0, route: .service).provider } ?? source.providerName
+                    Label("Find Scenes sends the search area and filters to \(provider) using the STAC API.", systemImage: "network")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack {
                     Button {
@@ -49,6 +54,9 @@ struct CatalogStacScenePicker: View {
                     if !model.imagery.scenes.isEmpty {
                         Button("Clear") { model.setScenes([]) }.controlSize(.small)
                     }
+                }
+                if let message = model.sceneNotice {
+                    Label(message, systemImage: "viewfinder").font(.callout)
                 }
                 if let error = model.sceneSearchError {
                     Label(error, systemImage: "exclamationmark.triangle")
@@ -89,7 +97,7 @@ struct CatalogStacScenePicker: View {
                     Text("Use Find Scenes to review this area and choose at least one scene before Add to Map.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 } else if model.plan != nil {
-                    Text("Without chosen scenes, Add to Map searches with the filters in the plan inspector and keeps the \(model.imagery.priority.title.lowercased()) scene.")
+                    Text("Inspect scene coverage and band assignments before adding.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -108,8 +116,7 @@ struct CatalogStacScenePicker: View {
     }
 }
 
-/// One scene: a check (with its place in the mosaic), the facts and the
-/// thumbnail.
+/// One scene, its place in the mosaic, the facts and the band assignments.
 @MainActor
 struct CatalogSceneRow: View {
     let candidate: CatalogSceneCandidate
@@ -122,6 +129,7 @@ struct CatalogSceneRow: View {
             Toggle(isOn: Binding(get: { position != nil }, set: { _ in toggle() })) { EmptyView() }
                 .toggleStyle(.checkbox)
                 .disabled(candidate.problem != nil)
+                .accessibilityLabel(Self.accessibilityText(candidate, position: position))
                 .labelsHidden()
             thumbnail
             VStack(alignment: .leading, spacing: 2) {
@@ -130,6 +138,10 @@ struct CatalogSceneRow: View {
                     if let position { Text("#\(position + 1)").font(.caption.weight(.semibold)).foregroundStyle(.tint) }
                 }
                 Text(candidate.summary).font(.caption).foregroundStyle(.secondary)
+                ForEach(Array(candidate.assets.enumerated()), id: \.offset) { _, asset in
+                    Text("\(asset.role.capitalized) · \(asset.key)")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
                 if let status = candidate.landsat {
                     Text("\(status.platform) · \(status.level) · processed \(String(status.processed.prefix(10)))")
                         .font(.caption).foregroundStyle(.secondary)
@@ -140,7 +152,7 @@ struct CatalogSceneRow: View {
                 }
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(Self.accessibilityText(candidate, position: position))
     }
 
