@@ -3618,6 +3618,7 @@ mod capability;
 mod catalog;
 
 mod proposal;
+pub use proposal::{ProofRegion, ProofSheet};
 
 #[cfg(test)]
 mod label_visual_tests;
