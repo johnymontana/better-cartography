@@ -1,0 +1,1 @@
+- Aim a light from Drawing Board, edit a terrain operation numerically, and compare Preview and Final requests with the actual rendering status. Restore the light angles in one step.
