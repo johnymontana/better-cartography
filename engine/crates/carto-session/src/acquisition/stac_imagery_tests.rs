@@ -958,6 +958,105 @@ fn stac_failed_page_keeps_picker_results_but_cannot_authorize_automatic_selectio
 }
 
 #[test]
+fn stac_dates_survive_unfiltered_pages_and_guard_explicit_reads() {
+    use carto_testkit::catalog::server::Resource;
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut s = session();
+    let id = describe(&mut s, &base);
+    let july = "2026-07-01T00:00:00Z/2026-07-31T23:59:59Z";
+    // All of page one and the first scene on page two fall outside July.
+    // Check the publisher's count before filtering, and keep paging even if
+    // a whole page is discarded.
+    server.set_resource(
+        &crate::stac::tests::search_route(&server, AREA, Some(july)),
+        Resource::new(
+            doc(&server, "stac/api/search-page-1.json"),
+            "\"mixed\"",
+            "application/json",
+        ),
+    );
+    let result = s
+        .catalog_stac_search(carto_catalog::SceneSearchRequest {
+            dataset_id: id.clone(),
+            area: view(),
+            datetime: Some(july.into()),
+            max_cloud: None,
+            limit: None,
+        })
+        .unwrap();
+    assert_eq!((result.requests, result.matched), (2, Some(4)));
+    assert_eq!(result.truncated, None);
+    assert_eq!(result.candidates.len(), 1);
+    assert_eq!(result.candidates[0].item_id, "partial");
+    let request = ImageryRequest {
+        datetime: Some(july.into()),
+        priority: ScenePriority::Newest,
+        ..Default::default()
+    };
+    let p = plan(
+        &s,
+        &id,
+        ImageryRequest {
+            scenes: vec!["s2-32632".into()],
+            ..request.clone()
+        },
+    );
+    refused(&mut s, p, "verify", "date filter");
+    assert!(server.requests().iter().all(|r| !r.route.ends_with(".tif")));
+    let outcome = add(&mut s, &id, request).unwrap();
+    let scenes = outcome.snapshot.imagery.unwrap().scenes;
+    assert_eq!(scenes.len(), 1);
+    assert_eq!(scenes[0].item_id, "partial");
+}
+
+#[test]
+fn stac_incomplete_pages_preserve_earlier_results_only_for_review() {
+    use carto_testkit::catalog::server::Resource;
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut s = session();
+    let id = describe(&mut s, &base);
+    for (body, reason) in [
+        (r#"{"type":"FeatureCollection"}"#, "Page 2"),
+        (r#"{"features":[null]}"#, "Page 2"),
+        (r#"{"features":[],"numberReturned":2}"#, "Page 2"),
+        (r#"{"features":[]}"#, "4"),
+    ] {
+        server.set_resource(
+            "/stac/api/search?page=2",
+            Resource::new(
+                body.as_bytes().to_vec(),
+                "\"incomplete\"",
+                "application/json",
+            ),
+        );
+        let search = s
+            .catalog_stac_search(carto_catalog::SceneSearchRequest {
+                dataset_id: id.clone(),
+                area: view(),
+                datetime: None,
+                max_cloud: None,
+                limit: None,
+            })
+            .unwrap();
+        assert_eq!(search.candidates.len(), 2);
+        assert!(
+            search
+                .truncated
+                .as_deref()
+                .is_some_and(|msg| msg.contains(reason)),
+            "{:?}",
+            search.truncated
+        );
+        assert_eq!(search.requests, 2);
+    }
+    let p = plan(&s, &id, ImageryRequest::default());
+    refused(&mut s, p, "verify", "incomplete");
+    assert!(server.requests().iter().all(|r| !r.route.ends_with(".tif")));
+}
+
+#[test]
 fn partial_stac_documents_cannot_authorize_band_reads() {
     let server = FaultServer::start();
     let base = serve_api(&server);
