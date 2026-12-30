@@ -885,7 +885,7 @@ final class CatalogSearchModel {
     }
 
     func replan() {
-        guard selectedDatasetId != nil else { return }
+        guard !restoringInputs, selectedDatasetId != nil else { return }
         if selectedDatasetId == CatalogSwissSurvey.dataset {
             stopSwissSurveySearch()
             planJSON = nil
@@ -947,16 +947,55 @@ final class CatalogSearchModel {
         guard canAdd, let planJSON, let plan else { return nil }
         do {
             addError = nil
-            let jobID = try launcher.run(planJson: planJSON, planId: plan.planId)
-            document.catalogJobs.rememberLaunch(jobID, plan: plan)
+            let id = try launcher.run(planJson: planJSON, planId: plan.planId)
+            document.catalogJobs.rememberLaunch(id, plan: plan)
+            let inputs = Review(dataset: plan.datasetId, area: plan.area.reviewArea, name: layerName,
+                                clip: clip, rule: areaRule, imagery: imagery, ogc: ogcImagery,
+                                collection: collection, query: query, category: categoryWords)
+            document.studioActivity.remember(.dataset(inputs), for: id)
             if let source = workflowSource {
                 document.activeChat?.workflowAdded(source.id, proposalID: source.proposalID,
-                    plan: plan, jobID: jobID, document: document)
+                    plan: plan, jobID: id, document: document)
             }
-            return jobID
+            return id
         }
         catch { addError = CatalogText.message(error); return nil }
     }
+
+    struct Review {
+        let dataset: String
+        let area: CatalogAreaKind
+        let name: String?
+        let clip: Bool
+        let rule: CatalogAreaRule
+        let imagery: CatalogImageryRequest
+        let ogc: CatalogOgcImageryRequest
+        let collection: CatalogCollection
+        let query: String
+        let category: String
+    }
+
+    /// Return to the original inputs. A fresh inspection is mandatory, and
+    /// never sends a request to a provider or automatically presses Add.
+    func review(_ inputs: Review) {
+        cancelSceneSearch()
+        select(nil)
+        collection = inputs.collection
+        query = inputs.query
+        categoryWords = inputs.category
+        areaKind = inputs.area
+        clip = inputs.clip
+        areaRule = inputs.rule
+        search()
+        select(inputs.dataset)
+        restoringInputs = true
+        layerName = inputs.name
+        imagery = inputs.imagery
+        ogcImagery = inputs.ogc
+        restoringInputs = false
+    }
+
+    @ObservationIgnored private var restoringInputs = false
 
     /// Resume is a new user action bound to the displayed plan and paused
     /// job. A stale reply must never turn into an ordinary Add.
