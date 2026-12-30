@@ -54,9 +54,9 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.art_boolean"],
-            ffi: &["Engine.art_boolean"],
+            ffi: &["Engine.art_boolean", "Engine.art_path_action_native"],
             cli: &["art boolean"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.applyPathAction"],
         },
     },
     Capability {
@@ -86,9 +86,9 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.art_compound_make"],
-            ffi: &["Engine.art_compound_make"],
+            ffi: &["Engine.art_compound_make", "Engine.art_path_action_native"],
             cli: &["art compound make"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.applyPathAction"],
         },
     },
     Capability {
@@ -113,9 +113,12 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.art_compound_release"],
-            ffi: &["Engine.art_compound_release"],
+            ffi: &[
+                "Engine.art_compound_release",
+                "Engine.art_path_action_native",
+            ],
             cli: &["art compound release"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.applyPathAction"],
         },
     },
 ];
