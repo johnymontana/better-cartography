@@ -217,6 +217,7 @@ struct LayerRefreshSheet: View {
             phase = .failed(CatalogText.message(error))
             return
         }
+        document.studioActivity.remember(.source(report.layerId), for: jobID)
         document.catalogJobs.attach()
         phase = .running(jobID: jobID, detail: "Starting")
         while !Task.isCancelled {
