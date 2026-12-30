@@ -70,6 +70,13 @@ struct Journey {
         }
     }
 
+    /// Validation names the File command for the active document and workspace.
+    /// Check the expected route through the menu before inspecting the sheet.
+    func openFileExport(_ expected: MapWindowController.FileExportRoute, in window: NSWindow) async throws {
+        try await focusForMenu(window)
+        try menu("File", expected == .map ? "Export Map…" : "Export Pages…")
+    }
+
     func menu(_ menu: String, _ title: String) throws {
         let submenu = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: menu)?.submenu)
         submenu.update()
@@ -2117,8 +2124,7 @@ private extension Journey {
 
     func export(_ document: MapDocument) async throws {
         let window = try XCTUnwrap(document.windowForSheet)
-        try await focusForMenu(window)
-        try menu("File", "Export…")
+        try await openFileExport(.map, in: window)
         try await wait("Export Map sheet") { window.attachedSheet?.isVisible == true }
         let sheet = try XCTUnwrap(window.attachedSheet)
         let host = try XCTUnwrap(sheet.contentViewController as? NSHostingController<ExportSheet>)

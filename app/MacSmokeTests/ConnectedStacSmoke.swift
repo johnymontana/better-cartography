@@ -211,8 +211,7 @@ final class ConnectedStacSmoke: XCTestCase {
     @MainActor
     private func refuseUncreditedMap(_ document: MapDocument, journey: Journey) async throws {
         let window = try XCTUnwrap(document.windowForSheet)
-        window.makeKeyAndOrderFront(nil)
-        try journey.menu("File", "Export…")
+        try await journey.openFileExport(.map, in: window)
         try await journey.wait("Connected map export sheet") { window.attachedSheet?.isVisible == true }
         let sheet = try XCTUnwrap(window.attachedSheet)
         let host = try XCTUnwrap(sheet.contentViewController as? NSHostingController<ExportSheet>)
@@ -258,7 +257,7 @@ final class ConnectedStacSmoke: XCTestCase {
         XCTAssertEqual(kind["credits"] as? [String], ["Fixture imagery"])
 
         try await journey.wait("Layout ready") { controller.canExportPages && window.attachedSheet == nil }
-        try journey.menu("File", "Export…")
+        try await journey.openFileExport(.pages, in: window)
         try await journey.wait("STAC page export sheet") { window.attachedSheet?.isVisible == true }
         let sheet = try XCTUnwrap(window.attachedSheet)
         let host = try XCTUnwrap(sheet.contentViewController as? NSHostingController<PageExportSheet>)
