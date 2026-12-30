@@ -46,6 +46,10 @@ struct LayoutPageInspector: View {
                        let shape = item.shape, let origin = model.gestureOrigin() {
                         LayoutShapeInspector(model: model, item: item, shape: shape, origin: origin).id("shape-\(item.id)")
                     }
+                    if let item = model.selectedLegend { LayoutLegendInspector(model: model, legend: item).id(item.id) }
+                    if let item = model.selectedFurniture {
+                        StudioFurnitureInspector(model: model, item: item).id(item.id)
+                    }
                     pageSection(page)
                     marginsSection(page)
                     Section {
@@ -74,8 +78,8 @@ struct LayoutPageInspector: View {
                         ArtworkAppearanceInspector(model: model, item: item).id(item.id)
                         LayoutStrokeInspector(model: model, item: item).id(item.id)
                     }
-                    if let item = model.selectedLegend { LayoutLegendInspector(model: model, legend: item).id(item.id) }
-                    if model.selectedFrameItem == nil, model.selectedImageItem == nil, model.selectedLegend == nil {
+                    if model.selectedFrameItem == nil, model.selectedImageItem == nil, model.selectedLegend == nil,
+                       model.selectedFurniture == nil {
                         Section {
                             Text(model.selection.isEmpty
                                  ? "Select a map frame on the page or in Items on This Page to set its centre and scale."
