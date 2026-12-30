@@ -18,6 +18,12 @@ import Testing
         let result = Outcome.decode(try engine.invoke(operationId: operation,
             argumentsJson: JSONValue.object(["layer_id": .string(layer.id), "spec": spec]).jsonText,
             expectedRevision: nil, idempotencyKey: nil))
+        guard case .success(_, let payload, _) = result else {
+            Issue.record("Expected a portable thematic preview from the engine")
+            return
+        }
+        let portable = try CatalogJSON.decode(ThematicReport.self, from: payload.jsonText)
+        #expect(!portable.reconciles)
         let key = try #require(AgentThematicKey(operation: operation, outcome: result))
         #expect(key.revision == revision && key.palette == "Tidewater")
         #expect(key.classes.map(\.count) == [3, 0, 0, 0, 2])
