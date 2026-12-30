@@ -55,6 +55,31 @@ struct LayoutTextToolTests {
         #expect(try f.document.engine.projectJson() == reopened)
     }
 
+    @Test func textEditorOwnsMenuUndoEvenWhenItsHistoryIsEmpty() throws {
+        _ = NSApplication.shared
+        let editor = LayoutTitleTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 40))
+        editor.allowsUndo = true
+        editor.string = "Vallée"
+        let undo = NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        let undoAction = try #require(undo.action)
+        let redoAction = try #require(redo.action)
+        try #require(editor.responds(to: undoAction))
+        try #require(editor.responds(to: redoAction))
+        #expect(!editor.validateMenuItem(undo))
+        let manager = try #require(editor.undoManager)
+        manager.beginUndoGrouping()
+        editor.insertText("Été", replacementRange: NSRange(location: 0, length: 6))
+        manager.endUndoGrouping()
+        #expect(editor.validateMenuItem(undo))
+        #expect(NSApp.sendAction(undoAction, to: editor, from: undo))
+        #expect(editor.string == "Vallée")
+        #expect(!editor.validateMenuItem(undo))
+        #expect(editor.validateMenuItem(redo))
+        #expect(NSApp.sendAction(redoAction, to: editor, from: redo))
+        #expect(editor.string == "Été")
+    }
+
     @Test func pointTitleAndDoubleClickEditAreEachOneUndoStep() throws {
         let f = try fixture()
         defer { f.document.close() }
