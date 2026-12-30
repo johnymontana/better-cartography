@@ -214,11 +214,27 @@ extension Journey {
         let sites = try await local("landmarks", count: 3)
         try await run(.projection)
         let projection = try XCTUnwrap(chat.projectionReview)
+        let beforeCheck = engine.revision()
         await projection.check(document: document, chat: chat, analysis: true)
-        XCTAssertTrue(projection.message?.contains("scale error") == true, projection.message ?? "No measurement check")
+        XCTAssertEqual(engine.revision(), beforeCheck)
+        XCTAssertNil(projection.choice)
+        let measurement = try XCTUnwrap(projection.message, "No measurement check")
+        switch sample {
+        case .fictional:
+            XCTAssertTrue(measurement.contains("scale error"), measurement)
+        case .westShore:
+            // The WGS 84 trails and NAD83 landmarks need separate measurement checks.
+            XCTAssertEqual(measurement, "Select one source CRS in Measurements and check its full extent.")
+        }
         try nativeEdit(document) {
             XCTAssertTrue(document.performEngineEdit("Choose UTM") { try $0.setCrs(crs: sample.projection) })
         }
+        XCTAssertEqual(engine.crs(), sample.projection)
+        let trailCRS = try engine.describeLayer(layerId: trail).crs
+        let siteCRS = try engine.describeLayer(layerId: sites).crs
+        XCTAssertEqual(trailCRS, "EPSG:4326")
+        XCTAssertEqual(siteCRS, sample == .westShore ? "EPSG:4269" : "EPSG:4326")
+        try log("\(slug) projection: trails \(trailCRS), landmarks \(siteCRS), display \(engine.crs()). \(measurement)")
 
         try await run(.terrain)
         let source = repo.appending(path: sample.elevation)
