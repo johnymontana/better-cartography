@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import SwiftUI
 import CartoEngine
 import XCTest
 @testable import BetterCartography
@@ -51,6 +52,8 @@ extension StudioSmokeTests {
             XCTAssertTrue(map.isAccessibilityElement())
             XCTAssertEqual(map.accessibilityRole(), .group)
             XCTAssertEqual(map.accessibilityLabel(), "Map canvas")
+            let appearance: NSAppearance.Name = width == 800 ? .accessibilityHighContrastDarkAqua : .aqua
+            window.appearance = try XCTUnwrap(NSAppearance(named: appearance))
             editor.findLabel()
             try await wait { window.attachedSheet != nil }
             try await ui.settle()
@@ -58,8 +61,28 @@ extension StudioSmokeTests {
             let alert = try XCTUnwrap(window.attachedSheet)
             window.endSheet(alert, returnCode: .alertSecondButtonReturn)
             try await wait { window.attachedSheet == nil && window.firstResponder === map }
-            XCTAssertEqual(editor.panel.subject?.label, name)
+            // A contrast change may shift the drawable. Check the target
+            // and its actual edit state independently of its screen quad.
+            let restored = try XCTUnwrap(editor.panel.subject?.label)
+            XCTAssertEqual(restored.layerId, name.layerId)
+            XCTAssertEqual(restored.featureId, name.featureId)
+            XCTAssertEqual(restored.rule, name.rule)
+            XCTAssertEqual(restored.symbol, name.symbol)
+            XCTAssertEqual(restored.rotationDeg, name.rotationDeg)
+            XCTAssertEqual(restored.text, name.text)
             XCTAssertEqual(doc.engine.revision(), revision)
         }
+
+        // An editor-local size and locale override leaves system preferences
+        // alone. Long layer names must not force the list beyond its frame.
+        let row = LabelSearchRow(index: 0, name: String(repeating: "Äußere Flussmündung ", count: 5),
+                                 layer: String(repeating: "河川調査地区", count: 8), feature: 23001)
+        let view = NSHostingView(rootView: StudioLabelSearch(rows: [row]) { _ in }
+            .environment(\.locale, Locale(identifier: "de_DE")).dynamicTypeSize(.accessibility3))
+        view.frame = CGRect(x: 0, y: 0, width: 364, height: 210)
+        view.layoutSubtreeIfNeeded()
+        XCTAssertLessThanOrEqual(view.fittingSize.width, 364)
+        XCTAssertTrue(row.spokenTarget.hasSuffix("23001"))
+        XCTAssertTrue(row.matches("河川調査地区"))
     }
 }

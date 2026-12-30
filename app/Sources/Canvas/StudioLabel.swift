@@ -140,7 +140,7 @@ struct LabelActions: View {
                         Label("\(item.angle, format: .number.precision(.fractionLength(0...2)))°", systemImage: "rotate.right")
                             .monospacedDigit().frame(maxWidth: .infinity)
                     }.help("Set X, Y and rotation for this label. Arrow keys nudge one point on the map.")
-                        .accessibilityLabel("Position and rotation, \(item.angle) degrees").disabled(item.locked)
+                        .accessibilityLabel("Position and rotation, \(item.angle.formatted(.number.precision(.fractionLength(0...2)))) degrees").disabled(item.locked)
                     Button { panel.editor?.togglePin() } label: {
                         Label(item.pinned ? "Unpin" : "Pin", systemImage: item.pinned ? "pin.slash" : "pin")
                     }.help("Pin fixes position. Layer locks and Assistant protection are separate.").disabled(item.locked)

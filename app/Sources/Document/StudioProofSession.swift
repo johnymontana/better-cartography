@@ -156,15 +156,16 @@ final class StudioProofSession {
     }
 
     /// Top-left origin, fractions of trim or original map extent.
-    func inspect(_ point: CGPoint, page: LayoutPageSummary?) {
+    func inspect(_ point: CGPoint, page: LayoutPageSummary?, preserveZoom: Bool = false) {
         if let page, page.id == pageID, let fit = LayoutPageGeometry.fit(page, in: size) {
-            let scale = min(LayoutPasteboard.zoomRange.upperBound,
-                            max(LayoutPasteboard.zoomRange.lowerBound, fit.scale * 3))
+            let defaultScale = min(LayoutPasteboard.zoomRange.upperBound,
+                                   max(LayoutPasteboard.zoomRange.lowerBound, fit.scale * 3))
+            let scale = preserveZoom ? (pageCamera.zoom ?? defaultScale) : defaultScale
             pageCamera = LayoutPasteboard(zoom: scale,
                 pan: CGSize(width: (0.5 - point.x) * page.width * scale,
                             height: (0.5 - point.y) * page.height * scale))
         } else if pageID == nil {
-            mapCamera = ProofMapCamera(zoom: 3, center: point)
+            mapCamera = ProofMapCamera(zoom: preserveZoom && mapCamera.zoom > 1 ? mapCamera.zoom : 3, center: point)
         }
     }
 }

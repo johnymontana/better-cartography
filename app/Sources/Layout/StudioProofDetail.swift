@@ -141,13 +141,15 @@ private struct StudioRegionLoad: Equatable {
 /// not a replacement for the rendered pixel crop (which clamps at edges).
 struct DetailPosition: View {
     let page: CGSize
+    let map: Bool
     let show: (CGPoint) -> Void
     @State private var x: String
     @State private var y: String
     @Environment(\.dismiss) private var dismiss
 
-    init(page: CGSize, target: CGPoint, show: @escaping (CGPoint) -> Void) {
+    init(page: CGSize, target: CGPoint, map: Bool = false, show: @escaping (CGPoint) -> Void) {
         self.page = page
+        self.map = map
         self.show = show
         _x = State(initialValue: String(Double(target.x)))
         _y = State(initialValue: String(Double(target.y)))
@@ -166,19 +168,27 @@ struct DetailPosition: View {
 
     var body: some View {
         let target = Self.resolve(x, y, page: page)
+        let unit = map ? "%" : "pt"
+        let spokenUnit = map ? "percent" : "points"
+        let invalidX = Self.resolve(x, "0", page: page) == nil
         VStack(alignment: .leading, spacing: 12) {
-            Text("Inspect a Page Point").font(.headline)
-            Text("From top left · \(page.width.formatted()) × \(page.height.formatted()) pt")
+            Text(map ? "Inspect a Map Position" : "Inspect a Page Point").font(.headline)
+            Text("From top left · \(page.width.formatted()) × \(page.height.formatted()) \(unit)")
             Grid(alignment: .leading) {
-                GridRow { Text("X, pt"); TextField("From left in points", text: $x).accessibilityLabel("X from left in points") }
-                GridRow { Text("Y, pt"); TextField("From top in points", text: $y).accessibilityLabel("Y from top in points") }
+                GridRow { Text("X, \(unit)"); TextField("From left in \(spokenUnit)", text: $x).accessibilityLabel("X from left in \(spokenUnit)") }
+                GridRow { Text("Y, \(unit)"); TextField("From top in \(spokenUnit)", text: $y).accessibilityLabel("Y from top in \(spokenUnit)") }
             }.monospacedDigit()
-            if target == nil { Text("Enter coordinates inside the page.").foregroundStyle(.red) }
+            if target == nil {
+                Text("Enter \(invalidX ? "X" : "Y") between 0 and \((invalidX ? page.width : page.height).formatted()) \(unit).")
+                    .foregroundStyle(.red)
+            }
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Inspect") {
-                    if let target { show(target); dismiss() }
+                    // AppKit can retain the default button across updates.
+                    // Read the live field bindings even on a Return key event.
+                    if let point = Self.resolve(x, y, page: page) { show(point); dismiss() }
                 }.keyboardShortcut(.defaultAction).disabled(target == nil)
             }
         }.padding(20).frame(width: 350)
@@ -200,7 +210,7 @@ struct StudioProofDetail: View {
     @State private var cache = StudioDetailCache()
     @State private var center: CGPoint?
     @State private var enteringPoint = false
-    @State private var announcedVariant: String?
+    @State private var announcedDetail: StudioDisplayedDetail?
     @State private var zoom = 2.0
     @State private var flip = false
     @State private var fitsPair = false
@@ -248,7 +258,7 @@ struct StudioProofDetail: View {
                     DetailPosition(page: CGSize(width: sheet.width, height: sheet.height),
                         target: center ?? focus ?? CGPoint(x: sheet.width / 2, y: sheet.height / 2)) { target in
                             center = target
-                            announcedVariant = nil
+                            announcedDetail = nil
                         }
                 }
                 Spacer()
@@ -296,12 +306,12 @@ struct StudioProofDetail: View {
                     .frame(width: proxy.size.width, height: proxy.size.height)
                     .onChange(of: visible, initial: true) {
                         session.displayedDetail = visible
-                        guard let visible, visible.variant != announcedVariant,
+                        guard let visible, visible != announcedDetail,
                               let window = NSApp.keyWindow,
                               let doc = window.windowController?.document as? MapDocument, doc.engine === engine else { return }
-                        announcedVariant = visible.variant
+                        announcedDetail = visible
                         NSAccessibility.post(element: window, notification: .announcementRequested,
-                            userInfo: [.announcement: "Detail \(visible.variant) ready, \(crop.width) by \(crop.height) pixels.",
+                            userInfo: [.announcement: "Detail \(visible.variant) ready. X \(crop.x), Y \(crop.y), \(crop.width) by \(crop.height) pixels.",
                                        .priority: NSAccessibilityPriorityLevel.medium.rawValue])
                     }
                     .onDisappear { session.displayedDetail = nil }

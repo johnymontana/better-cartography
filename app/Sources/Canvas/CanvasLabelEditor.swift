@@ -148,7 +148,7 @@ final class CanvasLabelEditor: NSObject {
             return
         }
         let placed = labels
-        let rows = placed.enumerated().map { searchRow($0.element, at: $0.offset) }
+        let rows = LabelSearchRow.distinguish(placed.enumerated().map { searchRow($0.element, at: $0.offset) })
         let choose = alert.addButton(withTitle: "Select")
         choose.isEnabled = false
         alert.addButton(withTitle: "Cancel")
@@ -248,6 +248,7 @@ final class CanvasLabelEditor: NSObject {
                                                labelOverride: override)
         }
         if changed {
+            announceEdit(drag.rotating ? "Rotate Label" : "Move Label", label: drag.label, value: override)
             if !drag.rotating { selectionAnchor = LabelGeometry.movedAnchor(drag.label.anchorPoint, from: drag.start, to: drag.end) }
             suspend()
         } else { drawSelection() }
@@ -321,7 +322,20 @@ final class CanvasLabelEditor: NSObject {
         overlay.show(quad: selected.points, anchor: selected.anchorPoint, locked: locked)
     }
 
-    private func change(_ action: String, _ update: (inout LabelOverride) -> Void) {
+    private func announceEdit(_ action: String, label: PlacedLabel, value: LabelOverride, delta: String? = nil) {
+        let target = searchRow(label, at: 0).spokenTarget
+        var parts = ["\(action) applied. \(target)"]
+        if let delta { parts.append(delta) }
+        else if let point = value.position, point != selectedOverride.position {
+            parts.append("Layer coordinates X \(point.x), Y \(point.y)")
+        }
+        if let rotation = value.rotationDeg, rotation != selectedOverride.rotationDeg {
+            parts.append(rotation.formatted(.number.precision(.fractionLength(0...2))) + " degrees")
+        }
+        announce(parts.joined(separator: ". "))
+    }
+
+    private func change(_ action: String, delta: String? = nil, _ update: (inout LabelOverride) -> Void) {
         guard current(), let frame, let selected, selectedID?.target == document.state.selectedLabel,
               overrideAvailable, drag == nil, !locked else { return }
         var override = selectedOverride
@@ -331,10 +345,8 @@ final class CanvasLabelEditor: NSObject {
             guard registration() == frame else { return false }
             return try engine.setLabelOverride(layerId: selected.layerId, featureId: selected.featureId, labelOverride: override)
         }) {
+            announceEdit(action, label: selected, value: override, delta: delta)
             suspend()
-            let target = searchRow(selected, at: 0).spokenTarget
-            let rotation = override.rotationDeg.map { ", " + $0.formatted(.number.precision(.fractionLength(0...2))) + " degrees" } ?? ""
-            announce("\(action) applied. \(target)\(rotation).")
         }
     }
 
@@ -359,7 +371,10 @@ final class CanvasLabelEditor: NSObject {
         guard current(), let selected, !locked, drag == nil else { return }
         let point = CGPoint(x: selected.anchorPoint.x + dx, y: selected.anchorPoint.y + dy)
         if let position = at(point, label: selected) {
-            change("Nudge Label") {
+            let direction = dx == 0 ? (dy < 0 ? "up" : "down") : (dx < 0 ? "left" : "right")
+            let distance = max(abs(dx), abs(dy))
+            let delta = distance == 1 ? "1 point " + direction : distance.formatted() + " points " + direction
+            change("Nudge Label", delta: delta) {
                 $0.position = position
                 if selected.followsPath { $0.rotationDeg = Double(selected.rotationDeg) }
             }

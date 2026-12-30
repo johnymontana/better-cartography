@@ -28,11 +28,13 @@ struct StudioAccessTests {
         #expect(candidates[0].spokenTarget.contains("Water"))
     }
 
-    @Test func keyboardTraversalDoesNotWrapPastAnEmptyResultOrChooseASubstitute() {
-        #expect(LabelSearchRow.moving(nil, by: 1, in: []) == nil)
-        #expect(LabelSearchRow.moving(nil, by: 1, in: [2, 5, 8]) == 2)
-        #expect(LabelSearchRow.moving(5, by: 1, in: [2, 5, 8]) == 8)
-        #expect(LabelSearchRow.moving(2, by: -1, in: [2, 5, 8]) == 2)
-        #expect(LabelSearchRow.moving(7, by: 1, in: [2, 5, 8]) == nil)
+    @Test func repeatedPlacementsKeepAnOrdinalEvenWhenTheLayerAndFeatureAreIdentical() {
+        let rows = LabelSearchRow.distinguish((0...1).map {
+            LabelSearchRow(index: $0, name: "Snake River", layer: "Rivers", feature: 8)
+        })
+        #expect(rows.map(\.occurrence) == [1, 2])
+        #expect(rows[0].detail != rows[1].detail)
+        #expect(rows[0].spokenTarget != rows[1].spokenTarget)
+        #expect(rows.filter { $0.matches("Copy 2") }.map(\.id) == [1])
     }
 }

@@ -1,1 +1,1 @@
-- In Drawing Board, press L then F to find a visible label by name, layer or feature ID. Use the arrow keys and Return to select, then Return to edit its baseline and rotation. VoiceOver receives the selected target and committed edit.
+- Find a visible label with F in the Labels tool. Search by name, layer or feature ID. Tab to the list, use the arrow keys and press Return to select. Return again edits placement. In Proof Room, enter an exact position from Region or use ⌥⌘J to locate a finding and return.
