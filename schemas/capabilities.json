@@ -17385,6 +17385,13 @@
           "doc": "SHA-256 of the source WKB returned by geometry.get."
         },
         {
+          "name": "drawing_token",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "For a named map scale, echo drawing.token from feature.anchor.get. Required for the exact reviewed generation and key."
+        },
+        {
           "name": "surface",
           "type": "json",
           "schema": "representation.schema.json#/$defs/AnchorSurface",
