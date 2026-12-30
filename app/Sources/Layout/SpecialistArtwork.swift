@@ -103,7 +103,7 @@ struct FireFinderPlacementView: View {
                 ProgressView("Checking placement…")
             }
         }
-        .frame(maxWidth: .infinity).frame(height: 174)
+        .frame(maxWidth: .infinity).frame(height: 202)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
         .task(id: draft) {
             preview = nil

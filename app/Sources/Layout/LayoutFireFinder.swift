@@ -158,10 +158,15 @@ struct LayoutArtworkSheet: View {
                 } else {
                     Label(SpecialistSelection.stale, systemImage: "exclamationmark.triangle")
                 }
-                Text("One editable group with example bearings and notes. Other items are hidden in this preview.")
-                Text("Leave blank for the upper right, or enter Left and Top from the trim corner.")
-                    .foregroundStyle(.secondary)
-                field("Left", $x); field("Top", $y); field("Panel width", $width)
+                Text("Editable example bearings and notes. Other artwork is hidden here.")
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Leave blank for the upper right, or enter both trim offsets.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 12) {
+                    placementField("Left", $x)
+                    placementField("Top", $y)
+                    placementField("Panel width", $width)
+                }
             } else {
                 if let scope = dialog.scope {
                     HStack {
@@ -225,6 +230,15 @@ struct LayoutArtworkSheet: View {
                 width = dialog.unit.format(b.width); height = dialog.unit.format(b.height)
             }
         }
+    }
+
+    private func placementField(_ label: String, _ value: Binding<String>) -> some View {
+        let title = "\(label) (\(dialog.unit.symbol))"
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.callout).foregroundStyle(.secondary).accessibilityHidden(true)
+            TextField(title, text: value, prompt: Text("Auto")).labelsHidden()
+                .accessibilityLabel(title).monospacedDigit()
+        }.frame(maxWidth: .infinity)
     }
 
     private func field(_ label: String, _ value: Binding<String>) -> some View {
