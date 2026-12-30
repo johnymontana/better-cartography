@@ -175,7 +175,7 @@ pub(super) const ROWS: &[Capability] = &[
         ],
         bindings: Bindings {
             session: &["Session.preview_proposal", "Session.capture_page_detail"],
-            ffi: &["Engine.invoke", "Engine.proof_region"],
+            ffi: &["Engine.invoke", "Engine.proof_sheet", "Engine.proof_region"],
             cli: &["proposal"],
             native: &[],
         },

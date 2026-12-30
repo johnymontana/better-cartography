@@ -119,13 +119,17 @@ struct StudioTreatments: View {
     private var attached: Bool { proposal.record?.belongs(to: page, in: model) == true }
     private var target: ProofTitleTarget? { ProofTitleTarget(model: model, pageID: page.id) }
     private var available: Bool { attached && proposal.hasComparison }
+    private var visibleCandidate: Bool {
+        guard available, !original, let record = proposal.record else { return false }
+        return session.candidateVisible(record.operationID, proposal.selectedVariant)
+    }
 
     var body: some View {
         HStack(spacing: 0) {
             ZStack {
                 Color(white: 0.28)
                 if available, session.detail, let record = proposal.record {
-                    StudioProofDetail(engine: model.document.engine, page: page, record: record,
+                    StudioProofDetail(engine: model.document.engine, page: page, record: record, session: session,
                         owner: model.document.engine.documentLifecycleControl().incarnationId(),
                         focus: focus(record),
                         variant: Binding(get: { proposal.selectedVariant }, set: { proposal.selectedVariant = $0 }),
@@ -285,10 +289,10 @@ struct StudioTreatments: View {
                 } else if attached {
                     Button(shown.applyTitle) {
                         Task {
-                            guard available, !original, session.comparing, session.pageID == page.id else { return }
+                            guard visibleCandidate, session.pageID == page.id else { return }
                             await shown.apply(review: review)
                         }
-                    }.buttonStyle(.borderedProminent).disabled(!available || review == nil)
+                    }.buttonStyle(.borderedProminent).disabled(!visibleCandidate || review == nil)
                 }
             }.disabled(shown.isBusy)
         } else if showsReceipt(shown) {

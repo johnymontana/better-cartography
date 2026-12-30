@@ -5,6 +5,7 @@ import SwiftUI
 /// One device-pixel rectangle per request. The same geometry is used even
 /// when only one treatment fits. Native page comparison is composite RGB.
 struct StudioDetailCrop: Equatable, Sendable {
+    let generation: UInt64
     let owner: String
     let revision: UInt64
     let operation: String
@@ -17,12 +18,16 @@ struct StudioDetailCrop: Equatable, Sendable {
     var size: CGSize { CGSize(width: Double(width) / backing, height: Double(height) / backing) }
 
     init?(owner: String, revision: UInt64, operation: String, page: LayoutPageSummary,
-          backing: Double, zoom: Double, center: CGPoint, viewport: CGSize, presentation: String) {
+          backing: Double, zoom: Double, center: CGPoint, viewport: CGSize, presentation: String, sheet: ProofSheet? = nil) {
+        let widthPt = sheet?.width ?? page.width, heightPt = sheet?.height ?? page.height
+        generation = sheet?.generation ?? 0
         let scale = backing * zoom
         guard backing.isFinite, backing > 0, (0.125...64).contains(scale),
-              page.width > 0, page.height > 0, page.width * scale <= 16_777_216,
-              page.height * scale <= 16_777_216, center.x.isFinite, center.y.isFinite,
+              widthPt > 0, heightPt > 0, widthPt * scale <= 16_777_216,
+              heightPt * scale <= 16_777_216, center.x.isFinite, center.y.isFinite,
               viewport.width >= 1, viewport.height >= 1 else { return nil }
+        sheetWidth = widthPt
+        sheetHeight = heightPt
         self.owner = owner
         self.revision = revision
         self.operation = operation
@@ -36,9 +41,15 @@ struct StudioDetailCrop: Equatable, Sendable {
             let start = min(total - span, max(0, (center * scale - span * 0.5).rounded()))
             return (UInt32(start), UInt32(span))
         }
-        (x, width) = axis(page.width, viewport.width, center.x)
-        (y, height) = axis(page.height, viewport.height, center.y)
+        (x, width) = axis(widthPt, viewport.width, center.x)
+        (y, height) = axis(heightPt, viewport.height, center.y)
     }
+
+    var extent: CGSize {
+        CGSize(width: sheetWidth, height: sheetHeight)
+    }
+    private let sheetWidth: Double
+    private let sheetHeight: Double
 
     var midpoint: CGPoint {
         CGPoint(x: (Double(x) + Double(width) / 2) / scale,
@@ -46,7 +57,7 @@ struct StudioDetailCrop: Equatable, Sendable {
     }
 
     func request(_ variant: String) -> ProofRegion {
-        ProofRegion(incarnation: owner, revision: revision, operation: operation, page: page,
+        ProofRegion(generation: generation, incarnation: owner, revision: revision, operation: operation, page: page,
                     variant: variant, x: x, y: y, width: width, height: height, scale: scale)
     }
 }
@@ -116,6 +127,11 @@ final class StudioDetailCache {
     }
 }
 
+struct StudioDisplayedDetail: Equatable {
+    let crop: StudioDetailCrop
+    let variant: String
+}
+
 private struct StudioRegionLoad: Equatable {
     let crop: StudioDetailCrop
     let names: [String]
@@ -125,6 +141,9 @@ struct StudioProofDetail: View {
     let engine: Engine
     let page: LayoutPageSummary
     let record: AgentProposalRecord
+    let session: StudioProofSession
+    @State private var sheet: ProofSheet?
+    @State private var failure: String?
     let owner: String
     let focus: CGPoint?
     @Binding var variant: String
@@ -137,6 +156,26 @@ struct StudioProofDetail: View {
     @GestureState private var translation = CGSize.zero
 
     var body: some View {
+        Group {
+            if let sheet {
+                content(sheet)
+            } else if let failure {
+                ContentUnavailableView("Detail unavailable", systemImage: "doc.badge.ellipsis", description: Text(failure))
+            } else {
+                ProgressView("Opening detail…")
+            }
+        }
+        .task {
+            do {
+                sheet = try engine.proofSheet(incarnation: owner, revision: record.baseRevision,
+                                              operation: record.operationID, page: page.id)
+            } catch { failure = error.localizedDescription }
+        }
+        .onDisappear { session.displayedDetail = nil; session.endDetailDrag() }
+        .onChange(of: translation == .zero) { if translation == .zero { session.endDetailDrag() } }
+    }
+
+    private func content(_ sheet: ProofSheet) -> some View {
         VStack(spacing: 10) {
             HStack {
                 Picker("Zoom", selection: $zoom) {
@@ -146,11 +185,11 @@ struct StudioProofDetail: View {
                 }.frame(width: 135)
                 Menu("Region") {
                     Button("Top Left") { center = .zero }
-                    Button("Top Right") { center = CGPoint(x: page.width, y: 0) }
+                    Button("Top Right") { center = CGPoint(x: sheet.width, y: 0) }
                     if focus != nil { Button("Reviewed Artwork") { center = nil } }
-                    Button("Center") { center = CGPoint(x: page.width / 2, y: page.height / 2) }
-                    Button("Bottom Left") { center = CGPoint(x: 0, y: page.height) }
-                    Button("Bottom Right") { center = CGPoint(x: page.width, y: page.height) }
+                    Button("Center") { center = CGPoint(x: sheet.width / 2, y: sheet.height / 2) }
+                    Button("Bottom Left") { center = CGPoint(x: 0, y: sheet.height) }
+                    Button("Bottom Right") { center = CGPoint(x: sheet.width, y: sheet.height) }
                 }.fixedSize()
                 Spacer()
                 Toggle("One pane", isOn: $flip).toggleStyle(.button)
@@ -160,6 +199,10 @@ struct StudioProofDetail: View {
                     else { variant = variant == "A" ? "B" : "A" }
                 }.help("Switch between A and B at the same position")
             }
+            if sheet.raster {
+                Text("Raster content uses the reviewed samples. Map rasters use at most 2 pixels per point.")
+                    .font(.caption).fixedSize(horizontal: false, vertical: true)
+            }
             GeometryReader { proxy in
                 let pair = !flip && proxy.size.width >= 690
                 let names = pair ? (original ? ["Original", variant] : ["A", "B"]) : [original ? "Original" : variant]
@@ -167,8 +210,11 @@ struct StudioProofDetail: View {
                                       height: proxy.size.height - 48)
                 if let crop = StudioDetailCrop(owner: owner, revision: record.baseRevision,
                     operation: record.operationID, page: page, backing: backing, zoom: zoom,
-                    center: center ?? focus ?? CGPoint(x: page.width / 2, y: page.height / 2),
-                    viewport: viewport, presentation: "Composite RGB") {
+                    center: center ?? focus ?? CGPoint(x: sheet.width / 2, y: sheet.height / 2),
+                    viewport: viewport, presentation: "Composite RGB", sheet: sheet) {
+                    let choice = original ? "Original" : variant
+                    let ready = cache.crop == crop && cache.problem == nil && cache.images[choice] != nil
+                    let visible = ready ? StudioDisplayedDetail(crop: crop, variant: choice) : nil
                     VStack(spacing: 6) {
                         if let issue = cache.problem, cache.crop == crop {
                             ContentUnavailableView("Detail unavailable", systemImage: "doc.badge.ellipsis",
@@ -186,6 +232,14 @@ struct StudioProofDetail: View {
                             .accessibilityHint("Each side is limited to 2,048 pixels. Pan to inspect more of the page.")
                     }
                     .frame(width: proxy.size.width, height: proxy.size.height)
+                    .onChange(of: visible, initial: true) {
+                        session.displayedDetail = visible
+                        guard let visible, let window = NSApp.keyWindow else { return }
+                        NSAccessibility.post(element: window, notification: .announcementRequested,
+                            userInfo: [.announcement: "Detail \(visible.variant) ready",
+                                       .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+                    }
+                    .onDisappear { session.displayedDetail = nil }
                     .task(id: StudioRegionLoad(crop: crop, names: names)) {
                         await cache.read(crop, variants: names, engine: engine)
                     }
@@ -199,8 +253,8 @@ struct StudioProofDetail: View {
 
     private func move(_ crop: StudioDetailCrop, _ offset: CGSize) {
         let point = crop.midpoint
-        center = CGPoint(x: min(page.width, max(0, point.x - offset.width / zoom)),
-                         y: min(page.height, max(0, point.y - offset.height / zoom)))
+        center = CGPoint(x: min(crop.extent.width, max(0, point.x - offset.width / zoom)),
+                         y: min(crop.extent.height, max(0, point.y - offset.height / zoom)))
     }
 
     private func pane(_ name: String, crop: StudioDetailCrop) -> some View {
@@ -217,7 +271,7 @@ struct StudioProofDetail: View {
                 if cache.crop == crop, let result = cache.images[name] {
                     Image(decorative: result, scale: backing)
                         .interpolation(.none)
-                        .offset(translation)
+                        .offset(session.detailCancelled ? .zero : translation)
                         .overlay { if selected { Rectangle().stroke(.tint, lineWidth: 2) } }
                 } else {
                     ProgressView("Rendering \(name)…")
@@ -228,7 +282,11 @@ struct StudioProofDetail: View {
             .contentShape(Rectangle())
             .gesture(DragGesture()
                 .updating($translation) { value, state, _ in state = value.translation }
-                .onEnded { move(crop, $0.translation) })
+                .onChanged { _ in session.beginDetailDrag() }
+                .onEnded {
+                    if !session.detailCancelled { move(crop, $0.translation) }
+                    session.endDetailDrag()
+                })
             .focusable()
             .onMoveCommand { direction in
                 switch direction {
@@ -241,7 +299,7 @@ struct StudioProofDetail: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Page detail \(name)")
-            .accessibilityValue("X \(crop.x), Y \(crop.y), \(crop.width) by \(crop.height) pixels")
+            .accessibilityValue(cache.crop == crop && cache.images[name] != nil ? "X \(crop.x), Y \(crop.y), \(crop.width) by \(crop.height) pixels" : "Rendering")
             .accessibilityAction(named: "Pan left") { move(crop, CGSize(width: 64, height: 0)) }
             .accessibilityAction(named: "Pan right") { move(crop, CGSize(width: -64, height: 0)) }
             .accessibilityAction(named: "Pan up") { move(crop, CGSize(width: 0, height: 64)) }

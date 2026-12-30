@@ -98,15 +98,29 @@ extension StudioSmokeTests {
         preview.selectedVariant = "B"
         try await ui.settle()
         if detail {
+            let operation = try XCTUnwrap(preview.record?.operationID)
             proof.detail = true
-            try await Task.sleep(for: .milliseconds(900))
+            XCTAssertFalse(proof.candidateVisible(operation, "B"))
+            try await wait { proof.candidateVisible(operation, "B") }
+            let wide = try XCTUnwrap(proof.displayedDetail?.crop)
             try await ui.capture("detail-pair")
             try await ui.resize(800, 500)
-            try await Task.sleep(for: .milliseconds(900))
+            try await wait { proof.candidateVisible(operation, "B") && proof.displayedDetail?.crop != wide }
+            let compact = try XCTUnwrap(proof.displayedDetail?.crop)
             try await ui.capture("detail-flip")
             preview.selectedVariant = "A"
-            try await Task.sleep(for: .milliseconds(400))
+            XCTAssertFalse(proof.candidateVisible(operation, "A"))
+            try await wait { proof.candidateVisible(operation, "A") }
+            XCTAssertEqual(proof.displayedDetail?.crop, compact)
             try await ui.capture("detail-flip-a")
+            for _ in 0..<3 {
+                proof.choose(nil)
+                proof.choose(page.id)
+                proof.comparing = true
+                proof.detail = true
+                await Task.yield()
+            }
+            try await wait { proof.candidateVisible(operation, "A") }
             await preview.discard()
             XCTAssertEqual(engine.revision(), revision)
             XCTAssertEqual(try engine.artList(pageId: page.id), original)

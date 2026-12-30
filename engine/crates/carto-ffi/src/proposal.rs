@@ -82,7 +82,16 @@ impl Engine {
 /// A read-only region of a staged page. The model's bounded preview API and
 /// the preview required by Apply are deliberately separate.
 #[derive(uniffi::Record, Clone)]
+pub struct ProofSheet {
+    pub width: f64,
+    pub height: f64,
+    pub raster: bool,
+    pub generation: u64,
+}
+
+#[derive(uniffi::Record, Clone)]
 pub struct ProofRegion {
+    pub generation: u64,
     pub incarnation: String,
     pub revision: u64,
     pub operation: String,
@@ -97,6 +106,24 @@ pub struct ProofRegion {
 
 #[uniffi::export]
 impl Engine {
+    pub fn proof_sheet(
+        &self,
+        incarnation: String,
+        revision: u64,
+        operation: String,
+        page: String,
+    ) -> Result<ProofSheet, EngineError> {
+        self.with(|s| {
+            let sheet =
+                s.capture_page_detail(&incarnation, revision, &operation, &page, "Original")?;
+            Ok(ProofSheet {
+                width: sheet.bounds[0],
+                height: sheet.bounds[1],
+                raster: sheet.raster,
+                generation: sheet.generation,
+            })
+        })
+    }
     pub fn proof_region(
         &self,
         request: ProofRegion,
@@ -113,6 +140,11 @@ impl Engine {
                 &r.variant,
             )
         })?;
+        if detail.generation != r.generation {
+            return Err(EngineError::Failed(
+                "The comparison changed. Reopen Linked detail.".into(),
+            ));
+        }
         detail
             .render([r.x, r.y, r.width, r.height], r.scale, &control.control)
             .map_err(Into::into)
@@ -173,7 +205,18 @@ mod tests {
         assert_eq!(result["outcome"], "success", "{result}");
 
         let cancel = crate::terrain::TerrainOperationControl::new().unwrap();
+        let sheet = engine
+            .proof_sheet(
+                control.incarnation_id(),
+                revision,
+                id.into(),
+                page["id"].as_str().unwrap().into(),
+            )
+            .unwrap();
+        assert_eq!([sheet.width, sheet.height], [595., 842.]);
+        assert!(!sheet.raster);
         let region = ProofRegion {
+            generation: sheet.generation,
             incarnation: control.incarnation_id(),
             revision,
             operation: id.into(),
@@ -214,6 +257,10 @@ mod tests {
             assert!(other != crop);
         }
         for bad in [
+            ProofRegion {
+                generation: 0,
+                ..region.clone()
+            },
             ProofRegion {
                 scale: f64::NAN,
                 ..region.clone()

@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 
 mod layout;
 pub use layout::PageDetail;
+pub(crate) use layout::ProofPage;
 #[cfg(test)]
 mod layout_tests;
 mod retry;
@@ -341,6 +342,7 @@ pub struct ProposalSession {
     pub(crate) control: MapExportControl,
     spec: Option<ProposalSpec>,
     record: Option<ProposalRecord>,
+    detail: Option<layout::ProofSet>,
     previewed: Option<(ProposalPreviewOptions, Vec<u8>)>,
     preview_memory: Option<carto_terrain::TerrainMemoryReservation>,
     dependencies: Option<ProposalDependencies>,
@@ -404,6 +406,7 @@ impl Session {
             control,
             spec: None,
             record: None,
+            detail: None,
             previewed: None,
             preview_memory: None,
             dependencies: None,
@@ -839,6 +842,7 @@ impl Session {
             crate::map_export::MapPreview::layout_page(
                 &current,
                 page,
+                false,
                 preview_options.width,
                 preview_options.height,
                 p.control.terrain(),
@@ -1032,6 +1036,7 @@ impl Session {
             completed.agent.as_ref().map(|agent| (agent, revision)),
             || {
                 Ok((
+                    std::mem::replace(&mut p.detail, layout::ProofSet::capture(&preview)),
                     p.previewed.replace((completed.options, pixels)),
                     std::mem::replace(&mut p.alternative_pixels, alternative),
                     p.preview_memory.replace(memory),

@@ -50,14 +50,21 @@ struct StudioProofDetailTests {
         let proposal = model.titlePreview
         await proposal.compareTitle(target, pair: ProofTitlePair())
         let record = try #require(proposal.record)
+        let bounds = try engine.proofSheet(incarnation: target.owner, revision: target.revision,
+                                          operation: record.operationID, page: page.id)
         let cache = StudioDetailCache()
         func crop(_ x: CGFloat, page sheet: LayoutPageSummary, owner: String) throws -> StudioDetailCrop {
             try #require(StudioDetailCrop(owner: owner, revision: target.revision, operation: record.operationID,
                 page: sheet, backing: 2, zoom: 2, center: CGPoint(x: x, y: 65),
-                viewport: CGSize(width: 320, height: 200), presentation: "Composite RGB"))
+                viewport: CGSize(width: 320, height: 200), presentation: "Composite RGB", sheet: bounds))
         }
         let left = try crop(68, page: page, owner: target.owner)
         let right = try crop(360, page: page, owner: target.owner)
+        let session = StudioProofSession(origin: .drawing, pageID: page.id, frame: nil,
+                                         layoutAvailable: true, mapSize: .zero)
+        session.comparing = true
+        session.detail = true
+        #expect(!session.candidateVisible(record.operationID, "A"))
         let old = Task { await cache.read(right, variants: ["A", "B"], engine: engine) }
         await Task.yield()
         old.cancel()
@@ -67,11 +74,21 @@ struct StudioProofDetailTests {
         #expect(cache.crop == left && b.width == 640 && b.height == 400)
         await cache.read(left, variants: ["Original"], engine: engine)
         #expect(cache.images.count == 3 && cache.images["B"] === b)
+        session.displayedDetail = StudioDisplayedDetail(crop: left, variant: "B")
+        #expect(session.candidateVisible(record.operationID, "B"))
+        #expect(!session.candidateVisible(record.operationID, "A"))
+        session.beginDetailDrag()
+        #expect(session.cancelPan() && session.detailCancelled && session.comparing)
+        #expect(!session.candidateVisible(record.operationID, "B"))
+        session.endDetailDrag()
+        #expect(session.candidateVisible(record.operationID, "B"))
         #expect(engine.revision() == target.revision && proposal.canApply)
         let wrong = try crop(68, page: page, owner: "retired")
         await cache.read(wrong, variants: ["B"], engine: engine)
         #expect(cache.images.isEmpty && cache.problem != nil)
         let other = try #require(model.addPage(.a4, landscape: true))
+        session.choose(other.id)
+        #expect(!session.candidateVisible(record.operationID, "B") && session.displayedDetail == nil)
         let invalid = try crop(68, page: other, owner: target.owner)
         await cache.read(invalid, variants: ["B"], engine: engine)
         #expect(cache.images.isEmpty && cache.problem != nil)

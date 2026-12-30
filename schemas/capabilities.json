@@ -1402,6 +1402,7 @@
         ],
         "ffi": [
           "Engine.invoke",
+          "Engine.proof_sheet",
           "Engine.proof_region"
         ],
         "cli": [
