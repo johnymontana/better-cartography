@@ -64,7 +64,7 @@ impl NativeSeparations {
 
     pub fn preview(&self, hidden: Vec<String>) -> Arc<NativePlateCanvas> {
         Arc::new(NativePlateCanvas {
-            inner: carto_session::PlateCanvas(self.inner.preview(&hidden)),
+            inner: carto_session::PlateCanvas(Arc::new(self.inner.preview(&hidden))),
         })
     }
 }
@@ -95,14 +95,82 @@ impl NativePlateCanvas {
     }
 }
 
+/// Both proof panes and all ink masks read the same offline display list.
+#[derive(uniffi::Object)]
+pub struct NativeProofPage {
+    job: carto_session::SeparationJob,
+}
+
+#[derive(uniffi::Record)]
+pub struct PlateWindow {
+    pub x: f64,
+    pub y: f64,
+    pub width: u32,
+    pub height: u32,
+    pub scale: f64,
+}
+
+#[uniffi::export]
+impl NativeProofPage {
+    pub fn artwork(&self) -> Arc<NativePlateCanvas> {
+        Arc::new(NativePlateCanvas {
+            inner: self.job.artwork(),
+        })
+    }
+
+    pub fn separations(&self, overprint: bool) -> Result<Arc<NativeSeparations>, EngineError> {
+        Ok(Arc::new(NativeSeparations {
+            inner: self.job.run(overprint)?,
+        }))
+    }
+
+    pub fn plate_region(
+        &self,
+        area: PlateWindow,
+        overprint: bool,
+        hidden: Vec<String>,
+        control: Arc<crate::terrain::TerrainOperationControl>,
+    ) -> Result<Arc<NativePlateCanvas>, EngineError> {
+        let region = carto_session::PlateRegion {
+            origin: [area.x, area.y],
+            pixels: [area.width, area.height],
+            scale: area.scale,
+        };
+        Ok(Arc::new(NativePlateCanvas {
+            inner: self
+                .job
+                .plate_region(overprint, &hidden, region, &control.control)?,
+        }))
+    }
+}
+
 #[uniffi::export]
 impl Engine {
+    pub fn capture_print_page(
+        &self,
+        page_id: String,
+        revision: u64,
+        control: Arc<crate::terrain::TerrainOperationControl>,
+    ) -> Result<Arc<NativeProofPage>, EngineError> {
+        let capture = self.with(|s| {
+            if s.revision() != revision || s.agent_document_control().is_closed() {
+                return Err(SessionError::Other(
+                    "The document changed. Reopen Print Review.".into(),
+                ));
+            }
+            s.capture_print_job(&page_id)
+        })?;
+        let job = capture.prepare(&control.control)?;
+        Ok(Arc::new(NativeProofPage { job }))
+    }
     pub fn page_separations(
         &self,
         page_id: String,
         overprint: bool,
+        control: Arc<crate::terrain::TerrainOperationControl>,
     ) -> Result<Arc<NativeSeparations>, EngineError> {
-        let job = self.with(|s| s.separation_job(&page_id))?;
+        let capture = self.with(|s| s.capture_print_job(&page_id))?;
+        let job = capture.prepare(&control.control)?;
         Ok(Arc::new(NativeSeparations {
             inner: job.run(overprint)?,
         }))
