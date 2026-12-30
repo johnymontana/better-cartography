@@ -7,29 +7,53 @@ struct AgentActivityToolbarView: View {
     let document: MapDocument
     private let onShow: () -> Void
 
-    init(document: MapDocument, onShow: @escaping () -> Void) {
+    private let onActivity: () -> Void
+
+    init(document: MapDocument, onShow: @escaping () -> Void, onActivity: @escaping () -> Void = {}) {
         self.document = document
         self.onShow = onShow
+        self.onActivity = onActivity
     }
 
     var body: some View {
         let activity = AgentActivityPresentation(document: document)
-        // #336: a catalog download shows here while the assistant is idle,
-        // labelled as a network job, never as Assistant activity.
-        if activity.kind == .idle, let live = document.catalogJobs.live,
-           let job = NetworkJobPresentation(record: live, stages: []) {
-            CartoActivityPill(title: job.title, detail: "Network · " + job.detail, systemImage: job.systemImage,
-                              progress: job.progress, isBusy: true, onShow: onShow,
-                              onStop: { document.catalogJobs.cancel() },
-                              showAccessibilityLabel: "Network job: " + job.title,
-                              stopAccessibilityLabel: "Cancel Download", isStopEnabled: job.canCancel,
-                              showHelp: "Network job, not the assistant",
-                              stopHelp: "Cancel Download. Nothing is added to the map.")
-                .frame(minWidth: 150, idealWidth: 220, maxWidth: 260)
-                .frame(height: 32)
-        } else {
-            assistantPill(activity)
+        let jobs = document.studioActivity
+        let warning = jobs.recent.contains(where: \.needsReview)
+        HStack(spacing: 4) {
+            if activity.kind == .idle, let job = jobs.active.first {
+                let single = jobs.active.count == 1
+                let preview = jobs.hasPreview(job)
+                let title = single ? (preview ? "Review" : job.category) : "\(jobs.active.count) jobs"
+                let stop: (() -> Void)? = single && job.canStop ? { _ = jobs.stop(job) } : nil
+                CartoActivityPill(title: title, detail: single ? job.title + " · " + job.detail : "Show all activity",
+                    systemImage: "checkmark.circle", progress: single ? job.fraction : nil, isBusy: !preview || !single,
+                    onShow: onActivity, onStop: stop,
+                    showAccessibilityLabel: single ? job.category + " job: " + job.title : "Show \(title)",
+                    stopAccessibilityLabel: preview ? "Discard " + job.title : "Stop " + job.title,
+                    showHelp: "Show Activity", stopHelp: (preview ? "Discard " : "Request Stop for ") + job.title)
+                    .frame(width: single ? 147 : 102)
+                icon("sparkles", title: "Show Assistant", action: onShow)
+            } else if activity.kind == .idle && warning {
+                CartoActivityPill(title: "Review", detail: "A job needs attention",
+                    systemImage: "exclamationmark.triangle", onShow: onActivity,
+                    showAccessibilityLabel: "Show Activity", showHelp: "Check recent job results")
+                    .frame(width: 104)
+                icon("sparkles", title: "Show Assistant", action: onShow)
+            } else {
+                assistantPill(activity)
+                icon(warning ? "exclamationmark.triangle" : jobs.active.isEmpty ? "clock" : "waveform.path.ecg",
+                     title: "Show Activity", action: onActivity)
+                    .accessibilityValue("\(jobs.active.count) active, \(jobs.recent.filter(\.needsReview).count) need review")
+            }
         }
+        .frame(height: 32)
+    }
+
+    private func icon(_ image: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: image).frame(width: 26, height: 26).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(title).accessibilityLabel(title)
     }
 
     @ViewBuilder
@@ -42,10 +66,9 @@ struct AgentActivityToolbarView: View {
                          showAccessibilityLabel: "Show Assistant", stopAccessibilityLabel: "Stop Assistant",
                          isStopEnabled: activity.canStop)
             .frame(minWidth: activity.kind == .idle ? 94 : 150,
-                   idealWidth: activity.kind == .idle ? 94 : 220,
-                   maxWidth: activity.kind == .idle ? 94 : 260)
+                   idealWidth: activity.kind == .idle ? 94 : 190,
+                   maxWidth: activity.kind == .idle ? 94 : 221)
             .frame(height: 32)
-            .onAppear { document.catalogJobs.attach() }
     }
 
     private func stop() {

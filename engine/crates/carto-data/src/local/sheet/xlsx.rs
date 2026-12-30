@@ -253,12 +253,7 @@ impl Raw {
     }
 }
 
-pub(super) fn read(path: &Path, options: &mut TableRead, stop: &AtomicBool) -> Result<Grid> {
-    if options.encoding.is_some() || options.delimiter.is_some() {
-        return Err(invalid(
-            "Choose a delimiter or encoding only for delimited text",
-        ));
-    }
+fn index(path: &Path, stop: &AtomicBool) -> Result<(Workbook, Grid, Vec<String>)> {
     let file = File::open(path).map_err(failed)?;
     if file.metadata().map_err(failed)?.len() > MAX_BUFFER as u64 {
         return Err(invalid("XLSX exceeds 32 MiB"));
@@ -295,6 +290,20 @@ pub(super) fn read(path: &Path, options: &mut TableRead, stop: &AtomicBool) -> R
         Ok(())
     })?;
     grid.date_system = Some(epoch.into());
+    Ok((book, grid, ids))
+}
+
+pub(super) fn names(path: &Path, stop: &AtomicBool) -> Result<Vec<String>> {
+    Ok(index(path, stop)?.1.worksheets)
+}
+
+pub(super) fn read(path: &Path, options: &mut TableRead, stop: &AtomicBool) -> Result<Grid> {
+    if options.encoding.is_some() || options.delimiter.is_some() {
+        return Err(invalid(
+            "Choose a delimiter or encoding only for delimited text",
+        ));
+    }
+    let (mut book, mut grid, ids) = index(path, stop)?;
     let index = if let Some(name) = &options.worksheet {
         grid.worksheets
             .iter()

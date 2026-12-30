@@ -1,0 +1,1 @@
+- Compare a whole layer’s distribution and class counts, inspect class members and check a named page legend before applying thematic styling.

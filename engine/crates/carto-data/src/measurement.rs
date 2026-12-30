@@ -31,6 +31,17 @@ fn error(code: &'static str, message: impl ToString) -> MeasurementError {
     }
 }
 
+/// Display the validated map axis unit without running a measurement or
+/// assuming every geographic CRS uses degrees or every projection metres.
+pub fn horizontal_unit(crs: &str) -> Option<String> {
+    let sr = spatial_ref(crs).ok()?;
+    if sr.is_geographic() {
+        sr.angular_units_name()
+    } else {
+        sr.linear_units_name()
+    }
+}
+
 fn spatial_ref(crs: &str) -> Result<SpatialRef> {
     let invalid = |m| error("invalid_crs", m);
     if crs.len() > 16384 {

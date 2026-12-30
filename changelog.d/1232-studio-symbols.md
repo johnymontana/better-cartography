@@ -1,0 +1,1 @@
+The Style inspector shows an engine-rendered symbol sample, paint order, stroke widths and dash indicators. Move rules and symbol passes with buttons. Invalid SQL stays editable until corrected or reverted, and Undo identifies the edited property.

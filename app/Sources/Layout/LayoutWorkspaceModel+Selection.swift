@@ -26,7 +26,7 @@ extension LayoutWorkspaceModel {
         guard let page = selectedPage else { return [] }
         let key = "\(page.id)#\(document.state.pageGeneration)"
         if let cached = cachedItems, cached.key == key { return cached.items }
-        let items = (try? document.engine.artList(pageId: page.id)).map(LayoutArtItem.decodeList) ?? []
+        let items = (try? document.engine.artInspectorListNative(pageId: page.id)).map(LayoutArtItem.decodeList) ?? []
         cachedItems = (key, items)
         return items
     }
@@ -276,6 +276,7 @@ extension LayoutWorkspaceModel {
     /// Delete: the selected items go as one undo step.
     @discardableResult
     func deleteSelection() -> Bool {
+        guard activeFrameContents == nil else { return false }
         let ids = selection.items.map(\.id)
         guard drag == nil, !ids.isEmpty else { return false }
         let changed = document.performEngineEdit("Delete Artwork", onError: { [weak self] in self?.fail($0) }) { engine in
@@ -285,11 +286,32 @@ extension LayoutWorkspaceModel {
         return changed
     }
 
+    /// Use the same admitted, revision-checked transform as a pointer gesture.
+    /// Set is in page space. The engine converts it back through parent groups.
+    func fitImage(_ image: LayoutImageRecord, origin: LayoutGestureOrigin) -> Bool {
+        guard let current = gestureOrigin(), current.pageID == origin.pageID,
+              current.revision == origin.revision, !origin.history.isClosed(),
+              current.history.incarnationId() == origin.history.incarnationId(),
+              document.state.selectedArtIDs == [image.id], imageRecord(image.id) == image,
+              !image.locked, !document.isLocked, canSwitchSheet, crop == nil,
+              activeFrameContents == nil, let page = selectedPage,
+              let matrix = LayoutImageBoxPatch.fitTransform(image, on: page.sizePt) else {
+            refuse("Select the current image and finish any active edits before fitting it.")
+            return false
+        }
+        return transform(["type": "set", "transform": matrix], origin: nil,
+                         actionName: "Fit Image to Page", gesture: origin)
+    }
+
     /// One `art_transform` of the selection; one undo step named
     /// `actionName`, none when the engine changed nothing.
     private func transform(_ op: [String: Any], origin: CGPoint?, actionName: String, gesture: LayoutGestureOrigin? = nil) -> Bool {
         let ids = selection.items.map(\.id)
         guard !ids.isEmpty else { return false }
+        if let reason = StudioArtworkScope.indirectRefusal(for: selection.items, on: pageItems) {
+            refuse(reason)
+            return false
+        }
         var request: [String: Any] = ["art_ids": ids, "op": op]
         if let origin { request["origin_pt"] = [Double(origin.x), Double(origin.y)] }
         guard let data = try? JSONSerialization.data(withJSONObject: request, options: [.sortedKeys]),

@@ -15,6 +15,14 @@ extension MapWindowController {
         Task {
             do {
                 let input = try await source.read(store: doc.linkedImages.store, documentID: docID)
+                var keepGrant = false
+                defer {
+                    if !keepGrant { doc.linkedImages.store.discardUncommitted(input.token, documentID: docID) }
+                }
+                guard model.selectedPage?.id == page.id, self.canPlaceImage, self.studio.mode != .proof else {
+                    model.refuse("The target page changed. Choose Place Linked Image again.")
+                    return
+                }
                 var added: String?
                 let changed = doc.performScopedEngineEdit("Place Linked Image", expectedHistory: owner, onError: { model.fail($0) }) { engine, admission in
                     let json = try engine.artAddLinkedImage(admission: admission, documentId: docID, expectedRevision: revision,
@@ -24,6 +32,7 @@ extension MapWindowController {
                     added = (try? JSONDecoder().decode(LayoutArtItem.self, from: Data(json.utf8)))?.id
                     return true
                 }
+                keepGrant = changed
                 if changed, let added { model.selectItems([added]); _ = try await doc.linkedImages.refresh() }
             } catch { model.fail(error) }
         }
@@ -31,12 +40,18 @@ extension MapWindowController {
 
     @IBAction func manageLinkedImages(_ sender: Any?) {
         guard let doc = document as? MapDocument, let window, window.attachedSheet == nil else { return }
-        let host = NSHostingController(rootView: LinkedImagesSheet(document: doc, coordinator: doc.linkedImages) { [weak window] in
+        let host = NSHostingController(rootView: LinkedImagesSheet(document: doc, coordinator: doc.linkedImages, layout: layoutWorkspace?.model,
+            locate: { [weak self] target in
+                guard let self, self.studio.mode != .proof else { return }
+                self.showLayout()
+                guard self.isLayoutVisible else { return }
+                self.layoutWorkspace?.model.locatePreflight(target)
+            }) { [weak window] in
             if let window, let sheet = window.attachedSheet { window.endSheet(sheet) }
         })
         let sheet = NSWindow(contentViewController: host)
         sheet.title = "Linked Images"
-        sheet.styleMask = [.titled, .closable]
+        sheet.styleMask = [.titled]
         window.beginSheet(sheet)
     }
 }
@@ -45,10 +60,11 @@ private struct LinkedSourcePanel: Sendable {
     let url: URL
     let permission: String
 
-    @MainActor static func choose() -> Self? {
+    @MainActor static func choose(replacing: LinkedImageInventory.Link? = nil) -> Self? {
         let panel = NSOpenPanel()
         panel.title = "Choose Linked Image"
-        panel.message = "Choose the source and whether its rights permit copying this image into a portable map."
+        let scope = replacing.map { "Replace \($0.sourceName) in \($0.placementCount)." } ?? "Place one linked image."
+        panel.message = "\(scope) Access is limited to this file for this document. Choose whether its rights permit a portable copy."
         panel.prompt = "Use Source"
         panel.allowedContentTypes = PlaceImage.contentTypes
         panel.canChooseDirectories = false
@@ -74,10 +90,32 @@ private struct LinkedSourcePanel: Sendable {
     }
 }
 
+extension LinkedImageInventory.Link {
+    var placementCount: String { users.count == 1 ? "1 placement" : "\(users.count) placements" }
+    var hasReadableCopyPermission: Bool { status == "available" && portability == "permitted" }
+    var portableSummary: String {
+        let rights = "Copy rights · " + portability.capitalized
+        if status != "available" { return rights + ". Check or relink the source." }
+        if portability != "permitted" { return rights }
+        return rights + ". Package limits checked on copy."
+    }
+    func placements(on pages: [LayoutPageSummary]) -> [String] {
+        users.map { user in
+            let prefix = pages.firstIndex { $0.id == user.pageId }.map { index in
+                let ordinal = "Page \(index + 1)"
+                return pages[index].name == ordinal ? ordinal : ordinal + " · " + pages[index].name
+            } ?? "Page unavailable"
+            return prefix + " · " + user.name
+        }
+    }
+}
+
 @MainActor
 private struct LinkedImagesSheet: View {
     let document: MapDocument
     @Bindable var coordinator: LinkedImageCoordinator
+    let layout: LayoutWorkspaceModel?
+    let locate: (PrintFindingTarget) -> Void
     let close: () -> Void
     @State private var busy = false
     @State private var failure: String?
@@ -87,17 +125,50 @@ private struct LinkedImagesSheet: View {
             Text("Linked images").font(.title2)
             if let inventory = coordinator.inventory {
                 if inventory.links.isEmpty { Text("This document has no linked images.").foregroundStyle(.secondary) }
+                else {
+                    let blocked = inventory.links.filter { !$0.hasReadableCopyPermission }.count
+                    let count = inventory.links.count == 1 ? "1 source" : "\(inventory.links.count) sources"
+                    Text("\(count) · \(blocked) blocked by status or rights").font(.headline)
+                    Text("Relink and Embed affect every placement listed for that file. Embed copies pixels into the document. Undo restores the link.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(inventory.links) { link in
                             VStack(alignment: .leading, spacing: 5) {
-                                Text(link.sourceName).font(.headline)
-                                Text("\(link.status.capitalized) · Portable copying \(link.portability)")
-                                Text("Used by " + link.users.map(\.name).joined(separator: ", ")).font(.callout)
+                                HStack {
+                                    Text(link.sourceName).font(.headline).lineLimit(1).truncationMode(.middle)
+                                    Spacer()
+                                    Text(link.placementCount).foregroundStyle(.secondary)
+                                }
+                                Label(link.status.capitalized + " · " + link.portableSummary,
+                                      systemImage: link.hasReadableCopyPermission ? "link" : "exclamationmark.triangle")
+                                ForEach(Array(link.placements(on: layout?.pages ?? []).enumerated()), id: \.offset) { index, line in
+                                    let user = link.users[index]
+                                    HStack {
+                                        Text(line).font(.callout).textSelection(.enabled)
+                                        if document.state.selectedArtIDs.contains(user.artId) {
+                                            Label("Selected", systemImage: "checkmark").font(.caption)
+                                        }
+                                        Spacer()
+                                        Button("Locate") {
+                                            guard coordinator.inventory == inventory,
+                                                  (try? LinkedImageInventory.read(document.engine)) == inventory else {
+                                                failure = "The document changed. Check Sources and try again."
+                                                return
+                                            }
+                                            close()
+                                            locate(PrintFindingTarget(type: "art", documentID: inventory.documentId,
+                                                pageID: user.pageId, artID: user.artId))
+                                        }
+                                        .disabled(busy || layout?.preflightCanChangeSelection != true)
+                                        .accessibilityLabel("Locate " + line)
+                                    }
+                                }
                                 HStack {
                                     Button("Relink…") { run { try await document.relinkImage(link, in: inventory) } }
                                     Button("Embed") { embed(link, in: inventory) }
-                                        .disabled(link.status != "available" || link.portability != "permitted")
+                                        .disabled(!link.hasReadableCopyPermission)
                                 }.disabled(busy || document.isLocked)
                             }.padding(.vertical, 3)
                         }
@@ -108,10 +179,10 @@ private struct LinkedImagesSheet: View {
             HStack {
                 Button("Check Sources") { check() }.disabled(busy)
                 Spacer()
-                Button("Done", action: close).keyboardShortcut(.cancelAction)
+                Button("Done", action: close).keyboardShortcut(.cancelAction).disabled(busy)
             }
         }
-        .padding(18).frame(minWidth: 500, minHeight: 340)
+        .padding(18).frame(width: 520, height: 384)
         .task { check() }
     }
 
@@ -148,8 +219,12 @@ extension MapDocument {
     /// the displayed source identity and one reversible relink operation.
     @MainActor func relinkImage(_ link: LinkedImageInventory.Link, in inventory: LinkedImageInventory) async throws {
         let owner = engine.documentLifecycleControl()
-        guard let source = LinkedSourcePanel.choose() else { return }
+        guard let source = LinkedSourcePanel.choose(replacing: link) else { return }
         let input = try await source.read(store: linkedImages.store, documentID: inventory.documentId)
+        var keepGrant = false
+        defer {
+            if !keepGrant { linkedImages.store.discardUncommitted(input.token, documentID: inventory.documentId) }
+        }
         var refusal: Error?
         let applied = performScopedEngineEdit("Relink Image", expectedHistory: owner, onError: { refusal = $0 }) { engine, admission in
             _ = try engine.assetLinkRelink(admission: admission, documentId: inventory.documentId, instance: inventory.instance,
@@ -157,6 +232,7 @@ extension MapDocument {
                                            sourceName: source.url.lastPathComponent, bytes: input.data, portability: source.permission)
             return true
         }
+        keepGrant = applied
         if let refusal { throw refusal }
         if applied { _ = try await linkedImages.refresh() }
     }

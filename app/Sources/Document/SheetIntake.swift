@@ -56,10 +56,16 @@ struct TableReadControls: View {
         HStack {
             if model.isWorkbook {
                 TextField("Sheet", text: $model.table.worksheet, prompt: Text("First"))
+                    .accessibilityLabel("Worksheet")
                 if !model.worksheets.isEmpty {
                     Menu("Sheets") {
                         ForEach(model.worksheets, id: \.self) { name in
-                            Button(name) { model.table.worksheet = name }
+                            Button(name) {
+                                guard model.table.worksheet != name || model.report == nil ||
+                                    model.table != model.inspectedForm else { return }
+                                model.table.worksheet = name
+                                model.inspect()
+                            }
                         }
                     }.fixedSize()
                 }
@@ -78,8 +84,12 @@ struct TableReadControls: View {
                     Text("Semicolon").tag(";")
                 }
             }
-            TextField("Range", text: $model.table.range, prompt: Text("A1:F50")).frame(width: 112)
-            TextField("Header", text: $model.table.header, prompt: Text("First")).frame(width: 95)
+            Text("Range").foregroundStyle(.secondary)
+            TextField("Range", text: $model.table.range, prompt: Text("A1:F50"))
+                .labelsHidden().frame(width: 92).accessibilityLabel("Cell range")
+            Text("Header").foregroundStyle(.secondary)
+            TextField("Header", text: $model.table.header, prompt: Text("First"))
+                .labelsHidden().frame(width: 54).accessibilityLabel("Header row")
         }
         if model.table != model.inspectedForm {
             Text("Choose Inspect Again to review these settings.").foregroundStyle(.secondary)
@@ -125,6 +135,7 @@ struct SheetJoinReview: Decodable {
                 let sheet: TableOptions?
             }
             let layers: [Choice]
+            let digest: String
         }
         let key, otherKey, prefix: String
         let selection: Selection
@@ -161,8 +172,9 @@ extension LocalIntakeModel {
             }
             let engine = document.engine
             let job = engine.localInspector(path: path.path)
-            return request.start(cancelPreparation: { job.cancel() }, prepare: {
-                try engine.reviewSheetJoin(layerId: destination, job: job, mappingJson: mapping)
+            return request.start(cancelPreparation: { job.cancel() }, prepare: { [access] in
+                defer { withExtendedLifetime(access) {} }
+                return try engine.reviewSheetJoin(layerId: destination, job: job, mappingJson: mapping)
             }, apply: { [self] text in
                 joinResult = SheetJoinResult(text: text, review: try CatalogJSON.decode(SheetJoinReview.self, from: text))
             }, failure: { [self] error in message = tableErrorMessage(error) })
@@ -174,21 +186,23 @@ extension LocalIntakeModel {
 
     @discardableResult
     func applyJoin() -> Task<Void, Never>? {
-        guard let destination, let result = joinResult, result.review.diagnostics.allowed,
+        guard canPublish, let destination, let result = joinResult, result.review.diagnostics.allowed,
               !request.isLoading else { return nil }
         message = nil
         let engine = document.engine
         let job = engine.localInspector(path: path.path)
         let report = result.text
-        return request.start(cancelPreparation: { job.cancel() }, prepare: {
-            try engine.prepareSheetJoin(layerId: destination, job: job, reportJson: report)
+        return request.start(cancelPreparation: { job.cancel() }, prepare: { [access] in
+            defer { withExtendedLifetime(access) {} }
+            return try engine.prepareSheetJoin(layerId: destination, job: job, reportJson: report)
         }, apply: { [self] prepared in
+            guard canPublish else { return }
             let ok = document.performScopedEngineEdit("Join Spreadsheet", changesSchema: true,
                 expectedHistory: owner, onError: { [self] in message = tableErrorMessage($0) }) { engine, admission in
                     try engine.applySheetJoinNative(admission: admission, job: prepared)
                     return true
                 }
-            if ok { host?.dismiss(nil) }
+            if ok { joined = true; host?.dismiss(nil) }
         }, failure: { [self] error in message = tableErrorMessage(error) })
     }
 }
@@ -220,29 +234,63 @@ struct JoinControls: View {
                 }
                 TextField("Prefix", text: $model.join.prefix)
                 Button("Review Join…") { model.reviewJoin(refresh: false) }
-                    .disabled(model.report == nil || model.table != model.inspectedForm ||
+                    .disabled(!model.canImport ||
                               model.join.key.isEmpty || model.join.otherKey.isEmpty)
             }
         }
     }
 }
 
-private struct JoinDiagnostics: View {
+struct JoinDiagnostics: View {
     let review: SheetJoinReview
 
     var body: some View {
         let d = review.diagnostics
-        let sheet = review.mapping.selection.layers.first?.sheet
+        let selection = review.mapping.selection
+        let sheet = selection.layers.first?.sheet
         VStack(alignment: .leading, spacing: 4) {
             Text("\(sheet?.worksheet ?? "Table") · \(sheet?.range ?? "whole range") · \(review.mapping.key) = \(review.mapping.otherKey)")
-            Text("Add \(review.targets.joined(separator: ", ")) · \(d.duplicateLayer > 0 ? "many to one" : "one to one")")
-            Text("\(d.matched) matched · \(d.unmatchedLayer) unmatched on layer · \(d.unmatchedSheet) unmatched in file")
-            Text("Null keys · \(d.nullLayer) layer, \(d.nullSheet) file. Duplicate groups · \(d.duplicateLayer) layer, \(d.duplicateSheet) file.")
+            Text("Source · \(selection.digest.prefix(12)) · \(sheet?.encoding ?? "workbook") · header \(sheet?.headerRow ?? 1)")
+                .foregroundStyle(.secondary).help(selection.digest)
+            let cardinality = d.duplicateSheet > 0 ? "ambiguous file keys" : d.duplicateLayer > 0 ? "many to one" : "one to one"
+            Text("\(review.refresh ? "Replace" : "Add") \(review.targets.joined(separator: ", ")) · \(cardinality)")
+            GroupBox {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("\(d.matched) matched").fontWeight(.semibold)
+                        Spacer()
+                        Text("\(d.unconvertible) key conversion failures")
+                    }
+                    Divider()
+                    Grid(alignment: .trailing, horizontalSpacing: 18, verticalSpacing: 4) {
+                        GridRow {
+                            Color.clear.frame(width: 1, height: 1)
+                            Text("Unmatched")
+                            Text("NULL keys")
+                            Text("Duplicate groups")
+                        }.foregroundStyle(.secondary)
+                        GridRow {
+                            Text("Layer").gridColumnAlignment(.leading)
+                            Text("\(d.unmatchedLayer)")
+                            Text("\(d.nullLayer)")
+                            Text("\(d.duplicateLayer)")
+                        }
+                        GridRow {
+                            Text("File")
+                            Text("\(d.unmatchedSheet)")
+                            Text("\(d.nullSheet)")
+                            Text("\(d.duplicateSheet)").fontWeight(d.duplicateSheet > 0 ? .bold : .regular)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.font(.callout).monospacedDigit().padding(3)
+            }
             if review.refresh {
                 Text("File keys · \(d.addedKeys) added, \(d.removedKeys) removed. Changed types · \(review.changedTypes.joined(separator: ", "))")
             }
             if !d.allowed {
-                Text("Cannot join. Resolve duplicate file keys, \(d.unconvertible) conversion failures or \(d.editedRows) manually changed rows.").foregroundStyle(.red)
+                if d.duplicateSheet > 0 { Label("Resolve duplicate keys in the file, then inspect it again.", systemImage: "exclamationmark.triangle") }
+                if d.unconvertible > 0 { Label("Choose compatible key types or correct the source values.", systemImage: "exclamationmark.triangle") }
+                if d.editedRows > 0 { Label("Review \(d.editedRows) manually changed rows before refreshing.", systemImage: "exclamationmark.triangle") }
             }
             ForEach(review.warnings.indices, id: \.self) { i in Text(verbatim: review.warnings[i]) }
         }

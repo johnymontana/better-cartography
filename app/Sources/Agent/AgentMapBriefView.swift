@@ -13,9 +13,7 @@ struct AgentMapBriefView: View {
     @State private var choosingLabel = false
 
     private var current: Bool {
-        model.mapBrief?.originalEventID == brief.originalEventID &&
-        model.mapBrief?.conversationID == brief.conversationID &&
-        model.mapBrief?.incarnation == brief.incarnation
+        model.mapBrief?.origin == brief.origin && model.conversationID == brief.conversationID
     }
     private var stale: Bool { brief.context.revision != UInt64(clamping: revision) }
 
@@ -29,10 +27,23 @@ struct AgentMapBriefView: View {
             }
             Text(brief.request.original).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("Planning only · No map edits").font(.caption).foregroundStyle(.secondary)
+            Text(model.workflow == nil ? "Planning only · No map edits" : "Original brief · Close the workflow to revise")
+                .font(.caption).foregroundStyle(.secondary)
             if stale {
-                Label("The map changed. Request a new brief to use the latest layers and labels.",
+                Label("Map changed since revision \(brief.context.revision). Check it again to include manual edits.",
                       systemImage: "exclamationmark.triangle").font(.callout)
+            }
+            if model.workflow == nil {
+                HStack {
+                    Button("Check Map Again") { if current { model.refreshBrief(brief.origin) } }
+                        .help("Update the plan from this document without repeating a request or starting a job.")
+                        .disabled(!model.canResume)
+                    Button("Review in Catalog") {
+                        guard current else { return }
+                        (document.windowForSheet?.windowController as? MapWindowController)?.showCatalog()
+                    }
+                    .help("Browse the local index without submitting the brief or starting a download. Return to the map and press ⌘K to review the plan.")
+                }
             }
             if brief.request.concernsPopulation {
                 if let question = brief.question { Text(question).bold() }
@@ -52,8 +63,8 @@ struct AgentMapBriefView: View {
             if let plan = brief.plan {
                 AgentMapPlanView(plan: plan, changeManual: { step in
                     if current && !stale { model.toggleManualStep(step) }
-                }).disabled(stale)
-                if MapWorkflowReview(plan: plan) != nil {
+                }).disabled(stale || model.workflow != nil)
+                if model.workflow == nil, MapWorkflowReview(plan: plan) != nil {
                     Button("Prepare design for review") {
                         if current { model.startBriefDesign(plan, document: document) }
                     }.disabled(stale || !model.canResume)
@@ -73,12 +84,13 @@ struct AgentMapBriefView: View {
                         ForEach(MapBriefRequest.Format.allCases, id: \.self) { format in
                             Button(format.rawValue) { if current { model.chooseBriefFormat(format) } }
                         }
-                        Button("Suggest…") { if current { model.suggestBriefFormat() } }
+                        Button("Ask model…") { if current { model.suggestBriefFormat() } }
                             .help("Ask the selected local model for a format suggestion")
                     }
                 }.disabled(stale)
             }
             sources
+            StudioSkillList(brief: brief)
             if !brief.corrections.isEmpty {
                 DisclosureGroup("Corrections (\(brief.corrections.count))") {
                     ForEach(brief.corrections.indices, id: \.self) { index in
@@ -88,7 +100,7 @@ struct AgentMapBriefView: View {
             }
         }
         .controlSize(.small)
-        .disabled(model.busy || model.loadingHistory)
+        .disabled(model.busy || model.loadingHistory || model.workflow != nil)
         .sheet(isPresented: $editing) {
             BriefEditor(request: brief.request) { updated in
                 if current { model.updateBrief(updated) }

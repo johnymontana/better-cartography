@@ -42,6 +42,31 @@ struct LayoutTextToolTests {
         return try Fixture(document: doc, model: model, manager: manager, geometry: #require(model.pageGeometry))
     }
 
+    @Test func askSeesCommittedTextRangeAndCannotFlushPendingPageText() throws {
+        let f = try fixture()
+        defer { f.document.close() }
+        f.model.isShown = true
+        let draft = try f.start()
+        let range = NSRange(location: 0, length: 4)
+        f.model.updateText(draft, content: "West Fork", composing: false, selected: range)
+        #expect(f.step { f.model.finishTextEditing() })
+        let item = try #require(f.model.selection.items.first)
+        let point = f.geometry.viewPoint(CGPoint(x: item.bounds.midX, y: item.bounds.midY))
+        #expect(f.model.editText(at: point))
+        let edit = try #require(f.model.textDraft)
+        f.model.updateText(edit, content: "West Fork", composing: false, selected: range)
+        let selection = StudioAskSubject(document: f.document, layout: f.model)
+        #expect(selection.payload.selectedTextRange?.end == 4 && selection.title.contains("4 selected"))
+        let before = f.document.engine.revision()
+        f.model.updateText(edit, content: "East Fork", composing: false, selected: range)
+        let subject = StudioAskSubject(document: f.document, layout: f.model)
+        #expect(subject.matches(f.document))
+        let backend = NativeAgentChatBackend.product(document: f.document)
+        #expect(throws: (any Error).self) { try backend.validateForAsk(subject, tracking: subject.boundary()) }
+        #expect(f.document.engine.revision() == before && f.model.textDraft === edit)
+        #expect(edit.content == "East Fork" && edit.selectedUTF16 == range && f.document.hasRegisteredDrafts)
+    }
+
     @Test func replacingDocumentBetweenPressAndReleaseCancelsTextGesture() throws {
         let f = try fixture()
         defer { f.document.close() }
@@ -53,6 +78,31 @@ struct LayoutTextToolTests {
         f.model.textUp()
         #expect(f.model.textDraft == nil)
         #expect(try f.document.engine.projectJson() == reopened)
+    }
+
+    @Test func textEditorOwnsMenuUndoEvenWhenItsHistoryIsEmpty() throws {
+        _ = NSApplication.shared
+        let editor = LayoutTitleTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 40))
+        editor.allowsUndo = true
+        editor.string = "Vallée"
+        let undo = NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        let undoAction = try #require(undo.action)
+        let redoAction = try #require(redo.action)
+        try #require(editor.responds(to: undoAction))
+        try #require(editor.responds(to: redoAction))
+        #expect(!editor.validateMenuItem(undo))
+        let manager = try #require(editor.undoManager)
+        manager.beginUndoGrouping()
+        editor.insertText("Été", replacementRange: NSRange(location: 0, length: 6))
+        manager.endUndoGrouping()
+        #expect(editor.validateMenuItem(undo))
+        #expect(NSApp.sendAction(undoAction, to: editor, from: undo))
+        #expect(editor.string == "Vallée")
+        #expect(!editor.validateMenuItem(undo))
+        #expect(editor.validateMenuItem(redo))
+        #expect(NSApp.sendAction(redoAction, to: editor, from: redo))
+        #expect(editor.string == "Été")
     }
 
     @Test func pointTitleAndDoubleClickEditAreEachOneUndoStep() throws {
@@ -85,6 +135,25 @@ struct LayoutTextToolTests {
         f.manager.redo()
         f.manager.redo()
         #expect(try f.kind(item.id)["content"] as? String == "Larkspur Peaks")
+    }
+
+    @Test func unchangedTitleContinuesEditingOnlyAcrossASharedHistoryFork() throws {
+        let f = try fixture()
+        defer { f.document.close() }
+        let title = try f.start()
+        let caret = NSRange(location: 0, length: 0)
+        f.model.updateText(title, content: "Before", composing: false, selected: caret)
+        #expect(f.step { f.model.canvasEscape() })
+        let item = try #require(f.model.selection.items.first)
+        #expect(f.model.chooseTool(.select))
+        #expect(f.model.canvasDoubleClick(at: f.geometry.viewPoint(CGPoint(x: item.bounds.midX, y: item.bounds.midY))))
+        let edit = try #require(f.model.textDraft)
+        #expect(!edit.changed && !f.document.hasRegisteredDrafts)
+        let copy = try f.document.engine.preparePackageWrite().withNewDocumentIdentity()
+        #expect(f.document.engine.adoptDocumentIdentity(contents: copy))
+        f.model.updateText(edit, content: "After", composing: false, selected: caret)
+        try f.step { try f.document.flushPendingDocumentEdits() }
+        #expect(try f.kind(item.id)["content"] as? String == "After")
     }
 
     @Test func areaCompositionRefusesSaveUntilAcceptedAndOneCommandRetainsFrame() async throws {

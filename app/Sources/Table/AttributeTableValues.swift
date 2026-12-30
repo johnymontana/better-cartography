@@ -13,6 +13,12 @@ struct AttributeRow: Identifiable, Sendable {
     let cells: [CellValue]
     private(set) var readScope: AttributeReadScope?
 
+    func rebound(to scope: AttributeReadScope) -> Self {
+        var copy = self
+        copy.readScope = scope
+        return copy
+    }
+
     init(_ row: TablePageRow, readScope: AttributeReadScope? = nil) {
         id = row.featureId
         cells = row.cells

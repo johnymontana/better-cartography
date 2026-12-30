@@ -190,8 +190,10 @@ class DraftAwareDocument: BCSnapshotAwareDocument {
     }
 
     override func revert(toContentsOf url: URL, ofType typeName: String) throws {
-        discardPendingDocumentEdits()
+        // The package read can fail. Keep the original registrations and raw
+        // text until AppKit has actually installed the replacement.
         try super.revert(toContentsOf: url, ofType: typeName)
+        discardPendingDocumentEdits()
     }
 }
 
