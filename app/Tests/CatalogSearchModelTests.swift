@@ -70,7 +70,10 @@ final class RecordingLauncher: CatalogAcquisitionLauncher {
     var planIds: [String] { runs.withLock { $0.map(\.id) } }
     var approvedPayers: [String] { runs.withLock { $0.compactMap(\.payer) } }
     func run(planJson: String, planId: String) throws -> String {
-        runs.withLock { $0.append((planJson, planId, nil)) }; return "job-1"
+        runs.withLock { entries in
+            entries.append((planJson, planId, nil))
+            return "job-\(entries.count)"
+        }
     }
     func runApproved(planJson: String, planId: String, awsPayer: String) throws -> String {
         runs.withLock { $0.append((planJson, planId, awsPayer)) }
