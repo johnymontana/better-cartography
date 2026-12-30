@@ -23,6 +23,10 @@ struct CatalogWorkspaceView: View {
     var body: some View {
         VStack(spacing: 0) {
             if model.collection == .mySources || model.collection == .projectFolder {
+                if model.collection == .projectFolder {
+                    projectFolder
+                    Divider()
+                }
                 CatalogLibraryView(model: model, scope: model.collection == .mySources ? "user" : "project")
                     .id(model.collection)
             } else {
@@ -37,7 +41,7 @@ struct CatalogWorkspaceView: View {
             }
         }
         .onAppear {
-            if model.page == nil { model.search() }
+            model.searchIfNeeded()
             recipes.refresh(area: model.areaKind)
         }
         .onChange(of: model.document.state.revision) {
@@ -51,6 +55,27 @@ struct CatalogWorkspaceView: View {
             CatalogConnectionsSheet(engine: model.document.engine, plan: model.plan)
         }
         .sheet(isPresented: $compare.isPresented) { CatalogCompareView(model: compare) }
+    }
+
+    private var projectFolder: some View {
+        let folder = model.document.fileURL?.deletingLastPathComponent()
+        return HStack(spacing: 12) {
+            Button("Back to Catalog", systemImage: "chevron.backward") { model.leaveProjectFolder() }
+                .labelStyle(.iconOnly)
+                .help("Back to Catalog")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(folder?.lastPathComponent ?? "Local data").font(.headline)
+                    .lineLimit(1).truncationMode(.middle)
+                Text("Inspect a file and its companions without saving folder access.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Choose Local Data…") {
+                model.document.chooseLocalInput(inspect: true, inProjectFolder: true)
+            }
+            .help("Review layers, sheets and fields before copying or linking data")
+        }
+        .padding(12)
     }
 
     // MARK: Search
@@ -460,7 +485,7 @@ struct CatalogCollectionsView: View {
             .accessibilityLabel("Catalog collections")
             CatalogFooter(cachedOn: model.page?.cachedOn)
         }
-        .onAppear { if model.page == nil { model.search() } }
+        .onAppear { model.searchIfNeeded() }
         .sheet(isPresented: $connectingService) {
             CatalogServiceSheet(client: model.engineClient, document: model.document) { model.servicesDescribed(kind: $0.kind) }
         }

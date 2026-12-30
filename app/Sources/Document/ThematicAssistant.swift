@@ -74,10 +74,10 @@ extension ThematicInspectorModel {
 
 struct ThematicAssistant: View {
     @Bindable var model: ThematicInspectorModel
-    @State private var pending: SavedThematicPreset?
-    @State private var field = ""
-    @State private var denominator = ""
-    @State private var policy = "fixed"
+    @Binding var pending: SavedThematicPreset?
+    @Binding var field: String
+    @Binding var denominator: String
+    @Binding var policy: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -189,11 +189,11 @@ struct ThematicFieldPicker: View {
             get: { fields.contains { $0.sql == sql } ? sql : "" },
             set: { sql = $0 }
         )) {
-            Text("None or expression below").tag("")
+            Text("None or SQL").tag("")
             ForEach(fields, id: \.name) { item in
                 Text("\(item.name) (\(item.dataType))").tag(item.sql)
             }
-        }
+        }.frame(maxWidth: 312).lineLimit(1).truncationMode(.middle).help(sql)
     }
 }
 
