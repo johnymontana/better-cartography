@@ -61,3 +61,9 @@ Credit **© OpenStreetMap contributors** on published maps and include
 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) separately for
 an edited database. Sharing an adapted database can require sharing it under
 the same licence and offering access to the data.
+
+For a local copy of the reviewed Liechtenstein file, choose that one PBF
+and confirm its terms. The plan checks the file digest, size and header
+against the installed edition. Add a visible attribution block to the page
+before exporting. A different file or a combined selection has no verified
+printing decision. A map credit does not clear database redistribution.
