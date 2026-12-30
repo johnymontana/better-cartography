@@ -64,6 +64,7 @@ extension StudioSmokeTests {
         var reviewed = false
         let task = try XCTUnwrap(m.importSVG(url, origin: origin) { report in
             XCTAssertEqual(report.externalRefs.count, 1)
+            XCTAssertEqual(report.referenceSummary, "1 external reference left unresolved.")
             XCTAssertTrue(report.details.contains("external reference left unresolved"))
             reviewed = true
             return true

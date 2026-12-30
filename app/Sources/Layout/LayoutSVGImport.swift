@@ -44,7 +44,8 @@ struct LayoutSVGReport: Decodable, Sendable {
     var referenceSummary: String {
         let listed = externalRefs.filter { $0.attribute != "truncated" }.count
         let prefix = listed == externalRefs.count ? "" : "At least "
-        return "\(prefix)\(listed) external references left unresolved."
+        let noun = listed == 1 ? "external reference" : "external references"
+        return "\(prefix)\(listed) \(noun) left unresolved."
     }
 
     var details: String {
@@ -66,8 +67,9 @@ struct LayoutSVGReport: Decodable, Sendable {
         let alert = NSAlert()
         alert.messageText = artNodes > 1 ? "Import editable SVG artwork?" : "No editable artwork found"
         let size = sizePt.map { $0.formatted(.number.precision(.fractionLength(0...2))) }.joined(separator: " × ")
+        let objects = artNodes == 2 ? "1 object" : "\(max(0, artNodes - 1)) objects"
         alert.informativeText = """
-        \(max(0, artNodes - 1)) objects · \(size) pt · width unit \(unit)
+        \(objects) · \(size) pt · width unit “\(unit)”
         \(counts)
         \(referenceSummary) No remote resources will be loaded.
         """

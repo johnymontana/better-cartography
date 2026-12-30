@@ -467,6 +467,7 @@ struct LayoutSelectionTests {
         #expect(partial.counts.contains("0 changed") && partial.counts.contains("Partial"))
         #expect(!partial.details.contains("external reference left unresolved"))
         #expect(partial.details.contains("1 more reference omitted"))
+        #expect(partial.referenceSummary.hasPrefix("At least"))
         let started = f.model.pasteArtwork(inPlace: true, from: board) { report in
             #expect(report.externalRefs.count == 1)
             #expect(report.artNodes == 2)
