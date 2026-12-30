@@ -65,10 +65,14 @@ final class LayoutSeparations {
             if let cache, previous?.scene == request.scene, previous?.overprint == request.overprint {
                 set = cache
             } else {
-                set = try await Task.detached(priority: .userInitiated) {
-                    if let capture { return try capture.separations(overprint: request.overprint) }
-                    return try engine.pageSeparations(pageId: request.pageID, overprint: request.overprint)
-                }.value
+                let control = try TerrainOperationControl.forPrintPreview()
+                set = try await withTaskCancellationHandler {
+                    try await Task.detached(priority: .userInitiated) {
+                        try Task.checkCancellation()
+                        if let capture { return try capture.separations(overprint: request.overprint) }
+                        return try engine.pageSeparations(pageId: request.pageID, overprint: request.overprint, control: control)
+                    }.value
+                } onCancel: { control.cancel() }
             }
             try Task.checkCancellation()
             if capture == nil && (request.overprint || !request.hidden.isEmpty) {
