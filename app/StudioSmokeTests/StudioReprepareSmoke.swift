@@ -14,6 +14,15 @@ extension StudioSmokeTests {
         let output = URL(fileURLWithPath: try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String))
         let doc = MapDocument()
         defer { doc.close() }
+        // XCTest submits these edits without separate AppKit input events.
+        let history = try XCTUnwrap(doc.undoManager)
+        XCTAssertEqual(history.groupingLevel, 0)
+        history.groupsByEvent = false
+        defer {
+            if history.groupingLevel > 0 { history.endUndoGrouping() }
+            history.groupsByEvent = true
+        }
+        history.beginUndoGrouping()
         let source = output.appending(path: "WestFork.geojson")
         try #"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"West Fork"},"geometry":{"type":"LineString","coordinates":[[0,0],[0.4,0.24],[0.64,0.6],[1,1]]}}]}"#
             .write(to: source, atomically: true, encoding: .utf8)
@@ -24,6 +33,8 @@ extension StudioSmokeTests {
             fill: nil, stroke: .init(r: 20, g: 97, b: 177, a: 255), strokeWidth: 1))
         doc.state.refresh(from: doc.engine)
         doc.state.selectedLayerIDs = [layer]
+        doc.consumeNativeHistory()
+        history.endUndoGrouping()
         let revision = doc.engine.revision()
         let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "smoke/reprepare", revision: "pinned"),
                                      runtime: "fake", weightsBytes: 0)
@@ -78,6 +89,7 @@ extension StudioSmokeTests {
         try await wait { !chat.busy && !proposal.isBusy }
         XCTAssertTrue(proposal.hasComparison)
         proposal.hideCard()
+        history.beginUndoGrouping()
         XCTAssertTrue(doc.performEngineEdit("Change river ink") {
             try $0.setSimpleStyle(layerId: layer, style: .init(
                 fill: nil, stroke: .init(r: 91, g: 155, b: 213, a: 255), strokeWidth: 1))
@@ -86,6 +98,7 @@ extension StudioSmokeTests {
             try $0.setLabelOverride(layerId: layer, featureId: 0, labelOverride:
                 .init(position: MapPoint(x: 0.4, y: 0.7), rotationDeg: nil, hidden: false, text: "River"))
         })
+        history.endUndoGrouping()
         let labels = try doc.engine.labelOverrides(layerId: layer)
         let manual = try doc.engine.projectJson()
         try await wait { !proposal.isBusy }

@@ -284,12 +284,13 @@ struct NativeAgentChatTests {
         document.state.refresh(from: document.engine)
         let originalRevision = document.engine.revision()
         func proposal(_ id: String, revision: UInt64) -> String {
-            JSONValue.object(["operation_id": .string(id), "title": .string("Readable trail"),
+            var fields: [String: JSONValue] = ["layer_id": .string(layer), "width": .number(2)]
+            if !sameProperty && id == "original-width" { fields["stroke"] = .string("#0050b4") }
+            return JSONValue.object(["operation_id": .string(id), "title": .string("Readable trail"),
                 "rationale": .string("Compare a stronger stroke before applying."), "base_revision": .integer(Int64(revision)),
                 // The real SDK schema represents this nested free-form value as JSON text;
                 // ArgumentNormalizer still decodes it before the engine validates the step.
-                "steps": .array([.object(["operation": .string("style.simple.set"), "arguments": .string(JSONValue.object([
-                    "layer_id": .string(layer), "width": .number(2)]).jsonText)])])]).jsonText
+                "steps": .array([.object(["operation": .string("style.simple.set"), "arguments": .string(JSONValue.object(fields).jsonText)])])]).jsonText
         }
         let chat = try await model(document: document, root: root.appendingPathComponent("history"), script: [
             FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),

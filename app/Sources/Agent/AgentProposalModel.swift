@@ -485,8 +485,7 @@ final class AgentProposalModel {
     }
     func reprepare(confirming confirmed: ProposalRefreshReview? = nil) async {
         guard !isBusy, hasProposal, let document, let context = requestContext else { message = "The original human request is unavailable. Discard and send a fresh request."; return }
-        guard isCardVisible, !requiredTargetsMismatch, let original = record, let status,
-              let replay = original.replay else { message = "Review the original request and targets in Chat."; return }
+        guard isCardVisible, !requiredTargetsMismatch, let original = record, let status else { message = "Review the original request and targets in Chat."; return }
         let revision = status.currentRevision
         guard status.record.operationID == original.operationID,
               revision == document.engine.revision(), !document.hasRegisteredDrafts else {
@@ -509,6 +508,10 @@ final class AgentProposalModel {
         guard !context.targetLayerIDs.isEmpty, Set(context.targetLayerIDs).count == context.targetLayerIDs.count,
               Set(context.targetLayerIDs).isSubset(of: ids) else {
             message = record?.isLayout == true ? "Original page objects are unavailable. Clarify the targets in Chat." : "Original target layers are deleted or ambiguous. Keep current and clarify the targets in Chat."; return
+        }
+        guard let replay = status.validity == "out_of_date" ? refreshReview?.replay : original.replay else {
+            message = refreshReview?.summary ?? "Review the original request and targets in Chat."
+            return
         }
         guard document.chatModel.canReprepareProposal else { message = "Finish or Stop the current Chat run before Re-prepare."; return }
         await discard() // This explicit button authorizes retiring the old candidate.

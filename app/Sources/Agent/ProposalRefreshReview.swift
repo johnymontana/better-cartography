@@ -21,64 +21,80 @@ extension AgentProposalRecord {
     }
 }
 
-/// These explanations grant no edit authority. The actual proposal is staged
-/// on a fresh engine snapshot, and still requires a new review before Apply.
+/// A conservative explanation of engine staleness. Only offer width replay
+/// if the actual before/after difference is width alone and the current
+/// rule and symbol stack still match, apart from ink and width.
 struct ProposalRefreshReview: Equatable {
     let id = UUID()
-    let proposal: String
     let revision: UInt64
     let summary: String
     let requiresDecision: Bool
+    let replay: ProposalReplay?
 
     init(status: AgentProposalStatus, engine: Engine) {
-        let record = status.record
-        proposal = record.operationID
         revision = status.currentRevision
-        let rows = record.steps.compactMap { step -> (original: Double, target: Double, current: Double)? in
+        let record = status.record
+        let layers = engine.listLayers()
+        var requests: [JSONValue] = []
+        var changes: [String] = []
+        var conflicts: [String] = []
+        for step in record.steps {
             guard step.operation == "style.simple.set", let id = step.layerID,
-                  let args = step.arguments?.objectValue, Set(args.keys) == ["layer_id", "width"],
-                  args["layer_id"]?.stringValue == id, let target = args["width"]?.doubleValue,
+                  let name = layers.first(where: { $0.id == id })?.name,
+                  step.arguments?["layer_id"]?.stringValue == id,
+                  let target = step.arguments?["width"], let amount = target.doubleValue,
                   let current = try? JSONValue.parse(engine.getStyle(layerId: id)),
                   let after = step.after,
-                  let result = Self.widths(before: step.before, after: after, current: current),
-                  result.target == target else { return nil }
-            return result
+                  let widths = Self.widths(before: step.before, after: after, current: current),
+                  widths.target == amount else { continue }
+            // A model may have repeated the old stroke color. Project just
+            // the difference proved above, never replay that redundant ink.
+            requests.append(.object(["operation": .string(step.operation), "arguments":
+                .object(["layer_id": .string(id), "width": target])]))
+            let layer = "\(name) · \(id.prefix(8))"
+            if widths.original == widths.current {
+                changes.append("\(layer) · The width is still \(widths.current) pt. Preview \(amount) pt with the current ink and label placement.")
+            } else {
+                conflicts.append("\(layer) · Stroke width changed from \(widths.original) pt to \(widths.current) pt. Review \(amount) pt against your edit?")
+            }
         }
-        guard !rows.isEmpty, rows.count == record.allSteps.count, rows.count == record.targets.count else {
-            summary = "The map changed. Check the original targets before requesting another preview."
-            requiresDecision = true
+        guard !requests.isEmpty, requests.count == record.allSteps.count,
+              requests.count == record.targets.count else {
+            summary = "The original targets or values can’t be verified. Keep the current map and request a new preview in Chat."
+            requiresDecision = false
+            replay = nil
             return
         }
-        let conflicts = rows.filter { $0.original != $0.current }
+        replay = ProposalReplay(previousID: record.operationID, steps: requests, alternative: nil)
         requiresDecision = !conflicts.isEmpty
-        if let changed = conflicts.first {
-            summary = "Stroke width changed from \(changed.original) pt to \(changed.current) pt. Review \(changed.target) pt against your edit?"
-        } else if rows.count == 1, let row = rows.first {
-            summary = "The width is still \(row.current) pt. Preview \(row.target) pt with the current ink and label placement."
-        } else {
-            summary = "The widths on \(rows.count) layers are unchanged. Preview the original widths with the current ink and label placement."
-        }
+        summary = (conflicts + changes).joined(separator: "\n")
     }
 
-    /// Identify the actual changed stroke in the original style. A different
-    /// structure or expression falls back to explicit review.
-    private static func widths(before: JSONValue, after: JSONValue, current: JSONValue)
+    static func widths(before: JSONValue, after: JSONValue, current: JSONValue)
         -> (original: Double, target: Double, current: Double)? {
-        func layers(_ json: JSONValue) -> [JSONValue]? {
-            json["rules"]?.arrayValue?.first?["symbol"]?["layers"]?.arrayValue
+        // A stroke has no stable ID. Do not guess between duplicate rules
+        // or passes. Preserve the predicate, scale range and every other
+        // property in the equality proof.
+        func scope(_ json: JSONValue, ignoringInk: Bool) -> (JSONValue, Double)? {
+            guard var style = json.objectValue, let rules = style["rules"]?.arrayValue, rules.count == 1,
+                  var rule = rules.first?.objectValue, var symbol = rule["symbol"]?.objectValue,
+                  var layers = symbol["layers"]?.arrayValue else { return nil }
+            let strokes = layers.indices.filter { layers[$0]["type"]?.stringValue == "stroke" }
+            guard strokes.count == 1, let index = strokes.first,
+                  var stroke = layers[index].objectValue, let raw = stroke.removeValue(forKey: "width"),
+                  let width = raw.doubleValue ?? raw["constant"]?.doubleValue ??
+                    raw["constant"]?["value"]?.doubleValue else { return nil }
+            if ignoringInk { stroke["color"] = nil }
+            layers[index] = .object(stroke)
+            symbol["layers"] = .array(layers)
+            rule["symbol"] = .object(symbol)
+            style["rules"] = .array([.object(rule)])
+            return (.object(style), width)
         }
-        func width(_ value: JSONValue) -> Double? {
-            value["width"]?.doubleValue ?? value["width"]?["constant"]?.doubleValue ??
-                value["width"]?["constant"]?["value"]?.doubleValue
-        }
-        guard let original = layers(before), let proposed = layers(after), let now = layers(current),
-              original.count == proposed.count, original.count == now.count,
-              let index = original.firstIndex(where: { $0["type"]?.stringValue == "stroke" }),
-              now.firstIndex(where: { $0["type"]?.stringValue == "stroke" }) == index,
-              original.indices.filter({ original[$0] != proposed[$0] }) == [index],
-              proposed[index]["type"]?.stringValue == "stroke",
-              let first = width(original[index]), let next = width(proposed[index]), first != next,
-              let latest = width(now[index]) else { return nil }
-        return (first, next, latest)
+        guard let old = scope(before, ignoringInk: false), let proposed = scope(after, ignoringInk: false),
+              old.0 == proposed.0, old.1 != proposed.1,
+              let baseline = scope(before, ignoringInk: true), let now = scope(current, ignoringInk: true),
+              baseline.0 == now.0 else { return nil }
+        return (old.1, proposed.1, now.1)
     }
 }

@@ -670,6 +670,23 @@ extension AgentProposalTests {
         #expect(!model.requiredTargetsMismatch)
     }
 
+    @Test func refreshRequiresTheSameRuleAndOnlyTheReviewedWidth() throws {
+        func style(_ width: Double, filter: String = "kind = 1", ink: String = "#112233") throws -> JSONValue {
+            try JSONValue.parse("""
+                {"rules":[{"filter":"\(filter)","symbol":{"layers":[{"type":"stroke","width":\(width),"color":"\(ink)"}]}}]}
+                """)
+        }
+        let before = try style(1), after = try style(1.2)
+        let newInk = try style(1, ink: "#224466")
+        #expect(ProposalRefreshReview.widths(before: before, after: after, current: newInk)?.target == 1.2)
+        let changed = try style(1, filter: "kind = 2")
+        #expect(ProposalRefreshReview.widths(before: before, after: after, current: changed) == nil)
+        let missing = try JSONValue.parse(#"{"rules":[{"symbol":{"layers":[]}}]}"#)
+        #expect(ProposalRefreshReview.widths(before: before, after: after, current: missing) == nil)
+        let mixed = try style(1.2, ink: "#224466")
+        #expect(ProposalRefreshReview.widths(before: before, after: mixed, current: newInk) == nil)
+    }
+
     @Test func removingTheOriginalLayerCannotReprepareAgainstItsReplacement() async throws {
         let (document, layer, directory) = try fixture()
         defer { document.close(); try? FileManager.default.removeItem(at: directory) }

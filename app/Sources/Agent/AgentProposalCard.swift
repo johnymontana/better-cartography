@@ -94,7 +94,8 @@ struct AgentProposalOverlay: View {
                                             Task { await model.reprepare(confirming: review) }
                                         }
                                     }
-                                    .disabled(model.isBusy || model.requiredTargetsMismatch)
+                                    .disabled(model.isBusy || model.requiredTargetsMismatch ||
+                                              (model.isOutOfDate && model.refreshReview?.replay == nil))
                                     .confirmationDialog("Review the changes", isPresented: Binding(
                                         get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
                                         presenting: confirming) { review in
