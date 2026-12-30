@@ -4,7 +4,8 @@ import SwiftUI
 /// The same per-map Chat model used by the retained Assistant inspector.
 @MainActor
 struct AgentActivityToolbarView: View {
-    let document: MapDocument
+    // AppKit can retain the toolbar item beyond the life of its window.
+    private weak var document: MapDocument?
     private let onShow: () -> Void
 
     private let onActivity: () -> Void
@@ -16,10 +17,14 @@ struct AgentActivityToolbarView: View {
     }
 
     var body: some View {
+        if let document { content(for: document) }
+    }
+
+    private func content(for document: MapDocument) -> some View {
         let activity = AgentActivityPresentation(document: document)
         let jobs = document.studioActivity
         let warning = jobs.recent.contains(where: \.needsReview)
-        HStack(spacing: 4) {
+        return HStack(spacing: 4) {
             if activity.kind == .idle, let job = jobs.active.first {
                 let single = jobs.active.count == 1
                 let preview = jobs.hasPreview(job)
@@ -74,8 +79,7 @@ struct AgentActivityToolbarView: View {
     private func stop() {
         // Recheck the live owner as well as the rendered enablement. A retained
         // disabled action cannot issue Stop or target the current/key window.
-        let model = document.chatModel
-        guard model.canStop else { return }
+        guard let model = document?.chatModel, model.canStop else { return }
         model.stop()
     }
 }
