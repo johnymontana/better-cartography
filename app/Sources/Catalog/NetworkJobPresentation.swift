@@ -21,6 +21,7 @@ struct NetworkJobPresentation: Equatable {
         case network = "Network"
         case bundled = "Offline"
         case localFiles = "Local files"
+        case savedLayers = "Saved layers"
     }
     let source: Source
     var sourceLabel: String { source.rawValue }
@@ -39,6 +40,7 @@ struct NetworkJobPresentation: Equatable {
     /// The download's fraction while its total is known; else nil.
     let progress: Double?
     let canCancel: Bool
+    let partial: Bool
     /// The index in `stages` of the stage the job is in; `stages.count` once
     /// it completed.
     let currentStageIndex: Int
@@ -58,12 +60,14 @@ struct NetworkJobPresentation: Equatable {
         case "download":
             switch source {
             case .localFiles: "Opening local files"
+            case .savedLayers: "Reading saved layers"
             case .bundled: "Reading bundled cells"
             case .network: "Downloading"
             }
         case "verify":
             switch source {
             case .localFiles: "Verifying files and extracting features"
+            case .savedLayers: "Verifying saved layers"
             case .bundled: "Verifying grid and source"
             case .network: "Verifying schema, CRS and feature counts"
             }
@@ -80,9 +84,13 @@ struct NetworkJobPresentation: Equatable {
     }
 
     /// `nil` for a job that is not a catalog acquisition.
-    init?(record: JobRecord, stages: [String], source: Source = .network) {
+    init?(record: JobRecord, stages: [String], source: Source = .network, stopSent: Bool = false) {
         guard let operation = record.operationId, Self.operationIDs.contains(operation) else { return nil }
         self.source = source
+        let recipe = operation == Self.recipeOperationID ? record.resultJson.flatMap {
+            try? CatalogJSON.decode(CatalogRecipeOutcome.self, from: $0)
+        } : nil
+        partial = recipe?.partial == true
         state = record.state
         isLive = record.state == .queued || record.state == .running || record.state == .cancelling
         liveStages = isLive ? stages : []
@@ -98,13 +106,13 @@ struct NetworkJobPresentation: Equatable {
         canCancel = (record.state == .queued || record.state == .running) && !record.cancelRequested
         switch record.state {
         case .queued:
-            detail = "Waiting to start"
+            detail = record.cancelRequested ? "Stop requested · waiting for the result" : "Waiting to start"
             systemImage = source == .network ? "arrow.down.circle" : "doc"
             progress = nil
         case .running, .cancelling:
             let name = stage.map { Self.stageTitle($0, source: source) } ?? "Starting"
             if record.state == .cancelling || record.cancelRequested {
-                detail = "Cancelling · nothing is added"
+                detail = "Stop requested · waiting for the result"
             } else if source == .network, stage.map(Self.isDownload) == true, let progress = record.progress {
                 let total = progress.total.map(Self.bytes) ?? "an unknown size"
                 detail = "\(name) · \(progress.done.formatted(.number)) of \(total)"
@@ -122,14 +130,26 @@ struct NetworkJobPresentation: Equatable {
                 progress = nil
             }
         case .completed:
-            detail = Self.addingOperationIDs.contains(operation) ? "Added to the map" : "Preview ready · nothing changed yet"
-            systemImage = "checkmark.circle"
+            let result: String
+            if let recipe, recipe.partial {
+                let missing = recipe.roles.filter { $0.status != "added" && $0.status != "omitted" }
+                    .map { $0.role + " (" + $0.status + ")" }
+                result = missing.isEmpty ? "Partial basemap" : "Partial basemap · " + missing.joined(separator: ", ")
+            } else {
+                result = Self.addingOperationIDs.contains(operation) ? "Added to the map" : "Preview ready · nothing changed yet"
+            }
+            detail = record.cancelRequested || stopSent ? result + " · Stop arrived too late" : result
+            systemImage = partial ? "exclamationmark.triangle" : "checkmark.circle"
             progress = nil
         case .cancelled:
             detail = "Cancelled · nothing was added"
             systemImage = "xmark.circle"
             progress = nil
-        case .failed, .unknownEffect:
+        case .unknownEffect:
+            detail = "Result unknown. Inspect the map and destination before retrying."
+            systemImage = "exclamationmark.triangle"
+            progress = nil
+        case .failed:
             detail = record.diagnostic ?? "Failed · nothing was added"
             systemImage = "exclamationmark.triangle"
             progress = nil

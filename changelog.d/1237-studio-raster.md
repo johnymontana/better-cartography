@@ -1,0 +1,1 @@
+- The raster Style inspector now shows source coverage, scale, visibility and effects. Recheck a missing source, correct a rejected style or discard the draft without changing the saved layer.
