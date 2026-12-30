@@ -473,10 +473,18 @@ pub(super) const ROWS: &[Capability] = &[
             "style_presets_apply_and_undo",
         ],
         bindings: Bindings {
-            session: &["Session.style", "Session.style_json"],
-            ffi: &["Engine.get_style", "Engine.style_rules"],
+            session: &[
+                "Session.style",
+                "Session.style_json",
+                "Session.symbol_sample_png",
+            ],
+            ffi: &[
+                "Engine.get_style",
+                "Engine.style_rules",
+                "Engine.symbol_sample_png",
+            ],
             cli: &["style get"],
-            native: &["StyleEditor", "StyleInspectorView"],
+            native: &["StyleEditor", "StyleInspectorView", "StudioSymbolSample"],
         },
     },
     Capability {

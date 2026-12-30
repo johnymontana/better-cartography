@@ -260,10 +260,15 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         // catalog is, without touching the saved request (#52).
         studio.updateToolbar(width: window.frame.width, task: isCatalogVisible || isProcessingVisible)
         let showsDocks = studio.mode == .workbench
+        // A completed control action can have a debounced style write.
+        // Its visible overlay already protects that edit. Forcing it into
+        // the dock mid-click removes the button and then hides the panel
+        // when the command settles. Raw text still needs the retained dock.
+        let needsDock = overlay == .inspector ? inspector.hasPendingFields : inspector.hasPendingEdits
         var state = MapShellLayout.resolve(windowWidth: window.frame.width,
             inspectorRequested: showsDocks && (catalogInspectorRequest ?? layoutInspectorRequest ?? shellPreferences.inspectorRequested),
             sidebarRequested: showsDocks && shellPreferences.sidebarRequested,
-            pendingInspectorEdit: inspector.hasPendingEdits, pendingSidebarEdit: layersContext?.hasPendingFields == true)
+            pendingInspectorEdit: needsDock, pendingSidebarEdit: layersContext?.hasPendingFields == true)
         let size = shell.split.view.bounds.size
         let tableVisible = attributeTable?.isCollapsed == false
         let field = composingField

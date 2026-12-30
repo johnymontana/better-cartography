@@ -11,6 +11,7 @@ struct StyleSQLContext {
     let layerID: String
     let engine: Engine
     let schemas: LayerSchemaCache
+    var finishField: @MainActor () -> Void = {}
 }
 
 extension EnvironmentValues {
@@ -135,7 +136,7 @@ struct ExpressionField: View {
                 .accessibilityLabel("\(accessibilityName) is valid")
         case let .invalid(message):
             Label {
-                Text(message).lineLimit(1).truncationMode(.tail).textSelection(.enabled)
+                Text(message).lineLimit(3).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             } icon: {
                 Image(systemName: "xmark.octagon.fill")
             }

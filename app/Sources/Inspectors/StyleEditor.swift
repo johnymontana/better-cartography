@@ -52,24 +52,33 @@ struct StyleEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            header
+            header.disabled(presentation?.hasPendingFields == true)
             if committed != nil {
                 DisclosureGroup {
                     styleOptions.padding(.vertical, 5).disabled(locked)
                 } label: {
-                    Text("Drawing options").fontWeight(.medium)
+                    HStack {
+                        Text("Drawing options").fontWeight(.medium)
+                        Spacer()
+                        Text(rules.symbolLevels ? "Symbol levels" : "By feature")
+                            .foregroundStyle(.secondary).font(.caption)
+                    }
                 }
                 Group {
                     RuleList(
                         rules: edited.rules, selection: ruleSelection, renaming: $renamingRule,
                         addRule: addRule)
+                        .disabled(renamingRule == nil && presentation?.hasPendingFields == true)
                     if let index = selectedRule, rules.rules.indices.contains(index) {
                         let rule = edited.rules.element(index, fallback: rules.rules[index])
                         RuleDetail(rule: rule)
                             .id(index)
+                        StudioSymbolSample(engine: document.engine, layerID: layerID, rule: rules.rules[index],
+                                           position: index, generation: revision, pending: rules != committed)
                         SymbolLayerStack(
                             layers: rule.layers, selection: $selectedSymbolLayer,
                             newLayer: newSymbolLayer)
+                            .disabled(presentation?.hasPendingFields == true)
                         if let layer = selectedSymbolLayer, rules.rules[index].layers.indices.contains(layer) {
                             SymbolLayerControls(
                                 layer: rule.layers.element(layer, fallback: rules.rules[index].layers[layer]),
@@ -88,7 +97,7 @@ struct StyleEditor: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .environment(\.styleSQLContext,
-                     StyleSQLContext(layerID: layerID, engine: document.engine, schemas: schemas))
+                     StyleSQLContext(layerID: layerID, engine: document.engine, schemas: schemas, finishField: flush))
         .environment(\.pendingDocumentEdits, document.pendingEdits)
         .onChange(of: revision, initial: true) { load() }
         .onDisappear { if presentation?.suppressesImplicitCommit != true { flush() } }
@@ -155,7 +164,18 @@ struct StyleEditor: View {
 
     /// The edited style: a write changes the copy and schedules the commit.
     private var edited: Binding<StyleRules> {
-        Binding(get: { rules }, set: { rules = $0; scheduleCommit() })
+        Binding(get: { rules }, set: { next in
+            // Coalesce a drag or repeated steps, never two different
+            // properties submitted before the first debounce fired.
+            if let committed, committed != rules,
+               StudioStyleHistory.name(from: committed, to: rules) != StudioStyleHistory.name(from: rules, to: next) {
+                let previous = rules
+                flush()
+                guard self.committed == previous else { return }
+            }
+            rules = next
+            scheduleCommit()
+        })
     }
 
     /// Selecting another rule shows its stack, with nothing selected in it.
@@ -202,7 +222,7 @@ struct StyleEditor: View {
         pendingSave.cancel()
         guard let owner, ownsCurrentDocument, let committed, rules != committed else { return }
         let edit = rules
-        document.performScopedEngineEdit("Change Style", expectedHistory: owner) { engine, admission in
+        document.performScopedEngineEdit(StudioStyleHistory.name(from: committed, to: edit), expectedHistory: owner) { engine, admission in
             try engine.setStyleRulesNative(admission: admission, layerId: layerID, expected: committed, rules: edit)
         }
         guard ownsCurrentDocument else { return }
