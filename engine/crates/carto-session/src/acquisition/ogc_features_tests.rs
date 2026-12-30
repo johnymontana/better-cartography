@@ -301,6 +301,9 @@ fn ogc_an_invalid_page_cannot_end_an_uncounted_traversal_as_complete() {
     let first = ogc_first_route(&plan, &s);
     let mut page: serde_json::Value = serde_json::from_slice(&page_with_next(1, None)).unwrap();
     page.as_object_mut().unwrap().remove("numberMatched");
+    page["links"] = serde_json::json!({"rel": "next", "href": "/ogc/next/2"});
+    server.set_resource(&first, json(serde_json::to_vec(&page).unwrap()));
+    refused_and_nothing_added(&mut s, plan.clone(), "incomplete: invalid page links");
     page["links"] = serde_json::json!([{"rel": "next"}]);
     server.set_resource(&first, json(serde_json::to_vec(&page).unwrap()));
     refused_and_nothing_added(&mut s, plan.clone(), "the next link lacks a URL");
@@ -308,6 +311,27 @@ fn ogc_an_invalid_page_cannot_end_an_uncounted_traversal_as_complete() {
     page["features"][1] = "not a feature".into();
     server.set_resource(&first, json(serde_json::to_vec(&page).unwrap()));
     refused_and_nothing_added(&mut s, plan, "a GeoJSON feature is not an object");
+}
+
+#[test]
+fn ogc_invalid_counts_cannot_hide_missing_features() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, _dir) = session();
+    let plan = describe_and_plan(&mut s, &base);
+    let first = ogc_first_route(&plan, &s);
+    for (matched, returned, reason) in [
+        ("7", "3", "received 3 of the 7 features"),
+        ("invalid", "3", "invalid numberMatched"),
+        ("3", "-1", "invalid numberReturned"),
+        ("3", "4", "feature count differs from numberReturned"),
+    ] {
+        let mut page: serde_json::Value = serde_json::from_slice(&page_with_next(1, None)).unwrap();
+        page["numberMatched"] = matched.into();
+        page["numberReturned"] = returned.into();
+        server.set_resource(&first, json(serde_json::to_vec(&page).unwrap()));
+        refused_and_nothing_added(&mut s, plan.clone(), reason);
+    }
 }
 
 /// numberMatched 10 with 7 delivered: never complete; the reason is the
@@ -568,7 +592,8 @@ fn ogc_wfs_json_pages_by_startindex_with_a_lat_lon_bbox() {
         ))
     };
     server.set_resource(&page(0), json(read("ogc/wfs-page-1.json")));
-    server.set_resource(&page(2), json(read("ogc/wfs-page-2.json")));
+    // A decimal string count still terminates at the last known match.
+    server.set_resource(&page(2), wfs_json_page("ogc/wfs-page-2.json", Some("4")));
     let outcome = run(&mut s, plan).unwrap();
     assert_eq!(outcome.snapshot.provider_id, "wfs");
     assert_eq!(outcome.snapshot.delivered_count, Some(4));
@@ -581,6 +606,7 @@ fn ogc_wfs_json_pages_by_startindex_with_a_lat_lon_bbox() {
             .contains("BBOX=50,10,50.08,10.1,urn:ogc:def:crs:EPSG::4326")
     );
     assert_eq!(server.requests_for(&page(2)).len(), 1);
+    assert!(server.requests_for(&page(4)).is_empty());
     assert_eq!(
         outcome.snapshot.transformations[0],
         format!(
@@ -1143,6 +1169,15 @@ fn ogc_wfs_next_page_rule() {
     assert_eq!(next(1, 0, None, false), None);
     // The service's own next attribute.
     assert_eq!(next(2, 2, Some(4), true), Some(true));
+    let mut single = endpoint.clone();
+    single.paging = false;
+    assert_eq!(
+        wfs_next(&single, &area, 0, 1, Some(1), false).unwrap(),
+        None
+    );
+    assert!(wfs_next(&single, &area, 0, 1, Some(1), true).is_err());
+    single.number_matched = Some(0);
+    assert!(wfs_next(&single, &area, 0, 1, None, false).is_err());
     // The GML next attribute is read.
     let gml = String::from_utf8(read("ogc/wfs-page-1.gml"))
         .unwrap()
@@ -1155,6 +1190,32 @@ fn ogc_wfs_next_page_rule() {
     assert_eq!(counts.matched, None);
     assert_eq!(counts.members, 2);
     assert!(counts.next.is_some());
+}
+
+#[test]
+fn ogc_wfs_gml_requires_consistent_member_counts() {
+    let page = String::from_utf8(read("ogc/wfs-page-1.gml")).unwrap();
+    for (before, after, expected) in [
+        (
+            "numberMatched=\"4\"",
+            "numberMatched=\"-1\"",
+            "invalid numberMatched",
+        ),
+        (
+            "numberReturned=\"2\"",
+            "numberReturned=\"unknown\"",
+            "invalid numberReturned",
+        ),
+        (
+            "numberReturned=\"2\"",
+            "numberReturned=\"3\"",
+            "feature count differs from numberReturned",
+        ),
+    ] {
+        let malformed = page.replace(before, after);
+        let reason = crate::catalog_service::wfs_counts(malformed.as_bytes()).unwrap_err();
+        assert!(reason.contains(expected), "{reason}");
+    }
 }
 
 /// The plan of the first service dataset, its licence entered.

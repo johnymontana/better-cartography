@@ -978,21 +978,34 @@ fn fetch_page(
         if features.iter().any(|f| !f.is_object()) {
             return Err(malformed("a GeoJSON feature is not an object".into()));
         }
-        if object
-            .get("numberReturned")
-            .and_then(|v| v.as_u64())
-            .is_some_and(|n| n != features.len() as u64)
-        {
+        // A malformed count cannot turn a counted traversal into an
+        // uncounted one. Some services encode integers as decimal strings.
+        let count = |field: &str| {
+            let Some(value) = object.get(field) else {
+                return Ok(None);
+            };
+            if endpoint.kind == ServiceKind::Wfs && field == "numberMatched" && value == "unknown" {
+                return Ok(None);
+            }
+            value
+                .as_u64()
+                .or_else(|| value.as_str()?.trim().parse().ok())
+                .map(Some)
+                .ok_or_else(|| malformed(format!("incomplete: invalid {field}")))
+        };
+        if count("numberReturned")?.is_some_and(|n| n != features.len() as u64) {
             return Err(malformed(
                 "incomplete: the feature count differs from numberReturned".into(),
             ));
         }
-        let mut links = object
-            .get("links")
-            .and_then(|l| l.as_array())
-            .into_iter()
-            .flatten()
-            .filter(|l| l["rel"].as_str() == Some("next"));
+        let links = match object.get("links") {
+            None => &[][..],
+            Some(serde_json::Value::Array(list)) if list.iter().all(|l| l.is_object()) => {
+                list.as_slice()
+            }
+            Some(_) => return Err(malformed("incomplete: invalid page links".into())),
+        };
+        let mut links = links.iter().filter(|l| l["rel"].as_str() == Some("next"));
         let next = links
             .clone()
             .find(|l| l["type"].as_str().is_none_or(|t| t.contains("json")))
@@ -1004,11 +1017,7 @@ fn fetch_page(
                     .ok_or_else(|| malformed("incomplete: the next link lacks a URL".into()))
             })
             .transpose()?;
-        (
-            features.len() as u64,
-            object.get("numberMatched").and_then(|m| m.as_u64()),
-            next,
-        )
+        (features.len() as u64, count("numberMatched")?, next)
     };
     let next = match endpoint.kind {
         ServiceKind::OgcFeatures => next,
@@ -1095,15 +1104,20 @@ pub(crate) fn wfs_next(
         .into()
     };
     let no_paging = "the service does not page (ImplementsResultPaging is false)";
+    if said_next {
+        return Err(incomplete(format!(
+            "{no_paging} but advertised a next page"
+        )));
+    }
     match matched {
         Some(m) if returned < m => Err(incomplete(format!(
             "{no_paging} and returned {returned} of the {m} features it matched"
         ))),
         Some(_) => Ok(None),
-        None if returned >= page_size || said_next => Err(incomplete(format!(
+        None if returned >= page_size => Err(incomplete(format!(
             "{no_paging} and stopped at {returned} features"
         ))),
-        None if endpoint.number_matched.is_some_and(|all| returned >= all) => Ok(None),
+        None if endpoint.number_matched == Some(returned) => Ok(None),
         None => Err(incomplete(format!(
             "{no_paging} and did not count the features (numberMatched unknown); it returned \
              {returned}, fewer than the {page_size} asked for, which may be its own cap"

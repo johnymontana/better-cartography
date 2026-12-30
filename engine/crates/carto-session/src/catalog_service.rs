@@ -1249,11 +1249,22 @@ pub(crate) fn wfs_page_counts(bytes: &[u8]) -> Result<WfsPageCounts, String> {
             root.tag_name().name()
         ));
     }
-    let matched = root.attribute("numberMatched").and_then(|n| n.parse().ok());
+    let count = |field: &str| match root.attribute(field).map(str::trim) {
+        None => Ok(None),
+        Some("unknown") if field == "numberMatched" => Ok(None),
+        Some(n) => n
+            .parse::<u64>()
+            .map(Some)
+            .map_err(|_| format!("incomplete: invalid {field}")),
+    };
+    let matched = count("numberMatched")?;
     let members = root
         .children()
         .filter(|n| n.is_element() && matches!(n.tag_name().name(), "member" | "featureMember"))
         .count() as u64;
+    if count("numberReturned")?.is_some_and(|n| n != members) {
+        return Err("incomplete: the feature count differs from numberReturned".into());
+    }
     Ok(WfsPageCounts {
         matched,
         members,
