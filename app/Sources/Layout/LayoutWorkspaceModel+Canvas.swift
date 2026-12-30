@@ -16,6 +16,15 @@ extension LayoutWorkspaceModel {
         return request
     }
 
+    /// A proof can follow another sheet without changing the editor’s
+    /// selected page. Its map dependencies are conservatively invalidated.
+    func proofRequest(page: LayoutPageSummary, camera: LayoutPasteboard, plates: LayoutSeparations) -> LayoutPageDrawRequest {
+        var request = LayoutPageDrawRequest(page: page, pasteboard: camera, generation: document.state.pageGeneration,
+            mapGeneration: document.state.refreshGeneration, proof: document.proof.cube)
+        request.plates = plates.display(plates.request(request))
+        return request
+    }
+
     var plateRequest: LayoutPlateRequest? {
         guard let page = unmaskedRequest else { return nil }
         return document.proof.plates.request(page)
