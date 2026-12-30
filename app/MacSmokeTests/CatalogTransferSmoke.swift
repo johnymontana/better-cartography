@@ -201,54 +201,145 @@ final class CatalogTransferSmoke: XCTestCase {
             try await CatalogReplaySmoke.measure(cold, root: root, rows: size, submit: true)
         }
 
-        // Review a real local edit against the pinned loopback provider.
-        // Reuse the saved layer so the baseline has crossed a Save As and two opens.
-        try cold.engine.setCatalogFixtureBaseUrl(url: server)
-        let layer = delivery.layerId
-        try cold.engine.setColumn(layerId: layer, name: "name", expr: "CASE WHEN id = 'D' THEN 'Dunmore Edited' ELSE name END")
+        // The original provider baseline has crossed Save As and two opens.
+        try await reviewRefresh(cold, layer: delivery.layerId, port: port, root: root)
+    }
+
+    @MainActor
+    private func reviewRefresh(_ cold: MapDocument, layer: String, port: UInt16, root: URL) async throws {
+        // Only this engine now sees the separately pinned provider correction.
+        try cold.engine.installRefreshSmokePlaces(port: port)
+        let undo = try XCTUnwrap(cold.undoManager)
+        let groupsByEvent = undo.groupsByEvent
+        undo.groupsByEvent = false
+        defer { undo.groupsByEvent = groupsByEvent }
+        func edit(_ action: () -> Bool) -> Bool {
+            undo.beginUndoGrouping()
+            defer { undo.endUndoGrouping() }
+            return action()
+        }
+        guard edit({
+            cold.performEngineEdit("Edit place name", onError: { XCTFail(String(describing: $0)) }) { engine in
+                try engine.setColumn(layerId: layer, name: "name", expr: "CASE WHEN id = 'D' THEN 'Dunmore Edited' ELSE name END")
+                return true
+            }
+        }) else { return XCTFail("The local name edit failed") }
+        func checkPlace(population: Int) throws {
+            let filter = "id = 'D' AND name = 'Dunmore Edited' AND population = \(population)"
+            let page = try cold.engine.queryTable(layerId: layer, query: .init(offset: 0, limit: 1, sort: nil, filter: filter))
+            XCTAssertEqual(page.total, 1)
+        }
+        try checkPlace(population: 80)
         let revision = cold.engine.revision()
         let source = try XCTUnwrap(cold.engine.layerSource(layerId: layer))
         let report = try CatalogJSON.decode(CatalogLayerSourceReport.self, from: source)
-        let info = try CatalogJSON.decode(CatalogRefreshInspection.self, from: cold.engine.catalogRefreshReview(layerId: layer))
-        XCTAssertTrue(info.hasBaseline && info.canCompare)
-        let job = try cold.engine.catalogRefreshPreview(layerId: layer, idempotencyKey: nil)
-        try await wait("Preview Refresh did not finish") {
-            guard let state = cold.engine.jobRecord(jobId: job)?.state else { return false }
-            return state == .completed || state == .cancelled || state == .failed
+        XCTAssertEqual(report.snapshot.resolvedAssets.first?.sha256,
+                       "7125621074155f409f89ee25497e119d31516300a8a7fefee0d1a37bb4c695d8")
+        let model = StudioRefreshReview(document: cold, report: report)
+        await model.inspect()
+        guard case .request(let info) = model.phase, info.hasBaseline, model.canCompare else {
+            return XCTFail("The reopened Places baseline was unavailable")
+        }
+        await model.compare()
+        guard case .ready(let comparison) = model.phase else {
+            return XCTFail("Studio could not compare the provider revision")
         }
         let staged = try XCTUnwrap(cold.engine.catalogRefreshPreviewStaged())
-        let comparison = try CatalogJSON.decode(CatalogRefreshPreview.self, from: staged)
+        XCTAssertEqual(try CatalogJSON.decode(CatalogRefreshPreview.self, from: staged), comparison)
         let analysis = try XCTUnwrap(comparison.analysis)
         XCTAssertEqual(comparison.edits.candidates, ["D"])
-        XCTAssertTrue(analysis.fields.contains { $0.column == "name" && $0.local == 1 && $0.upstream == 0 })
-        XCTAssertNil(analysis.approval(choices: [:], acknowledged: false))
+        XCTAssertEqual(analysis.conflictCount, 1)
+        XCTAssertEqual(analysis.conflicts, [.init(key: "D", column: "name", base: "Dunmore",
+                                                live: "Dunmore Edited", candidate: "Dunmore Hill")])
+        XCTAssertTrue(analysis.fields.contains { $0.column == "population" && $0.local == 0 && $0.upstream == 1 })
+        XCTAssertNil(analysis.approval(choices: [:], acknowledged: true))
 
-        let sheet = NSWindow(contentViewController: NSHostingController(rootView: LayerRefreshSheet(document: cold, report: report)))
+        let sheet = NSWindow(contentViewController: NSHostingController(rootView: LayerRefreshSheet(model: model)))
         let parent = try XCTUnwrap(cold.windowForSheet)
         parent.beginSheet(sheet, completionHandler: nil)
+        var dismissed = false
+        defer { if !dismissed { parent.endSheet(sheet) } }
         try await Task.sleep(for: .milliseconds(900))
-        let panel = try XCTUnwrap(sheet.contentView)
-        panel.layoutSubtreeIfNeeded()
-        panel.displayIfNeeded()
-        XCTAssertGreaterThan(panel.bounds.height, 400)
-        let image = try XCTUnwrap(panel.bitmapImageRepForCachingDisplay(in: panel.bounds))
-        panel.cacheDisplay(in: panel.bounds, to: image)
-        let capture = try XCTUnwrap(image.representation(using: .png, properties: [:]))
-        try capture.write(to: root.appending(path: "evidence/catalog-refresh.png"), options: .withoutOverwriting)
-        parent.endSheet(sheet)
+        XCTAssertTrue(sheet.isVisible)
+        // Acknowledging the warnings cannot resolve a missing field choice.
+        model.reviewed = true
+        XCTAssertFalse(model.canApply)
+        XCTAssertFalse(model.apply())
         var request = CatalogRefreshApplyRequest(refreshId: comparison.refreshId, edits: "keep_mine", mapping: nil)
         XCTAssertThrowsError(try cold.engine.catalogRefreshApply(requestJson: CatalogJSON.encodeText(request)))
+        request.review = .init(reviewId: analysis.reviewId, decisions: [])
+        XCTAssertThrowsError(try cold.engine.catalogRefreshApply(requestJson: CatalogJSON.encodeText(request)))
         XCTAssertEqual(cold.engine.revision(), revision)
-        request.review = try XCTUnwrap(analysis.approval(choices: [:], acknowledged: true))
-        let applied = try cold.engine.catalogRefreshApply(requestJson: CatalogJSON.encodeText(request))
-        let outcome = try CatalogJSON.decode(CatalogRefreshOutcome.self, from: applied)
-        XCTAssertEqual(outcome.kept, ["D"])
+        XCTAssertEqual(try cold.engine.catalogRefreshPreviewStaged(), staged)
+        try checkPlace(population: 80)
+        try await captureConflict(sheet, root: root)
+
+        model.choices[0] = "keep_mine"
+        XCTAssertFalse(model.reviewed)
+        XCTAssertFalse(model.canApply)
+        model.reviewed = true
+        XCTAssertTrue(model.canApply)
+        guard edit({ model.apply() }) else { return XCTFail("The reviewed refresh failed") }
+        parent.endSheet(sheet)
+        dismissed = true
         XCTAssertEqual(cold.engine.revision(), revision + 1)
-        XCTAssertNotNil(try cold.engine.undo())
-        XCTAssertEqual(try cold.engine.layerSource(layerId: layer), source)
-        XCTAssertNotNil(try cold.engine.redo())
+        XCTAssertNil(try cold.engine.catalogRefreshPreviewStaged())
+        try checkPlace(population: 92)
+        let updated = try XCTUnwrap(cold.engine.layerSource(layerId: layer))
+        let delivery = try CatalogJSON.decode(CatalogLayerSourceReport.self, from: updated)
+        XCTAssertEqual(delivery.snapshot.resolvedAssets.first?.sha256,
+                       "df654143314cacc3bb2bcc2e85d7cdc7e70fe9cc01bba42bbc866624e0f58588")
         let receipt = try XCTUnwrap(cold.engine.catalogRefreshHistory(layerId: layer))
         let history = try CatalogJSON.decode(CatalogRefreshHistory.self, from: receipt)
         XCTAssertEqual(history.counts, comparison.counts)
+        XCTAssertEqual(history.decisions, [.init(key: "D", column: "name", choice: "keep_mine")])
+        XCTAssertTrue(history.records.contains { $0.key == "D" && $0.previousGeometry != nil && $0.currentGeometry != nil })
+        XCTAssertEqual(undo.undoActionName, LayerRefreshText.undoName(comparison))
+        undo.undo()
+        XCTAssertEqual(try cold.engine.layerSource(layerId: layer), source)
+        XCTAssertNil(try cold.engine.catalogRefreshHistory(layerId: layer))
+        try checkPlace(population: 80)
+        XCTAssertTrue(undo.canRedo)
+        undo.redo()
+        XCTAssertEqual(try cold.engine.layerSource(layerId: layer), updated)
+        XCTAssertEqual(try cold.engine.catalogRefreshHistory(layerId: layer), receipt)
+        try checkPlace(population: 92)
+    }
+
+    @MainActor
+    private func captureConflict(_ sheet: NSWindow, root: URL) async throws {
+        // The shipping Studio sheet opens on identity totals. Scroll the
+        // actual comparison to the segmented choice and its three values.
+        func descendant<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+            if let match = view as? T { return match }
+            for child in view.subviews {
+                if let match = descendant(type, in: child) { return match }
+            }
+            return nil
+        }
+        let panel = try XCTUnwrap(sheet.contentView)
+        panel.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(panel.bounds.height, 400)
+        let scroll = try XCTUnwrap(descendant(NSScrollView.self, in: panel))
+        let content = try XCTUnwrap(scroll.documentView)
+        let picker = descendant(NSSegmentedControl.self, in: content)
+        // Some macOS versions draw the SwiftUI picker without an AppKit
+        // control. In this fixed-size sheet one page minus a short overlap
+        // brings Resolve fields into view.
+        let initial = scroll.documentVisibleRect
+        let page = initial.height
+        XCTAssertGreaterThan(page, 180)
+        let distance = picker.map { control in
+            let frame = content.convert(control.bounds, from: control)
+            let top = content.isFlipped ? frame.midY : content.bounds.maxY - frame.midY
+            return top - page * 0.68
+        } ?? page * 0.8
+        let y = content.isFlipped ? distance : content.bounds.maxY - page - distance
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertGreaterThan(abs(scroll.documentVisibleRect.minY - initial.minY), page * 0.25)
+        if let picker { XCTAssertFalse(picker.visibleRect.isEmpty) }
+        try CatalogReplaySmoke.capture(sheet, root: root, name: "catalog-refresh")
     }
 }
