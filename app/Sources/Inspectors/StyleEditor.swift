@@ -140,6 +140,38 @@ struct StyleEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             header.disabled(presentation?.hasPendingFields == true)
+            if let draft = document.state.parkedWidth {
+                VStack(alignment: .leading, spacing: 5) {
+                    Label("Parked width · \(draft.input.width) pt", systemImage: "bookmark")
+                        .fontWeight(.medium)
+                    Text("\(draft.input.name) · \(draft.matched) of \(draft.total) features")
+                        .lineLimit(2).truncationMode(.middle)
+                    if let problem = draft.unavailable(in: document.state) {
+                        Text(problem).foregroundStyle(.secondary)
+                    } else if draft.layer != layerID {
+                        Text("Select \(document.state.layers.first { $0.id == draft.layer }?.name ?? "the original layer") to review.")
+                            .foregroundStyle(.secondary)
+                    } else if committed != nil && draft.width(in: rules) == nil {
+                        Text("The stroke changed. Keep your new style and discard the draft to start again.")
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        if draft.layer == layerID && draft.unavailable(in: document.state) == nil {
+                            Button("Refresh Width…") {
+                                widthReview = draft.resume(in: document, current: rules, name: layerName)
+                            }
+                            .disabled(locked || !ownsCurrentDocument || committed != rules ||
+                                      presentation?.hasPendingFields == true || draft.width(in: rules) == nil)
+                        }
+                        Button("Discard") {
+                            if document.state.parkedWidth?.id == draft.id { document.state.parkedWidth = nil }
+                        }
+                        .accessibilityLabel("Discard parked width")
+                    }
+                }
+                .font(.callout).padding(9).frame(maxWidth: .infinity, alignment: .leading)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+            }
             if committed != nil {
                 if rules.rules.contains(where: { $0.layers.contains(where: { if case .label = $0 { true } else { false } }) }) {
                     LabelDiagnosticsView(document: document, layerID: layerID, inspect: { row in
