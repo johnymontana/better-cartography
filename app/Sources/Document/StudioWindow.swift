@@ -154,7 +154,7 @@ extension MapWindowController {
         if destination == .proof {
             model.cancelArtworkExchange()
             let session = StudioProofSession(origin: old, pageID: isLayoutVisible ? model.selectedPage?.id : nil,
-                frame: isLayoutVisible ? model.selectedFrameItem?.name : nil,
+                frame: isLayoutVisible ? model.selectedFrameItem?.id : nil,
                 layoutAvailable: isLayoutAvailable, mapSize: model.document.state.canvasSize)
             session.plates.hidden = model.document.proof.plates.hidden
             session.plates.overprint = model.document.proof.plates.overprint

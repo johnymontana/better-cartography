@@ -18,6 +18,46 @@ final class StudioProofSession {
     var pageCamera = LayoutPasteboard.fit
     var mapCamera = ProofMapCamera()
     var size = CGSize.zero
+    private var panStart: (LayoutPasteboard, ProofMapCamera)?
+    private var panCancelled = false
+
+    func canNavigate(_ step: Int, model: LayoutWorkspaceModel) -> Bool {
+        guard panStart == nil else { return false }
+        if let pageID {
+            guard layoutAvailable, let page = model.pages.first(where: { $0.id == pageID }),
+                  let scale = pageCamera.effectiveZoom(page, in: size) else { return false }
+            return step == 0 || (step > 0 ? scale < LayoutPasteboard.zoomRange.upperBound
+                                         : scale > LayoutPasteboard.zoomRange.lowerBound)
+        }
+        return !model.document.state.layers.isEmpty && (step == 0 || (step > 0 ? mapCamera.zoom < 16 : mapCamera.zoom > 1))
+    }
+
+    func pan(by delta: CGSize, page: LayoutPageSummary?) {
+        guard !panCancelled else { return }
+        if panStart == nil { panStart = (pageCamera, mapCamera) }
+        guard let (start, mapStart) = panStart else { return }
+        if let page, page.id == pageID {
+            pageCamera = start.panned(dx: delta.width, dy: delta.height, page: page, in: size)
+        } else if pageID == nil, mapStart.zoom > 1 {
+            let scale = min((size.width - 56) / max(1, mapSize.width), (size.height - 56) / max(1, mapSize.height))
+            let width = max(1, mapSize.width * scale * mapStart.zoom)
+            let height = max(1, mapSize.height * scale * mapStart.zoom)
+            mapCamera = ProofMapCamera(zoom: mapStart.zoom, center: CGPoint(
+                x: mapStart.center.x - delta.width / width, y: mapStart.center.y - delta.height / height))
+        }
+    }
+
+    @discardableResult func cancelPan() -> Bool {
+        guard let panStart else { return false }
+        (pageCamera, mapCamera) = panStart
+        panCancelled = true
+        return true
+    }
+
+    func endPan() {
+        panStart = nil
+        panCancelled = false
+    }
 
     init(origin: StudioMode, pageID: String?, frame: String?, layoutAvailable: Bool, mapSize: CGSize) {
         self.origin = origin
@@ -35,6 +75,7 @@ final class StudioProofSession {
 
     func choose(_ id: String?) {
         guard id != pageID, id == nil || layoutAvailable else { return }
+        endPan()
         pageID = id
         fit()
     }

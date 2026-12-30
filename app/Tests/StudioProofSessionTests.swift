@@ -26,6 +26,23 @@ struct StudioProofSessionTests {
         #expect(far.region(bounds).minY == bounds.minY)
     }
 
+    @Test func cancellingADragIgnoresTheRestOfThatGesture() {
+        let session = StudioProofSession(origin: .workbench, pageID: nil, frame: nil, layoutAvailable: true,
+                                         mapSize: CGSize(width: 800, height: 400))
+        session.size = session.mapSize
+        session.zoom(true, page: nil)
+        let before = session.mapCamera
+        let delta = CGSize(width: 50, height: 30)
+        session.pan(by: delta, page: nil)
+        #expect(session.mapCamera != before)
+        #expect(session.cancelPan())
+        session.pan(by: delta, page: nil)
+        #expect(session.mapCamera == before)
+        session.endPan()
+        session.pan(by: delta, page: nil)
+        #expect(session.mapCamera != before)
+    }
+
     @Test func navigatorAndFitDoNotLoseTheReturnTarget() {
         let session = StudioProofSession(origin: .drawing, pageID: "two", frame: "Inset",
                                          layoutAvailable: true, mapSize: .zero)

@@ -11,13 +11,13 @@ struct StudioReview: View {
     let renderer: StudioMapRenderer
     let close: () -> Void
     let create: (LayoutPagePreset, Bool) -> Void
-    @State private var start: LayoutPasteboard?
-    @State private var mapStart: ProofMapCamera?
+    @GestureState private var dragging = false
     @State private var creating = false
     @State private var paper = LayoutPagePreset.a4
     @State private var landscape = false
 
     private var document: MapDocument { model.document }
+    private var pageError: String? { session.layoutAvailable ? model.pageListError : nil }
     private var pages: [LayoutPageSummary] { session.layoutAvailable ? model.pages : [] }
     private var page: LayoutPageSummary? { pages.first { $0.id == session.pageID } }
     private var hasArtwork: Bool { page != nil || (session.pageID == nil && !document.state.layers.isEmpty) }
@@ -40,7 +40,10 @@ struct StudioReview: View {
                 Image(systemName: "chevron.forward").font(.caption).foregroundStyle(.tertiary)
                 navigator
                 if let frame = session.frame, session.entryPage == session.pageID, page != nil, !frame.isEmpty {
-                    Label(frame, systemImage: "viewfinder").lineLimit(1)
+                    let current = model.selectedPage?.id == page?.id
+                        ? model.pageItems.first { $0.id == frame && $0.kind == .frame } : nil
+                    Label(current?.name ?? "Frame unavailable", systemImage: "viewfinder").lineLimit(1)
+                        .help("Frame " + frame)
                 }
                 Spacer(minLength: 6)
                 Text("Rev. \(document.state.revision)").monospacedDigit().foregroundStyle(.secondary)
@@ -56,15 +59,17 @@ struct StudioReview: View {
             .clipped()
             .onGeometryChange(for: CGSize.self) { $0.size } action: { session.size = $0 }
             .simultaneousGesture(pan)
-            .onChange(of: session.pageID) { start = nil; mapStart = nil }
+            .onChange(of: dragging) {
+                if !dragging { session.cancelPan(); session.endPan() }
+            }
             HStack(spacing: 10) {
                 Button { session.zoom(false, page: page) } label: { Label("Zoom Out", systemImage: "minus.magnifyingglass") }
-                    .labelStyle(.iconOnly).disabled(!hasArtwork || atMinimum)
+                    .labelStyle(.iconOnly).disabled(!session.canNavigate(-1, model: model))
                 Button { session.fit() } label: { Text("Fit").frame(minWidth: 22) }
-                    .disabled(!hasArtwork)
+                    .disabled(!session.canNavigate(0, model: model))
                 Text(percent).monospacedDigit().frame(minWidth: 44)
                 Button { session.zoom(true, page: page) } label: { Label("Zoom In", systemImage: "plus.magnifyingglass") }
-                    .labelStyle(.iconOnly).disabled(!hasArtwork || atMaximum)
+                    .labelStyle(.iconOnly).disabled(!session.canNavigate(1, model: model))
                 Menu("Region") {
                     Button("Top Left") { inspect(0.25, 0.25) }
                     Button("Top Right") { inspect(0.75, 0.25) }
@@ -78,7 +83,7 @@ struct StudioReview: View {
                     Text(detail).fixedSize().foregroundStyle(.secondary)
                     Text("Read-only").fixedSize()
                 }
-                if session.pageID == nil {
+                if session.pageID == nil && pageError == nil {
                     Button("Create Page…") { creating = true }
                         .disabled(!session.layoutAvailable)
                         .help(session.layoutAvailable ? "Choose a paper size and enter Layout" : "Enable Show Layout workspace in Settings.")
@@ -97,7 +102,9 @@ struct StudioReview: View {
                 Label("Map review", systemImage: session.pageID == nil ? "checkmark" : "map")
             }
             Divider()
-            if pages.isEmpty {
+            if pageError != nil {
+                Text("Pages unavailable. Reopen the document to try again.")
+            } else if pages.isEmpty {
                 Text(session.layoutAvailable ? "Create a page to review sheets" : "Enable Layout in Settings to review sheets")
             }
             ForEach(pages) { sheet in
@@ -136,17 +143,10 @@ struct StudioReview: View {
         if let page {
             return "\(model.unit.label(page.width)) × \(model.unit.label(page.height)) · \(model.unit.label(page.bleedPt)) bleed · Read-only"
         }
+        if pageError != nil { return "Pages unavailable · Reopen the document to retry" }
         if session.pageID != nil { return "Sheet unavailable · Choose a different sheet" }
         if !session.layoutAvailable { return "Show Layout in Settings for page tools" }
         return pages.isEmpty ? "Read-only · Create a page for print review" : "Map only · Choose a sheet for print review"
-    }
-    private var atMinimum: Bool {
-        guard let page else { return session.mapCamera.zoom <= 1 }
-        return (session.pageCamera.effectiveZoom(page, in: session.size) ?? 0) <= LayoutPasteboard.zoomRange.lowerBound
-    }
-    private var atMaximum: Bool {
-        guard let page else { return session.mapCamera.zoom >= 16 }
-        return (session.pageCamera.effectiveZoom(page, in: session.size) ?? 0) >= LayoutPasteboard.zoomRange.upperBound
     }
     private var percent: String {
         guard hasArtwork else { return "—" }
@@ -160,27 +160,9 @@ struct StudioReview: View {
 
     private var pan: some Gesture {
         DragGesture(minimumDistance: 3)
-            .onChanged { move in
-                if let page {
-                    if start == nil { start = session.pageCamera }
-                    if let start {
-                        session.pageCamera = start.panned(dx: move.translation.width, dy: move.translation.height,
-                                                          page: page, in: session.size)
-                    }
-                } else if session.pageID == nil, session.mapCamera.zoom > 1 {
-                    if mapStart == nil { mapStart = session.mapCamera }
-                    guard let mapStart else { return }
-                    let bounds = session.size
-                    let scale = min((bounds.width - 56) / max(1, session.mapSize.width),
-                                    (bounds.height - 56) / max(1, session.mapSize.height))
-                    let width = max(1, session.mapSize.width * scale * mapStart.zoom)
-                    let height = max(1, session.mapSize.height * scale * mapStart.zoom)
-                    session.mapCamera = ProofMapCamera(zoom: mapStart.zoom, center: CGPoint(
-                        x: mapStart.center.x - move.translation.width / width,
-                        y: mapStart.center.y - move.translation.height / height))
-                }
-            }
-            .onEnded { _ in start = nil; mapStart = nil }
+            .updating($dragging) { _, active, _ in active = true }
+            .onChanged { session.pan(by: $0.translation, page: page) }
+            .onEnded { _ in session.endPan() }
     }
 
     @ViewBuilder private var preview: some View {
@@ -202,10 +184,10 @@ struct StudioReview: View {
             .task(id: target) { await plates.refresh(target, engine: document.engine) }
         } else if session.pageID != nil {
             ContentUnavailableView("Page unavailable", systemImage: "doc.badge.ellipsis",
-                description: Text("Choose another sheet or return to the editor."))
+                description: Text(pageError ?? "Choose another sheet or return to the editor."))
         } else if document.state.layers.isEmpty {
             ContentUnavailableView("No layers to review", systemImage: "map",
-                description: Text("Return to the editor to add data, or choose a sheet if available."))
+                description: Text(pageError ?? "Return to the editor to add data, or choose a sheet if available."))
         } else {
             StudioMapArtwork(document: document, size: session.mapSize, renderer: renderer, camera: session.mapCamera)
                 .id(document.state.refreshGeneration)
