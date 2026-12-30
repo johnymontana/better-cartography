@@ -115,6 +115,10 @@ fn ffi_exports() -> BTreeSet<String> {
 /// reason; every other export needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "Engine.install_refresh_smoke_places",
+        "#1153 Mac smoke host only. Install a pinned loopback Places revision for refresh without starting a job or exposing a model operation.",
+    ),
+    (
         "Engine.install_hydro_smoke_river",
         "#345 Mac smoke host only. Install a single pinned loopback river fixture without starting a job or exposing a model operation.",
     ),

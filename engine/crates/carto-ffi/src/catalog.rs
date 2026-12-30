@@ -143,6 +143,13 @@ impl Engine {
     ) -> Result<String, EngineError> {
         let query = serde_json::from_str(&query_json)
             .map_err(|_| EngineError::Failed("Invalid public catalog query.".into()))?;
+        #[cfg(feature = "mac-smoke")]
+        let page = carto_session::catalog_directory::search_online_smoke(
+            &query,
+            offset,
+            &control.cancelled,
+        )?;
+        #[cfg(not(feature = "mac-smoke"))]
         let page =
             carto_session::catalog_directory::search_online(&query, offset, &control.cancelled)?;
         encoded(serde_json::to_string(&page))
@@ -583,6 +590,36 @@ impl Engine {
 #[cfg(feature = "mac-smoke")]
 #[uniffi::export]
 impl Engine {
+    /// Serve the second, independently pinned Places delivery only to this
+    /// smoke engine. The first delivery and offline copy keep their v1 pin.
+    pub fn install_refresh_smoke_places(&self, port: u16) -> Result<(), EngineError> {
+        use carto_session::{Catalog, FIXTURE_ASSET_PATH, FixtureProvider, ResolvedAsset};
+
+        if port == 0 {
+            return Err(EngineError::Failed("Missing loopback fixture port.".into()));
+        }
+        let base = format!("http://127.0.0.1:{port}/refresh");
+        let asset = ResolvedAsset {
+            location: format!("{base}{FIXTURE_ASSET_PATH}"),
+            bytes: Some(1235),
+            sha256: Some("df654143314cacc3bb2bcc2e85d7cdc7e70fe9cc01bba42bbc866624e0f58588".into()),
+            etag: None,
+            last_modified: None,
+            bbox: None,
+            pinned: None,
+            published_checksum: None,
+            item: None,
+        };
+        let provider = FixtureProvider::new(&base, vec![asset], Some(8));
+        let catalog =
+            Catalog::from_providers(vec![Box::new(provider)], Catalog::bundled().cached_on())
+                .map_err(|error| EngineError::Failed(error.to_string()))?;
+        self.with(|s| {
+            s.set_acquisition_catalog(Arc::new(catalog));
+            Ok(())
+        })
+    }
+
     /// Replace this smoke engine's catalog with the pinned HydroRIVERS fixture.
     /// Only the local listener port varies. Planning and Add remain separate.
     pub fn install_hydro_smoke_river(&self, port: u16) -> Result<(), EngineError> {
@@ -2292,6 +2329,37 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "{record:?}");
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+    }
+
+    #[cfg(feature = "mac-smoke")]
+    #[test]
+    fn refresh_smoke_keeps_the_first_places_delivery_independently_pinned() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let e = Engine::new();
+        let base = "http://127.0.0.1:49321";
+        let places = || -> DatasetDescriptor {
+            serde_json::from_str(&e.catalog_describe("fixture.places".into()).unwrap()).unwrap()
+        };
+        e.set_catalog_fixture_base_url(Some(base.into())).unwrap();
+        let first = places();
+        assert!(e.install_refresh_smoke_places(0).is_err());
+        assert_eq!(first, places());
+        e.install_refresh_smoke_places(49321).unwrap();
+        let next = places();
+        assert_eq!(next.feature_key, first.feature_key);
+        assert_eq!(next.network, first.network);
+        assert_eq!(next.pinned_assets.len(), 1);
+        let pin = &next.pinned_assets[0];
+        assert_eq!(
+            pin.location,
+            format!("{base}/refresh/vector/places-v1.geojson")
+        );
+        assert_eq!(pin.bytes, Some(1235));
+        assert_ne!(pin.sha256, first.pinned_assets[0].sha256);
+        assert!(pin.sha256.is_some());
+        e.set_catalog_fixture_base_url(Some(base.into())).unwrap();
+        assert_eq!(first, places());
+        assert!(e.job_list().is_empty());
     }
 
     #[cfg(feature = "mac-smoke")]
