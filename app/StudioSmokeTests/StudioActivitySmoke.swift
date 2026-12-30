@@ -171,6 +171,8 @@ extension StudioSmokeTests {
         XCTAssertTrue(owner.isCatalogVisible)
         await model.settle()
         XCTAssertEqual(model.plan?.area.bounds, offer.plan.area.bounds)
+        XCTAssertEqual(model.plan?.planId, offer.plan.planId)
+        XCTAssertEqual(model.displayedTransfer?.id, first)
         XCTAssertEqual(model.plan?.datasetId, request.datasetId)
         // No range was completed. Use the action the paused plan offers,
         // scoped to the cancelled job, instead of issuing a second Add.
