@@ -107,6 +107,12 @@ struct StudioSelectionBar: View {
             }.monospacedDigit()
         }
         .disabled(!model.canOpenPrecision)
+        .contextMenu {
+            Button("Ask About Selection…") {
+                guard model.selection.items.map(\.id) == scope.items.map(\.id) else { return }
+                model.document.askInCurrentEditor()
+            }
+        }
         .accessibilityLabel("Transform and Align Selection")
         .accessibilityValue([scope.title, scope.position, scope.dimensions].joined(separator: ", "))
         .help(model.canOpenPrecision ? "Transform and Align Selection · \(scope.names.joined(separator: ", ")) · \(scope.position) · \(scope.dimensions)"

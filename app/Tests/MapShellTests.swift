@@ -349,7 +349,7 @@ struct MapShellTests {
             #expect(field.string == "-" && field.undoManager === typing)
             #expect(document.chatModel.mapBrief == nil)
         }
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         try await settle(inspector.view)
         #expect(document.chatModel === chat && inspector.selectedTab == .assistant)
         #expect(document.engine.revision() == revision)
@@ -491,7 +491,8 @@ struct MapShellTests {
         #expect(controller.inspector?.selectedTab == .style)
         try pressActivityButton(try activityButton("Show Assistant", in: host))
         try await settle(view)
-        #expect(controller.inspector?.selectedTab == .assistant && controller.inspector?.hasPendingEdits == true)
+        #expect(controller.composerPresentation.isPresented)
+        #expect(controller.inspector?.selectedTab == .style && controller.inspector?.hasPendingEdits == true)
         #expect(document.terrainEdits.hasPendingEdits && !document.inspectorEdits.hasPendingEdits)
         var saveError: Error?; var saveReturned = false
         document.save(to: package, ofType: "com.bettercartography.bcarto.project", for: .saveOperation) { error in
@@ -544,13 +545,14 @@ struct MapShellTests {
         #expect(controller.inspector?.selectedTab == .style)
         try pressActivityButton(try activityButton("Show Assistant", in: host))
         try await settle(shell.view)
-        #expect(controller.inspector?.selectedTab == .assistant)
+        #expect(controller.composerPresentation.isPresented && controller.inspector?.selectedTab == .style)
         #expect(controller.layoutState == .init(inspectorDocked: true, sidebarDocked: true))
         #expect(rename.string == "Unaccepted name" && number.string == "-")
         #expect(document.inspectorEdits.hasPendingEdits && document.engine.revision() == revision)
         #expect(document.state.selectedLayerIDs == selection)
         #expect(document.undoManager?.undoActionName == history && localUndo.canUndo == couldUndo)
-        controller.showInspector(tab: .style); try await settle(style.view)
+        controller.cancelOperation(nil); try await settle(style.view)
+        #expect(!controller.composerPresentation.isPresented)
         #expect(window.firstResponder === number && number.selectedRange() == NSRange(location: 1, length: 0))
         #expect(number.undoManager === localUndo && !window.isVisible)
     }
@@ -576,7 +578,7 @@ struct MapShellTests {
         type("-", into: old)
         try await settle(style.view)
         #expect(document.inspectorEdits.hasPendingEdits)
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         try document.revert(toContentsOf: package, ofType: fileType)
         try await settle(inspector.view)
         controller.showInspector(tab: .style)
@@ -812,11 +814,11 @@ struct MapShellTests {
         let one = MapWindowController(document: first, preferences: defaults)
         let two = MapWindowController(document: second, preferences: defaults)
         first.addWindowController(one); second.addWindowController(two)
-        one.showAssistant(nil)
+        one.showInspector(tab: .assistant)
         #expect(one.inspector?.selectedTab == .assistant && two.inspector?.selectedTab == .style)
         #expect(first.chatModel !== second.chatModel)
         one.window?.setFrame(NSRect(x: 0, y: 0, width: 800, height: 500), display: false)
-        one.applyShellLayout(); one.showAssistant(nil)
+        one.applyShellLayout(); one.showInspector(tab: .assistant)
         #expect(one.overlay == .inspector)
         one.toggleLayersSidebar(nil)
         #expect(one.overlay == .layers && one.isLayersVisible)
@@ -961,6 +963,7 @@ extension MapShellTests {
             one.toggleLayersSidebar(nil); two.showInspector(tab: .style)
         }
         let target: MapShellOverlay = showingInspector ? .inspector : .layers
+        one.composerPresentation.isPresented = true  // Already open but unfocused.
         #expect(one.overlay == target && one.composerPresentation.isPresented)
         #expect(one.composerPresentation.focusRequest == 0)
         #expect(firstWindow.makeFirstResponder(try #require(one.canvas?.view)))
@@ -1007,6 +1010,7 @@ extension MapShellTests {
         else { controller.toggleLayersSidebar(nil) }
         try await settle(shell.view)
         let target: MapShellOverlay = showingInspector ? .inspector : .layers
+        controller.composerPresentation.isPresented = true  // Already open but unfocused.
         #expect(controller.overlay == target && controller.composerPresentation.isPresented)
         let label = showingInspector ? "Zoomed in" : "Layer name"
         let field = try #require(texts(shell.view).first { $0.accessibilityLabel() == label })
@@ -1164,6 +1168,7 @@ extension MapShellTests {
         doc.addWindowController(host)
         let panel = try #require(host.layersContext)
         let token = UUID()
+        host.composerPresentation.isPresented = true
         host.toggleAttributeTable(nil)
         let item = NSMenuItem(title: "Table", action: #selector(MapWindowController.toggleAttributeTable(_:)), keyEquivalent: "")
         let revision = doc.engine.revision()

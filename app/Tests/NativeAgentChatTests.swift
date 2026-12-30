@@ -365,6 +365,36 @@ struct NativeAgentChatTests {
         #expect(other.engine.revision() == otherRevision)
     }
 
+    @Test func generatedLakesAnswerCannotSupplyTheTargetForTheNextEdit() async throws {
+        let root = try directory()
+        let doc = MapDocument()
+        defer { doc.close() }
+        _ = try lineFixture(document: doc, root: root)
+        let path = root.appendingPathComponent("river.geojson").path
+        let rivers = try doc.engine.importVector(path: path, name: "Rivers")
+        _ = try doc.engine.importVector(path: path, name: "Lakes")
+        doc.state.refresh(from: doc.engine)
+        doc.state.selectedLayerIDs = [rivers.id]
+        let subject = StudioAskSubject(document: doc, layout: nil)
+        #expect(subject.conflictingName(in: "Lakeside") == nil)
+        let revision = doc.engine.revision()
+        let chat = try await model(document: doc, root: root.appendingPathComponent("history"), script: [
+            FakeTurn(steps: [.toolCall(name: "host_selection_get", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.text("The selected layer is Lakes.")]),
+        ])
+        chat.composer = "What is selected?"
+        chat.send(subject: subject)
+        try await eventually { !chat.busy }
+        #expect(chat.targetWarning?.message.contains("Lakes") == true)
+        #expect(chat.targetWarning?.message.contains("Rivers") == true)
+        chat.composer = "Make it blue"
+        chat.send(subject: subject)
+        #expect(!chat.busy && chat.composer == "Make it blue")
+        #expect(doc.engine.revision() == revision && doc.state.selectedLayerIDs == [rivers.id])
+        chat.acknowledgeTargetWarning()
+        #expect(chat.targetWarning == nil)
+    }
+
     @Test func firstNativeChatToolReadsTheFlushedActualSelection() async throws {
         let root = try directory()
         let document = MapDocument(); let other = MapDocument(); defer { document.close(); other.close() }
@@ -606,7 +636,7 @@ struct NativeAgentChatTests {
         #expect(controller.inspector?.selectedTab == .style)
         try pressActivityButton(try activityButton("Show Assistant", in: host))
         try await settleActivityToolbar(host)
-        #expect(controller.inspector?.selectedTab == .assistant)
+        #expect(controller.inspector?.selectedTab == .style && controller.composerPresentation.isPresented)
         #expect(model.question?.question == question && model.composer == "Unsent answer" && model.rows == rows)
         #expect(probe.provider?.model.turnsPlayed == turns && model.stage == .waitingForInput)
         #expect(document.engine.revision() == revision && controller.window?.isVisible == false)
@@ -943,7 +973,8 @@ extension NativeAgentChatTests {
             let defaults = try #require(UserDefaults(suiteName: "507-parity-\(UUID())"))
             let controller = MapWindowController(document: document, preferences: defaults); document.addWindowController(controller)
             if floating { controller.askAssistant(nil) } else { controller.showAssistant(nil) }
-            let host = try #require(floating ? controller.canvas?.assistantOverlay as NSView? : controller.inspector?.hosts[.assistant]?.view)
+            let host = try #require(controller.canvas?.assistantOverlay)
+            #expect(controller.composerPresentation.isPresented && controller.inspector?.selectedTab == .style)
             try await settleActivityToolbar(host)
             try await eventually(model: chat) { !chat.loadingHistory }
             let field = try #require(composerFields(host).first)

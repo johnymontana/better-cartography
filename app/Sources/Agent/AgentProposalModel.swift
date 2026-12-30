@@ -129,7 +129,13 @@ final class AgentProposalModel {
     private var request = UUID()
     private var task: Task<Void, Never>?
     private var control: AgentRunControl?
-    private var requiredTargetsMismatch = false
+    private(set) var requiredTargetsMismatch = false
+
+    func blockConflictingReply(run: UUID) {
+        guard hasProposal, requestContext?.runID == run else { return }
+        requiredTargetsMismatch = true
+        message = "The reply named a different target. Inspect the original selection and discard this proposal."
+    }
     private var revertRequests: [UInt32: String] = [:]
 
     init(document: MapDocument) { self.document = document }

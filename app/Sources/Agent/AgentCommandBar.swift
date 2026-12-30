@@ -9,7 +9,12 @@ import SwiftUI
 /// the one draft, conversation, decisions and run when this surface is hidden.
 @MainActor @Observable
 final class AgentComposerPresentation {
-    var isPresented = true
+    var isPresented = false
+    var isPage = false
+    var subject: StudioAskSubject?
+    @ObservationIgnored var onDismiss: (() -> Void)?
+    @ObservationIgnored var onRefresh: (() -> Void)?
+    @ObservationIgnored var onInspect: (() -> Void)?
     var focusRequest: UInt64 = 0
     var expandedInSmallCanvas = false
     @ObservationIgnored var onAsk: (() -> Void)?
@@ -84,8 +89,10 @@ struct AgentCanvasOverlay: View {
                 && !document.chatModel.busy && !document.chatModel.hasInFlightEffect
             let inset: CGFloat = presentation.isPresented ? (compact ? 48 : 94) : 0
             ZStack(alignment: .bottom) {
-                AgentProposalOverlay(model: document.proposalModel, bottomInset: inset)
-                if document.catalogPlanProposal.hasCard, !document.proposalModel.hasCard {
+                if !presentation.isPage {
+                    AgentProposalOverlay(model: document.proposalModel, bottomInset: inset)
+                }
+                if !presentation.isPage, document.catalogPlanProposal.hasCard, !document.proposalModel.hasCard {
                     CatalogProposalCard(model: document.catalogPlanProposal) {
                         guard isCurrent(incarnation) else { return }
                         _ = presentation.onOpenCatalogPlan?(document.catalogPlanProposal)
@@ -112,7 +119,7 @@ struct AgentCanvasOverlay: View {
                        !document.chatModel.hasInFlightEffect, presentation.isPresented {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack {
-                                ForEach(suggestions, id: \.self) { suggestion in
+                                ForEach(presentation.isPage ? ["Inspect this page", "Check the selected artwork"] : suggestions, id: \.self) { suggestion in
                                     Button(suggestion) {
                                         guard presentation.isPresented, isCurrent(incarnation) else { return }
                                         document.chatModel.composer = suggestion
@@ -120,7 +127,7 @@ struct AgentCanvasOverlay: View {
                                         .buttonStyle(.bordered).controlSize(.small)
                                         .accessibilityHint("Fill the draft without sending")
                                 }
-                                if let goToPlace = presentation.onGoToPlace {
+                                if !presentation.isPage, let goToPlace = presentation.onGoToPlace {
                                     Button { goToPlace() } label: { Label("Go to Place…", systemImage: "mappin.and.ellipse") }
                                         .buttonStyle(.bordered).controlSize(.small)
                                         .accessibilityHint("Find a place through Apple Maps; the assistant is not involved")
@@ -182,19 +189,53 @@ struct AgentCanvasOverlay: View {
             model.composer = value
         })
         let activity = AgentActivityPresentation(document: document).detail
+        let attached = model.includesSelection ? presentation.subject : nil
+        let stale = attached?.matches(document) == false
+        let proposalConflict = document.proposalModel.requiredTargetsMismatch
+        let conflict = proposalConflict || model.targetWarning != nil
+        let canStart = model.question != nil || (!stale && !conflict)
         return VStack(alignment: .leading, spacing: 4) {
+            if stale || conflict {
+                HStack {
+                    Label(model.targetWarning?.message ?? (conflict ? "The proposed targets differ from the request." : "Selection or document changed."),
+                          systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    if !proposalConflict, !model.busy {
+                        Button("Use Current Selection") {
+                            guard isCurrent(incarnation), !document.proposalModel.requiredTargetsMismatch else { return }
+                            model.acknowledgeTargetWarning()
+                            presentation.onRefresh?()
+                        }
+                    }
+                    Button("Inspect") { if isCurrent(incarnation) { presentation.onInspect?() } }
+                }.font(.callout).padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+            } else if let attached {
+                HStack {
+                    Text("Ask on Mac").fontWeight(.medium)
+                    Text(presentation.isPage ? "Page selection" : "Map selection").foregroundStyle(.secondary).lineLimit(1)
+                    Spacer()
+                    Text("Revision " + String(attached.payload.revision)).monospacedDigit()
+                    Button { if isCurrent(incarnation) { presentation.onDismiss?() } } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.plain).accessibilityLabel("Dismiss Ask").help("Keep draft and return to the editor (Esc)")
+                }.font(.callout).padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+            }
             if !model.includesSelection, !model.busy, model.canChangeIncludesSelection {
-                Button("Attach current selection") { if isCurrent(incarnation) { model.includesSelection = true } }
+                Button("Attach current selection") { if isCurrent(incarnation) { model.includesSelection = true; presentation.onRefresh?() } }
                     .buttonStyle(.plain).font(.caption)
             }
             CartoComposerField(text: draft, isFocused: $focused, focusRequest: presentation.focusRequest,
                 context: contextChip,
-                placeholder: model.question == nil ? "Describe a change to your map…" : "Your answer…",
-                isBusy: model.busy, canSubmit: model.canSubmitComposer || catalogQuery(model) != nil,
+                placeholder: model.question == nil ? (presentation.isPage ? "Ask about this page…" : "Ask about this map…") : "Your answer…",
+                isBusy: model.busy, canSubmit: canStart && (model.canSubmitComposer || (!presentation.isPage && catalogQuery(model) != nil)),
                 onSubmit: {
-                    guard isCurrent(incarnation) else { return }
-                    if presentation.submitCatalogRoute(model) { return }
-                    model.submitComposer()
+                    guard presentation.isPresented, isCurrent(incarnation) else { return }
+                    if model.question != nil { model.submitComposer(); return }
+                    guard !document.proposalModel.requiredTargetsMismatch, model.targetWarning == nil,
+                          attached == (model.includesSelection ? presentation.subject : nil),
+                          attached?.matches(document) != false else { return }
+                    if !presentation.isPage, presentation.submitCatalogRoute(model) { return }
+                    model.send(subject: attached)
                 },
                 onRemoveContext: model.canChangeIncludesSelection ? { if isCurrent(incarnation) { model.includesSelection = false } } : nil,
                 onStop: model.busy ? { if isCurrent(incarnation), model.canStop { model.stop() } } : nil,
@@ -213,23 +254,8 @@ struct AgentCanvasOverlay: View {
     private var contextChip: CartoComposerContext? {
         let model = document.chatModel
         guard model.includesSelection else { return nil }
-        let state = document.state
-        let count = state.selectedLayerIDs.count
-        var parts: [String] = []
-        if count == 1, let id = state.selectedLayerIDs.first {
-            parts.append(state.layers.first(where: { $0.id == id })?.name ?? "Selected layer unavailable")
-        } else if count > 1 { parts.append("\(count) layers") }
-        if !state.selectedFeatureIDs.isEmpty {
-            let count = state.selectedFeatureIDs.count
-            parts.append(count == 1 ? "1 feature" : "\(count) features")
-        }
-        if state.selectedLabel != nil { parts.append("1 label") }
-        switch state.selectedArtIDs.count {
-        case 0: break
-        case 1: parts.append("1 page item")
-        case let n: parts.append("\(n) page items")
-        }
-        return parts.isEmpty ? nil : CartoComposerContext(title: String(parts.joined(separator: " · ").prefix(160)), systemImage: "paperclip")
+        guard let subject = presentation.subject else { return nil }
+        return CartoComposerContext(title: subject.title, systemImage: subject.payload.activePageID == nil ? "map" : "doc")
     }
 }
 
@@ -274,6 +300,7 @@ final class AgentCanvasOverlayHostingView: NSHostingView<AgentCanvasOverlay> {
         let local = superview.map { convert(point, from: $0) } ?? point
         let composer = rootView.presentation.isPresented && rootView.presentation.controlBounds.contains { $0.contains(local) }
         let plan = rootView.document.catalogPlanProposal
+        if rootView.presentation.isPage && !composer { return nil }
         let planCard = plan.hasCard && !model.hasCard && rootView.presentation.catalogPlanBounds.contains(local)
         guard composer || planCard || model.hasComparison || (model.hasCard && model.interactionBounds.contains(local)) else { return nil }
         let hit = super.hitTest(point)

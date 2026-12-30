@@ -584,6 +584,32 @@ extension AgentProposalTests {
         #expect(document.engine.listLayers().first { $0.id == other }?.opacity == 0.2)
         #expect(document.engine.listLayers().first { $0.id == layer }?.opacity == 0.5)
     }
+    @Test func riversQuestionCannotAuthorizeLakesProposal() async throws {
+        let (document, rivers, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let manager = try #require(document.undoManager)
+        manager.beginUndoGrouping()
+        document.importFile(at: directory.appendingPathComponent("trail.geojson"))
+        manager.endUndoGrouping()
+        let lakes = try #require(document.engine.listLayers().first { $0.id != rivers }).id
+        document.state.selectedLayerIDs = [rivers]
+        let subject = StudioAskSubject(document: document, layout: nil)
+        #expect(subject.matches(document) && subject.targets == [rivers])
+        let before = try document.engine.projectJson()
+        let reply = try stageCompletion(document, layer: lakes, id: "lakes-instead")
+        let request = ProposalRequestContext(humanRequest: "What is selected?", runID: reply.key.runID,
+            documentID: subject.payload.documentID, incarnation: subject.incarnation, targetLayerIDs: try #require(subject.targets))
+        let model = document.proposalModel
+        model.accept(reply, expectedIncarnation: subject.incarnation, context: request)
+        try await settle(model)
+        #expect(model.requiredTargetsMismatch && !model.canApply && model.isOutOfDate)
+        await model.apply()
+        #expect(try document.engine.projectJson() == before)
+        #expect(document.state.selectedLayerIDs == [rivers])
+        await model.discard()
+        #expect(!model.requiredTargetsMismatch)
+    }
+
     @Test func capturedHumanContextKeepsStableTargetsAndRejectsForeignRunAndIncarnation() async throws {
         let (document, layer, directory) = try fixture()
         defer { document.close(); try? FileManager.default.removeItem(at: directory) }

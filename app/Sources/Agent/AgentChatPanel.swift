@@ -8,29 +8,6 @@ struct AgentChatPanel: View {
     let document: MapDocument
     @Environment(\.inspectorPresentationContext) private var presentation
 
-    private var sharedComposer: some View {
-        let incarnation = document.engine.documentLifecycleControl().incarnationId()
-        let draft = Binding(get: { model.composer }, set: { value in
-            let current = document.engine.documentLifecycleControl()
-            guard !current.isClosed(), current.incarnationId() == incarnation else { return }
-            model.composer = value
-        })
-        return CartoComposerField(text: draft,
-            placeholder: model.mapBrief?.question != nil ? "Totals or density…" :
-                (model.question == nil ? "Ask or revise the goal…" : "Your answer…"),
-            isBusy: model.busy, canSubmit: model.canSubmitComposer,
-            onSubmit: {
-                let current = document.engine.documentLifecycleControl()
-                guard !current.isClosed(), current.incarnationId() == incarnation else { return }
-                model.submitComposer()
-            }, onStop: {
-                let current = document.engine.documentLifecycleControl()
-                if !current.isClosed(), current.incarnationId() == incarnation, model.canStop { model.stop() }
-            },
-            isInputEnabled: true, isStopEnabled: model.canStop)
-            .id(incarnation)
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
@@ -152,12 +129,10 @@ struct AgentChatPanel: View {
                 Spacer()
                 Button("Stop") { model.stop() }.disabled(!model.canStop).accessibilityHint("Stops this map's run immediately; actual issued results remain visible.")
             }
-            sharedComposer
             HStack {
-                if model.question != nil {
-                    Button("Answer") { model.submitComposer() }.disabled(model.composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                } else {
-                    Button("Send") { model.submitComposer() }.disabled(!model.canSend)
+                Button(model.question == nil ? "Ask…" : "Answer…") { document.askInCurrentEditor() }
+                    .help("Use the same request editor as Ask Assistant (⌘K)")
+                if model.question == nil {
                     if model.busy { Button("Revise Goal") { model.steer() }.disabled(!model.canSteer) }
                     else if model.supportsMapBrief {
                         Button("Map brief") { model.requestBrief() }.disabled(!model.canSend)
