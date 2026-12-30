@@ -39,7 +39,13 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
     /// What to draw; `nil` clears the view. Setting a different request asks
     /// for one frame.
     var request: LayoutPageDrawRequest? {
-        didSet { if request != oldValue { requestDisplay?() } }
+        didSet {
+            if request != oldValue {
+                retryingPlate = false
+                presentedArtwork = false
+                requestDisplay?()
+            }
+        }
     }
     /// Asks the view for a frame; set by the view.
     var requestDisplay: (() -> Void)?
@@ -49,6 +55,8 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
     /// diagnostics.
     private(set) var framesDrawn = 0
     private var lastError: String?
+    private var retryingPlate = false
+    private(set) var presentedArtwork = false
 
     private static let log = Logger(subsystem: "com.bettercartography.app", category: "layout-canvas")
 
@@ -63,6 +71,7 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
 
     func draw(in view: MTKView) {
         guard view.bounds.width >= 1, view.bounds.height >= 1 else { return }
+        presentedArtwork = false
         guard let queue, let drawable = view.currentDrawable else {
             onRenderFailure?("The Metal drawing surface is unavailable.")
             return
@@ -74,7 +83,24 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
                 return
             }
             lastError = nil
+            retryingPlate = false
         } catch {
+            // Both proof panes can submit a large relief in the same frame.
+            // Wait asynchronously for the preceding submission to release its
+            // lease, then make one fresh attempt under the same budget.
+            if let request, request.plates != nil, !retryingPlate,
+               let fence = queue.makeCommandBuffer() {
+                retryingPlate = true
+                clear(drawable, queue: queue)
+                fence.addCompletedHandler { [weak self] _ in
+                    Task { @MainActor in
+                        guard let self, self.retryingPlate, self.request == request else { return }
+                        self.requestDisplay?()
+                    }
+                }
+                fence.commit()
+                return
+            }
             // Nothing stale stays on the page: an undrawable page is blank,
             // and its failure is logged once.
             let message = String(describing: error)
@@ -93,6 +119,7 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
         commands.present(drawable)
         commands.commit()
         framesDrawn += 1
+        presentedArtwork = true
     }
 
     /// Draw the current request with the same page-to-view transform as its guides.
