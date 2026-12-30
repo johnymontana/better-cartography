@@ -31,6 +31,11 @@ final class LayoutSeparations {
 
     var enabled: Bool { overprint || !hidden.isEmpty }
 
+    func isolate(_ id: String) {
+        guard info.contains(where: { $0.id == id }) else { return }
+        hidden = Set(info.map(\.id)).subtracting([id])
+    }
+
     func request(_ page: LayoutPageDrawRequest) -> LayoutPlateRequest? {
         guard visible || enabled else { return nil }
         return LayoutPlateRequest(scene: page.sceneKey, pageID: page.page.id, overprint: overprint, hidden: hidden)
@@ -41,7 +46,8 @@ final class LayoutSeparations {
         return draw
     }
 
-    func refresh(_ request: LayoutPlateRequest?, engine: Engine) async {
+    func refresh(_ request: LayoutPlateRequest?, engine: Engine, capture: NativeProofPage? = nil) async {
+        guard !Task.isCancelled else { return }
         let previous = result
         let cache = planes
         result = nil
@@ -60,11 +66,12 @@ final class LayoutSeparations {
                 set = cache
             } else {
                 set = try await Task.detached(priority: .userInitiated) {
-                    try engine.pageSeparations(pageId: request.pageID, overprint: request.overprint)
+                    if let capture { return try capture.separations(overprint: request.overprint) }
+                    return try engine.pageSeparations(pageId: request.pageID, overprint: request.overprint)
                 }.value
             }
             try Task.checkCancellation()
-            if request.overprint || !request.hidden.isEmpty {
+            if capture == nil && (request.overprint || !request.hidden.isEmpty) {
                 let preview = await Task.detached(priority: .userInitiated) {
                     set.preview(hidden: request.hidden.sorted())
                 }.value
@@ -87,6 +94,24 @@ final class LayoutSeparations {
 struct LayoutSeparationsInspector: View {
     @Bindable var plates: LayoutSeparations
 
+    // Conventional plate identifiers. A spot's alternate ink cannot be
+    // inferred from its name, so use the spot symbol without guessing.
+    @ViewBuilder private func marker(_ plate: NativeInkPlate) -> some View {
+        let color: Color? = switch plate.id {
+        case "process:Cyan": .cyan
+        case "process:Magenta": Color(nsColor: .magenta)
+        case "process:Yellow": .yellow
+        case "process:Black": .black
+        default: nil
+        }
+        if !plate.spot, let color {
+            RoundedRectangle(cornerRadius: 2).fill(color)
+                .overlay { RoundedRectangle(cornerRadius: 2).stroke(.secondary, lineWidth: 0.5) }
+        } else {
+            Image(systemName: "circle.inset.filled").foregroundStyle(.secondary)
+        }
+    }
+
     var body: some View {
         Section("Separations") {
             Toggle("Overprint preview", isOn: $plates.overprint)
@@ -96,10 +121,15 @@ struct LayoutSeparationsInspector: View {
             ForEach(plates.info, id: \.id) { plate in
                 let hidden = plates.hidden.contains(plate.id)
                 HStack {
+                    marker(plate).frame(width: 10, height: 10).accessibilityHidden(true)
                     Text(plate.name + (plate.spot ? " (spot)" : ""))
                     Spacer()
                     Text(plate.coverage, format: .percent.precision(.fractionLength(1)))
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Button("Solo") { plates.isolate(plate.id) }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Isolate " + plate.name)
+                        .help("Show only " + plate.name)
                     Button {
                         if hidden { plates.hidden.remove(plate.id) }
                         else { plates.hidden.insert(plate.id) }

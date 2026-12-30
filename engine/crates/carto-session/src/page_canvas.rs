@@ -90,8 +90,26 @@ pub struct SeparationJob {
 }
 
 impl SeparationJob {
+    pub fn artwork(&self) -> PlateCanvas {
+        PlateCanvas(Arc::clone(&self.list))
+    }
+
+    pub fn plate_region(
+        &self,
+        overprint: bool,
+        hidden: &[String],
+        region: carto_render::separations::Region,
+        control: &carto_terrain::TerrainReadControl,
+    ) -> Result<PlateCanvas, SessionError> {
+        let image = carto_render::separations::proof_region(
+            &self.list, self.size, overprint, hidden, region, control,
+        )
+        .map_err(|why| refuse("/proof/plates", why))?;
+        Ok(PlateCanvas(Arc::new(image)))
+    }
+
     pub fn run(
-        self,
+        &self,
         overprint: bool,
     ) -> Result<carto_render::separations::Separations, SessionError> {
         carto_render::separations::separate(&self.list, self.size, overprint)
@@ -100,7 +118,7 @@ impl SeparationJob {
 }
 
 /// A screen-only published plate composite. No connection to a mutable session.
-pub struct PlateCanvas(pub DisplayList);
+pub struct PlateCanvas(pub Arc<DisplayList>);
 
 impl PlateCanvas {
     /// # Safety
