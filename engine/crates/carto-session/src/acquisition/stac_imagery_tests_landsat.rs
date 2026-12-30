@@ -154,6 +154,38 @@ fn landsat_approval_precedes_any_read_and_expired_access_stops_at_head() {
 }
 
 #[test]
+fn landsat_out_of_period_scene_stops_before_the_first_paid_head() {
+    let server = fixture(false);
+    let mut s = boulder();
+    connect(&mut s);
+    let before = s.project_json().unwrap();
+    let mut req = request();
+    let imagery = req
+        .service_options
+        .as_mut()
+        .unwrap()
+        .imagery
+        .as_mut()
+        .unwrap();
+    imagery.datetime = Some("2026-07-01T00:00:00Z/2026-07-31T23:59:59Z".into());
+    let p = s.catalog_plan(req).unwrap();
+    assert!(p.acquirable);
+    let error = s
+        .run_acquisition(p, JobRequest::default(), paid("survey"))
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("date filter"), "{error}");
+    let reads = server.requests();
+    assert_eq!(reads.len(), 1, "Earth Search metadata only");
+    assert_eq!(
+        reads[0].route,
+        format!("/collections/landsat-c2-l2/items/{SCENE}")
+    );
+    assert_eq!(s.project_json().unwrap(), before);
+    requester_pays::FIXTURE.set(None);
+}
+
+#[test]
 fn landsat_empty_bbox_corner_stops_before_the_first_paid_head() {
     let server = fixture(false);
     let mut s = boulder();
