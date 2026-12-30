@@ -60,6 +60,7 @@ final class BoardPresentation {
     @ObservationIgnored weak var headerHeight: NSLayoutConstraint?
     @ObservationIgnored var labelBounds: CGRect?
     @ObservationIgnored var choose: (BoardTool) -> Void = { _ in }
+    @ObservationIgnored var viewScale: (Double) -> Void = { _ in }
     @ObservationIgnored var locate: () -> Void = {}
     @ObservationIgnored var focus: () -> Void = {}
 
@@ -137,8 +138,8 @@ struct BoardContext: View {
     @State private var labelOptions = false
 
     private var target: String? {
-        if board.tool == .anchors, let subject = anchors.inspection?.geometry {
-            return "\(anchors.layerName ?? "Feature") · \(subject.key)"
+        if board.tool == .anchors, let subject = anchors.selectionName {
+            return "\(anchors.layerName ?? "Feature") · \(subject)"
         }
         if board.tool == .labels, let label = document.state.selectedLabel {
             let layer = document.state.layers.first { $0.id == label.layerID }?.name ?? "Missing layer"
@@ -149,7 +150,7 @@ struct BoardContext: View {
     private var layer: String {
         if let target { return target }
         if board.tool == .labels { return "Choose a label" }
-        if board.tool == .anchors { return anchors.inspecting ? "Inspecting…" : "Choose a feature" }
+        if board.tool == .anchors { return anchors.message ?? (anchors.inspecting ? "Inspecting…" : "Choose a feature") }
         let state = document.state
         if state.selectedLayerIDs.count > 1 { return "\(state.selectedLayerIDs.count) layers" }
         return state.layers.first { $0.id == state.selectedLayerID }?.name ?? "All layers"
@@ -161,18 +162,40 @@ struct BoardContext: View {
                 BoardTools(board: board, document: document, vertical: false)
                 Divider().frame(height: 18)
             }
-            Label("Map", systemImage: "map")
-            chevron
-            Text(layer).fontWeight(.medium).truncationMode(.middle).help(layer)
+            if board.tool == .anchors {
+                HStack(spacing: 6) {
+                    Image(systemName: anchors.refusal == nil ? "point.topleft.down.to.point.bottomright.curvepath" : "lock.fill")
+                        .accessibilityLabel(anchors.refusal ?? "Drawing only")
+                    Text(layer).truncationMode(.middle).help(layer)
+                    if anchors.inspection != nil && !anchors.waitingForFrame && !anchors.inspecting {
+                        Text(anchors.scopeName).fontWeight(.medium).truncationMode(.middle).help(anchors.scopeName)
+                        if let distance = anchors.deviation {
+                            Text("Δ " + distance).monospacedDigit().fixedSize()
+                                .accessibilityLabel("Deviation from source \(distance)")
+                        }
+                    }
+                }
+            } else {
+                Label("Map", systemImage: "map")
+                chevron
+                Text(layer).fontWeight(.medium).truncationMode(.middle).help(layer)
+            }
             if board.tool == .pan, let selected = inspection.selection {
                 Text("\(selected.ids.count) selected").monospacedDigit().foregroundStyle(.secondary)
             }
             chevron
             if board.tool == .anchors {
-                Button("Anchor Options") { anchorOptions.toggle() }
+                Button("Anchors") { anchorOptions.toggle() }
+                    .accessibilityLabel("Anchor Options")
+                    .fixedSize()
                     .help("Show source geometry, snapping and reset for this feature")
                     .popover(isPresented: $anchorOptions) {
-                        RepresentationAnchorBar(editor: anchors).lineLimit(nil).frame(width: 340).padding(8)
+                        ScrollView {
+                            RepresentationAnchorBar(editor: anchors, selectScale: { target in
+                                anchorOptions = false
+                                board.viewScale(target)
+                            })
+                        }.lineLimit(nil).frame(width: 340, height: 320).padding(8)
                     }
             } else if board.tool == .labels, board.labels.docked {
                 Button("Label Options") { labelOptions.toggle() }

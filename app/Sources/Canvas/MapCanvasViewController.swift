@@ -79,6 +79,8 @@ final class MapCanvasViewController: NSViewController {
         let map = self.view
         map.translatesAutoresizingMaskIntoConstraints = false
         surface.view.addSubview(map)
+        anchorEditor.tableSelection = { [weak self] in self?.selected }
+        board.viewScale = { [weak self] scale in self?.zoomToDrawing(scale) }
         let header = NSHostingView(rootView: BoardContext(board: board, document: document, inspection: inspection, anchors: anchorEditor))
         header.sizingOptions = []
         header.translatesAutoresizingMaskIntoConstraints = false
@@ -740,6 +742,19 @@ final class MapCanvasViewController: NSViewController {
         gestureActive = false
         do { try document.goToPlace(candidate, canvasSize: view.bounds.size) }
         catch { document.presentError(error) }
+    }
+
+    /// Fit a saved denominator using the current renderer scale, including
+    /// geographic units, with the same view history as Zoom In and Out.
+    @discardableResult
+    func zoomToDrawing(_ target: Double) -> Bool {
+        let current = document.state.scaleDenominator
+        guard allowsInput, let owner = studioWindow, owner.allowsViewportCommand,
+              board.active, inspection.frame != nil, !anchorEditor.hasDrag,
+              current.isFinite, current > 0, (1...1e10).contains(target) else { return false }
+        zoom(factor: target / current, at: CGPoint(x: view.bounds.midX, y: view.bounds.midY))
+        commitExtent(actionName: "View Scale Drawing")
+        return true
     }
 
     @IBAction func zoomIn(_ sender: Any?) {

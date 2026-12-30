@@ -189,7 +189,13 @@ private struct ReliefInspector: View {
                 .disabled(!model.editable || !node.enabled)
         }
         if hasLight || model.parameters.contains(where: { $0.key == "altitude_deg" }) {
-            Button(hasLight ? "Restore Light Angles" : "Restore Altitude") { model.restoreLight(node) }
+            Button(hasLight ? "Restore Light Angles" : "Restore Altitude") {
+                // After Return, a number field can still own text Undo. A
+                // restore changes both angles in a single document command.
+                guard let window = document.windowForSheet, window.makeFirstResponder(nil),
+                      !model.draft.isDirty else { return }
+                model.restoreLight(node)
+            }
                 .help("Restore just this operation’s azimuth and altitude from when it was opened or created")
                 .disabled(!model.editable || model.draft.isDirty || !model.canRestoreLight(node))
         }
