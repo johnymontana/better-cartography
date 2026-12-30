@@ -182,3 +182,65 @@ struct LayoutItemsTreeTests {
         #expect(f.model.pageItems.first { $0.id == ids[0] }?.name == "Title block")
     }
 }
+
+extension LayoutItemsTreeTests {
+    @Test func precisionNamesSelectedArtworkAndDistributesAsOneStep() throws {
+        let (f, ids) = try fixture("precision")
+        defer { f.document.close() }
+        let m = f.model
+        m.selectItems(ids)
+        let before = try pagesJSON(f)
+        m.presentArtworkDialog(forSelection: true)
+        let dialog = try #require(m.artworkDialog)
+        #expect(dialog.selectionName == "3 items")
+        #expect(dialog.itemNames == ["R1", "R2", "R3"])
+        #expect(dialog.bounds == m.selection.bounds)
+        #expect(step(f) { m.placeArtwork(dialog, edge: "left", relativeTo: "selection", distribute: true) })
+        #expect(m.selection.items.map { $0.bounds.minX } == [100, 200, 300])
+        m.artworkDialog = nil
+        f.manager.undo()
+        #expect(try pagesJSON(f) == before)
+        m.selectItems(ids)
+        m.presentArtworkDialog(forSelection: true)
+        let stale = try #require(m.artworkDialog)
+        let second = try #require(m.selection.items.first { $0.id == ids[1] })
+        #expect(step(f) { m.setLocked(second, true) })
+        let locked = try pagesJSON(f)
+        #expect(!m.placeArtwork(stale, edge: "top", relativeTo: "page", distribute: false))
+        #expect(try pagesJSON(f) == locked)
+        m.artworkDialog = nil
+        m.selectItems(ids)
+        m.presentArtworkDialog(forSelection: true)
+        #expect(m.artworkDialog == nil)
+        #expect(m.errorMessage?.contains("R2") == true)
+        #expect(try pagesJSON(f) == locked)
+    }
+
+    @Test func nestedPrecisionRefusesLockedAncestryAndMixedScope() throws {
+        let (f, ids) = try fixture("nested-precision")
+        defer { f.document.close() }
+        let m = f.model
+        m.selectItems(Array(ids.prefix(2)))
+        #expect(step(f) { m.groupSelection() })
+        let group = try #require(m.selection.items.first)
+        m.selectItems([group.id, ids[0]])
+        m.presentArtworkDialog(forSelection: true)
+        #expect(m.artworkDialog == nil)
+        #expect(!m.canUngroup)
+        m.isolate(group.id)
+        m.selectItems(Array(ids.prefix(2)))
+        m.presentArtworkDialog(forSelection: true)
+        let two = try #require(m.artworkDialog)
+        #expect(two.itemNames == ["R1", "R2"])
+        #expect(two.bounds == m.selection.bounds)
+        #expect(step(f) { m.placeArtwork(two, edge: "top", relativeTo: "selection", distribute: false) })
+        #expect(m.selection.items.map { $0.bounds.minY } == [100, 100])
+        m.artworkDialog = nil
+        f.manager.undo()
+        #expect(step(f) { m.setLocked(group, true) })
+        m.selectItems([ids[0]])
+        m.presentArtworkDialog(forSelection: true)
+        #expect(m.artworkDialog == nil)
+        #expect(m.errorMessage?.contains(group.name) == true)
+    }
+}
