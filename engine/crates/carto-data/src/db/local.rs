@@ -27,6 +27,48 @@ impl Database {
         geom: &str,
     ) -> Result<(), DataError> {
         check_user_identifier(table)?;
+        // Sheets can have a per-column policy. Report every incompatible
+        // field and count before trying a lossy or failing projection.
+        if choice.sheet.is_some() {
+            let checks=choice.fields.iter().zip(cols).filter_map(|(field,expr)| {
+                let invalid=match field.policy {
+                    FieldPolicy::Text=>return None,
+                    FieldPolicy::Integer=>format!("NOT system.main.regexp_full_match(CAST({expr} AS VARCHAR), '[+-]?[0-9]+') OR TRY_CAST({expr} AS BIGINT) IS NULL"),
+                    FieldPolicy::Real=>format!("system.main.isfinite(TRY_CAST({expr} AS DOUBLE)) IS NOT TRUE"),
+                    FieldPolicy::Boolean=>format!("TRY_CAST({expr} AS BOOLEAN) IS NULL"),
+                };
+                Some((&field.name,format!("count(*) FILTER(WHERE {expr} IS NOT NULL AND ({invalid}))")))
+            }).collect::<Vec<_>>();
+            if !checks.is_empty() {
+                let query = format!(
+                    "SELECT {} FROM {relation}",
+                    checks
+                        .iter()
+                        .map(|(_, sql)| sql.as_str())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                );
+                let counts = self.run(|c| {
+                    c.query_row(&query, [], |r| {
+                        (0..checks.len())
+                            .map(|i| r.get::<_, i64>(i))
+                            .collect::<Result<Vec<_>, _>>()
+                    })
+                })?;
+                let fields = checks
+                    .iter()
+                    .zip(counts)
+                    .filter(|(_, count)| *count > 0)
+                    .map(|((name, _), count)| format!("“{name}” · {count}"))
+                    .collect::<Vec<_>>();
+                if !fields.is_empty() {
+                    return Err(DataError::Other(format!(
+                        "Conversion failures by field · {}. Choose Text or correct those values in the source.",
+                        fields.join(", ")
+                    )));
+                }
+            }
+        }
         let mut projected = Vec::new();
         for (field, expr) in choice.fields.iter().zip(cols) {
             let name = quote_ident(&field.name);

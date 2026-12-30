@@ -20,7 +20,7 @@ struct VisibilitySettingsSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Visibility Analysis Settings").font(.title2.bold())
+                    Text("Visibility Analysis Settings").font(.title2.weight(.semibold))
                     Text(draft.saved ? "Saved settings · revision \(draft.settings.revision) · format v\(draft.settings.version)" :
                             "Montana Fire Lookout Viewshed Atlas · reference preset")
                         .foregroundStyle(.secondary)
@@ -42,7 +42,14 @@ struct VisibilitySettingsSheet: View {
                 // one AX element. Each declared setting needs its own stop.
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        if tab == .grid { grid } else { methods }
+                        if tab == .grid {
+                            readout("Display CRS", value: document.state.crs)
+                            MapTerrainReadiness(state: document.state)
+                            Text("Relief is for display. Check the elevation source and analysis grid before calculating sightlines.")
+                                .foregroundStyle(.secondary)
+                            Divider()
+                            grid
+                        } else { methods }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(4)
@@ -54,8 +61,10 @@ struct VisibilitySettingsSheet: View {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
                     .textSelection(.enabled)
             }
-            Text(draft.calculationAvailable ? "These settings describe potential terrain visibility." :
-                    "Viewshed calculation is unavailable. These settings describe potential terrain visibility.")
+            Divider()
+            Label(draft.calculationAvailable ? "Saving settings does not run a viewshed." :
+                    "Viewshed calculation is unavailable. You can review the grid and save the settings.",
+                  systemImage: draft.calculationAvailable ? "info.circle" : "exclamationmark.triangle")
                 .font(.callout).foregroundStyle(.secondary)
             HStack {
                 Spacer()
@@ -67,7 +76,7 @@ struct VisibilitySettingsSheet: View {
             }
         }
         .padding(18)
-        .frame(width: 608, height: 440)
+        .frame(width: 640, height: min(568, max(418, (document.windowForSheet?.contentLayoutRect.height ?? 516) - 18)))
         .onReceive(document.publisher(for: \.isLocked, options: [.initial, .new])) { locked = $0 }
     }
 
@@ -89,8 +98,9 @@ struct VisibilitySettingsSheet: View {
         readoutGroup("Analysis grid and poster") {
             if let code = draft.settings.processingCrs.code {
                 readout("Candidate processing CRS", value: "EPSG:\(code)")
-            } else if let definition = draft.settings.processingCrs.definition {
-                readout("Candidate processing CRS", value: definition)
+            }
+            if let definition = draft.settings.processingCrs.definition {
+                readout("Processing definition", value: definition)
             }
             Text("Suitability must be checked against the actual elevation and observer sources.")
                 .font(.caption).foregroundStyle(.secondary)
