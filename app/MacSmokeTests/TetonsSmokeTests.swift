@@ -891,17 +891,28 @@ struct Journey {
         }
         window.setContentSize(initialSize)
 
+        // Keep the Metal map hidden between Catalog checks. Its redraw and
+        // the independent coverage render share the same terrain budget.
+        let catalogFrame = window.frame
+        let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
+        let coverage = try XCTUnwrap(controller.catalogWorkspace?.preview)
+        @MainActor func settleCoverage() async {
+            // The detail view can be hidden while the selection changes.
+            // Request the current area before awaiting its actual PNG.
+            coverage.update(for: catalog.areaKind)
+            await coverage.settle()
+        }
         do {
             // Inspect a real bundled product with no live provider contact.
             let beforeRegistry = sample.engine.revision()
-            // Leave room for the sidebar, detail and plan in the capture.
-            let healthFrame = window.frame
-            window.setContentSize(NSSize(width: 1440, height: 960))
             controller.showCatalog()
-            let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
+            XCTAssertTrue(controller.isCatalogVisible)
+            // Leave room for the sidebar, detail and plan in the capture.
+            window.setContentSize(NSSize(width: 1440, height: 960))
             let product = "overture.buildings"
             catalog.select(product)
             try await wait("Catalog source details") { catalog.descriptor?.id == product && catalog.plan != nil }
+            await settleCoverage()
             let health = try CatalogRegistryReview.decode(sample.engine.catalogRegistryStatus(datasetId: product))
             XCTAssertEqual(health.active.identity.product, product)
             XCTAssertEqual(sample.engine.revision(), beforeRegistry)
@@ -953,8 +964,6 @@ struct Journey {
             try capture(window, "catalog-gbopen")
             catalog.browse(.suggested)
             await catalog.settle()
-            controller.showMap()
-            window.setFrame(healthFrame, display: true)
         }
 
         do {
@@ -965,11 +974,6 @@ struct Journey {
                 requestJson: #"{"text":"Get buildings from 2026-09-23.1 here","area":{"kind":"typed_bounds","bounds":{"west":13.39,"south":52.51,"east":13.40,"north":52.52}}}"#))
             let buildings = try XCTUnwrap(candidate.candidates.first)
             let review = try XCTUnwrap(buildings.releaseReview)
-            // Leave room for the sidebar, detail and plan in the capture.
-            let overtureFrame = window.frame
-            window.setContentSize(NSSize(width: 1440, height: 960))
-            controller.showCatalog()
-            let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
             CatalogPlanProposal.apply(candidate, to: catalog)
             try await wait("Overture replacement plan") {
                 catalog.plan?.planId == buildings.planId && catalog.plan?.release.id == review.replacement
@@ -977,24 +981,20 @@ struct Journey {
             guard catalog.plan?.acquirable == true, sample.engine.revision() == prior else {
                 throw Failure("The replacement plan was unavailable or changed the map")
             }
+            await settleCoverage()
             try await Task.sleep(for: .milliseconds(500))
             try capture(window, "catalog-overture")
             // Restore the Tetons extent before searching for independent DEM coverage.
             catalog.select(nil)
             catalog.chooseArea(.mapExtent)
             await catalog.settle()
-            controller.showMap()
-            window.setFrame(overtureFrame, display: true)
+            await settleCoverage()
         }
 
         do {
             // #1140, board 04. The mounted workspace interprets without a model.
-            let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
             catalog.interpreter = nil
             let beforeSearch = sample.engine.revision()
-            // Leave room for the sidebar, detail and plan in the capture.
-            let searchFrame = window.frame
-            window.setContentSize(NSSize(width: 1440, height: 960))
             XCTAssertTrue(controller.showCatalog(query: "1 m DEM"))
             await catalog.settleInterpretation()
             let first = try XCTUnwrap(catalog.visibleHits.first)
@@ -1008,10 +1008,11 @@ struct Journey {
             XCTAssertFalse(catalog.canAdd)
             XCTAssertTrue(catalog.addDisabledReason?.contains("Find surveys") == true)
             XCTAssertEqual(sample.engine.revision(), beforeSearch)
-            let coverage = try XCTUnwrap(controller.catalogWorkspace?.preview)
+            await settleCoverage()
             try await wait("Catalog coverage map") { coverage.image != nil || coverage.error != nil }
             XCTAssertNil(coverage.error)
-            _ = try XCTUnwrap(coverage.image)
+            let image = try XCTUnwrap(coverage.image)
+            XCTAssertTrue(image.representations.contains { $0.pixelsWide == 960 && $0.pixelsHigh == 500 })
             try await Task.sleep(for: .milliseconds(250))
             try capture(window, "catalog-search")
             try await verifyOfflineCatalogPaging(sample)
@@ -1172,18 +1173,15 @@ struct Journey {
             XCTAssertEqual(catalog.plan?.transfer?.unit, "cog_window")
             XCTAssertTrue(catalog.canAdd, catalog.addDisabledReason ?? "Missing WorldCover plan")
             XCTAssertEqual(sample.engine.revision(), beforeSearch)
+            await settleCoverage()
             try await Task.sleep(for: .milliseconds(500))
             try capture(window, "catalog-worldcover")
-            controller.showMap()
-            window.setFrame(searchFrame, display: true)
         }
 
         do {
             let prior = sample.engine.revision()
-            let hydroFrame = window.frame
+            // Restore space after the preceding sheets without revealing the map.
             window.setContentSize(NSSize(width: 1440, height: 960))
-            controller.showCatalog()
-            let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
             // Review the real publisher metadata. This test authorizes no downloads.
             let comparison = try XCTUnwrap(controller.catalogWorkspace?.compare)
             catalog.chooseArea(.typedBounds(bounds: .init(west: -110.85, south: 43.65, east: -110.70, north: 43.8)))
@@ -1195,6 +1193,7 @@ struct Journey {
             XCTAssertEqual(catalog.visibleHits.map(\.datasetId), catalog.hydroIDs)
             XCTAssertTrue(catalog.canAdd, catalog.addDisabledReason ?? "HydroRIVERS is not ready")
             XCTAssertTrue(catalog.canCompareHydro)
+            await settleCoverage()
             try await Task.sleep(for: .milliseconds(400))
             try capture(window, "catalog-hydrosheds")
             catalog.compareHydro(using: comparison)
@@ -1211,8 +1210,10 @@ struct Journey {
             catalog.chooseArea(.mapExtent)
             catalog.browse(.suggested)
             await catalog.settle()
+            await settleCoverage()
+            window.setFrame(catalogFrame, display: true)
             controller.showMap()
-            window.setFrame(hydroFrame, display: true)
+            XCTAssertFalse(controller.isCatalogVisible)
         }
 
         try await inspectConnections(sample, window)
