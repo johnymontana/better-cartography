@@ -15,6 +15,11 @@ extension StudioSmokeTests {
         let root = URL(fileURLWithPath: try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String))
         let type = "com.bettercartography.bcarto.project"
         let file = root.appending(path: "Performance.bcarto")
+        // Activate the XCTest host before creating the first window.
+        // Activating with the initial document partially constructed keeps
+        // its SwiftUI roots in the launch autorelease pool for the test.
+        try await StudioSample.activateHost()
+        try await Task.sleep(for: .milliseconds(500))
         let title = try await performanceSheet(file: file)
         var samples: [[String: Double]] = []
         let visits = NSHashTable<AnyObject>.weakObjects()
@@ -82,7 +87,7 @@ extension StudioSmokeTests {
         let terrain = try await BundledSampleLoader.makeDocument()
         defer { terrain.close() }
         NSDocumentController.shared.addDocument(terrain)
-        terrain.makeWindowControllers()
+        autoreleasepool { terrain.makeWindowControllers() }
         let terrainHost = try XCTUnwrap(terrain.windowControllers.first as? MapWindowController)
         let primary = try XCTUnwrap(terrainHost.window)
         let canvas = try XCTUnwrap(terrainHost.canvas?.view as? MapCanvasView)
@@ -100,12 +105,30 @@ extension StudioSmokeTests {
             if useful == nil, let textureTime, submitted >= textureTime { useful = visible }
         }
         defer { renderer.captureSettledTexture = nil; renderer.capturePresentation = nil }
-        try await StudioSample.activateHost()
-        terrain.showWindows()
-        primary.makeKeyAndOrderFront(nil)
+        autoreleasepool {
+            terrain.showWindows()
+            primary.makeKeyAndOrderFront(nil)
+        }
         primary.setFrame(NSRect(origin: primary.frame.origin, size: CGSize(width: 1100, height: 760)), display: true)
         canvas.needsDisplay = true
-        try await wait("first settled image") { useful != nil }
+        // A submitted drawable can be dropped by the compositor. If that
+        // happens on the first useful texture, request another presentation
+        // of the same scene. Count the delay up to Metal presentation.
+        var lastRedraw: CFTimeInterval = 0
+        var repeats = 0
+        try await wait("first settled image") {
+            if useful != nil { return true }
+            if let textureTime, CACurrentMediaTime() - max(textureTime, lastRedraw) > 0.25 {
+                if repeats == 0 {
+                    print("Retrying presentation", cycle, primary.occlusionState.contains(.visible), presentations.count)
+                }
+                repeats += 1
+                lastRedraw = CACurrentMediaTime()
+                canvas.needsDisplay = true
+            }
+            return false
+        }
+        result["redraws"] = Double(repeats)
         result["imageMs"] = (try XCTUnwrap(useful) - open) * 1000
         var frames: [Double] = []
         let panStart = CACurrentMediaTime()
