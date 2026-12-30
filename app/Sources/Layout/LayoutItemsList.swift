@@ -80,9 +80,20 @@ private struct LayoutItemBranch: View {
 
     @ViewBuilder private func menu(_ node: LayoutItemNode) -> some View {
         let item = node.item
-        Button("Group") { model.group(targets(node)) }
+        Button("Transform and Align…") {
+            guard model.canOpenPrecision else { return }
+            model.selectItems(targets(node))
+            model.presentArtworkDialog(forSelection: true)
+        }
+        .disabled(!model.canOpenPrecision)
+        Button("Group") { model.group(targets(node)) }.disabled(!model.canOpenPrecision)
         if item.kind == .group {
-            Button("Ungroup") { model.selectItems([item.id]); model.ungroupSelection() }
+            Button("Ungroup") {
+                guard model.canOpenPrecision else { return }
+                model.selectItems([item.id])
+                model.ungroupSelection()
+            }
+            .disabled(!model.canOpenPrecision)
             Button("Isolate Group") { model.isolate(item.id) }
         }
         Divider()

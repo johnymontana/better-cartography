@@ -49,7 +49,7 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &["page_tree_list_and_art_reads_match_session"],
         bindings: Bindings {
             session: &["Session.art_list"],
-            ffi: &["Engine.art_list"],
+            ffi: &["Engine.art_list", "Engine.art_inspector_list_native"],
             cli: &["art list"],
             native: &[],
         },

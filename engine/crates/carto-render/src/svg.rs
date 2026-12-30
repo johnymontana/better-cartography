@@ -2136,6 +2136,7 @@ mod tests {
             }),
             align: TextAlign::Center,
             path: None,
+            label_origin: None,
             feature: Some(FeatureRef {
                 layer: layer_id(),
                 feature_id: 3,
