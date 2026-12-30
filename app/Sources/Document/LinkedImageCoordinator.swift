@@ -117,9 +117,9 @@ final class LinkedImageCoordinator {
         guard monitor == nil else { return }
         monitor = Task { [weak self] in
             while !Task.isCancelled {
-                if let self, let doc = self.document,
-                   self.inventory?.links.isEmpty != true || self.inventory?.revision != doc.engine.revision()
-                    || self.inventory?.documentId != doc.engine.documentId() {
+                if let self, let doc = self.document, !doc.printInspections.isReading,
+                   self.inventory?.links.isEmpty != true || self.inventory?.revision != UInt64(clamping: doc.state.revision)
+                    || self.inventory?.documentId != doc.engine.documentLifecycleControl().documentId() {
                     do { _ = try await self.refresh() } catch { if !Task.isCancelled { self.message = error.localizedDescription } }
                 }
                 do { try await Task.sleep(for: .seconds(4)) } catch { return }
