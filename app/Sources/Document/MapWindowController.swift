@@ -95,6 +95,12 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         let processing = TerrainWorkspaceController(document: document)
         processingWorkspace = processing
         processing.onChoose = { [weak self] recipe, id in self?.showProcessing(recipe, sourceID: id) }
+        processing.onReview = { [weak self] in
+            guard let self, self.isProcessingVisible, self.canPresentInspector() else { return }
+            if self.overlay == .layers { self.dismissOverlay() }
+            self.presentCatalogInspector()
+            self.processingWorkspace?.reviewFocus &+= 1
+        }
         processing.onClose = { [weak self] in
             guard let self, isProcessingVisible else { return }
             returnFromStudioTask()
@@ -580,7 +586,14 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         composerSelection = text?.selectedRanges
         preparePanelFocusMove()
     }
+    private var runningRecipe: DerivedVectorRecipeModel? {
+        guard isProcessingVisible, let workspace = processingWorkspace,
+              workspace.recipe.usesVectorEditor, workspace.derived.request.isLoading else { return nil }
+        return workspace.derived
+    }
+
     @IBAction func stopAssistant(_ sender: Any?) {
+        if sender is NSMenuItem, let runningRecipe { runningRecipe.stopRecipe(); return }
         guard let model = inspector?.document.chatModel, model.canStop else { return }
         model.stop()
     }
@@ -773,7 +786,10 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         if item.action == #selector(exportPages(_:)) { return canExportPages }
         if item.action == #selector(exportMap(_:)) { return canExportMapOrPages }
         if item.action == #selector(askAssistant(_:)) { return hasMapCommandTarget }
-        if item.action == #selector(stopAssistant(_:)) { return inspector?.document.chatModel.canStop == true }
+        if item.action == #selector(stopAssistant(_:)) {
+            item.title = runningRecipe == nil ? "Stop Assistant" : "Stop Recipe"
+            return runningRecipe != nil || inspector?.document.chatModel.canStop == true
+        }
         if item.action == #selector(applyAssistantProposal(_:)) { return acceptsAssistantProposalShortcut && inspector?.document.proposalModel.canApply == true }
         if item.action == #selector(toggleAssistantComparison(_:)) { return acceptsAssistantProposalShortcut && inspector?.document.proposalModel.hasComparison == true && inspector?.document.proposalModel.isBusy == false }
         if item.action == #selector(showSymbols(_:)) || item.action == #selector(showTextStyles(_:)) { return isLayoutAvailable && window?.attachedSheet == nil }

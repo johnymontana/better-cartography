@@ -16,6 +16,7 @@ enum TerrainWorkspaceRecipe: String, CaseIterable, Identifiable {
     case sampleRaster = "Sample Raster at Points"
 
     var id: Self { self }
+    var usesVectorEditor: Bool { [.extract, .repair, .vectorTools, .sampleRaster].contains(self) }
 
     var tools: [String] {
         switch self {
@@ -65,6 +66,8 @@ final class TerrainWorkspaceController {
     private(set) var mounted = false
     @ObservationIgnored private var manifest: CapabilityManifest?
     @ObservationIgnored var onChoose: ((TerrainWorkspaceRecipe, String?) -> Void)?
+    var reviewFocus = 0
+    @ObservationIgnored var onReview: (() -> Void)?
     @ObservationIgnored var onClose: (() -> Void)?
     @ObservationIgnored lazy var sidebar: NSViewController = NSHostingController(rootView: TerrainRecipeList(workspace: self))
     @ObservationIgnored lazy var center: NSViewController = NSHostingController(rootView: TerrainRecipeEditor(workspace: self))
@@ -197,7 +200,9 @@ private struct TerrainRecipeEditor: View {
     @Bindable var workspace: TerrainWorkspaceController
     private var document: MapDocument { workspace.document }
     var body: some View {
-        if workspace.mounted {
+        if workspace.mounted, workspace.recipe.usesVectorEditor {
+            StudioRecipeEditor(workspace: workspace)
+        } else if workspace.mounted {
             ScrollView([.horizontal, .vertical]) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(workspace.recipe.rawValue).font(.title2.bold())
@@ -211,7 +216,7 @@ private struct TerrainRecipeEditor: View {
                     }
                     if let problem = workspace.issue { Text(problem).foregroundStyle(.red) }
                     switch workspace.recipe {
-                    case .extract, .repair, .vectorTools, .sampleRaster: DerivedVectorRecipeForm(model: workspace.derived)
+                    case .extract, .repair, .vectorTools, .sampleRaster: EmptyView()
                     case .surface: TerrainSurfaceRecipeForm(model: workspace.surface)
                     case .importDEM: TerrainImportSheet(document: document) { workspace.onClose?() }
                     case .contours:
@@ -246,14 +251,14 @@ private struct TerrainRecipeEditor: View {
 private struct TerrainRecipeReview: View {
     @Bindable var workspace: TerrainWorkspaceController
     var body: some View {
-        if workspace.active {
+        if workspace.active, workspace.recipe.usesVectorEditor {
+            StudioRecipeReview(workspace: workspace)
+        } else if workspace.active {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Recipe results").font(.headline)
                     if workspace.recipe == .surface {
                         TerrainSurfaceRecipeResults(model: workspace.surface)
-                    } else if [.extract, .repair, .vectorTools, .sampleRaster].contains(workspace.recipe) {
-                        DerivedVectorRecipeResults(model: workspace.derived) { workspace.onClose?() }
                     } else if workspace.recipe == .settings {
                         Text("Relief settings edit the selected layer. Each accepted edit is undoable.")
                     } else {
