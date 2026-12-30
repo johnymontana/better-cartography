@@ -33,6 +33,8 @@ final class StrokeWidthReview: Identifiable {
         let id = UUID()
         let incarnation: String
         let layer: String
+        let generation: Int
+        var lostTarget = false
         let style: StyleRules
         let rule, pass: Int
         let input: Input
@@ -61,10 +63,22 @@ final class StrokeWidthReview: Identifiable {
         }
 
         @MainActor
+        func unavailable(in state: DocumentState) -> String? {
+            if lostTarget || !state.layers.contains(where: { $0.id == layer }) {
+                return "The original layer was removed. Discard this draft and select a new target."
+            }
+            if generation != state.sourceGeneration {
+                return "Source data changed. Discard this draft and check the intended features again."
+            }
+            return nil
+        }
+
+        @MainActor
         func resume(in document: MapDocument, current: StyleRules, name: String) -> StrokeWidthReview? {
             let owner = document.engine.documentLifecycleControl()
             guard !owner.isClosed(), owner.incarnationId() == incarnation,
-                  document.state.parkedWidth?.id == id, document.state.selectedLayerID == layer,
+                  let live = document.state.parkedWidth, live.id == id, live.unavailable(in: document.state) == nil,
+                  document.state.selectedLayerID == layer,
                   !document.state.isLocked(layer), let width = width(in: current) else { return nil }
             let review = StrokeWidthReview(document: document, layerID: layer, layerName: name,
                                            style: current, rule: rule, pass: pass, width: width)
@@ -75,6 +89,8 @@ final class StrokeWidthReview: Identifiable {
     }
 
     private(set) var source: Draft?
+    private var retired = false
+    private let generation: Int
 
     var canPark: Bool {
         source == nil && input.scope == .name && !unchanged && preview != nil &&
@@ -83,8 +99,10 @@ final class StrokeWidthReview: Identifiable {
 
     func park() -> Bool {
         guard canPark, let preview else { return false }
-        document.state.parkedWidth = Draft(incarnation: history.incarnationId(), layer: layerID, style: style,
+        document.state.parkedWidth = Draft(incarnation: history.incarnationId(), layer: layerID, generation: generation, style: style,
             rule: rule, pass: pass, input: input, matched: preview.matched, total: preview.total, expression: preview.expression)
+        retired = true
+        result = nil
         return true
     }
 
@@ -110,6 +128,7 @@ final class StrokeWidthReview: Identifiable {
     init(document: MapDocument, layerID: String, layerName: String, style: StyleRules,
          rule: Int, pass: Int, width: NumberValue) {
         self.document = document
+        generation = document.state.sourceGeneration
         self.layerID = layerID
         self.layerName = layerName
         self.style = style
@@ -140,8 +159,12 @@ final class StrokeWidthReview: Identifiable {
 
     private var changed: Bool {
         let state = document.state
+        if retired || generation != state.sourceGeneration { return true }
         if history.isClosed() || history.incarnationId() != document.engine.documentLifecycleControl().incarnationId() { return true }
-        if let source, document.state.parkedWidth?.id != source.id || source.input != input { return true }
+        if let source {
+            guard let live = state.parkedWidth, live.id == source.id, live.unavailable(in: state) == nil,
+                  source.input == input else { return true }
+        }
         return state.selectedLayerID != layerID || state.isLocked(layerID) || state.revision != revision ||
             (input.scope == .selection && selected != Self.confirmed(document, layerID))
     }

@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 mod layout;
 pub use layout::PageDetail;
 pub(crate) use layout::ProofPage;
+pub(crate) use layout::shadow as layout_shadow;
 #[cfg(test)]
 mod layout_tests;
 mod retry;
@@ -846,6 +847,7 @@ impl Session {
                 preview_options.width,
                 preview_options.height,
                 p.control.terrain(),
+                None,
             )?
         } else {
             current
@@ -1001,6 +1003,9 @@ impl Session {
         }
         let mut warnings = completed.before.warnings.clone();
         warnings.extend(completed.after.warnings.clone());
+        if let Some(alternative) = &completed.alternative {
+            warnings.extend(alternative.warnings.iter().cloned());
+        }
         let preview = ProposalPreview {
             record: p.record.clone().expect("staged record"),
             width: completed.options.width,

@@ -146,7 +146,9 @@ struct StyleEditor: View {
                         .fontWeight(.medium)
                     Text("\(draft.input.name) · \(draft.matched) of \(draft.total) features")
                         .lineLimit(2).truncationMode(.middle)
-                    if draft.layer != layerID {
+                    if let problem = draft.unavailable(in: document.state) {
+                        Text(problem).foregroundStyle(.secondary)
+                    } else if draft.layer != layerID {
                         Text("Select \(document.state.layers.first { $0.id == draft.layer }?.name ?? "the original layer") to review.")
                             .foregroundStyle(.secondary)
                     } else if committed != nil && draft.width(in: rules) == nil {
@@ -154,7 +156,7 @@ struct StyleEditor: View {
                             .foregroundStyle(.secondary)
                     }
                     HStack {
-                        if draft.layer == layerID {
+                        if draft.layer == layerID && draft.unavailable(in: document.state) == nil {
                             Button("Refresh Width…") {
                                 widthReview = draft.resume(in: document, current: rules, name: layerName)
                             }

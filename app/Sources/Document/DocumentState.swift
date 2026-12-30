@@ -134,7 +134,7 @@ final class DocumentState {
         if Set(listed.map(\.id)) != Set(layers.map(\.id)) { schemas.reset() }
         layers = listed
         let ids = Set(layers.map(\.id))
-        if let draft = parkedWidth, !ids.contains(draft.layer) { parkedWidth = nil }
+        if let draft = parkedWidth, !ids.contains(draft.layer) { parkedWidth?.lostTarget = true }
         if !selectedLayerIDs.isSubset(of: ids) {
             selectedLayerIDs.formIntersection(ids)
         }
@@ -157,7 +157,7 @@ final class DocumentState {
         if Set(snapshot.layers.map(\.id)) != Set(layers.map(\.id)) { schemas.reset() }
         layers = snapshot.layers
         let ids = Set(layers.map(\.id))
-        if let draft = parkedWidth, !ids.contains(draft.layer) { parkedWidth = nil }
+        if let draft = parkedWidth, !ids.contains(draft.layer) { parkedWidth?.lostTarget = true }
         selectedLayerIDs.formIntersection(ids)
         if let layer = selectedFeatureLayerID, !ids.contains(layer) { selectedFeatureLayerID = nil; selectedFeatureIDs = [] }
         if let label = selectedLabel, !ids.contains(label.layerID) { selectedLabel = nil }

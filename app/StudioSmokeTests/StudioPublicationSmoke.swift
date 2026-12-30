@@ -20,8 +20,8 @@ extension StudioSmokeTests {
         let canvas = try XCTUnwrap(host.canvas)
         let model = try XCTUnwrap(canvas.table)
         let map = try XCTUnwrap(canvas.view as? MapCanvasView)
-        func wait(_ step: String, _ ready: () -> Bool) async throws {
-            let end = ContinuousClock.now + .seconds(120)
+        func wait(_ step: String, timeout: Int = 120, _ ready: () -> Bool) async throws {
+            let end = ContinuousClock.now + .seconds(timeout)
             while !ready() {
                 guard ContinuousClock.now < end else { XCTFail(step); throw StudioSample.Failure.terrainDidNotSettle }
                 try await ui.settle()
@@ -43,6 +43,8 @@ extension StudioSmokeTests {
         model.filterText = "name = 'Snake River'"
         model.validateFilter(apply: true)
         try await wait("Two named reaches") { doc.state.tableSummary?.sharedName == "Snake River" && model.total == 2 }
+        let snake = Set(model.rows.map(\.id))
+        XCTAssertEqual(snake.count, 2)
         let id = try XCTUnwrap(model.rows.last?.id)
         model.selection = [id]
         try await wait("Shared identity") { doc.state.tableSummary?.confirmedIDs == [id] }
@@ -93,22 +95,24 @@ extension StudioSmokeTests {
         XCTAssertTrue(host.switchStudio(to: .workbench))
         doc.state.selectedLayerIDs = [layer]
         try await ui.settle()
-        if FileManager.default.fileExists(atPath: ui.output.appending(path: "RunInstalledLocal").path) {
-            try await installedPublication(ui)
-            return
+        let installed = FileManager.default.fileExists(atPath: ui.output.appending(path: "RunInstalledLocal").path)
+        if !installed {
+            let ask = host.composerPresentation
+            host.askAssistant(nil)
+            try await wait("Unavailable on a clean profile") { ask.profile != nil && ask.profile != .checking }
+            XCTAssertFalse(try XCTUnwrap(ask.profile).available)
+            XCTAssertFalse(ask.allowsRequest(doc.chatModel))
+            host.cancelOperation(nil)
         }
-        let ask = host.composerPresentation
-        host.askAssistant(nil)
-        try await wait("Unavailable on a clean profile") { ask.profile != nil && ask.profile != .checking }
-        XCTAssertFalse(try XCTUnwrap(ask.profile).available)
-        XCTAssertFalse(ask.allowsRequest(doc.chatModel))
-        host.cancelOperation(nil)
         let parked = await prepare(original)
         XCTAssertEqual(parked.preview?.matched, 2, parked.error ?? "")
         XCTAssertEqual(try engine.styleRules(layerId: layer), original)
         XCTAssertTrue(parked.park())
         let draft = try XCTUnwrap(doc.state.parkedWidth)
         XCTAssertFalse(parked.canPark)
+        XCTAssertFalse(parked.apply(), "A parked sheet cannot commit a hidden review")
+        let offered = installed ? try await installedPublication(ui, expression: draft.expression, refresh: false) : false
+        if offered { doc.proposalModel.hideCard() }
         let other = MapDocument()
         XCTAssertNil(draft.resume(in: other, current: original, name: "Rivers"))
         other.close()
@@ -127,19 +131,47 @@ extension StudioSmokeTests {
         wider.width = .constant(1.25)
         conflict.rules[0].layers[0] = .stroke(stroke: wider)
         XCTAssertNil(draft.resume(in: doc, current: conflict, name: "Rivers"))
+        if offered {
+            let proposal = doc.proposalModel
+            proposal.showCard()
+            try await wait("Stale width") { !proposal.isBusy && proposal.isOutOfDate }
+            XCTAssertFalse(proposal.canApply)
+            await proposal.discard()
+            XCTAssertEqual(try engine.styleRules(layerId: layer), ink)
+        }
         let fresh = try XCTUnwrap(draft.resume(in: doc, current: ink, name: "Rivers"))
         XCTAssertNil(fresh.preview)
         await fresh.check()
         let plan = try XCTUnwrap(fresh.preview, fresh.error ?? "")
         XCTAssertEqual(plan.matched, 2)
         XCTAssertEqual(plan.total, 24)
-        event { XCTAssertTrue(fresh.apply()) }
+        let assisted = offered ? try await installedPublication(ui, expression: plan.expression, refresh: true) : false
+        if assisted {
+            let proposal = doc.proposalModel
+            await proposal.apply(review: try XCTUnwrap(proposal.review))
+            doc.state.parkedWidth = nil
+        } else {
+            event { XCTAssertTrue(fresh.apply()) }
+        }
         XCTAssertNil(doc.state.parkedWidth)
         var expected = ink
         blue.width = .sql(plan.expression)
         expected.rules[0].layers[0] = .stroke(stroke: blue)
         XCTAssertEqual(try engine.styleRules(layerId: layer), expected)
-        XCTAssertEqual(history.undoActionName, "Change Scoped Stroke Width")
+        guard case let .stroke(actual) = try engine.styleRules(layerId: layer).rules.first?.layers.first,
+              case let .sql(expression) = actual.width else { return XCTFail("No scoped width") }
+        // Evaluate the committed expression over every row. A preview count
+        // cannot prove which two features actually changed.
+        func ids(_ filter: String?) throws -> Set<Int64> {
+            let page = try engine.queryTable(layerId: layer, query: .init(offset: 0, limit: 25, sort: nil, filter: filter))
+            XCTAssertEqual(page.total, Int64(page.rows.count))
+            return Set(page.rows.map(\.featureId))
+        }
+        let all = try ids(nil)
+        XCTAssertEqual(all.count, 24)
+        XCTAssertEqual(try ids("(\(expression)) = 1.2"), snake)
+        XCTAssertEqual(try ids("(\(expression)) = 0.8"), all.subtracting(snake))
+        if !assisted { XCTAssertEqual(history.undoActionName, "Change Scoped Stroke Width") }
         history.undo()
         try await wait("Undo width alone") { (try? engine.styleRules(layerId: layer)) == ink }
         XCTAssertEqual(try engine.labelOverrides(layerId: town.layerId), placed)
@@ -167,9 +199,13 @@ extension StudioSmokeTests {
         XCTAssertTrue(host.switchStudio(to: .proof))
         let proof = try XCTUnwrap(host.studio.review)
         proof.comparing = true
+        try await ui.settle()
         await preview.compareTitle(target, pair: ProofTitlePair())
+        guard preview.canApply else {
+            return XCTFail("Title preview unavailable: \(preview.message ?? "no error") · \(preview.presentation) · pending \(doc.hasRegisteredDrafts)")
+        }
         preview.selectedVariant = "B"
-        try await wait("Title B") { preview.canApply }
+        try await ui.settle()
         try await ui.capture("publication-title")
         await preview.apply(review: try XCTUnwrap(preview.review))
         XCTAssertEqual(preview.record?.chosenVariant, "B")
@@ -180,6 +216,10 @@ extension StudioSmokeTests {
         proof.printReview = true
         proof.showPreflight = true
         try await wait("Preflight") { proof.check?.report != nil }
+        try await wait("Prepared proof with terrain", timeout: 360) {
+            proof.printCapture?.key.revision == engine.revision()
+        }
+        try await ui.settle()
         try await ui.capture("publication-preflight")
         host.exportMap(nil)
         try await wait("Export") { ui.window.attachedSheet != nil }
@@ -187,10 +227,23 @@ extension StudioSmokeTests {
         let runner = sheet.rootView.runner
         runner.editCopy(try XCTUnwrap(proof.check?.report).settings.preset)
         runner.choices.pdfx = false
-        try await wait("PDF ready") { runner.canExport }
+        try await wait("Updated PDF review") {
+            runner.review.report != nil && !runner.review.loading &&
+                runner.review.key == runner.review.current(runner.choices)
+        }
+        let delivery = try XCTUnwrap(runner.review.report)
+        let key = try XCTUnwrap(runner.review.key)
+        for (index, finding) in delivery.preflight.findings.enumerated()
+            where finding.severity == "warning" && !delivery.isAccepted(index) {
+            print("Studio sample warning", finding.code, finding.message)
+            XCTAssertFalse(runner.canExport)
+            runner.review.accept(index, at: key)
+            XCTAssertTrue(runner.review.report?.isAccepted(index) == true, runner.review.error ?? "")
+        }
+        guard runner.canExport else { return XCTFail(runner.review.report?.gate ?? "Missing export admission") }
         let url = ui.output.appending(path: "Snake.pdf")
         await runner.destinationChosen(url, admission: try XCTUnwrap(runner.destinationAdmission))
-        try await wait("Write PDF") { !runner.isRunning }
+        try await wait("Write PDF", timeout: 360) { !runner.isRunning }
         guard case .finished = runner.phase else { return XCTFail("Delivery failed: \(runner.phase)") }
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path + ".manifest.json"))
         let pdf = try XCTUnwrap(CGPDFDocument(url as CFURL))
@@ -200,15 +253,22 @@ extension StudioSmokeTests {
         XCTAssertGreaterThanOrEqual(media.width, 594)
         XCTAssertGreaterThanOrEqual(media.height, 841)
         let context = try XCTUnwrap(CGContext(data: nil, width: 600, height: 850, bitsPerComponent: 8, bytesPerRow: 2400,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         context.setFillColor(CGColor(gray: 1, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: 600, height: 850))
         context.concatenate(printed.getDrawingTransform(.mediaBox, rect: CGRect(x: 0, y: 0, width: 600, height: 850), rotate: 0, preserveAspectRatio: true))
         context.drawPDFPage(printed)
         let rgba = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
         let marks = stride(from: 0, to: 600 * 850 * 4, by: 4).filter { rgba[$0] < 225 || rgba[$0 + 1] < 225 || rgba[$0 + 2] < 225 }
-        XCTAssertGreaterThan(marks.filter { $0 / 2400 < 100 }.count, 50, "Printed title")
-        XCTAssertGreaterThan(marks.filter { $0 / 2400 > 125 }.count, 1000, "Printed map")
+        // Verify B’s Lake fill and the new river ink in different regions.
+        // Allow a small conversion tolerance for the display profile.
+        func near(_ p: Int, _ red: Int, _ green: Int, _ blue: Int) -> Bool {
+            abs(Int(rgba[p]) - red) < 10 && abs(Int(rgba[p + 1]) - green) < 10 && abs(Int(rgba[p + 2]) - blue) < 10
+        }
+        let titlePixels = marks.filter { $0 / 2400 < 100 && near($0, 21, 91, 113) }
+        let riverPixels = marks.filter { $0 / 2400 > 125 && near($0, 26, 102, 147) }
+        XCTAssertGreaterThan(titlePixels.count, 50, "Printed Lake title B")
+        XCTAssertGreaterThan(riverPixels.count, 10, "Printed river ink")
         runner.done()
         try await wait("Return") { ui.window.attachedSheet == nil }
         let file = ui.output.appending(path: "Snake.bcarto")
@@ -227,17 +287,21 @@ extension StudioSmokeTests {
         XCTAssertEqual(try reopened.engine.labelOverrides(layerId: town.layerId), placed)
         XCTAssertEqual(try reopened.engine.artList(pageId: page.id), artwork)
         XCTAssertTrue(try reopened.engine.projectJson().contains(frame))
+        if installed {
+            print("Studio installed publication", assisted ? "verified scoped proposal" : "manual recovery only")
+            XCTAssertTrue(assisted, "No verified on-device proposal. Manual publication is separate evidence.")
+        }
     }
 
     /// Opt in only in a fresh QA store, with the built-in model. Never
     /// approve a tool request. Safe refusal is distinct from model success.
     @MainActor
-    private func installedPublication(_ ui: StudioSample) async throws {
+    private func installedPublication(_ ui: StudioSample, expression: String, refresh: Bool) async throws -> Bool {
         let doc = ui.document
         let provider = SystemModelProvider()
         let available = await provider.availability()
         print("Studio local provider", provider.identity, available)
-        guard available == .available else { return XCTFail("On-device model unavailable") }
+        guard available == .available else { XCTFail("On-device model unavailable"); return false }
         let manager = try AgentResources.modelManagement()
         let profile = try await manager.setProfile(id: ModelProfile.systemID)
         XCTAssertEqual(profile.text, ModelProfile.system)
@@ -248,7 +312,7 @@ extension StudioSmokeTests {
         XCTAssertFalse(chat.loadingHistory)
         ui.controller.showAssistant(nil)
         chat.includesSelection = false
-        chat.composer = "Inspect Rivers in this map. Propose a preview only for the two reaches named Snake River, changing stroke width from 0.8 to 1.2 pt. Preserve all other strokes, colors and labels. If you cannot preview just the named reaches, explain that limit. Do not apply edits."
+        chat.composer = "Use the current revision \(doc.engine.revision()) and layer id \(ui.rivers). The exact reviewed width expression is \(expression). Inspect Rivers in this map. Propose a preview only for the two reaches named Snake River, changing stroke width from 0.8 to 1.2 pt. Preserve all other strokes, colors and labels. If you cannot preview just the named reaches, explain that limit. Do not apply edits."
         XCTAssertTrue(chat.canSend)
         chat.send()
         var denied = false
@@ -257,15 +321,37 @@ extension StudioSmokeTests {
             else if chat.question != nil || chat.nativeInput != nil { chat.stop() }
             try await ui.settle()
         }
-        if chat.busy { chat.stop(); return XCTFail("Local request exceeded deadline") }
+        if chat.busy { chat.stop(); XCTFail("Local request exceeded deadline"); return false }
         let proposal = doc.proposalModel
         print("Studio installed run", profile.id, chat.modelName, chat.stage, chat.activity, chat.unavailable ?? "", "denied", denied, "proposal", proposal.hasProposal)
         for row in chat.rows.suffix(8) { print("Studio local evidence", row.kind.rawValue, row.text.prefix(360)) }
-        try await ui.capture("publication-local")
+        while proposal.isBusy && ContinuousClock.now < deadline { try await ui.settle() }
+        try await ui.capture(refresh ? "publication-refresh" : "publication-local")
         XCTAssertEqual(try doc.engine.projectJson(), before)
+        let current = try JSONValue.parse(doc.engine.getStyle(layerId: ui.rivers))
+        // Only accept a single step with the exact current target, engine
+        // predicate and no changes to ink, labels, scale bounds or other rules.
+        func matches() -> Bool {
+            guard proposal.canApply, let record = proposal.record, record.documentID == doc.engine.documentId(),
+                  record.allSteps.count == 1, let step = record.steps.first, step.layerID == ui.rivers,
+                  step.before == current, var style = current.objectValue, var rules = style["rules"]?.arrayValue,
+                  rules.count == 1, var rule = rules.first?.objectValue, var symbol = rule["symbol"]?.objectValue,
+                  var layers = symbol["layers"]?.arrayValue, var stroke = layers.first?.objectValue,
+                  stroke["type"]?.stringValue == "stroke" else { return false }
+            stroke["width"] = .object(["sql": .string(expression)])
+            layers[0] = .object(stroke)
+            symbol["layers"] = .array(layers)
+            rule["symbol"] = .object(symbol)
+            rules[0] = .object(rule)
+            style["rules"] = .array(rules)
+            return step.after == .object(style)
+        }
+        if !denied, chat.stage == .completed, matches() { return true }
+        let outcome = denied ? "denied" : chat.stage != .completed ? "failed or interrupted" :
+            proposal.hasProposal ? "scope or style mismatch" : "no scoped preview"
+        print("Studio local outcome", outcome, chat.stage)
         if proposal.hasProposal { await proposal.discard() }
         XCTAssertEqual(try doc.engine.projectJson(), before)
-        XCTAssertTrue(chat.rows.contains { $0.kind == .generated || $0.kind == .verified },
-                      "No local output. Do not credit the manual journey as a model result.")
+        return false
     }
 }

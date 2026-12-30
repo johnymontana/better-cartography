@@ -32,8 +32,13 @@ struct StudioPrintTests {
         func request() -> LayoutPageDrawRequest {
             model.proofRequest(page: page, camera: session.pageCamera, plates: session.plates)
         }
-        let pageProof = try engine.capturePrintPage(pageId: page.id, revision: revision)
-        #expect(throws: (any Error).self) { try engine.capturePrintPage(pageId: page.id, revision: revision + 1) }
+        let cancelled = try TerrainOperationControl()
+        cancelled.cancel()
+        #expect(throws: (any Error).self) {
+            try engine.capturePrintPage(pageId: page.id, revision: revision, control: cancelled)
+        }
+        let pageProof = try engine.capturePrintPage(pageId: page.id, revision: revision, control: TerrainOperationControl())
+        #expect(throws: (any Error).self) { try engine.capturePrintPage(pageId: page.id, revision: revision + 1, control: TerrainOperationControl()) }
         let snapshot = StudioPrintScene(owner: engine.documentLifecycleControl().incarnationId(),
                                         revision: revision, scene: request().sceneKey)
         let inspect = try #require(StudioPlateRegion(request: request(), key: snapshot,

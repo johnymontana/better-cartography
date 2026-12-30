@@ -54,7 +54,7 @@ struct StrokeWidthEditorTests {
         doc.state.selectedLayerIDs = [layer]
         let original = try doc.engine.styleRules(layerId: layer)
         let draft = StrokeWidthReview.Draft(incarnation: doc.engine.documentLifecycleControl().incarnationId(), layer: layer,
-            style: original, rule: 0, pass: 0, input: .init(scope: .name, width: "1.2", name: "Burn"),
+            generation: doc.state.sourceGeneration, style: original, rule: 0, pass: 0, input: .init(scope: .name, width: "1.2", name: "Burn"),
             matched: 1, total: 1, expression: "old")
         doc.state.parkedWidth = draft
         #expect(draft.width(in: original) == .constant(0.8))
@@ -76,6 +76,11 @@ struct StrokeWidthEditorTests {
         await mismatch.check()
         #expect(mismatch.preview == nil)
         #expect(mismatch.error?.contains("expression changed") == true)
+        // A changed source can replace both matches with two different
+        // identities and leave the count and predicate identical.
+        doc.state.sourcesChanged()
+        #expect(draft.unavailable(in: doc.state) != nil)
+        #expect(draft.resume(in: doc, current: original, name: "Brook") == nil)
         doc.state.parkedWidth = nil
         #expect(!mismatch.apply())
         #expect(draft.resume(in: doc, current: original, name: "Brook") == nil)
