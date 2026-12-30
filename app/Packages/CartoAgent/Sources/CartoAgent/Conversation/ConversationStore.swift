@@ -164,8 +164,18 @@ public final class ConversationStore: Sendable {
         }
     }
 
+    /// The run-start event and the run are inserted atomically. If the
+    /// original host restriction was ephemeral, do not resume as plain chat.
+    func allowsGenericResume(_ id: UUID) -> Bool {
+        (try? withConnection { (db) throws(ConversationStoreError) -> Bool in
+            let rows = try db.query("SELECT text FROM events WHERE run_id = ? AND kind = ?",
+                                    [.text(id.key), .text(EventKind.runStarted.rawValue)])
+            return rows.count == 1 && rows.first?.string("text") == nil
+        }) ?? false
+    }
+
     public func beginRun(conversationID: UUID, model: ModelIdentity, goal: String?,
-                         baseRevision: UInt64) throws(ConversationStoreError) -> UUID {
+                         baseRevision: UInt64, requiresFreshReview: Bool = false) throws(ConversationStoreError) -> UUID {
         let id = UUID()
         let goal = goal.map(DiagnosticsRedactor.redactCredentials)
         try transaction { (db) throws(ConversationStoreError) in
@@ -176,7 +186,9 @@ public final class ConversationStore: Sendable {
                 """, [.text(id.key), .text(conversationID.key), .text(RunState.running.rawValue), .date(clock()),
                       .optional(ConversationCoding.string(model)), .optional(goal), .optional(baseRevision)])
             _ = try insert(ConversationEvent(conversationID: conversationID, runID: id, kind: .runStarted,
-                                             revision: baseRevision, model: model), on: db)
+                                             revision: baseRevision,
+                                             text: requiresFreshReview ? "Re-prepare requires a fresh review." : nil,
+                                             model: model), on: db)
             if let goal {
                 try db.run("UPDATE conversations SET goal = ? WHERE id = ?", [.text(goal), .text(conversationID.key)])
                 _ = try insert(ConversationEvent(conversationID: conversationID, runID: id, kind: .goalSet, text: goal),
