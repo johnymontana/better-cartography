@@ -77,8 +77,10 @@ final class FreezeArtworkModel {
         self.options = Options(frame: preferred?.id ?? "")
     }
 
+    var locked: Bool { layout.document.isLocked }
+
     var canApply: Bool {
-        targetIsCurrent && reviewed == options && report?.unavailable.isEmpty == true && !preparing && errorMessage == nil
+        !locked && targetIsCurrent && reviewed == options && report?.unavailable.isEmpty == true && !preparing && errorMessage == nil
     }
 
     /// Capturing the handles and publishing the result are short operations
@@ -145,6 +147,7 @@ final class FreezeArtworkModel {
     @discardableResult
     func apply() -> Bool {
         guard targetIsCurrent else { stop(); errorMessage = SpecialistSelection.stale; return false }
+        guard !locked else { errorMessage = SpecialistSelection.locked; return false }
         guard canApply, let operation, let report else { return false }
         let document = layout.document
         var group = ""
@@ -205,7 +208,9 @@ struct FreezeArtworkSheet: View {
                         Text("The new group is a snapshot. It will not follow map edits or scale changes. Other live frames stay unchanged.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
-                    if !model.targetIsCurrent {
+                    if model.locked {
+                        Label(SpecialistSelection.locked, systemImage: "lock")
+                    } else if !model.targetIsCurrent {
                         Label(SpecialistSelection.stale, systemImage: "exclamationmark.triangle")
                     } else if model.preparing {
                         HStack(spacing: 10) {

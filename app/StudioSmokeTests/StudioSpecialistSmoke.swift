@@ -41,8 +41,15 @@ extension StudioSmokeTests {
         let page = try XCTUnwrap(m.addPage(.a4, landscape: true))
         m.fitPage()
         m.unit = .points
+        _ = try doc.engine.zoomToAll()
         let first = try XCTUnwrap(m.addMapFrame())
         let second = try XCTUnwrap(m.addMapFrame())
+        let centre = [1_117_647.688, 6_459_274.665]
+        for (id, x) in [(first, 36.0), (second, 441.0)] {
+            XCTAssertTrue(m.setFrameBox(id, .init(origin: [x, 348], size: [364, 216]), actionName: "Position"))
+            XCTAssertTrue(m.setFrame(id, .init(center: centre, scaleDenominator: 60_000, clip: true), actionName: "Set extent"))
+        }
+        m.setSelection([second])
         try await ui.settle()
         try doc.engine.savePackage(path: output.appending(path: "Lookout.bcarto").path)
         let original = try doc.engine.artFrameGet(artId: first)
@@ -68,7 +75,7 @@ extension StudioSmokeTests {
         host.insertFireFinder(nil)
         try await ui.settle()
         let dialog = try XCTUnwrap(m.artworkDialog)
-        let preview = try await FireFinderPreview.prepare(.init(left: "480", top: "40", width: "260"),
+        let preview = try await FireFinderPreview.prepare(.init(left: "490", top: "30", width: "215"),
                                                          unit: .points, page: page)
         XCTAssertTrue(m.insertFireFinder(preview, dialog: dialog))
         m.artworkDialog = nil

@@ -198,7 +198,7 @@ struct LayoutNodeToolTests {
         let undo = f.manager.undoActionName
         let placement = FireFinderPlacementDraft(left: "10", top: "20", width: "70")
         let preview = try await FireFinderPreview.prepare(placement, unit: .points, page: f.page)
-        #expect(preview.page.sizePt == f.page.sizePt)
+        #expect(preview.page.sizePt == f.page.sizePt && preview.page.name == f.page.name)
         #expect(try preview.engine.artList(pageId: preview.page.id).contains("Station A · bearing 045"))
         #expect(f.document.engine.revision() == revision)
         await #expect(throws: (any Error).self) {

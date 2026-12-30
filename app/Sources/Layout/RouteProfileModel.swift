@@ -138,8 +138,15 @@ final class RouteProfileModel: Identifiable {
 
     private(set) var invalidFields: Set<String> = []
 
+    static func numericValue(_ text: String, locale: Locale = .current) -> Double? {
+        let value = text.trimmingCharacters(in: .whitespaces)
+            .replacingOccurrences(of: locale.decimalSeparator ?? ".", with: ".")
+        guard let parsed = Double(value), parsed.isFinite, parsed > 0 else { return nil }
+        return parsed
+    }
+
     func editNumber(_ text: String, field: String, path: WritableKeyPath<Request, Double>) {
-        guard let value = Double(text.trimmingCharacters(in: .whitespaces)), value.isFinite, value > 0 else {
+        guard let value = Self.numericValue(text) else {
             invalidFields.insert(field)
             stop()
             return
@@ -154,7 +161,7 @@ final class RouteProfileModel: Identifiable {
         !request.source.keyColumn.isEmpty && !request.source.key.isEmpty
     }
 
-    var canApply: Bool { targetIsCurrent && invalidFields.isEmpty && review != nil && !preparing && errorMessage == nil }
+    var canApply: Bool { !document.isLocked && targetIsCurrent && invalidFields.isEmpty && review != nil && !preparing && errorMessage == nil }
 
     func preview() async {
         guard canPreview, !Task.isCancelled else { return }
@@ -205,6 +212,7 @@ final class RouteProfileModel: Identifiable {
     @discardableResult
     func apply() -> Bool {
         guard targetIsCurrent else { stop(); errorMessage = SpecialistSelection.stale; return false }
+        guard !document.isLocked else { errorMessage = SpecialistSelection.locked; return false }
         guard canApply, let job else { return false }
         let document = layout.document
         var group = ""
@@ -236,6 +244,7 @@ final class RouteProfileModel: Identifiable {
     @discardableResult
     func detach() -> Bool {
         guard targetIsCurrent else { stop(); errorMessage = SpecialistSelection.stale; return false }
+        guard !document.isLocked else { errorMessage = SpecialistSelection.locked; return false }
         guard let saved, !preparing else { return false }
         stop()
         let document = layout.document

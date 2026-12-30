@@ -11,6 +11,14 @@ struct RouteProfileTests {
         return action()
     }
 
+    @Test func localizedNumbersAreStrict() {
+        let comma = Locale(identifier: "fr_FR")
+        #expect(RouteProfileModel.numericValue("1,5", locale: comma) == 1.5)
+        #expect(RouteProfileModel.numericValue("1,5 mm", locale: comma) == nil)
+        #expect(RouteProfileModel.numericValue("1,5,1", locale: comma) == nil)
+        #expect(RouteProfileModel.numericValue("nan", locale: comma) == nil)
+    }
+
     @Test func previewRefreshAndDetachLinkedProfileWithNativeHistory() async throws {
         _ = NSApplication.shared
         let document = MapDocument()

@@ -14,7 +14,7 @@ struct RouteProfileSheet: View {
 
     private func number(_ title: String, _ path: WritableKeyPath<RouteProfileModel.Request, Double>) -> some View {
         TextField(title, text: Binding(
-            get: { numericDrafts[title] ?? String(model.request[keyPath: path]) },
+            get: { numericDrafts[title] ?? model.request[keyPath: path].formatted(.number.grouping(.never).precision(.fractionLength(0...12))) },
             set: { text in
                 numericDrafts[title] = text
                 model.editNumber(text, field: title, path: path)
@@ -44,7 +44,7 @@ struct RouteProfileSheet: View {
                 Button("Cancel") { model.stop(); dismiss() }.keyboardShortcut(.cancelAction)
                 if model.saved != nil {
                     Button("Detach & Keep Artwork") { if model.detach() { dismiss() } }
-                        .disabled(!model.targetIsCurrent || model.preparing)
+                        .disabled(model.document.isLocked || !model.targetIsCurrent || model.preparing)
                 }
                 Spacer()
                 if model.preparing {
@@ -160,6 +160,8 @@ struct RouteProfileSheet: View {
     @ViewBuilder private var review: some View {
         if !model.targetIsCurrent {
             Label(SpecialistSelection.stale, systemImage: "exclamationmark.triangle")
+        } else if model.document.isLocked {
+            Label(SpecialistSelection.locked, systemImage: "lock")
         } else if let field = model.invalidFields.sorted().first {
             Text("Enter a positive number for \(field).").foregroundStyle(.red)
         } else if let message = model.errorMessage {
@@ -207,7 +209,8 @@ struct RouteProfileSheet: View {
             return measure.value.formatted(.number.precision(.fractionLength(large ? 2 : 1))) + " " + measure.unit.symbol
         }
         return VStack(alignment: .leading, spacing: 4) {
-            Text("\(distance(values.lengthM, length: true)) · \(values.segments) parts")
+            let parts = values.segments == 1 ? "1 part" : "\(values.segments) parts"
+            Text("\(distance(values.lengthM, length: true)) · \(parts)")
             Text("\(distance(values.minM)) – \(distance(values.maxM)) elevation")
             if let up = values.ascentM, let down = values.descentM {
                 Text("Ascent \(distance(up)) · Descent \(distance(down))")

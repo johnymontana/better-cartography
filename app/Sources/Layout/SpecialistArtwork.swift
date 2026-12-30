@@ -23,11 +23,12 @@ struct SpecialistSelection: Equatable {
 
     @MainActor func matches(_ layout: LayoutWorkspaceModel, history: DocumentLifecycleControl, revision: UInt64) -> Bool {
         let engine = layout.document.engine
-        return !history.isClosed() && !layout.document.isLocked &&
+        return !history.isClosed() &&
             history.incarnationId() == engine.documentLifecycleControl().incarnationId() &&
             revision == engine.revision() && self == SpecialistSelection(layout)
     }
 
+    static let locked = "Unlock the document before changing artwork."
     static let stale = "The document or selection changed. Close and reopen this sheet to review the current target."
 }
 
@@ -68,7 +69,7 @@ struct FireFinderPreview: Sendable {
     nonisolated static func prepare(_ draft: FireFinderPlacementDraft, unit: LayoutLengthUnit,
                                     page: LayoutPageSummary) async throws -> Self {
         let json = try draft.json(unit: unit)
-        let spec = LayoutPageSpec(sizePt: page.sizePt)
+        let spec = LayoutPageSpec(name: page.name, sizePt: page.sizePt)
         let engine = Engine()
         try engine.newProject(name: "Placement")
         let added = try engine.pageAdd(specJson: spec.jsonText)

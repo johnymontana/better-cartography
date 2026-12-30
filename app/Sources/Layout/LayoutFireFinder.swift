@@ -15,7 +15,7 @@ struct LayoutArtworkDialog: Identifiable {
     let source: SpecialistSelection
 
     @MainActor func canInsert(in layout: LayoutWorkspaceModel) -> Bool {
-        isInsertion && layout.artworkDialog?.id == id && observation.pageID == layout.selectedPage?.id &&
+        !layout.document.isLocked && isInsertion && layout.artworkDialog?.id == id && observation.pageID == layout.selectedPage?.id &&
             source.matches(layout, history: observation.history, revision: observation.revision)
     }
 
@@ -78,6 +78,7 @@ extension LayoutWorkspaceModel {
 
     @discardableResult
     func insertFireFinder(_ preview: FireFinderPreview, dialog: LayoutArtworkDialog) -> Bool {
+        guard !document.isLocked else { refuse(SpecialistSelection.locked); return false }
         guard dialog.canInsert(in: self), dialog.observation.pageID == preview.target, dialog.unit == preview.unit,
               selectedPage?.sizePt == preview.page.sizePt else {
             refuse(SpecialistSelection.stale)
@@ -149,7 +150,9 @@ struct LayoutArtworkSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(dialog.isInsertion ? "Insert Osborne Fire Finder" : "Transform and Align Selection").font(.title2.bold())
             if dialog.isInsertion {
-                if let page = model.selectedPage, dialog.canInsert(in: model) {
+                if model.document.isLocked {
+                    Label(SpecialistSelection.locked, systemImage: "lock")
+                } else if let page = model.selectedPage, dialog.canInsert(in: model) {
                     Text("\(page.name) · Placement only").font(.headline).lineLimit(1)
                     FireFinderPlacementView(page: page, draft: placement, unit: dialog.unit, preview: $firePreview)
                 } else {
