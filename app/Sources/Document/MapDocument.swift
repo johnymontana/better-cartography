@@ -446,15 +446,18 @@ class MapDocument: DraftAwareDocument {
     @IBAction func importSymbol(_ sender: Any?) {
         let panel = NSOpenPanel()
         panel.title = "Import Symbol"
-        panel.message = "Choose SVG symbols or PNG pattern tiles"
+        panel.message = "Add SVG markers or PNG pattern tiles to this document. Duplicate filenames receive a number. Import cannot be undone. To edit SVG objects on a page, choose Import Editable SVG instead."
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.allowedContentTypes = [.svg, .png]
         guard panel.runModal() == .OK else { return }
         var names: [String] = []
+        var renamed: [String] = []
         for url in panel.urls {
             do {
-                names.append(try engine.importAsset(path: url.path))
+                let stored = try engine.importAsset(path: url.path)
+                names.append(stored)
+                if stored != url.lastPathComponent { renamed.append("\(url.lastPathComponent) → \(stored)") }
             } catch {
                 presentEngineError(error, title: "“\(url.lastPathComponent)” couldn’t be imported.")
             }
@@ -465,6 +468,9 @@ class MapDocument: DraftAwareDocument {
         alert.messageText = names.count == 1 ? "Imported “\(names[0])”" : "Imported \(names.count) symbols"
         alert.informativeText = "Add a Pattern symbol layer and enter the imported file name. "
             + "SVG files can also be used in SVG marker layers."
+        if !renamed.isEmpty {
+            alert.informativeText += "\n\nSaved names\n" + renamed.joined(separator: "\n")
+        }
         if let window = windowForSheet {
             alert.beginSheetModal(for: window)
         } else {

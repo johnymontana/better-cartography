@@ -462,6 +462,10 @@ struct LayoutSelectionTests {
         let started = f.model.pasteArtwork(inPlace: true, from: board) { report in
             #expect(report.externalRefs.count == 1)
             #expect(report.artNodes == 2)
+            #expect(report.sizePt.count == 2 && report.sizePt.allSatisfy { $0 > 0 })
+            #expect(report.counts.contains("editable") && report.counts.contains("skipped"))
+            #expect(report.details.contains("external reference left unresolved"))
+            #expect(!report.details.contains("https://example.invalid"))
             return false
         }
         #expect(started)
@@ -865,5 +869,59 @@ extension LayoutSelectionTests {
             let local = item.slots.first { $0.kind.type == "stroke" }
             #expect(local?.kind.width_pt == (id == b ? 4 : nil))
         }
+    }
+}
+
+extension LayoutSelectionTests {
+    @Test func svgOnlyAndNativeExchangeKeepSeparateIdentityContracts() async throws {
+        let source = try fixture("source")
+        let destination = try fixture("destination")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally(); source.document.close(); destination.document.close() }
+        let item = try rect(source, "Sounding", at: [84, 145], size: [68, 40])
+        source.model.selectItems([item])
+        let svgOnly = try #require(source.model.copyArtwork(cut: false, to: board, svgOnly: true))
+        let rendered = await svgOnly.value
+        #expect(rendered)
+        let vector = try #require(board.string(forType: .string))
+        #expect(vector.hasPrefix("<svg"))
+        #expect(board.data(forType: LayoutClipboard.svg) == Data(vector.utf8))
+        #expect(board.data(forType: LayoutClipboard.artwork) == nil)
+        let native = try #require(source.model.copyArtwork(cut: false, to: board))
+        let copied = await native.value
+        #expect(copied)
+        let original = try #require(source.model.selection.items.first)
+        #expect(step(destination) { destination.model.pasteArtwork(inPlace: true, from: board) })
+        let placed = try #require(destination.model.selection.items.first)
+        #expect(original.id != placed.id && original.boundsPt == placed.boundsPt)
+        destination.manager.undo()
+        destination.document.consumeNativeHistory()
+        #expect(destination.model.pageItems.isEmpty)
+        // A different symbol of the same name must keep its own geometry.
+        let other = try rect(destination, "Inland", at: [16, 20], size: [5, 10])
+        func define(_ model: LayoutWorkspaceModel, _ art: String) throws {
+            model.selectItems([art])
+            let empty = try #require(model.artworkLibrary())
+            let spec: [String: Any] = ["type": "new_symbol", "name": "Beacon", "art_ids": [art]]
+            #expect(model.applyLibraryEdit(spec, "Create Beacon", snapshot: empty))
+        }
+        try step(source) { try define(source.model, item) }
+        try step(destination) { try define(destination.model, other) }
+        let copySymbol = try #require(source.model.copyArtwork(cut: false, to: board))
+        let didCopy = await copySymbol.value
+        #expect(didCopy)
+        let library = try #require(destination.model.artworkLibrary())
+        #expect(step(destination) { destination.model.pasteArtwork(inPlace: false, from: board) })
+        let firstPaste = try #require(destination.model.artworkLibrary())
+        #expect(firstPaste.symbols.map(\.name).sorted() == ["Beacon", "Beacon 2"])
+        #expect(firstPaste.symbols.first { $0.name == "Beacon" }?.id == library.symbols.first?.id)
+        #expect(destination.model.selection.items.first?.symbolID == firstPaste.symbols.first { $0.name == "Beacon 2" }?.id)
+        #expect(step(destination) { destination.model.pasteArtwork(inPlace: true, from: board) })
+        #expect(destination.model.artworkLibrary()?.symbols.count == 2)
+        destination.manager.undo()
+        destination.document.consumeNativeHistory()
+        destination.manager.undo()
+        destination.document.consumeNativeHistory()
+        #expect(destination.model.artworkLibrary()?.symbols.count == 1)
     }
 }

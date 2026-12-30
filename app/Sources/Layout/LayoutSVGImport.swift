@@ -10,12 +10,15 @@ struct LayoutSVGReport: Decodable, Sendable {
         let tag: String
         let line: Int?
         let status: String
+        let convertedFrom: String?
         let message: String
     }
     struct Reference: Decodable, Sendable {
         let tag: String
         let line: Int?
     }
+    let sizePt: [Double]
+    let unit: String
     let artNodes: Int
     let supported: [Entry]
     let unsupported: [Entry]
@@ -27,11 +30,34 @@ struct LayoutSVGReport: Decodable, Sendable {
         return try decoder.decode(Self.self, from: Data(json.utf8))
     }
 
+    var counts: String {
+        let counts = Dictionary(grouping: supported + unsupported, by: \.status).mapValues(\.count)
+        return "Features · \(counts["editable", default: 0]) editable · \(counts["partial", default: 0]) changed or flattened · \(counts["skipped", default: 0]) skipped"
+    }
+
+    var details: String {
+        let references = externalRefs.map { ref in
+            (ref.line.map { "Line \($0) · " } ?? "") + ref.tag + " · external reference left unresolved"
+        }
+        let notes = (unsupported + supported).map { entry in
+            let line = entry.line.map { "Line \($0) · " } ?? ""
+            let conversion = entry.convertedFrom.map { " · converted from \($0)" } ?? ""
+            return "\(line)\(entry.tag) (\(entry.status))\(conversion)\n\(entry.message)"
+        }
+        return (references + notes).joined(separator: "\n\n")
+    }
+
     @MainActor
-    func review() -> Bool {
+    func review(placement: String? = nil) -> Bool {
         let alert = NSAlert()
         alert.messageText = artNodes > 1 ? "Import editable SVG artwork?" : "No editable artwork found"
-        alert.informativeText = "\(max(0, artNodes - 1)) objects • \(unsupported.count) compatibility notes • \(externalRefs.count) external references left unresolved"
+        let size = sizePt.map { $0.formatted(.number.precision(.fractionLength(0...2))) }.joined(separator: " × ")
+        alert.informativeText = """
+        \(max(0, artNodes - 1)) objects · \(size) pt · source units \(unit)
+        \(counts)
+        \(externalRefs.count) external references left unresolved. No remote resources will be loaded.
+        """
+        if let placement { alert.informativeText += "\n" + placement }
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 200))
         scroll.hasVerticalScroller = true
         let text = NSTextView(frame: scroll.contentView.bounds)
@@ -41,15 +67,12 @@ struct LayoutSVGReport: Decodable, Sendable {
         text.autoresizingMask = [.width]
         text.textContainer?.widthTracksTextView = true
         text.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        let notes = (unsupported + supported).map { entry in
-            let line = entry.line.map { "Line \($0) · " } ?? ""
-            return "\(line)\(entry.tag) (\(entry.status))\n\(entry.message)"
-        }
-        text.string = notes.joined(separator: "\n\n")
+        text.setAccessibilityLabel("SVG compatibility details")
+        text.string = details
         scroll.documentView = text
         alert.accessoryView = scroll
         if artNodes > 1 { alert.addButton(withTitle: "Import") }
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
         return alert.runModal() == .alertFirstButtonReturn && artNodes > 1
     }
 }
