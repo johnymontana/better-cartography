@@ -6,6 +6,20 @@ import Testing
 
 @MainActor @Suite(.serialized)
 struct StudioPrintTests {
+    @Test func proofBudgetAndRetryAreSharedByTheWholeScene() {
+        let resolution = StudioProofResolution()
+        let plate = resolution
+        #expect(!resolution.recover(from: "Missing image"))
+        #expect(plate.scale(2) == 2)
+        #expect(resolution.recover(from: "GPU: terrain memory budget exceeded"))
+        #expect(plate.scale(2) == 1)
+        #expect(!plate.recover(from: "terrain canvas submission allowance exhausted"))
+        plate.retry()
+        #expect(resolution.scale(2) == 2)
+        #expect(plate.recover(from: "terrain canvas submission allowance exhausted"))
+        #expect(resolution.scale(1) == 0.5)
+    }
+
     @Test func sheetAndViewerStayIndependent() async throws {
         let doc = MapDocument()
         let engine = doc.engine
@@ -32,8 +46,13 @@ struct StudioPrintTests {
         func request() -> LayoutPageDrawRequest {
             model.proofRequest(page: page, camera: session.pageCamera, plates: session.plates)
         }
-        let pageProof = try engine.capturePrintPage(pageId: page.id, revision: revision)
-        #expect(throws: (any Error).self) { try engine.capturePrintPage(pageId: page.id, revision: revision + 1) }
+        let cancelled = try TerrainOperationControl.forPrintPreview()
+        cancelled.cancel()
+        #expect(throws: (any Error).self) {
+            try engine.capturePrintPage(pageId: page.id, revision: revision, control: cancelled)
+        }
+        let pageProof = try engine.capturePrintPage(pageId: page.id, revision: revision, control: TerrainOperationControl())
+        #expect(throws: (any Error).self) { try engine.capturePrintPage(pageId: page.id, revision: revision + 1, control: TerrainOperationControl()) }
         let snapshot = StudioPrintScene(owner: engine.documentLifecycleControl().incarnationId(),
                                         revision: revision, scene: request().sceneKey)
         let inspect = try #require(StudioPlateRegion(request: request(), key: snapshot,
@@ -47,7 +66,7 @@ struct StudioPrintTests {
         }
         let plates = session.plates
         await plates.refresh(plates.request(request()), engine: engine)
-        let inks = try engine.pageSeparations(pageId: page.id, overprint: false).plates()
+        let inks = try engine.pageSeparations(pageId: page.id, overprint: false, control: TerrainOperationControl.forPrintPreview()).plates()
         #expect(plates.info == inks)
         #expect(try pageProof.separations(overprint: false).plates() == inks)
         let black = try #require(inks.first { $0.name == "Black" })
