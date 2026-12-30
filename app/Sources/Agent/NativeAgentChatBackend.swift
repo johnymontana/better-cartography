@@ -49,6 +49,20 @@ final class NativeAgentChatBackend: AgentChatBackend {
     var incarnation: UUID? { acceptedIdentity?.incarnation }
     var nativePreparationInFlight: Bool { AgentNativePreparationActivity.shared.isPreparing(documentID: documentID) }
     var capabilityScope: AgentCapabilityScope { settings.capabilityScope }
+    func blockConflictingReply(run: UUID) {
+        document?.proposalModel.blockConflictingReply(run: run)
+    }
+
+    func validateForAsk(_ subject: StudioAskSubject, tracking: AgentRequestSelection?) throws {
+        guard let document, subject.matches(document), subject.payload.revision == document.engine.revision() else {
+            throw EngineError.Failed(message: "The selection changed. Check the current selection and ask again.")
+        }
+        guard !document.hasRegisteredDrafts else {
+            throw EngineError.Failed(message: "Finish or cancel the pending edit before asking. Your request is still here.")
+        }
+        if let tracking { subject.track(document.state, for: tracking) }
+    }
+
     func styleTargets(for goal: String, attachSelection: Bool) -> [String]? {
         guard let state = document?.state else { return nil }
         let request = StyleRequest(goal)

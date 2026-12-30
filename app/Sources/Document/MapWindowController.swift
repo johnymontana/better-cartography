@@ -39,6 +39,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     var activityHost: AgentActivityToolbarHost?
     let activityPopover = NSPopover()
     let composerPresentation = AgentComposerPresentation()
+    private var assistantHost: AgentCanvasOverlayHostingView?
     private weak var composerPreviousResponder: NSView?
     private var composerSelection: [NSValue]?
     private static let canvasTools = NSToolbarItem.Identifier("CanvasTools")
@@ -125,7 +126,9 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         let sidebar = NSSplitViewItem(sidebarWithViewController: layersDock)
         sidebar.minimumThickness = 220; sidebar.maximumThickness = 380; sidebar.canCollapse = true
         shell.split.addSplitViewItem(sidebar); layersSidebar = sidebar
-        let canvas = MapCanvasViewController(document: document, composerPresentation: composerPresentation); self.canvas = canvas
+        let host = AgentCanvasOverlayHostingView(rootView: AgentCanvasOverlay(document: document, presentation: composerPresentation))
+        assistantHost = host
+        let canvas = MapCanvasViewController(document: document, assistantOverlay: host); self.canvas = canvas
         canvas.beforeComposerFocusMove = { [weak self] in self?.prepareComposerFocusMove() }
         composerPresentation.onAsk = { [weak self] in self?.askAssistant(nil) }
         composerPresentation.onGoToPlace = { [weak self] in self?.goToPlace(nil) }
@@ -162,6 +165,12 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
             return true
         }
         window.contentViewController = shell
+        composerPresentation.onRefresh = { [weak self] in self?.presentAsk(refresh: true) }
+        composerPresentation.onDismiss = { [weak self] in
+            guard let self, self.composerPresentation.isPresented, self.canMovePanel() else { return }
+            self.dismissAsk()
+        }
+        composerPresentation.onInspect = { [weak self] in self?.inspectAskSubject() }
         canvas.onLabelsModeChanged = { [weak self] enabled in self?.toolControl?.selectedSegment = self?.canvas?.anchorsMode == true ? 2 : (enabled ? 1 : 0) }
         inspector.onSelect = { [weak self] tab in self?.shellPreferences.tab = tab; self?.savePreferences() }
         inspector.onShowAttributes = { [weak self] in self?.showAttributeTable() }
@@ -343,6 +352,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         sidebar.isCollapsed = !state.sidebarDocked
         trailing.isCollapsed = !state.inspectorDocked
         layoutState = state; previousSize = size
+        mountAssistantInEditor()
         mount(layersHost.view, in: layersContainer)
         mount(inspector.view, in: inspectorContainer)
         // The catalog hides the layer list in place: hidden, it is not presented.
@@ -491,7 +501,48 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
            inspector?.hasPendingEdits != true { overlay = .inspector }
         applyShellLayout(); savePreferences()
     }
-    @IBAction func showAssistant(_ sender: Any?) { showInspector(tab: .assistant) }
+    @IBAction func showAssistant(_ sender: Any?) { askAssistant(sender) }
+
+    private var acceptsAsk: Bool {
+        guard let window, window.attachedSheet == nil, studio.mode != .proof,
+              !isCatalogVisible, !isProcessingVisible, let document = inspector?.document,
+              !document.engine.documentLifecycleControl().isClosed() else { return false }
+        if isLayoutVisible {
+            guard let page = layoutWorkspace?.model else { return false }
+            return !page.hasPreflightGesture && page.guideDrag == nil &&
+                page.activeFrameAnchorEditor?.hasDrag != true && page.textDraft?.composing != true
+        }
+        return canvas?.hasActiveCanvasGesture != true
+    }
+
+    /// An editor switch changes the host, never the chat model. Keep the
+    /// composer in the editor beneath compact panels and out of Proof Room.
+    private func mountAssistantInEditor() {
+        guard let assistantHost, let canvas, let center = catalogWorkspace?.mapCenter else { return }
+        let page = isLayoutVisible && studio.mode != .proof
+        guard composerPresentation.isPage != page else { return }
+        composerPresentation.hide()
+        composerPresentation.isPage = page
+        composerPreviousResponder = nil
+        composerSelection = nil
+        if page {
+            // The NSHostingController for the page manages its own layer tree.
+            // Use the window's editor container so layout cannot cover the field.
+            let surface = center.view
+            assistantHost.removeFromSuperview()
+            assistantHost.frame = surface.bounds
+            surface.addSubview(assistantHost)
+        } else {
+            canvas.restoreMapAssistant()
+        }
+    }
+
+    private func inspectAskSubject() {
+        guard acceptsAsk else { return }
+        if isLayoutVisible {
+            if !layoutState.inspectorDocked && overlay != .inspector { toggleInspector(nil) }
+        } else { showInspector(tab: .style) }
+    }
     /// While the catalog is shown, the inspector request it overrides.
     var catalogInspectorRequest: Bool? { (isCatalogVisible || isProcessingVisible) ? catalogWorkspace?.inspectorRequest : nil }
     /// The catalog's acquisition plan is the inspector, so showing the
@@ -605,18 +656,8 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         // composer can dismiss itself ahead of a compact shell overlay.
         if composerPresentation.isPresented,
            let field = window.firstResponder as? AgentComposerTextView,
-           let composer = canvas?.assistantOverlay, field.isDescendant(of: composer) {
-            composerPresentation.hide()
-            preparePanelFocusMove()
-            if let previous = composerPreviousResponder, previous.window === window,
-               !previous.isHiddenOrHasHiddenAncestor, window.makeFirstResponder(previous) {
-                if let text = window.firstResponder as? NSTextView, let selection = composerSelection,
-                   selection.allSatisfy({ NSMaxRange($0.rangeValue) <= text.string.utf16.count }) {
-                    text.selectedRanges = selection
-                }
-            } else { window.makeFirstResponder(canvas?.view) }
-            composerPreviousResponder = nil
-            composerSelection = nil
+           let composer = assistantHost, field.isDescendant(of: composer) {
+            dismissAsk()
             return
         }
         // The permission question hides after a focused composer and before
@@ -631,10 +672,37 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         }
     }
 
-    @IBAction func askAssistant(_ sender: Any?) {
-        guard hasMapCommandTarget else { return }
-        guard canMovePanel() else { return }
+    private func dismissAsk() {
+        guard let window else { return }
+        composerPresentation.hide()
+        preparePanelFocusMove()
+        if let previous = composerPreviousResponder, previous.window === window,
+           !previous.isHiddenOrHasHiddenAncestor, window.makeFirstResponder(previous) {
+            if let text = window.firstResponder as? NSTextView, let selection = composerSelection,
+               selection.allSatisfy({ NSMaxRange($0.rangeValue) <= text.string.utf16.count }) {
+                text.selectedRanges = selection
+            }
+        } else if isLayoutVisible {
+            layoutWorkspace?.model.focusPageCanvas?()
+        } else { window.makeFirstResponder(canvas?.view) }
+        composerPreviousResponder = nil
+        composerSelection = nil
+    }
+
+    @IBAction func askAssistant(_ sender: Any?) { presentAsk(refresh: false) }
+
+    private func presentAsk(refresh: Bool) {
+        guard acceptsAsk, canMovePanel(), let document = inspector?.document else { return }
+        mountAssistantInEditor()
         prepareComposerFocusMove()
+        let layout = isLayoutVisible ? layoutWorkspace?.model : nil
+        layout?.publishActivePage()
+        if let layout, let item = layout.selection.items.first, let geometry = layout.pageGeometry {
+            composerPresentation.alignLeading = geometry.viewRect(item.bounds).midX > layout.canvasSize.width / 2
+        } else { composerPresentation.alignLeading = false }
+        if refresh || document.chatModel.composer.isEmpty || composerPresentation.subject == nil {
+            composerPresentation.subject = StudioAskSubject(document: document, layout: layout)
+        }
         composerPresentation.showAndFocus()
     }
 
@@ -642,7 +710,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     /// not replace the remembered editor with the window that parked it.
     private func prepareComposerFocusMove() {
         guard canMovePanel(), let responder = window?.firstResponder as? NSView else { return }
-        if let overlay = canvas?.assistantOverlay, responder.isDescendant(of: overlay) { return }
+        if let overlay = assistantHost, responder.isDescendant(of: overlay) { return }
         let text = responder as? NSTextView
         if let text, text.isFieldEditor {
             composerPreviousResponder = text.delegate as? NSView
@@ -856,7 +924,9 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         }
         if item.action == #selector(exportPages(_:)) { return canExportPages }
         if item.action == #selector(exportMap(_:)) { return canExportMapOrPages }
-        if item.action == #selector(askAssistant(_:)) { return hasMapCommandTarget }
+        if item.action == #selector(askAssistant(_:)) || item.action == #selector(showAssistant(_:)) {
+            return acceptsAsk
+        }
         if item.action == #selector(stopAssistant(_:)) {
             item.title = runningRecipe == nil ? "Stop Assistant" : "Stop Recipe"
             return runningRecipe != nil || inspector?.document.chatModel.canStop == true
@@ -887,7 +957,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         if item.action == #selector(importEditableSVG(_:)) { return isLayoutVisible && layoutWorkspace?.model.canImportSVG == true }
         if item.action == #selector(placeLinkedImage(_:)) { return canPlaceImage && (document as? MapDocument)?.isLocked == false }
         let tabs: [Selector: MapInspectorTab] = [#selector(showStyle(_:)): .style, #selector(showData(_:)): .data,
-            #selector(showHistory(_:)): .history, #selector(showAssistant(_:)): .assistant]
+            #selector(showHistory(_:)): .history]
         if let tab = item.action.flatMap({ tabs[$0] }) { item.state = inspector?.selectedTab == tab ? .on : .off }
         else if item.action == #selector(toggleInspector(_:)) { item.state = layoutState.inspectorDocked || overlay == .inspector ? .on : .off }
         else if item.action == #selector(toggleLayersSidebar(_:)) {
@@ -936,7 +1006,6 @@ extension MapWindowController: NSToolbarDelegate {
                 let host = AgentActivityToolbarHost(rootView: AgentActivityToolbarView(document: document, onShow: { [weak self, weak document] in
                     // The pill brings back a permission card Escape hid (#508).
                     document?.chatModel.showPermissionQuestion()
-                    self?.preparePanelFocusMove()
                     self?.showAssistant(nil)
                 }, onActivity: { [weak self] in self?.showActivity(nil) }))
                 host.bind(to: document)

@@ -13,8 +13,8 @@ import SwiftUI
 /// when the new scene is ready.
 final class MapCanvasViewController: NSViewController {
     private let document: MapDocument
-    private let composerPresentation: AgentComposerPresentation
-    private(set) var assistantOverlay: AgentCanvasOverlayHostingView?
+    private weak var permissionSurface: AgentPermissionHostingView?
+    let assistantOverlay: AgentCanvasOverlayHostingView?
     var beforeComposerFocusMove: (() -> Void)?
     private let renderer: MapCanvasRenderer
     private var canvas: MapCanvasView?
@@ -56,9 +56,10 @@ final class MapCanvasViewController: NSViewController {
         }
     }
 
-    init(document: MapDocument, composerPresentation: AgentComposerPresentation? = nil) {
+    init(document: MapDocument, assistantOverlay: AgentCanvasOverlayHostingView? = nil) {
         self.document = document
-        self.composerPresentation = composerPresentation ?? AgentComposerPresentation()
+        self.assistantOverlay = assistantOverlay ?? AgentCanvasOverlayHostingView(
+            rootView: AgentCanvasOverlay(document: document, presentation: AgentComposerPresentation()))
         self.extent = document.state.extent
         self.committedExtent = document.state.extent
         self.renderer = MapCanvasRenderer(
@@ -335,24 +336,32 @@ final class MapCanvasViewController: NSViewController {
         rail.isHidden = true
         v.addSubview(rail, positioned: .below, relativeTo: resourceStatus)
         board.rail = rail
-        let assistantOverlay = AgentCanvasOverlayHostingView(rootView: AgentCanvasOverlay(document: document, presentation: composerPresentation))
-        assistantOverlay.frame = v.bounds
-        assistantOverlay.autoresizingMask = [.width, .height]
-        assistantOverlay.beforeFocusMove = { [weak self] in self?.beforeComposerFocusMove?() }
-        // Keep existing resource recovery and its real Retry control above
-        // the new composer, rather than cover it with an invisible hit layer.
-        v.addSubview(assistantOverlay, positioned: .below, relativeTo: resourceStatus)
-        self.assistantOverlay = assistantOverlay
+        if let assistantOverlay {
+            assistantOverlay.frame = v.bounds
+            assistantOverlay.autoresizingMask = [.width, .height]
+            assistantOverlay.beforeFocusMove = { [weak self] in self?.beforeComposerFocusMove?() }
+            v.addSubview(assistantOverlay, positioned: .below, relativeTo: resourceStatus)
+        }
         // The #508 permission card sits at the top right, above the composer
         // and proposal card and below resource recovery.
         let permissionOverlay = AgentPermissionHostingView(
             rootView: AgentPermissionOverlay(document: document, chat: document.chatModel))
+        permissionSurface = permissionOverlay
         permissionOverlay.frame = v.bounds
         permissionOverlay.autoresizingMask = [.width, .height]
         v.addSubview(permissionOverlay, positioned: .below, relativeTo: resourceStatus)
         canvas = v
         view = v
         observeProposalState()
+    }
+
+    /// Reuse the original view and native editor when the window returns
+    /// to the map. Recovery and permission prompts keep their front order.
+    func restoreMapAssistant() {
+        guard let assistantOverlay, let permissionSurface, assistantOverlay.superview !== view else { return }
+        assistantOverlay.removeFromSuperview()
+        assistantOverlay.frame = view.bounds
+        view.addSubview(assistantOverlay, positioned: .below, relativeTo: permissionSurface)
     }
 
     override func viewDidAppear() {
