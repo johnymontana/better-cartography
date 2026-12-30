@@ -236,6 +236,8 @@ struct AgentCanvasOverlay: View {
             if model.pausedWorkflow != nil { return "Saved workflow · Inspect before continuing" }
             return review.checkpoint(at: document.state.revision)
         } ?? model.mapBrief?.nextStep(at: document.state.revision)
+        let reply = presentation.isPresented && planDetail == nil && model.composer.isEmpty && !conflict && !stale
+            ? model.latestAskReply : nil
         let review = model.approval != nil || model.nativeInput != nil
         let canStart = model.question != nil || (!stale && !conflict && presentation.allowsRequest(model))
         return VStack(alignment: .leading, spacing: 4) {
@@ -300,8 +302,8 @@ struct AgentCanvasOverlay: View {
                     }
                     .padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                 }
-                if let reply = model.latestAskReply, planDetail == nil, model.composer.isEmpty, !conflict, !stale {
-                    Text(reply).font(.callout).lineLimit(2)
+                if let reply {
+                    Text(reply).font(.callout).lineLimit(2).help(reply)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                 }
@@ -350,9 +352,11 @@ struct AgentCanvasOverlay: View {
                 isInputEnabled: true, isFocusable: presentation.isPresented && !compact,
                 isStopEnabled: model.canStop)
                 .frame(maxHeight: 68)
-            Text(activity)
-                .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
-                .accessibilityLabel("Assistant activity: \(activity)")
+            if reply != activity {
+                Text(activity)
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                    .accessibilityLabel("Assistant activity: \(activity)")
+            }
         }.id(incarnation)
     }
     private func catalogQuery(_ model: AgentChatModel) -> String? { presentation.catalogQuery(model) }
