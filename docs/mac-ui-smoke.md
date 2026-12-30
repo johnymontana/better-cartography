@@ -15,6 +15,31 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
 
 With the same bindings and bundled sample, run `scripts/studio-ui-smoke.sh` locally.
 The separate StudioSmoke scheme opens disposable sample copies with isolated defaults.
+It opens Welcome at the default and minimum sizes and checks offline Help, missing-file
+recovery and reopening a copied sample package through the isolated recent-document list.
+It saves a fresh Tetons map in Workbench, forks it in Drawing Board, reverts the child
+and saves again in Proof Room. Duplicate and both reopened files must preserve distinct
+identities and layer names. The original project bytes must stay unchanged.
+The calculation and join check filters Rivers down to two features, reviews
+all 24 before cancelling a calculation, refuses duplicate CSV keys, applies
+a corrected file and verifies two exact text identifiers. Detach must
+preserve the values. Undo restores the mapping and then removes the join.
+The width check opens the scope sheet on filtered Rivers, counts all 24,
+applies By Name to both Snake River reaches and undoes it. It refuses a stale
+selection and saves one selected reach. Reopening must show one width of
+1.2 pt and 23 of 0.8 pt, with the other style properties unchanged.
+The symbol check applies Roads to the disposable Rivers geometry. It edits
+the casing dash and offset, refuses invalid SQL, corrects the filter and undoes
+just that edit. It checks the saved style, engine preview and SVG paint order.
+The table check filters Rivers to the two Snake River reaches, selects the second,
+sorts by HUC8 in both directions, locates the same feature, refreshes and clears
+the filter. It compares NSTableView, map, host payload and inspector selection.
+The canvas check locates one real Rivers feature through the attribute table. It
+compares its selection outline to the engine extent at the settled scale. A cancelled
+pinch, a resize and switching to Drawing Board must preserve the project revision.
+The command check uses the View menu, types into the label sheet and checks its own
+Undo. It cancels one placement before committing another and traverses Move Label
+with the document’s Undo manager.
 It tests the Rivers SQL draft and insertion range at outer widths of 1100, 1099, 900,
 899 and 800 points, including a 500-point window height and expansion to 1280.
 It also edits the Rivers stroke width, checks the complete engine rule before and after
@@ -23,7 +48,7 @@ For the contrast capture, the test adds the same Increase Contrast and Reduce Tr
 inputs used by the native component previews. Only the sample panels receive those inputs.
 The test leaves system accessibility preferences alone.
 The script prints the local output directory for the Xcode result and window captures.
-ScreenCaptureKit sees only the sample window belonging to this test process.
+ScreenCaptureKit targets only the test process’s sample, Welcome or Help window.
 Run this separately from other Xcode builds in the same worktree.
 
 ## What MacSmoke checks
@@ -45,8 +70,8 @@ Run this separately from other Xcode builds in the same worktree.
   close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
   Resume the exact job, verify range reuse and measured storage, then prepare the layer
   offline and reopen the saved copy.
-- Open **Window → Welcome** through the responder chain and press the native **Open Sample**
-  button. Require an untitled Tetons document with its four layers, a current Final terrain
+- Open **Window → Welcome** through the responder chain and press Return for the default
+  **Open Sample** action. Require an untitled Tetons document with its four layers, a current Final terrain
   image, placed vector labels and a nonblank Metal drawable.
 - Use View to switch the same document through Workbench, Drawing Board and Proof Room.
   Require a rendered map preview, then restore the map, selection, revision and Undo name.
@@ -62,7 +87,7 @@ Run this separately from other Xcode builds in the same worktree.
 - Open **View → Geoprocessing** and use the mounted **Build Terrain Surface** model to run
   100 m contours. Check for a preview without document changes before adding the group.
   Set Lakes opacity to 50% with the same document edit the inspector uses.
-- Save a new package through NSDocument, close it, reopen it through NSDocumentController
+- Save a new package through NSDocument, close it, reopen it through Welcome’s Recent maps and NSDocumentController
   and verify identity, persisted contour group, interval, opacity and rendering.
 - In the reopened map's Assistant, request an A4 visitor map, change its orientation
   and pin a placed label in the brief. Capture `map-brief.png` and verify that the
@@ -120,3 +145,15 @@ also contains the test package, exports, isolated QA stores and local Xcode resu
 bundle. Delete that temporary run directory after review. Each invocation uses a
 new bundle identifier and starts with no open documents. No Accessibility, Apple
 Events or screen-recording grants are needed.
+
+The Studio Activity checks use the sample terrain surface and a second
+disposable map. The acquisition test starts the committed Catalog fixture
+server on a dynamically assigned IPv4 loopback port. It stops the first
+request, retries the exact plan, and checks one layer after completion.
+No provider credentials or public network are used. The app and activity
+popover are captured as separate current-process windows.
+
+The Layers check moves Rivers in drawing order, protects it from the
+assistant, verifies a manual rename, captures both sizes, and undoes all
+three edits. Also try filtering to Rivers and using Option–Up and
+Option–Down with the list focused in the regular app.
