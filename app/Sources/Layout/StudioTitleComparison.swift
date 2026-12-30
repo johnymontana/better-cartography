@@ -169,7 +169,7 @@ struct StudioTreatments: View {
                                     choices
                                     Toggle("Linked detail", isOn: $session.detail).toggleStyle(.switch)
                                     if session.detail {
-                                        Text("Drag either page to pan both. Choose Original, A or B to flip at this position.")
+                                        Text("Drag or use arrow keys to pan. Flip between treatments at this position.")
                                             .foregroundStyle(.secondary)
                                     }
                                     if !original {

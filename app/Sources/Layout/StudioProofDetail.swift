@@ -153,6 +153,7 @@ struct StudioProofDetail: View {
     @State private var center: CGPoint?
     @State private var zoom = 2.0
     @State private var flip = false
+    @State private var fitsPair = false
     @GestureState private var translation = CGSize.zero
 
     var body: some View {
@@ -192,8 +193,10 @@ struct StudioProofDetail: View {
                     Button("Bottom Right") { center = CGPoint(x: sheet.width, y: sheet.height) }
                 }.fixedSize()
                 Spacer()
-                Toggle("One pane", isOn: $flip).toggleStyle(.button)
-                    .help("Narrow windows always use a single registered view")
+                if fitsPair {
+                    Toggle("One pane", isOn: $flip).toggleStyle(.button)
+                        .help("Use Flip to inspect a single detail at full width")
+                }
                 Button("Flip") {
                     if original { original = false }
                     else { variant = variant == "A" ? "B" : "A" }
@@ -247,6 +250,7 @@ struct StudioProofDetail: View {
                     Text("Choose a smaller zoom or enlarge this window.")
                 }
             }
+            .onGeometryChange(for: Bool.self) { $0.size.width >= 690 } action: { fitsPair = $0 }
         }
         .padding(16)
     }
@@ -298,6 +302,7 @@ struct StudioProofDetail: View {
                 }
             }
             .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isImage)
             .accessibilityLabel("Page detail \(name)")
             .accessibilityValue(cache.crop == crop && cache.images[name] != nil ? "X \(crop.x), Y \(crop.y), \(crop.width) by \(crop.height) pixels" : "Rendering")
             .accessibilityAction(named: "Pan left") { move(crop, CGSize(width: 64, height: 0)) }
