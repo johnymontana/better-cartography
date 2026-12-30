@@ -17,6 +17,11 @@ struct MapWorkflowReviewView: View {
         return review.needsCheck || review.stopped || review.revision != UInt64(clamping: document.state.revision)
     }
 
+    private var canRecheck: Bool {
+        ![.exported, .blocked, .coverage].contains(review.phase) &&
+            (!review.layers.isEmpty || [.exporting, .adding].contains(review.phase))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
@@ -27,14 +32,20 @@ struct MapWorkflowReviewView: View {
             }
             if let data = review.data { Text(data.status).font(.callout.bold()) }
             if !review.title.isEmpty { Text(review.title).bold() }
-            if needsCheck {
+            if model.hasInFlightEffect {
+                Text("Results pending. Check History for issued work before continuing.")
+            } else if needsCheck {
+                if review.needsRecheck(at: document.state.revision) {
+                    Label(review.checkpoint(at: document.state.revision), systemImage: "exclamationmark.triangle")
+                    if !canRecheck { Text("Close the workflow and recheck the brief or request a fresh plan.") }
+                }
                 Text("Saved workflow · revision \(review.revision) · \(review.layers.count) layer(s)")
-                Text("Nothing restarts automatically. Continue checks current layers and recorded results.")
+                Text("Nothing restarts automatically.")
                 if review.phase == .cancelled { Text("Stopped before completion.") }
                 if review.phase == .exported { Text("Export previously confirmed. No file will be written.") }
                 if let reason = review.reason { Text(reason) }
-                if ![.exported, .blocked, .coverage].contains(review.phase) &&
-                    (!review.layers.isEmpty || [.exporting, .adding].contains(review.phase)) {
+                if canRecheck {
+                    Text("Continue checks current layers and recorded results.")
                     Button("Continue") { model.continueWorkflow(review.id, document: document) }
                 }
             } else {
@@ -56,6 +67,11 @@ struct MapWorkflowReviewView: View {
                             Button("Stop") { model.stopWorkflow(review.id, document: document) }
                         }
                     }
+                }
+            }
+            if !review.layers.isEmpty {
+                DisclosureGroup("Layer IDs (\(review.layers.count))") {
+                    Text(review.layers.joined(separator: "\n")).textSelection(.enabled).font(.caption.monospaced())
                 }
             }
         }
@@ -99,7 +115,8 @@ struct MapWorkflowReviewView: View {
         case .reviewed:
             Text("Current view · PNG. Choose a destination, then review the exact request before allowing the export.")
             Button("Choose PNG destination…") {
-                guard model.ownsWorkflow(review.id), model.workflow?.phase == .reviewed else { return }
+                guard model.ownsWorkflow(review.id), model.workflow?.phase == .reviewed,
+                      model.canResume, !review.needsRecheck(at: document.state.revision) else { return }
                 let panel = NSSavePanel()
                 panel.allowedContentTypes = [.png]
                 panel.title = "Choose the requested PNG destination"
@@ -116,7 +133,7 @@ struct MapWorkflowReviewView: View {
         case .coverage: Text(review.reason ?? "Review coverage for the current area.")
         case .exported: Label(review.reason ?? "PNG export confirmed", systemImage: "checkmark.circle")
         case .blocked: Text(review.reason ?? "Review this step before continuing.")
-        case .cancelled: Text("Workflow stopped. Check History for work already issued.")
+        case .cancelled: Text("Continuation cancelled. Check History for work already issued.")
         }
     }
 }

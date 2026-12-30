@@ -7,7 +7,6 @@ import SwiftUI
 @MainActor
 struct LayoutPagesSidebar: View {
     @Bindable var model: LayoutWorkspaceModel
-    @State private var renamingID: String?
     @State private var addingCustom = false
     @State private var removing: LayoutPageDependencies?
 
@@ -33,7 +32,7 @@ struct LayoutPagesSidebar: View {
                 // Double-click renames; the menu renames or removes.
                 .contextMenu(forSelectionType: String.self) { ids in
                     if let id = ids.first, model.pages.contains(where: { $0.id == id }) {
-                        Button("Rename…") { model.select(id); renamingID = id }
+                        Button("Rename…") { model.select(id); model.renamingPageID = id }
                         Button("Duplicate Page") { model.duplicatePage(id) }
                         if let index = model.pages.firstIndex(where: { $0.id == id }) {
                             Button("Move Page Up") { model.movePage(model.pageDrag(id), to: index - 1) }
@@ -44,7 +43,7 @@ struct LayoutPagesSidebar: View {
                         Button("Remove Page…") { removing = model.pageDependencies(id) }
                     }
                 } primaryAction: { ids in
-                    if let id = ids.first, model.pages.contains(where: { $0.id == id }) { model.select(id); renamingID = id }
+                    if let id = ids.first, model.pages.contains(where: { $0.id == id }) { model.select(id); model.renamingPageID = id }
                 }
                 .onChange(of: model.preflightReveal) { _, reveal in
                     if let reveal { proxy.scrollTo(reveal.id, anchor: .center) }
@@ -84,10 +83,10 @@ struct LayoutPagesSidebar: View {
     @ViewBuilder private func row(_ page: LayoutPageSummary) -> some View {
         Label {
             VStack(alignment: .leading, spacing: 1) {
-                if renamingID == page.id {
+                if model.renamingPageID == page.id {
                     LayoutCommitField(text: page.name, accessibilityName: "Page name", commit: { name in
                         model.apply(.rename(name), to: page.id, actionName: "Rename Page")
-                    }, onEnd: { renamingID = nil }, focusOnAppear: true, session: model.session)
+                    }, onEnd: { model.renamingPageID = nil }, focusOnAppear: true, session: model.session)
                 } else {
                     Text(page.name)
                 }
@@ -96,8 +95,8 @@ struct LayoutPagesSidebar: View {
         } icon: {
             Image(systemName: "doc.richtext").accessibilityHidden(true)
         }
-        .accessibilityElement(children: renamingID == page.id ? .contain : .combine)
-        .accessibilityAction(named: "Rename") { renamingID = page.id }
+        .accessibilityElement(children: model.renamingPageID == page.id ? .contain : .combine)
+        .accessibilityAction(named: "Rename") { model.renamingPageID = page.id }
         .accessibilityAction(named: "Duplicate Page") { model.duplicatePage(page.id) }
         .accessibilityAction(named: "Remove Page") { removing = model.pageDependencies(page.id) }
     }

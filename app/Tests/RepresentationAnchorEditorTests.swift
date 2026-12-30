@@ -32,6 +32,44 @@ struct RepresentationAnchorEditorTests {
     return try #require(editor.inspection)
   }
 
+  @Test func anchorKeyboardNudgeMovesOnlyInkAndRejectsInvalidUnits() async throws {
+    let document = MapDocument()
+    defer { document.close() }
+    _ = try road(document)
+    let editor = RepresentationAnchorEditor(document: document)
+    let initial = try await select(editor)
+    let before = document.engine.revision()
+    #expect(editor.scopeName.contains("All scales"))
+    #expect(editor.space.contains("pt"))
+    #expect(editor.space.contains(initial.geometry.crs.name))
+    #expect(editor.selectVertex(1))
+    #expect(!editor.selectVertex(-1))
+    #expect(!editor.selectVertex(Int.max))
+    editor.nudge(dx: .nan, dy: 0)
+    #expect(document.engine.revision() == before)
+    editor.nudge(dx: 0, dy: -1)
+    await editor.pending?.value
+    let moved = try #require(editor.inspection)
+    #expect(document.engine.revision() == before + 1)
+    #expect(moved.geometry.sourcePath == initial.geometry.sourcePath)
+    let delta = moved.drawnDisplay.vertices[1].position.y - initial.drawnDisplay.vertices[1].position.y
+    #expect(abs(delta + 1) < 0.00001)
+    #expect(moved.drawnDisplay.vertices[0].position == initial.drawnDisplay.vertices[0].position)
+    #expect(editor.selectedIndex == 1)
+    editor.place(x: "NaN", y: "-")
+    #expect(document.engine.revision() == before + 1)
+    editor.place(x: "304.25", y: "102.5")
+    await editor.pending?.value
+    let positioned = try #require(editor.inspection?.drawnDisplay.vertices[1].position)
+    #expect(abs(positioned.x - 304.25) < 0.00001)
+    #expect(abs(positioned.y - 102.5) < 0.00001)
+    #expect(try document.engine.undo() != nil)
+    #expect(try document.engine.undo() != nil)
+    let restored = try RepresentationInspection.decode(document.engine.featureGeometryGet(
+      layerId: initial.geometry.layerId, key: initial.geometry.key, frameId: nil))
+    #expect(restored.representation == nil)
+  }
+
   @Test func dragPreviewCancelSnapResetAndUndoUseTheDrawnFeature() async throws {
     let document = MapDocument()
     defer { document.close() }
@@ -86,6 +124,32 @@ struct RepresentationAnchorEditorTests {
     await e.pending?.value
     #expect(e.inspection?.geometry.origin == "source")
     #expect(e.inspection?.geometry.sourcePath == source)
+  }
+
+  @Test func changingModeChromeKeepsTheAnchorButReprojectsItBeforeHitTesting() async throws {
+    let document = MapDocument()
+    defer { document.close() }
+    _ = try road(document)
+    let editor = RepresentationAnchorEditor(document: document, followsCanvasFrames: true)
+    let original = try await select(editor)
+    let center = CGPoint(x: 300, y: 100)
+    editor.down(center)
+    editor.up(at: center)
+    #expect(editor.selectedIndex == 1)
+    for height in [158, 200] {
+      let surface = RepresentationAnchorSurface.map(width: 600, height: height)
+      editor.activate(surface)
+      #expect(editor.drawing { $0 }.isEmpty)
+      editor.down(center)
+      #expect(!editor.hasDrag)
+      editor.settleCanvasFrame(surface)
+      await editor.pending?.value
+      let current = try #require(editor.inspection)
+      #expect(current.geometry.identity == original.geometry.identity)
+      #expect(editor.selectedIndex == 1)
+      #expect(abs(current.drawnDisplay.vertices[1].position.y - Double(height) / 2) < 0.001)
+      #expect(document.engine.revision() == original.geometry.revision)
+    }
   }
 
   @Test func asynchronousRedrawKeepsSelectionAfterTheEditorsOwnDrag() async throws {
