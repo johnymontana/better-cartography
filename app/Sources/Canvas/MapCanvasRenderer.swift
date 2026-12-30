@@ -37,6 +37,8 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
     // App-hosted tests read this window's own Metal texture before presentation.
     // AppKit's view snapshots alone can omit the drawable.
     var captureSettledTexture: (@MainActor (any MTLCommandQueue, any MTLTexture) -> Void)?
+    /// Match a submitted frame with its actual Metal presentation time.
+    var capturePresentation: (@MainActor @Sendable (CFTimeInterval, CFTimeInterval) -> Void)?
     #endif
     /// Clear selection geometry as soon as a live frame or resize starts.
     var onUnsettledFrame: (() -> Void)?
@@ -210,6 +212,14 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
         #endif
         #if CARTO_MAC_UI_SMOKE
         if !live && !resizing { captureSettledTexture?(queue, texture) }
+        if let capturePresentation {
+            let submitted = CACurrentMediaTime()
+            drawable.addPresentedHandler { presented in
+                let time = presented.presentedTime
+                guard time > 0 else { return }
+                Task { @MainActor in capturePresentation(submitted, time) }
+            }
+        }
         #endif
         #if DEBUG || CANVAS_METRICS
         // A fast frame may already have presented by the time commit returns.
