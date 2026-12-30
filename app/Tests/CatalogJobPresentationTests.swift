@@ -158,7 +158,7 @@ struct CatalogJobPresentationTests {
         #expect(queued.currentStageIndex == 0 && queued.canCancel && queued.detail == "Waiting to start")
         let cancelling = try #require(NetworkJobPresentation(
             record: record(.cancelling, stage: "download", cancelRequested: true), stages: stages))
-        #expect(!cancelling.canCancel && cancelling.detail == "Cancelling · nothing is added")
+        #expect(!cancelling.canCancel && cancelling.detail == "Stop requested · waiting for the result")
         let done = try #require(NetworkJobPresentation(record: record(.completed, stage: "add_layer"), stages: stages))
         #expect(done.currentStageIndex == stages.count && !done.canCancel && !done.isLive)
         #expect(done.detail == "Added to the map")
