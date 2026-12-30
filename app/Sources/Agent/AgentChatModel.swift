@@ -734,6 +734,8 @@ final class AgentChatModel {
 // MARK: - Read-only map brief (#1093)
 
 extension AgentChatModel {
+    var supportsMapBrief: Bool { backend is any MapBriefProviding }
+
     func requestBrief() {
         guard canSend, let provider = backend as? any MapBriefProviding else { return }
         guard backend.documentID == boundDocumentID, backend.incarnation == boundIncarnation else { invalidate(); return }
