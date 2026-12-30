@@ -136,6 +136,17 @@ fn census_counties_round_trip_nad83_text_identifiers_and_compatible_joins() {
             .unwrap_err()
             .to_string();
         assert!(error.contains(why), "{error}");
+        let copy = opened.capture_sheet_join(&id).unwrap().review_copy(
+            &csv,
+            "GEOID",
+            "GEOID",
+            &["sample".into()],
+            None,
+        );
+        match copy {
+            Ok(_) => panic!("one-time copy ignored {why}"),
+            Err(e) => assert!(e.to_string().contains(why), "{e}"),
+        }
         assert_eq!(opened.revision(), revision);
     }
     std::fs::write(
@@ -143,6 +154,13 @@ fn census_counties_round_trip_nad83_text_identifiers_and_compatible_joins() {
         "GEOID,GEOLEVEL,VINTAGE,sample\n01001,county,2025,42\n",
     )
     .unwrap();
+    let copy = opened
+        .capture_sheet_join(&id)
+        .unwrap()
+        .review_copy(&csv, "GEOID", "GEOID", &["sample".into()], None)
+        .unwrap();
+    assert_eq!(copy.diagnostics.matched, 1);
+    drop(copy);
     assert_eq!(
         opened
             .join_table(&id, &csv, "GEOID", "GEOID", Some(&["sample".into()]), None)
