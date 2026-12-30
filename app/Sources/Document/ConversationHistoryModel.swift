@@ -110,6 +110,19 @@ final class ConversationHistoryModel {
         perform { try self.backend.removeAll(); return "Deleted this map’s conversation history." }
     }
 
+    func saveReviewed(_ review: ConversationExportReview, to url: URL) {
+        reload()
+        guard unavailable == nil, ConversationExportReview(scope: review.scope, rows: rows) == review else {
+            status = "Conversation history changed. Review the export again."
+            return
+        }
+        switch review.scope {
+        case .selected(let id): export(id, to: url)
+        case .map: export(nil, to: url)
+        case .diagnostics: exportDiagnostics(to: url)
+        }
+    }
+
     func export(_ id: UUID?, to url: URL) {
         perform { try self.backend.export(id, to: url); return "Exported to \(url.lastPathComponent)." }
     }

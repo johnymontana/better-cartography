@@ -18,9 +18,26 @@ struct ConversationHistorySheet: View {
     @Bindable var model: ConversationHistoryModel
     let controller: ConversationHistoryController
 
+    @State private var review: ConversationExportReview?
+
     var body: some View {
+        Group {
+            if let review {
+                ConversationExportSummary(review: review, cancel: { self.review = nil }) {
+                    self.review = nil
+                    controller.chooseLocation(for: review)
+                }
+            } else {
+                management
+            }
+        }
+        .padding(20)
+        .frame(width: 690, height: 434)
+    }
+
+    private var management: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Conversation History").font(.headline)
+            StudioHeading("Conversation History", isTarget: true)
             Text("Kept on this Mac only, separately from the map file. Hidden reasoning is never stored.")
                 .font(.callout).foregroundStyle(.secondary)
             if let unavailable = model.unavailable {
@@ -47,7 +64,7 @@ struct ConversationHistorySheet: View {
             }
             HStack {
                 Picker("Keep conversations", selection: Binding(get: { model.retention },
-                                                                 set: { model.setRetention($0) })) {
+                                                                 set: { controller.confirmRetention($0) })) {
                     ForEach(HistoryRetentionChoice.allCases) { Text($0.title).tag($0) }
                 }
                 .fixedSize()
@@ -63,22 +80,26 @@ struct ConversationHistorySheet: View {
                 Text(status).font(.caption).foregroundStyle(.secondary)
             }
             HStack {
-                Button("Export…") { controller.export(model.selectedRow) }
-                    .disabled(model.rows.isEmpty)
+                Button(model.selectedRow == nil ? "Export All…" : "Export Selected…") {
+                    let scope = model.selectedRow.map { ConversationExportReview.Scope.selected($0.id) } ?? .map
+                    review = ConversationExportReview(scope: scope, rows: model.rows)
+                }
+                    .disabled(model.rows.isEmpty || model.importingHistory)
                     .help(ConversationHistoryModel.exportConsequence)
                 Button("Delete…") { if let row = model.selectedRow { controller.confirmDelete(row) } }
-                    .disabled(model.selectedRow == nil)
+                    .disabled(model.selectedRow == nil || model.importingHistory)
                 Button("Delete All…") { controller.confirmDeleteAll() }
-                    .disabled(!model.canDeleteAll)
-                Button("Export Diagnostics…") { controller.exportDiagnostics() }
+                    .disabled(!model.canDeleteAll || model.importingHistory)
+                Button("Export Diagnostics…") {
+                    review = ConversationExportReview(scope: .diagnostics, rows: model.rows)
+                }.disabled(model.importingHistory)
                     .help(ConversationHistoryModel.diagnosticsConsequence)
                 Spacer()
                 Button("Done") { controller.close() }
                     .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(20)
-        .frame(minWidth: 620)
+        .controlSize(.regular)
     }
 }
 
@@ -91,11 +112,25 @@ final class ConversationHistoryController: ConversationHistoryBackend {
     private let packagePath: () -> String?
     weak var host: NSViewController?
     weak var model: ConversationHistoryModel?
+    weak var document: MapDocument?
+    private let incarnation: String
 
     init(session: DocumentConversationSession, engine: Engine, packagePath: @escaping () -> String?) {
+        self.incarnation = engine.documentLifecycleControl().incarnationId()
         self.session = session
         self.engine = engine
         self.packagePath = packagePath
+    }
+
+    private func validateBinding(changingHistory: Bool = false) throws {
+        let current = engine.documentLifecycleControl()
+        guard !current.isClosed(), current.incarnationId() == incarnation else {
+            throw AgentRunnerError.wrongDocument
+        }
+        if changingHistory, let chat = document?.activeChat,
+           chat.busy || chat.loadingHistory || chat.hasInFlightEffect {
+            throw AgentRunnerError.busy
+        }
     }
 
     private var service: ConversationService { session.service }
@@ -142,6 +177,7 @@ final class ConversationHistoryController: ConversationHistoryBackend {
     // MARK: Backend
 
     func load() throws -> ConversationHistorySnapshot {
+        try validateBinding()
         let store = try currentStore()
         let rows = (store?.conversations() ?? []).map {
             ConversationHistoryRow(id: $0.id, title: $0.title.isEmpty ? "Untitled conversation" : $0.title,
@@ -155,22 +191,28 @@ final class ConversationHistoryController: ConversationHistoryBackend {
     }
 
     func remove(_ id: UUID) throws {
+        try validateBinding(changingHistory: true)
         guard let store = try currentStore() else { return }
         try store.removeConversation(id)
+        document?.activeChat?.historyRemoved(id)
     }
 
     /// Deletes the files without opening them, so it also clears a history that
     /// cannot be read (damaged, or from a newer app).
     func removeAll() throws {
+        try validateBinding(changingHistory: true)
         session.forget()
         try service.remove(documentID: documentID)
+        document?.activeChat?.historyRemoved(nil)
     }
 
     func export(_ id: UUID?, to url: URL) throws {
+        try validateBinding()
         try service.exportHistory(documentID: documentID, conversationID: id, to: url)
     }
 
     func exportDiagnostics(to url: URL) throws {
+        try validateBinding()
         let info = Bundle.main.infoDictionary
         let host = [
             "os": ProcessInfo.processInfo.operatingSystemVersionString,
@@ -180,12 +222,14 @@ final class ConversationHistoryController: ConversationHistoryBackend {
     }
 
     func setRetention(days: Int?) throws {
+        try validateBinding(changingHistory: true)
         var policy = service.retention
         policy.days = days
         try service.setRetention(policy)
     }
 
     func importFromParent() async throws -> Int {
+        try validateBinding(changingHistory: true)
         // Capture actual native intent before any await or Session read. New UI
         // starts remain held until the real off-main store transaction finishes.
         let captured = engine.documentLifecycleControl()
@@ -232,14 +276,20 @@ final class ConversationHistoryController: ConversationHistoryBackend {
                 button: "Import", destructive: false) { [weak self] in self?.model?.importFromParent() }
     }
 
-    func export(_ row: ConversationHistoryRow?) {
-        let name = row.map { "\($0.title) history.json" } ?? "Conversation history.json"
-        save(name: name, type: .json) { [weak self] url in self?.model?.export(row?.id, to: url) }
+    func confirmRetention(_ choice: HistoryRetentionChoice) {
+        guard let model, choice != model.retention else { return }
+        if let days = choice.days, days < (model.retention.days ?? Int.max) {
+            confirm(title: "Shorten history for all maps?", message: ConversationHistoryModel.retentionConsequence(choice),
+                    button: "Apply to All Maps") { [weak model] in model?.setRetention(choice) }
+        } else {
+            model.setRetention(choice)
+        }
     }
 
-    func exportDiagnostics() {
-        save(name: "Better Cartography diagnostics.jsonl", type: .json) { [weak self] url in
-            self?.model?.exportDiagnostics(to: url)
+    func chooseLocation(for review: ConversationExportReview) {
+        let name = review.scope == .diagnostics ? "Better Cartography diagnostics.jsonl" : "Conversation history.json"
+        save(name: name, type: .json) { [weak self] url in
+            self?.model?.saveReviewed(review, to: url)
         }
     }
 
@@ -254,7 +304,11 @@ final class ConversationHistoryController: ConversationHistoryBackend {
         alert.informativeText = message
         let confirm = alert.addButton(withTitle: button)
         confirm.hasDestructiveAction = destructive
-        alert.addButton(withTitle: "Cancel")
+        let cancel = alert.addButton(withTitle: "Cancel")
+        if destructive {
+            confirm.keyEquivalent = ""
+            cancel.keyEquivalent = "\r"
+        }
         let handler: (NSApplication.ModalResponse) -> Void = { response in
             if response == .alertFirstButtonReturn { MainActor.assumeIsolated { action() } }
         }
