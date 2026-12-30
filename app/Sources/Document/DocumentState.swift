@@ -65,6 +65,13 @@ final class DocumentState {
     /// A queued import receipt may arrive after a user already selected
     /// rows in the refreshed layer. Only a newer edit invalidates them.
     private(set) var featureSelectionRevision: UInt64 = 0
+    struct TableSummary: Equatable {
+        var layerID: String
+        var counts: String
+        var filtered: Bool
+        var offPage: Int
+    }
+    var tableSummary: TableSummary?
     /// The label the Labels tool holds, if any.
     var selectedLabel: SelectedLabel?
     /// The page items selected on the Layout canvas (#849), as art ids, in

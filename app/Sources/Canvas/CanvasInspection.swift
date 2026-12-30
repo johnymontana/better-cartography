@@ -53,7 +53,8 @@ struct CanvasSelection: Equatable, Sendable {
     @MainActor static func fromTable(_ table: AttributeTableModel, state: DocumentState) -> Self? {
         guard let id = table.layerID, id == state.selectedLayerID else { return nil }
         let ids = table.hostSelection
-        guard !ids.isEmpty else { return nil }
+        guard !ids.isEmpty, ids == table.selection,
+              state.selectedFeatureLayerID == id, state.selectedFeatureIDs == ids else { return nil }
         if table.isTileLayer {
             guard let snapshot = table.tileScope?.snapshotId else { return nil }
             return Self(layer: id, ids: ids, snapshot: snapshot)

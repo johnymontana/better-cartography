@@ -123,6 +123,58 @@ struct AttributeTableTests {
         #expect(saved.baseHash == initial.baseHash && saved.sourcePath == initial.sourcePath)
     }
 
+    @Test func sortFilterAndRefreshKeepExactIDsOutsideTheFirstPage() async throws {
+        let engine = Engine()
+        var reader = AttributeTableReader(engine: engine)
+        reader.schema = Self.schema
+        reader.checkFilter = { _, _ in nil }
+        reader.page = { _, query in
+            let total: Int64 = query.filter == nil ? 401 : 2
+            let start = Int64(query.offset)
+            let end = min(total, start + Int64(query.limit))
+            let ids = (start..<end).map { query.sort?.descending == true ? total - 1 - $0 : $0 }
+            return TablePage(columns: Self.columns, rows: ids.map { .init(featureId: $0, cells: [.integer($0)]) },
+                             total: total)
+        }
+        let model = AttributeTableModel(reader: reader)
+        model.show(layerID: "water")
+        try await settle { !model.loading }
+        model.selection = [0]
+        model.sortOrder = [AttributeSort(column: "population", index: 0, order: .reverse)]
+        model.reload(keepingSelection: true)
+        try await settle { !model.loading }
+        #expect(model.rows.first?.id == 400 && model.offPageCount == 1)
+        // Pan before the sort/read worker can publish on the main actor.
+        model.reload(keepingSelection: true)
+        #expect(model.loading)
+        try engine.setViewExtent(extent: ViewExtent(minX: 0, minY: 0, maxX: 7, maxY: 7))
+        model.refresh(afterViewportRevision: engine.revision())
+        try await settle { !model.loading }
+        #expect(model.selection == [0] && model.offPageCount == 1)
+        #expect(model.selectionNotice == nil)
+        #expect(model.hostSelection == [0])
+        model.filterText = "population < 2"
+        model.validateFilter(apply: true)
+        try await settle { !model.loading && model.appliedFilter != nil }
+        #expect(model.scopeSummary == "1 selected · 2 matching · 401 total")
+        #expect(model.rows.last?.id == 0 && model.hostSelection == [0])
+        model.clearFilter()
+        try await settle { !model.loading }
+        #expect(model.hostSelection == [0] && model.offPageCount == 1)
+        try engine.setViewExtent(extent: ViewExtent(minX: 1, minY: 1, maxX: 10, maxY: 10))
+        model.refresh(afterViewportRevision: engine.revision())
+        #expect(model.hostSelection == [0])
+        _ = try engine.setCrs(crs: "EPSG:4326")
+        #expect(model.hostSelection.isEmpty)
+        model.reload(keepingSelection: true)
+        try await settle { !model.loading }
+        #expect(model.selection.isEmpty && model.selectionNotice != nil)
+        model.selection = [400]
+        model.show(layerID: "roads")
+        try await settle { !model.loading }
+        #expect(model.selection.isEmpty && model.selectionNotice == nil)
+    }
+
     @Test func pagingUsesServerOffsetsAndSortAcrossAllRows() async throws {
         let queries = OSAllocatedUnfairLock(initialState: [TableQuery]())
         let model = AttributeTableModel(reader: AttributeTableReader(page: { _, query in
@@ -443,6 +495,32 @@ struct AttributeTableTests {
         #expect(model.rows.map(\.id) == [4, 5])
         #expect(model.error == nil)
         #expect(!model.offersTileRefresh)
+    }
+
+    @Test func tileRefreshRespectsNewerClearOrReplacement() async throws {
+        let sequence = OSAllocatedUnfairLock(initialState: 0)
+        let tiles = TileTableReader(scope: { _, _ in
+            let next = sequence.withLock { $0 += 1; return $0 }
+            return Self.scope("tts1:\(next)")
+        }, page: { _, snapshot, _ in Self.tilePage(snapshot, ids: [1, 2]) },
+           checkFilter: { _, _, _ in nil },
+           resolve: { _, _, ids in TileSelectionInfo(current: ids, stale: [], action: nil, zoomed: false) })
+        let model = AttributeTableModel(reader: AttributeTableReader(page: { _, _ in
+            TablePage(columns: [], rows: [], total: 0)
+        }, schema: Self.tileSchema, checkFilter: { _, _ in nil }, tiles: tiles))
+        model.show(layerID: "tiles")
+        try await settle { model.tileScope != nil && !model.rows.isEmpty && !model.loading }
+        // Both actions are on the main actor before the worker can publish.
+        for newer in [Set<Int64>(), [2]] {
+            let old = model.tileScope?.snapshotId
+            model.selection = [1]
+            model.refreshTiles()
+            #expect(model.hostSelection.isEmpty)
+            model.selection = newer
+            try await settle { !model.loading && !model.rows.isEmpty && model.tileScope?.snapshotId != old }
+            #expect(model.selection == newer)
+            #expect(model.hostSelection == newer)
+        }
     }
 
     /// A selection of more rows than one agent call takes (Select All after
