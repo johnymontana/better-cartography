@@ -88,9 +88,18 @@ final class TerrainWorkspaceController {
     var reviewFocus = 0
     @ObservationIgnored var onReview: (() -> Void)?
     @ObservationIgnored var onClose: (() -> Void)?
-    @ObservationIgnored lazy var sidebar: NSViewController = NSHostingController(rootView: TerrainRecipeList(workspace: self))
-    @ObservationIgnored lazy var center: NSViewController = NSHostingController(rootView: TerrainRecipeEditor(workspace: self))
-    @ObservationIgnored lazy var results: NSViewController = NSHostingController(rootView: TerrainRecipeReview(workspace: self))
+    // The SwiftUI roots bind this workspace. The split view and inspector
+    // own their hosts so the workspace never keeps its own document alive.
+    func makeSidebar() -> NSViewController { NSHostingController(rootView: TerrainRecipeList(workspace: self)) }
+    func makeCenter() -> NSViewController { NSHostingController(rootView: TerrainRecipeEditor(workspace: self)) }
+
+    @ObservationIgnored private weak var attachedResults: NSViewController?
+    var results: NSViewController {
+        if let attachedResults { return attachedResults }
+        let host = NSHostingController(rootView: TerrainRecipeReview(workspace: self))
+        attachedResults = host
+        return host
+    }
 
     init(document: MapDocument) {
         self.document = document

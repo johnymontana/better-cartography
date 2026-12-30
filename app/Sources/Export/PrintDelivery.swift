@@ -69,6 +69,7 @@ final class PagePrintReview {
     var selected: String?
     var saveName = ""
     private(set) var raw: String?
+    private(set) var reviewedDraft: String?
     private(set) var report: PagePrintReport?
     private(set) var key: PagePrintKey?
     private(set) var error: String?
@@ -78,7 +79,6 @@ final class PagePrintReview {
     init(engine: Engine) {
         self.engine = engine
         owner = engine.documentLifecycleControl()
-        reloadNames()
     }
 
     func reloadNames() {
@@ -95,7 +95,7 @@ final class PagePrintReview {
     }
     var chosen: PageNamedPrintSettings? { names.first { $0.name == selected } }
 
-    func customSettings(_ choices: PageExportChoices) throws -> PagePrintSettings {
+    nonisolated static func customSettings(_ choices: PageExportChoices, engine: Engine) throws -> PagePrintSettings {
         let ids = try engine.resolvePageRange(pages: choices.pages)
         guard !ids.isEmpty else { throw EngineError.Failed(message: "The document has no pages to export.") }
         guard choices.format == .pdf || ids.count == 1 else { throw EngineError.Failed(message: PageExportRunner.onePagePerFile) }
@@ -112,26 +112,47 @@ final class PagePrintReview {
 
     func draftJSON(_ choices: PageExportChoices) throws -> String? {
         guard selected == nil else { return nil }
-        return String(decoding: try JSONEncoder().encode(customSettings(choices)), as: UTF8.self)
+        return String(decoding: try JSONEncoder().encode(Self.customSettings(choices, engine: engine)), as: UTF8.self)
     }
 
     func read(_ wanted: PagePrintKey) async {
         // Coalesce typing in the settings fields. An obsolete result never
         // overwrites newer selections, even if the previous compile was slow.
         let id = UUID(); requestID = id
-        raw = nil; report = nil; key = nil; error = nil; loading = true
+        raw = nil; reviewedDraft = nil; report = nil; key = nil; error = nil; loading = true
         defer { if requestID == id { loading = false } }
         do {
             try await Task.sleep(for: .milliseconds(120))
-            let draft = try draftJSON(wanted.choices)
-            let engine = self.engine, owner = self.owner, name = wanted.preset ?? ""
-            let json = try await Task.detached(priority: .userInitiated) {
-                try engine.inspectPrintPreset(owner: owner, name: name, draftJson: draft)
+            let engine = self.engine, owner = self.owner
+            let inspections = document?.printInspections
+            inspections?.begin()
+            defer { inspections?.finish() }
+            let started = PageExportTiming.start("Inspect print settings")
+            defer { PageExportTiming.end("Inspect print settings", started) }
+            let options = try await Task.detached(priority: .userInitiated) {
+                let json = try engine.exportPresetList(owner: owner)
+                return try JSONDecoder().decode([PageNamedPrintSettings].self, from: Data(json.utf8))
             }.value
             guard !Task.isCancelled, requestID == id, wanted == current(wanted.choices), !owner.isClosed() else { return }
-            let shown = try JSONDecoder().decode(PagePrintReport.self, from: Data(json.utf8))
-            guard wanted.documentRevision == shown.preflight.revision, engine.revision() == shown.preflight.revision else { throw EngineError.Failed(message: "The document changed. Refresh this review.") }
-            raw = json; report = shown; key = wanted
+            names = options
+            let (json, shown, draft) = try await Task.detached(priority: .userInitiated) {
+                let draft: String?
+                if wanted.preset == nil {
+                    let settings = try Self.customSettings(wanted.choices, engine: engine)
+                    draft = String(decoding: try JSONEncoder().encode(settings), as: UTF8.self)
+                } else { draft = nil }
+                let json = try engine.inspectPrintPreset(owner: owner, name: wanted.preset ?? "", draftJson: draft)
+                let report = try JSONDecoder().decode(PagePrintReport.self, from: Data(json.utf8))
+                guard wanted.documentRevision == report.preflight.revision, engine.revision() == report.preflight.revision else {
+                    throw EngineError.Failed(message: "The document changed. Refresh this review.")
+                }
+                return (json, report, draft)
+            }.value
+            guard !Task.isCancelled, requestID == id, wanted == current(wanted.choices), !owner.isClosed() else { return }
+            raw = json
+            reviewedDraft = draft
+            report = shown
+            key = wanted
         } catch { if !Task.isCancelled, requestID == id { self.error = ExportRunner.message(of: error) } }
     }
 
@@ -203,7 +224,20 @@ struct PrintDeliveryPanel: View {
                     Button("Edit a copy") { runner.editCopy(stored.preset) }
                     if stored.stored { Button("Remove") { review.save(remove: true, at: key) } }
                 }
-            } else { PageExportForm(runner: runner) }
+                PageDeliverySummary(settings: stored.preset, names: runner.pageNames, reviewed: review.key == key ? review.report : nil)
+            } else {
+                PageExportForm(runner: runner)
+                if runner.usesGeographicExport {
+                    if runner.loadingFrames {
+                        ProgressView("Checking map frames…").controlSize(.small)
+                    } else if let problem = runner.frameProblem {
+                        Text(problem).foregroundStyle(.red)
+                        Button("Retry frames") { Task { await runner.loadGeometry() } }
+                    } else if !runner.frameTargets.contains(where: \.visible) {
+                        Text("Show a map frame on the page or choose a visual format without a world file.")
+                    }
+                }
+            }
             if !runner.usesGeographicExport {
                 DisclosureGroup("Save these settings as a preset") {
                     HStack {
@@ -219,11 +253,14 @@ struct PrintDeliveryPanel: View {
                     Button("Refresh") { Task { await review.read(key) } }.disabled(review.loading)
                 }
                 if review.loading { ProgressView("Checking pages and resources…").controlSize(.small) }
+                if let reason = review.report?.gate, review.key == key {
+                    Label(reason, systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true)
+                }
                 if let error = review.error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
                 if let report = review.report, review.key == key {
                     Text("\(report.page_ids.count) page(s) · revision \(report.preflight.revision)").foregroundStyle(.secondary)
                     if report.preflight.findings.isEmpty { Text("No preflight findings.") }
-                    ScrollView {
+                    Group {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(Array(report.preflight.findings.enumerated()), id: \.offset) { index, finding in
                                 VStack(alignment: .leading, spacing: 3) {
@@ -245,13 +282,15 @@ struct PrintDeliveryPanel: View {
                                 }.frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
-                    }.frame(maxHeight: report.preflight.findings.isEmpty ? 0 : 170)
+                    }
                 }
                 Text("The export and its JSON manifest are saved together.").foregroundStyle(.secondary)
             }
         }.font(.callout)
         .task(id: key) {
-            if !runner.usesGeographicExport { await review.read(key) }
+            if !runner.usesGeographicExport, review.key != key || review.raw == nil {
+                await review.read(key)
+            }
         }
     }
 }
