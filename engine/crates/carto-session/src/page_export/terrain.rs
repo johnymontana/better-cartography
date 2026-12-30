@@ -67,6 +67,42 @@ pub const MAX_FRAME_TERRAIN_PIXELS: u64 = 16_777_216;
 /// included.
 const TERRAIN_BUDGET: u64 = 1 << 30;
 
+/// One immutable comparison only. Layout proposals may edit the page
+/// and its artwork but never the layers or input data. Match every grid
+/// parameter, including the destination and sub-pixel sampling origin.
+/// Apply must use a new read, even for a byte-identical project.
+#[derive(Default)]
+pub(crate) struct ComparisonTerrain {
+    images: Vec<(LayerId, TerrainOutputGrid, ImageItem)>,
+    bytes: usize,
+}
+
+impl ComparisonTerrain {
+    fn find(&self, layer: LayerId, grid: TerrainOutputGrid) -> Option<ImageItem> {
+        self.images
+            .iter()
+            .find(|(id, g, _)| *id == layer && *g == grid)
+            .map(|(_, _, image)| image.clone())
+    }
+
+    fn keep(&mut self, layer: LayerId, grid: TerrainOutputGrid, image: &ImageItem) {
+        // Keep only a bounded set of already leased, immutable pixels.
+        let bytes = self.bytes.saturating_add(image.rgba.len());
+        if bytes <= 64 << 20 && self.images.len() < 64 {
+            self.images.push((layer, grid, image.clone()));
+            self.bytes = bytes;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn identities(&self) -> Vec<u64> {
+        self.images
+            .iter()
+            .map(|(_, _, image)| image.rgba.cache_identity())
+            .collect()
+    }
+}
+
 impl Session {
     /// Render the terrain of every map frame of `page` into `dl`, the page
     /// compiled (see the module documentation).
@@ -74,6 +110,18 @@ impl Session {
         &self,
         page: &Page,
         dl: &mut DisplayList,
+    ) -> Result<(), SessionError> {
+        self.hydrate_page_terrain_controlled(page, dl, None, None)
+    }
+
+    /// A proof shares the caller’s cancellation and native memory budget.
+    /// Export keeps its own lazy budget when no control is supplied.
+    pub(crate) fn hydrate_page_terrain_controlled(
+        &self,
+        page: &Page,
+        dl: &mut DisplayList,
+        mut control: Option<TerrainReadControl>,
+        mut comparison: Option<&mut ComparisonTerrain>,
     ) -> Result<(), SessionError> {
         // The drawn frames, in drawing order, those in groups (#855) too.
         let mut frames = carto_core::art::group::visible_nodes(&page.items)
@@ -91,8 +139,10 @@ impl Session {
         }
         let mut workers: HashMap<LayerId, TerrainRenderWorker> = HashMap::new();
         let mut executor = None;
-        let mut control = None;
         for (node, map) in maps {
+            if let Some(control) = &control {
+                control.check_cancelled()?;
+            }
             let mut groups = Vec::new();
             terrain_groups(self, map, &mut groups);
             let ArtKind::Frame { w, h, view, .. } = &node.kind else {
@@ -149,6 +199,10 @@ impl Session {
                     // Outside the frame: nothing of it is shown there.
                     continue;
                 };
+                if let Some(image) = comparison.as_ref().and_then(|c| c.find(group.layer, grid)) {
+                    set_items(map, &group.id, Item::Image(image));
+                    continue;
+                }
                 if control.is_none() {
                     control = Some(TerrainReadControl::new(TERRAIN_BUDGET)?);
                 }
@@ -186,13 +240,19 @@ impl Session {
                 for reason in image.stats.fallback_reasons.as_slice() {
                     push_warning(&mut dl.warnings, say(reason.clone()));
                 }
-                let item = Item::Image(ImageItem {
+                let item = ImageItem {
                     width: grid.width,
                     height: grid.height,
                     rgba: image.pixels,
                     dest: grid.dest.map(|v| v as f32),
-                });
-                set_items(map, &group.id, item);
+                };
+                if dpi == PAGE_TERRAIN_DPI
+                    && image.stats.fallback_reasons.as_slice().is_empty()
+                    && let Some(cache) = comparison.as_deref_mut()
+                {
+                    cache.keep(group.layer, grid, &item);
+                }
+                set_items(map, &group.id, Item::Image(item));
             }
         }
         Ok(())
