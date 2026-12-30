@@ -554,7 +554,10 @@ final class CatalogSearchModel {
     /// A stale response must never enable Add for an earlier geography.
     func reviewCensus(level: String, year: Int) {
         guard comparingCensus else { return }
-        select(nil)
+        // Activity already selected the reviewed product. Refresh the
+        // comparison without replacing a cartographic choice with TIGER.
+        let retainSelection = restoringInputs
+        if !retainSelection { select(nil) }
         censusSequence &+= 1
         let sequence = censusSequence
         let selection = selectSequence
@@ -571,7 +574,7 @@ final class CatalogSearchModel {
                 guard let self, self.comparingCensus, sequence == self.censusSequence,
                       selection == self.selectSequence else { return }
                 self.censusReview = review
-                self.select(review.selectedId)
+                if !retainSelection { self.select(review.selectedId) }
             } catch {
                 guard let self, self.comparingCensus, sequence == self.censusSequence,
                       selection == self.selectSequence else { return }
@@ -931,19 +934,30 @@ final class CatalogSearchModel {
         guard canAdd, let planJSON, let plan else { return nil }
         do {
             addError = nil
-            let id = try launcher.run(planJson: planJSON, planId: plan.planId)
-            document.catalogJobs.rememberLaunch(id, plan: plan)
-            let inputs = Review(dataset: plan.datasetId, area: plan.area.reviewArea, name: layerName,
-                                clip: clip, rule: areaRule, imagery: imagery, ogc: ogcImagery,
-                                collection: collection, query: query, category: categoryWords)
-            document.studioActivity.remember(.dataset(inputs), for: id)
+            let jobID = try launcher.run(planJson: planJSON, planId: plan.planId)
+            rememberLaunch(jobID, plan: plan)
             if let source = workflowSource {
                 document.activeChat?.workflowAdded(source.id, proposalID: source.proposalID,
-                    plan: plan, jobID: id, document: document)
+                    plan: plan, jobID: jobID, document: document)
             }
-            return id
+            return jobID
         }
         catch { addError = CatalogText.message(error); return nil }
+    }
+
+    /// Register exactly the job the launcher returned, including a resumed
+    /// or restarted transfer. Neither credentials nor approvals are retained.
+    private func rememberLaunch(_ jobID: String, plan: CatalogAcquisitionPlan) {
+        document.catalogJobs.rememberLaunch(jobID, plan: plan)
+        let inputs = Review(dataset: plan.datasetId, area: plan.area.reviewArea, name: layerName,
+                            clip: clip, rule: areaRule, imagery: imagery, ogc: ogcImagery,
+                            collection: collection, query: query, category: categoryWords,
+                            filters: filters, manualCollection: manualCollection,
+                            terrain: terrainPreferences, earth: earth,
+                            overture: overture, census: censusRequest,
+                            acs: acs.request, hydroRegion: hydroRegion,
+                            hydroLevel: hydroLevel, survey: surveyChoice)
+        document.studioActivity.remember(.dataset(inputs), for: jobID)
     }
 
     struct Review {
@@ -957,26 +971,48 @@ final class CatalogSearchModel {
         let collection: CatalogCollection
         let query: String
         let category: String
+        let filters: CatalogSearchFilters
+        let manualCollection: Bool
+        let terrain: CatalogTerrainPreferences
+        let earth: CatalogNaturalEarthIntent
+        let overture: CatalogOvertureOptions?
+        let census: CatalogCensusRequest
+        let acs: CatalogACSRequest
+        let hydroRegion: CatalogHydroRegion?
+        let hydroLevel: String
+        let survey: CatalogSwissChoice
     }
 
     /// Return to the original inputs. A fresh inspection is mandatory, and
     /// never sends a request to a provider or automatically presses Add.
     func review(_ inputs: Review) {
+        restoringInputs = true
+        defer { restoringInputs = false }
+        resetInterpretation()
+        workflowSource = nil
         cancelSceneSearch()
         select(nil)
         collection = inputs.collection
+        manualCollection = inputs.manualCollection
+        filters = inputs.filters
+        hydroRegion = inputs.hydroRegion
+        hydroLevel = inputs.hydroLevel
+        terrainPreferences = inputs.terrain
+        earth = inputs.earth
         query = inputs.query
         categoryWords = inputs.category
         areaKind = inputs.area
         clip = inputs.clip
         areaRule = inputs.rule
-        search()
-        select(inputs.dataset)
-        restoringInputs = true
+        if choosingACS { chooseACS(inputs.acs) }
+        else { select(inputs.dataset) }
         layerName = inputs.name
         imagery = inputs.imagery
         ogcImagery = inputs.ogc
-        restoringInputs = false
+        surveyChoice = inputs.survey
+        overture = inputs.overture
+        if comparingCensus { reviewCensus(level: inputs.census.level, year: inputs.census.vintage) }
+        startSearch()
     }
 
     @ObservationIgnored private var restoringInputs = false
@@ -990,7 +1026,7 @@ final class CatalogSearchModel {
         do {
             addError = nil
             let jobID = try launcher.resume(planJson: planJSON, priorJobId: id)
-            document.catalogJobs.rememberLaunch(jobID, plan: plan)
+            rememberLaunch(jobID, plan: plan)
             return jobID
         }
         catch { addError = CatalogText.message(error); return nil }
@@ -1005,7 +1041,7 @@ final class CatalogSearchModel {
         do {
             addError = nil
             let jobID = try launcher.restart(planJson: planJSON, priorJobId: id)
-            document.catalogJobs.rememberLaunch(jobID, plan: plan)
+            rememberLaunch(jobID, plan: plan)
             return jobID
         }
         catch { addError = CatalogText.message(error); return nil }
