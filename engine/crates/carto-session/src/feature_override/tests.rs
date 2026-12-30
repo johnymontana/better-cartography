@@ -815,6 +815,7 @@ fn anchors_pick_and_move_the_drawn_road_without_changing_source() {
     };
     let source = pick(&s, [180., 300.]).unwrap();
     let edit = |i: &AnchorInspection, point, snap_radius| AnchorEdit {
+        drawing_token: None,
         surface: surface.clone(),
         layer_id: layer.clone(),
         key: i.geometry.key.clone(),
@@ -970,6 +971,7 @@ fn rotated_nested_frame_anchors_reset_only_the_frame_and_reject_a_locked_parent(
     );
     assert!(!inspect(&s, hit([90., 80.])).is_some_and(|a| a.geometry.key == "A"));
     let reset = |i: &AnchorInspection| AnchorEdit {
+        drawing_token: None,
         surface: surface.clone(),
         layer_id: layer.clone(),
         key: "A".into(),
@@ -1026,6 +1028,7 @@ fn anchor_key_refresh_and_write_require_drawn_ink_and_preserve_parked_edits() {
     };
     let selected = current(&s).unwrap();
     let edit = |rev, action| AnchorEdit {
+        drawing_token: None,
         surface: surface.clone(),
         layer_id: layer.clone(),
         key: "0".into(),
@@ -1145,6 +1148,7 @@ fn anchor_snap_lands_the_drawn_handle_on_source_for_displaced_map_and_rotated_fr
         };
         let [x, y] = start(&selected.source_display);
         s.feature_anchor_edit(AnchorEdit {
+            drawing_token: None,
             surface: surface.clone(),
             layer_id: layer.clone(),
             key: "0".into(),
@@ -1227,6 +1231,7 @@ fn anchor_frame_group_clip_limits_hits_handles_release_and_snap_candidates() {
         .is_none()
     );
     let edit = |vertex, point| AnchorEdit {
+        drawing_token: None,
         surface: surface.clone(),
         layer_id: layer.clone(),
         key: "0".into(),
