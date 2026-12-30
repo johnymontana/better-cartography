@@ -301,6 +301,33 @@ struct LayoutNodeToolTests {
         #expect(drawing.corners.count == 2 && drawing.diamonds.count == 1 && drawing.handleDots.count == 2)
     }
 
+    @Test func typingHandleUsesPageUnitsAcrossZoomAndRejectsObsoleteInput() throws {
+        let f = try fixture("handle")
+        defer { f.document.close() }
+        let m = f.model
+        m.unit = .points
+        m.selectNodes([1])
+        let origin = try #require(m.gestureOrigin())
+        let original = try #require(try pageNodes(f)[1]?.outHandle)
+        #expect(!m.commitNodeCoordinate("80", vertical: true, part: .inHandle))
+        #expect(step(f) { m.commitNodeCoordinate("85", vertical: true, observed: origin, part: .outHandle) })
+        #expect(f.manager.undoActionName == "Move Handle")
+        m.pasteboard = LayoutPasteboard(zoom: 2)
+        #expect(m.selectedNode?.outHandle == CGPoint(x: 130, y: 85))
+        let revision = f.document.engine.revision()
+        #expect(!m.commitNodeCoordinate("70", vertical: true, observed: origin, part: .outHandle))
+        #expect(f.document.engine.revision() == revision)
+        #expect(f.manager.undoActionName == "Move Handle")
+        #expect(step(f) { m.commitNodeCoordinate("135", vertical: false, part: .outHandle) })
+        #expect(m.selectedNode?.outHandle == CGPoint(x: 135, y: 85))
+        undo(f)
+        #expect(try pageNodes(f)[1]?.outHandle == CGPoint(x: 130, y: 85))
+        undo(f)
+        let restored = try #require(try pageNodes(f)[1]?.outHandle)
+        #expect(restored == original)
+        #expect(f.manager.undoActionName == "Add Path")
+    }
+
     @Test func typingX50MillimetresRoundTripsToArtPathGet() throws {
         let f = try fixture("numeric")
         defer { f.document.close() }

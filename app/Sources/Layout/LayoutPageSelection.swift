@@ -21,6 +21,8 @@ struct LayoutArtItem: Decodable, Equatable, Sendable {
     var shape: LayoutShape?
     var graphicStyle: String?
     var textFollowsPath = false
+    var clipID: String?
+    var groupMask: LayoutGroupMask?
     /// `[a, b, c, d, e, f]`, child to page (ADR 0015).
     let transform: [Double]
     /// `[min_x, min_y, max_x, max_y]`.
@@ -40,7 +42,7 @@ struct LayoutArtItem: Decodable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey { case index, node, boundsPt = "bounds_pt", parentID = "parent_id" }
     private enum NodeKeys: String, CodingKey { case id, name, visible, locked, transform, kind, graphicStyle = "graphic_style" }
-    private enum KindKeys: String, CodingKey { case type, symbol, frame }
+    private enum KindKeys: String, CodingKey { case type, symbol, frame, clip, mask }
 
     init(id: String, name: String, visible: Bool = true, locked: Bool = false, index: Int = 0,
          transform: [Double] = [1, 0, 0, 1, 0, 0], boundsPt: [Double], kind: LayoutArtKind = .other,
@@ -65,6 +67,10 @@ struct LayoutArtItem: Decodable, Equatable, Sendable {
         symbolID = try details?.decodeIfPresent(String.self, forKey: .symbol)
         let type = try? details?.decode(String.self, forKey: .type)
         kind = type.flatMap(LayoutArtKind.init(rawValue:)) ?? .other
+        if kind == .group {
+            clipID = try details?.decodeIfPresent(String.self, forKey: .clip)
+            groupMask = try details?.decodeIfPresent(LayoutGroupMask.self, forKey: .mask)
+        }
         if kind == .text, let frame = try? details?.nestedContainer(keyedBy: KindKeys.self, forKey: .frame) {
             textFollowsPath = (try? frame.decode(String.self, forKey: .type)) == "on_path"
         }

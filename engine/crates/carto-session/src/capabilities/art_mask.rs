@@ -70,9 +70,9 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.art_mask_make"],
-            ffi: &["Engine.art_mask_make"],
+            ffi: &["Engine.art_mask_make", "Engine.art_path_action_native"],
             cli: &["art mask make"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.applyPathAction"],
         },
     },
     Capability {
@@ -112,9 +112,9 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.art_mask_set"],
-            ffi: &["Engine.art_mask_set"],
+            ffi: &["Engine.art_mask_set", "Engine.art_path_action_native"],
             cli: &["art mask set"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.applyPathAction"],
         },
     },
     Capability {
@@ -134,9 +134,9 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.art_mask_release"],
-            ffi: &["Engine.art_mask_release"],
+            ffi: &["Engine.art_mask_release", "Engine.art_path_action_native"],
             cli: &["art mask release"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.applyPathAction"],
         },
     },
 ];

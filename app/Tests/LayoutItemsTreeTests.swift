@@ -285,3 +285,52 @@ extension LayoutItemsTreeTests {
         #expect(f.manager.undoActionName == "Lock Item")
     }
 }
+
+extension LayoutItemsTreeTests {
+    @Test func pathConstructionScopesSelectionAndLeavesTheLayerListAlone() throws {
+        let (f, ids) = try fixture("path-construction")
+        defer { f.document.close() }
+        let m = f.model
+        let layers = f.document.state.layers.map(\.id)
+        m.selectItems(Array(ids.prefix(2)))
+        let start = try pagesJSON(f)
+        let observed = try #require(m.pathScope)
+        #expect(step(f) { m.applyPathAction(.boolean("union"), scope: observed) })
+        #expect(m.selection.items.first?.kind == .path)
+        #expect(m.selection.ids == [ids[1]])
+        #expect(m.pageItems.count == 2)
+        f.manager.undo()
+        #expect(try pagesJSON(f) == start)
+        m.selectItems(Array(ids.prefix(2)))
+        #expect(!m.applyPathAction(.compound("evenodd"), scope: observed))
+        #expect(try pagesJSON(f) == start)
+        let pair = try #require(m.pathScope)
+        #expect(step(f) { m.applyPathAction(.compound("evenodd"), scope: pair) })
+        let compound = try #require(m.pathScope)
+        #expect(step(f) { m.applyPathAction(.separate, scope: compound) })
+        #expect(m.selection.items.count == 2)
+        f.manager.undo()
+        f.manager.undo()
+        #expect(try pagesJSON(f) == start)
+        m.selectItems(ids)
+        #expect(step(f) { m.groupSelection() })
+        let grouped = try pagesJSON(f)
+        func apply(_ action: StudioPathAction) throws {
+            let snapshot = try #require(m.pathScope)
+            #expect(step(f) { m.applyPathAction(action, scope: snapshot) })
+        }
+        try apply(.clip(ids[0]))
+        #expect(m.selection.items.first?.clipID == ids[0])
+        try apply(.releaseClip)
+        #expect(try pagesJSON(f) == grouped)
+        try apply(.mask(ids[1], kind: "alpha", invert: true, clip: true))
+        #expect(m.selection.items.first?.groupMask?.by == ids[1])
+        #expect(m.selection.items.first?.groupMask?.invert == true)
+        try apply(.mask(ids[1], kind: "luminance", invert: false, clip: false))
+        #expect(m.selection.items.first?.groupMask?.kind == "luminance")
+        #expect(m.selection.items.first?.groupMask?.clip == false)
+        try apply(.releaseMask)
+        #expect(try pagesJSON(f) == grouped)
+        #expect(f.document.state.layers.map(\.id) == layers)
+    }
+}
