@@ -33,7 +33,7 @@ enum MainMenu {
     private static func appMenu() -> NSMenuItem {
         let m = NSMenu()
         m.addItem(withTitle: "About Better Cartography",
-                  action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+                  action: #selector(AppDelegate.showStudioAbout(_:)), keyEquivalent: "")
         m.addItem(.separator())
         m.addItem(withTitle: "Settings…", action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: ",")
         m.addItem(withTitle: "Models…", action: #selector(AppDelegate.showModels(_:)), keyEquivalent: "")
@@ -58,6 +58,7 @@ enum MainMenu {
         m.addItem(withTitle: "Save…", action: #selector(NSDocument.save(_:)), keyEquivalent: "s")
         m.addItem(withTitle: "Save As…", action: #selector(NSDocument.saveAs(_:)), keyEquivalent: "S")
         m.addItem(withTitle: "Save As Portable…", action: #selector(MapDocument.saveAsPortable(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Duplicate", action: #selector(NSDocument.duplicate(_:)), keyEquivalent: "d")
         m.addItem(withTitle: "Revert to Saved…", action: #selector(NSDocument.revertToSaved(_:)), keyEquivalent: "")
         m.addItem(.separator())
         m.addItem(withTitle: "Import Data…", action: #selector(MapDocument.importData(_:)), keyEquivalent: "i")
@@ -110,11 +111,14 @@ enum MainMenu {
         }
         m.addItem(.separator())
         m.addItem(withTitle: "Zoom to Fit", action: #selector(MapCanvasViewController.zoomToFit(_:)), keyEquivalent: "0")
+        m.addItem(withTitle: "Zoom to Selection", action: #selector(MapWindowController.zoomToSelection(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Zoom In", action: #selector(MapCanvasViewController.zoomIn(_:)), keyEquivalent: "+")
         m.addItem(withTitle: "Zoom Out", action: #selector(MapCanvasViewController.zoomOut(_:)), keyEquivalent: "-")
         m.addItem(withTitle: "Go to Place…", action: #selector(MapWindowController.goToPlace(_:)), keyEquivalent: "G")
         m.addItem(.separator())
+        m.addItem(withTitle: "Pan Tool", action: #selector(MapWindowController.choosePan(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Labels Tool", action: #selector(MapWindowController.toggleLabels(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Edit Anchors Tool", action: #selector(MapWindowController.chooseAnchors(_:)), keyEquivalent: "")
         let sidebar = m.addItem(withTitle: "Toggle Layers Sidebar",
                                 action: #selector(MapWindowController.toggleLayersSidebar(_:)), keyEquivalent: "l")
         sidebar.keyEquivalentModifierMask = [.command, .control]
@@ -133,12 +137,13 @@ enum MainMenu {
         m.addItem(withTitle: "Style", action: #selector(MapWindowController.showStyle(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Data", action: #selector(MapWindowController.showData(_:)), keyEquivalent: "")
         m.addItem(withTitle: "History", action: #selector(MapWindowController.showHistory(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Show Activity", action: #selector(MapWindowController.showActivity(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Show Assistant", action: #selector(MapWindowController.showAssistant(_:)), keyEquivalent: "")
         return item("View", m)
     }
 
     /// Map › Projection presets: menu title and the CRS handed to the engine.
-    private static let projectionPresets: [(title: String, crs: String)] = [
+    static let projectionPresets: [(title: String, crs: String)] = [
         ("Web Mercator", "EPSG:3857"),
         ("Equal Earth", "EPSG:8857"),
         ("WGS 84", "EPSG:4326"),
@@ -215,7 +220,7 @@ enum MainMenu {
     @MainActor
     private static func helpMenu() -> NSMenuItem {
         let m = NSMenu(title: "Help")
-        m.addItem(withTitle: "Better Cartography Help", action: #selector(NSApplication.showHelp(_:)), keyEquivalent: "?")
+        m.addItem(withTitle: "Better Cartography Help", action: #selector(AppDelegate.showStudioHelp(_:)), keyEquivalent: "/")
         NSApp.helpMenu = m
         return item("Help", m)
     }
