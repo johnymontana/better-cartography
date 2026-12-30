@@ -19,6 +19,9 @@ final class LayoutWorkspaceModel {
     @ObservationIgnored var clipboardTask: Task<Bool, Never>?
     @ObservationIgnored var svgImportTask: Task<Bool, Never>?
     let document: MapDocument
+    var returnToPrint: StudioProofSession?
+    /// The same comparison machinery, separate from Chat’s turn and transcript.
+    var titlePreview: AgentProposalModel { document.titlePreview }
     /// The page the inspector edits; the first page when `nil` or removed.
     /// Another page discards the pen's draft (#858).
     var selectedPageID: String? {

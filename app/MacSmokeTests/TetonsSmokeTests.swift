@@ -281,10 +281,10 @@ struct Journey {
         window.setContentSize(NSSize(width: 1320, height: 1260))
         try await projectionSkill(sample, controller: controller, window: window)
         try await riverWeight(sample, controller: controller, window: window)
+        window.setContentSize(initialSize)
         try await colorKeys()
         try await colorProof()
         window.makeKeyAndOrderFront(nil)
-        window.setContentSize(initialSize)
 
         do {
             // Inspect a real bundled product with no live provider contact.
