@@ -1126,6 +1126,7 @@ pub struct RasterExport {
 /// engine lock) is free; see [`Session::prepare_raster_export`].
 #[derive(Debug, Clone)]
 pub struct RasterExportJob {
+    hazards: catalog_rights::HazardWindow,
     preview_only: bool,
     agent: Option<publication::AgentExportBinding>,
     dl: DisplayList,
@@ -1285,6 +1286,7 @@ impl RasterExportJob {
                             .is_some_and(publication::AgentExportBinding::stopped)
                 },
                 |outputs, recovery, issued| {
+                    self.hazards.before_issue()?;
                     publication::issue_export(
                         self.agent.as_ref(),
                         handle,
@@ -3387,10 +3389,11 @@ impl Session {
     ) -> Result<RasterExportJob, SessionError> {
         let geometry = raster_export_geometry(&self.project, options)?;
         let scale = map_scale_denominator(&self.project, &geometry.viewport);
-        self.require_layer_uses(&self.project.layers, Some(scale), intended)?;
+        let hazards = self.require_layer_uses(&self.project.layers, Some(scale), intended)?;
         require_legacy_terrain_free(&self.project, &geometry.viewport)?;
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
         let mut job = raster_job(db, &self.project, options, self.export_scene_options())?;
+        job.hazards = hazards;
         job.preview_only = matches!(intended, catalog_rights::CatalogUse::Viewing);
         job.agent = self.agent_export_binding();
         self.last_warnings.replace(job.dl.warnings.clone());
@@ -3495,6 +3498,7 @@ fn raster_job_with_admission(
         None
     };
     Ok(RasterExportJob {
+        hazards: Default::default(),
         preview_only: false,
         agent: None,
         dl,

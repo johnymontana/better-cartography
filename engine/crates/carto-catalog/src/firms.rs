@@ -111,6 +111,25 @@ pub fn report(
     if delivery.is_some_and(|d| d.days != days) {
         return Err(INVALID);
     }
+    // Only a proposed request is relative to today. A saved receipt keeps
+    // its original UTC calendar window even if it expires after midnight.
+    let window = match delivery {
+        Some(feed) => {
+            let end = chrono::DateTime::from_timestamp(feed.retrieved_at, 0)
+                .ok_or(INVALID)?
+                .date_naive();
+            if days == 1 {
+                format!("{end} (UTC)")
+            } else {
+                let start = end
+                    .checked_sub_days(chrono::Days::new(u64::from(days - 1)))
+                    .ok_or(INVALID)?;
+                format!("{start} through {end} (UTC)")
+            }
+        }
+        None if days == 1 => "Today (UTC)".into(),
+        None => "Today and two previous dates (UTC)".into(),
+    };
     Ok(FirmsReport {
         dataset_id: dataset.into(),
         days,
@@ -126,12 +145,7 @@ pub fn report(
         warning: WARNING.into(),
         citation: CITATION.into(),
         request: format!(
-            "VIIRS_NOAA20_NRT · {} · maximum 2° × 2° · expires 3 hours after retrieval. {RATE}",
-            if days == 1 {
-                "Today (UTC)"
-            } else {
-                "Today and two previous dates (UTC)"
-            }
+            "VIIRS_NOAA20_NRT · {window} · maximum 2° × 2° · expires 3 hours after retrieval. {RATE}"
         ),
     })
 }
@@ -354,6 +368,29 @@ mod tests {
             Freshness::NotRetrieved
         );
     }
+    #[test]
+    fn firms_saved_request_dates_stay_fixed_across_utc_midnight() {
+        let retrieved = CLOCK - 86_400 - 60;
+        let day = parse(TODAY, &BOUNDS, RESPONSE, retrieved).unwrap();
+        let fresh = report(TODAY, Some(&day), retrieved + 60).unwrap();
+        assert_eq!(fresh.freshness, Freshness::Fresh);
+        assert!(fresh.request.contains("2026-12-27 (UTC)"));
+        assert!(!fresh.request.contains("Today"));
+        assert!(
+            report(TODAY, None, CLOCK)
+                .unwrap()
+                .request
+                .contains("Today (UTC)")
+        );
+        let range = parse(THREE_DAYS, &BOUNDS, RESPONSE, CLOCK).unwrap();
+        let reopened = report(THREE_DAYS, Some(&range), CLOCK + 86_400).unwrap();
+        assert!(
+            reopened
+                .request
+                .contains("2026-12-27 through 2026-12-29 (UTC)")
+        );
+    }
+
     #[test]
     fn firms_area_format_accepts_the_instrument_and_compact_confidence_codes() {
         let area = std::str::from_utf8(RESPONSE)

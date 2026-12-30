@@ -7,6 +7,24 @@ import Testing
 /// given; Copy Attribution copies the engine's `attribution_text` byte for
 /// byte. The fixture is `carto catalog source --json` of a loopback fixture add.
 struct LayerSourceTextTests {
+    @Test @MainActor func clockRollbackRearmsTheSameFeedCutoff() async {
+        let schedule = LayerFeedSchedule(cutoffs: [100, 110, 120], clockRevision: 0)
+        var time: TimeInterval = 90
+        var delays: [TimeInterval] = []
+        var updates: [Int64] = []
+        await schedule.observe(now: { time }, sleep: { delay in
+            delays.append(delay)
+            switch delays.count {
+            case 1: time = 95
+            case 2: time = 100
+            default: time = 125
+            }
+        }, update: { updates.append($0) })
+        #expect(delays == [10, 5, 10])
+        #expect(updates == [90, 95, 100, 125])
+        #expect(schedule != LayerFeedSchedule(cutoffs: schedule.cutoffs, clockRevision: 1))
+    }
+
     static let reportJSON = #"""
     {"layer_id":"b03325c7-b4e5-421f-9f20-b70c18c367e2","layer_name":"Fixture Places","provider_name":null,"attribution_text":"Catalog fixture pack (synthetic)","snapshot":{"dataset_id":"fixture.places","provider_id":"fixture","release":{"id":"v1","date":null,"pinned":true,"verified_on":null,"note":"the committed fixture file places-v1.geojson"},"plan_id":"9ab18d652c3e2615b3417212ccbf5eae0bb2ca7bae0ee841cbf436bc29fb2de9","requested_area":{"kind":{"kind":"current_view","extent":{"min_x":10.0,"min_y":50.0,"max_x":10.1,"max_y":50.08}},"bounds":{"west":10.0,"south":50.0,"east":10.1,"north":50.08},"crs":"EPSG:4326","axis_order":"lon_lat","source_crs":"EPSG:4326","source_extent":{"min_x":10.0,"min_y":50.0,"max_x":10.1,"max_y":50.08},"frozen_at_revision":1},"delivered_area":{"west":10.01,"south":50.01,"east":10.09,"north":50.07},"requested_detail":null,"delivered_detail":null,"delivered_count":7,"completeness":{"kind":"complete"},"resolved_assets":[{"location":"http://127.0.0.1:8765/vector/places-v1.geojson","bytes":1230,"sha256":"7125621074155f409f89ee25497e119d31516300a8a7fefee0d1a37bb4c695d8","etag":"\"7125621074155f40\"","last_modified":null}],"transformations":["kept features intersecting the area"],"feature_key":{"column":"id","scope":"fixture pack","stability":"stable within the pack"},"licence":{"status":"known","name":"CC0-1.0","url":null,"attribution":"Catalog fixture pack (synthetic)","checked_on":null,"restrictions":[],"note":null},"attribution":"Catalog fixture pack (synthetic)","retrieved_on":"2026-10-20","credential":{"kind":"none"}}}
     """#

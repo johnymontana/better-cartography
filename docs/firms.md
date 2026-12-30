@@ -16,7 +16,7 @@ NASA FIRMS reports satellite detections. A point marks the centre of a hot pixel
 - **Expired** means three hours have elapsed since retrieval, including the cutoff instant. This is a local review policy. An observation can be much older than the retrieval. Check both dates. A clock earlier than retrieval is uncertain. The snapshot remains viewable offline. Printing, embedding and redistribution require another reviewed Add when stale or the clock is uncertain. Normal edition and attribution checks also apply.
 - **Throttled** means wait until the stated retry time. NASA counts up to 5,000 transactions per ten minutes and one request may cost several. The local pilot reserves one whole ten-minute interval per request across its running process. A longer server Retry-After wins. Local reservations do not coordinate multiple processes, other clients or restarts. Provider limits still apply.
 
-Use `carto --offline catalog firms firms.viirs-noaa20-1d` to inspect a window. Add `--package Map.bcarto --layer LAYER_ID` with that layer's exact product to check its dates. With the Assistant, “Show recent fires here” requests an offline proposal. The user controls account selection and Add.
+Use `carto catalog firms firms.viirs-noaa20-1d` to inspect a window offline. Add `--package Map.bcarto --layer LAYER_ID` with that layer's exact product to check its dates. With the Assistant, “Show recent fires here” requests an offline proposal. The user controls account selection and Add.
 
 ## Credit and retention
 
