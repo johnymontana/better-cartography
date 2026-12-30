@@ -129,7 +129,7 @@ private struct StudioMapImage: NSViewRepresentable {
     func updateNSView(_ view: NSImageView, context: Context) { view.image = image }
 }
 
-private struct StudioPagePreview: View {
+struct StudioPagePreview: View {
     let engine: Engine
     let request: LayoutPageDrawRequest
     @State private var problem: String?

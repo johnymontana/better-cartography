@@ -81,6 +81,11 @@ final class RouteProfileModel: Identifiable {
     let routes, rasters: [LayerSummary]
     var document: MapDocument { layout.document }
     private let layout: LayoutWorkspaceModel
+    private let observed: SpecialistSelection
+    var targetIsCurrent: Bool {
+        observed.matches(layout, history: history, revision: revision)
+    }
+
     private let history: DocumentLifecycleControl
     private let revision: UInt64
     private(set) var saved: Saved?
@@ -103,6 +108,7 @@ final class RouteProfileModel: Identifiable {
 
     init(layout: LayoutWorkspaceModel, pageID: String) {
         self.layout = layout
+        self.observed = SpecialistSelection(layout)
         let engine = layout.document.engine
         history = engine.documentLifecycleControl()
         revision = engine.revision()
@@ -130,13 +136,25 @@ final class RouteProfileModel: Identifiable {
         } catch { fail(error) }
     }
 
+    private(set) var invalidFields: Set<String> = []
+
+    func editNumber(_ text: String, field: String, path: WritableKeyPath<Request, Double>) {
+        guard let value = Double(text.trimmingCharacters(in: .whitespaces)), value.isFinite, value > 0 else {
+            invalidFields.insert(field)
+            stop()
+            return
+        }
+        invalidFields.remove(field)
+        request[keyPath: path] = value
+    }
+
     var canPreview: Bool {
-        !preparing && saved?.manualEdits != true &&
+        targetIsCurrent && invalidFields.isEmpty && !preparing && saved?.manualEdits != true &&
         routes.contains { $0.id == request.source.route } && rasters.contains { $0.id == request.source.dem } &&
         !request.source.keyColumn.isEmpty && !request.source.key.isEmpty
     }
 
-    var canApply: Bool { review != nil && !preparing && errorMessage == nil }
+    var canApply: Bool { targetIsCurrent && invalidFields.isEmpty && review != nil && !preparing && errorMessage == nil }
 
     func preview() async {
         guard canPreview, !Task.isCancelled else { return }
@@ -161,7 +179,7 @@ final class RouteProfileModel: Identifiable {
             } onCancel: { work.cancel() }
             guard generation == self.generation else { return }
             guard !Task.isCancelled else { stop(); return }
-            guard !history.isClosed(), revision == engine.revision(),
+            guard targetIsCurrent, revision == engine.revision(),
                   incarnation == engine.documentLifecycleControl().incarnationId() else {
                 stop()
                 errorMessage = "The document changed. Close and reopen Route Profile."
@@ -186,6 +204,7 @@ final class RouteProfileModel: Identifiable {
 
     @discardableResult
     func apply() -> Bool {
+        guard targetIsCurrent else { stop(); errorMessage = SpecialistSelection.stale; return false }
         guard canApply, let job else { return false }
         let document = layout.document
         var group = ""
@@ -216,6 +235,7 @@ final class RouteProfileModel: Identifiable {
 
     @discardableResult
     func detach() -> Bool {
+        guard targetIsCurrent else { stop(); errorMessage = SpecialistSelection.stale; return false }
         guard let saved, !preparing else { return false }
         stop()
         let document = layout.document

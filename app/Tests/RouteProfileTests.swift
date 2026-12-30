@@ -69,6 +69,10 @@ struct RouteProfileTests {
         model.stop()
         #expect(!model.canApply)
         await model.preview()
+        model.editNumber("50x", field: "Interval", path: \.source.intervalM)
+        #expect(!model.canPreview && !model.canApply && model.review == nil)
+        model.editNumber("50", field: "Interval", path: \.source.intervalM)
+        await model.preview()
         let applied = group(manager) { model.apply() }
         try #require(applied, "\(model.errorMessage ?? "Cannot insert")")
         #expect(manager.undoActionName == "Add Route Profile")
@@ -81,6 +85,14 @@ struct RouteProfileTests {
         refresh.request.chart.sizePt = [420, 208]
         await refresh.preview()
         #expect(refresh.review?.report.metrics.lengthM == sample.report.metrics.lengthM)
+        let stale = RouteProfileModel(layout: layout, pageID: page.id)
+        await stale.preview()
+        try #require(stale.canApply)
+        let unchanged = document.engine.revision()
+        layout.setSelection([])
+        #expect(!stale.canApply && !stale.apply() && !stale.detach())
+        #expect(stale.errorMessage != nil && document.engine.revision() == unchanged)
+        layout.setSelection([item.id])
         let changed = group(manager) { refresh.apply() }
         try #require(changed, "\(refresh.errorMessage ?? "Cannot refresh")")
         #expect(layout.selection.items.first?.id == item.id)
