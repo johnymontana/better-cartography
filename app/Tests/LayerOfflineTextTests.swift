@@ -22,6 +22,20 @@ struct LayerOfflineTextTests {
         Self.notPinned.replacingOccurrences(of: old, with: new)
     }
 
+    @Test func unavailableInputsDifferFromOfflineCopyGaps() throws {
+        var row = try layer(Self.notPinned)
+        let gap = CatalogOfflineGap(location: nil, code: "missing_in_package", reason: "not pinned yet")
+        row.sourcePinning = .partial(files: 1, bytes: 123, gaps: [gap])
+        #expect(LayerSourceNotice(row)?.unavailable == false)
+        row.sourcePinning = .notPinned(pinnable: 1, bytesEstimate: .init(value: 10, reason: nil), gaps: [gap])
+        #expect(LayerSourceNotice(row)?.text.contains("not pinned yet") == true)
+        row.sourcePinning = .notApplicable
+        row.linkedFiles = ["/unavailable/dem.tif"]
+        #expect(LayerSourceNotice(row, readable: { _ in false })?.unavailable == true)
+        row.linkedFiles = ["https://example.invalid/tile"]
+        #expect(LayerSourceNotice(row, readable: { _ in false }) == nil)
+    }
+
     @Test func aCatalogLayerIsReadyWithItsCoveredAreaAndPinnableFiles() throws {
         let r = try layer(Self.notPinned)
         #expect(r.state == .offline)

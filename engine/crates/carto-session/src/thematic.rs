@@ -1,6 +1,7 @@
 //! Previewed classification on an immutable read snapshot. The native
 //! inspector retains a prepared edit. CLI and local tools replay the exact
 //! recipe and compare the review before acquiring command admission.
+mod studio;
 use crate::{
     Session, SessionError, ValidationProblem, constraint_edits::EditIntent, package_io, style_patch,
 };
@@ -285,14 +286,46 @@ impl ThematicCapture {
         if cancel.load(Ordering::Acquire) {
             return Err(SessionError::Cancelled);
         }
-        let prepared = self.prepare_inner(cancel.clone());
+        let prepared = self.prepare_inner(cancel.clone(), None);
         if cancel.load(Ordering::Acquire) {
             return Err(SessionError::Cancelled);
         }
         prepared
     }
 
-    fn prepare_inner(self, cancel: Arc<AtomicBool>) -> Result<PreparedThematic, SessionError> {
+    /// Extra native metadata never widens the portable Preview contract.
+    pub fn prepare_studio(
+        self,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<(PreparedThematic, String), SessionError> {
+        #[derive(serde::Serialize)]
+        struct Report<'a> {
+            #[serde(flatten)]
+            preview: &'a Preview,
+            #[serde(flatten)]
+            detail: studio::Details,
+        }
+        let mut detail = studio::Details::default();
+        let prepared = self.prepare_inner(cancel.clone(), Some(&mut detail));
+        if cancel.load(Ordering::Acquire) {
+            return Err(SessionError::Cancelled);
+        }
+        let prepared = prepared?;
+        let report = serde_json::to_string(&Report {
+            preview: prepared.preview(),
+            detail,
+        })?;
+        Ok((prepared, report))
+    }
+
+    fn prepare_inner(
+        self,
+        cancel: Arc<AtomicBool>,
+        detail: Option<&mut studio::Details>,
+    ) -> Result<PreparedThematic, SessionError> {
+        if cancel.load(Ordering::Acquire) {
+            return Err(SessionError::Cancelled);
+        }
         let layer = self
             .project
             .layer(self.id)
@@ -349,7 +382,14 @@ impl ThematicCapture {
         let snapshot = self
             .database
             .prepare_cancellable(&control, "classification")?;
-        let rows = data::read(&snapshot, table, &self.spec, density.as_ref(), &cancel)?;
+        let data::Observations { rows, ids } = data::read_observations(
+            &snapshot,
+            table,
+            &self.spec,
+            density.as_ref(),
+            &cancel,
+            detail.is_some(),
+        )?;
         snapshot.validate()?;
         drop(snapshot);
         let (classes, summary) = thematic::estimate(&self.spec, &rows, &cancel).map_err(invalid)?;
@@ -416,6 +456,9 @@ impl ThematicCapture {
         );
         check.apply(&mut candidate)?;
         candidate.refresh_schema_version();
+        if let Some(detail) = detail {
+            *detail = studio::details(&candidate, self.id, &binding, &rows, ids, &cancel)?;
+        }
         if !package_io::fits_after_import(candidate)? {
             return Err(invalid(
                 "The resulting style exceeds the package's project metadata limit.",
@@ -569,6 +612,29 @@ mod tests {
                 json!({"layer_id":id,"spec":next}),
             );
             assert_eq!(p["summary"]["counts"], json!(counts));
+            let (_, prepared) = s
+                .capture_thematic(&id, serde_json::from_value(next).unwrap())
+                .unwrap()
+                .prepare_studio(Arc::default())
+                .unwrap();
+            let studio: Value = serde_json::from_str(&prepared).unwrap();
+            assert_eq!(studio["legends"][0]["page"], "Poster");
+            assert_eq!(studio["legends"][0]["id"], *node);
+            assert!(
+                studio["legends"][0]["name"]
+                    .as_str()
+                    .is_some_and(|value| !value.trim().is_empty())
+            );
+            assert!(
+                studio["legends"][0]["entries"][0]["label"]
+                    .as_str()
+                    .unwrap()
+                    .contains("homes")
+            );
+            assert_eq!(studio["members"][0].as_array().unwrap().len(), counts[0]);
+            assert_eq!(studio["members"][1].as_array().unwrap().len(), counts[1]);
+            assert_eq!(studio["summary"], p["summary"]);
+            assert_eq!(s.project_json().unwrap(), before);
             let sample = p["sizes"]["entries"][0]["value"].as_f64().unwrap();
             assert_eq!(sample, if policy == "fixed" { 2. } else { 202. });
             assert!(matches!(
@@ -580,6 +646,36 @@ mod tests {
             ));
             assert_eq!(s.project_json().unwrap(), before);
         }
+    }
+
+    #[test]
+    fn an_imported_rowid_never_impersonates_feature_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("areas.geojson");
+        let features: Vec<_> = [(7, 1), (7, 2)].into_iter().map(|(key,n)|json!({
+            "type":"Feature","properties":{"rowid":key,"area":n},"geometry":{"type":"Point","coordinates":[1,2]}
+        })).collect();
+        std::fs::write(
+            &path,
+            json!({"type":"FeatureCollection","features":features}).to_string(),
+        )
+        .unwrap();
+        let mut session = Session::new("Areas");
+        let id = session.import_vector(&path, None).unwrap().id;
+        let spec: ThematicSpec = serde_json::from_value(json!({
+            "value_sql":"area","method":"manual","classes":2,"breaks":[2.0],"units":"km²",
+            "low":"#abc","high":"#456","null_color":"#999","invalid_color":"#ccc"
+        }))
+        .unwrap();
+        let portable = session.thematic_preview(&id, spec.clone()).unwrap();
+        assert_eq!(portable.summary.counts, vec![1, 1]);
+        let (native, text) = session
+            .capture_thematic(&id, spec)
+            .unwrap()
+            .prepare_studio(Arc::default())
+            .unwrap();
+        assert_eq!(native.preview(), &portable);
+        assert!(serde_json::from_str::<Value>(&text).unwrap()["members"].is_null());
     }
 
     #[test]
