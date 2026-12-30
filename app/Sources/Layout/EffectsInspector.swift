@@ -96,12 +96,23 @@ struct EffectsInspector: View {
                 Text("Effects apply to features and imagery. Map labels draw above them.")
                     .font(.callout).foregroundStyle(.secondary)
             }
+            if case .artwork = target {
+                Label("Page artwork · Effects (\(record.effects.count))", systemImage: "square.stack.3d.up")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             Picker("Effect stack", selection: $selected) {
                 Text("Add an effect").tag("")
                 ForEach(Array(record.effects.enumerated()), id: \.element.id) { i, row in
                     Text("\(i + 1). " + title(row.kind.type) + (row.enabled ? "" : " (off)")).tag(row.id)
                 }
-            }.onChange(of: selected) { _, id in load(id) }
+            }
+            .onAppear {
+                if case .artwork = target, let first = record.effects.first, selected.isEmpty {
+                    selected = first.id
+                    load(first.id)
+                }
+            }
+            .onChange(of: selected) { _, id in load(id) }
             Form {
                 if selected.isEmpty {
                     Picker("Effect", selection: $kind) {
@@ -113,7 +124,14 @@ struct EffectsInspector: View {
                     TextField("Size (pt)", text: $size)
                     TextField("Choke (0–1)", text: $choke)
                     TextField("Opacity (0–1)", text: $opacity)
-                    TextField("Color (hex)", text: $color, prompt: Text("Keep current ink"))
+                    if let existing = record.effects.first(where: { $0.id == selected })?.kind.color {
+                        let ink = LayoutInk(existing)
+                        if ink.mode != "RGB" || ink.profile != nil {
+                            Text(color.isEmpty ? "Keeping \(ink.mode) · \(ink.label)" : "Replace \(ink.mode) with local RGB")
+                                .font(.caption)
+                        }
+                    }
+                    TextField("Local RGB (hex)", text: $color, prompt: Text("Keep current ink"))
                     Picker("Blend", selection: $blend) {
                         ForEach(BlendModes.all, id: \.self) { Text(BlendModes.title($0)).tag($0) }
                     }
@@ -123,6 +141,8 @@ struct EffectsInspector: View {
                     }
                 }
             }
+            .formStyle(.grouped)
+            .frame(minHeight: 152, idealHeight: 278, maxHeight: 324)
             if let failure { Text(failure).foregroundStyle(.red).textSelection(.enabled) }
             HStack {
                 if !selected.isEmpty { Button("Remove") { submit(remove: true) } }
