@@ -112,6 +112,16 @@ struct LayoutPageCanvas: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if let session = model.returnToPrint, let check = session.check, !check.review.owner.isClosed() {
+                HStack {
+                    Button("Return to Preflight") { model.resumePreflight() }
+                    Text(check.finding?.message ?? "Recheck the current document.").lineLimit(1)
+                    Spacer()
+                    Button { model.returnToPrint = nil } label: {
+                        Label("Dismiss return to Preflight", systemImage: "xmark").labelStyle(.iconOnly)
+                    }.buttonStyle(.plain)
+                }.controlSize(.small).padding(8).background(.bar)
+            }
             if let page = model.selectedPage {
                 StudioPageBar(model: model, page: page, custom: { addingCustom = true })
                 Group {

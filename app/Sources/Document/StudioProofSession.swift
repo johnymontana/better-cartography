@@ -26,6 +26,8 @@ final class StudioProofSession {
     }
     private var previousMask = Set<String>()
     private var previousOverprint = false
+    var check: StudioPreflight?
+    var showPreflight = false
     var proofPair = false
     var inspectDocument = false
     var vision = StudioVision.normal

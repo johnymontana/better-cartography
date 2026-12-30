@@ -239,6 +239,8 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     func refuse(_ panel: String) {
         refusedComposition = panel == "text"
         transitionRefusal = switch panel {
+        case "stalePrint": "Reopen Preflight and recheck linked sources before exporting."
+        case "checkingPrint": "Checking print settings. Open Export Pages when the check finishes."
         case "text": "Finish or cancel text composition before changing panels."
         case "table": "Finish the table filter first. Press Return to apply or Escape in the filter to revert."
         case "Layout" where layoutWorkspace?.model.textDraft != nil:
@@ -958,7 +960,10 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
             return clipboardModel?.canPasteArtwork == true
         }
         if item.action == #selector(exportPages(_:)) { return canExportPages }
-        if item.action == #selector(exportMap(_:)) { return canExportMapOrPages }
+        if item.action == #selector(exportMap(_:)) {
+            item.title = fileExportRoute == .map ? "Export Map…" : "Export Pages…"
+            return canExportMapOrPages
+        }
         if item.action == #selector(askAssistant(_:)) || item.action == #selector(showAssistant(_:)) {
             return acceptsAsk
         }
