@@ -67,7 +67,8 @@ final class MapCanvasViewController: NSViewController {
     override func loadView() {
         let v = MapCanvasView(frame: NSRect(x: 0, y: 0, width: 900, height: 600), device: CanvasGPU.device)
         v.delegate = renderer
-        v.onCancelLabelGesture = { [weak self] in self?.cancelLabelGesture() == true }
+        v.permitsInput = { [weak self] in self?.allowsInput == true }
+        v.onCancelLabelGesture = { [weak self] in self?.cancelCanvasGesture() == true }
         v.onProposalEscape = { [weak self] in
             guard let self else { return false }
             // A mounted canvas shares its actual window's shell/editor Escape
@@ -101,14 +102,27 @@ final class MapCanvasViewController: NSViewController {
                                      bar.widthAnchor.constraint(lessThanOrEqualTo:v.widthAnchor,constant:-20)])
         bar.isHidden = true; anchorBar = bar
         v.onAnchorDown = { [weak self] p in
-            guard let self, !gestureActive, !document.proposalModel.hasComparison,
+            guard let self, !gestureActive, allowsInput,
                   let surface = anchorSurface, settledAnchorSurface == surface else { return }
             anchorEditor.activate(surface); anchorEditor.down(p)
         }
-        v.onAnchorDrag = { [weak self] p in self?.anchorEditor.drag(to:p) }
-        v.onAnchorUp = { [weak self] p in self?.anchorEditor.up(at:p) }
+        v.onAnchorDrag = { [weak self] p in
+            guard let self, allowsInput else { _ = self?.anchorEditor.cancel(); return }
+            anchorEditor.drag(to: p)
+        }
+        v.onAnchorUp = { [weak self] p in
+            guard let self, allowsInput else { _ = self?.anchorEditor.cancel(); return }
+            anchorEditor.up(at: p)
+        }
         v.onAnchorEscape = { [weak self] in self?.anchorEditor.cancel() == true }
-        v.onChooseAnchors = { [weak self] in self?.setAnchorsMode() }
+        v.onChooseAnchors = { [weak self] in
+            guard let self, self.acceptsToolKey else { return }
+            self.setAnchorsMode()
+        }
+        v.onChoosePan = { [weak self] in
+            guard let self, self.acceptsToolKey else { return }
+            self.setLabelsMode(false)
+        }
         let resourceStatus = CanvasResourceStatusView()
         v.addSubview(resourceStatus)
         NSLayoutConstraint.activate([
@@ -122,24 +136,28 @@ final class MapCanvasViewController: NSViewController {
         renderer.onResourceStatus = { [weak resourceStatus] in resourceStatus?.update($0) }
         let editor = CanvasLabelEditor(document: document, overlay: overlay)
         labelEditor = editor
+        editor.permitsInput = { [weak self] in self?.allowsInput == true }
         v.onLabelMouseDown = { [weak self, weak editor] point, clicks in
-            guard self?.document.proposalModel.hasComparison == false else { editor?.suspend(); return }
+            guard self?.allowsInput == true else { editor?.cancelDrag(); return }
             editor?.mouseDown(at: point, clickCount: clicks)
         }
         v.onLabelMouseDragged = { [weak self, weak editor] point, shift in
-            guard self?.document.proposalModel.hasComparison == false else { editor?.suspend(); return }
+            guard self?.allowsInput == true else { editor?.cancelDrag(); return }
             editor?.mouseDragged(to: point, shift: shift)
         }
         v.onLabelMouseUp = { [weak self, weak editor] point, shift in
-            guard self?.document.proposalModel.hasComparison == false else { editor?.suspend(); return }
+            guard self?.allowsInput == true else { editor?.cancelDrag(); return }
             editor?.mouseUp(at: point, shift: shift)
         }
         v.labelContextMenu = { [weak self, weak editor] point in
-            guard self?.document.proposalModel.hasComparison == false else { return nil }
+            guard self?.allowsInput == true else { return nil }
             return editor?.contextMenu(at: point)
         }
         v.onClearLabelSelection = { [weak editor] in editor?.clearSelection() }
-        v.onToggleLabels = { [weak self] in self?.toggleLabels(nil) }
+        v.onToggleLabels = { [weak self] in
+            guard let self, self.acceptsToolKey else { return }
+            self.toggleLabels(nil)
+        }
         renderer.onUnsettledFrame = { [weak self, weak editor] in
             editor?.suspend(); self?.settledAnchorSurface = nil; self?.anchorEditor.suspendCanvasFrame()
         }
@@ -162,7 +180,10 @@ final class MapCanvasViewController: NSViewController {
         }
         v.onPan = { [weak self] dx, dy in self?.pan(dx: dx, dy: dy) }
         v.onMagnify = { [weak self] delta, point in self?.magnify(by: delta, at: point) }
-        v.onGestureEnd = { [weak self] in self?.commitExtent() }
+        v.onGestureEnd = { [weak self] in
+            guard let self, gestureActive else { return }
+            if allowsInput { commitExtent() } else { cancelCanvasGesture() }
+        }
         let assistantOverlay = AgentCanvasOverlayHostingView(rootView: AgentCanvasOverlay(document: document, presentation: composerPresentation))
         assistantOverlay.frame = v.bounds
         assistantOverlay.autoresizingMask = [.width, .height]
@@ -216,10 +237,21 @@ final class MapCanvasViewController: NSViewController {
 
     var hasActiveCanvasGesture: Bool { gestureActive || hasActiveLabelGesture }
     var hasActiveLabelGesture: Bool { labelEditor?.hasActiveGesture == true || anchorEditor.hasDrag }
+    @discardableResult func cancelCanvasGesture() -> Bool {
+        if gestureActive {
+            canvas?.cancelPendingGesture()
+            gestureActive = false
+            extent = committedExtent
+            redraw()
+            return true
+        }
+        return cancelLabelGesture()
+    }
+
     func cancelLabelGesture() -> Bool {
         if anchorEditor.hasDrag { return anchorEditor.cancel() }
         guard labelEditor?.hasActiveGesture == true else { return false }
-        labelEditor?.suspend(); return true
+        labelEditor?.cancelDrag(); return true
     }
 
     /// Follow the engine after every refresh of the document state.
@@ -296,7 +328,20 @@ final class MapCanvasViewController: NSViewController {
         onLabelsModeChanged?(false)
     }
 
-    @IBAction func toggleLabels(_ sender: Any?) { setLabelsMode(!labelsMode) }
+    private var studioWindow: MapWindowController? { viewIfLoaded?.window?.windowController as? MapWindowController }
+    private var allowsInput: Bool {
+        if let owner = studioWindow { return owner.canvas === self && owner.allowsCanvasInput }
+        return !document.proposalModel.hasComparison && !document.engine.documentLifecycleControl().isClosed()
+    }
+
+    private var acceptsToolKey: Bool {
+        guard let owner = studioWindow else { return true }
+        return owner.canvas === self && owner.allowsCanvasTool && !(owner.window?.firstResponder is NSText)
+    }
+    @IBAction func toggleLabels(_ sender: Any?) {
+        if let owner = studioWindow, !owner.allowsCanvasTool { return }
+        setLabelsMode(!labelsMode)
+    }
 
     func setLabelsMode(_ enabled: Bool) {
         guard !document.proposalModel.hasComparison else { return }
@@ -328,7 +373,7 @@ final class MapCanvasViewController: NSViewController {
     }
 
     private func pan(dx: CGFloat, dy: CGFloat) {
-        guard !document.proposalModel.hasComparison else { resetComparisonViewport(); return }
+        guard allowsInput else { cancelCanvasGesture(); return }
         let shown = shownExtent
         let s = unitsPerPoint(shown)
         gestureActive = true
@@ -338,7 +383,7 @@ final class MapCanvasViewController: NSViewController {
     }
 
     private func magnify(by delta: CGFloat, at point: CGPoint) {
-        guard !document.proposalModel.hasComparison else { resetComparisonViewport(); return }
+        guard allowsInput else { cancelCanvasGesture(); return }
         gestureActive = true
         zoom(factor: 1.0 / (1.0 + Double(delta)), at: point)
     }
@@ -385,6 +430,7 @@ final class MapCanvasViewController: NSViewController {
     }
 
     @IBAction func zoomToFit(_ sender: Any?) {
+        if let owner = studioWindow, !owner.allowsViewportCommand || owner.isLayoutVisible { return }
         guard !document.proposalModel.hasComparison else { resetComparisonViewport(); return }
         do {
             let admission = try document.beginNativeEngineEdit()
@@ -420,11 +466,13 @@ final class MapCanvasViewController: NSViewController {
     }
 
     @IBAction func zoomIn(_ sender: Any?) {
+        if let owner = studioWindow, !owner.allowsViewportCommand || owner.isLayoutVisible { return }
         zoom(factor: 0.5, at: CGPoint(x: view.bounds.midX, y: view.bounds.midY))
         commitExtent(actionName: "Zoom In")
     }
 
     @IBAction func zoomOut(_ sender: Any?) {
+        if let owner = studioWindow, !owner.allowsViewportCommand || owner.isLayoutVisible { return }
         zoom(factor: 2.0, at: CGPoint(x: view.bounds.midX, y: view.bounds.midY))
         commitExtent(actionName: "Zoom Out")
     }
@@ -511,4 +559,10 @@ final class MapCanvasViewController: NSViewController {
         canvas.scrollWheel(with: event)
     }
     #endif
+}
+
+extension MapCanvasViewController: NSMenuItemValidation {
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        studioWindow?.validateCanvasCommand(item) ?? true
+    }
 }

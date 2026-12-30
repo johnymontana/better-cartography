@@ -20,6 +20,9 @@ recovery and reopening a copied sample package through the isolated recent-docum
 It saves a fresh Tetons map in Workbench, forks it in Drawing Board, reverts the child
 and saves again in Proof Room. Duplicate and both reopened files must preserve distinct
 identities and layer names. The original project bytes must stay unchanged.
+The command check uses the View menu, types into the label sheet and checks its own
+Undo. It cancels one placement before committing another and traverses Move Label
+with the document’s Undo manager.
 It tests the Rivers SQL draft and insertion range at outer widths of 1100, 1099, 900,
 899 and 800 points, including a 500-point window height and expansion to 1280.
 It also edits the Rivers stroke width, checks the complete engine rule before and after
