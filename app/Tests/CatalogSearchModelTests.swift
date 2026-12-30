@@ -282,6 +282,29 @@ struct CatalogSearchModelTests {
     }
 
     /// The single Add call site hands on the plan exactly as the engine sent it.
+    @Test func activityReopensOriginalDatasetWithoutSendingAnotherRequest() async throws {
+        let client = RecordingCatalogClient(), launcher = RecordingLauncher()
+        let (model, document) = model(client, launcher: launcher)
+        defer { document.close() }
+        let dataset = "natural-earth.ne_110m_admin_0_countries"
+        model.select(dataset)
+        await model.settle()
+        model.layerName = "Original countries"
+        await model.settle()
+        let id = try #require(model.add())
+        model.select("fixture.places")
+        await model.settle()
+        guard case .dataset(let inputs) = document.studioActivity.review(for: id) else {
+            Issue.record("Expected reviewed acquisition inputs"); return
+        }
+        model.review(inputs)
+        #expect(model.planJSON == nil)
+        await model.settle()
+        #expect(model.selectedDatasetId == dataset && model.layerName == "Original countries")
+        #expect(model.plan?.datasetId == dataset)
+        #expect(launcher.planIds.count == 1)
+    }
+
     @Test func addPassesThePlanBytesToTheLauncher() async throws {
         let client = RecordingCatalogClient(), launcher = RecordingLauncher()
         let (model, document) = model(client, launcher: launcher)
