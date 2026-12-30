@@ -383,6 +383,10 @@ final class LayerOfflineModel {
     /// in `refusal` for the section to show.
     func prepare() {
         guard let document, live == nil else { return }
+        guard !document.isLocked, !document.state.isLocked(layerID) else {
+            refusal = "Unlock the map and layer before preparing source files."
+            return
+        }
         do {
             let id = switch operation {
             case .catalog: try document.engine.catalogOfflineRun(layerId: layerID, idempotencyKey: nil)
@@ -480,6 +484,11 @@ struct LayerOfflineSection: View {
     /// copies its remote DEM into the map.
     var operation: LayerOfflineModel.Operation = .catalog
     var hasSubset = false
+    var locations: [String] = []
+    var credential: CatalogCredentialRef = .none
+    var missingLink = false
+    @State private var confirming = false
+    @State private var reviewedKey: String?
 
     @State private var model: LayerOfflineModel?
     @State private var report: CatalogLayerOfflineReadiness?
@@ -491,7 +500,7 @@ struct LayerOfflineSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let report {
+            if let report, report.layerId == layerID {
                 rows(report)
             } else if let error {
                 Label(error, systemImage: "exclamationmark.triangle")
@@ -506,44 +515,60 @@ struct LayerOfflineSection: View {
             }
             model?.attach()
             model?.clearRefusal()
-            load()
+            await load()
         }
+        .onChange(of: key) { confirming = false; reviewedKey = nil }
         .onDisappear { model?.detach() }
     }
 
-    private func load() {
+    private func load() async {
+        let token = key
+        let id = layerID
+        let engine = document.engine
+        report = nil
+        error = nil
         do {
-            let json = try document.engine.catalogOfflineReadiness(layerId: layerID)
-            report = try CatalogJSON.decode(CatalogOfflineReport.self, from: json).layers.first
-            error = nil
+            let value = try await Task.detached {
+                let json = try engine.catalogOfflineReadiness(layerId: id)
+                return try CatalogJSON.decode(CatalogOfflineReport.self, from: json).layers.first { $0.layerId == id }
+            }.value
+            guard !Task.isCancelled, token == key else { return }
+            report = value
+            if value == nil { error = "No offline report for this layer." }
         } catch {
-            report = nil
+            guard !Task.isCancelled, token == key else { return }
             self.error = CatalogText.message(error)
         }
     }
 
     @ViewBuilder private func rows(_ r: CatalogLayerOfflineReadiness) -> some View {
-        LabeledContent("Offline") {
-            Text(LayerOfflineText.offline(r)).multilineTextAlignment(.trailing).textSelection(.enabled)
+        Divider()
+        StudioHeading("Offline coverage")
+        StudioSourceRow("Working layer", StudioSourceText.availability(r, missing: missingLink))
+        if let source = r.tileSource {
+            StudioSourceRow("Display tiles", source)
+            if !r.linkedFiles.isEmpty {
+                Text("Keep the linked archive available. Its bounds may include gaps.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
-        .font(.callout)
         if let delivery = r.mapDelivery {
-            LabeledContent("Display") { Text(verbatim: delivery).multilineTextAlignment(.trailing) }
-                .font(.callout)
-            Button("Check Offline Status") { load() }
+            StudioSourceRow("Display", delivery)
+            Button("Check Offline Status") { Task { await load() } }
                 .help("Check this copy and its coverage locally. No tiles are downloaded.")
         }
         if let files = LayerOfflineText.sourceFiles(r) {
-            LabeledContent("Source files") {
-                Text(files).multilineTextAlignment(.trailing).textSelection(.enabled)
-            }
-            .font(.callout)
+            StudioSourceRow("Source files", files)
+        }
+        Text(StudioSourceText.scope(r)).font(.caption).foregroundStyle(.secondary)
+        ForEach(Array(r.linkedFiles.enumerated()), id: \.offset) { _, file in
+            StudioSourceRow("External file", URL(fileURLWithPath: file).lastPathComponent)
         }
         ForEach(Array(LayerOfflineText.gaps(r).enumerated()), id: \.offset) { _, line in
             Label(line, systemImage: "exclamationmark.circle")
                 .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
         }
-        if operation == .catalog, hasSubset || LayerOfflineText.sourceFiles(r) != nil {
+        if operation == .catalog, hasSubset || r.mapDelivery != nil || LayerOfflineText.sourceFiles(r) != nil {
             job(r)
         } else if operation == .terrain,
                   LayerOfflineText.canPrepareTerrain(r) || model?.live != nil || model?.last != nil {
@@ -594,6 +619,11 @@ struct LayerOfflineSection: View {
                 Label(LayerOfflineText.refusal(refusal), systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.red).textSelection(.enabled)
             }
+            let local = hasSubset || r.mapDelivery != nil
+            let unresolved = !local && StudioSourceText.hosts(locations).isEmpty
+            if canPrepare(r) && unresolved {
+                Text("The download destination is unavailable. Check the source before preparing it.").font(.caption)
+            }
             HStack {
                 if let last = model?.last, model?.refusal == nil {
                     Text(outcome(last)).font(.caption)
@@ -601,10 +631,28 @@ struct LayerOfflineSection: View {
                         .textSelection(.enabled)
                 }
                 Spacer()
-                Button(hasSubset ? "Verify Local Subset" : "Prepare Offline") { model?.prepare() }
+                Button(local ? (hasSubset ? "Verify Local Subset" : "Verify Local Image") : "Prepare Offline…") {
+                    guard r == report, model?.layerID == r.layerId, layerID == r.layerId, canPrepare(r) else { return }
+                    if local {
+                        model?.prepare()
+                        return
+                    }
+                    reviewedKey = key
+                    confirming = true
+                }
                 .controlSize(.small)
-                .disabled(!canPrepare(r))
+                .disabled(unresolved || !canPrepare(r) || document.isLocked || document.state.isLocked(layerID))
                 .help(prepareHelp(r))
+                .alert("Prepare \(r.layerName) offline?", isPresented: $confirming) {
+                    Button("Download") {
+                        guard !local, !unresolved, reviewedKey == key, r == report, model?.layerID == r.layerId,
+                              layerID == r.layerId, canPrepare(r) else { return }
+                        model?.prepare()
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text(StudioSourceText.disclosure(r, locations: locations, credential: credential))
+                }
             }
         }
     }
