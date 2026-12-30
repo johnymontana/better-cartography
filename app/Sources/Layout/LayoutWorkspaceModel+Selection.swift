@@ -26,7 +26,7 @@ extension LayoutWorkspaceModel {
         guard let page = selectedPage else { return [] }
         let key = "\(page.id)#\(document.state.pageGeneration)"
         if let cached = cachedItems, cached.key == key { return cached.items }
-        let items = (try? document.engine.artList(pageId: page.id)).map(LayoutArtItem.decodeList) ?? []
+        let items = (try? document.engine.artInspectorListNative(pageId: page.id)).map(LayoutArtItem.decodeList) ?? []
         cachedItems = (key, items)
         return items
     }

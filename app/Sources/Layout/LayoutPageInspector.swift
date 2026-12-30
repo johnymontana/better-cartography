@@ -42,6 +42,9 @@ struct LayoutPageInspector: View {
                     }
                 }
                 if model.selectedText == nil && !model.typographyDraftPending {
+                    if let scope = model.pathScope {
+                        StudioPathInspector(model: model, scope: scope)
+                    }
                     if let item = model.selection.items.first, model.selection.items.count == 1,
                        let shape = item.shape, let origin = model.gestureOrigin() {
                         LayoutShapeInspector(model: model, item: item, shape: shape, origin: origin).id("shape-\(item.id)")
