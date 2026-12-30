@@ -498,6 +498,20 @@ struct AgentRunnerTests {
         #expect(summary.toolCompletions.isEmpty)
     }
 
+    @Test func exhaustedHistoryOffersRecoveryAtTheRunnerBoundary() async throws {
+        let fixture = try await Self.harness([])
+        let stream = fixture.runner.subscribe()
+        let history = Transcript(entries: [
+            .prompt(.init(id: "previous", segments: [.text(.init(id: "text", content: "Keep the rivers."))]))
+        ])
+        _ = try await fixture.runner.start(goal: "Keep the label", profile: Self.profile,
+            limits: AgentRunLimits(contextTokens: 2, reservedOutputTokens: 1), history: history)
+        let (summary, _) = try await Self.ended(stream)
+        #expect(summary.stage == .failed)
+        #expect(summary.message.contains(ProviderError.contextRecovery))
+        #expect(summary.toolCompletions.isEmpty)
+    }
+
     @Test func invalidAndLegacyProfileLimitsAreHandledExplicitly() async throws {
         let fixture = try await Self.harness([])
         await #expect(throws: AgentRunnerError.invalidLimits) {
@@ -902,6 +916,25 @@ struct AgentRunnerTests {
                 _ = try await runner.resume(interruptedRunID: id, profile: Self.profile, explicitlyRequested: true)
             }
         }
+    }
+
+    @Test func explicitResumeRejectsPrivateFirmsGoalsIncludingConversationFallback() async throws {
+        let fixture = try await Self.harness([])
+        let conversation = try fixture.store.createConversation(title: "Private link")
+        let request = "Show /api/country/csv/fixture-only/VIIRS_NOAA20_NRT/USA/1"
+        let runner = AgentRunner(documentID: fixture.host.documentID(), host: fixture.host, coordinator: fixture.coordinator,
+                                 store: fixture.store, conversationID: conversation)
+        ConversationFixtureScope.current?.track(runner, coordinator: fixture.coordinator)
+        for goal: String? in [request, nil] {
+            let id = try fixture.store.beginRun(conversationID: conversation, model: Fixtures.textIdentity,
+                                                goal: goal, baseRevision: 0)
+            try fixture.store.endRun(id, state: .interrupted, finalRevision: 0, transcript: nil)
+            #expect(fixture.store.allowsGenericResume(id))
+            await #expect(throws: AgentRunnerError.recoveryRequiresInspection) {
+                _ = try await runner.resume(interruptedRunID: id, profile: Self.profile, explicitlyRequested: true)
+            }
+        }
+        #expect(fixture.store.runs(conversationID: conversation).count == 2)
     }
 
     @Test func explicitResumeRejectsRecoveredUnknownEffects() async throws {

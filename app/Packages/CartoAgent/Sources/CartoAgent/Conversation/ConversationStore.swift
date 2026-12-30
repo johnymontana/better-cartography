@@ -4,6 +4,14 @@ import Foundation
 import FoundationModels
 import Synchronization
 
+private extension SQLRow {
+    // Old stores can contain FIRMS credentials in text, nested tool JSON
+    // and transcripts. Protect readers without changing the original file.
+    func historyText(_ column: String) -> String? {
+        string(column).map(DiagnosticsRedactor.redactFirms)
+    }
+}
+
 /// One document's local conversation history (#324): a SQLite file in Application
 /// Support named by the document's id, never inside the `.bcarto` package. It records
 /// what the agent showed and did (prompts, user-visible rationale, bounded tool
@@ -107,10 +115,10 @@ public final class ConversationStore: Sendable {
                 """).compactMap { row in
                 guard let id = row.uuid("id"), let created = row.date("created_at"),
                       let updated = row.date("updated_at") else { return nil }
-                return ConversationSummary(id: id, title: row.string("title") ?? "", createdAt: created,
+                return ConversationSummary(id: id, title: row.historyText("title") ?? "", createdAt: created,
                                            updatedAt: updated, runCount: Int(row.int("run_count") ?? 0),
                                            eventCount: Int(row.int("event_count") ?? 0), bytes: row.int("bytes") ?? 0,
-                                           currentGoal: row.string("goal"), openQuestions: Int(row.int("open_q") ?? 0),
+                                           currentGoal: row.historyText("goal"), openQuestions: Int(row.int("open_q") ?? 0),
                                            activeConstraints: Int(row.int("active_k") ?? 0))
             }
         }) ?? []
@@ -160,7 +168,7 @@ public final class ConversationStore: Sendable {
         try transaction { (db) throws(ConversationStoreError) in
             _ = try Self.conversation(ofRun: runID, on: db)
             try db.run("UPDATE runs SET model_json = ? WHERE id = ?",
-                       [.optional(ConversationCoding.string(model)), .text(runID.key)])
+                       [.optional(ConversationCoding.string(model).map(DiagnosticsRedactor.redactFirms)), .text(runID.key)])
         }
     }
 
@@ -184,7 +192,7 @@ public final class ConversationStore: Sendable {
                 INSERT INTO runs (id, conversation_id, state, started_at, model_json, goal, base_revision)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """, [.text(id.key), .text(conversationID.key), .text(RunState.running.rawValue), .date(clock()),
-                      .optional(ConversationCoding.string(model)), .optional(goal), .optional(baseRevision)])
+                      .optional(ConversationCoding.string(model).map(DiagnosticsRedactor.redactFirms)), .optional(goal), .optional(baseRevision)])
             _ = try insert(ConversationEvent(conversationID: conversationID, runID: id, kind: .runStarted,
                                              revision: baseRevision,
                                              text: requiresFreshReview ? "Re-prepare requires a fresh review." : nil,
@@ -257,7 +265,9 @@ public final class ConversationStore: Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         guard let data = try? encoder.encode(Transcript(entries: entries)) else { return nil }
-        return redactedJSON(data)
+        // A structured MAP_KEY pair has no credential syntax in the value
+        // alone, so inspect the encoded transcript as well as its prose.
+        return DiagnosticsRedactor.redactFirms(redactedJSON(data))
     }
 
     /// `data` (JSON) with credentials redacted from every string value, the structure
@@ -298,9 +308,13 @@ public final class ConversationStore: Sendable {
     /// credentials in embedded JSON are recognised; returned unchanged, escapes
     /// included, when nothing matched.
     static func redactedText(_ text: String) -> String {
-        let unescaped = text.replacingOccurrences(of: "\\/", with: "/")
+        guard text.contains("\\/") else { return DiagnosticsRedactor.redactCredentials(text) }
+        // Preserve literal backslashes in other fields even when one FIRMS
+        // credential in an escaped JSON string needed masking.
+        let masked = DiagnosticsRedactor.redactFirms(text)
+        let unescaped = masked.replacingOccurrences(of: "\\/", with: "/")
         let redacted = DiagnosticsRedactor.redactCredentials(unescaped)
-        return redacted == unescaped ? text : redacted
+        return redacted == unescaped ? masked : redacted
     }
 
     static let imagePlaceholder = "[image kept in the conversation history as a thumbnail, if at all]"
@@ -415,12 +429,12 @@ public final class ConversationStore: Sendable {
     static func runRecord(_ row: SQLRow) -> RunRecord? {
         guard let id = row.uuid("id"), let conversation = row.uuid("conversation_id"),
               let state = row.string("state").flatMap(RunState.init(rawValue:)), let started = row.date("started_at"),
-              let model = ConversationCoding.decode(ModelIdentity.self, row.string("model_json")) else { return nil }
-        let transcript = row.string("transcript_json").flatMap {
+              let model = ConversationCoding.decode(ModelIdentity.self, row.historyText("model_json")) else { return nil }
+        let transcript = row.historyText("transcript_json").flatMap {
             try? JSONDecoder().decode(Transcript.self, from: Data($0.utf8))
         }
         return RunRecord(id: id, conversationID: conversation, state: state, startedAt: started,
-                         endedAt: row.date("ended_at"), model: model, goal: row.string("goal"),
+                         endedAt: row.date("ended_at"), model: model, goal: row.historyText("goal"),
                          baseRevision: row.uint("base_revision") ?? 0, finalRevision: row.uint("final_revision"),
                          transcript: transcript)
     }
@@ -475,7 +489,7 @@ public final class ConversationStore: Sendable {
                   .optional(event.operationKey?.description), .optional(event.capabilityID),
                   .optional(event.revision), .optional(event.text.map(DiagnosticsRedactor.redactCredentials)),
                   .optional(payload.flatMap(ConversationCoding.string)),
-                  .optional(event.model.flatMap(ConversationCoding.string)), .optional(event.attachmentID?.key)])
+                  .optional(event.model.flatMap(ConversationCoding.string).map(DiagnosticsRedactor.redactFirms)), .optional(event.attachmentID?.key)])
         let seq = db.lastInsertRowID
         if event.conversationID != ConversationEvent.storeScope {
             try db.run("UPDATE conversations SET updated_at = ? WHERE id = ?",
@@ -515,9 +529,9 @@ public final class ConversationStore: Sendable {
         return ConversationEvent(id: seq, conversationID: conversation, runID: row.uuid("run_id"), at: at, kind: kind,
                                  operationKey: row.string("operation_key").flatMap(OperationKey.init(string:)),
                                  capabilityID: row.string("capability_id"), revision: row.uint("revision"),
-                                 text: row.string("text"),
-                                 payload: ConversationCoding.decode(BoundedJSON.self, row.string("payload_json")),
-                                 model: ConversationCoding.decode(ModelIdentity.self, row.string("model_json")),
+                                 text: row.historyText("text"),
+                                 payload: ConversationCoding.decode(BoundedJSON.self, row.historyText("payload_json")),
+                                 model: ConversationCoding.decode(ModelIdentity.self, row.historyText("model_json")),
                                  attachmentID: row.uuid("attachment_id"))
     }
 
@@ -617,7 +631,7 @@ public final class ConversationStore: Sendable {
               flags_json = excluded.flags_json, updated_at = excluded.updated_at, session_id = excluded.session_id
             """, [.text(effect.key.description), .text(effect.runID.key), .text(effect.capabilityID),
                   .text(effect.status.rawValue), .optional(effect.jobID), .optional(effect.revisionBefore),
-                  .optional(effect.revisionAfter), .optional(effect.changeLabel),
+                  .optional(effect.revisionAfter), .optional(effect.changeLabel.map(DiagnosticsRedactor.redactFirms)),
                   .optional(ConversationCoding.string(effect.flags.sorted())), .date(effect.updatedAt),
                   .optional(effect.sessionID?.key)])
     }
@@ -629,7 +643,7 @@ public final class ConversationStore: Sendable {
         let flags = ConversationCoding.decode([String].self, row.string("flags_json")) ?? []
         return EffectRecord(key: key, runID: run, capabilityID: row.string("capability_id") ?? "", status: status,
                             jobID: row.string("job_id"), revisionBefore: row.uint("revision_before"),
-                            revisionAfter: row.uint("revision_after"), changeLabel: row.string("change_label"),
+                            revisionAfter: row.uint("revision_after"), changeLabel: row.historyText("change_label"),
                             flags: Set(flags), updatedAt: updated, sessionID: row.uuid("session_id"))
     }
 
@@ -669,7 +683,7 @@ public final class ConversationStore: Sendable {
         guard let row = try db.query("SELECT * FROM approvals WHERE id = ? AND state = 'pending'", [.text(id.key)]).first,
               let run = row.uuid("run_id") else { throw .notFound("pending approval \(id.key)") }
         try db.run("UPDATE approvals SET state = ?, resolved_at = ?, expiry_reason = ? WHERE id = ?",
-                   [.text(state.rawValue), .date(clock()), .optional(reason), .text(id.key)])
+                   [.text(state.rawValue), .date(clock()), .optional(reason.map(DiagnosticsRedactor.redactFirms)), .text(id.key)])
         let conversation = try Self.conversation(ofRun: run, on: db)
         let kind: EventKind = switch state {
         case .granted: .approvalGranted
@@ -707,7 +721,7 @@ public final class ConversationStore: Sendable {
         return ApprovalRecord(id: id, runID: run, key: key, capabilityID: row.string("capability_id") ?? "",
                               effect: row.string("effect") ?? "", bindingSHA256: row.string("binding_sha256") ?? "",
                               state: state, createdAt: created, resolvedAt: row.date("resolved_at"),
-                              expiryReason: row.string("expiry_reason"))
+                              expiryReason: row.historyText("expiry_reason"))
     }
 
     // MARK: - Constraints, goal, questions
@@ -761,7 +775,7 @@ public final class ConversationStore: Sendable {
         (try? withConnection { (db) throws(ConversationStoreError) -> [ConstraintRecord] in
             try db.query("SELECT * FROM constraints WHERE \(clause) ORDER BY rowid", values).compactMap { row in
                 guard let id = row.uuid("id"), let conversation = row.uuid("conversation_id") else { return nil }
-                return ConstraintRecord(id: id, conversationID: conversation, text: row.string("text") ?? "",
+                return ConstraintRecord(id: id, conversationID: conversation, text: row.historyText("text") ?? "",
                                         active: row.int("active") == 1, sourceEventID: row.int("source_event_seq") ?? 0,
                                         retiredByEventID: row.int("retired_by_event_seq"))
             }
@@ -780,7 +794,7 @@ public final class ConversationStore: Sendable {
 
     public func goal(conversationID: UUID) -> String? {
         (try? withConnection { (db) throws(ConversationStoreError) -> String? in
-            try db.query("SELECT goal FROM conversations WHERE id = ?", [.text(conversationID.key)]).first?.string("goal")
+            try db.query("SELECT goal FROM conversations WHERE id = ?", [.text(conversationID.key)]).first?.historyText("goal")
         }) ?? nil
     }
 
@@ -832,7 +846,7 @@ public final class ConversationStore: Sendable {
         (try? withConnection { (db) throws(ConversationStoreError) -> [QuestionRecord] in
             try db.query("SELECT * FROM questions WHERE \(clause) ORDER BY rowid", values).compactMap { row in
                 guard let id = row.uuid("id"), let conversation = row.uuid("conversation_id") else { return nil }
-                return QuestionRecord(id: id, conversationID: conversation, text: row.string("text") ?? "",
+                return QuestionRecord(id: id, conversationID: conversation, text: row.historyText("text") ?? "",
                                       state: row.string("state") ?? "open", sourceEventID: row.int("source_event_seq") ?? 0,
                                       answerEventID: row.int("answer_event_seq"))
             }
@@ -949,7 +963,7 @@ public final class ConversationStore: Sendable {
     /// This handle then belongs to that session: effects it commits are recorded as
     /// that session's, and `recordSave` records that session's saves.
     func recordSession(packagePath: String?, revision: UInt64, appBuild: String) throws(ConversationStoreError) {
-        let redacted = packagePath.map(DiagnosticsRedactor.redact(path:))
+        let redacted = packagePath.map(DiagnosticsRedactor.redact(path:)).map(DiagnosticsRedactor.redactFirms)
         let id = UUID()
         try transaction { (db) throws(ConversationStoreError) in
             try db.run("""
@@ -1011,7 +1025,7 @@ public final class ConversationStore: Sendable {
     public func sessions() -> [(openedAt: Date, packagePath: String?)] {
         (try? withConnection { (db) throws(ConversationStoreError) -> [(openedAt: Date, packagePath: String?)] in
             try db.query("SELECT opened_at, package_path_redacted FROM sessions ORDER BY opened_at, rowid").compactMap { row in
-                row.date("opened_at").map { ($0, row.string("package_path_redacted")) }
+                row.date("opened_at").map { ($0, row.historyText("package_path_redacted")) }
             }
         }) ?? []
     }
