@@ -2486,7 +2486,7 @@ struct Journey {
     func export(_ document: MapDocument) async throws {
         let window = try XCTUnwrap(document.windowForSheet)
         try await focusForMenu(window)
-        try menu("File", "Export…")
+        try menu("File", "Export Map…")
         try await wait("Export Map sheet") { window.attachedSheet?.isVisible == true }
         let sheet = try XCTUnwrap(window.attachedSheet)
         let host = try XCTUnwrap(sheet.contentViewController as? NSHostingController<ExportSheet>)
