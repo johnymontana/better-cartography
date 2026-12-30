@@ -14,10 +14,11 @@ struct LayoutTextOverlay: View {
         if let draft = model.textDraft, draft.pageID == page.id {
             let font = max(1, min(draft.sizePt * geometry.scale, 512))
             let anchor = geometry.viewPoint(draft.anchor)
+            let typography = model.typographyTarget()?.record
             let box = draft.box.map(geometry.viewRect)
             let drawn = draft.artID.flatMap { id in model.pageItems.first { $0.id == id } }.map { geometry.viewRect($0.bounds) }
             let bounds = Self.editorBounds(anchor: anchor, box: box, drawn: drawn, font: font, canvas: canvas)
-            LayoutTextEditor(draft: draft, model: model, scale: geometry.scale, fontSize: font, typography: model.typographyTarget()?.record)
+            LayoutTextEditor(draft: draft, model: model, scale: geometry.scale, fontSize: font, typography: typography)
                 .id(draft.id)
                 .frame(width: bounds.width, height: bounds.height)
                 .overlay { RoundedRectangle(cornerRadius: 2).stroke(Color.accentColor).allowsHitTesting(false) }

@@ -114,6 +114,7 @@ extension LayoutWorkspaceModel {
         // A host refresh invalidates the inspection cache. Only a changed revision, selection or
         // document invalidates the editor's target, including an open style library sheet.
         let target = TypographyTarget(key: "\(scope)#\(record.revision)", owner: owner, record: record, fromEditor: range != nil)
+        textDraft?.followFrame(target)
         cachedTypography = (cacheKey, target)
         return target
     }

@@ -10,8 +10,13 @@ struct LayoutTypographyInspector: View {
     let library: TypographyLibrary
 
     var body: some View {
-        Section("Typography · " + target.record.text.node.name) {
-            Text(target.scope).font(.callout).foregroundStyle(.secondary)
+        composition
+        Section("Character") {
+            Text(target.scope).font(.callout).foregroundStyle(.secondary).lineLimit(3)
+            ForEach(target.record.text.selection.substitutions) { font in
+                Label("“\(font.requested.family)” unavailable. Drawn in \(font.resolved_family ?? "an unresolved family"). Choose a font for this range to replace it.", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+            }
             Menu {
                 ForEach(NSFontManager.shared.availableFontFamilies.sorted(), id: \.self) { family in
                     Button(family) { set("font", .string(family)) }
@@ -22,6 +27,23 @@ struct LayoutTypographyInspector: View {
             reset("font", title: "Font")
             numeric("size_pt", "Size")
             numeric("tracking_pt", "Tracking")
+            Picker("Weight", selection: Binding(get: { Int(value("weight")?.doubleValue ?? 0) }, set: { weight in
+                if weight > 0 { set("weight", .integer(Int64(weight))) }
+            })) {
+                let weight = Int(value("weight")?.doubleValue ?? 0)
+                if weight == 0 { Text("Mixed").tag(0) }
+                else if weight % 100 != 0 || weight > 900 { Text(String(weight)).tag(weight) }
+                ForEach(1...9, id: \.self) { i in Text(String(i * 100)).tag(i * 100) }
+            }
+            reset("weight", title: "Weight")
+            Picker("Slant", selection: Binding(get: { value("italic")?.boolValue.map { $0 ? 1 : 0 } ?? -1 }, set: {
+                if $0 >= 0 { set("italic", .bool($0 == 1)) }
+            })) {
+                if value("italic") == nil { Text("Mixed").tag(-1) }
+                Text("Upright").tag(0)
+                Text("Italic").tag(1)
+            }
+            reset("italic", title: "Slant")
             let selection = target.record.text.selection
             Menu {
                 ForEach(library.styles.filter { $0.style.kind == "character" }) { entry in
@@ -31,10 +53,6 @@ struct LayoutTypographyInspector: View {
                 LabeledContent("Character style", value: selection.mixed_style ? "Mixed" :
                     (library.styles.first { $0.id == selection.char_style }?.style.name ?? "None"))
             }.disabled(!library.styles.contains { $0.style.kind == "character" } || isPath)
-            ForEach(selection.substitutions) { font in
-                Label("“\(font.requested.family)” is unavailable. Drawn in \(font.resolved_family ?? "an unresolved family").", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.orange)
-            }
         }
         Section("Paragraph · entire text block") {
             Menu {
@@ -59,19 +77,6 @@ struct LayoutTypographyInspector: View {
             numeric("indent_pt", "Indent", paragraph: true)
             Button("Graphic & Text Styles…") { model.showTypeLibrary = true }
         }
-        if target.record.text.layout.overset {
-            Section("Text frame") {
-                let layout = target.record.text.layout
-                Label("Overset · \(layout.visible_line_count) of \(layout.line_count) lines visible", systemImage: "plus.square.fill").foregroundStyle(.red)
-                if let frame = target.record.text.selection.expanded_frame {
-                    Button("Expand Box") {
-                        if send(["action": .string("set_frame"), "frame": frame], label: "Expand Text Box"), target.fromEditor {
-                            model.dismissText()
-                        }
-                    }
-                }
-            }
-        }
     }
 
     private var isPath: Bool { target.record.text.node.kind["frame"]?.objectValue?["type"]?.stringValue == "on_path" }
@@ -95,7 +100,7 @@ struct LayoutTypographyInspector: View {
                     return false
                 }
                 return set(key, .number(number), paragraph: paragraph)
-            }, session: { model.typographyTarget()?.key })
+            }, retainRejectedDraft: true, session: { model.typographyTarget()?.key })
             .frame(minWidth: 52, maxWidth: 90)
             .disabled(isPath && paragraph && key != "align")
         }
@@ -130,5 +135,86 @@ struct LayoutTypographyInspector: View {
         var edit = edit
         edit["art_id"] = .string(target.record.text.node.id)
         return model.applyType(edit, label: label, revision: target.record.revision, owner: target.owner, selection: target)
+    }
+}
+
+// Area dimensions are local typographic points. Keep the frame type, vertical
+// alignment and inset exactly as authored, including unrecognised fields.
+extension TypographyTarget {
+    var frame: [String: JSONValue]? {
+        guard let obj = record.text.node.kind["frame"]?.objectValue, obj["type"]?.stringValue == "area" else { return nil }
+        return obj
+    }
+
+    func framePoints(_ key: String) -> Double? { frame?[key]?.doubleValue }
+
+    var frameDescription: String {
+        switch record.text.node.kind["frame"]?.objectValue?["type"]?.stringValue {
+        case "area": "Area text"
+        case "on_path": "Text on path"
+        default: "Point text"
+        }
+    }
+}
+
+extension LayoutTypographyInspector {
+    @ViewBuilder var composition: some View {
+        let text = target.record.text
+        let layout = text.layout
+        Section {
+            HStack(alignment: .firstTextBaseline) {
+                Label(target.frameDescription, systemImage: target.frame == nil ? "textformat" : "text.below.photo")
+                Spacer()
+                Text("\(layout.visible_line_count) of \(layout.line_count) lines").monospacedDigit()
+            }.font(.callout).foregroundStyle(.secondary)
+            if layout.overset {
+                Label("Overset text", systemImage: "plus.square.fill")
+                    .fontWeight(.medium).foregroundStyle(.red)
+                if let height = text.selection.expanded_frame?.objectValue?["h"]?.doubleValue {
+                    Button("Expand Box to \(height.formatted(.number.precision(.fractionLength(0...2)))) pt") {
+                        _ = fitBox()
+                    }.help("Use the height measured by the layout engine. Keep width, inset and selection.")
+                } else {
+                    Text("Enlarge the frame or reduce the type size to show the hidden lines.").font(.caption)
+                }
+            }
+            if target.frame != nil {
+                dimension("w", "Width")
+                dimension("h", "Height")
+            }
+        } header: {
+            Text(text.node.name).font(.headline)
+        }
+    }
+
+    @ViewBuilder private func dimension(_ key: String, _ name: String) -> some View {
+        if let points = target.framePoints(key) {
+            LabeledContent(name + " (pt)") {
+                LayoutCommitField(text: points.formatted(.number.locale(Locale(identifier: "en_US_POSIX"))
+                    .grouping(.never).precision(.fractionLength(0...6))), accessibilityName: "Text box " + name.lowercased() + " in points",
+                    commit: { draft in
+                        guard let value = Double(draft.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                            model.refuse("Enter a text box dimension in points.")
+                            return false
+                        }
+                        return resizeBox(key, points: value)
+                    }, retainRejectedDraft: true, session: { model.typographyTarget()?.key })
+                    .frame(minWidth: 56, maxWidth: 90)
+            }
+        }
+    }
+
+    func resizeBox(_ key: String, points: Double) -> Bool {
+        guard var frame = target.frame, ["w", "h"].contains(key), points.isFinite, points > 0 else {
+            model.refuse("Enter a positive text box dimension in points.")
+            return false
+        }
+        frame[key] = .number(points)
+        return send(["action": .string("set_frame"), "frame": .object(frame)], label: "Resize Text Box")
+    }
+
+    func fitBox() -> Bool {
+        guard let frame = target.record.text.selection.expanded_frame else { return false }
+        return send(["action": .string("set_frame"), "frame": frame], label: "Expand Text Box")
     }
 }
