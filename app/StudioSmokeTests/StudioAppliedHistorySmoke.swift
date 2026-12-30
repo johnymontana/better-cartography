@@ -66,15 +66,20 @@ extension StudioSmokeTests {
         try await wait { !proposal.isBusy }
         XCTAssertEqual(proposal.presentation, .comparing)
         XCTAssertTrue(proposal.canApply)
+        history.groupsByEvent = true
         await proposal.apply()
         try await wait { proposal.hasAppliedCard && !proposal.isBusy }
         XCTAssertEqual(doc.inspectorHistory.rows.last?.operationID, operation)
+        XCTAssertEqual(history.groupingLevel, 0, "after Apply")
         proposal.hideCard()
+        history.groupsByEvent = false
         history.beginUndoGrouping()
         XCTAssertTrue(doc.performEngineEdit("Rename river") {
             try $0.renameLayer(id: layer, name: "West Fork")
         })
         history.endUndoGrouping()
+        history.groupsByEvent = true
+        XCTAssertEqual(history.groupingLevel, 0, "after Rename")
         host.showHistory(nil)
         try await ui.settle()
         try await ui.capture("receipt-history")
@@ -93,7 +98,10 @@ extension StudioSmokeTests {
         XCTAssertEqual(history.undoActionName, "Assistant: Revert proposal change")
         try await ui.settle()
         try await ui.capture("receipt-compensated")
+        XCTAssertEqual(history.groupingLevel, 0, "after Revert")
+        let revisionAfterRevert = doc.engine.revision()
         history.undo()
+        XCTAssertEqual(doc.engine.revision(), revisionAfterRevert + 1)
         try await ui.settle()
         XCTAssertEqual(doc.engine.listLayers().first?.opacity, 0.6)
         XCTAssertEqual(doc.engine.listLayers().first?.name, "West Fork")

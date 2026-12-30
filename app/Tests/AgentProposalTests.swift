@@ -571,6 +571,33 @@ extension AgentProposalTests {
         #expect(try engine.simpleStyle(layerId: layer)?.strokeWidth == 4)
     }
 
+    @Test func automaticEventGroupingKeepsApplyAndRevertSeparateFromRename() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let manager = try #require(document.undoManager)
+        manager.groupsByEvent = true
+        try await stage(document, layer: layer, id: "event-history")
+        let model = document.proposalModel
+        await model.apply()
+        #expect(manager.groupsByEvent && manager.groupingLevel == 0)
+        manager.groupsByEvent = false
+        manager.beginUndoGrouping()
+        #expect(document.performEngineEdit("Rename") { try $0.renameLayer(id: layer, name: "West Fork") })
+        manager.endUndoGrouping()
+        manager.groupsByEvent = true
+        #expect(manager.groupingLevel == 0)
+        model.refreshStatus()
+        try await settle(model)
+        await model.revert(rowID: 0)
+        #expect(manager.groupsByEvent && manager.groupingLevel == 0)
+        #expect(document.engine.listLayers().first?.opacity == 1)
+        let revision = document.engine.revision()
+        manager.undo()
+        #expect(document.engine.revision() == revision + 1)
+        #expect(document.engine.listLayers().first?.name == "West Fork")
+        #expect(document.engine.listLayers().first?.opacity == 0.5)
+    }
+
     @Test func appliedEngineRowCompensationPreservesManualNameAndOwnsOneNativeUndo() async throws {
         let (document, layer, directory) = try fixture()
         defer { document.close(); try? FileManager.default.removeItem(at: directory) }
