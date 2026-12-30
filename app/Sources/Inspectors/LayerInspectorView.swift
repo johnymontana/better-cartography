@@ -51,6 +51,7 @@ private struct LayerPropertiesEditor: View {
     let document: MapDocument
 
     /// Percent, while the slider moves; committed when it is released.
+    @State private var documentLocked = false
     @State private var opacity: Double
     @State private var minScale: Double?
     @State private var maxScale: Double?
@@ -64,7 +65,7 @@ private struct LayerPropertiesEditor: View {
         self.locked = locked
         self.protectedFromAssistant = protectedFromAssistant
         self.document = document
-        _opacity = State(initialValue: Double(layer.opacity) * 100)
+        _opacity = State(initialValue: Self.percent(layer.opacity))
         _minScale = State(initialValue: layer.minScale)
         _maxScale = State(initialValue: layer.maxScale)
     }
@@ -85,6 +86,13 @@ private struct LayerPropertiesEditor: View {
                     protectionToggle.labelStyle(.titleAndIcon)
                     protectionToggle.labelStyle(.iconOnly)
                 }
+            }
+            if let table = document.state.tableSummary, table.layerID == layer.id,
+               table.filtered || document.state.selectedFeatureLayerID == layer.id {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(table.counts).monospacedDigit()
+                    Text("Layer properties affect the whole layer.").foregroundStyle(.secondary)
+                }.font(.caption).accessibilityElement(children: .combine)
             }
             if locked {
                 Label(layer.locked ? "Locked for editing" : "Locked by its group", systemImage: "lock.fill")
@@ -117,9 +125,23 @@ private struct LayerPropertiesEditor: View {
                         Slider(value: $opacity, in: 0...100) { editing in
                             if !editing { commitOpacity() }
                         }
-                        Text("\(Int(opacity.rounded())) %")
-                            .monospacedDigit()
-                            .frame(width: 44, alignment: .trailing)
+                        if layer.kind == "raster" {
+                            CommitTextField(title: "Opacity percent", text: SQLLiteral.number(opacity),
+                                            validate: { text in
+                                                guard let value = Double(text) else { return false }
+                                                return (0...100).contains(value)
+                                            }, invalidMessage: "Enter 0–100%.") { text in
+                                guard let number = Double(text), (0...100).contains(number),
+                                      !document.isLocked, !document.state.isLocked(layer.id) else { return false }
+                                return setOpacity(number)
+                            }
+                            .multilineTextAlignment(.trailing).frame(minWidth: 50, maxWidth: 80)
+                            Text("%").foregroundStyle(.secondary)
+                        } else {
+                            Text("\(Int(opacity.rounded())) %")
+                                .monospacedDigit()
+                                .frame(width: 44, alignment: .trailing)
+                        }
                     }
                 }
                 Picker("Blend", selection: blendBinding) {
@@ -139,11 +161,12 @@ private struct LayerPropertiesEditor: View {
                 }
                 .help("Draw the layer only between these scales (1 : N); leave a field empty for no limit")
             }
-            .disabled(locked)
+            .disabled(locked || documentLocked)
         }
+        .onReceive(document.publisher(for: \.isLocked, options: [.initial, .new])) { documentLocked = $0 }
         .frame(maxWidth: .infinity, alignment: .leading)
         // Undo, redo and the context menu change the layer behind the editor.
-        .onChange(of: layer.opacity) { _, value in opacity = Double(value) * 100 }
+        .onChange(of: layer.opacity) { _, value in opacity = Self.percent(value) }
         .onChange(of: layer.minScale) { _, value in minScale = value }
         .onChange(of: layer.maxScale) { _, value in maxScale = value }
     }
@@ -195,11 +218,20 @@ private struct LayerPropertiesEditor: View {
 
     /// One engine call when the slider is released: one undo step per drag.
     private func commitOpacity() {
-        let value = Float((opacity / 100).clamped(to: 0...1))
-        let changed = document.performEngineEdit("Change Opacity") { engine in
+        if !setOpacity(opacity) { opacity = Self.percent(layer.opacity) }
+    }
+
+    private static func percent(_ opacity: Float) -> Double {
+        Double((opacity * 1_000_000).rounded()) / 10_000
+    }
+
+    private func setOpacity(_ percent: Double) -> Bool {
+        guard !document.isLocked, !document.state.isLocked(layer.id) else { return false }
+        let value = Float((percent / 100).clamped(to: 0...1))
+        if value == layer.opacity { return true }
+        return document.performEngineEdit("Change Opacity") { engine in
             try engine.setLayerOpacity(id: layer.id, opacity: value)
         }
-        if !changed { opacity = Double(layer.opacity) * 100 }
     }
 
     /// Send both ends of the range; an invalid range (e.g. the zoomed-in end

@@ -640,6 +640,17 @@ extension AgentProposalTests {
         field.keyDown(with: try composerKey(36, "\r", modifiers: [.command], window: window))
         #expect(document.engine.revision() == revision && proposal.hasProposal)
         window.makeFirstResponder(controller.canvas?.view)
+        // A retained proposal is not necessarily visible. Escape leaves it
+        // recoverable without granting a hidden comparison shortcut authority.
+        let apply = NSMenuItem(title: "Apply", action: #selector(MapWindowController.applyAssistantProposal(_:)), keyEquivalent: "")
+        #expect(!controller.validateMenuItem(apply))
+        controller.toggleAssistantComparison(nil)
+        #expect(proposal.showingAfter == comparison)
+        controller.applyAssistantProposal(nil)
+        await Task.yield()
+        #expect(proposal.hasProposal && !proposal.isBusy && document.engine.revision() == revision)
+        proposal.showCard()
+        #expect(controller.validateMenuItem(apply))
         controller.applyAssistantProposal(nil)
         let deadline = ContinuousClock.now + .seconds(15)
         while (proposal.isBusy || !proposal.hasAppliedCard), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
