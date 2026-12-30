@@ -168,6 +168,8 @@ public struct AgentRunSummary: Sendable {
     public let message: String
     public let finalRevision: UInt64
     public let hasInFlightEffect: Bool
+    /// Exact issued operations still pending at this terminal snapshot.
+    public let pendingEffectKeys: Set<String>
     public let jobs: [JobRecord]
     /// The proposal this run staged, if the host ended its turn there (#731).
     public let stagedProposal: StagedProposal?
@@ -175,7 +177,8 @@ public struct AgentRunSummary: Sendable {
     public let catalogPlan: ProposedCatalogPlan?
 
     public init(goal: String, stage: AgentRunStage, toolCompletions: [AgentToolCompletion],
-                message: String, finalRevision: UInt64, hasInFlightEffect: Bool = false, jobs: [JobRecord] = [],
+                message: String, finalRevision: UInt64, hasInFlightEffect: Bool = false,
+                pendingEffectKeys: Set<String> = [], jobs: [JobRecord] = [],
                 toolCalls: Int = 0, completion: CompletionKind? = nil, finishSummary: String? = nil,
                 presentationObservedKeys: Set<OperationKey> = [], resultDeliveries: [OperationKey: ResultDelivery] = [:],
                 skillReads: [SkillReadReceipt] = [], stagedProposal: StagedProposal? = nil,
@@ -194,7 +197,8 @@ public struct AgentRunSummary: Sendable {
         self.finishSummary = finishSummary
         self.message = message
         self.finalRevision = finalRevision
-        self.hasInFlightEffect = hasInFlightEffect
+        self.hasInFlightEffect = hasInFlightEffect || !pendingEffectKeys.isEmpty
+        self.pendingEffectKeys = pendingEffectKeys
         self.jobs = jobs
     }
 }
