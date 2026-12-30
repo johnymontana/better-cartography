@@ -21,12 +21,14 @@ extension Journey {
         var indexMetres: Int { self == .westShore ? 2200 : 1600 }
         var scale: Double { self == .westShore ? 9000 : 2800 }
 
-        // Label positions use the original layer CRS. Move the Hidden Falls
-        // name below the point, well away from the separate overlook trail.
-        var pin: (filter: String, x: Double, y: Double) {
+        // Label positions use the original layer CRS. Keep the two GNIS names
+        // south of their points and clear of the overlook and canyon trails.
+        var pins: [(filter: String, x: Double, y: Double)] {
             switch self {
-            case .fictional: ("site_id = 'P1'", -99.99932, 40.49596)
-            case .westShore: ("gnis_id = '1597141'", -110.7563242, 43.76608)
+            case .fictional: [("site_id = 'P1'", -99.99932, 40.49596)]
+            case .westShore:
+                [("gnis_id = '1597141'", -110.7563242, 43.76608),
+                 ("gnis_id = '1598649'", -110.7514691, 43.76634)]
             }
         }
 
@@ -214,11 +216,27 @@ extension Journey {
         let sites = try await local("landmarks", count: 3)
         try await run(.projection)
         let projection = try XCTUnwrap(chat.projectionReview)
+        let beforeCheck = engine.revision()
         await projection.check(document: document, chat: chat, analysis: true)
-        XCTAssertTrue(projection.message?.contains("scale error") == true, projection.message ?? "No measurement check")
+        XCTAssertEqual(engine.revision(), beforeCheck)
+        XCTAssertNil(projection.choice)
+        let measurement = try XCTUnwrap(projection.message, "No measurement check")
+        switch sample {
+        case .fictional:
+            XCTAssertTrue(measurement.contains("scale error"), measurement)
+        case .westShore:
+            // The WGS 84 trails and NAD83 landmarks need separate measurement checks.
+            XCTAssertEqual(measurement, "Select one source CRS in Measurements and check its full extent.")
+        }
         try nativeEdit(document) {
             XCTAssertTrue(document.performEngineEdit("Choose UTM") { try $0.setCrs(crs: sample.projection) })
         }
+        XCTAssertEqual(engine.crs(), sample.projection)
+        let trailCRS = try engine.describeLayer(layerId: trail).crs
+        let siteCRS = try engine.describeLayer(layerId: sites).crs
+        XCTAssertEqual(trailCRS, "EPSG:4326")
+        XCTAssertEqual(siteCRS, sample == .westShore ? "EPSG:4269" : "EPSG:4326")
+        try log("\(slug) projection: trails \(trailCRS), landmarks \(siteCRS), display \(engine.crs()). \(measurement)")
 
         try await run(.terrain)
         let source = repo.appending(path: sample.elevation)
@@ -248,6 +266,11 @@ extension Journey {
         let elevation = try XCTUnwrap(intake.layers.first?.id)
         let bounds = try XCTUnwrap(engine.dataExtent())
         try nativeEdit(document) {
+            if sample == .westShore {
+                XCTAssertTrue(document.performEngineEdit("Lighten relief beneath the trail") {
+                    try $0.setLayerOpacity(id: elevation, opacity: 0.42)
+                })
+            }
             if bounds != engine.viewExtent() {
                 XCTAssertTrue(document.performEngineEdit("Fit hiking inputs", onError: { XCTFail(String(describing: $0)) }) {
                     try $0.setViewExtent(extent: bounds)
@@ -283,16 +306,19 @@ extension Journey {
                 _ = document.performEngineEdit("Place above contours") { try $0.moveLayer(id: id, parentId: nil, index: UInt32(end - 1)) }
             }
         }
-        // The design proposal must keep both the pin and the original point.
-        let anchor = sample.pin
-        let point = try engine.queryTable(layerId: sites, query: .init(offset: 0, limit: 2, sort: nil, filter: anchor.filter))
-        XCTAssertEqual(point.total, 1)
-        let pinnedID = try XCTUnwrap(point.rows.first).featureId
+        // The design proposal must keep every pin and its original point.
+        let pins = try sample.pins.map { anchor in
+            let point = try engine.queryTable(layerId: sites, query: .init(offset: 0, limit: 2, sort: nil, filter: anchor.filter))
+            XCTAssertEqual(point.total, 1)
+            return (id: try XCTUnwrap(point.rows.first).featureId, x: anchor.x, y: anchor.y)
+        }
         try nativeEdit(document) {
-            XCTAssertTrue(document.performEngineEdit("Move landmark label below its point") { engine in
-                try engine.setLabelOverride(layerId: sites, featureId: pinnedID, labelOverride:
-                    .init(position: .init(x: anchor.x, y: anchor.y), rotationDeg: nil, hidden: false, text: nil))
-            })
+            for pin in pins {
+                XCTAssertTrue(document.performEngineEdit("Move landmark label below its point") { engine in
+                    try engine.setLabelOverride(layerId: sites, featureId: pin.id, labelOverride:
+                        .init(position: .init(x: pin.x, y: pin.y), rotationDeg: nil, hidden: false, text: nil))
+                })
+            }
         }
         try await confirm(.elevation, elevation)
         try await confirm(.contours, lines)
@@ -394,9 +420,15 @@ extension Journey {
         defer { copy.close() }
         XCTAssertFalse(existing)
         XCTAssertEqual(try copy.engine.describeLayer(layerId: trail).rowCount, sample.segments)
-        let pin = try XCTUnwrap(copy.engine.labelOverrides(layerId: sites).first { $0.featureId == pinnedID }?.labelOverride.position)
-        XCTAssertEqual(pin.x, anchor.x, accuracy: 1e-8)
-        XCTAssertEqual(pin.y, anchor.y, accuracy: 1e-8)
+        let overrides = try copy.engine.labelOverrides(layerId: sites)
+        for pin in pins {
+            let position = try XCTUnwrap(overrides.first { $0.featureId == pin.id }?.labelOverride.position)
+            XCTAssertEqual(position.x, pin.x, accuracy: 1e-8)
+            XCTAssertEqual(position.y, pin.y, accuracy: 1e-8)
+        }
+        if sample == .westShore {
+            XCTAssertEqual(try XCTUnwrap(copy.engine.listLayers().first { $0.id == elevation }).opacity, 0.42, accuracy: 0.001)
+        }
         XCTAssertEqual(try copy.engine.terrainVectorLineage(layerId: lines)?.sourceLayerId, elevation)
         let items = try XCTUnwrap(JSONValue.parse(copy.engine.artList(pageId: frame.pageID)).arrayValue)
         XCTAssertTrue(items.contains { $0["node"]?["kind"]?["type"] == .string("legend") })
