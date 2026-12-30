@@ -291,6 +291,10 @@ extension LayoutWorkspaceModel {
     private func transform(_ op: [String: Any], origin: CGPoint?, actionName: String, gesture: LayoutGestureOrigin? = nil) -> Bool {
         let ids = selection.items.map(\.id)
         guard !ids.isEmpty else { return false }
+        if let reason = StudioArtworkScope.indirectRefusal(for: selection.items, on: pageItems) {
+            refuse(reason)
+            return false
+        }
         var request: [String: Any] = ["art_ids": ids, "op": op]
         if let origin { request["origin_pt"] = [Double(origin.x), Double(origin.y)] }
         guard let data = try? JSONSerialization.data(withJSONObject: request, options: [.sortedKeys]),

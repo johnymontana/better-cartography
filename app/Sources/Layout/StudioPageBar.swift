@@ -40,6 +40,8 @@ struct StudioPageBar: View {
             .help("Select, add or reorder pages")
             if let path = model.studioFramePath {
                 StudioFramePathView(model: model, path: path)
+            } else if let scope = model.selectedArtworkScope {
+                StudioSelectionBar(model: model, scope: scope)
             } else {
                 ViewThatFits(in: .horizontal) {
                     Text(LayoutPageStrip.text(page, unit: model.unit)).fixedSize()
