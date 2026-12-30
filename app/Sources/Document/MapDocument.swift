@@ -819,6 +819,7 @@ class MapDocument: DraftAwareDocument {
                 }
                 try self.flushPendingDocumentEdits()
             })
+        runner.formHeight = min(520, max(210, (windowForSheet?.contentLayoutRect.height ?? 640) - 190))
         let sheet = NSHostingController(rootView: ExportSheet(runner: runner))
         sheet.sizingOptions = .preferredContentSize
         runner.host = sheet
