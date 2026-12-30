@@ -137,6 +137,64 @@ private struct StudioRegionLoad: Equatable {
     let names: [String]
 }
 
+/// A keyboard alternative to panning. The request is a point on the sheet,
+/// not a replacement for the rendered pixel crop (which clamps at edges).
+struct DetailPosition: View {
+    let page: CGSize
+    let map: Bool
+    let show: (CGPoint) -> Void
+    @State private var x: String
+    @State private var y: String
+    @Environment(\.dismiss) private var dismiss
+
+    init(page: CGSize, target: CGPoint, map: Bool = false, show: @escaping (CGPoint) -> Void) {
+        self.page = page
+        self.map = map
+        self.show = show
+        _x = State(initialValue: String(Double(target.x)))
+        _y = State(initialValue: String(Double(target.y)))
+    }
+
+    nonisolated static func resolve(_ x: String, _ y: String, page: CGSize) -> CGPoint? {
+        func point(_ raw: String) -> Double? {
+            let separator = Locale.current.decimalSeparator ?? "."
+            return Double(raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: separator, with: "."))
+        }
+        guard let x = point(x), let y = point(y), x.isFinite, y.isFinite,
+              x >= 0, x <= page.width, y >= 0, y <= page.height else { return nil }
+        return CGPoint(x: x, y: y)
+    }
+
+    var body: some View {
+        let target = Self.resolve(x, y, page: page)
+        let unit = map ? "%" : "pt"
+        let spokenUnit = map ? "percent" : "points"
+        let invalidX = Self.resolve(x, "0", page: page) == nil
+        VStack(alignment: .leading, spacing: 12) {
+            Text(map ? "Inspect a Map Position" : "Inspect a Page Point").font(.headline)
+            Text("From top left · \(page.width.formatted()) × \(page.height.formatted()) \(unit)")
+            Grid(alignment: .leading) {
+                GridRow { Text("X, \(unit)"); TextField("From left in \(spokenUnit)", text: $x).accessibilityLabel("X from left in \(spokenUnit)") }
+                GridRow { Text("Y, \(unit)"); TextField("From top in \(spokenUnit)", text: $y).accessibilityLabel("Y from top in \(spokenUnit)") }
+            }.monospacedDigit()
+            if target == nil {
+                Text("Enter \(invalidX ? "X" : "Y") between 0 and \((invalidX ? page.width : page.height).formatted()) \(unit).")
+                    .foregroundStyle(.red)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Inspect") {
+                    // AppKit can retain the default button across updates.
+                    // Read the live field bindings even on a Return key event.
+                    if let point = Self.resolve(x, y, page: page) { show(point); dismiss() }
+                }.keyboardShortcut(.defaultAction).disabled(target == nil)
+            }
+        }.padding(20).frame(width: 350)
+    }
+}
+
 struct StudioProofDetail: View {
     let engine: Engine
     let page: LayoutPageSummary
@@ -151,6 +209,8 @@ struct StudioProofDetail: View {
     @Environment(\.displayScale) private var backing
     @State private var cache = StudioDetailCache()
     @State private var center: CGPoint?
+    @State private var enteringPoint = false
+    @State private var announcedDetail: StudioDisplayedDetail?
     @State private var zoom = 2.0
     @State private var flip = false
     @State private var fitsPair = false
@@ -185,6 +245,8 @@ struct StudioProofDetail: View {
                     }
                 }.frame(width: 135)
                 Menu("Region") {
+                    Button("Inspect a Page Point…") { enteringPoint = true }
+                    Divider()
                     Button("Top Left") { center = .zero }
                     Button("Top Right") { center = CGPoint(x: sheet.width, y: 0) }
                     if focus != nil { Button("Reviewed Artwork") { center = nil } }
@@ -192,6 +254,13 @@ struct StudioProofDetail: View {
                     Button("Bottom Left") { center = CGPoint(x: 0, y: sheet.height) }
                     Button("Bottom Right") { center = CGPoint(x: sheet.width, y: sheet.height) }
                 }.fixedSize()
+                .sheet(isPresented: $enteringPoint) {
+                    DetailPosition(page: CGSize(width: sheet.width, height: sheet.height),
+                        target: center ?? focus ?? CGPoint(x: sheet.width / 2, y: sheet.height / 2)) { target in
+                            center = target
+                            announcedDetail = nil
+                        }
+                }
                 Spacer()
                 if fitsPair {
                     Toggle("One pane", isOn: $flip).toggleStyle(.button)
@@ -237,9 +306,12 @@ struct StudioProofDetail: View {
                     .frame(width: proxy.size.width, height: proxy.size.height)
                     .onChange(of: visible, initial: true) {
                         session.displayedDetail = visible
-                        guard let visible, let window = NSApp.keyWindow else { return }
+                        guard let visible, visible != announcedDetail,
+                              let window = NSApp.keyWindow,
+                              let doc = window.windowController?.document as? MapDocument, doc.engine === engine else { return }
+                        announcedDetail = visible
                         NSAccessibility.post(element: window, notification: .announcementRequested,
-                            userInfo: [.announcement: "Detail \(visible.variant) ready",
+                            userInfo: [.announcement: "Detail \(visible.variant) ready. X \(crop.x), Y \(crop.y), \(crop.width) by \(crop.height) pixels.",
                                        .priority: NSAccessibilityPriorityLevel.medium.rawValue])
                     }
                     .onDisappear { session.displayedDetail = nil }
