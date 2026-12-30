@@ -8,6 +8,75 @@ import XCTest
 /// directory. Nothing here opens an existing package or drives another app.
 final class StudioSmokeTests: XCTestCase {
     @MainActor
+    func testWelcomeAndOfflineHelp() async throws {
+        let documents = NSDocumentController.shared
+        guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
+              documents.documents.isEmpty else { throw StudioSample.Failure.requiresIsolatedHost }
+        let app = try XCTUnwrap(NSApp.delegate as? AppDelegate)
+        let path = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String)
+        let output = URL(fileURLWithPath: path)
+        let package = output.appending(path: "Test Valley.bcarto", directoryHint: .isDirectory)
+        let sample = try XCTUnwrap(Bundle.main.url(forResource: "Tetons", withExtension: "bcarto", subdirectory: "Samples"))
+        try FileManager.default.copyItem(at: sample, to: package)
+        let missing = output.appending(path: "Missing.bcarto", directoryHint: .isDirectory)
+        XCTAssertNotNil(BundledSampleLoader.preview())
+        let welcome = WelcomeWindowController(loadSample: {}, createMap: {}, chooseMap: {}, chooseModels: {},
+                                              recentURLs: { [missing, package] })
+        defer { welcome.close() }
+        try await StudioSample.activateHost()
+        welcome.present()
+        let window = try XCTUnwrap(welcome.window)
+        window.makeKeyAndOrderFront(nil)
+        func capture(_ surface: NSWindow, _ name: String) async throws {
+            surface.contentView?.layoutSubtreeIfNeeded()
+            surface.displayIfNeeded()
+            try await Task.sleep(for: .milliseconds(650))
+            XCTAssertTrue(surface.isVisible)
+            XCTAssertTrue(surface.isKeyWindow)
+            let image = try await StudioWindowCapture.capture(surface)
+            let png = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+            try png.write(to: output.appending(path: "studio-\(name).png"), options: .withoutOverwriting)
+        }
+        XCTAssertEqual(window.contentView?.bounds.size, NSSize(width: 760, height: 530))
+        try await capture(window, "welcome")
+        XCTAssertEqual(window.contentMinSize, NSSize(width: 680, height: 440))
+        window.setContentSize(NSSize(width: 680, height: 440))
+        XCTAssertEqual(window.contentView?.bounds.size, window.contentMinSize)
+        try await capture(window, "welcome-compact")
+        window.setContentSize(NSSize(width: 760, height: 530))
+        app.showStudioHelp(nil)
+        let help = try XCTUnwrap(NSApp.windows.first { $0.title == "Better Cartography Help" && $0.isVisible })
+        XCTAssertGreaterThanOrEqual(help.contentView?.bounds.width ?? 0, 500)
+        try await capture(help, "help")
+        XCTAssertGreaterThanOrEqual(help.contentMinSize.width, 360)
+        help.close()
+        XCTAssertTrue(documents.documents.isEmpty)
+        let failed = try XCTUnwrap(welcome.model.openRecent(missing))
+        await failed.value
+        XCTAssertEqual(welcome.model.failedRecent, missing)
+        XCTAssertTrue(window.isVisible && documents.documents.isEmpty)
+        try await capture(window, "missing-recent")
+        let opened = try XCTUnwrap(welcome.model.openRecent(package))
+        await opened.value
+        let map = try XCTUnwrap(documents.documents.first as? MapDocument)
+        defer { if documents.documents.contains(map) { map.close() } }
+        XCTAssertEqual(map.fileURL?.standardizedFileURL.path, package.standardizedFileURL.path)
+        XCTAssertFalse(window.isVisible)
+        XCTAssertNil(welcome.model.problem)
+        map.close()
+        let recent = WelcomeWindowController(loadSample: {}, createMap: {}, chooseMap: {}, chooseModels: {})
+        defer { recent.close() }
+        recent.present()
+        let saved = try XCTUnwrap(recent.model.recentMaps.first { $0.lastPathComponent == package.lastPathComponent })
+        let reopened = try XCTUnwrap(recent.model.openRecent(saved))
+        await reopened.value
+        let copy = try XCTUnwrap(documents.documents.first as? MapDocument)
+        defer { copy.close() }
+        XCTAssertEqual(copy.fileURL?.standardizedFileURL.path, package.standardizedFileURL.path)
+        XCTAssertEqual(copy.state.layers.count, 4)
+    }
+
+    @MainActor
     func testKeyboardStrokeAndAppearance() async throws {
         let sample = try await StudioSample.open()
         defer { sample.document.close() }
@@ -125,6 +194,18 @@ struct StudioSample {
 
     enum Failure: Error { case requiresIsolatedHost, terrainDidNotSettle }
 
+    static func activateHost() async throws {
+        if !NSApp.isActive {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            config.createsNewApplicationInstance = false
+            let instance = try await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config)
+            guard instance.processIdentifier == ProcessInfo.processInfo.processIdentifier else {
+                throw Failure.requiresIsolatedHost
+            }
+        }
+    }
+
     static func open() async throws -> Self {
         guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
               NSDocumentController.shared.documents.isEmpty else { throw Failure.requiresIsolatedHost }
@@ -135,15 +216,7 @@ struct StudioSample {
             document.state.selectedLayerIDs = [layer.id]
             NSDocumentController.shared.addDocument(document)
             document.makeWindowControllers()
-            if !NSApp.isActive {
-                let config = NSWorkspace.OpenConfiguration()
-                config.activates = true
-                config.createsNewApplicationInstance = false
-                let instance = try await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config)
-                guard instance.processIdentifier == ProcessInfo.processInfo.processIdentifier else {
-                    throw Failure.requiresIsolatedHost
-                }
-            }
+            try await activateHost()
             document.showWindows()
             let controller = try XCTUnwrap(document.windowControllers.first as? MapWindowController)
             let window = try XCTUnwrap(controller.window)

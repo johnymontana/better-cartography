@@ -15,6 +15,8 @@ XCTest inside the running AppKit application. The normal `make app-test` stays h
 
 With the same bindings and bundled sample, run `scripts/studio-ui-smoke.sh` locally.
 The separate StudioSmoke scheme opens disposable sample copies with isolated defaults.
+It opens Welcome at the default and minimum sizes and checks offline Help, missing-file
+recovery and reopening a copied sample package through the isolated recent-document list.
 It tests the Rivers SQL draft and insertion range at outer widths of 1100, 1099, 900,
 899 and 800 points, including a 500-point window height and expansion to 1280.
 It also edits the Rivers stroke width, checks the complete engine rule before and after
@@ -23,7 +25,7 @@ For the contrast capture, the test adds the same Increase Contrast and Reduce Tr
 inputs used by the native component previews. Only the sample panels receive those inputs.
 The test leaves system accessibility preferences alone.
 The script prints the local output directory for the Xcode result and window captures.
-ScreenCaptureKit sees only the sample window belonging to this test process.
+ScreenCaptureKit targets only the test process’s sample, Welcome or Help window.
 Run this separately from other Xcode builds in the same worktree.
 
 ## What MacSmoke checks
@@ -45,8 +47,8 @@ Run this separately from other Xcode builds in the same worktree.
   close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
   Resume the exact job, verify range reuse and measured storage, then prepare the layer
   offline and reopen the saved copy.
-- Open **Window → Welcome** through the responder chain and press the native **Open Sample**
-  button. Require an untitled Tetons document with its four layers, a current Final terrain
+- Open **Window → Welcome** through the responder chain and press Return for the default
+  **Open Sample** action. Require an untitled Tetons document with its four layers, a current Final terrain
   image, placed vector labels and a nonblank Metal drawable.
 - Use View to switch the same document through Workbench, Drawing Board and Proof Room.
   Require a rendered map preview, then restore the map, selection, revision and Undo name.
@@ -62,7 +64,7 @@ Run this separately from other Xcode builds in the same worktree.
 - Open **View → Geoprocessing** and use the mounted **Build Terrain Surface** model to run
   100 m contours. Check for a preview without document changes before adding the group.
   Set Lakes opacity to 50% with the same document edit the inspector uses.
-- Save a new package through NSDocument, close it, reopen it through NSDocumentController
+- Save a new package through NSDocument, close it, reopen it through Welcome’s Recent maps and NSDocumentController
   and verify identity, persisted contour group, interval, opacity and rendering.
 - In the reopened map's Assistant, request an A4 visitor map, change its orientation
   and pin a placed label in the brief. Capture `map-brief.png` and verify that the
