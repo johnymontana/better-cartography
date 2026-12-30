@@ -116,24 +116,30 @@ xcodebuild test -project BetterCartographySmoke.xcodeproj -scheme MacSmoke \
   CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES \
   CARTO_SMOKE_ROOT="$root" CARTO_SMOKE_ID="$(uuidgen)" || status=$?
 
-# A build error, crash before launch, skipped test, empty test plan, or missing
-# capture must not look green. Do not publish the bundle, package or QA stores.
-if [[ ! -d "$result" ]]; then
-  echo 'Xcode did not produce a result bundle.' | tee -a "$evidence/smoke.log"
-  exit 1
-fi
-xcrun xcresulttool get test-results summary --path "$result" > "$evidence/summary.json"
-if [[ ${status:-0} -ne 0 ]]; then
-  echo "xcodebuild failed ($status)." | tee -a "$evidence/smoke.log"
-  # An independent app test can fail after the entire replay finished.
-  # Score only complete samples and keep the original test failure.
+# Score complete samples even if a different test, the result tool or a
+# capture check failed. The diagnostic report must not mask that failure.
+fail_smoke() {
+  local code=$1
   if [[ -s "$evidence/catalog-replay-50000.json" ]]; then
     python3 ../scripts/catalog/replay.py --native "$evidence" --output "$evidence/catalog-report" --failed-smoke ||
       echo "Could not validate the replay measurements." | tee -a "$evidence/smoke.log"
   fi
-  exit "$status"
+  exit "$code"
+}
+
+# A build error, crash before launch, skipped test, empty test plan, or missing
+# capture must not look green. Do not publish the bundle, package or QA stores.
+if [[ ! -d "$result" ]]; then
+  echo 'Xcode did not produce a result bundle.' | tee -a "$evidence/smoke.log"
+  fail_smoke "${status:-1}"
 fi
-python3 - "$evidence" <<'PY'
+xcrun xcresulttool get test-results summary --path "$result" > "$evidence/summary.json" ||
+  fail_smoke "${status:-$?}"
+if [[ ${status:-0} -ne 0 ]]; then
+  echo "xcodebuild failed ($status)." | tee -a "$evidence/smoke.log"
+  fail_smoke "$status"
+fi
+python3 - "$evidence" <<'PY' || fail_smoke "$?"
 import json
 from pathlib import Path
 import sys
@@ -191,7 +197,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "catalog-outdoors", "catalog-outdoors-review",
              "catalog-arcgis",
              "catalog-boundaries", "catalog-gbopen",
-             "catalog-replay", "catalog-assistant", "catalog-assistant-card", "catalog-add",
+             "catalog-replay", "catalog-assistant", "catalog-assistant-card", "catalog-add", "catalog-add-review",
              "catalog-water", "catalog-watershed-review", "catalog-watershed",
              "catalog-sentinel-c1", "catalog-connected-stac", "catalog-connected-stac-export",
              "catalog-landsat", "catalog-naip-2021", "catalog-naip",
