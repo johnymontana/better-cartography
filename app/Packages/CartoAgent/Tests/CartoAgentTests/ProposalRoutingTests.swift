@@ -5,6 +5,29 @@ import Testing
 @testable import CartoAgent
 
 struct ProposalRoutingTests {
+    @Test func reprepareAllowsOnlyTheOriginalStepOnceAtTheReviewedRevision() throws {
+        let manifest = try CapabilityManifest(json: Engine().capabilitiesJson())
+        let row = try #require(manifest.row(id: "agent.proposal.begin"))
+        let step = try JSONValue.parse(#"{"operation":"style.simple.set","arguments":{"layer_id":"Rivers","width":1.2}}"#)
+        let replay = ProposalReplay(previousID: "first", steps: [step], alternative: nil)
+        let turn = TurnContext(runID: UUID(), startingRevision: 9)
+        turn.requireWorkflowStep(.design(revision: 9, replay: replay))
+        let args = #"{"operation_id":"second","base_revision":9,"steps":[{"operation":"style.simple.set","arguments":{"layer_id":"Rivers","width":1.2}}]}"#
+        for (old, changed) in [("second", "first"), ("Rivers", "Lakes"), ("width", "stroke"),
+                               ("1.2", "2.4"), ("9", "8"), ("1.2", "1.2,\"stroke\":\"#010101\"")] {
+            #expect(turn.collaborationRefusal(row: row, argumentsJSON: args.replacingOccurrences(of: old, with: changed))?.tag == "denied")
+        }
+        let text = #"{"operation_id":"second","base_revision":9,"steps":[{"operation":"style.simple.set","arguments":"{\"layer_id\":\"Rivers\",\"width\":1.2}"}]}"#
+        #expect(try JSONValue.parse(turn.reviewArguments(for: row.id, json: text)) == JSONValue.parse(args))
+        let direct = try #require(manifest.row(id: "style.simple.set"))
+        #expect(turn.collaborationRefusal(row: direct, argumentsJSON: args)?.tag == "denied")
+        #expect(turn.collaborationRefusal(row: row, argumentsJSON: args) == nil)
+        #expect(turn.collaborationRefusal(row: row, argumentsJSON: args)?.tag == "denied")
+        let moved = TurnContext(runID: UUID(), startingRevision: 10)
+        moved.requireWorkflowStep(.design(revision: 9, replay: replay))
+        #expect(moved.collaborationRefusal(row: row, argumentsJSON: args)?.tag == "denied")
+    }
+
     @Test func workflowOnlyAllowsOneReviewedActionAtTheSameRevision() throws {
         let manifest = try CapabilityManifest(json: Engine().capabilitiesJson())
         let export = try #require(manifest.row(id: "export.raster.run"))
