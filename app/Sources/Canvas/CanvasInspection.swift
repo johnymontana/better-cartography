@@ -100,6 +100,7 @@ final class CanvasInspection {
     private(set) var box: ViewExtent?
     private(set) var painted: ViewExtent?
     private(set) var checking = false
+    var horizontalUnit: String?
     var pointer: CGPoint?
     var probe: String?
     var failure: String?
@@ -174,8 +175,9 @@ final class CanvasInspection {
 /// Interaction chrome only. The engine supplies the feature envelope in map
 /// coordinates and owns all feature drawing and display-list construction.
 final class CanvasMarquee: NSView {
-    var selection: CGRect? { didSet { needsDisplay = true } }
-    var probe: CGRect? { didSet { needsDisplay = true } }
+    var didChange: (() -> Void)?
+    var selection: CGRect? { didSet { needsDisplay = true; if oldValue != selection { didChange?() } } }
+    var probe: CGRect? { didSet { needsDisplay = true; if oldValue != probe { didChange?() } } }
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
