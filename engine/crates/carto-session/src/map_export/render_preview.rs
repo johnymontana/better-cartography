@@ -104,6 +104,36 @@ enum Payload {
     Png(Vec<u8>),
     Svg(SvgDocument),
 }
+fn placement_notice(warning: &str) -> bool {
+    let Some((source, counts)) = warning
+        .strip_suffix(" labels found no room and are not shown")
+        .and_then(|text| text.rsplit_once("”: "))
+    else {
+        return false;
+    };
+    if !source.starts_with("map frame “") || !source.contains("”: layer “") {
+        return false;
+    }
+    let Some((omitted, total)) = counts.split_once(" of ") else {
+        return false;
+    };
+    matches!((omitted.parse::<usize>(), total.parse::<usize>()), (Ok(n), Ok(all)) if n > 0 && n <= all)
+}
+
+#[test]
+fn only_explicit_label_collisions_are_advisory() {
+    assert!(placement_notice(
+        "map frame “Map 1”: layer “Rivers”: 5 of 8 labels found no room and are not shown"
+    ));
+    for warning in [
+        "map frame “Map 1”: layer “Relief” requires a prepared terrain scene source",
+        "map frame “Map 1”: layer “Rivers”: 9 of 8 labels found no room and are not shown",
+        "map frame “Map 1”: layer “Rivers”: source missing, labels found no room and are not shown",
+    ] {
+        assert!(!placement_notice(warning));
+    }
+}
+
 impl MapPreview {
     /// Offline canvas display list, aspect-fitted to the same bounded preview
     /// dimensions as map comparisons. No destination or GPU is required.
@@ -114,6 +144,7 @@ impl MapPreview {
         width: u32,
         height: u32,
         control: &carto_terrain::TerrainReadControl,
+        comparison: Option<&mut crate::page_export::ComparisonTerrain>,
     ) -> Result<Self, SessionError> {
         if width == 0 || height == 0 || width > MAX_PREVIEW_SIDE || height > MAX_PREVIEW_SIDE {
             return Err(SessionError::Other(
@@ -121,18 +152,32 @@ impl MapPreview {
             ));
         }
         control.check_cancelled()?;
-        let [w, h] = s
+        let sheet = s
             .project
             .page(page)
-            .ok_or_else(|| SessionError::PageNotFound(page.to_string()))?
-            .size_pt;
+            .ok_or_else(|| SessionError::PageNotFound(page.to_string()))?;
+        let [w, h] = sheet.size_pt;
         let scale = (width as f64 / w).min(height as f64 / h);
         let width = ((w * scale).ceil() as u32).clamp(1, width);
         let height = ((h * scale).ceil() as u32).clamp(1, height);
         let output = control.reserve_bytes(8 * u64::from(width) * u64::from(height) + 65536)?;
-        let (_, dl) = s.compile_canvas_page(&page.to_string())?;
+        let (_, mut dl) = s.compile_canvas_page(&page.to_string())?;
         control.check_cancelled()?;
-        if !dl.warnings.is_empty() {
+        // The offline canvas emits an empty group for relief. Prepare the
+        // actual frame image on this shadow only, including at apply-time
+        // pixel revalidation. Never mutate the cached canvas display list.
+        if crate::page_canvas::needs_relief(&dl) {
+            s.hydrate_page_terrain_controlled(
+                sheet,
+                std::sync::Arc::make_mut(&mut dl),
+                Some(control.clone()),
+                comparison,
+            )?;
+            control.check_cancelled()?;
+        }
+        // Label collisions are the renderer’s real placement result. Carry
+        // their counts to Proof Room. Unknown omissions still block review.
+        if dl.warnings.iter().any(|warning| !placement_notice(warning)) {
             return Err(SessionError::Other(format!(
                 "Cannot reliably preview this page: {}",
                 dl.warnings.join(", ")
@@ -159,7 +204,7 @@ impl MapPreview {
         Ok(Self {
             width,
             height,
-            warnings: vec![],
+            warnings: dl.warnings.clone(),
             detail: if keep_detail {
                 crate::proposal::ProofPage::retain(dl, [w, h], control)
             } else {
