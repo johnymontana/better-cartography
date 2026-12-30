@@ -115,6 +115,7 @@ final class TerrainVectorRecipeRun {
                 control.cancel()
             }
             self.jobID = jobID
+            document.studioActivity.track(self, id: jobID)
             stopJob = stop
             return request.start(nativeAdmission: admission, cancelPreparation: stop, prepare: prepare, apply: { result in
                 self.documentChanged(document)

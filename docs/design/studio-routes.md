@@ -12,7 +12,7 @@ This is the parity baseline at [43ad539b](https://github.com/johnymontana/better
 | --- | --- | --- | --- | --- |
 | Library → Symbols… | — | `showSymbols` | Symbol library | [L08](https://github.com/johnymontana/better-cartography/issues/1261) |
 | Library → Graphic & Text Styles… | — | `showTextStyles` | Graphic and text libraries | [L06](https://github.com/johnymontana/better-cartography/issues/1259) [L07](https://github.com/johnymontana/better-cartography/issues/1260) |
-| App → About Better Cartography | — | `orderFrontStandardAboutPanel` | Native About | [S04](https://github.com/johnymontana/better-cartography/issues/1224) |
+| App → About Better Cartography | — | `showStudioAbout` | Native About | [S04](https://github.com/johnymontana/better-cartography/issues/1224) |
 | App → Settings… | ⌘, | `showSettings` | Settings and availability | [S03](https://github.com/johnymontana/better-cartography/issues/1222) [A02](https://github.com/johnymontana/better-cartography/issues/1265) [L01](https://github.com/johnymontana/better-cartography/issues/1254) |
 | App → Models… | — | `showModels` | Local model manager | [A02](https://github.com/johnymontana/better-cartography/issues/1265) |
 | App → Hide Better Cartography | ⌘H | `hide` | Standard Mac app lifecycle | [S05](https://github.com/johnymontana/better-cartography/issues/1225) [S06](https://github.com/johnymontana/better-cartography/issues/1226) |
@@ -25,6 +25,7 @@ This is the parity baseline at [43ad539b](https://github.com/johnymontana/better
 | File → Save… | ⌘S | `save` | Native document commands and recovery | [S05](https://github.com/johnymontana/better-cartography/issues/1225) |
 | File → Save As… | ⇧⌘S | `saveAs` | Native document commands and recovery | [S05](https://github.com/johnymontana/better-cartography/issues/1225) |
 | File → Save As Portable… | — | `saveAsPortable` | Native document commands and recovery | [S05](https://github.com/johnymontana/better-cartography/issues/1225) |
+| File → Duplicate | ⌘D | `duplicate` | Native document commands and recovery | [S05](https://github.com/johnymontana/better-cartography/issues/1225) |
 | File → Revert to Saved… | — | `revertToSaved` | Native document commands and recovery | [S05](https://github.com/johnymontana/better-cartography/issues/1225) |
 | File → Import Data… | ⌘I | `importData` | Local intake | [C01](https://github.com/johnymontana/better-cartography/issues/1239) |
 | File → Inspect and Import Local Data… | — | `inspectLocalData` | Local intake | [C01](https://github.com/johnymontana/better-cartography/issues/1239) |
@@ -57,7 +58,9 @@ This is the parity baseline at [43ad539b](https://github.com/johnymontana/better
 | View → Zoom In | ⌘+ | `zoomIn` | Active view navigation | [W02](https://github.com/johnymontana/better-cartography/issues/1230) [P01](https://github.com/johnymontana/better-cartography/issues/1282) |
 | View → Zoom Out | ⌘- | `zoomOut` | Active view navigation | [W02](https://github.com/johnymontana/better-cartography/issues/1230) [P01](https://github.com/johnymontana/better-cartography/issues/1282) |
 | View → Go to Place… | ⇧⌘G | `goToPlace` | Place search | [C02](https://github.com/johnymontana/better-cartography/issues/1240) |
-| View → Labels Tool | — | `toggleLabels` | Labels on current map | [D02](https://github.com/johnymontana/better-cartography/issues/1249) |
+| View → Pan Tool | H on canvas | `choosePan` | Active map | [S06](https://github.com/johnymontana/better-cartography/issues/1226) |
+| View → Labels Tool | L on canvas | `toggleLabels` | Labels on current map | [D02](https://github.com/johnymontana/better-cartography/issues/1249) |
+| View → Edit Anchors Tool | A on canvas | `chooseAnchors` | Active map | [S06](https://github.com/johnymontana/better-cartography/issues/1226) |
 | View → Toggle Layers Sidebar | ⌃⌘L | `toggleLayersSidebar` | Layers dock or overlay | [W01](https://github.com/johnymontana/better-cartography/issues/1228) |
 | View → Geoprocessing | — | `toggleProcessing` | Processing task | [C07](https://github.com/johnymontana/better-cartography/issues/1245) [C09](https://github.com/johnymontana/better-cartography/issues/1247) |
 | View → Catalog | ⇧⌘D | `toggleCatalog` | Catalog task | [C02](https://github.com/johnymontana/better-cartography/issues/1240) |
@@ -67,6 +70,7 @@ This is the parity baseline at [43ad539b](https://github.com/johnymontana/better
 | View → Style | — | `showStyle` | Appearance inspector | [W04](https://github.com/johnymontana/better-cartography/issues/1232) |
 | View → Data | — | `showData` | Data and receipts | [W10](https://github.com/johnymontana/better-cartography/issues/1238) |
 | View → History | — | `showHistory` | Data and receipts | [W10](https://github.com/johnymontana/better-cartography/issues/1238) |
+| View → Show Activity | — | `showActivity` | Document jobs, outcomes and Stop | [S07](https://github.com/johnymontana/better-cartography/issues/1227) |
 | View → Show Assistant | — | `showAssistant` | In-context transcript | [A01](https://github.com/johnymontana/better-cartography/issues/1264) [A08](https://github.com/johnymontana/better-cartography/issues/1276) |
 | Map → Projection presets (4) | — | `setProjection` | Projection, visibility and measurement | [W08](https://github.com/johnymontana/better-cartography/issues/1236) |
 | Map → Custom… | — | `setProjection` | Projection, visibility and measurement | [W08](https://github.com/johnymontana/better-cartography/issues/1236) |
@@ -97,7 +101,7 @@ This is the parity baseline at [43ad539b](https://github.com/johnymontana/better
 | Window → Minimize | ⌘M | `miniaturize` | Standard window management | [S06](https://github.com/johnymontana/better-cartography/issues/1226) |
 | Window → Zoom | — | `zoom` | Standard window management | [S06](https://github.com/johnymontana/better-cartography/issues/1226) |
 | Window → Bring All to Front | — | `arrangeInFront` | Standard window management | [S06](https://github.com/johnymontana/better-cartography/issues/1226) |
-| Help → Better Cartography Help | ⌘? | `showHelp` | Contextual Help | [S04](https://github.com/johnymontana/better-cartography/issues/1224) [Q06](https://github.com/johnymontana/better-cartography/issues/1296) |
+| Help → Better Cartography Help | ⌘/ | `showStudioHelp` | Offline contextual Help | [S04](https://github.com/johnymontana/better-cartography/issues/1224) [Q06](https://github.com/johnymontana/better-cartography/issues/1296) |
 
 ## Beyond the menu bar
 
