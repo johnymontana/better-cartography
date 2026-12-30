@@ -158,6 +158,21 @@ extension MapWindowController {
                 layoutAvailable: isLayoutAvailable, mapSize: model.document.state.canvasSize)
             session.plates.hidden = model.document.proof.plates.hidden
             session.plates.overprint = model.document.proof.plates.overprint
+            if let previous = model.returnToPrint {
+                model.returnToPrint = nil
+                if let check = previous.check, !check.review.owner.isClosed(), isLayoutAvailable,
+                   let page = previous.pageID, model.pages.contains(where: { $0.id == page }) {
+                    session.choose(page)
+                    session.pageCamera = previous.pageCamera
+                    session.check = check
+                    session.printReview = true
+                    session.showPreflight = true
+                    session.plates.hidden = previous.plates.hidden
+                    session.plates.overprint = previous.plates.overprint
+                    session.inspectDocument = previous.inspectDocument
+                    session.vision = previous.vision
+                }
+            }
             studio.review = session
             let proof = StudioReview(model: model, session: session, renderer: studio.renderer, close: { [weak self] in
                 guard let self, studio.review === session else { return }

@@ -101,7 +101,7 @@ struct StudioReview: View {
                                     .help("Switch between document and output preview")
                             }
                         }.padding(12)
-                        LayoutProofInspector(proof: document.proof, review: session)
+                        StudioPrintInspector(model: model, session: session)
                     }
                     .frame(width: 298).background(.bar)
                 }
