@@ -125,6 +125,68 @@ struct LocalIntakeTests {
         let refreshed = try #require(model.joinResult?.review)
         #expect(refreshed.diagnostics.addedKeys == 1)
         #expect(refreshed.diagnostics.removedKeys == 1)
+        let binding = try #require(try doc.engine.workbookLink(layerId: id))
+        #expect(binding.targets == ["sheet_label"])
+        undo.beginUndoGrouping()
+        let detached = doc.performScopedEngineEdit("Detach Join") { engine, admission in
+            try engine.detachWorkbookNative(admission: admission, saved: binding.saved)
+            return true
+        }
+        undo.endUndoGrouping()
+        #expect(detached)
+        #expect(try doc.engine.workbookLink(layerId: id) == nil)
+        let query = TableQuery(offset: 0, limit: 1, sort: nil, filter: "sheet_label = 'Alpha' AND code = '001'")
+        #expect(try doc.engine.queryTable(layerId: id, query: query).total == 1)
+        undo.undo()
+        #expect(try doc.engine.workbookLink(layerId: id)?.targets == ["sheet_label"])
+        let staleDetach = doc.performScopedEngineEdit("Detach Join", onError: { _ in }) { engine, admission in
+            try engine.detachWorkbookNative(admission: admission, saved: binding.saved)
+            return true
+        }
+        #expect(!staleDetach)
+        undo.redo()
+        #expect(try doc.engine.workbookLink(layerId: id) == nil)
+        undo.undo()
+        undo.undo()
+        #expect(try !doc.engine.describeLayer(layerId: id).columns.contains { $0.name == "sheet_label" })
+    }
+
+    @Test func refreshUsesTheReviewedLatin1SourceAndReportsColumnConversionFailures() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).csv")
+        let layer = file.deletingPathExtension().appendingPathExtension("geojson")
+        defer { try? FileManager.default.removeItem(at: file); try? FileManager.default.removeItem(at: layer) }
+        try Data(#"{"type":"Feature","properties":{"code":"001"},"geometry":{"type":"Point","coordinates":[1,1]}}"#.utf8).write(to: layer)
+        let source = "code,title,score\n001,Café,1.5\n002,Nord,2.5\n"
+        let bytes = try #require(source.data(using: .isoLatin1))
+        try bytes.write(to: file)
+        let doc = MapDocument()
+        defer { doc.close() }
+        doc.importFile(at: layer)
+        let id = try #require(doc.engine.listLayers().first?.id)
+        doc.state.selectedLayerIDs = [id]
+        let editor = LocalIntakeModel(document: doc, path: file)
+        editor.table.encoding = "latin1"
+        await editor.inspect().value
+        let draft = try #require(editor.drafts.first)
+        draft.accepted = true
+        draft.policies = ["text", "text", "integer"]
+        editor.join.key = "code"
+        editor.join.otherKey = "code"
+        await editor.reviewJoin(refresh: false)?.value
+        #expect(editor.message?.contains("score") == true)
+        #expect(editor.message?.contains("· 2") == true)
+        #expect(editor.joinResult == nil)
+        draft.policies[2] = "real"
+        await editor.reviewJoin(refresh: false)?.value
+        let original = try #require(editor.joinResult?.review.mapping.selection.digest)
+        await editor.applyJoin()?.value
+        #expect(editor.joined)
+        let reload = LocalIntakeModel(document: doc, path: file)
+        await reload.reviewJoin(refresh: true)?.value
+        let restored = try #require(reload.joinResult?.review)
+        #expect(restored.mapping.selection.digest == original)
+        #expect(restored.mapping.selection.layers.first?.sheet?.encoding == "latin1")
+        #expect(restored.diagnostics.matched == 1)
     }
 
     @Test func aRetiredRowCanNeverIndexOrOverwriteNewDrafts() async throws {
