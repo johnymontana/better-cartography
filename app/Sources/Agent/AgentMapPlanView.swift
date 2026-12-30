@@ -11,7 +11,8 @@ struct AgentMapPlanView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Plan · \(output)").font(.headline)
             if let stop = plan.stop {
-                Label(stop.message, systemImage: "exclamationmark.triangle")
+                Label(stop.message.replacingOccurrences(of: "request a fresh brief", with: "use Check Map Again"),
+                      systemImage: "exclamationmark.triangle")
                     .fixedSize(horizontal: false, vertical: true)
             }
             ForEach(Array(plan.steps.enumerated()), id: \.element.id) { index, step in

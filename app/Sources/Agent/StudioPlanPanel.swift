@@ -17,8 +17,18 @@ extension AgentMapBrief {
 }
 
 extension MapWorkflowReview {
-    var checkpoint: String {
+    func needsRecheck(at liveRevision: Int) -> Bool {
         switch phase {
+        case .suggested, .dataReady, .waitingForApply, .applied, .reviewed:
+            revision != UInt64(clamping: liveRevision)
+        default:
+            false
+        }
+    }
+
+    func checkpoint(at liveRevision: Int) -> String {
+        if needsRecheck(at: liveRevision) { return "Map changed · Check the current sources and review again" }
+        return switch phase {
         case .suggested: "Source suggested · Awaiting review"
         case .adding: "Waiting for the selected import"
         case .dataReady: "Verified input · \(layers.count) layer(s) at revision \(revision)"
@@ -29,7 +39,7 @@ extension MapWorkflowReview {
         case .exporting: "Waiting for the export result"
         case .exported: "PNG verified · Revision \(revision)"
         case .blocked: reason ?? "Review required"
-        case .cancelled: "Stopped · Check History"
+        case .cancelled: "Continuation cancelled · Check History for issued work"
         }
     }
 }
@@ -62,7 +72,7 @@ struct StudioPlanPanel: View {
                         if let message = model.unavailable {
                             Label(message, systemImage: "exclamationmark.triangle").font(.callout)
                         }
-                        if let review = model.workflow {
+                        if let review = model.workflow, !model.busy {
                             MapWorkflowReviewView(review: review, model: model, document: document)
                         }
                         if let brief = model.mapBrief {

@@ -282,6 +282,10 @@ final class AgentChatModel {
         if backend is any MapBriefProviding, MapBriefRequest.recognizes(goal) {
             requestBrief()
         } else if let brief = mapBrief {
+            guard workflow == nil else {
+                unavailable = "Finish or close the current workflow before correcting the brief."
+                return
+            }
             // A correction in planning mode must never start an editing run.
             if brief.request.concernsPopulation, let answer = MapBriefRequest.Measure.answer(goal) {
                 chooseBriefMeasure(answer)
@@ -323,8 +327,12 @@ final class AgentChatModel {
             workflow?.begin(step)
             workflowStep = step
             approvedExport = nil
-        } else { clearWorkflow() }
-        closeBrief()
+        } else {
+            clearWorkflow()
+            closeBrief()
+        }
+        // A design or export is a continuation. Even if the model cannot
+        // start, closing that workflow must reveal the same corrected brief.
         selectionBoundary?.invalidate()
         requestSubject = subject
         originalDraft = draft
@@ -386,7 +394,7 @@ final class AgentChatModel {
                         }
                     }
                 }
-                guard !stopping else { prepared.stop(); busy = false; stage = .cancelled; activity = "Stopped before inference"; return }
+                guard !stopping else { prepared.stop(); throw CancellationError() }
                 if let recovery { _ = try await prepared.resume(interruptedRunID: recovery, profile: profile, explicitlyRequested: true) }
                 else {
                     _ = try await prepared.start(goal: goal, profile: profile, history: history,
@@ -984,7 +992,7 @@ extension AgentChatModel {
     }
 
     private func saveBrief(_ draft: AgentMapBrief, correction: String) {
-        guard !closed, !busy, !loadingHistory, let store = briefStore,
+        guard !closed, !busy, !loadingHistory, workflow == nil, let store = briefStore,
               conversationID == draft.conversationID, backend.incarnation == draft.incarnation,
               backend.documentID == draft.context.documentId else { return }
         var brief = draft

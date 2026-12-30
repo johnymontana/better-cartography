@@ -270,6 +270,8 @@ extension NativeAgentChatBackend: MapBriefProviding {
         guard acceptedIdentity?.incarnation == owner.incarnation else { throw AgentRunnerError.wrongDocument }
         let engine = document.engine
         let scope = capabilityScope
+        let canvas = (document.windowForSheet?.windowController as? MapWindowController)?.canvas
+        let settled = canvas?.settledLabelFrame
         let result = try await Self.offMain {
             let (context, labels) = try AgentMapBrief.read(engine, documentID: owner.id)
             let evidence = try AgentMapBrief.PlanEvidence.read(context, from: engine, scope: scope)
@@ -281,7 +283,15 @@ extension NativeAgentChatBackend: MapBriefProviding {
         }
         guard acceptedIdentity?.incarnation == owner.incarnation,
               UInt64(clamping: document.state.revision) == result.0.revision else { throw AgentMapBrief.BriefError.changed }
-        return result
+        // placedLabels is the last drawing, which can lag a hide, pan or
+        // resize. Never carry those identities into a refreshed brief.
+        guard let settled, settled == canvas?.settledLabelFrame,
+              settled.incarnation == owner.incarnation.uuidString.lowercased(),
+              UInt64(clamping: settled.revision) == result.0.revision else {
+            return (result.0, [], result.2)
+        }
+        let visible = Set(result.0.layers.filter(\.visible).map(\.id))
+        return (result.0, result.1.filter { visible.contains($0.layerID) }, result.2)
     }
 
     func prepareBrief(_ request: MapBriefRequest, conversationID: UUID?, attachSelection: Bool)

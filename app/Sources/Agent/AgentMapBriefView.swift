@@ -27,7 +27,8 @@ struct AgentMapBriefView: View {
             }
             Text(brief.request.original).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("Planning only · No map edits").font(.caption).foregroundStyle(.secondary)
+            Text(model.workflow == nil ? "Planning only · No map edits" : "Original brief · Close the workflow to revise")
+                .font(.caption).foregroundStyle(.secondary)
             if stale {
                 Label("Map changed since revision \(brief.context.revision). Check it again to include manual edits.",
                       systemImage: "exclamationmark.triangle").font(.callout)
@@ -41,7 +42,7 @@ struct AgentMapBriefView: View {
                         guard current else { return }
                         (document.windowForSheet?.windowController as? MapWindowController)?.showCatalog()
                     }
-                    .help("Open Catalog without a search or download. Return to the map and press ⌘K to review the plan.")
+                    .help("Browse the local index without submitting the brief or starting a download. Return to the map and press ⌘K to review the plan.")
                 }
             }
             if brief.request.concernsPopulation {
@@ -99,7 +100,7 @@ struct AgentMapBriefView: View {
             }
         }
         .controlSize(.small)
-        .disabled(model.busy || model.loadingHistory)
+        .disabled(model.busy || model.loadingHistory || model.workflow != nil)
         .sheet(isPresented: $editing) {
             BriefEditor(request: brief.request) { updated in
                 if current { model.updateBrief(updated) }

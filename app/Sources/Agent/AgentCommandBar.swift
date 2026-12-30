@@ -231,7 +231,9 @@ struct AgentCanvasOverlay: View {
         let stale = attached?.matches(document) == false
         let proposalConflict = document.proposalModel.requiredTargetsMismatch
         let conflict = proposalConflict || model.targetWarning != nil
-        let planDetail = model.workflow?.checkpoint ?? model.mapBrief?.nextStep(at: document.state.revision)
+        let planDetail = model.workflow.map {
+            model.hasInFlightEffect ? "Results pending · Check History" : $0.checkpoint(at: document.state.revision)
+        } ?? model.mapBrief?.nextStep(at: document.state.revision)
         let review = model.approval != nil || model.nativeInput != nil
         let canStart = model.question != nil || (!stale && !conflict && presentation.allowsRequest(model))
         return VStack(alignment: .leading, spacing: 4) {
