@@ -554,6 +554,10 @@ struct Journey {
               catalog.confirmedOSMPlan == nil, catalog.canAdd else {
             throw Failure(catalog.addDisabledReason ?? "Expected a reviewed offline trail plan")
         }
+        let printing: CatalogUseDecision = pinnedRegion ? .conditional : .unknown
+        XCTAssertEqual(plan.rights?.printing, printing)
+        XCTAssertEqual(plan.rights?.embedding, .unknown)
+        XCTAssertEqual(plan.rights?.redistribution, .unknown)
         XCTAssertEqual(engine.revision(), original)
         XCTAssertTrue(engine.listLayers().isEmpty)
         let reviewedJSON = try XCTUnwrap(catalog.planJSON)
@@ -590,6 +594,9 @@ struct Journey {
         XCTAssertEqual(record.snapshot.deliveredCount, UInt64(exactly: rows))
         XCTAssertEqual(record.snapshot.resolvedAssets, [asset])
         XCTAssertTrue(record.attributionText?.contains("OpenStreetMap contributors") == true)
+        XCTAssertEqual(record.rights?.printing, printing)
+        XCTAssertEqual(record.rights?.embedding, .unknown)
+        XCTAssertEqual(record.rights?.redistribution, .unknown)
         for json in [text, reviewedJSON, source] {
             XCTAssertFalse(json.contains(file.lastPathComponent) || json.contains("never.invalid"))
         }
