@@ -186,7 +186,7 @@ Run this separately from other Xcode builds in the same worktree.
   server. Compare the proposed design, Apply, and explicitly review the map.
   Capture `workflow-catalog.png`, `workflow-review.png` and `workflow-continued.png`.
   Check that the assistant made no export request.
-- Open **File → Export…** and use the sheet's runner for an 800 × 1,000 px PNG and a
+- Open **File → Export Map…** and use the sheet's runner for an 800 × 1,000 px PNG and a
   physical SVG at the default canvas size and 144 dpi. Log the SVG sample dimensions.
   Verify the PNG signature and dimensions and the presence of raster and vector
   content in the SVG. Both relief surfaces remain visible. The SVG writer reserves
