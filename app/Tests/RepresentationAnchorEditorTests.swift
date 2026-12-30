@@ -88,6 +88,32 @@ struct RepresentationAnchorEditorTests {
     #expect(e.inspection?.geometry.sourcePath == source)
   }
 
+  @Test func changingModeChromeKeepsTheAnchorButReprojectsItBeforeHitTesting() async throws {
+    let document = MapDocument()
+    defer { document.close() }
+    _ = try road(document)
+    let editor = RepresentationAnchorEditor(document: document, followsCanvasFrames: true)
+    let original = try await select(editor)
+    let center = CGPoint(x: 300, y: 100)
+    editor.down(center)
+    editor.up(at: center)
+    #expect(editor.selectedIndex == 1)
+    for height in [158, 200] {
+      let surface = RepresentationAnchorSurface.map(width: 600, height: height)
+      editor.activate(surface)
+      #expect(editor.drawing { $0 }.isEmpty)
+      editor.down(center)
+      #expect(!editor.hasDrag)
+      editor.settleCanvasFrame(surface)
+      await editor.pending?.value
+      let current = try #require(editor.inspection)
+      #expect(current.geometry.identity == original.geometry.identity)
+      #expect(editor.selectedIndex == 1)
+      #expect(abs(current.drawnDisplay.vertices[1].position.y - Double(height) / 2) < 0.001)
+      #expect(document.engine.revision() == original.geometry.revision)
+    }
+  }
+
   @Test func asynchronousRedrawKeepsSelectionAfterTheEditorsOwnDrag() async throws {
     let document = MapDocument()
     defer { document.close() }
