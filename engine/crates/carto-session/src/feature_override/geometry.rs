@@ -177,6 +177,33 @@ impl Session {
         })
     }
 
+    pub(super) fn validate_path(
+        &self,
+        path: &SourcePath,
+        source: &SourcePath,
+    ) -> Result<(), SessionError> {
+        path.validate().map_err(|e| problem("/path", e))?;
+        if path.kind() != source.kind() {
+            return Err(problem(
+                "/path",
+                format!("keep the source geometry type {}", source.kind()),
+            ));
+        }
+        let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
+        let encoded = quote_literal(&serde_json::to_string(&path)?);
+        let result = db.query_json(&format!(
+            "SELECT ST_IsValid(ST_GeomFromGeoJSON({encoded})) AS valid"
+        ))?;
+        let valid = result
+            .first()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+            .is_some_and(|v| v["valid"] == true);
+        if !valid {
+            return Err(problem("/path", "the edited path has invalid topology"));
+        }
+        Ok(())
+    }
+
     pub fn feature_geometry_edit(
         &mut self,
         layer_id: &str,
@@ -215,28 +242,7 @@ impl Session {
             ));
         }
         let geometry = if let Some(path) = edit.path {
-            path.validate().map_err(|e| problem("/path", e))?;
-            if path.kind() != inspected.source_path.kind() {
-                return Err(problem(
-                    "/path",
-                    format!(
-                        "keep the source geometry type {}",
-                        inspected.source_path.kind()
-                    ),
-                ));
-            }
-            let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
-            let encoded = quote_literal(&serde_json::to_string(&path)?);
-            let result = db.query_json(&format!(
-                "SELECT ST_IsValid(ST_GeomFromGeoJSON({encoded})) AS valid"
-            ))?;
-            let valid = result
-                .first()
-                .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
-                .is_some_and(|v| v["valid"] == true);
-            if !valid {
-                return Err(problem("/path", "the edited path has invalid topology"));
-            }
+            self.validate_path(&path, &inspected.source_path)?;
             Some(GeometryOverride {
                 base_hash: inspected.base_hash,
                 crs: inspected.crs,
