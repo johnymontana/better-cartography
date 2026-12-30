@@ -27,6 +27,14 @@ final class CatalogCompareModel {
     /// The datasets to compare, in column order.
     private(set) var selection: [String] = []
     private(set) var comparison: CatalogComparison?
+    private var elevation: [String: (CatalogRelease, CatalogElevationFacts)] = [:]
+
+    func verticalReference(_ entry: CatalogComparisonEntry) -> String {
+        guard let (release, facts) = elevation[entry.datasetId], entry.release == release else {
+            return entry.geometry.isRaster ? "Unknown · no matching elevation facts" : "No elevation facts"
+        }
+        return "\(facts.verticalReference) · \(facts.verticalUnit)"
+    }
     private(set) var error: String?
     private(set) var isComparing = false
     /// Whether the comparison sheet is shown.
@@ -45,20 +53,38 @@ final class CatalogCompareModel {
     /// Add a dataset as the next column; `false` when it is already there
     /// or three are chosen.
     @discardableResult
-    func add(_ datasetId: String) -> Bool {
+    func add(_ datasetId: String, source: CatalogDatasetDescriptor? = nil) -> Bool {
         guard canAddMore, !selection.contains(datasetId) else { return false }
+        invalidate()
+        if let source, source.id == datasetId, let details = source.elevation {
+            elevation[datasetId] = (source.release, details)
+        }
         selection.append(datasetId)
         return true
     }
 
+    /// A comparison belongs to one ordered selection and one frozen area.
+    /// A reply completing underneath another action cannot reopen the sheet.
+    func invalidate() {
+        sequence &+= 1
+        inFlight?.cancel()
+        comparison = nil
+        error = nil
+        isComparing = false
+        isPresented = false
+    }
+
     func remove(_ datasetId: String) {
+        guard selection.contains(datasetId) else { return }
+        invalidate()
+        elevation[datasetId] = nil
         selection.removeAll { $0 == datasetId }
     }
 
     func clear() {
+        invalidate()
+        elevation = [:]
         selection = []
-        comparison = nil
-        error = nil
     }
 
     /// Compare the chosen datasets for `area` and show the sheet. One
@@ -69,6 +95,7 @@ final class CatalogCompareModel {
         let sequence = sequence
         let request = CatalogCompareRequest(datasetIds: selection, area: area)
         let client = client
+        comparison = nil
         isComparing = true
         error = nil
         isPresented = true
@@ -79,7 +106,7 @@ final class CatalogCompareModel {
                 let text = try await Task.detached { try client.catalogCompare(requestJson: json) }.value
                 reply = .success(try CatalogJSON.decode(CatalogComparison.self, from: text))
             } catch { reply = .failure(error) }
-            guard let self, sequence == self.sequence else { return }
+            guard let self, sequence == self.sequence, self.selection == request.datasetIds else { return }
             self.isComparing = false
             switch reply {
             case .success(let comparison): self.comparison = comparison

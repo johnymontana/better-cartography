@@ -144,7 +144,12 @@ struct CatalogImageryOptionsView: View {
     @Binding var request: CatalogOgcImageryRequest
 
     var body: some View {
-        Section("Imagery") {
+        Section("Image request") {
+            LabeledContent("Service layer", value: layer.layer)
+            if let fees = layer.fees { LabeledContent("Fees", value: fees) }
+            if let terms = layer.accessConstraints {
+                Text(terms).font(.caption).foregroundStyle(.secondary)
+            }
             if !layer.styles.isEmpty {
                 Picker("Style", selection: binding(\.style, default: plan?.style ?? "")) {
                     ForEach(layer.styles, id: \.name) { Text($0.title ?? $0.name).tag($0.name) }
