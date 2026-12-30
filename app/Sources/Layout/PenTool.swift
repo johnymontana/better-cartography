@@ -191,7 +191,7 @@ extension LayoutWorkspaceModel {
     /// selection (#849).
     func canvasDelete() -> Bool {
         if shapeDrag != nil { return canvasEscape() }
-        if frameAnchorEditor != nil { return true }
+        if activeFrameContents != nil || frameAnchorEditor != nil { return true }
         if deleteNode() { return true }
         if penReview != nil { return true }
         guard var draft = penDraft else { return deleteSelection() }

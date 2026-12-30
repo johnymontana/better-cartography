@@ -164,6 +164,7 @@ pub(super) fn analyze(
     live: &Live,
     incoming: &SourceSnapshot,
     comparison: &Comparison,
+    document_id: carto_core::DocumentId,
     revision: u64,
     blockers: &mut Vec<RefreshBlocker>,
 ) -> Result<(RefreshAnalysis, Vec<String>), SessionError> {
@@ -280,7 +281,7 @@ pub(super) fn analyze(
             with_unique(&live.table, candidate, key),
             unique_base(live)
         );
-        let joined = "FROM lu JOIN cu ON lu.__key=cu.__key JOIN bu ON lu.__key=bu.__key";
+        let joined = "FROM lu JOIN cu ON lu.__carto_refresh_key=cu.__carto_refresh_key JOIN bu ON lu.__carto_refresh_key=bu.__carto_refresh_key";
         let metrics=fields.iter().enumerate().map(|(i,f)|
             format!("count(*) FILTER(WHERE {}) AS l{i}, count(*) FILTER(WHERE {}) AS u{i}, count(*) FILTER(WHERE {}) AS c{i}",f.local(),f.upstream(),f.conflict())
         ).collect::<Vec<_>>().join(", ");
@@ -308,7 +309,7 @@ pub(super) fn analyze(
             let examples = rows(
                 db,
                 &format!(
-                    "{with} SELECT lu.__key AS id, {} AS original, {} AS mine, {} AS theirs {joined} WHERE {} ORDER BY 1 LIMIT {room}",
+                    "{with} SELECT lu.__carto_refresh_key AS id, {} AS original, {} AS mine, {} AS theirs {joined} WHERE {} ORDER BY 1 LIMIT {room}",
                     f.value("bu", false),
                     f.value("lu", false),
                     f.value("cu", true),
@@ -334,7 +335,7 @@ pub(super) fn analyze(
             .collect::<Vec<_>>()
             .join(" OR ");
         if counts.removed>0 && !rows(db,&format!(
-            "{with} SELECT 1 FROM lu JOIN bu ON lu.__key=bu.__key WHERE ({local}) AND NOT EXISTS(SELECT 1 FROM {next} c WHERE CAST(c.{k} AS VARCHAR)=lu.__key) LIMIT 1"
+            "{with} SELECT 1 FROM lu JOIN bu ON lu.__carto_refresh_key=bu.__carto_refresh_key WHERE ({local}) AND NOT EXISTS(SELECT 1 FROM {next} c WHERE CAST(c.{k} AS VARCHAR)=lu.__carto_refresh_key) LIMIT 1"
         ))?.is_empty(){
             analysis.warnings.push("The provider removed a locally edited feature. Its values remain only in the previous version.".into());
         }
@@ -342,7 +343,7 @@ pub(super) fn analyze(
             local_keys = rows(
                 db,
                 &format!(
-                    "{with} SELECT lu.__key AS id {joined} WHERE {local} ORDER BY 1 LIMIT {LISTED}"
+                    "{with} SELECT lu.__carto_refresh_key AS id {joined} WHERE {local} ORDER BY 1 LIMIT {LISTED}"
                 ),
             )?
             .into_iter()
@@ -362,6 +363,7 @@ pub(super) fn analyze(
     // Durable across a CLI re-open. No random job ID, network token or
     // temporary path can supply a review. A local edit changes the digest.
     analysis.review_id = crate::catalog_service::sha256_hex(&serde_json::to_vec(&(
+        document_id,
         live.layer_id,
         revision,
         &live.snapshot,
@@ -414,7 +416,7 @@ pub(super) fn merge_sql(
         let explicit = if mine.is_empty() {
             String::new()
         } else {
-            format!(" OR lu.__key IN ({})", mine.join(", "))
+            format!(" OR lu.__carto_refresh_key IN ({})", mine.join(", "))
         };
         let keep = format!("({} AND NOT {}{explicit})", field.local(), field.upstream());
         changes.push(keep.clone());
@@ -423,8 +425,8 @@ pub(super) fn merge_sql(
         ));
     }
     let k = quote_ident(key);
-    format!("UPDATE {t} AS cu SET {sets} FROM ({local}) lu JOIN ({original}) bu ON lu.__key=bu.__key
-        WHERE CAST(cu.{k} AS VARCHAR)=lu.__key AND cu.{k} IN (SELECT {k} FROM {t} WHERE {k} IS NOT NULL GROUP BY 1 HAVING count(*)=1) AND ({changed});\n",
+    format!("UPDATE {t} AS cu SET {sets} FROM ({local}) lu JOIN ({original}) bu ON lu.__carto_refresh_key=bu.__carto_refresh_key
+        WHERE CAST(cu.{k} AS VARCHAR)=lu.__carto_refresh_key AND cu.{k} IN (SELECT {k} FROM {t} WHERE {k} IS NOT NULL GROUP BY 1 HAVING count(*)=1) AND ({changed});\n",
         t=quote_ident(table),sets=assignments.join(", "),local=unique_rows(&live.table,key),
         original=unique_base(live),changed=changes.join(" OR "))
 }
@@ -449,7 +451,7 @@ pub(super) fn kept_keys(
         "ST_AsWKB(cu.{g}) IS DISTINCT FROM ST_AsWKB(bu.{g})"
     ));
     let query = format!(
-        "SELECT cu.__key AS id FROM ({}) cu JOIN ({}) bu ON cu.__key=bu.__key WHERE {} ORDER BY 1",
+        "SELECT cu.__carto_refresh_key AS id FROM ({}) cu JOIN ({}) bu ON cu.__carto_refresh_key=bu.__carto_refresh_key WHERE {} ORDER BY 1",
         unique_rows(table, &live.key.column),
         unique_rows(&baseline::base(table, incoming), &live.key.column),
         diff.join(" OR ")

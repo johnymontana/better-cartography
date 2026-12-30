@@ -2421,6 +2421,18 @@ pub(crate) fn refresh(
         )?);
         return Ok(());
     }
+    // Maps predating document IDs get a temporary one on each open. A
+    // reviewed comparison cannot be carried across CLI runs until saved.
+    if review.is_some()
+        && session
+            .document_info()
+            .migrated_from_schema
+            .is_some_and(|v| v < 5)
+    {
+        bail!(
+            "Save this legacy map in Better Cartography, then preview the refresh again to bind your review to the saved document."
+        );
+    }
     if (keep_my_edits || take_theirs || !mapping.is_empty())
         && session.refresh_review(&layer)?.has_baseline
     {
