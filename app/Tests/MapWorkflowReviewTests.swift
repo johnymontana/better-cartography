@@ -114,6 +114,7 @@ extension MapWorkflowReviewTests {
         let reopened = UUID()
         review.changeTitle("River trail")
         #expect(review.needsCheck && review.phase == .applied)
+        #expect(review.checkpoint(at: 4).contains("Recheck"))
         review.revalidate(previous: old, current: old, incarnation: reopened, hasLiveProposal: false)
         #expect(!review.needsCheck && review.phase == .applied && review.layers == ["river"])
         #expect(review.origin.incarnation == reopened && review.origin.originalEventID == 8)
@@ -122,10 +123,13 @@ extension MapWorkflowReviewTests {
         let smaller = WorkflowInputs(documentID: "map", revision: 5, area: "new", sources: "river", design: "before")
         changed.revalidate(previous: old, current: smaller, incarnation: reopened, hasLiveProposal: false)
         #expect(changed.phase == .coverage && changed.layers == ["river"])
+        #expect(changed.checkpoint(at: 5).contains("coverage"))
         let manual = WorkflowInputs(documentID: "map", revision: 5, area: "view", sources: "river", design: "manual")
         var edit = review
         edit.revalidate(previous: old, current: manual, incarnation: reopened, hasLiveProposal: false)
         #expect(edit.phase == .currentDesign)
+        #expect(edit.checkpoint(at: 5).contains("manual edits"))
+        #expect(edit.needsRecheck(at: 6))
         edit.keepCurrentDesign()
         #expect(edit.phase == .applied && edit.designProposalID == nil)
         for lost in [

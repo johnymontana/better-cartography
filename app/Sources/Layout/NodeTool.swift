@@ -484,13 +484,20 @@ extension LayoutWorkspaceModel {
     /// page coordinate in `unit`, "Move Anchor". `false` when the text is
     /// not a length (`errorMessage` says why) or the engine refused it.
     @discardableResult
-    func commitNodeCoordinate(_ text: String, vertical: Bool, observed: LayoutGestureOrigin? = nil) -> Bool {
+    func commitNodeCoordinate(_ text: String, vertical: Bool, observed: LayoutGestureOrigin? = nil,
+                              part: LayoutNodePart = .anchor) -> Bool {
+        let name = switch part {
+        case .anchor: "anchor"
+        case .inHandle: "incoming handle"
+        case .outHandle: "outgoing handle"
+        }
         guard let observation = observed ?? gestureOrigin(),
               let path = anchorPath, let node = selectedNode,
-              let value = length(text, title: vertical ? "the anchor's y" : "the anchor's x") else { return false }
-        return moveObservedNode(.init(artId: path.artID, nodeId: node.id, part: LayoutNodePart.anchor.rawValue,
+              part != .inHandle || node.inHandle != nil, part != .outHandle || node.outHandle != nil,
+              let value = length(text, title: "the " + name + (vertical ? " Y" : " X")) else { return false }
+        return moveObservedNode(.init(artId: path.artID, nodeId: node.id, part: part.rawValue,
                                       xPt: vertical ? nil : value, yPt: vertical ? value : nil),
-                                observation: observation, actionName: "Move Anchor")
+                                observation: observation, actionName: part == .anchor ? "Move Anchor" : "Move Handle")
     }
 
     private func moveObservedNode(_ movement: NativePathNodeMove, observation: LayoutGestureOrigin,

@@ -3,6 +3,8 @@ use super::*;
 use carto_core::feature_override::SourcePath;
 use schemars::JsonSchema;
 mod coordinates;
+mod scale;
+use scale::ScaleContext;
 mod path;
 use coordinates::SurfaceCoordinates;
 
@@ -46,6 +48,9 @@ pub struct AnchorSelection {
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct AnchorInspection {
+    pub scale_denominator: f64,
+    pub drawing: Option<ScaleDrawing>,
+    pub ranges: Vec<AnchorRange>,
     pub geometry: FeatureGeometryInspection,
     pub source_display: SourcePath,
     pub drawn_display: SourcePath,
@@ -69,6 +74,9 @@ pub enum AnchorAction {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AnchorEdit {
+    /// Echo the named generation and key returned by anchor inspection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawing_token: Option<String>,
     pub surface: AnchorSurface,
     pub layer_id: String,
     pub key: String,
@@ -91,6 +99,24 @@ pub enum AnchorClipCommand {
     Quad([[f64; 2]; 2]),
     Cubic([[f64; 2]; 3]),
     Close,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct AnchorRange {
+    pub name: String,
+    pub target_scale: f64,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ScaleDrawing {
+    pub name: String,
+    pub min_scale: f64,
+    pub max_scale: f64,
+    pub key_column: String,
+    pub key: String,
+    pub token: String,
+    pub edited: bool,
 }
 
 const PARKED: &str = "A representation is parked for source refresh. Use Edit Representation… in the attribute table to review and resolve it before editing anchors.";
@@ -138,10 +164,12 @@ impl Session {
         };
         let target = self.feature_target(&geometry.layer_id, frame)?;
         let offset = self.anchor_offset(&target, &geometry.key);
-        let drawn = geometry
-            .representation
-            .as_ref()
-            .map_or(&geometry.source_path, |g| &g.path);
+        let scale_denominator = surface.scale(self);
+        let context = ScaleContext::resolve(self, &target, &geometry, scale_denominator)?;
+        let drawn = geometry.representation.as_ref().map_or_else(
+            || context.path.as_ref().unwrap_or(&geometry.source_path),
+            |g| &g.path,
+        );
         let crs = geometry.crs.to_auth_string();
         let source_display = surface.project(&geometry.source_path, &crs, [0., 0.])?;
         let drawn_display = surface.project(drawn, &crs, offset)?;
@@ -153,8 +181,26 @@ impl Session {
             .and_then(|_| self.check_scope_unlocked(target.scope))
             .err()
             .map(|e| e.to_string())
-            .or_else(|| geometry.held.is_some().then(|| PARKED.to_string()));
+            .or_else(|| geometry.held.is_some().then(|| PARKED.to_string()))
+            .or(context.blocked);
+        let ranges = self
+            .project
+            .layer(target.layer)
+            .into_iter()
+            .flat_map(|layer| layer.coverage.iter())
+            .map(|variant| {
+                let settings = &variant.settings;
+                AnchorRange {
+                    name: settings.name.clone(),
+                    target_scale: settings.target_scale,
+                    enabled: settings.enabled,
+                }
+            })
+            .collect();
         Ok(Some(AnchorInspection {
+            ranges,
+            scale_denominator,
+            drawing: context.drawing,
             geometry,
             source_display,
             drawn_display,
@@ -220,6 +266,16 @@ impl Session {
                 "the selected source geometry changed; select the feature again",
             ));
         }
+        let context = ScaleContext::resolve(self, &target, &geometry, surface.scale(self))?;
+        if let Some(reason) = &context.blocked {
+            return Err(problem("/surface", reason.clone()));
+        }
+        if context.drawing.as_ref().map(|d| &d.token) != edit.drawing_token.as_ref() {
+            return Err(problem(
+                "/drawing_token",
+                "The scale or drawing changed. Inspect the feature again.",
+            ));
+        }
         let path = match edit.action {
             AnchorAction::Reset => {
                 // A frame with an inherited displacement needs an explicit source
@@ -230,9 +286,12 @@ impl Session {
                 } else {
                     None
                 };
-                inherited
-                    .filter(|g| g.path != geometry.source_path)
-                    .map(|_| geometry.source_path)
+                let inherited = inherited
+                    .as_ref()
+                    .map(|g| &g.path)
+                    .or(context.path.as_ref());
+                (frame.is_some() && inherited.is_some_and(|p| *p != geometry.source_path))
+                    .then(|| geometry.source_path.clone())
             }
             AnchorAction::Move {
                 vertex,
@@ -248,10 +307,10 @@ impl Session {
                 }
                 let crs = geometry.crs.to_auth_string();
                 let offset = self.anchor_offset(&target, &edit.key);
-                let displayed = geometry
-                    .representation
-                    .as_ref()
-                    .map_or(&geometry.source_path, |g| &g.path);
+                let displayed = geometry.representation.as_ref().map_or_else(
+                    || context.path.as_ref().unwrap_or(&geometry.source_path),
+                    |g| &g.path,
+                );
                 let from = SourcePath::Point(path::vertex(displayed, vertex)?);
                 let SourcePath::Point(start) = surface.project(&from, &crs, offset)? else {
                     unreachable!()
@@ -277,7 +336,7 @@ impl Session {
                 };
                 let mut path = displayed.clone();
                 path::move_vertex(&mut path, vertex, xy)?;
-                if &path == displayed {
+                if &path == displayed && context.drawing.is_none() {
                     // A click or snap back to the identical position must not
                     // install an override or promote an inherited frame path.
                     self.project
@@ -292,6 +351,9 @@ impl Session {
                 }
             }
         };
+        if context.drawing.is_some() {
+            return context.commit(self, &target, &geometry, path, intent);
+        }
         self.feature_geometry_edit_for(
             &edit.layer_id,
             &edit.key,

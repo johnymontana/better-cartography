@@ -80,7 +80,7 @@ struct AgentChatModelTests {
         #expect(model.rows.first?.text == goal)
         #expect(model.rows.last?.text.hasPrefix("Stopped") == true)
         #expect(model.rows.allSatisfy { $0.runID == run })
-        #expect(model.stage == .idle && !model.busy && model.activity == "Ready")
+        #expect(model.stage == .idle && !model.busy && model.activity == "Idle")
         model.composer = "Another question"
         #expect(model.canSend)
         #expect(fixture.backend.prepareCalls == 0, "Reopening history must not start or resume a run")
