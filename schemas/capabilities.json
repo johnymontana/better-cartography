@@ -2406,12 +2406,15 @@
           "Session.art_boolean"
         ],
         "ffi": [
-          "Engine.art_boolean"
+          "Engine.art_boolean",
+          "Engine.art_path_action_native"
         ],
         "cli": [
           "art boolean"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.applyPathAction"
+        ]
       }
     },
     {
@@ -2460,12 +2463,15 @@
           "Session.art_clip_make"
         ],
         "ffi": [
-          "Engine.art_clip_make"
+          "Engine.art_clip_make",
+          "Engine.art_path_action_native"
         ],
         "cli": [
           "art clip make"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.applyPathAction"
+        ]
       }
     },
     {
@@ -2507,12 +2513,15 @@
           "Session.art_clip_release"
         ],
         "ffi": [
-          "Engine.art_clip_release"
+          "Engine.art_clip_release",
+          "Engine.art_path_action_native"
         ],
         "cli": [
           "art clip release"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.applyPathAction"
+        ]
       }
     },
     {
@@ -2690,12 +2699,15 @@
           "Session.art_compound_make"
         ],
         "ffi": [
-          "Engine.art_compound_make"
+          "Engine.art_compound_make",
+          "Engine.art_path_action_native"
         ],
         "cli": [
           "art compound make"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.applyPathAction"
+        ]
       }
     },
     {
@@ -2740,12 +2752,15 @@
           "Session.art_compound_release"
         ],
         "ffi": [
-          "Engine.art_compound_release"
+          "Engine.art_compound_release",
+          "Engine.art_path_action_native"
         ],
         "cli": [
           "art compound release"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.applyPathAction"
+        ]
       }
     },
     {
@@ -4432,12 +4447,15 @@
           "Session.art_mask_make"
         ],
         "ffi": [
-          "Engine.art_mask_make"
+          "Engine.art_mask_make",
+          "Engine.art_path_action_native"
         ],
         "cli": [
           "art mask make"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.applyPathAction"
+        ]
       }
     },
     {
@@ -4479,12 +4497,15 @@
           "Session.art_mask_release"
         ],
         "ffi": [
-          "Engine.art_mask_release"
+          "Engine.art_mask_release",
+          "Engine.art_path_action_native"
         ],
         "cli": [
           "art mask release"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.applyPathAction"
+        ]
       }
     },
     {
@@ -4551,12 +4572,15 @@
           "Session.art_mask_set"
         ],
         "ffi": [
-          "Engine.art_mask_set"
+          "Engine.art_mask_set",
+          "Engine.art_path_action_native"
         ],
         "cli": [
           "art mask set"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.applyPathAction"
+        ]
       }
     },
     {
@@ -7968,7 +7992,8 @@
           "Session.art_list"
         ],
         "ffi": [
-          "Engine.art_list"
+          "Engine.art_list",
+          "Engine.art_inspector_list_native"
         ],
         "cli": [
           "art list"
@@ -21970,12 +21995,16 @@
           "Session.add_north_arrow"
         ],
         "ffi": [
-          "Engine.page_north_arrow_add"
+          "Engine.page_north_arrow_add",
+          "Engine.page_north_arrow_add_native"
         ],
         "cli": [
           "art add north-arrow"
         ],
-        "native": []
+        "native": [
+          "MapWindowController.addNorthArrow",
+          "LayoutWorkspaceModel.addFurniture"
+        ]
       }
     },
     {
@@ -22026,7 +22055,9 @@
         "cli": [
           "art get"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.readFurniture"
+        ]
       }
     },
     {
@@ -22124,12 +22155,15 @@
           "Session.set_north_arrow"
         ],
         "ffi": [
-          "Engine.page_north_arrow_set"
+          "Engine.page_north_arrow_set",
+          "Engine.page_north_arrow_set_native"
         ],
         "cli": [
           "art set"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.patchFurniture"
+        ]
       }
     },
     {
@@ -22351,12 +22385,16 @@
           "Session.add_scale_bar"
         ],
         "ffi": [
-          "Engine.page_scale_bar_add"
+          "Engine.page_scale_bar_add",
+          "Engine.page_scale_bar_add_native"
         ],
         "cli": [
           "art add scale-bar"
         ],
-        "native": []
+        "native": [
+          "MapWindowController.addScaleBar",
+          "LayoutWorkspaceModel.addFurniture"
+        ]
       }
     },
     {
@@ -22407,7 +22445,9 @@
         "cli": [
           "art get"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.readFurniture"
+        ]
       }
     },
     {
@@ -22511,12 +22551,15 @@
           "Session.set_scale_bar"
         ],
         "ffi": [
-          "Engine.page_scale_bar_set"
+          "Engine.page_scale_bar_set",
+          "Engine.page_scale_bar_set_native"
         ],
         "cli": [
           "art set"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.patchFurniture"
+        ]
       }
     },
     {
