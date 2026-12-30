@@ -245,6 +245,45 @@ struct CatalogRecipeTests {
         #expect(document.engine.jobList().isEmpty)
     }
 
+    @Test func activityRestoresPresetAndOverridesButNotDownloadApproval() async throws {
+        let document = try tetonsDocument()
+        defer { document.close() }
+        try document.engine.setViewExtent(extent: ViewExtent(minX: 9.50, minY: 47.12, maxX: 9.53, maxY: 47.15))
+        let launcher = RecordingRecipeLauncher()
+        let model = CatalogRecipeModel(document: document, client: document.engine, launcher: launcher)
+        model.refresh(area: .mapExtent)
+        await model.settle()
+        model.select("hiking")
+        let paths = CatalogRecipeChoice(kind: "download", datasetId: "osm.liechtenstein-trails")
+        model.choose(paths, for: "paths")
+        model.choose(.init(kind: "omit"), for: "water")
+        model.keepCompleted = true
+        await model.settle()
+        let original = try #require(model.plan)
+        model.review()
+        model.confirmedOSMPlan = original.recipePlanId
+        let job = try #require(model.add())
+        guard case .recipe(let request) = document.studioActivity.review(for: job) else {
+            Issue.record("Expected recipe inputs for the launched job"); return
+        }
+        model.choose(nil, for: "paths")
+        model.select("urban-context")
+        model.keepCompleted = false
+        await model.settle()
+        model.review()
+        model.restore(request)
+        #expect(model.planJSON == nil && model.reviewedID == nil)
+        await model.settle()
+        #expect(model.plan?.recipeId == "hiking" && model.keepCompleted)
+        #expect(model.plan?.area.kind == .typedBounds(bounds: original.area.bounds))
+        #expect(model.choice(for: "paths") == paths && model.choice(for: "water")?.kind == "omit")
+        #expect(model.confirmedOSMPlan == nil && model.downloadsRegionalOSM)
+        model.review()
+        #expect(!model.canAdd && model.add() == nil)
+        #expect(launcher.ids == [original.recipePlanId])
+        #expect(document.engine.jobList().isEmpty)
+    }
+
     @Test func regionalDownloadNeedsConfirmationForTheReviewedGroup() async throws {
         let document = try tetonsDocument()
         defer { document.close() }

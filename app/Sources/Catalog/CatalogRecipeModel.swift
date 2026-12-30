@@ -149,6 +149,16 @@ final class CatalogRecipeModel {
         replan()
     }
 
+    /// Activity stores only the inputs. Recheck local layers and prices and
+    /// require a fresh group review, including any full-file confirmation.
+    func restore(_ request: CatalogRecipePlanRequest) {
+        selectedID = request.recipeId
+        choices[request.recipeId] = request.choices
+        area = request.area
+        if keepCompleted == request.keepCompleted { replan() }
+        else { keepCompleted = request.keepCompleted }
+    }
+
     private func replan() {
         edit()
         plan = nil
@@ -206,6 +216,10 @@ final class CatalogRecipeModel {
         do {
             addError = nil
             let job = try launcher.runRecipe(planJson: planJSON, recipePlanId: plan.recipePlanId)
+            document.catalogJobs.rememberRecipeLaunch(job, plan: plan)
+            let request = CatalogRecipePlanRequest(recipeId: plan.recipeId, area: plan.area.reviewArea,
+                                                   keepCompleted: plan.keepCompleted, choices: choices[plan.recipeId] ?? [:])
+            document.studioActivity.remember(.recipe(request), for: job)
             started = (job, plan)
             edit()
             return job

@@ -10,42 +10,46 @@ import SwiftUI
 struct LayerSourcesList: View {
     @Bindable var state: DocumentState
     let document: MapDocument
+    var visibleIDs: Set<String>?
 
     @State private var expanded = true
     @State private var asOf = Int64(Date.now.timeIntervalSince1970)
 
     var body: some View {
-        let sources = state.layers.filter { $0.source != nil }
+        let sources = state.layers.filter { $0.source != nil && visibleIDs?.contains($0.id) != false }
         let cutoffs = Set(sources.compactMap { $0.source?.feedExpiresAt }).sorted()
         if !sources.isEmpty {
             DisclosureGroup(isExpanded: $expanded) {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(sources, id: \.id) { layer in
-                        if let source = layer.source {
-                            Button {
-                                state.selectedLayerIDs = [layer.id]
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "arrow.down.circle")
-                                        .foregroundStyle(.secondary)
-                                    VStack(alignment: .leading, spacing: 0) {
-                                        Text(layer.name).lineLimit(1)
-                                        Text(Self.subtitle(source, at: asOf))
-                                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(sources, id: \.id) { layer in
+                            if let source = layer.source {
+                                Button {
+                                    state.selectedLayerIDs = [layer.id]
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "arrow.down.circle")
+                                            .foregroundStyle(.secondary)
+                                        VStack(alignment: .leading, spacing: 0) {
+                                            Text(layer.name).lineLimit(1)
+                                            Text(Self.subtitle(source, at: asOf))
+                                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                        }
+                                        Spacer(minLength: 0)
                                     }
-                                    Spacer(minLength: 0)
+                                    .contentShape(Rectangle())
                                 }
-                                .contentShape(Rectangle())
+                                .buttonStyle(.plain)
+                                .padding(.vertical, 2)
+                                .background(state.selectedLayerIDs == [layer.id] ? Color.accentColor.opacity(0.15) : .clear,
+                                            in: RoundedRectangle(cornerRadius: 4))
+                                .help("Added from the catalog: \(source.datasetId) \(source.releaseId)")
+                                .accessibilityLabel("\(layer.name), \(Self.subtitle(source, at: asOf))")
                             }
-                            .buttonStyle(.plain)
-                            .padding(.vertical, 2)
-                            .background(state.selectedLayerIDs == [layer.id] ? Color.accentColor.opacity(0.15) : .clear,
-                                        in: RoundedRectangle(cornerRadius: 4))
-                            .help("Added from the catalog: \(source.datasetId) \(source.releaseId)")
-                            .accessibilityLabel("\(layer.name), \(Self.subtitle(source, at: asOf))")
                         }
                     }
                 }
+                .frame(height: min(132, CGFloat(sources.count) * 44))
                 .padding(.top, 4)
             } label: {
                 Text("Sources").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
