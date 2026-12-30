@@ -10,7 +10,6 @@ struct StudioSheetProof: View {
     @Bindable var session: StudioProofSession
 
     @Environment(\.displayScale) private var backing
-    @State private var capture: StudioPrintCapture?
     @State private var failure: (StudioPrintScene, String)?
     @State private var attempt = 0
 
@@ -26,7 +25,7 @@ struct StudioSheetProof: View {
             let key = StudioPrintScene(owner: engine.documentLifecycleControl().incarnationId(),
                 revision: UInt64(clamping: model.document.state.revision), scene: request.sceneKey)
             Group {
-                if let capture, capture.key == key {
+                if let capture = session.printCapture, capture.key == key {
                     views(capture, request: request, pair: pair, size: size)
                         .id(key.scene)
                 } else if let (failed, message) = failure, failed == key {
@@ -55,17 +54,21 @@ struct StudioSheetProof: View {
 
     private func open(_ key: StudioPrintScene) async {
         guard !Task.isCancelled else { return }
-        capture = nil
+        session.printCapture = nil
         failure = nil
         let source = engine, pageID = page.id
         do {
-            let scene = try await Task.detached(priority: .userInitiated) {
-                try source.capturePrintPage(pageId: pageID, revision: key.revision)
-            }.value
+            let control = try TerrainOperationControl.forPrintPreview()
+            let scene = try await withTaskCancellationHandler {
+                try await Task.detached(priority: .userInitiated) {
+                    try source.capturePrintPage(pageId: pageID, revision: key.revision, control: control)
+                }.value
+            } onCancel: { control.cancel() }
             try Task.checkCancellation()
             guard source.documentLifecycleControl().incarnationId() == key.owner,
                   !source.documentLifecycleControl().isClosed(), source.revision() == key.revision else { return }
-            capture = StudioPrintCapture(key: key, page: scene, original: LayoutPlateDraw(canvas: scene.artwork()))
+            guard session.printReview, session.pageID == pageID else { return }
+            session.printCapture = StudioPrintCapture(key: key, page: scene, original: LayoutPlateDraw(canvas: scene.artwork()))
         } catch {
             if !Task.isCancelled { failure = (key, error.localizedDescription) }
         }
@@ -77,7 +80,7 @@ struct StudioSheetProof: View {
         return HStack(spacing: 12) {
             if pair || session.inspectDocument {
                 pane("Document colors", size: size) {
-                    StudioPagePreview(engine: engine, request: request.documentColors.displaying(capture.original))
+                    StudioPagePreview(engine: engine, request: request.documentColors.displaying(capture.original), resolution: capture.resolution)
                 }
             }
             if pair || !session.inspectDocument {
@@ -85,7 +88,8 @@ struct StudioSheetProof: View {
                     if let message = proof.problem {
                         ContentUnavailableView("Proof unavailable", systemImage: "printer", description: Text(message))
                     } else if session.plates.enabled {
-                        if let region = StudioPlateRegion(request: request, key: capture.key, view: size, backing: backing,
+                        if let region = StudioPlateRegion(request: request, key: capture.key, view: size,
+                            backing: capture.resolution.scale(backing),
                             hidden: session.plates.hidden, overprint: session.plates.overprint) {
                             StudioPlateDetail(engine: engine, capture: capture, request: request, region: region)
                         } else {
@@ -93,9 +97,18 @@ struct StudioSheetProof: View {
                                 .padding()
                         }
                     } else {
-                        StudioPagePreview(engine: engine, request: request.displaying(capture.original))
+                        StudioPagePreview(engine: engine, request: request.displaying(capture.original), resolution: capture.resolution)
                     }
                 }
+            }
+        }
+        .id(capture.resolution.reduced)
+        .overlay(alignment: .bottom) {
+            if capture.resolution.reduced {
+                Button("Reduced preview · Retry full resolution") { capture.resolution.retry() }
+                    .controlSize(.small)
+                    .help("Both previews share a lower resolution. Export resolution is unchanged.")
+                    .padding(.bottom, 4)
             }
         }
         .task(id: target) { await session.plates.refresh(target, engine: engine, capture: capture.page) }
