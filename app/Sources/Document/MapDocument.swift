@@ -594,10 +594,17 @@ class MapDocument: DraftAwareDocument {
     @MainActor private(set) var rowPreservingRevision: UInt64?
 
     func nativeHistoryDidReconcile(_ receipt: NativeHistoryReceipt) {
-        let viewOnly = receipt.document == [.view] && receipt.layers.isEmpty
+        // SetCrs also changes the document facet. A visibility edit on a
+        // terrain layer cannot touch the open vector table either.
+        let viewOnly = receipt.layers.isEmpty &&
+            (receipt.document == [.view] || Set(receipt.document) == [.document, .view])
+        let terrainTreeOnly = receipt.document.isEmpty && !receipt.layers.isEmpty &&
+            receipt.layers.allSatisfy { edit in
+                edit.facets == [.tree] && state.layers.contains { $0.id == edit.id && $0.kind == "terrain" }
+            }
         let styleOnly = (receipt.document.isEmpty || receipt.document == [.page]) &&
             !receipt.layers.isEmpty && receipt.layers.allSatisfy { $0.facets == [.style] }
-        rowPreservingRevision = (viewOnly || styleOnly) && !receipt.integrityFailure ? receipt.revision : nil
+        rowPreservingRevision = (viewOnly || styleOnly || terrainTreeOnly) && !receipt.integrityFailure ? receipt.revision : nil
         if let layer = state.selectedFeatureLayerID,
            receipt.integrityFailure || (receipt.revision > state.featureSelectionRevision &&
             (receipt.document.contains(.data) || receipt.layers.contains(where: {
@@ -836,18 +843,33 @@ class MapDocument: DraftAwareDocument {
     /// It returns `false`, with no undo step, when the map is already in that
     /// CRS (however it is spelled); on error nothing has changed and the
     /// message is shown as a sheet.
-    private func applyProjection(_ crs: String) {
-        performEngineEdit("Change Projection") { try $0.setCrs(crs: crs) }
+    @discardableResult
+    func applyProjection(_ crs: String, history: DocumentLifecycleControl? = nil, revision: UInt64? = nil) -> Bool {
+        performScopedEngineEdit("Change Projection", expectedHistory: history) { engine, _ in
+            guard !self.isLocked else {
+                throw EngineError.Failed(message: "Unlock this document before changing its projection.")
+            }
+            if let history, history.incarnationId() != engine.documentLifecycleControl().incarnationId() {
+                throw EngineError.Failed(message: "The map was replaced. Reopen Projection.")
+            }
+            if let revision, revision != engine.revision() {
+                throw EngineError.Failed(message: "The map changed. Reopen Projection and review the new extent.")
+            }
+            return try engine.setCrs(crs: crs)
+        }
     }
 
     private func showProjectionPicker(tab: ProjectionPickerModel.Tab) {
         guard let presenter = windowForSheet?.contentViewController else { return }
+        let history = engine.documentLifecycleControl()
+        let revision = engine.revision()
         let model = ProjectionPickerModel(
-            engine: engine, currentCrs: state.crs, viewExtent: state.extent, tab: tab
+            engine: engine, currentCrs: state.crs, viewExtent: state.extent, tab: tab, state: state
         ) { [weak self] crs in
-            self?.applyProjection(crs)
+            self?.applyProjection(crs, history: history, revision: revision)
         }
-        let sheet = NSHostingController(rootView: ProjectionPicker(model: model))
+        model.locked = isLocked
+        let sheet = NSHostingController(rootView: ProjectionPicker(model: model, document: self))
         sheet.sizingOptions = .preferredContentSize
         model.host = sheet
         presenter.presentAsSheet(sheet)

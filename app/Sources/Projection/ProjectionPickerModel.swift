@@ -17,7 +17,7 @@ final class ProjectionPickerModel {
     }
 
     enum Section: String {
-        case suggested, favourites, results
+        case suggested, favourites, presets, results
     }
 
     /// One row of the list; `id` is unique across sections, since a CRS can
@@ -50,7 +50,10 @@ final class ProjectionPickerModel {
     static let previewSize = (width: 320, height: 200)
 
     var tab: Tab {
-        didSet { refreshPreview() }
+        didSet {
+            if tab == .browse, selectedRow == nil { selection = allRows.first?.id }
+            refreshPreview()
+        }
     }
 
     var query = "" {
@@ -81,6 +84,34 @@ final class ProjectionPickerModel {
 
     /// The map's CRS when the sheet opened, which the list marks.
     let currentCrs: String
+    let state: DocumentState?
+    let history: DocumentLifecycleControl
+    private let revision: UInt64
+    private var rejected = false
+    var locked = false
+
+    var current: Bool {
+        !rejected && !history.isClosed() && (state.map { $0.revision == revision } ?? true)
+    }
+
+    var needsHiddenTerrain: Bool {
+        guard case .failed(let reason) = preview else { return false }
+        return reason.contains("visible terrain requires a prepared Final scene")
+    }
+
+    var applyExplanation: String? {
+        if !current { return "The map changed. Cancel and reopen Projection to refresh the preview." }
+        switch preview {
+        case .image: return locked ? "Unlock this document to change its display projection." : nil
+        case .loading: return "Waiting for this projection to render…"
+        case .failed:
+            if needsHiddenTerrain {
+                return "Cancel, hide visible terrain in Layers, then reopen Projection."
+            }
+            return "Correct the definition or choose another projection."
+        case .none: return "Select a projection to continue."
+        }
+    }
 
     private(set) var preview: Preview?
 
@@ -90,7 +121,7 @@ final class ProjectionPickerModel {
     /// Catalog entries by CRS, to name and describe favourites and
     /// suggestions; filled as entries are seen or looked up.
     private var catalog: [String: Row] = [:]
-    @ObservationIgnored private var previewCache: [String: Preview] = [:]
+    @ObservationIgnored private var previewCache: [Data: Preview] = [:]
     /// The CRS whose preview is rendering, and the one wanted next.
     @ObservationIgnored private var previewInFlight: String?
     @ObservationIgnored private var previewWanted: String?
@@ -100,8 +131,11 @@ final class ProjectionPickerModel {
     @ObservationIgnored weak var host: NSViewController?
 
     init(engine: Engine, currentCrs: String, viewExtent: ViewExtent, tab: Tab,
-         defaults: UserDefaults = .standard, onApply: @escaping (String) -> Void) {
+         state: DocumentState? = nil, defaults: UserDefaults = .standard, onApply: @escaping (String) -> Void) {
         self.engine = engine
+        self.state = state
+        history = engine.documentLifecycleControl()
+        revision = engine.revision()
         self.currentCrs = currentCrs
         self.tab = tab
         self.defaults = defaults
@@ -128,7 +162,17 @@ final class ProjectionPickerModel {
     }
 
     /// Every row in list order, for ↑/↓.
-    var allRows: [Row] { suggestions + favouriteRows + results }
+    var allRows: [Row] { filtering ? results : suggestions + favouriteRows + presetRows }
+
+    var filtering: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
+    var presetRows: [Row] {
+        MainMenu.projectionPresets.map { preset in
+            var row = catalog[preset.crs] ?? Row(section: .presets, crs: preset.crs,
+                                                name: preset.title, detail: "Map preset")
+            row.section = .presets
+            return row
+        }
+    }
 
     var selectedRow: Row? {
         guard let selection else { return nil }
@@ -143,6 +187,7 @@ final class ProjectionPickerModel {
         favourites.toggle(row.crs)
         favourites.save(to: defaults)
         if favourites.contains(row.crs), catalog[row.crs] == nil { catalog[row.crs] = row }
+        if selectedRow == nil && selection != nil { selection = nil }
     }
 
     func moveSelection(by step: Int) {
@@ -180,14 +225,14 @@ final class ProjectionPickerModel {
                 parameters = ProjectionParameters.defaults(suggestions: rows.map(\.crs), bounds: bounds)
                 if tab == .custom { refreshPreview() }
             }
-            if selection == nil, tab == .browse {
+            if selection == nil, tab == .browse, !filtering {
                 selection = rows.first(where: { $0.crs == currentCrs })?.id ?? rows.first?.id
             }
         }
     }
 
     private func resolveFavourites() {
-        resolve(favourites.crs)
+        resolve(favourites.crs + MainMenu.projectionPresets.map(\.crs))
     }
 
     /// Look the auth codes among `crss` up in the catalog, so their rows
@@ -226,10 +271,12 @@ final class ProjectionPickerModel {
     /// actor; a newer query cancels an older one.
     private func scheduleSearch() {
         searchTask?.cancel()
+        results = []
+        selection = nil
         let query = self.query.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else {
-            results = []
             searching = false
+            if tab == .browse { selection = suggestions.first(where: { $0.crs == currentCrs })?.id ?? suggestions.first?.id }
             return
         }
         searching = true
@@ -244,9 +291,7 @@ final class ProjectionPickerModel {
             searching = false
             results = rows
             for row in rows where catalog[row.crs] == nil { catalog[row.crs] = row }
-            if tab == .browse, selectedRow == nil || selectedRow?.section != .results {
-                selection = rows.first?.id ?? selection
-            }
+            if tab == .browse { selection = rows.first?.id }
         }
     }
 
@@ -268,7 +313,7 @@ final class ProjectionPickerModel {
         Binding(
             get: { self.customText },
             set: { value in
-                guard value != self.customText else { return }
+                guard !value.utf8.elementsEqual(self.customText.utf8) else { return }
                 self.customText = value
                 self.customSource = .text
                 self.refreshPreview()
@@ -302,13 +347,15 @@ final class ProjectionPickerModel {
     }
 
     var canApply: Bool {
-        guard case .success = candidate else { return false }
-        if case .failed = preview { return false }
-        return true
+        guard !locked, current, case .image = preview, case let .success(crs) = candidate,
+              let wanted = previewWanted else { return false }
+        return crs.utf8.elementsEqual(wanted.utf8)
     }
 
     func apply() {
         guard canApply, case let .success(crs) = candidate else { return }
+        guard history.incarnationId() == engine.documentLifecycleControl().incarnationId(),
+              revision == engine.revision() else { rejected = true; return }
         host?.dismiss(nil)
         onApply(crs)
     }
@@ -326,7 +373,7 @@ final class ProjectionPickerModel {
             preview = tab == .custom ? .failed(problem.message) : nil
         case let .success(crs):
             previewWanted = crs
-            if let cached = previewCache[crs] {
+            if let cached = previewCache[Data(crs.utf8)] {
                 preview = cached
             } else {
                 preview = .loading
@@ -350,12 +397,13 @@ final class ProjectionPickerModel {
             case let .failure(error):
                 .failed(Self.message(error))
             }
-            previewCache[crs] = result
+            if previewCache.count >= 16 { previewCache.removeAll(keepingCapacity: true) }
+            previewCache[Data(crs.utf8)] = result
             previewInFlight = nil
             guard let wanted = previewWanted else { return }
-            if wanted == crs {
+            if wanted.utf8.elementsEqual(crs.utf8) {
                 preview = result
-            } else if let cached = previewCache[wanted] {
+            } else if let cached = previewCache[Data(wanted.utf8)] {
                 preview = cached
             } else {
                 renderPreview(wanted)
