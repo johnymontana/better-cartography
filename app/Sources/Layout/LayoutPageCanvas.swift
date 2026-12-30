@@ -114,7 +114,7 @@ struct LayoutPageCanvas: View {
         VStack(spacing: 0) {
             if let session = model.returnToPrint, let check = session.check, !check.review.owner.isClosed() {
                 HStack {
-                    Button("Return to Preflight") { model.studioPrintWindow?.switchStudio(to: .proof) }
+                    Button("Return to Preflight") { model.resumePreflight() }
                     Text(check.finding?.message ?? "Recheck the current document.").lineLimit(1)
                     Spacer()
                     Button { model.returnToPrint = nil } label: {

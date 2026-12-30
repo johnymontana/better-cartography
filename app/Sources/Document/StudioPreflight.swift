@@ -13,6 +13,11 @@ final class StudioPreflight {
     private var anchor: (code: String, target: PrintFindingTarget)?
     private(set) var acting = false
     var notice: String?
+    var previewNotice: String?
+    private var request = UUID()
+    private(set) var observing = false
+    private(set) var observationFailure: String?
+    var anchorPage: String? { anchor?.target.pageID }
 
     init(document: MapDocument) {
         review = PagePrintReview(engine: document.engine)
@@ -22,7 +27,7 @@ final class StudioPreflight {
 
     var key: PagePrintKey { review.current(choices) }
     var report: PagePrintReport? {
-        guard review.key == key, !review.owner.isClosed(),
+        guard !observing, observationFailure == nil, review.key == key, !review.owner.isClosed(),
               review.engine.revision() == key.documentRevision else { return nil }
         return review.report
     }
@@ -39,11 +44,26 @@ final class StudioPreflight {
     }
 
     func refresh(force: Bool = false) async {
-        guard !review.owner.isClosed(), force || report == nil else { return }
+        guard let document = review.document, !review.owner.isClosed() else { return }
+        let id = UUID()
+        request = id
+        observing = true
+        observationFailure = nil
+        defer { if id == request { observing = false } }
+        do {
+            _ = try await document.linkedImages.refresh(force: true)
+        } catch {
+            guard id == request, !Task.isCancelled else { return }
+            observationFailure = ExportRunner.message(of: error)
+            return
+        }
+        guard id == request, !Task.isCancelled, !review.owner.isClosed() else { return }
+        observing = false
+        guard force || report == nil else { return }
         let wanted = key
         review.reloadNames()
         await review.read(wanted)
-        guard !Task.isCancelled, wanted == key, let rows = report?.preflight.findings else { return }
+        guard id == request, !Task.isCancelled, wanted == key, let rows = report?.preflight.findings else { return }
         notice = nil
         guard !rows.isEmpty else { index = 0; return }
         if let anchor, let same = rows.firstIndex(where: { $0.code == anchor.code && $0.target == anchor.target }) {
@@ -69,6 +89,30 @@ extension LayoutWorkspaceModel {
     var studioPrintWindow: MapWindowController? {
         document.windowControllers.compactMap { $0 as? MapWindowController }
             .first { $0.layoutWorkspace?.model === self }
+    }
+
+    /// Only this explicit action restores a parked review. Command-3 always
+    /// follows the editor's current map or page.
+    func resumePreflight() {
+        guard let previous = returnToPrint, let check = previous.check, !check.review.owner.isClosed(),
+              let host = studioPrintWindow, host.isLayoutVisible, host.isLayoutAvailable else { return }
+        let surviving = [previous.pageID, check.anchorPage, selectedPage?.id].compactMap { $0 }
+            .first { id in pages.contains { $0.id == id } }
+        guard let surviving, host.switchStudio(to: .proof), let session = host.studio.review else { return }
+        returnToPrint = nil
+        session.choose(surviving)
+        session.check = check
+        session.printReview = true
+        session.showPreflight = true
+        if previous.pageID == surviving {
+            session.pageCamera = previous.pageCamera
+            session.plates.hidden = previous.plates.hidden
+            session.plates.overprint = previous.plates.overprint
+            session.inspectDocument = previous.inspectDocument
+            session.vision = previous.vision
+        } else {
+            check.previewNotice = "The previous preview page was removed. Showing a remaining page."
+        }
     }
 
     func locateForPrint(_ session: StudioProofSession, source: Bool) {
@@ -113,10 +157,13 @@ struct StudioPrintInspector: View {
                 LayoutProofInspector(proof: model.document.proof, review: session)
             }
         }
-        .onChange(of: session.showPreflight, initial: true) {
-            if session.showPreflight, session.check?.review.owner.isClosed() != false {
-                session.check = StudioPreflight(document: model.document)
-            }
+        .onChange(of: session.showPreflight, initial: true) { bindReview() }
+        .onChange(of: model.document.state.pageGeneration) { bindReview() }
+    }
+
+    private func bindReview() {
+        if session.showPreflight, session.check?.review.owner.isClosed() != false {
+            session.check = StudioPreflight(document: model.document)
         }
     }
 }
@@ -136,12 +183,15 @@ private struct StudioPreflightPanel: View {
                 }
                 Button { Task { await check.refresh(force: true) } } label: {
                     Label("Recheck", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
-                }.disabled(review.loading || check.acting)
+                }.disabled(check.observing || review.loading || check.acting)
             }.padding(.horizontal, 12)
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if let problem = review.error {
+                    if let note = check.previewNotice { Text(note).foregroundStyle(.secondary) }
+                    if review.owner.isClosed() {
+                        Button("Reopen Preflight") { session.check = StudioPreflight(document: model.document) }
+                    } else if let problem = check.observationFailure ?? review.error {
                         Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
                     }
                     if let report = check.report {
@@ -149,7 +199,7 @@ private struct StudioPreflightPanel: View {
                         if let finding = check.finding {
                             findings(report, finding, row: check.index, key: check.key)
                         }
-                    } else if review.error == nil {
+                    } else if review.error == nil, !review.owner.isClosed(), check.observationFailure == nil {
                         ProgressView("Checking pages…").frame(maxWidth: .infinity)
                     }
                 }
@@ -209,6 +259,10 @@ private struct StudioPreflightPanel: View {
             Label(accepted ? "Accepted" : finding.severity.capitalized, systemImage: error ? "xmark.octagon" : (accepted ? "checkmark.circle" : "exclamationmark.triangle"))
                 .font(.headline)
             Text(finding.target.pageID.map(pageName) ?? model.document.displayName).fontWeight(.medium)
+            if let art = finding.target.artID {
+                let title = model.selectedPage?.id == finding.target.pageID ? model.pageItems.first { $0.id == art }?.name : nil
+                Text((title ?? "Artwork") + " · " + String(art.suffix(8))).font(.caption).textSelection(.enabled)
+            }
             Text(finding.message).fixedSize(horizontal: false, vertical: true)
             if finding.code == "ATTR-01" {
                 let records = finding.evidence["current"]?.arrayValue ?? finding.evidence["credits"]?.arrayValue
@@ -234,6 +288,11 @@ private struct StudioPreflightPanel: View {
                         Task { await check.repair(i, row: row, key: key, in: model) }
                     }.disabled(model.document.isLocked || !model.preflightCanChangeSelection)
                 }
+            }
+            if finding.remedies.contains(where: { $0.operationID != "asset.link.list" }) {
+                Text(model.document.isLocked ? "Unlock the document to repair." :
+                        (model.preflightCanChangeSelection ? "Repairs edit the document. Undo with ⌘Z." : "Finish or cancel pending edits first."))
+                    .font(.caption).foregroundStyle(.secondary)
             }
             if finding.severity == "warning", !accepted {
                 Button("Accept warning") { check.review.accept(row, at: key) }
