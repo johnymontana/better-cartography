@@ -28,6 +28,9 @@ final class StudioProofSession {
     private var previousOverprint = false
     var check: StudioPreflight?
     var showPreflight = false
+    // One immutable print capture follows this visit and is released
+    // when leaving Print Review, even if the inspector remains visible.
+    var printCapture: StudioPrintCapture?
     var proofPair = false
     var inspectDocument = false
     var vision = StudioVision.normal
@@ -36,6 +39,7 @@ final class StudioProofSession {
         guard printReview else { return }
         endPan()
         printReview = false
+        printCapture = nil
         inspectDocument = false
         proofPair = false
         vision = .normal
