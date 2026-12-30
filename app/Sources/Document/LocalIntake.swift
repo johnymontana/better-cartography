@@ -88,7 +88,7 @@ final class LocalIntakeModel {
     }
     private var retry: (report: LocalInspection, drafts: [LocalSelectionDraft])?
     var canPublish: Bool {
-        !document.isLocked && !owner.isClosed() &&
+        reviewIsCurrent?() != false && !document.isLocked && !owner.isClosed() &&
             owner.incarnationId() == document.engine.documentLifecycleControl().incarnationId()
     }
 
@@ -111,7 +111,10 @@ final class LocalIntakeModel {
     var join = JoinDraft()
     var joinResult: SheetJoinResult?
     var joined = false
-    let destination: String?
+    // A guided import creates new layers. It cannot switch to a join
+    // or revise an existing selected layer during the same review.
+    private let originalDestination: String?
+    var destination: String? { reviewIsCurrent == nil ? originalDestination : nil }
     var isWorkbook: Bool { path.pathExtension.lowercased() == "xlsx" }
     var isTable: Bool { isWorkbook || ["csv", "tsv"].contains(path.pathExtension.lowercased()) }
 
@@ -120,7 +123,7 @@ final class LocalIntakeModel {
         self.document = document
         self.path = path
         access = StudioFileAccess(path)
-        destination = joinDestination ?? document.state.selectedLayerID
+        originalDestination = joinDestination ?? document.state.selectedLayerID
         owner = document.engine.documentLifecycleControl()
     }
 
@@ -249,8 +252,7 @@ final class LocalIntakeModel {
             }
             return prepared
         }, apply: { [self] prepared in
-            guard canPublish else { return }
-            guard reviewIsCurrent?() != false else {
+            guard canPublish else {
                 message = "The map or conversation changed. Review the file again."
                 return
             }
@@ -288,8 +290,7 @@ final class LocalIntakeModel {
                 defer { withExtendedLifetime(access) {} }
                 return try job.prepare()
             }, apply: { [self] _ in
-                guard canPublish else { return }
-                guard reviewIsCurrent?() != false else {
+                guard canPublish else {
                     message = "The map or conversation changed. Review the file again."
                     return
                 }
