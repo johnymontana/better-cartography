@@ -156,13 +156,17 @@ Run this separately from other Xcode builds in the same worktree.
   wait for its actual terminal result, save and reopen the test map.
   Capture `workflow-reopened.png` with the paused checkpoint in Assistant.
 
+The Catalog coverage test opens its own Tetons sample in Catalog. It waits
+for each area preview before changing the area, keeping those reads separate
+from the Studio mode checks and the two-surface export.
+
 The test uses controllers for recipe buttons, selection, opacity and export choices.
 It supplies private temporary paths in place of Save and Open dialogs. It does not
 test mouse hit targets, keyboard shortcuts, sandbox file grants or perceived display
 quality. It requires a graphical session and Metal. Missing prerequisites, failed
 exports, missing captures, skipped tests and zero tests fail the run.
 
-The app runs 23 XCTest cases serially on one display. Color, typography, layout,
+The app runs 24 XCTest cases serially on one display. Color, typography, layout,
 district classification, proportional circles, visitor delivery and spatial operations have
 separate cases so a failed review does not prevent later checks. The test step
 allows two hours including Xcode compilation. Each test retains its 1,500-second
