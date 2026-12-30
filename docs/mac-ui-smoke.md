@@ -121,6 +121,16 @@ Run this separately from other Xcode builds in the same worktree.
   unresolved choice prevents Apply. Keep the local name and check that the
   population changes from 80 to 92. Undo and redo the refresh, checking the
   resulting values and the saved decision.
+- Open **Catalog → Administrative Boundaries → United States → ADM1 → Compare**.
+  `catalog-boundaries.png` shows the bundled full and simplified gbOpen editions
+  alongside the GADM restriction. `catalog-gbopen.png` shows the simplified plan.
+  A separate disposable map compares GADM with a synthetic full gbOpen file.
+  Confirm GADM cannot start a job, choose **Review gbOpen Instead → Clip → Add to Map**,
+  and capture the completed transfer in `catalog-gbopen-add.png`. The smoke-only
+  loopback server supplies `testdata/boundary-examples/multipart.geojson`,
+  one fictional unit named Example Islands (`demo-01`). Check the clipped extent
+  of both parts, hierarchy, disputed claim, digest and credit. This exercises
+  the native Add path without downloading either publisher’s boundary data.
 - Compare Census county boundary editions in `catalog-census.png` and add the selected
   counties. Preview a simulated population join against the 2024 boundaries in
   `catalog-acs-join.png`. Check the joined estimate, margin, annotations and source,
