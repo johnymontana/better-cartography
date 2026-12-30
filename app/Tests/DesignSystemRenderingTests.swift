@@ -181,6 +181,9 @@ extension DesignSystemRenderingTests {
         document.chatModel.composer = "An unsent draft that remains editable while the same Assistant owns its state"
         let original = try document.engine.projectJson()
         let presentation = AgentComposerPresentation()
+        #expect(!presentation.isPresented)
+        presentation.showAndFocus()
+        #expect(presentation.isPresented)
         let light = try render(AgentCanvasOverlay(document: document, presentation: presentation).frame(height: 300),
             width: 300, name: "composer-compact-light")
         let dark = try render(AgentCanvasOverlay(document: document, presentation: presentation)
