@@ -444,6 +444,94 @@ extension AgentProposalTests {
         while model.isBusy, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
         #expect(!model.isBusy)
     }
+    @Test func lockedLayerAndForeignDocumentRefuseRowRevert() async throws {
+        let (doc, layer, directory) = try fixture()
+        let (other, otherLayer, otherDirectory) = try fixture()
+        defer {
+            doc.close()
+            other.close()
+            try? FileManager.default.removeItem(at: directory)
+            try? FileManager.default.removeItem(at: otherDirectory)
+        }
+        try await stage(doc, layer: layer, id: "shared-name")
+        try await stage(other, layer: otherLayer, id: "shared-name")
+        await doc.proposalModel.apply()
+        await other.proposalModel.apply()
+        let review = try #require(doc.proposalModel.revertReview(rowID: 0))
+        let otherJSON = try other.engine.projectJson()
+        await other.proposalModel.revert(review: review)
+        #expect(try other.engine.projectJson() == otherJSON)
+        doc.undoManager?.beginUndoGrouping()
+        #expect(doc.performEngineEdit("Lock") { try $0.setLayerLocked(id: layer, locked: true) })
+        doc.undoManager?.endUndoGrouping()
+        doc.proposalModel.refreshStatus()
+        try await settle(doc.proposalModel)
+        #expect(doc.proposalModel.revertReview(rowID: 0) == nil)
+        let locked = try doc.engine.projectJson()
+        await doc.proposalModel.revert(review: review)
+        await doc.proposalModel.revert(rowID: 0)
+        #expect(try doc.engine.projectJson() == locked)
+    }
+
+    @Test func historyGroupsTheOriginalTargetAndRevertsOnlyTheReviewedEdit() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let engine = document.engine
+        let original = try #require(engine.listLayers().first)
+        let revision = engine.revision()
+        let args = try JSONValue.parse("""
+            {"operation_id":"review-both","base_revision":\(revision),"title":"Trail","rationale":"Emphasize trail",
+             "steps":[{"operation":"layer.opacity.set","arguments":{"layer_id":"\(layer)","opacity":0.6}},
+                      {"operation":"style.simple.set","arguments":{"layer_id":"\(layer)","width":2.25}}]}
+            """)
+        let outcome = Outcome.decode(try engine.invoke(operationId: "agent.proposal.begin",
+            argumentsJson: args.jsonText, expectedRevision: revision, idempotencyKey: nil))
+        let model = document.proposalModel
+        model.accept(.init(key: .init(runID: UUID(), index: 1), operationID: "agent.proposal.begin",
+                           arguments: args, expectedRevision: revision, outcome: outcome))
+        try await settle(model)
+        try #require(model.canApply)
+        await model.apply()
+        let first = try #require(model.revertReview(rowID: 0))
+        let receipt = try #require(document.inspectorHistory.rows.last)
+        #expect(receipt.operationID == "review-both")
+        model.hideCard()
+        #expect(model.revertReview(rowID: 0) == nil)
+        let history = try #require(document.undoManager)
+        history.beginUndoGrouping()
+        #expect(document.performEngineEdit("Rename") { try $0.renameLayer(id: layer, name: "New name") })
+        history.endUndoGrouping()
+        model.showCard()
+        try await settle(model)
+        let groups = try #require(model.status?.groups(originalNames: model.originalNames))
+        let group = try #require(groups.first)
+        #expect(groups.count == 1 && group.name == original.name && group.id == layer && group.rows.count == 2)
+        #expect(group.rows.flatMap(\.changes).contains { $0.after == "2.25 pt" })
+        let edited = try engine.projectJson()
+        await model.revert(review: first)
+        #expect(try engine.projectJson() == edited)
+        await model.revert(rowID: 0)
+        #expect(engine.listLayers().first?.opacity == original.opacity)
+        #expect(engine.listLayers().first?.name == "New name")
+        #expect(try engine.simpleStyle(layerId: layer)?.strokeWidth == 2.25)
+        #expect(history.undoActionName == "Assistant: Revert proposal change")
+        history.undo()
+        #expect(engine.listLayers().first?.opacity == 0.6)
+        #expect(engine.listLayers().first?.name == "New name")
+        history.beginUndoGrouping()
+        #expect(document.performEngineEdit("Manual width") {
+            try $0.setSimpleStyle(layerId: layer, style: .init(fill: nil, stroke: nil, strokeWidth: 4))
+        })
+        history.endUndoGrouping()
+        try await settle(model)
+        model.refreshStatus()
+        try await settle(model)
+        #expect(model.status?.rows.last?.revertState == "conflict")
+        #expect(model.revertReview(rowID: 1) == nil)
+        await model.revert(rowID: 1)
+        #expect(try engine.simpleStyle(layerId: layer)?.strokeWidth == 4)
+    }
+
     @Test func appliedEngineRowCompensationPreservesManualNameAndOwnsOneNativeUndo() async throws {
         let (document, layer, directory) = try fixture()
         defer { document.close(); try? FileManager.default.removeItem(at: directory) }

@@ -390,6 +390,17 @@ private struct InspectorHistoryView: View {
                             }
                         }
                         if let operation = row.operationID {
+                            let proposal = document.proposalModel
+                            if row.actor == "Assistant", row.action == "Applied" {
+                                if proposal.hasAppliedCard, proposal.record?.operationID == operation {
+                                    Button("Review applied changes", systemImage: "list.bullet.rectangle") {
+                                        guard proposal.hasAppliedCard, proposal.record?.operationID == operation else { return }
+                                        proposal.showCard()
+                                    }.controlSize(.small)
+                                } else {
+                                    Text("No active proposal receipt for this entry.").font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
                             Text(operation).font(.caption.monospaced()).foregroundStyle(.secondary)
                                 .textSelection(.enabled)
                         }
