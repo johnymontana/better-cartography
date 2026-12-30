@@ -151,6 +151,7 @@ extension MapWindowController {
             if !isLayoutVisible { composerPresentation.isPresented = studio.restoreComposer }
         }
         if destination == .proof {
+            model.cancelArtworkExchange()
             let proof = StudioReview(model: model, pageID: isLayoutVisible ? model.selectedPage?.id : nil,
                                      canvasSize: model.document.state.canvasSize, renderer: studio.renderer)
             center.showReview(NSHostingController(rootView: proof))

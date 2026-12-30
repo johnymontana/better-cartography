@@ -22,6 +22,11 @@ struct LayoutLibrarySnapshot: Decodable {
         let users: [String]
         let pages: [String]
         let usedBy: [String]
+        var usage: String {
+            let placements = users.count == 1 ? "1 use" : "\(users.count) uses"
+            let sheets = pages.count == 1 ? "1 page" : "\(pages.count) pages"
+            return "\(placements) on \(sheets)"
+        }
         var inUse: Bool { !users.isEmpty || !usedBy.isEmpty }
     }
 
@@ -42,10 +47,7 @@ struct LayoutLibraryReview: Decodable {
 
 extension MapWindowController {
     @IBAction func showSymbols(_ sender: Any?) {
-        showLayout()
-        guard isLayoutVisible, let layoutWorkspace else { return }
-        presentLayoutInspector()
-        layoutWorkspace.model.openLayoutLibrary(symbols: true)
+        showLayoutLibrary(symbols: true)
     }
 }
 
@@ -197,7 +199,7 @@ struct LayoutSymbolLibrary: View {
             ForEach(library.symbols) { entry in
                 VStack(alignment: .leading) {
                     Label(entry.name, systemImage: "square.stack.3d.up").draggable(library.drag(entry))
-                    Text("Definition \(entry.version) · \(entry.users.count) users · \(entry.pages.count) pages")
+                    Text("Definition \(entry.version) · \(entry.usage)")
                         .font(.caption).foregroundStyle(.secondary)
                     HStack {
                         Button("Place") {
@@ -216,7 +218,7 @@ struct LayoutSymbolLibrary: View {
             ForEach(library.graphicStyles) { entry in
                 VStack(alignment: .leading) {
                     Label(entry.name, systemImage: "paintbrush")
-                    Text("\(entry.users.count) users · \(entry.pages.count) pages")
+                    Text("\(entry.usage)")
                         .font(.caption).foregroundStyle(.secondary)
                     HStack {
                         Button("Link") { applyStyle(entry, library, linked: true) }
@@ -278,7 +280,7 @@ struct LayoutSymbolLibrary: View {
         Section("Edit Definition") {
             Button("Back to Library") { back() }
             Text(entry.name).font(.headline)
-            Text("Version \(entry.version) · \(entry.users.count) users on \(entry.pages.count) pages")
+            Text("Version \(entry.version) · \(entry.usage)")
                 .foregroundStyle(.secondary)
             if !entry.usedBy.isEmpty { Text("Also used in \(entry.usedBy.count) symbol definitions.") }
             TextField("Name", text: $name)

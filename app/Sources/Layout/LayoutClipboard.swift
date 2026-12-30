@@ -41,6 +41,12 @@ extension LayoutWorkspaceModel {
             && crop == nil && frameContents == nil && frameAnchorEditor == nil && artworkDialog == nil
     }
 
+    // A delayed parse or cut must never present or commit in another editor.
+    func cancelArtworkExchange() {
+        clipboardTask?.cancel()
+        svgImportTask?.cancel()
+    }
+
     private var clipboardReady: Bool { artworkInsertionReady && svgImportTask == nil }
 
     var canCopyArtwork: Bool {
@@ -168,7 +174,7 @@ extension MapWindowController {
         guard studio.mode != .proof, let window, window.attachedSheet == nil,
               !(window.firstResponder is NSTextView) else { return }
         if isLayoutVisible { clipboardModel?.copyArtwork(cut: false, svgOnly: true) }
-        else { (document as? MapDocument)?.copyAsSVG(sender) }
+        else if allowsCanvasTool { (document as? MapDocument)?.copyAsSVG(sender) }
     }
 
     @objc(copy:) func copyLayoutArtwork(_ sender: Any?) { clipboardModel?.copyArtwork(cut: false) }

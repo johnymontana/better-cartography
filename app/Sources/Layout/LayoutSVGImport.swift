@@ -10,10 +10,13 @@ struct LayoutSVGReport: Decodable, Sendable {
         let tag: String
         let line: Int?
         let status: String
+        let code: String?
         let convertedFrom: String?
         let message: String
     }
     struct Reference: Decodable, Sendable {
+        let attribute: String?
+        let href: String?
         let tag: String
         let line: Int?
     }
@@ -31,15 +34,26 @@ struct LayoutSVGReport: Decodable, Sendable {
     }
 
     var counts: String {
-        let counts = Dictionary(grouping: supported + unsupported, by: \.status).mapValues(\.count)
-        return "Features · \(counts["editable", default: 0]) editable · \(counts["partial", default: 0]) changed or flattened · \(counts["skipped", default: 0]) skipped"
+        let entries = supported + unsupported
+        let listed = entries.filter { $0.code != "truncated" }
+        let counts = Dictionary(grouping: listed, by: \.status).mapValues(\.count)
+        let label = listed.count == entries.count ? "Features" : "Partial feature counts"
+        return "\(label) · \(counts["editable", default: 0]) editable · \(counts["partial", default: 0]) changed or flattened · \(counts["skipped", default: 0]) skipped"
+    }
+
+    var referenceSummary: String {
+        let listed = externalRefs.filter { $0.attribute != "truncated" }.count
+        let prefix = listed == externalRefs.count ? "" : "At least "
+        return "\(prefix)\(listed) external references left unresolved."
     }
 
     var details: String {
         let references = externalRefs.map { ref in
-            (ref.line.map { "Line \($0) · " } ?? "") + ref.tag + " · external reference left unresolved"
+            if ref.attribute == "truncated" { return ref.href ?? "Additional references omitted" }
+            return (ref.line.map { "Line \($0) · " } ?? "") + ref.tag + " · external reference left unresolved"
         }
         let notes = (unsupported + supported).map { entry in
+            if entry.code == "truncated" { return entry.message }
             let line = entry.line.map { "Line \($0) · " } ?? ""
             let conversion = entry.convertedFrom.map { " · converted from \($0)" } ?? ""
             return "\(line)\(entry.tag) (\(entry.status))\(conversion)\n\(entry.message)"
@@ -53,9 +67,9 @@ struct LayoutSVGReport: Decodable, Sendable {
         alert.messageText = artNodes > 1 ? "Import editable SVG artwork?" : "No editable artwork found"
         let size = sizePt.map { $0.formatted(.number.precision(.fractionLength(0...2))) }.joined(separator: " × ")
         alert.informativeText = """
-        \(max(0, artNodes - 1)) objects · \(size) pt · source units \(unit)
+        \(max(0, artNodes - 1)) objects · \(size) pt · width unit \(unit)
         \(counts)
-        \(externalRefs.count) external references left unresolved. No remote resources will be loaded.
+        \(referenceSummary) No remote resources will be loaded.
         """
         if let placement { alert.informativeText += "\n" + placement }
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 200))
@@ -147,7 +161,7 @@ extension LayoutWorkspaceModel {
                 }
                 return changed
             } catch {
-                if !origin.history.isClosed() { self?.fail(error) }
+                if !Task.isCancelled, !origin.history.isClosed() { self?.fail(error) }
                 return false
             }
         }
@@ -158,7 +172,7 @@ extension LayoutWorkspaceModel {
 
 extension MapWindowController {
     @IBAction func importEditableSVG(_ sender: Any?) {
-        guard isLayoutVisible, let model = layoutWorkspace?.model, model.canImportSVG,
+        guard studio.mode != .proof, isLayoutVisible, let model = layoutWorkspace?.model, model.canImportSVG,
               let origin = model.gestureOrigin() else { NSSound.beep(); return }
         let panel = NSOpenPanel()
         panel.title = "Import Editable SVG"
@@ -166,7 +180,8 @@ extension MapWindowController {
         panel.allowedContentTypes = [.svg]
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard panel.runModal() == .OK, let url = panel.url, isLayoutVisible, studio.mode != .proof,
+              layoutWorkspace?.model === model else { return }
         model.importSVG(url, origin: origin) { [weak self] report in
             guard let self, self.isLayoutVisible, self.layoutWorkspace?.model === model else { return false }
             return report.review() && self.isLayoutVisible && self.layoutWorkspace?.model === model

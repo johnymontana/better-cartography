@@ -846,6 +846,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         if item.action == #selector(MapDocument.copyAsSVG(_:)) {
             guard let window, window.attachedSheet == nil, !(window.firstResponder is NSTextView) else { return false }
             if isLayoutVisible { return clipboardModel?.canCopyArtwork == true }
+            guard allowsCanvasTool else { return false }
             return (document as? MapDocument)?.validateMenuItem(item) ?? false
         }
         if item.action == #selector(NSText.copy(_:)) { return clipboardModel?.canCopyArtwork == true }

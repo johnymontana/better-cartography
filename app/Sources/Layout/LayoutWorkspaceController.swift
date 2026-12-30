@@ -46,6 +46,7 @@ final class LayoutWorkspaceController {
     /// engine's. No page is active elsewhere (#911).
     func deactivate() {
         model.document.proof.hide()
+        model.cancelArtworkExchange()
         model.isShown = false
     }
 }

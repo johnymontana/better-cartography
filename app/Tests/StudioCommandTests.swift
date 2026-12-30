@@ -4,7 +4,7 @@ import Testing
 
 @MainActor @Suite(.serialized)
 struct StudioCommandTests {
-    @Test func layoutClipboardYieldsToTextAndProofWithoutReadingThePasteboard() throws {
+    @Test func layoutClipboardYieldsToTextAndProofWithoutReadingThePasteboard() async throws {
         _ = NSApplication.shared
         let document = MapDocument()
         let suite = "studio-paste-\(UUID())"
@@ -22,6 +22,12 @@ struct StudioCommandTests {
         manager.endUndoGrouping()
         _ = try #require(added)
         #expect(host.switchStudio(to: .drawing))
+        host.toggleLayersSidebar(nil)
+        #expect(host.overlay == .layers)
+        host.showSymbols(nil)
+        #expect(host.overlay == .inspector && layout.showSymbolLibrary)
+        layout.showSymbolLibrary = false
+        host.dismissOverlay()
         let paste = NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         let vector = NSMenuItem(title: "Copy as SVG", action: #selector(MapDocument.copyAsSVG(_:)), keyEquivalent: "c")
         #expect(host.validateMenuItem(paste))
@@ -33,7 +39,16 @@ struct StudioCommandTests {
         #expect(!host.validateMenuItem(paste))
         #expect(window.makeFirstResponder(window))
         field.removeFromSuperview()
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let svg = #"<svg xmlns="http://www.w3.org/2000/svg" width="60" height="20"><rect width="10" height="10"/></svg>"#
+        #expect(board.setData(Data(svg.utf8), forType: LayoutClipboard.svg))
+        var presented = false
+        #expect(layout.pasteArtwork(inPlace: false, from: board) { _ in presented = true; return false })
+        let pending = try #require(layout.svgImportTask)
         #expect(host.switchStudio(to: .proof))
+        _ = await pending.value
+        #expect(!presented)
         #expect(host.clipboardModel == nil)
         #expect(!host.validateMenuItem(paste))
     }

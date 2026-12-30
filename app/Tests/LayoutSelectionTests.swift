@@ -459,6 +459,14 @@ struct LayoutSelectionTests {
         board.clearContents()
         #expect(board.setData(Data(svg.utf8), forType: LayoutClipboard.svg))
         let revision = f.document.engine.revision()
+        let partial = try LayoutSVGReport.read("""
+        {"size_pt":[72,72],"unit":"in","art_nodes":2002,
+         "supported":[{"tag":"svg","status":"partial","code":"truncated","message":"1 more entry omitted"}],
+         "unsupported":[],"external_refs":[{"tag":"svg","attribute":"truncated","href":"1 more reference omitted"}]}
+        """)
+        #expect(partial.counts.contains("0 changed") && partial.counts.contains("Partial"))
+        #expect(!partial.details.contains("external reference left unresolved"))
+        #expect(partial.details.contains("1 more reference omitted"))
         let started = f.model.pasteArtwork(inPlace: true, from: board) { report in
             #expect(report.externalRefs.count == 1)
             #expect(report.artNodes == 2)
