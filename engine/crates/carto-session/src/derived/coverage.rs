@@ -115,6 +115,9 @@ impl CoverageCapture {
         {
             warnings
                 .push("Replaces the saved representation with this name in one undo step.".into());
+            if !prior.drawings.is_empty() {
+                warnings.push(format!("Replacing this generation will remove {} hand-edited scale drawings. Choose a new name to retain them, or undo the replacement to recover them.",prior.drawings.len()));
+            }
             if !db
                 .coverage_current(&input.table, &input.geometry, &crs, prior)
                 .unwrap_or(false)
