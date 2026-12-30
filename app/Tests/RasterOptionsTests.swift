@@ -37,9 +37,14 @@ struct RasterOptionsTests {
 
     @Test func bandsCoverTheCountAndTheStylesBands() {
         #expect(RasterOptions.bands(count: 3, including: [1, 2, 3]) == [1, 2, 3])
-        #expect(RasterOptions.bands(count: 0, including: [2]) == [1, 2])
+        #expect(RasterOptions.bands(count: 0, including: [2]) == [2])
         #expect(RasterOptions.bands(count: 0, including: []) == [1])
-        #expect(RasterOptions.bands(count: 1, including: [4]) == [1, 2, 3, 4])
+        #expect(RasterOptions.bands(count: 1, including: [4]) == [1, 4])
+        #expect(RasterOptions.bands(count: 2, including: [.max, 2, 0]) == [0, 1, 2, .max])
+        #expect(!RasterOptions.available(0, count: 1))
+        #expect(!RasterOptions.available(4, count: 3))
+        #expect(!RasterOptions.available(1, count: nil))
+        #expect(RasterOptions.available(3, count: 3))
     }
 
     @Test func steppedStripsHoldEachColour() {
