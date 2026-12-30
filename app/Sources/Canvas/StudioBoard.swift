@@ -60,6 +60,8 @@ final class BoardPresentation {
     @ObservationIgnored weak var headerHeight: NSLayoutConstraint?
     @ObservationIgnored var labelBounds: CGRect?
     @ObservationIgnored var choose: (BoardTool) -> Void = { _ in }
+    @ObservationIgnored var drawOnPage: () -> Void = {}
+    var layoutAvailable = false
     @ObservationIgnored var viewScale: (Double) -> Void = { _ in }
     @ObservationIgnored var locate: () -> Void = {}
     @ObservationIgnored var focus: () -> Void = {}
@@ -206,6 +208,21 @@ struct BoardContext: View {
                 Text(board.tool.rawValue).fontWeight(.medium)
             }
             Spacer(minLength: 4)
+            if board.tool == .pan, board.light == nil {
+                Menu("Edit Geography", systemImage: "point.3.connected.trianglepath.dotted") {
+                    if let layer = document.state.layers.first(where: { $0.id == document.state.selectedLayerID }),
+                       layer.kind == "vector", document.state.selectedLayerIDs.count == 1 {
+                        Button("Edit Geography in \(layer.name)…") { document.showGeographicFeatures(nil) }
+                    } else {
+                        Text("Select one vector layer in Workbench to edit its geography.")
+                    }
+                    Divider()
+                    Button("Edit Drawing Anchors") { board.choose(.anchors) }
+                    Button("Draw on Page") { board.drawOnPage() }.disabled(!board.layoutAvailable)
+                    if !board.layoutAvailable { Text("Enable Layout in Settings to use page tools.") }
+                }.disabled(document.proposalModel.hasComparison)
+                .help("Edit a local copy, move drawing anchors, or choose the Layout pen")
+            }
             if board.light != nil {
                 Button("Close Relief") { board.showLight(nil) }
             } else {

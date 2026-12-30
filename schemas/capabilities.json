@@ -23057,12 +23057,16 @@
           "Session.add_north_arrow"
         ],
         "ffi": [
-          "Engine.page_north_arrow_add"
+          "Engine.page_north_arrow_add",
+          "Engine.page_north_arrow_add_native"
         ],
         "cli": [
           "art add north-arrow"
         ],
-        "native": []
+        "native": [
+          "MapWindowController.addNorthArrow",
+          "LayoutWorkspaceModel.addFurniture"
+        ]
       }
     },
     {
@@ -23113,7 +23117,9 @@
         "cli": [
           "art get"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.readFurniture"
+        ]
       }
     },
     {
@@ -23211,12 +23217,15 @@
           "Session.set_north_arrow"
         ],
         "ffi": [
-          "Engine.page_north_arrow_set"
+          "Engine.page_north_arrow_set",
+          "Engine.page_north_arrow_set_native"
         ],
         "cli": [
           "art set"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.patchFurniture"
+        ]
       }
     },
     {
@@ -23438,12 +23447,16 @@
           "Session.add_scale_bar"
         ],
         "ffi": [
-          "Engine.page_scale_bar_add"
+          "Engine.page_scale_bar_add",
+          "Engine.page_scale_bar_add_native"
         ],
         "cli": [
           "art add scale-bar"
         ],
-        "native": []
+        "native": [
+          "MapWindowController.addScaleBar",
+          "LayoutWorkspaceModel.addFurniture"
+        ]
       }
     },
     {
@@ -23494,7 +23507,9 @@
         "cli": [
           "art get"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.readFurniture"
+        ]
       }
     },
     {
@@ -23598,12 +23613,15 @@
           "Session.set_scale_bar"
         ],
         "ffi": [
-          "Engine.page_scale_bar_set"
+          "Engine.page_scale_bar_set",
+          "Engine.page_scale_bar_set_native"
         ],
         "cli": [
           "art set"
         ],
-        "native": []
+        "native": [
+          "LayoutWorkspaceModel.patchFurniture"
+        ]
       }
     },
     {

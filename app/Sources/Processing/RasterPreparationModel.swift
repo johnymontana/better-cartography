@@ -160,6 +160,7 @@ struct RasterGridDraft: Equatable {
         let selected = bands.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
         let numbers = selected.compactMap { UInt32($0) }
         guard correction == nil, numbers.count == selected.count,
+              let code = UInt32(epsg), let originX = Double(west), let originY = Double(north),
               let dx = Double(xStep), let dy = Double(yStep), let sentinel = Double(nodata),
               let width = UInt32(columns), let height = UInt32(rows) else { return nil }
         var points: [[Double]] = []
@@ -170,7 +171,7 @@ struct RasterGridDraft: Equatable {
             points.append([x, y])
         }
         return RasterGridRequest(source: source, name: name, bands: numbers, targetEpsg: code,
-            origin: [x, y], resolution: [dx, dy], size: [width, height],
+            origin: [originX, originY], resolution: [dx, dy], size: [width, height],
             polygon: points.isEmpty ? nil : points, categorical: categorical,
             resampling: categorical ? "nearest" : resampling, datatype: datatype,
             scaling: categorical ? "preserve" : scaling, nodata: sentinel, writeMask: writeMask)
