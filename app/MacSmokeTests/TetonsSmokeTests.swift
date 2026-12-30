@@ -1153,7 +1153,10 @@ struct Journey {
             XCTAssertNotNil(bytes.range(of: Data(key.utf8)), key)
         }
         let content = try XCTUnwrap(sheet.string).filter { !$0.isWhitespace }.lowercased()
-        if continuation != nil { XCTAssertTrue(content.contains("visitor")) }
+        if continuation != nil {
+            XCTAssertTrue(content.contains("visitor"))
+            XCTAssertTrue(content.contains("colterbayvillage"), "Missing pinned town in visitor PDF")
+        }
         let expectedTitle = continuation == nil ? "grandtetonnationalpark" : "grandteton"
         for line in [expectedTitle, "km", "3delevationprogram", "gnis", "nhd"] {
             XCTAssertTrue(content.contains(line), line)

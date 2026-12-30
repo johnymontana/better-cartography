@@ -85,6 +85,8 @@ extension Journey {
         let pin = try XCTUnwrap(engine.labelOverrides(layerId: towns).first { $0.labelOverride.position != nil })
         controller.showInspector(tab: .assistant)
         try await rendered(document, "visitor-start", terrainIDs: [relief])
+        let pinnedLabel = try XCTUnwrap(engine.placedLabels().first { $0.layerId == towns && $0.featureId == pin.featureId })
+        XCTAssertEqual(pinnedLabel.text, "Colter Bay Village")
         let before = engine.revision()
         let proposal = document.proposalModel
         for discard in [true, false] {
@@ -142,10 +144,45 @@ extension Journey {
         let frame = try XCTUnwrap(chat.pageResult)
         try await advance(.furniture, "Add furniture")
         try await advance(.credits, "Add credits")
+
+        // Read the actual proof run. Keep feature IDs, paths and other evidence out of the log.
+        func logLabelWarnings(_ pass: String) async throws {
+            let result = try XCTUnwrap(chat.pageResult)
+            let history = try await backend.history(conversationID: chat.conversationID)
+            let event = try XCTUnwrap(history.events.last {
+                $0.runID == result.runID && $0.kind == .toolResult && $0.capabilityID == "page.preflight.run"
+            })
+            let payload = try XCTUnwrap(event.payload)
+            let prefix = "Visitor \(pass) proof · revision \(result.revision) · LABEL-01"
+            guard !payload.truncated else {
+                try log("\(prefix) · counts unavailable because the stored report was truncated.")
+                return
+            }
+            guard case .success(let checked, let report, _) = Outcome.decode(payload.json),
+                  checked == result.revision, checked == engine.revision(),
+                  report["request"]?["scope"]?["page_id"] == .string(frame.pageID),
+                  let findings = report["findings"]?.arrayValue else {
+                XCTFail("Missing or stale visitor preflight report")
+                return
+            }
+            let labels = findings.filter { $0["code"] == .string("LABEL-01") }
+            if labels.isEmpty { try log("\(prefix) · no label findings.") }
+            for finding in labels {
+                guard let evidence = finding["evidence"], evidence["reason"] == .string("placement"),
+                      case .integer(let clipped)? = evidence["clipped"],
+                      case .integer(let unplaced)? = evidence["unplaced"] else {
+                    try log("\(prefix) · placement counts unavailable.")
+                    continue
+                }
+                try log("\(prefix) · \(clipped) clipped, \(unplaced) unplaced.")
+            }
+        }
+
         let revision = engine.revision()
         chat.nextVisitor(id, document: document)
         try await wait("First proof") { !chat.busy }
         XCTAssertEqual(chat.visitor?.phase, .inspect)
+        try await logLabelWarnings("first")
         try await pageProof(document, pageID: frame.pageID, name: "visitor-first-proof")
         chat.confirmVisitorProof(id, document: document)
         let items = try XCTUnwrap(JSONValue.parse(engine.artList(pageId: frame.pageID)).arrayValue)
@@ -164,6 +201,7 @@ extension Journey {
         try await wait("Revised proof") { !chat.busy }
         XCTAssertEqual(chat.visitor?.phase, .inspect)
         XCTAssertEqual(engine.revision(), revision + 1)
+        try await logLabelWarnings("revised")
         chat.confirmVisitorProof(id, document: document)
         let proofs = pageExportIDs(document)
         try await exportPage(document, chat: chat, controller: controller, window: window,

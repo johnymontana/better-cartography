@@ -116,6 +116,12 @@ Run this separately from other Xcode builds in the same worktree.
   terrain layer removed. Capture `visitor-plan.png` and
   `visitor-plan-needs-elevation.png`. Verify that only the copy needs
   elevation and that neither plan edits the document.
+- Follow the [visitor PDF review](qa/visitor-map-assistant.md) on a fresh sample.
+  Compare `visitor-first-proof.png` with `visitor-delivery-proof.png` after
+  the title edit. Check `smoke.log` for each proof's `LABEL-01` counts and
+  `visitor-delivery.png` for the receipt. The test checks Colter Bay Village
+  in the PDF and the saved pin coordinates in the map. Inspect names and
+  credits at A4 size separately.
 - Prepare the synthetic 1-arc-second DEM and ask for 20 m contours. Inspect
   `contours-ready.png` and `contours-hierarchy.png`. Check the 1,600 m index
   contour, the source lineage and the two stroke weights after Add.
