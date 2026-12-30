@@ -13,6 +13,9 @@ struct LayoutArtworkDialog: Identifiable {
     let bounds: CGRect?
 
     var isInsertion: Bool { items.isEmpty }
+    var scope: StudioArtworkScope? { bounds.map { StudioArtworkScope(items: items, bounds: $0, unit: unit) } }
+    var selectionName: String { scope?.title ?? "" }
+    var itemNames: [String] { scope?.names ?? [] }
 }
 
 extension MapWindowController {
@@ -30,22 +33,24 @@ extension MapWindowController {
 extension LayoutWorkspaceModel {
     func presentArtworkDialog(forSelection: Bool) {
         guard artworkDialog == nil else { return }
-        guard let observation = gestureOrigin() else {
-            refuse("The page changed. Reopen the sheet after the layout refreshes.")
+        guard canOpenPrecision else {
+            refuse("Finish the active edit or return to the page before opening a new operation.")
             return
         }
-        if textDraft != nil || penDraft != nil {
-            refuse("Finish or discard the current drawing or text edit first.")
+        guard let observation = gestureOrigin() else {
+            refuse("The page changed. Reopen the sheet after the layout refreshes.")
             return
         }
         var items: [LayoutArtItem] = []
         var bounds: CGRect?
         if forSelection {
-            let wanted = Set(selection.items.map(\.id))
+            let wanted = Set(selection.ids)
             guard !wanted.isEmpty else { return }
             do {
                 let json = try document.engine.artList(pageId: observation.pageID)
-                items = try JSONDecoder().decode([LayoutArtItem].self, from: Data(json.utf8)).filter { wanted.contains($0.id) }
+                let page = try JSONDecoder().decode([LayoutArtItem].self, from: Data(json.utf8))
+                items = page.filter { wanted.contains($0.id) }
+                if let reason = StudioArtworkScope.refusal(for: items, on: page) { refuse(reason); return }
             } catch { fail(error); return }
             guard items.count == wanted.count, !observation.history.isClosed(),
                   observation.history.incarnationId() == document.engine.documentLifecycleControl().incarnationId(),
@@ -53,7 +58,11 @@ extension LayoutWorkspaceModel {
                 refuse("The selection changed. Select the artwork again.")
                 return
             }
-            bounds = items.reduce(CGRect.null) { $0.union($1.bounds) }
+            guard let box = LayoutPageSelection.union(items), box == selection.bounds else {
+                refuse("The artwork bounds changed. Select the artwork again.")
+                return
+            }
+            bounds = box
         }
         clearError()
         artworkDialog = LayoutArtworkDialog(observation: observation, unit: unit, items: items, bounds: bounds)
@@ -77,8 +86,12 @@ extension LayoutWorkspaceModel {
 
     func applyPrecisionEdit(_ request: [String: Any], dialog: LayoutArtworkDialog, align: Bool, name: String) -> Bool {
         let ids = dialog.items.map(\.id)
-        guard selectedPage?.id == dialog.observation.pageID, Set(ids) == Set(selection.items.map(\.id)) else {
+        guard selectedPage?.id == dialog.observation.pageID, Set(ids) == Set(selection.ids), !ids.isEmpty else {
             refuse("The selected artwork changed. Reopen Transform and Align Selection.")
+            return false
+        }
+        guard canSwitchSheet, activeFrameContents == nil, crop == nil, !document.isLocked else {
+            refuse("Finish the active edit before transforming the selection.")
             return false
         }
         var refused = false
@@ -121,8 +134,24 @@ struct LayoutArtworkSheet: View {
                     .foregroundStyle(.secondary)
                 field("Left", $x); field("Top", $y); field("Panel width", $width)
             } else {
+                if let scope = dialog.scope {
+                    HStack {
+                        Text(dialog.selectionName).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Text(scope.dimensions).monospacedDigit()
+                    }
+                    if dialog.items.count > 1 {
+                        ScrollView {
+                            Text(dialog.itemNames.joined(separator: " · ")).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 52)
+                        .font(.callout).foregroundStyle(.secondary)
+                    }
+                }
                 Picker("Operation", selection: $operation) {
-                    ForEach(["Move", "Size", "Rotate", "Align"], id: \.self) { Text($0) }
+                    ForEach(["Move", "Size", "Rotate", "Align", "Distribute"], id: \.self) { op in
+                        Text(op).tag(op)
+                    }
                 }.pickerStyle(.segmented)
                 switch operation {
                 case "Move": field("Left", $x); field("Top", $y)
@@ -137,9 +166,15 @@ struct LayoutArtworkSheet: View {
                     Picker("Edge", selection: $edge) {
                         ForEach(["left", "center", "right", "top", "middle", "bottom"], id: \.self) { Text($0.capitalized).tag($0) }
                     }
-                    Picker("Align to", selection: $alignTo) {
+                    Picker(operation == "Align" ? "Align to" : "Distribute across", selection: $alignTo) {
                         Text("Page").tag("page"); Text("Margins").tag("margins")
                         if dialog.items.count > 1 { Text("Selection").tag("selection") }
+                    }
+                    if operation == "Distribute" {
+                        Text(dialog.items.count < 3
+                             ? "Select at least three items to distribute."
+                             : "Space the chosen edges or centre lines evenly. Positions follow the current order on that axis.")
+                            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
@@ -148,10 +183,11 @@ struct LayoutArtworkSheet: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { model.artworkDialog = nil }.keyboardShortcut(.cancelAction)
                 Button(dialog.isInsertion ? "Insert" : "Apply") { if apply() { model.artworkDialog = nil } }
+                    .disabled(operation == "Distribute" && dialog.items.count < 3)
                     .keyboardShortcut(.defaultAction)
             }
         }
-        .frame(width: 380).padding(20)
+        .frame(width: 424).padding(20)
         .onAppear {
             if let b = dialog.bounds {
                 x = dialog.unit.format(b.minX); y = dialog.unit.format(b.minY)
@@ -196,8 +232,9 @@ struct LayoutArtworkSheet: View {
         case "Rotate":
             guard let a = Double(angle), a.isFinite else { model.refuse("Enter the clockwise turn in degrees."); return false }
             request = ["op": ["type": "rotate", "angle_deg": a]]
-        default: request = ["edge": edge, "to": alignTo]
+        default:
+            return model.placeArtwork(dialog, edge: edge, relativeTo: alignTo, distribute: operation == "Distribute")
         }
-        return model.applyPrecisionEdit(request, dialog: dialog, align: operation == "Align", name: "\(operation) Artwork")
+        return model.applyPrecisionEdit(request, dialog: dialog, align: false, name: "\(operation) Artwork")
     }
 }
