@@ -12,8 +12,9 @@ struct CatalogJobPresentationTests {
 
     private func record(_ state: JobState, stage: String?, done: UInt64 = 0, total: UInt64? = nil,
                         cancelRequested: Bool = false, diagnostic: String? = nil,
-                        operation: String = "catalog.acquisition.run", result: String? = nil) -> JobRecord {
-        JobRecord(id: "job-1", kind: .import, operationId: operation, idempotencyKey: nil,
+                        operation: String = "catalog.acquisition.run", result: String? = nil,
+                        id: String = "job-1") -> JobRecord {
+        JobRecord(id: id, kind: .import, operationId: operation, idempotencyKey: nil,
                   label: "Adding Places", state: state, cancelRequested: cancelRequested,
                   progress: stage.map { JobProgress(stage: $0, done: done, total: total) },
                   outputs: [], resultJson: result, diagnostic: diagnostic, recoveryDirectory: nil)
@@ -225,8 +226,11 @@ struct CatalogJobPresentationTests {
         let regional = try #require(model.plan)
         #expect(regional.providerId == "osm")
         model.confirmedOSMPlan = regional.planId
-        #expect(model.add() == running.id)
-        let remote = try #require(jobs.presentation(for: running, stages: stages))
+        let remoteID = try #require(model.add())
+        #expect(remoteID != running.id)
+        let remoteJob = record(.running, stage: "download", total: 0, id: remoteID)
+        #expect(jobs.presentation(for: running, stages: stages)?.sourceLabel == "Local files")
+        let remote = try #require(jobs.presentation(for: remoteJob, stages: stages))
         #expect(remote.sourceLabel == "Network" && remote.displayedStage("download") == "Downloading")
     }
 
