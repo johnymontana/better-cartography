@@ -138,6 +138,7 @@ struct LayoutProofBadge: View {
 @MainActor
 struct LayoutProofInspector: View {
     let proof: LayoutProof
+    var review: StudioProofSession? = nil
 
     private func binding<T>(_ path: WritableKeyPath<LayoutProofSettings, T>) -> Binding<T> {
         Binding(get: { proof.settings[keyPath: path] }, set: { proof.change(path, to: $0) })
@@ -168,8 +169,18 @@ struct LayoutProofInspector: View {
                     .help("Paper simulation includes the press’s black ink.")
             }
             if let problem = proof.problem { Text(problem).foregroundStyle(.red) }
-            LayoutSeparationsInspector(plates: proof.plates)
-            Text("Profiles come from this document and ColorSync. The preview is saved for this document on this Mac. Artwork and exports keep their original colors.")
+            if let review {
+                Section("Screen check") {
+                    Picker("Preview", selection: Binding(get: { review.vision }, set: { review.vision = $0 })) {
+                        ForEach(StudioVision.allCases, id: \.self) { check in
+                            Text(check.rawValue).tag(check)
+                        }
+                    }
+                    Text(review.vision.explanation).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            LayoutSeparationsInspector(plates: review?.plates ?? proof.plates)
+            Text("Profiles come from this document and ColorSync. Only the soft proof settings are saved on this Mac for this document. Artwork and exports keep their original colors.")
                 .font(.callout).foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
