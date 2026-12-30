@@ -64,13 +64,16 @@ pub(super) struct PageComparison {
 }
 
 impl PageComparison {
-    pub(super) fn capture(p: &ProposalSession) -> Result<Self, ProposalError> {
+    pub(super) fn capture(
+        p: &ProposalSession,
+        control: &TerrainReadControl,
+    ) -> Result<Self, ProposalError> {
         Ok(Self {
             page: p.page.ok_or_else(|| invalid("/steps", "Missing page"))?,
             before: shadow(&p.before)?,
             after: shadow(&p.after)?,
             alternative: p.alternative.as_deref().map(shadow).transpose()?,
-            control: p.control.terrain().clone(),
+            control: control.clone(),
         })
     }
     pub(super) fn render(

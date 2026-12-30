@@ -58,7 +58,7 @@ struct StudioSheetProof: View {
         failure = nil
         let source = engine, pageID = page.id
         do {
-            let control = try TerrainOperationControl()
+            let control = try TerrainOperationControl.forPrintPreview()
             let scene = try await withTaskCancellationHandler {
                 try await Task.detached(priority: .userInitiated) {
                     try source.capturePrintPage(pageId: pageID, revision: key.revision, control: control)

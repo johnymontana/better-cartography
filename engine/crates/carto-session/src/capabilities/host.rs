@@ -554,6 +554,7 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: false,
         owner: "#843",
         tests: &[
+            "page_comparison_prepares_relief_without_replacing_the_canvas_or_project",
             "the_page_scene_counts_and_bounds_what_the_canvas_draws",
             "render_page_into_texture_refuses_a_bad_zoom_offset_or_page_without_drawing",
             "the_canvas_keeps_the_rectangle_on_the_export_within_a_pixel_at_every_zoom",
@@ -564,6 +565,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "Session.page_scene",
                 "Session.render_page_into_texture",
                 "Session.page_proof_cube",
+                "Session.capture_print_job",
                 "Session.separation_job",
                 "Session.separations",
             ],
@@ -573,6 +575,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "Engine.page_proof_cube",
                 "Engine.page_separations",
                 "Engine.capture_print_page",
+                "TerrainOperationControl.for_print_preview",
                 "NativeProofPage.artwork",
                 "NativeProofPage.separations",
                 "NativeProofPage.plate_region",

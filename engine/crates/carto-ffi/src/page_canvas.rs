@@ -167,10 +167,10 @@ impl Engine {
         &self,
         page_id: String,
         overprint: bool,
+        control: Arc<crate::terrain::TerrainOperationControl>,
     ) -> Result<Arc<NativeSeparations>, EngineError> {
         let capture = self.with(|s| s.capture_print_job(&page_id))?;
-        let control = carto_session::map_export::MapExportControl::preview()?;
-        let job = capture.prepare(control.terrain())?;
+        let job = capture.prepare(&control.control)?;
         Ok(Arc::new(NativeSeparations {
             inner: job.run(overprint)?,
         }))

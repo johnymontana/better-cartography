@@ -32,7 +32,7 @@ struct StudioPrintTests {
         func request() -> LayoutPageDrawRequest {
             model.proofRequest(page: page, camera: session.pageCamera, plates: session.plates)
         }
-        let cancelled = try TerrainOperationControl()
+        let cancelled = try TerrainOperationControl.forPrintPreview()
         cancelled.cancel()
         #expect(throws: (any Error).self) {
             try engine.capturePrintPage(pageId: page.id, revision: revision, control: cancelled)
@@ -52,7 +52,7 @@ struct StudioPrintTests {
         }
         let plates = session.plates
         await plates.refresh(plates.request(request()), engine: engine)
-        let inks = try engine.pageSeparations(pageId: page.id, overprint: false).plates()
+        let inks = try engine.pageSeparations(pageId: page.id, overprint: false, control: TerrainOperationControl.forPrintPreview()).plates()
         #expect(plates.info == inks)
         #expect(try pageProof.separations(overprint: false).plates() == inks)
         let black = try #require(inks.first { $0.name == "Black" })
