@@ -14,13 +14,20 @@ struct LayoutTextPress {
 }
 
 /// One native editing session. Content and marked text stay private to the
-/// editor until a commit. The page, node and document incarnation never retarget.
+/// editor until a commit. The page, node and editing history never retarget.
 @MainActor
 final class LayoutTextDraft: Identifiable {
     let id = UUID()
     let pageID: String
     let artID: String?
-    let owner: DocumentLifecycleControl
+    private(set) var owner: DocumentLifecycleControl
+
+    /// Only an explicit Save As keeps this history. An unrelated load or
+    /// recovery, even with the same document and art IDs, cannot adopt a draft.
+    func followFork(_ current: DocumentLifecycleControl) {
+        guard !current.isClosed(), current.sharesHistoryWith(other: owner) else { return }
+        owner = current
+    }
     let anchor: CGPoint
     let box: CGRect?
     let inset: Double
@@ -162,6 +169,7 @@ extension LayoutWorkspaceModel {
 
     func updateText(_ draft: LayoutTextDraft, content: String, composing: Bool, selected: NSRange) {
         guard textDraft === draft else { return }
+        draft.followFork(document.engine.documentLifecycleControl())
         draft.selectedUTF16 = selected
         draft.content = content
         draft.composing = composing
@@ -215,6 +223,7 @@ extension LayoutWorkspaceModel {
     }
 
     private func validateText(_ draft: LayoutTextDraft) throws {
+        draft.followFork(document.engine.documentLifecycleControl())
         guard !draft.composing else { throw textError("Finish or cancel the input composition before saving the page text.") }
         guard ownsTextGesture(draft.owner) else {
             throw textError("The document was replaced. Copy or discard this draft before editing the reopened map.")
