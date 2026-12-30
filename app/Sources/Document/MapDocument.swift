@@ -243,7 +243,18 @@ class MapDocument: DraftAwareDocument {
         studioActivity.detach()
         jobBridge?.detach()
         jobBridge = nil
+        // A closed NSWindow may remain in the current autorelease pool.
+        // Release our view tree and the document-backed activity toolbar
+        // once AppKit has finished resigning responders and saving frames.
+        let windows = windowControllers.compactMap { controller -> NSWindow? in
+            guard controller is MapWindowController, controller.isWindowLoaded else { return nil }
+            return controller.window
+        }
         super.close()
+        for window in windows where !window.isVisible && window.contentViewController is MapShellContainer {
+            window.toolbar = nil
+            window.contentViewController = nil
+        }
     }
 
     // MARK: - Package I/O

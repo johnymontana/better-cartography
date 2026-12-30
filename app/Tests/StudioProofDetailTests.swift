@@ -74,6 +74,19 @@ struct StudioProofDetailTests {
         #expect(cache.crop == left && b.width == 640 && b.height == 400)
         await cache.read(left, variants: ["Original"], engine: engine)
         #expect(cache.images.count == 3 && cache.images["B"] === b)
+        // A new request and a disappearing view must also retire an
+        // uncancelled caller, even when the native read hasn't started.
+        let pending = Task { await cache.read(right, variants: ["A"], engine: engine) }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while cache.crop != right && ContinuousClock.now < deadline { await Task.yield() }
+        try #require(cache.crop == right)
+        cache.retire()
+        await pending.value
+        #expect(cache.crop == nil && cache.images.isEmpty && cache.problem == nil)
+        await cache.read(left, variants: ["A", "unknown"], engine: engine)
+        #expect(cache.images.isEmpty && cache.problem != nil)
+        await cache.read(left, variants: ["B"], engine: engine)
+        #expect(cache.crop == left && cache.images.count == 1 && cache.problem == nil)
         session.displayedDetail = StudioDisplayedDetail(crop: left, variant: "B")
         #expect(session.candidateVisible(record.operationID, "B"))
         #expect(!session.candidateVisible(record.operationID, "A"))

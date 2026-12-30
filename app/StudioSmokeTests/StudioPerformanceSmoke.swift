@@ -1,0 +1,262 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoAgent
+import CartoEngine
+import MetalKit
+import SwiftUI
+import XCTest
+@testable import BetterCartography
+
+/// One cold application visit followed by nine reopens. Run on an idle Mac
+/// with the same seeded sample and screen. Do not clear the system file cache.
+extension StudioSmokeTests {
+    @MainActor
+    func testStudioPerformance() async throws {
+        let root = URL(fileURLWithPath: try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String))
+        let type = "com.bettercartography.bcarto.project"
+        let file = root.appending(path: "Performance.bcarto")
+        let title = try await performanceSheet(file: file)
+        var samples: [[String: Double]] = []
+        for cycle in 1...10 {
+            let row = try await exerciseStudioCycle(cycle, root: root, file: file, type: type, title: title)
+            samples.append(row)
+            let bytes = try JSONEncoder().encode(samples)
+            try bytes.write(to: root.appending(path: "cycles.json"), options: .atomic)
+            print("Studio cycle", cycle, row)
+        }
+        XCTAssertEqual(samples.count, 10)
+    }
+
+    @MainActor
+    private func performanceSheet(file: URL) async throws -> String {
+        let doc = MapDocument()
+        defer { doc.close() }
+        let page = try JSONValue.parse(doc.engine.pageAdd(specJson: #"{"size_pt":[595,842]}"#))
+        let pageID = try XCTUnwrap(page["id"]?.stringValue)
+        let heading = try doc.engine.artAddText(pageId: pageID, specJson: #"{"at_pt":[36,91],"name":"Heading","content":"Harbor Inlet","font":{"family":"Georgia","size_pt":18}}"#)
+        let id = try XCTUnwrap(JSONValue.parse(heading)["node"]?["id"]?.stringValue)
+        _ = try doc.engine.artAddRect(pageId: pageID, specJson: ##"{"at_pt":[36,140],"size_pt":[490,600],"fill":"#648d88"}"##)
+        try doc.engine.savePackage(path: file.path)
+        return id
+    }
+
+    @MainActor
+    private func exerciseStudioCycle(_ cycle: Int, root: URL, file: URL, type: String, title: String) async throws -> [String: Double] {
+        let clock = ContinuousClock()
+        func elapsed(_ date: ContinuousClock.Instant) -> Double {
+            let interval = date.duration(to: clock.now).components
+            return Double(interval.seconds) * 1000 + Double(interval.attoseconds) / 1e15
+        }
+        var result: [String: Double] = [:]
+        func sampleMemory() throws {
+            var info = mach_task_basic_info()
+            var count = mach_msg_type_number_t(MemoryLayout.size(ofValue: info) / MemoryLayout<integer_t>.stride)
+            let status = withUnsafeMutablePointer(to: &info) { pointer in
+                pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                    task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count)
+                }
+            }
+            guard status == KERN_SUCCESS else { throw CocoaError(.fileReadUnknown) }
+            result["rssMiB"] = Double(info.resident_size) / 1048576
+            result["peakMiB"] = Double(info.resident_size_max) / 1048576
+        }
+        func wait(_ label: String, _ condition: () -> Bool) async throws {
+            let start = clock.now
+            while !condition() {
+                if elapsed(start) > 90_000 {
+                    XCTFail("Timeout at \(label), cycle \(cycle)")
+                    throw CocoaError(.userCancelled)
+                }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        let open = clock.now
+        let terrain = try await BundledSampleLoader.makeDocument()
+        defer { terrain.close() }
+        NSDocumentController.shared.addDocument(terrain)
+        terrain.makeWindowControllers()
+        let terrainHost = try XCTUnwrap(terrain.windowControllers.first as? MapWindowController)
+        let primary = try XCTUnwrap(terrainHost.window)
+        let canvas = try XCTUnwrap(terrainHost.canvas?.view as? MapCanvasView)
+        let renderer = try XCTUnwrap(canvas.delegate as? MapCanvasRenderer)
+        var useful = false
+        renderer.captureSettledTexture = { _, _ in
+            if !terrain.engine.lastFrameWasStale(), !terrain.engine.placedLabels().isEmpty { useful = true }
+        }
+        defer { renderer.captureSettledTexture = nil }
+        try await StudioSample.activateHost()
+        terrain.showWindows()
+        primary.makeKeyAndOrderFront(nil)
+        primary.setFrame(NSRect(origin: primary.frame.origin, size: CGSize(width: 1100, height: 760)), display: true)
+        canvas.needsDisplay = true
+        try await wait("first settled image") { useful }
+        result["imageMs"] = elapsed(open)
+        var frames: [Double] = []
+        for step in 0..<12 {
+            if step == 4 || step == 8 {
+                let width: CGFloat = step == 4 ? 900 : 1100
+                primary.setFrame(NSRect(origin: primary.frame.origin, size: CGSize(width: width, height: 760)), display: true)
+            }
+            canvas.onPan?(step.isMultiple(of: 2) ? 6 : -4, 1)
+            let start = clock.now
+            canvas.draw()
+            frames.append(elapsed(start))
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        canvas.onGestureEnd?()
+        for (i, ms) in frames.enumerated() { result["frameMs\(i)"] = ms }
+        let settleStart = clock.now
+        try await wait("settled relief") {
+            guard let reports = try? terrain.engine.terrainRenderStatus() else { return false }
+            return reports.contains { $0.stage == .ready && $0.displayedQuality == .final && !$0.compatibleFallback }
+        }
+        result["terrainMs"] = elapsed(settleStart)
+        let doc = MapDocument()
+        defer { doc.close() }
+        try doc.read(from: file, ofType: type)
+        doc.fileType = type
+        doc.fileURL = file
+        NSDocumentController.shared.addDocument(doc)
+        doc.makeWindowControllers()
+        doc.showWindows()
+        let host = try XCTUnwrap(doc.windowControllers.first as? MapWindowController)
+        let window = try XCTUnwrap(host.window)
+        window.makeKeyAndOrderFront(nil)
+        let ui = StudioSample(document: doc, window: window, controller: host, rivers: "", output: root)
+        try await ui.resize(1100, 760)
+        host.showLayout()
+        let model = try XCTUnwrap(host.layoutWorkspace?.model)
+        try await wait("layout") { model.pages.first != nil }
+        let page = try XCTUnwrap(model.pages.first)
+        model.selectItems([title])
+        let revision = doc.engine.revision()
+        let original = try doc.engine.artList(pageId: page.id)
+        let preview = model.titlePreview
+        try await wait("selected heading") { model.selectedText?.id == title }
+        let target = try XCTUnwrap(ProofTitleTarget(model: model, pageID: page.id))
+        let begin = clock.now
+        XCTAssertTrue(host.switchStudio(to: .proof))
+        let proof = try XCTUnwrap(host.studio.review)
+        proof.comparing = true
+        await preview.compareTitle(target, pair: ProofTitlePair())
+        let operation = try XCTUnwrap(preview.record?.operationID, preview.message ?? "")
+        proof.detail = true
+        try await wait("first detail") { proof.candidateVisible(operation, "A") }
+        result["reviewMs"] = elapsed(begin)
+        let first = try XCTUnwrap(proof.displayedDetail?.crop)
+        for (index, choice) in ["B", "A", "B", "A"].enumerated() {
+            let flip = clock.now
+            preview.selectedVariant = choice
+            try await wait("flip") { proof.candidateVisible(operation, choice) }
+            result["flipMs\(index)"] = elapsed(flip)
+            XCTAssertEqual(proof.displayedDetail?.crop, first)
+        }
+        if cycle == 1 { try await ui.capture("performance-linked") }
+        await preview.discard()
+        proof.comparing = false
+        var saved: Result<Void, Error>?
+        doc.save(to: file, ofType: type, for: .autosaveInPlaceOperation) { error in
+            saved = error.map { .failure($0) } ?? .success(())
+        }
+        let printStart = clock.now
+        proof.printReview = true
+        proof.showPreflight = true
+        try await wait("preflight and autosave") { saved != nil && proof.check?.report != nil }
+        try XCTUnwrap(saved).get()
+        result["printMs"] = elapsed(printStart)
+        host.exportMap(nil)
+        try await wait("delivery") { window.attachedSheet != nil }
+        let sheet = try XCTUnwrap(window.attachedSheet?.contentViewController as? NSHostingController<PageExportSheet>)
+        let runner = sheet.rootView.runner
+        runner.editCopy(try XCTUnwrap(proof.check?.report).settings.preset)
+        runner.choices.pdfx = false
+        try await wait("delivery inspection") { runner.canExport }
+        let url = root.appending(path: "Existing.pdf")
+        let old = Data("previous".utf8)
+        try old.write(to: url)
+        let admission = try XCTUnwrap(runner.destinationAdmission)
+        await runner.destinationChosen(url, admission: admission)
+        XCTAssertTrue(runner.isRunning)
+        let stop = clock.now
+        runner.cancel()
+        try await wait("cancel") { !runner.isRunning }
+        result["stopMs"] = elapsed(stop)
+        guard case .editing(let message) = runner.phase else {
+            XCTFail("Stop did not return to the editor")
+            throw CocoaError(.userCancelled)
+        }
+        XCTAssertEqual(message, PageExportRunner.cancelledMessage)
+        XCTAssertEqual(try Data(contentsOf: url), old)
+        runner.done()
+        try await wait("return") { window.attachedSheet == nil }
+        XCTAssertEqual(doc.engine.revision(), revision)
+        XCTAssertEqual(try doc.engine.artList(pageId: page.id), original)
+        try sampleMemory()
+        return result
+    }
+}
+
+// Verify real AppKit teardown without retaining the objects being measured.
+extension StudioSmokeTests {
+    @MainActor
+    func testStudioRetirement() async throws {
+        try await StudioSample.activateHost()
+        // AppKit may keep closed windows in an event's autorelease pool.
+        // Retain the windows explicitly to exercise that path deterministically.
+        var windows: [NSWindow] = []
+        let probes = NSMapTable<AnyObject, NSString>.weakToStrongObjects()
+        func mark(_ object: AnyObject?, _ label: String) {
+            if let object { probes.setObject(label as NSString, forKey: object) }
+        }
+        func openAndClose(_ visit: Int) throws {
+            let doc = MapDocument()
+            NSDocumentController.shared.addDocument(doc)
+            defer { doc.close() }
+            doc.makeWindowControllers()
+            doc.showWindows()
+            let host = try XCTUnwrap(doc.windowControllers.first as? MapWindowController)
+            let window = try XCTUnwrap(host.window)
+            let canvas = try XCTUnwrap(host.canvas)
+            let model = try XCTUnwrap(host.layoutWorkspace?.model)
+            _ = try XCTUnwrap(model.addPage(.a4, landscape: false))
+            if visit == 3 { host.showProcessing() }
+            if visit.isMultiple(of: 2) {
+                host.showLayout()
+                XCTAssertTrue(host.switchStudio(to: .proof))
+            }
+            window.displayIfNeeded()
+            mark(host.processingWorkspace, "processing")
+            mark(doc.chatModel, "chat")
+            mark(doc, "document \(visit)")
+            mark(host, "controller")
+            windows.append(window)
+            mark(window.contentViewController, "shell")
+            mark(window.contentViewController?.view, "root")
+            mark(host.catalogWorkspace?.mapCenter, "center")
+            mark(canvas.parent?.parent, "split")
+            mark(canvas.parent, "map")
+            mark(canvas, "canvas")
+            mark(canvas.view, "view")
+            mark((canvas.view as? MapCanvasView)?.delegate, "renderer")
+            mark(host.studio.review, "review")
+            mark(doc.engine, "engine")
+        }
+        for visit in 1...3 {
+            try autoreleasepool { try openAndClose(visit) }
+            try await Task.sleep(for: .milliseconds(450))
+        }
+        func survivors() -> [String] {
+            probes.keyEnumerator().allObjects.compactMap { probes.object(forKey: $0 as AnyObject) as String? }.sorted()
+        }
+        let deadline = ContinuousClock.now + .seconds(6)
+        while !survivors().isEmpty && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertEqual(survivors(), [])
+        for window in windows {
+            XCTAssertFalse(window.isVisible)
+            XCTAssertNil(window.contentViewController)
+            XCTAssertNil(window.toolbar)
+        }
+    }
+}
