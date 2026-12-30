@@ -45,6 +45,7 @@ struct StyleEditor: View {
     @State private var selectedSymbolLayer: Int?
     /// A rule to start renaming in place (one just added).
     @State private var renamingRule: Int?
+    @State private var widthReview: StrokeWidthReview?
     @State private var pendingSave = PendingDocumentEdit()
     @State private var defaults = SymbolDefaults()
     @State private var swatches: [Swatch] = []
@@ -52,21 +53,49 @@ struct StyleEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            header
+            header.disabled(presentation?.hasPendingFields == true)
             if committed != nil {
+                DisclosureGroup {
+                    styleOptions.padding(.vertical, 5).disabled(locked)
+                } label: {
+                    HStack {
+                        Text("Drawing options").fontWeight(.medium)
+                        Spacer()
+                        Text(rules.symbolLevels ? "Symbol levels" : "By feature")
+                            .foregroundStyle(.secondary).font(.caption)
+                    }
+                }
                 Group {
-                    styleOptions
                     RuleList(
                         rules: edited.rules, selection: ruleSelection, renaming: $renamingRule,
                         addRule: addRule)
+                        .disabled(renamingRule == nil && presentation?.hasPendingFields == true)
                     if let index = selectedRule, rules.rules.indices.contains(index) {
                         let rule = edited.rules.element(index, fallback: rules.rules[index])
                         RuleDetail(rule: rule)
                             .id(index)
+                        StudioSymbolSample(engine: document.engine, layerID: layerID, rule: rules.rules[index],
+                                           position: index, generation: revision, pending: rules != committed)
                         SymbolLayerStack(
                             layers: rule.layers, selection: $selectedSymbolLayer,
                             newLayer: newSymbolLayer)
+                            .disabled(presentation?.hasPendingFields == true)
                         if let layer = selectedSymbolLayer, rules.rules[index].layers.indices.contains(layer) {
+                            if case let .stroke(stroke) = rules.rules[index].layers[layer] {
+                                HStack {
+                                    let current = rules.rules[index]
+                                    Text(current.filter != nil || current.minScale != nil || current.maxScale != nil
+                                         ? "Rule limits" : stroke.width.constantValue == nil ? "Width by SQL" : "All features")
+                                        .font(.callout).foregroundStyle(.secondary)
+                                    Spacer()
+                                    Button("Scope Width…", systemImage: "scope") {
+                                        widthReview = StrokeWidthReview(document: document, layerID: layerID,
+                                            layerName: layerName, style: rules, rule: index, pass: layer, width: stroke.width)
+                                    }
+                                    .disabled(rules != committed || presentation?.hasPendingFields == true || !ownsCurrentDocument)
+                                    .help("Review all features, an exact name or selected rows before changing this stroke.")
+                                }
+                            }
                             SymbolLayerControls(
                                 layer: rule.layers.element(layer, fallback: rules.rules[index].layers[layer]),
                                 defaults: defaults, swatches: swatches)
@@ -84,8 +113,11 @@ struct StyleEditor: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .environment(\.styleSQLContext,
-                     StyleSQLContext(layerID: layerID, engine: document.engine, schemas: schemas))
+                     StyleSQLContext(layerID: layerID, engine: document.engine, schemas: schemas, finishField: flush))
         .environment(\.pendingDocumentEdits, document.pendingEdits)
+        .sheet(item: $widthReview) { review in
+            StrokeWidthEditor(review: review) { widthReview = nil }
+        }
         .onChange(of: revision, initial: true) { load() }
         .onDisappear { if presentation?.suppressesImplicitCommit != true { flush() } }
     }
@@ -94,7 +126,7 @@ struct StyleEditor: View {
 
     private var header: some View {
         HStack(spacing: 6) {
-            Text("Style").font(.headline).fixedSize()
+            StudioHeading("Style")
             Spacer()
             Menu("Preset") {
                 ForEach(PresetGroup.all, id: \.geometry) { group in
@@ -124,6 +156,7 @@ struct StyleEditor: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .disabled(committed == nil)
+            .accessibilityLabel("Style actions")
             .help("Export or import the style as JSON")
         }
     }
@@ -150,7 +183,18 @@ struct StyleEditor: View {
 
     /// The edited style: a write changes the copy and schedules the commit.
     private var edited: Binding<StyleRules> {
-        Binding(get: { rules }, set: { rules = $0; scheduleCommit() })
+        Binding(get: { rules }, set: { next in
+            // Coalesce a drag or repeated steps, never two different
+            // properties submitted before the first debounce fired.
+            if let committed, committed != rules,
+               StudioStyleHistory.name(from: committed, to: rules) != StudioStyleHistory.name(from: rules, to: next) {
+                let previous = rules
+                flush()
+                guard self.committed == previous else { return }
+            }
+            rules = next
+            scheduleCommit()
+        })
     }
 
     /// Selecting another rule shows its stack, with nothing selected in it.
@@ -197,7 +241,7 @@ struct StyleEditor: View {
         pendingSave.cancel()
         guard let owner, ownsCurrentDocument, let committed, rules != committed else { return }
         let edit = rules
-        document.performScopedEngineEdit("Change Style", expectedHistory: owner) { engine, admission in
+        document.performScopedEngineEdit(StudioStyleHistory.name(from: committed, to: edit), expectedHistory: owner) { engine, admission in
             try engine.setStyleRulesNative(admission: admission, layerId: layerID, expected: committed, rules: edit)
         }
         guard ownsCurrentDocument else { return }
@@ -214,23 +258,32 @@ struct StyleEditor: View {
         guard ownsCurrentDocument else { return }
         let current = try? document.engine.styleRules(layerId: layerID)
         if committed != nil && current == committed { return }
-        if committed == nil {
+        let opening = committed == nil
+        if opening {
             defaults = SymbolDefaults(engine: document.engine, layerID: layerID)
             swatches = document.engine.swatches()
             presets = document.engine.listStylePresets()
         }
         committed = current
         pendingSave.cancel()
-        if let current { show(current) }
+        if let current {
+            show(current)
+            // A single stroke is unambiguous even when the rule also labels
+            // features. Do not guess between multiple line treatments.
+            if opening, let selectedRule {
+                let symbols = current.rules[selectedRule].layers
+                let strokes = symbols.indices.filter { if case .stroke = symbols[$0] { true } else { false } }
+                if strokes.count == 1 { selectedSymbolLayer = strokes.first }
+            }
+        }
     }
 
     /// A retained lifecycle callback still owns the prior local rules after
     /// Revert. It cannot turn them into a command in the replacement document.
     private var ownsCurrentDocument: Bool {
-        guard let owner, !owner.isClosed() else { return false }
-        let incarnation = owner.incarnationId()
-        if let presentation, presentation.incarnation != incarnation { return false }
-        return incarnation == document.engine.documentLifecycleControl().incarnationId()
+        guard let owner else { return false }
+        let current = document.engine.documentLifecycleControl()
+        return !current.isClosed() && current.sharesHistoryWith(other: owner)
     }
 
     /// Show `style`, keeping the selection where it still exists; at first
@@ -306,18 +359,9 @@ struct RenderWarnings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Last render").font(.subheadline.weight(.semibold))
+            StudioHeading("Last render")
             ForEach(Array(warnings.enumerated()), id: \.offset) { _, warning in
-                Label {
-                    Text(warning)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                }
-                .font(.footnote)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("Render warning: \(warning)")
+                StudioNotice(text: warning)
             }
         }
     }

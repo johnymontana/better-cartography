@@ -122,6 +122,33 @@ struct MapShellTests {
         }
     }
 
+    @Test func rejectedRasterDraftSurvivesRemovalAndRemainsDiscardable() async throws {
+        let (document, layer, directory, _, host, view) = try await rasterFixture(fieldName: "Min")
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let manager = try #require(document.undoManager)
+        let inspector = try #require(host.inspector)
+        for (label, value) in [("Min", "12"), ("Max", "1")] {
+            let field = try #require(texts(view).first { $0.accessibilityLabel() == label })
+            #expect(field.window?.makeFirstResponder(field) == true)
+            type(value, into: field)
+            _ = field.delegate?.textView?(field, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        }
+        try await settle(view)
+        #expect(document.terrainEdits.hasPendingEdits)
+        host.preparePanelFocusMove()
+        manager.beginUndoGrouping()
+        document.deleteLayers([layer])
+        manager.endUndoGrouping()
+        try await settle(view)
+        #expect(!document.state.layers.contains { $0.id == layer })
+        #expect(inspector.hasPendingEdits)
+        #expect(texts(view).contains { $0.accessibilityLabel() == "Max" && $0.string == "1" })
+        document.terrainEdits.cancelAll()
+        try await settle(view)
+        #expect(!inspector.hasPendingEdits)
+        #expect(!document.terrainEdits.hasPendingEdits)
+    }
+
     @Test(arguments: ["Gamma", "Black point", "White point", "Min", "Max"], [false, true])
     func actualAcceptedRasterFieldRemainsOwnedForImmediateSaveAndClose(
         fieldName: String, waitForPreparation: Bool
@@ -664,7 +691,7 @@ struct MapShellTests {
         try await settle(style.view)
         // The rule scale is owned by StyleEditor's actual deferred rules
         // binding; no symbol selection or fabricated lifecycle callback.
-        let old = try #require(texts(style.view).last { $0.accessibilityLabel() == "Zoomed in" })
+        let old = try #require(texts(style.view).last { $0.accessibilityLabel() == "Rule minimum scale" })
         let delegate = try #require(old.delegate)
         let revision = document.engine.revision()
         type("425", into: old)
@@ -683,7 +710,7 @@ struct MapShellTests {
         #expect(try document.engine.projectJson() == replacement)
         #expect(document.engine.revision() == replacedRevision && !document.engine.canUndo())
         #expect(!document.pendingEdits.hasPendingEdits && !document.inspectorEdits.hasPendingEdits)
-        let fresh = try #require(texts(style.view).last { $0.accessibilityLabel() == "Zoomed in" })
+        let fresh = try #require(texts(style.view).last { $0.accessibilityLabel() == "Rule minimum scale" })
         #expect(fresh !== old && fresh.string != "425")
         #expect(controller.window?.isVisible == false)
     }
@@ -1003,5 +1030,551 @@ extension MapShellTests {
         #expect(document.inspectorEdits.hasPendingEdits && document.engine.revision() == revision)
         #expect(try document.engine.projectJson() == project)
         #expect(!window.isVisible)
+    }
+}
+
+extension MapShellTests {
+    @Test func studioModesArePerWindowPresentation() throws {
+        let (map, river, directory) = try fixture()
+        let blank = MapDocument()
+        defer { map.close(); blank.close(); try? FileManager.default.removeItem(at: directory) }
+        let suite = "studio-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let one = MapWindowController(document: map, preferences: defaults)
+        let two = MapWindowController(document: blank, preferences: defaults)
+        map.addWindowController(one); blank.addWindowController(two)
+        let engine = map.engine, canvas = one.canvas, history = map.undoManager
+        let revision = engine.revision(), before = blank.engine.revision()
+        let undo = history?.undoActionName
+        let menu = try #require(MainMenu.build().item(withTitle: "View")?.submenu)
+        let modes = [("Workbench", "1"), ("Drawing Board", "2"), ("Proof Room", "3")]
+        for (title, key) in modes {
+            let item = try #require(menu.item(withTitle: title))
+            #expect(item.keyEquivalent == key && item.keyEquivalentModifierMask == [.command])
+            #expect(one.validateMenuItem(item))
+            let action = try #require(item.action)
+            NSApp.sendAction(action, to: one, from: item)
+            #expect(one.validateMenuItem(item) && item.state == .on)
+            #expect(two.validateMenuItem(item))
+            #expect(item.state == (key == "1" ? .on : .off))
+            #expect(one.canvas === canvas && map.engine === engine && map.undoManager === history)
+            #expect(map.state.selectedLayerIDs == [river] && blank.state.selectedLayerIDs.isEmpty)
+            #expect(engine.revision() == revision && history?.undoActionName == undo)
+        }
+        let proof = try #require(menu.item(withTitle: "Proof Room"))
+        NSApp.sendAction(try #require(proof.action), to: two, from: proof)
+        #expect(two.canvas?.view.isHiddenOrHasHiddenAncestor == true)
+        #expect(two.layoutWorkspace?.model.pages.isEmpty == true)
+        #expect(blank.engine.revision() == before && !blank.isDocumentEdited)
+        #expect(blank.undoManager?.canUndo == false)
+    }
+}
+
+extension MapShellTests {
+    @Test func studioToolbarNamesTheActiveModeAtCompactWidths() throws {
+        _ = NSApplication.shared
+        let doc = MapDocument()
+        let suite = "studio-selector-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { doc.close(); defaults.removePersistentDomain(forName: suite) }
+        let host = MapWindowController(document: doc, preferences: defaults)
+        doc.addWindowController(host)
+        let window = try #require(host.window)
+        let item = try #require(window.toolbar?.items.first { $0.itemIdentifier == MapWindowController.studioToolbar })
+        for width in [1100, 1099, 800, 1100] {
+            window.setFrame(NSRect(x: 0, y: 0, width: width, height: 500), display: false)
+            host.applyShellLayout()
+            if width >= 1100 {
+                let segments = try #require(item.view as? NSSegmentedControl)
+                #expect(segments.selectedSegment == host.studio.mode.rawValue)
+                #expect(segments.label(forSegment: 2) == "Proof Room")
+            } else {
+                let popup = try #require(item.view as? NSPopUpButton)
+                #expect(popup.title == host.studio.mode.title)
+                let drawing = try #require(popup.itemArray.dropFirst().first { $0.title == "Drawing Board" })
+                NSApp.sendAction(try #require(drawing.action), to: drawing.target, from: drawing)
+                #expect(host.studio.mode == .drawing && popup.title == "Drawing Board")
+            }
+        }
+    }
+
+    @Test func studioTaskReturnsToSamePageAndModeWithoutEditing() throws {
+        _ = NSApplication.shared
+        let doc = MapDocument()
+        let suite = "studio-page-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { doc.close(); defaults.removePersistentDomain(forName: suite) }
+        let host = MapWindowController(document: doc, preferences: defaults)
+        doc.addWindowController(host)
+        host.showLayout()
+        let model = try #require(host.layoutWorkspace?.model)
+        let manager = try #require(doc.undoManager)
+        manager.groupsByEvent = false
+        manager.beginUndoGrouping()
+        let sheet = model.addPage(.a4, landscape: false)
+        manager.endUndoGrouping()
+        let page = try #require(sheet)
+        let revision = doc.engine.revision()
+        let before = host.shellPreferences
+        model.textPress = LayoutTextPress(owner: doc.engine.documentLifecycleControl(), pageID: page.id,
+                                          start: .zero, end: .zero)
+        #expect(!host.switchStudio(to: .proof))
+        #expect(model.textPress != nil && host.isLayoutVisible && host.studio.mode == .workbench)
+        model.textPress = nil
+        let toolbar = try #require(host.window?.toolbar)
+        let add = try #require(toolbar.items.first { $0.itemIdentifier == MapWindowController.addDataToolbar })
+        #expect(host.switchStudio(to: .drawing))
+        #expect(!host.isLayersVisible && !host.layoutState.inspectorDocked)
+        host.showProcessing()
+        #expect(host.isProcessingVisible && add.label == "Show Layout")
+        let back = try #require(add.view as? NSButton)
+        back.performClick(nil)
+        #expect(host.isLayoutVisible && host.studio.mode == .drawing)
+        #expect(host.switchStudio(to: .proof))
+        let center = try #require(host.catalogWorkspace?.mapCenter)
+        let stage = try #require(center.review as? NSHostingController<StudioReview>)
+        #expect(stage.rootView.pageID == page.id)
+        #expect(!host.acceptsAssistantProposalShortcut)
+        #expect(host.performNativeViewAction("host.view.toggle_labels_tool") == nil)
+        host.showCatalog()
+        #expect(host.isCatalogVisible && add.label == "Show Layout")
+        host.toggleCatalog(nil)
+        #expect(host.isLayoutVisible && host.studio.mode == .proof)
+        #expect(host.switchStudio(to: .workbench) && center.review == nil)
+        #expect(host.shellPreferences == before)
+        #expect(model.selectedPage?.id == page.id && doc.engine.revision() == revision)
+        manager.undo()
+        #expect(model.pages.isEmpty)
+    }
+
+    @Test func studioKeepsUnfinishedFieldsAndRestoresPresentation() throws {
+        let (doc, _, root) = try fixture()
+        let suite = "studio-draft-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { doc.close(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let host = MapWindowController(document: doc, preferences: defaults)
+        doc.addWindowController(host)
+        let panel = try #require(host.layersContext)
+        let token = UUID()
+        host.toggleAttributeTable(nil)
+        let item = NSMenuItem(title: "Table", action: #selector(MapWindowController.toggleAttributeTable(_:)), keyEquivalent: "")
+        let revision = doc.engine.revision()
+        panel.setPending(token, true)
+        #expect(!host.switchStudio(to: .drawing))
+        #expect(!host.switchStudio(to: .proof))
+        #expect(panel.isPresented && host.studio.mode == .workbench)
+        #expect(host.transitionRefusal?.contains("Layers") == true)
+        #expect(host.validateMenuItem(item) && item.state == .on)
+        panel.setPending(token, false)
+        #expect(host.switchStudio(to: .drawing))
+        #expect(!host.composerPresentation.isPresented)
+        #expect(host.validateMenuItem(item) && item.state == .off)
+        #expect(host.switchStudio(to: .proof))
+        #expect(host.switchStudio(to: .workbench))
+        #expect(host.validateMenuItem(item) && item.state == .on)
+        #expect(host.composerPresentation.isPresented && doc.engine.revision() == revision)
+        host.window?.setFrame(NSRect(x: 0, y: 0, width: 800, height: 500), display: false)
+        host.applyShellLayout()
+        host.toggleLayersSidebar(nil)
+        #expect(host.overlay == .layers)
+        #expect(host.switchStudio(to: .drawing) && host.overlay == nil)
+        #expect(host.switchStudio(to: .workbench) && host.overlay == .layers)
+    }
+}
+
+extension MapShellTests {
+    @Test func studioSymbolDebounceDoesNotRemoveCompactInspector() async throws {
+        let (doc, _, root) = try fixture()
+        let suite = "studio-pass-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { doc.close(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let host = MapWindowController(document: doc, preferences: defaults)
+        doc.addWindowController(host)
+        let window = try #require(host.window)
+        window.setFrame(NSRect(x: 10, y: 10, width: 800, height: 500), display: false)
+        host.applyShellLayout()
+        host.showInspector(tab: .style)
+        let shell = try #require(window.contentViewController as? MapShellContainer)
+        try await settle(shell.view)
+        #expect(host.overlay == .inspector)
+        let edit = PendingDocumentEdit()
+        edit.set(in: doc.pendingEdits, phase: .style, action: {})
+        host.applyShellLayout()
+        #expect(host.overlay == .inspector)
+        host.dismissOverlay()
+        #expect(host.overlay == .inspector)
+        edit.cancel()
+        host.applyShellLayout()
+        #expect(host.overlay == .inspector && shell.overlay.isHidden == false)
+        host.dismissOverlay()
+        #expect(host.overlay == nil)
+    }
+
+    @Test func studioScalePairAndFilterHaveIndependentHistoryAndValidation() async throws {
+        let (doc, layer, root) = try fixture()
+        let suite = "studio-range-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { doc.close(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let manager = try #require(doc.undoManager)
+        var expected = try doc.engine.styleRules(layerId: layer)
+        expected.rules[0].minScale = 100
+        expected.rules[0].maxScale = 200
+        manager.beginUndoGrouping()
+        #expect(doc.performEngineEdit("Set range") { try $0.setStyleRules(layerId: layer, rules: expected) })
+        manager.endUndoGrouping()
+        let host = MapWindowController(document: doc, preferences: defaults)
+        doc.addWindowController(host)
+        let window = try #require(host.window)
+        let content = try #require(window.contentView)
+        window.setFrame(NSRect(x: 10, y: 10, width: 1320, height: 900), display: false)
+        host.applyShellLayout()
+        try await settle(content)
+        func enter(_ title: String, _ value: String) async throws {
+            let text = try #require(texts(content).first { $0.accessibilityLabel() == title })
+            manager.beginUndoGrouping()
+            #expect(window.makeFirstResponder(text))
+            type(value, into: text)
+            _ = text.delegate?.textView?(text, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+            // Settle the scheduled style inside this explicit test event.
+            doc.pendingEdits.flush()
+            manager.endUndoGrouping()
+            try await settle(content)
+        }
+        try await enter("Filter", "missing_column =")
+        try await enter("Rule minimum scale", "300")
+        #expect(try doc.engine.styleRules(layerId: layer) == expected)
+        #expect(throws: (any Error).self) { try doc.flushPendingDocumentEdits() }
+        try await enter("Rule maximum scale", "400")
+        expected.rules[0].minScale = 300
+        expected.rules[0].maxScale = 400
+        #expect(try doc.engine.styleRules(layerId: layer) == expected)
+        #expect(manager.undoActionName == "Change Rule Scales")
+        #expect(throws: (any Error).self) { try doc.flushPendingDocumentEdits() }
+        try await enter("Filter", "1=1")
+        #expect(manager.undoActionName == "Change Rule Filter")
+        manager.undo()
+        #expect(try doc.engine.styleRules(layerId: layer) == expected)
+        try await enter("Rule maximum scale", "200")
+        #expect(throws: (any Error).self) { try doc.flushPendingDocumentEdits() }
+        #expect(try doc.engine.styleRules(layerId: layer) == expected)
+    }
+
+    @Test func studioRejectsInvalidRuleSQLAndKeepsCasingOnRepair() async throws {
+        let (doc, layer, root) = try fixture()
+        let suite = "studio-symbol-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { doc.close(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let manager = try #require(doc.undoManager)
+        manager.beginUndoGrouping()
+        #expect(doc.performEngineEdit("Apply Roads") { try $0.applyStylePreset(layerId: layer, presetId: "roads") })
+        manager.endUndoGrouping()
+        let original = try doc.engine.styleRules(layerId: layer)
+        #expect(original.symbolLevels && original.rules.first?.layers.count == 2)
+        let host = MapWindowController(document: doc, preferences: defaults)
+        doc.addWindowController(host)
+        let window = try #require(host.window)
+        let content = try #require(window.contentView)
+        window.setFrame(NSRect(x: 10, y: 10, width: 1360, height: 880), display: false)
+        host.applyShellLayout()
+        try await settle(content)
+        let field = try #require(texts(content).first { $0.accessibilityLabel() == "Filter" })
+        #expect(window.makeFirstResponder(field))
+        let revision = doc.engine.revision()
+        type("missing_column =", into: field)
+        let responder = try #require(field.delegate)
+        manager.beginUndoGrouping()
+        _ = responder.textView?(field, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        #expect(throws: (any Error).self) { try doc.flushPendingDocumentEdits() }
+        manager.endUndoGrouping()
+        try await settle(content)
+        #expect(doc.engine.revision() == revision && field.string == "missing_column =")
+        #expect(doc.inspectorEdits.hasPendingEdits)
+        #expect(try doc.engine.styleRules(layerId: layer) == original)
+        #expect(window.makeFirstResponder(field))
+        type("1 = 1", into: field)
+        manager.beginUndoGrouping()
+        _ = responder.textView?(field, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        try doc.flushPendingDocumentEdits()
+        manager.endUndoGrouping()
+        var expected = original
+        expected.rules[0].filter = "1 = 1"
+        #expect(try doc.engine.styleRules(layerId: layer) == expected)
+        #expect(manager.undoActionName == "Change Rule Filter")
+        manager.undo()
+        #expect(try doc.engine.styleRules(layerId: layer) == original)
+    }
+
+    @Test func studioResizePreservesSQLRangeAndPreferredDockSizes() async throws {
+        let (doc, layer, root) = try fixture()
+        let suite = "studio-size-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { doc.close(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let preferences = MapShellPreferences(sidebarWidth: 360, inspectorWidth: 440, tableHeight: 360)
+        MapShellPreferencesStore(defaults: defaults).save(preferences)
+        let host = MapWindowController(document: doc, preferences: defaults)
+        doc.addWindowController(host)
+        let window = try #require(host.window)
+        let shell = try #require(window.contentViewController as? MapShellContainer)
+        func resize(_ width: CGFloat, height: CGFloat = 800) async throws {
+            window.setFrame(NSRect(x: 10, y: 10, width: width, height: height), display: false)
+            host.applyShellLayout()
+            try await settle(shell.view)
+        }
+        host.toggleAttributeTable(nil)
+        try await resize(1280)
+        let field = try #require(texts(shell.view).first { $0.accessibilityLabel() == "Filter" })
+        let revision = doc.engine.revision()
+        #expect(window.makeFirstResponder(field))
+        type("CASE WHEN (", into: field)
+        let range = NSRange(location: 5, length: 4)
+        field.setSelectedRange(range)
+        let undo = try #require(field.undoManager)
+        for width in [1100, 1099, 900, 899, 800, 1100, 1280] {
+            try await resize(CGFloat(width), height: width == 800 ? 500 : 800)
+            let center = shell.split.splitViewItems[1].viewController.view
+            #expect(center.bounds.width >= 360)
+            #expect(host.layoutState.inspectorDocked && !field.isHiddenOrHasHiddenAncestor)
+            #expect(window.firstResponder === field && field.selectedRange() == range)
+            #expect(host.shellPreferences == preferences)
+            #expect(field.string == "CASE WHEN (" && field.undoManager === undo)
+            if width == 800 {
+                host.toggleInspector(nil)
+                host.toggleLayersSidebar(nil)
+                #expect(host.transitionRefusal != nil && host.overlay == nil)
+                #expect(window.firstResponder === field)
+            }
+        }
+        #expect(doc.engine.revision() == revision && doc.state.selectedLayerID == layer && undo.canUndo)
+        #expect(abs(shell.split.splitViewItems[0].viewController.view.bounds.width - 360) < 2)
+        #expect(abs(shell.split.splitViewItems[2].viewController.view.bounds.width - 440) < 2)
+        try await resize(800, height: 500)
+        undo.undo()
+        try await settle(shell.view)
+        #expect(field.string.isEmpty && host.overlay == .inspector && window.firstResponder === field)
+        #expect(undo.canRedo && field.undoManager === undo)
+        undo.redo()
+        try await settle(shell.view)
+        #expect(field.string == "CASE WHEN (" && window.firstResponder === field && doc.engine.revision() == revision)
+        undo.undo()
+        try await settle(shell.view)
+        let coordinator = try #require(field.delegate as? SQLTextView.Coordinator)
+        #expect(coordinator.textView(field, doCommandBy: #selector(NSResponder.cancelOperation(_:))))
+        #expect(window.firstResponder === host.canvas?.view && host.overlay == .inspector)
+        let canvas = try #require(host.canvas?.view as? MapCanvasView)
+        #expect(canvas.onProposalEscape?() == true)
+        #expect(host.overlay == nil && doc.engine.revision() == revision)
+    }
+
+    @Test func studioCompactTableKeepsAskReachableAndRetainsTyping() async throws {
+        let (doc, _, root) = try fixture()
+        let suite = "studio-ask-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { doc.close(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let host = MapWindowController(document: doc, preferences: defaults)
+        doc.addWindowController(host)
+        let window = try #require(host.window)
+        let shell = try #require(window.contentViewController as? MapShellContainer)
+        window.setFrame(NSRect(x: 0, y: 0, width: 800, height: 500), display: false)
+        host.toggleAttributeTable(nil)
+        host.applyShellLayout()
+        try await settle(shell.view)
+        let overlay = try #require(host.canvas?.assistantOverlay)
+        let field = try #require(composerFields(overlay).first)
+        let revision = doc.engine.revision()
+        #expect(!field.acceptsFirstResponder && !field.canBecomeKeyView)
+        let filter = try #require(texts(shell.view).first { $0.accessibilityLabel() == "Attribute table filter" })
+        #expect(window.makeFirstResponder(filter))
+        filter.setMarkedText("地", selectedRange: NSRange(location: 1, length: 0),
+                             replacementRange: NSRange(location: 0, length: 0))
+        host.toggleAttributeTable(nil)
+        host.applyShellLayout()
+        #expect(host.transitionRefusal != nil && filter.hasMarkedText())
+        host.askAssistant(nil)
+        try await settle(shell.view)
+        #expect(filter.hasMarkedText() && window.firstResponder === filter)
+        filter.unmarkText()
+        type("CASE WHEN (", into: filter)
+        let range = NSRange(location: 5, length: 4)
+        filter.setSelectedRange(range)
+        try await settle(shell.view)
+        host.toggleAttributeTable(nil)
+        #expect(host.transitionRefusal != nil && !filter.isHiddenOrHasHiddenAncestor)
+        #expect(!host.switchStudio(to: .drawing))
+        #expect(window.firstResponder === filter && filter.selectedRange() == range)
+        // Mouse-down hit testing runs before the SwiftUI button action.
+        overlay.beforeFocusMove?()
+        host.composerPresentation.onAsk?()
+        try await settle(shell.view)
+        #expect(field.acceptsFirstResponder && window.firstResponder === field)
+        type("Draft about rivers", into: field)
+        host.cancelOperation(nil)
+        try await settle(shell.view)
+        #expect(!host.composerPresentation.isPresented && !field.acceptsFirstResponder)
+        #expect(window.firstResponder === filter && filter.string == "CASE WHEN (" && filter.selectedRange() == range)
+        host.askAssistant(nil)
+        try await settle(shell.view)
+        #expect(window.firstResponder === field && field.string == "Draft about rivers")
+        #expect(!doc.chatModel.busy && doc.engine.revision() == revision)
+    }
+
+    @Test func studioClosingOverlayDoesNotCommitAnUnrelatedRename() async throws {
+        let (doc, layer, root) = try fixture()
+        let suite = "studio-rename-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { doc.close(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let host = MapWindowController(document: doc, preferences: defaults, initialRenameID: layer)
+        doc.addWindowController(host)
+        let window = try #require(host.window)
+        let shell = try #require(window.contentViewController as? MapShellContainer)
+        try await settle(shell.view)
+        let rename = try #require(texts(shell.view).first { $0.accessibilityLabel() == "Layer name" })
+        let revision = doc.engine.revision()
+        #expect(window.makeFirstResponder(rename))
+        type("Unfinished", into: rename)
+        let range = NSRange(location: 1, length: 2)
+        rename.setSelectedRange(range)
+        window.setFrame(NSRect(x: 0, y: 0, width: 800, height: 500), display: false)
+        host.applyShellLayout()
+        try await settle(shell.view)
+        host.toggleInspector(nil)
+        let manager = try #require(doc.undoManager)
+        manager.beginUndoGrouping()
+        if host.overlay == .inspector { shell.onCloseOverlay?() }
+        try await settle(shell.view)
+        manager.endUndoGrouping()
+        #expect(window.firstResponder === rename && rename.selectedRange() == range)
+        #expect(rename.string == "Unfinished" && host.layersContext?.hasPendingFields == true)
+        #expect(doc.engine.revision() == revision)
+    }
+
+    @Test func studioDoesNotReparentMarkedTextUntilCompositionEnds() async throws {
+        let (doc, _, root) = try fixture()
+        let suite = "studio-ime-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { doc.close(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let host = MapWindowController(document: doc, preferences: defaults)
+        doc.addWindowController(host)
+        let window = try #require(host.window)
+        window.setFrame(NSRect(x: 0, y: 0, width: 800, height: 500), display: false)
+        host.applyShellLayout()
+        host.showStyle(nil)
+        let shell = try #require(window.contentViewController as? MapShellContainer)
+        try await settle(shell.view)
+        let field = try #require(texts(shell.overlayBody).first { $0.accessibilityLabel() == "Filter" })
+        let revision = doc.engine.revision()
+        #expect(window.makeFirstResponder(field))
+        field.setMarkedText("地", selectedRange: NSRange(location: 1, length: 0),
+                            replacementRange: NSRange(location: 0, length: 0))
+        #expect(field.hasMarkedText())
+        window.setFrame(NSRect(x: 0, y: 0, width: 1100, height: 700), display: false)
+        host.applyShellLayout()
+        try await settle(shell.view)
+        host.toggleInspector(nil)
+        host.cancelOperation(nil)
+        #expect(field.hasMarkedText() && field.string == "地" && window.firstResponder === field)
+        #expect(host.overlay == .inspector && field.isDescendant(of: shell.overlayBody))
+        #expect(doc.engine.revision() == revision && host.transitionRefusal != nil)
+        field.unmarkText()
+        host.applyShellLayout()
+        try await settle(shell.view)
+        #expect(host.overlay == nil && host.layoutState.inspectorDocked)
+        #expect(window.firstResponder === field && field.string == "地" && doc.engine.revision() == revision)
+    }
+}
+
+extension MapShellTests {
+    private func saveStudio(_ document: MapDocument, at url: URL, as operation: NSDocument.SaveOperationType) async throws {
+        let type = "com.bettercartography.bcarto.project"
+        document.fileType = type
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            document.save(to: url, ofType: type, for: operation) { error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+            }
+        }
+    }
+
+    @Test func sameHistoryForkRetainsRawInspectorTypingAfterSnapshot() async throws {
+        let (doc, layer, root) = try fixture()
+        defer { doc.close(); try? FileManager.default.removeItem(at: root) }
+        let suite = "studio-fork-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let host = MapWindowController(document: doc, preferences: defaults, initialRenameID: layer)
+        doc.addWindowController(host)
+        let view = try #require(host.window?.contentView)
+        let style = try #require(host.inspector?.hosts[.style])
+        try await settle(view)
+        let rename = try #require(texts(view).first { $0.accessibilityLabel() == "Layer name" })
+        let raw = try #require(texts(style.view).first { $0.accessibilityLabel() == "Zoomed in" })
+        let copy = try doc.engine.preparePackageWrite().withNewDocumentIdentity()
+        type("After capture", into: rename)
+        type("-", into: raw)
+        let range = NSRange(location: 1, length: 2)
+        rename.setSelectedRange(range)
+        #expect(doc.engine.adoptDocumentIdentity(contents: copy))
+        doc.state.refresh(from: doc.engine)
+        try await settle(view)
+        #expect(texts(view).contains { $0 === rename } && rename.string == "After capture")
+        let observedSelection = rename.selectedRange()
+        #expect(observedSelection == range)
+        #expect(host.layersContext?.hasPendingFields == true)
+        #expect(texts(style.view).contains { $0 === raw } && raw.string == "-")
+        #expect(doc.hasRegisteredDrafts && doc.isDocumentEdited)
+        #expect(throws: (any Error).self) { try doc.flushPendingDocumentEdits() }
+    }
+
+    @Test func studioFileMenuUsesTheNativeDocumentResponder() throws {
+        let menu = try #require(MainMenu.build().item(withTitle: "File")?.submenu)
+        let duplicate = try #require(menu.item(withTitle: "Duplicate"))
+        #expect(duplicate.action == #selector(NSDocument.duplicate(_:)))
+        #expect(duplicate.target == nil)
+        #expect(duplicate.keyEquivalent == "d" && duplicate.keyEquivalentModifierMask == .command)
+    }
+
+    @Test func failedStudioRevertKeepsTheCurrentDraftAndItsOwner() async throws {
+        let (document, _, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let package = directory.appendingPathComponent("original.bcarto")
+        try await saveStudio(document, at: package, as: .saveOperation)
+        let original = try document.engine.projectJson()
+        let current = document.engine.documentLifecycleControl().incarnationId()
+        let draft = PendingDocumentEdit()
+        var commits = 0
+        draft.set(in: document.pendingEdits, phase: .text) { commits += 1 }
+        let broken = directory.appendingPathComponent("broken.bcarto")
+        try FileManager.default.createDirectory(at: broken, withIntermediateDirectories: true)
+        #expect(throws: (any Error).self) {
+            try document.revert(toContentsOf: broken, ofType: "com.bettercartography.bcarto.project")
+        }
+        #expect(document.engine.documentLifecycleControl().incarnationId() == current)
+        #expect(try document.engine.projectJson() == original)
+        #expect(document.pendingEdits.hasPendingEdits && document.isDocumentEdited)
+        #expect(commits == 0)
+        try document.flushPendingDocumentEdits()
+        #expect(commits == 1)
+    }
+
+    @Test func studioSaveAsRebindsInactiveChatBeforeReturningAndPreservesHistory() async throws {
+        let (document, _, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let package = directory.appendingPathComponent("original.bcarto")
+        let copy = directory.appendingPathComponent("copy.bcarto")
+        try await saveStudio(document, at: package, as: .saveOperation)
+        let data = try Data(contentsOf: package.appending(path: "project.json"))
+        let chat = document.chatModel
+        let parent = document.engine.documentId()
+        let undo = try #require(document.undoManager)
+        let action = undo.undoActionName
+        chat.composer = "A draft, never sent"
+        #expect(chat.documentID == parent)
+        try await saveStudio(document, at: copy, as: .saveAsOperation)
+        let child = document.engine.documentId()
+        #expect(child != parent && document.engine.parentDocumentId() == parent)
+        #expect(chat.documentID == child && chat.composer == "A draft, never sent")
+        #expect(!chat.busy && chat.approval == nil && chat.conversationID == nil)
+        #expect(try Data(contentsOf: package.appending(path: "project.json")) == data)
+        #expect(undo.canUndo && undo.undoActionName == action)
+        #expect(!document.isDocumentEdited)
     }
 }
