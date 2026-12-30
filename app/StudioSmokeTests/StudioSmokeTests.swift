@@ -8,6 +8,108 @@ import XCTest
 /// directory. Nothing here opens an existing package or drives another app.
 final class StudioSmokeTests: XCTestCase {
     @MainActor
+    func testStudioFileIdentity() async throws {
+        do { try await exerciseFileIdentity() }
+        catch {
+            print("Studio file journey failed: \(error)")
+            throw error
+        }
+    }
+
+    @MainActor
+    private func exerciseFileIdentity() async throws {
+        let sample = try await StudioSample.open()
+        let document = sample.document
+        let manager = NSDocumentController.shared
+        defer { if manager.documents.contains(document) { document.close() } }
+        let type = "com.bettercartography.bcarto.project"
+        let first = sample.output.appending(path: "Watershed.bcarto", directoryHint: .isDirectory)
+        let child = sample.output.appending(path: "Tributaries.bcarto", directoryHint: .isDirectory)
+        func save(_ url: URL, _ operation: NSDocument.SaveOperationType) async throws {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                document.save(to: url, ofType: type, for: operation) { error in
+                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                }
+            }
+        }
+        func rename(_ name: String) throws {
+            XCTAssertTrue(document.performEngineEdit("Rename Layer", onError: { XCTFail(String(describing: $0)) }, {
+                try $0.renameLayer(id: sample.rivers, name: name)
+            }))
+            XCTAssertEqual(document.engine.listLayers().first { $0.id == sample.rivers }?.name, name)
+        }
+
+        try await sample.resize(1280, 800)
+        try await save(first, .saveOperation)
+        let parent = document.engine.documentId()
+        let original = try Data(contentsOf: first.appending(path: "project.json"))
+        let chat = document.chatModel
+        XCTAssertEqual(chat.documentID, parent)
+        try await sample.settle()
+        try await sample.capture("file-original")
+        try rename("Headwaters")
+        XCTAssertTrue(sample.controller.switchStudio(to: .drawing))
+        try await save(child, .saveAsOperation)
+        let fork = document.engine.documentId()
+        XCTAssertNotEqual(parent, fork)
+        XCTAssertEqual(document.engine.parentDocumentId(), parent)
+        XCTAssertEqual(chat.documentID, fork)
+        XCTAssertFalse(document.isDocumentEdited)
+        XCTAssertTrue(document.undoManager?.canUndo == true)
+        XCTAssertEqual(sample.controller.studio.mode, .drawing)
+        try await sample.settle()
+        try await sample.capture("file-copy")
+        try rename("Temporary edit")
+        XCTAssertTrue(sample.controller.switchStudio(to: .proof))
+        try await sample.settle()
+        // A resized map may still be rebuilding relief. The engine correctly
+        // refuses replacement until those jobs have reached a terminal state.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(180))
+        while document.engine.jobList().contains(where: { [.queued, .running, .cancelling].contains($0.state) }) {
+            guard ContinuousClock.now < deadline else { throw StudioSample.Failure.terrainDidNotSettle }
+            try await sample.settle()
+        }
+        print("Studio files: reverting the child in Proof Room")
+        try document.revert(toContentsOf: child, ofType: type)
+        try await sample.settle()
+        XCTAssertEqual(sample.controller.studio.mode, .proof)
+        XCTAssertEqual(document.engine.listLayers().first { $0.id == sample.rivers }?.name, "Headwaters")
+        XCTAssertEqual(chat.documentID, fork)
+        XCTAssertFalse(document.isDocumentEdited)
+        XCTAssertTrue(sample.controller.switchStudio(to: .workbench))
+        try rename("North Fork")
+        XCTAssertTrue(sample.controller.switchStudio(to: .proof))
+        print("Studio files: saving the new name in Proof Room")
+        try await save(child, .saveOperation)
+        XCTAssertEqual(try Data(contentsOf: first.appending(path: "project.json")), original)
+        print("Studio files: duplicating the child")
+        let duplicate = try XCTUnwrap(try document.duplicate() as? MapDocument)
+        defer { if manager.documents.contains(duplicate) { duplicate.close() } }
+        XCTAssertNotEqual(duplicate.engine.documentId(), fork)
+        XCTAssertEqual(duplicate.engine.parentDocumentId(), fork)
+        XCTAssertEqual(duplicate.engine.listLayers().first { $0.id == sample.rivers }?.name, "North Fork")
+        duplicate.close()
+        document.close()
+        print("Studio files: reopening both packages")
+        for (url, id, layer) in [(first, parent, "Rivers"), (child, fork, "North Fork")] {
+            let (opened, existing) = try await manager.openDocument(withContentsOf: url, display: true)
+            let map = try XCTUnwrap(opened as? MapDocument)
+            defer { if manager.documents.contains(map) { map.close() } }
+            XCTAssertFalse(existing)
+            XCTAssertEqual(map.engine.documentId(), id)
+            XCTAssertEqual(map.engine.listLayers().first { $0.id == sample.rivers }?.name, layer)
+            XCTAssertEqual(map.chatModel.documentID, id)
+            XCTAssertFalse(map.isDocumentEdited)
+            let owner = map.engine.documentLifecycleControl()
+            if map.engine.jobList().contains(where: { [.queued, .running].contains($0.state) }) {
+                print("Studio files: closing a reopened map with an active job")
+            }
+            map.close()
+            XCTAssertTrue(owner.isClosed())
+        }
+    }
+
+    @MainActor
     func testWelcomeAndOfflineHelp() async throws {
         let documents = NSDocumentController.shared
         guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,

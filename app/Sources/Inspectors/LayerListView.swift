@@ -70,8 +70,8 @@ struct LayerListView: View {
         }
         .modifier(StudioPanel())
         .navigationTitle("Layers")
-        .id(presentation?.incarnation)
-        .onChange(of: presentation?.incarnation) { _, _ in renamingID = nil }
+        .id(presentation?.editorID)
+        .onChange(of: presentation?.editorID) { _, _ in renamingID = nil }
     }
 
     // MARK: - Scale ranges

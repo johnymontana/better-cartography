@@ -1334,3 +1334,97 @@ extension MapShellTests {
         #expect(window.firstResponder === field && field.string == "地" && doc.engine.revision() == revision)
     }
 }
+
+extension MapShellTests {
+    private func saveStudio(_ document: MapDocument, at url: URL, as operation: NSDocument.SaveOperationType) async throws {
+        let type = "com.bettercartography.bcarto.project"
+        document.fileType = type
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            document.save(to: url, ofType: type, for: operation) { error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+            }
+        }
+    }
+
+    @Test func sameHistoryForkRetainsRawInspectorTypingAfterSnapshot() async throws {
+        let (doc, layer, root) = try fixture()
+        defer { doc.close(); try? FileManager.default.removeItem(at: root) }
+        let suite = "studio-fork-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let host = MapWindowController(document: doc, preferences: defaults, initialRenameID: layer)
+        doc.addWindowController(host)
+        let view = try #require(host.window?.contentView)
+        let style = try #require(host.inspector?.hosts[.style])
+        try await settle(view)
+        let rename = try #require(texts(view).first { $0.accessibilityLabel() == "Layer name" })
+        let raw = try #require(texts(style.view).first { $0.accessibilityLabel() == "Zoomed in" })
+        let copy = try doc.engine.preparePackageWrite().withNewDocumentIdentity()
+        type("After capture", into: rename)
+        type("-", into: raw)
+        let range = NSRange(location: 1, length: 2)
+        rename.setSelectedRange(range)
+        #expect(doc.engine.adoptDocumentIdentity(contents: copy))
+        doc.state.refresh(from: doc.engine)
+        try await settle(view)
+        #expect(texts(view).contains { $0 === rename } && rename.string == "After capture")
+        #expect(rename.selectedRange() == range && host.layersContext?.hasPendingFields == true)
+        #expect(texts(style.view).contains { $0 === raw } && raw.string == "-")
+        #expect(doc.hasRegisteredDrafts && doc.isDocumentEdited)
+        #expect(throws: (any Error).self) { try doc.flushPendingDocumentEdits() }
+    }
+
+    @Test func studioFileMenuUsesTheNativeDocumentResponder() throws {
+        let menu = try #require(MainMenu.build().item(withTitle: "File")?.submenu)
+        let duplicate = try #require(menu.item(withTitle: "Duplicate"))
+        #expect(duplicate.action == #selector(NSDocument.duplicate(_:)))
+        #expect(duplicate.target == nil)
+        #expect(duplicate.keyEquivalent == "d" && duplicate.keyEquivalentModifierMask == .command)
+    }
+
+    @Test func failedStudioRevertKeepsTheCurrentDraftAndItsOwner() async throws {
+        let (document, _, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let package = directory.appendingPathComponent("original.bcarto")
+        try await saveStudio(document, at: package, as: .saveOperation)
+        let original = try document.engine.projectJson()
+        let current = document.engine.documentLifecycleControl().incarnationId()
+        let draft = PendingDocumentEdit()
+        var commits = 0
+        draft.set(in: document.pendingEdits, phase: .text) { commits += 1 }
+        let broken = directory.appendingPathComponent("broken.bcarto")
+        try FileManager.default.createDirectory(at: broken, withIntermediateDirectories: true)
+        #expect(throws: (any Error).self) {
+            try document.revert(toContentsOf: broken, ofType: "com.bettercartography.bcarto.project")
+        }
+        #expect(document.engine.documentLifecycleControl().incarnationId() == current)
+        #expect(try document.engine.projectJson() == original)
+        #expect(document.pendingEdits.hasPendingEdits && document.isDocumentEdited)
+        #expect(commits == 0)
+        try document.flushPendingDocumentEdits()
+        #expect(commits == 1)
+    }
+
+    @Test func studioSaveAsRebindsInactiveChatBeforeReturningAndPreservesHistory() async throws {
+        let (document, _, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let package = directory.appendingPathComponent("original.bcarto")
+        let copy = directory.appendingPathComponent("copy.bcarto")
+        try await saveStudio(document, at: package, as: .saveOperation)
+        let data = try Data(contentsOf: package.appending(path: "project.json"))
+        let chat = document.chatModel
+        let parent = document.engine.documentId()
+        let undo = try #require(document.undoManager)
+        let action = undo.undoActionName
+        chat.composer = "A draft, never sent"
+        #expect(chat.documentID == parent)
+        try await saveStudio(document, at: copy, as: .saveAsOperation)
+        let child = document.engine.documentId()
+        #expect(child != parent && document.engine.parentDocumentId() == parent)
+        #expect(chat.documentID == child && chat.composer == "A draft, never sent")
+        #expect(!chat.busy && chat.approval == nil && chat.conversationID == nil)
+        #expect(try Data(contentsOf: package.appending(path: "project.json")) == data)
+        #expect(undo.canUndo && undo.undoActionName == action)
+        #expect(!document.isDocumentEdited)
+    }
+}

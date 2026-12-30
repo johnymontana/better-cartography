@@ -176,7 +176,7 @@ private struct InspectorStyleContent: View {
             }
         }
         .modifier(StudioPanel())
-        .id(presentation?.incarnation)
+        .id(presentation?.editorID)
     }
 }
 

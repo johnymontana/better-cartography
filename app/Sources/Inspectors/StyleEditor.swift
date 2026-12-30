@@ -242,10 +242,9 @@ struct StyleEditor: View {
     /// A retained lifecycle callback still owns the prior local rules after
     /// Revert. It cannot turn them into a command in the replacement document.
     private var ownsCurrentDocument: Bool {
-        guard let owner, !owner.isClosed() else { return false }
-        let incarnation = owner.incarnationId()
-        if let presentation, presentation.incarnation != incarnation { return false }
-        return incarnation == document.engine.documentLifecycleControl().incarnationId()
+        guard let owner else { return false }
+        let current = document.engine.documentLifecycleControl()
+        return !current.isClosed() && current.sharesHistoryWith(other: owner)
     }
 
     /// Show `style`, keeping the selection where it still exists; at first

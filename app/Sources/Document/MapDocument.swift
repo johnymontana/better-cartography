@@ -337,12 +337,22 @@ class MapDocument: DraftAwareDocument {
                 if let self, self.identitySaves.didSave(saveOperation, error: error, engine: self.engine) {
                     self.proof.remember()
                     self.state.refresh(from: self.engine)
-                    self.proposalModel.refreshBinding()
+                    self.refreshStudioBinding()
                 }
                 if error == nil { self?.agentChat?.refreshDocumentName() }
             }
             completionHandler(receipt, error)
         }
+    }
+
+    /// Rebind existing presentation even with the inspector parked. Never
+    /// create a chat or a provider as a side effect of file operations.
+    private func refreshStudioBinding() {
+        terrainRequests.cancelAll()
+        copySVGTask?.cancel()
+        agentChat?.refreshBinding()
+        proposalModel.refreshBinding()
+        catalogPlanProposal.invalidate()
     }
 
     /// A duplicate is a new document: it gets its own identity, this one's
@@ -401,9 +411,8 @@ class MapDocument: DraftAwareDocument {
                                          for saveOperation: NSDocument.SaveOperationType) -> Bool { true }
 
     override func revert(toContentsOf url: URL, ofType typeName: String) throws {
-        discardPendingDocumentEdits()
-        terrainRequests.cancelAll()
         try super.revert(toContentsOf: url, ofType: typeName)
+        refreshStudioBinding()
         proof.restore()
         // super.revert cleared AppKit's change count, and its read ran as a
         // snapshot read (bc_readingSnapshot), which readPackage does not mark:
@@ -592,6 +601,7 @@ class MapDocument: DraftAwareDocument {
     }
 
     func nativeHistoryDidReplace(_ current: DocumentLifecycleControl) {
+        agentChat?.refreshBinding()
         proposalModel.refreshBinding()
         inspectorHistory.reset()
         let removed = nativeUndoTargets.filter { !$0.value.history.sharesHistoryWith(other: current) }
