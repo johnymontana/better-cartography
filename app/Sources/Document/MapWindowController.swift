@@ -656,6 +656,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         // chain. This handler only hides presentation; it owns no cancellation.
         guard let window, window.attachedSheet == nil else { return }
         if composingField != nil { return }
+        if studio.review?.cancelPan() == true { return }
         if canvas?.cancelCanvasGesture() == true { return }
         // Initial visibility does not own Escape. Only this window's focused
         // composer can dismiss itself ahead of a compact shell overlay.
@@ -886,14 +887,17 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     // While the layout is shown, ⌘0, ⌘+ and ⌘− fit and zoom the page on the
     // pasteboard (#843): presentation only, no undo step.
     @IBAction func zoomToFit(_ sender: Any?) {
+        if routeProofZoom(0) { return }
         guard allowsViewportCommand else { return }
         if isLayoutVisible { layoutWorkspace?.model.fitPage() } else { canvas?.zoomToFit(sender) }
     }
     @IBAction func zoomIn(_ sender: Any?) {
+        if routeProofZoom(1) { return }
         guard allowsViewportCommand else { return }
         if isLayoutVisible { layoutWorkspace?.model.zoom(in: true) } else { canvas?.zoomIn(sender) }
     }
     @IBAction func zoomOut(_ sender: Any?) {
+        if routeProofZoom(-1) { return }
         guard allowsViewportCommand else { return }
         if isLayoutVisible { layoutWorkspace?.model.zoom(in: false) } else { canvas?.zoomOut(sender) }
     }
