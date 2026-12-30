@@ -14,7 +14,9 @@ import SwiftUI
 @MainActor @Observable
 final class CatalogCoveragePreviewModel {
     struct Key: Equatable {
-        let kind: String; let extent: CatalogBbox?; let generation: Int
+        let kind: CatalogAreaKind
+        let extent: CatalogBbox?
+        let generation: Int
         var outline: CatalogAreaOutline? = nil
     }
 
@@ -59,6 +61,7 @@ final class CatalogCoveragePreviewModel {
     /// are stroked over it. Until the plan has one nothing is outlined.
     func update(for kind: CatalogAreaKind, outline: CatalogAreaOutline?) {
         if let outline { lastOutline = (kind, outline) }
+        else if lastOutline?.kind == kind { lastOutline = nil }
         // Hidden, nothing is mapped or rendered; `activate(for:)` catches up.
         guard isActive else { return }
         let engine = document.engine
@@ -93,7 +96,7 @@ final class CatalogCoveragePreviewModel {
         default: extent = nil
         }
         let shaped = outline != nil && extent != nil
-        let next = Key(kind: kind.name, extent: extent, generation: document.state.refreshGeneration,
+        let next = Key(kind: kind, extent: extent, generation: document.state.refreshGeneration,
                        outline: shaped ? outline : nil)
         guard next != key else { return }
         // Never draw the new outline over a map rendered for a different
@@ -185,10 +188,11 @@ struct CatalogCoveragePreview: View {
                 ProgressView().controlSize(.small)
             }
         }
-        .frame(height: CatalogCoveragePreviewModel.frame.height)
+        .aspectRatio(480.0 / 250.0, contentMode: .fit)
+        .frame(maxHeight: CatalogCoveragePreviewModel.frame.height)
         .clipShape(.rect(cornerRadius: 12))
         .overlay(alignment: .bottomLeading) {
-            Text("Preview of your map · not downloaded")
+            Text("Requested area · your map")
                 .font(.caption2.weight(.medium))
                 .padding(.horizontal, 8).padding(.vertical, 4)
                 .background(.regularMaterial, in: .capsule)
@@ -196,9 +200,9 @@ struct CatalogCoveragePreview: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Coverage preview")
-        .accessibilityValue(model.image == nil && model.error != nil
-            ? "\(areaKind.title): \(model.error ?? "")"
-            : "\(areaKind.title) of your map, outlined; not downloaded")
+        .accessibilityValue(model.image != nil
+            ? "\(areaKind.title) of your map, outlined; not downloaded"
+            : "\(areaKind.title) · \(model.error ?? "Rendering your map…")")
         .onAppear { model.update(for: areaKind, outline: outline) }
         .onChange(of: areaKind) { model.update(for: areaKind, outline: outline) }
         .onChange(of: outline) { model.update(for: areaKind, outline: outline) }

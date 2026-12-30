@@ -213,7 +213,14 @@ final class PlaceSearchModel {
     static let emptyText = "No places found"
     static let footnote = "Searching sends the name you type to Apple Maps."
 
-    var query = ""
+    var query = "" {
+        didSet {
+            guard query != oldValue else { return }
+            sequence &+= 1
+            task?.cancel()
+            state = .idle
+        }
+    }
     private(set) var state: State = .idle
     @ObservationIgnored private let service: any PlaceSearching
     @ObservationIgnored private var sequence: UInt64 = 0
