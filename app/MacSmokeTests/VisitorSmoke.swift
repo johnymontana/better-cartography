@@ -60,7 +60,8 @@ extension Journey {
         let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "smoke/visitor", revision: "pinned"),
                                      runtime: "fake", weightsBytes: 0)
         let reads = ["relief-shading", "relief-shading", "compose-page", "map-furniture",
-                     "source-credits", "page-preflight", "page-preflight", "page-export", "page-export"]
+                     "source-credits", "page-preflight", "page-preflight",
+                     "page-export", "page-export", "page-export", "page-preflight", "page-preflight"]
         let script = reads.map { id in
             FakeTurn(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"\#(id)"}"#)])
         }
@@ -221,26 +222,83 @@ extension Journey {
         XCTAssertNil(chat.visitor)
         XCTAssertFalse(chat.busy)
         XCTAssertEqual(engine.jobList().count, jobs)
-        // A second request to the same destination must allow interruption
-        // before approval and leave the verified bytes untouched.
+        // Denying the exact replacement and interrupting a pending approval
+        // are separate paths. Neither may touch the published PDF.
         controller.showInspector(tab: .assistant)
-        chat.composer = "Export this whole page as a PDF"
-        chat.submitComposer()
-        try await wait("Interruptible page export") { chat.question != nil || !chat.busy }
-        let picker = try XCTUnwrap(chat.question?.pageDestination)
-        chat.acceptPageDestination(file, for: picker)
-        try await wait("Pending overwrite") { chat.approval != nil || !chat.busy }
-        XCTAssertNotNil(chat.approval)
-        chat.stop()
-        try await wait("Stop before file approval") { !chat.busy }
-        XCTAssertNil(chat.approval)
-        XCTAssertEqual(try Data(contentsOf: file), delivered.bytes)
+        for stop in [false, true] {
+            chat.newConversation()
+            chat.composer = VisitorPageReview.Step.pdf.prompt
+            chat.submitComposer()
+            try await wait("Page replacement destination") { chat.question != nil || !chat.busy }
+            let picker = try XCTUnwrap(chat.question?.pageDestination)
+            XCTAssertEqual(picker.pageID, frame.pageID)
+            XCTAssertEqual(picker.revision, engine.revision())
+            chat.acceptPageDestination(file, for: picker)
+            try await wait("Pending overwrite") { chat.approval != nil || !chat.busy }
+            let approval = try XCTUnwrap(chat.approval)
+            XCTAssertEqual(approval.key.runID, picker.runID)
+            XCTAssertEqual(approval.operationID, "export.page.run")
+            XCTAssertEqual(approval.arguments["path"], .string(file.path))
+            XCTAssertEqual(approval.arguments["page_id"], .string(frame.pageID))
+            if stop { chat.stop() } else { chat.respond(to: approval, decision: .deny) }
+            try await wait(stop ? "Stop before file approval" : "Deny file replacement") { !chat.busy }
+            XCTAssertNil(chat.approval)
+            XCTAssertEqual(chat.stage, .cancelled)
+            XCTAssertEqual(try Data(contentsOf: file), delivered.bytes)
+            XCTAssertEqual(engine.jobList().count, jobs)
+            XCTAssertEqual(pageExportIDs(document), delivered.jobIDs)
+        }
+        try log("Scripted visitor PDF · preserved pin, discarded first comparison, revised title, reproofed, denied and stopped separate overwrite attempts.")
+
+        try await verifyVisitorFrameCorrection(document, chat: chat, frame: frame, relief: relief)
         XCTAssertEqual(engine.jobList().count, jobs)
         XCTAssertEqual(pageExportIDs(document), delivered.jobIDs)
-        try log("Scripted visitor PDF · preserved pin, discarded first comparison, revised title, reproofed and stopped an overwrite.")
 
         try await reopenVisitorMap(document, frame: frame, conversation: deliveryConversation, delivered: delivered)
         try log("Reopened the editable visitor page and delivery history without a second export or PDF modification.")
+    }
+
+    private func verifyVisitorFrameCorrection(_ document: MapDocument, chat: AgentChatModel,
+                                              frame: AgentPageResult, relief: String) async throws {
+        let engine = document.engine
+        let undo = try XCTUnwrap(document.undoManager)
+        let revision = engine.revision()
+        let original = try engine.artFrameGet(artId: frame.frameID)
+        let mapCRS = engine.crs()
+        XCTAssertEqual(LayoutFrameRecord.decode(original)?.crs, mapCRS)
+
+        func proof(at expected: UInt64) async throws -> String {
+            try await wait("Current visitor frame") { UInt64(document.state.revision) == expected }
+            chat.newConversation()
+            chat.composer = VisitorPageReview.Step.proof.prompt
+            chat.submitComposer()
+            try await wait("Visitor frame proof") { !chat.busy }
+            let result = try XCTUnwrap(chat.pageResult, chat.rows.last?.text ?? "Missing page proof")
+            XCTAssertEqual(result.pageID, frame.pageID)
+            XCTAssertEqual(result.preflight?.profile, "proof")
+            XCTAssertEqual(result.revision, expected)
+            XCTAssertEqual(engine.revision(), expected)
+            return try XCTUnwrap(chat.rows.last { $0.runID == result.runID && $0.kind == .status }?.text)
+        }
+
+        // Seed an incompatible frame on the temporary sample only. Undo is
+        // the native correction and must restore the exact delivered view.
+        let changed = try nativeEdit(document) {
+            document.performEngineEdit("Change visitor frame CRS", onError: { XCTFail(String(describing: $0)) }) {
+                try $0.artFrameSet(artId: frame.frameID, patchJson: #"{"crs":"EPSG:4326"}"#)
+            }
+        }
+        guard changed else { return XCTFail("Could not change the visitor frame CRS") }
+        XCTAssertEqual(engine.crs(), mapCRS)
+        XCTAssertEqual(try LayoutFrameRecord.decode(engine.artFrameGet(artId: frame.frameID))?.crs, "EPSG:4326")
+        let omitted = try await proof(at: revision + 1)
+        XCTAssertTrue(omitted.contains("Terrain \(relief) omitted in frame \(frame.frameID)"))
+        undo.undo()
+        let restored = try await proof(at: revision + 2)
+        XCTAssertEqual(try engine.artFrameGet(artId: frame.frameID), original)
+        XCTAssertFalse(restored.contains("omitted in frame"))
+        XCTAssertTrue(restored.contains("Terrain \(relief) · Settings valid."))
+        try log("Visitor proof flagged omitted relief. Undo restored the original frame and a fresh proof checked the terrain settings.")
     }
 
     private func reopenVisitorMap(_ document: MapDocument, frame: AgentPageResult, conversation: UUID,
