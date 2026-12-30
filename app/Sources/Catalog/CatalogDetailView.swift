@@ -17,7 +17,12 @@ struct CatalogDetailView: View {
         if let d = model.descriptor {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    if let transfer = model.document.catalogJobs.transfer(for: d.id),
+                    if model.transferPlanChanged {
+                        Label("The plan changed. Check the area and source before starting a new transfer. Saved ranges belong to the original plan.",
+                              systemImage: "exclamationmark.triangle")
+                            .font(.callout)
+                    }
+                    if let transfer = model.displayedTransfer,
                        let record = transfer.record {
                         CatalogJobCard(model: model.document.catalogJobs,
                                        stages: transfer.plan.stages.map(\.rawValue), datasetId: d.id, transferRecord: record)
@@ -326,7 +331,8 @@ struct CatalogActionBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !model.isPlanning, let attempt = current?.attempt, attempt.state != "committed",
+            if !model.isPlanning, !model.reviewingOlderAttempt(current),
+               let attempt = current?.attempt, attempt.state != "committed",
                model.document.catalogJobs.live == nil || model.document.catalogJobs.live?.id == attempt.jobId {
                 let usage = attempt.usage
                 CatalogTransferMeasurements(usage: usage, providerId: model.plan?.providerId)
@@ -448,7 +454,10 @@ struct CatalogActionBar: View {
     }
 
     @ViewBuilder private var addButton: some View {
-        if let profile = connectProfile {
+        if model.reviewingOlderAttempt(current) {
+            Text("A newer attempt owns this plan. Review the latest transfer in Activity.")
+                .font(.caption).fixedSize(horizontal: false, vertical: true)
+        } else if let profile = connectProfile {
             // #338: a dataset needing a key no profile provides gets
             // Connect… in place of Add to Map (board 15).
             Button { connecting = true } label: { Label("Connect…", systemImage: "key.fill") }
