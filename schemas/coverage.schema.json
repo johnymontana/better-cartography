@@ -88,6 +88,13 @@
         "output_snapshot": {
           "type": "string"
         },
+        "drawings": {
+          "description": "Manual ink over this generation only, keyed by settings.key_column.\nThe immutable generalized table remains the reset target.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/GeometryOverride"
+          }
+        },
         "counts": {
           "$ref": "#/$defs/CoverageCounts"
         }
@@ -174,6 +181,236 @@
       "enum": [
         "ground_metres",
         "paper_millimetres"
+      ]
+    },
+    "GeometryOverride": {
+      "type": "object",
+      "properties": {
+        "base_hash": {
+          "description": "SHA-256 of the authoritative source geometry's WKB. A CRS comparison\nis also mandatory before reusing those coordinates.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "crs": {
+          "$ref": "#/$defs/Crs"
+        },
+        "path": {
+          "$ref": "#/$defs/SourcePath"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "base_hash",
+        "crs",
+        "path"
+      ]
+    },
+    "Crs": {
+      "description": "Coordinate reference system: an EPSG code, or a PROJ string / WKT definition.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "kind": {
+              "type": "string",
+              "const": "epsg"
+            }
+          },
+          "required": [
+            "kind",
+            "code"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "definition": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "proj"
+            }
+          },
+          "required": [
+            "kind",
+            "definition"
+          ]
+        }
+      ]
+    },
+    "SourcePath": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "Point"
+            },
+            "coordinates": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "type",
+            "coordinates"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "MultiPoint"
+            },
+            "coordinates": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            }
+          },
+          "required": [
+            "type",
+            "coordinates"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "LineString"
+            },
+            "coordinates": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            }
+          },
+          "required": [
+            "type",
+            "coordinates"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "MultiLineString"
+            },
+            "coordinates": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              }
+            }
+          },
+          "required": [
+            "type",
+            "coordinates"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "Polygon"
+            },
+            "coordinates": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              }
+            }
+          },
+          "required": [
+            "type",
+            "coordinates"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "MultiPolygon"
+            },
+            "coordinates": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "format": "double"
+                    },
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                }
+              }
+            }
+          },
+          "required": [
+            "type",
+            "coordinates"
+          ],
+          "additionalProperties": false
+        }
       ]
     },
     "CoverageCounts": {

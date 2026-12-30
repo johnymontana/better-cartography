@@ -9,8 +9,33 @@ extension MapWindowController {
     }
 
     func showProcessing(_ recipe: TerrainWorkspaceRecipe? = nil, sourceID: String? = nil) {
-        guard let workspace = processingWorkspace, isProcessingVisible || prepareStudioTask() else { return }
+        presentProcessing(recipe, sourceID: sourceID, replacing: false)
+    }
+
+    private func presentProcessing(_ recipe: TerrainWorkspaceRecipe?, sourceID: String?, replacing: Bool) {
+        guard let workspace = processingWorkspace else { return }
+        if !replacing, let recipe, workspace.needsChoice(recipe, sourceID: sourceID) {
+            guard let window, window.attachedSheet == nil else { return }
+            let alert = NSAlert()
+            alert.messageText = "Replace the current recipe?"
+            alert.informativeText = "Opening \(recipe.rawValue) will stop the current request and discard its draft and private preview. Map layers stay unchanged."
+            alert.addButton(withTitle: "Keep Current Recipe")
+            alert.addButton(withTitle: "Discard and Open").hasDestructiveAction = true
+            alert.beginSheetModal(for: window) { [weak self, weak workspace] response in
+                guard response == .alertSecondButtonReturn, let self, let workspace,
+                      self.processingWorkspace === workspace, !workspace.document.terrainRequests.isClosed else { return }
+                self.presentProcessing(recipe, sourceID: sourceID, replacing: true)
+            }
+            return
+        }
+        guard isProcessingVisible || prepareStudioTask() else { return }
         defer { updateStudioTools() }
+        // Only choose the initial editor. Returning from the map must
+        // never replace a mounted draft or a private result.
+        let vectorSelected = workspace.document.state.layers.contains {
+            $0.kind == "vector" && $0.id == workspace.document.state.selectedLayerID
+        }
+        let recipe = recipe ?? (!workspace.mounted && vectorSelected ? .vectorTools : nil)
         if isProcessingVisible, let editor = workspace.editor, !editor.flush() { refuse("terrain"); return }
         if layersContext?.hasPendingFields == true { refuse("Layers"); return }
         if inspector?.hasPendingEdits == true { refuse("inspector"); return }
@@ -22,10 +47,13 @@ extension MapWindowController {
             catalogWorkspace?.sidebar?.show(.processing)
             catalogWorkspace?.mapCenter?.show(.processing)
             inspector?.setWorkspaceOverride(workspace.results)
-            presentCatalogInspector()
+            presentCatalogInspector(openOverlay: (recipe ?? workspace.recipe) == .settings)
             composerPresentation.hide()
         }
         workspace.present(recipe, sourceID: sourceID)
+        if workspace.recipe != .settings, overlay == .layers || catalogWorkspace?.openedInspectorOverlay == true {
+            dismissOverlay()
+        }
     }
 
     @discardableResult func leaveProcessing() -> Bool {

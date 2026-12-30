@@ -274,6 +274,9 @@ private struct InspectorDataView: View {
                         }
                     }
                     LayerSourceSection(document: document, selectedLayerID: layer.id).id(layer.id)
+                    if layer.kind == "vector" || layer.kind == "raster" {
+                        StudioLayerRecipe(document: document, layer: layer).id(layer.id)
+                    }
                     TerrainRecipeLineageView(document: document, layer: layer).id(layer.id)
                     if layer.source?.datasetId == CatalogLookoutInventory.datasetID {
                         CatalogLookoutInventorySection(engine: document.engine, layerID: layer.id)

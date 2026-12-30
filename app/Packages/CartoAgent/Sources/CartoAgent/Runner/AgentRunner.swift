@@ -156,16 +156,18 @@ public actor AgentRunner {
     @discardableResult
     public nonisolated func start(goal: String, profile: ModelProfile, phase: ToolPhase? = nil,
                       limits: AgentRunLimits? = nil, history: Transcript? = nil,
-                      skillFocus: Set<SkillFocus> = [], workflowStep: WorkflowRunStep? = nil) async throws -> UUID {
+                      skillFocus: Set<SkillFocus> = [], workflowStep: WorkflowRunStep? = nil,
+                      requestSelection: AgentRequestSelection? = nil) async throws -> UUID {
         let generation = stopGeneration.withLock { $0 }
         return try await begin(goal: goal, profile: profile, phase: phase, limits: limits, history: history,
                                userAuthoredGoal: workflowStep == nil, expectedStopGeneration: generation,
-                               skillFocus: skillFocus, workflowStep: workflowStep)
+                               skillFocus: skillFocus, workflowStep: workflowStep, requestSelection: requestSelection)
     }
 
     private func begin(goal: String, profile: ModelProfile, phase: ToolPhase? = nil,
                        limits: AgentRunLimits? = nil, history: Transcript? = nil, userAuthoredGoal: Bool,
-                       expectedStopGeneration: UInt64, skillFocus: Set<SkillFocus> = [], workflowStep: WorkflowRunStep? = nil) async throws -> UUID {
+                       expectedStopGeneration: UInt64, skillFocus: Set<SkillFocus> = [], workflowStep: WorkflowRunStep? = nil,
+                       requestSelection: AgentRequestSelection? = nil) async throws -> UUID {
         guard stopGeneration.withLock({ $0 == expectedStopGeneration }) else { throw CancellationError() }
         guard context == nil && !starting else { throw AgentRunnerError.busy }
         let limits = limits ?? profile.runLimits ?? AgentRunLimits()
@@ -253,8 +255,11 @@ public actor AgentRunner {
         let skillLibrary = skillLibrary
         let monitor = AgentRunMonitor(host: binding, scope: effectiveScope, documentID: documentID, runID: id, limits: limits,
                                       store: store, conversationID: conversationID, initialRevision: revision,
-                                      skillReadPromptOrigins: skillReadPromptOrigins) { value, knownRevision in
+                                      skillReadPromptOrigins: skillReadPromptOrigins, requestSelection: requestSelection) { value, knownRevision in
                 broadcaster.send(AgentRunEvent(runID: id, documentID: documentID, revision: knownRevision, value: value))
+        }
+        requestSelection?.onInvalidation { [weak monitor] in
+            monitor?.host.stopCommitAdmission()
         }
         // Publish the initial stage before transferring admission to the monitor,
         // so its immediate cancelling event can never be followed by stale preparing.
@@ -363,7 +368,7 @@ public actor AgentRunner {
         if context != nil { await finish(stage: .cancelled, message: "Interrupted for the revised goal.") }
         _ = try await begin(goal: goal, profile: profile, phase: revisedPhase, limits: limits,
                       history: store.run(current.id)?.transcript ?? current.transcript, userAuthoredGoal: true,
-                      expectedStopGeneration: generation)
+                      expectedStopGeneration: generation, requestSelection: current.monitor.requestSelection)
     }
 
     /// A client changes the selected model only after its old generation quiesces.
@@ -384,7 +389,7 @@ public actor AgentRunner {
                                            text: "Selected \(profile.text.repo); the old generation ended before handoff."))
         _ = try await begin(goal: current.goal, profile: profile, phase: current.phase, limits: profile.runLimits ?? current.limits,
                       history: store.run(current.id)?.transcript ?? current.transcript, userAuthoredGoal: false,
-                      expectedStopGeneration: generation)
+                      expectedStopGeneration: generation, requestSelection: current.monitor.requestSelection)
     }
 
     /// A native preview adapter requests a read-only visual critique at a paused turn
@@ -577,8 +582,12 @@ public actor AgentRunner {
             let outcome: Outcome = {
             if monitor.snapshot.stopped { return .cancelled(jobID: nil) }
             do {
+                guard monitor.requestSelection?.allows(pending.arguments) != false else {
+                    host.revoke(approvalID: approvalID)
+                    return .denied(reasonCode: "runner.selection_changed", scope: pending.operationID)
+                }
                 try host.approve(approvalID: approvalID)
-                if monitor.snapshot.stopped { host.revoke(approvalID: approvalID); return .cancelled(jobID: nil) }
+                if monitor.snapshot.stopped || monitor.requestSelection?.isCurrent == false { host.revoke(approvalID: approvalID); return .cancelled(jobID: nil) }
                 var request = ["operation_id": JSONValue.string(pending.operationID), "arguments": pending.arguments,
                                "idempotency_key": .string(pending.key.description), "approval_id": .string(approvalID)]
                 if let revision = pending.expectedRevision {
@@ -661,7 +670,7 @@ public actor AgentRunner {
                     guard let id = receipt["approval_id"]?.stringValue, !id.isEmpty else {
                         throw ProviderError.generationFailed("The native authorizer did not return an exact request receipt.")
                     }
-                    if monitor.snapshot.stopped {
+                    if monitor.snapshot.stopped || monitor.requestSelection?.isCurrent == false {
                         host.revoke(approvalID: id)
                         result = .cancelled(jobID: nil)
                     } else {
