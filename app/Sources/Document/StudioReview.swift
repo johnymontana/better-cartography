@@ -380,9 +380,8 @@ private struct StudioMapImage: NSViewRepresentable {
 struct StudioPagePreview: View {
     let engine: Engine
     let request: LayoutPageDrawRequest
-    var allowReducedProof = false
+    var resolution: StudioProofResolution? = nil
     @Environment(\.displayScale) private var backing
-    @State private var reduced = false
     @State private var problem: String?
 
     var body: some View {
@@ -393,7 +392,7 @@ struct StudioPagePreview: View {
                 Text(problem)
             } actions: {
                 Button("Try Again") {
-                    reduced = false
+                    resolution?.retry()
                     self.problem = nil
                 }
             }
@@ -404,29 +403,13 @@ struct StudioPagePreview: View {
                 }
             }
             GeometryReader { bounds in
-                let factor = backing / 2
+                let factor = resolution?.scale(backing) ?? backing
                 let size = CGSize(width: max(1, (bounds.size.width * factor).rounded()),
                                   height: max(1, (bounds.size.height * factor).rounded()))
-                StudioPageArtwork(engine: engine, request: request, pixels: reduced ? size : nil) { message in
-                    // A clipped sheet can exceed the allowance on its own,
-                    // even after the GPU fence. Reduce only the proof drawable.
-                    if allowReducedProof, !reduced, message.contains("terrain memory budget exceeded") ||
-                        message.contains("terrain canvas submission allowance exhausted") {
-                        reduced = true
-                    } else {
-                        problem = message
-                    }
+                StudioPageArtwork(engine: engine, request: request, pixels: resolution == nil ? nil : size) { message in
+                    if resolution?.recover(from: message) != true { problem = message }
                 }
-                .id(reduced)
                 .accessibilityLabel("Page preview, \(request.page.name)")
-            }
-            .overlay(alignment: .bottom) {
-                if reduced {
-                    Button("Reduced preview · Retry full resolution") { reduced = false }
-                        .controlSize(.small)
-                        .help("Memory is limited. Export resolution is unchanged.")
-                        .padding(.bottom, 4)
-                }
             }
         }
     }
@@ -461,10 +444,19 @@ private struct StudioPageArtwork: NSViewRepresentable {
         return view
     }
 
+    static func dismantleNSView(_ view: MTKView, coordinator: LayoutPageRenderer) {
+        view.delegate = nil
+        coordinator.requestDisplay = nil
+        coordinator.onRenderFailure = nil
+    }
+
     func updateNSView(_ view: MTKView, context: Context) {
         if let pixels {
             view.autoResizeDrawable = false
-            if view.drawableSize != pixels { view.drawableSize = pixels }
+            if view.drawableSize != pixels {
+                view.drawableSize = pixels
+                view.needsDisplay = true
+            }
         }
         context.coordinator.request = request
     }

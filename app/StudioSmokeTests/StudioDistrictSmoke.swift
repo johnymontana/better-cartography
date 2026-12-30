@@ -114,10 +114,13 @@ extension StudioSmokeTests {
                 XCTAssertEqual(doc.engine.revision(), before)
             }
         }
-        for (code, count) in [("001", 1), ("1", 9), ("010", 5)] {
-            let query = TableQuery(offset: 0, limit: 6, sort: nil, filter: "code = '\(code)' AND sheet_visits = \(count)")
-            XCTAssertEqual(try doc.engine.queryTable(layerId: layer, query: query).total, 1)
+        func verifyKeys(_ source: Engine) throws {
+            for (code, count) in [("001", 1), ("1", 9), ("010", 5)] {
+                let query = TableQuery(offset: 0, limit: 6, sort: nil, filter: "code = '\(code)' AND sheet_visits = \(count)")
+                XCTAssertEqual(try source.queryTable(layerId: layer, query: query).total, 1)
+            }
         }
+        try verifyKeys(doc.engine)
         let layout = try XCTUnwrap(host.layoutWorkspace?.model)
         edit { _ = layout.addPage(LayoutPageSpec(name: "District rates", sizePt: [595, 842])) }
         edit { _ = layout.addMapFrame() }
@@ -184,6 +187,20 @@ extension StudioSmokeTests {
         defer { reopened.close() }
         try reopened.read(from: copy, ofType: type)
         XCTAssertEqual(reopened.engine.documentId(), fork)
+        try verifyKeys(reopened.engine)
+        reopened.state.selectedLayerIDs = [layer]
+        let restored = ThematicInspectorModel(document: reopened)
+        let binding = try XCTUnwrap(restored.saved, restored.message ?? "Missing classification")
+        XCTAssertEqual(binding.counts, [1, 1, 1])
+        XCTAssertEqual(restored.draft.recipe.units, "visits per 100 residents")
+        await restored.preview()?.value
+        let fresh = try XCTUnwrap(restored.report, restored.message ?? "Missing classification")
+        XCTAssertTrue(fresh.reconciles)
+        XCTAssertEqual(fresh.summary.rows, 6)
+        XCTAssertEqual(fresh.summary.counts, binding.counts)
+        XCTAssertEqual(fresh.summary.excluded, 3)
+        XCTAssertEqual(fresh.summary.zeroDenominators, 1)
+        XCTAssertEqual(fresh.summary.nulls, 2)
         XCTAssertEqual(try reopened.engine.styleRules(layerId: layer), rules)
         XCTAssertNotNil(try reopened.engine.workbookLink(layerId: layer))
         let linked = try JSONDecoder().decode(LayoutLegendEntries.self, from: Data(reopened.engine.pageLegendOverrides(artId: legend.id).utf8))

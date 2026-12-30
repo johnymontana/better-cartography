@@ -301,10 +301,16 @@ struct StudioSample {
     // have submitted real artwork, including when the first GPU lease
     // was still in flight as the second pane attempted to draw.
     static func printedPanes(_ view: NSView) -> Int {
-        guard !view.isHidden else { return 0 }
+        let sizes = proofDrawables(view)
+        if sizes.count == 2 { XCTAssertEqual(sizes.first, sizes.last, "Compare the same backing pixels") }
+        return sizes.count
+    }
+
+    private static func proofDrawables(_ view: NSView) -> [CGSize] {
+        guard !view.isHidden else { return [] }
         if let metal = view as? MTKView, let page = metal.delegate as? LayoutPageRenderer,
-           page.request?.plates != nil, page.presentedArtwork { return 1 }
-        return view.subviews.reduce(0) { $0 + printedPanes($1) }
+           page.request?.plates != nil, page.presentedArtwork { return [metal.drawableSize] }
+        return view.subviews.flatMap { proofDrawables($0) }
     }
 
     static func activateHost() async throws {

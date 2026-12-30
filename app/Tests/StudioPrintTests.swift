@@ -6,6 +6,20 @@ import Testing
 
 @MainActor @Suite(.serialized)
 struct StudioPrintTests {
+    @Test func proofBudgetAndRetryAreSharedByTheWholeScene() {
+        let resolution = StudioProofResolution()
+        let plate = resolution
+        #expect(!resolution.recover(from: "Missing image"))
+        #expect(plate.scale(2) == 2)
+        #expect(resolution.recover(from: "GPU: terrain memory budget exceeded"))
+        #expect(plate.scale(2) == 1)
+        #expect(!plate.recover(from: "terrain canvas submission allowance exhausted"))
+        plate.retry()
+        #expect(resolution.scale(2) == 2)
+        #expect(plate.recover(from: "terrain canvas submission allowance exhausted"))
+        #expect(resolution.scale(1) == 0.5)
+    }
+
     @Test func sheetAndViewerStayIndependent() async throws {
         let doc = MapDocument()
         let engine = doc.engine

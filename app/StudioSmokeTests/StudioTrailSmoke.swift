@@ -67,6 +67,11 @@ extension StudioSmokeTests {
         contours.draft.interval = "10"
 
         let revision = engine.revision()
+        let cancelled = try XCTUnwrap(contours.start())
+        contours.run.discard()
+        await cancelled.value
+        XCTAssertFalse(contours.canAdd)
+        XCTAssertEqual(engine.revision(), revision)
         await contours.start()?.value
         XCTAssertTrue(contours.canAdd)
         contours.run.discard()
@@ -201,6 +206,11 @@ extension StudioSmokeTests {
         for _ in 0..<40 where StudioSample.printedPanes(content) != 2 { try await ui.settle() }
         XCTAssertEqual(StudioSample.printedPanes(content), 2, "Both proof panes must actually draw the relief")
         try await ui.capture("trail-print")
+        session.plates.overprint = true
+        try await ui.settle()
+        for _ in 0..<80 where StudioSample.printedPanes(content) != 2 { try await ui.settle() }
+        XCTAssertTrue(session.plates.enabled)
+        XCTAssertEqual(StudioSample.printedPanes(content), 2, "Plate detail and document must share resolution")
         session.endPrintReview()
         XCTAssertTrue(host.switchStudio(to: .workbench))
         let type = "com.bettercartography.bcarto.project"
@@ -247,6 +257,10 @@ extension StudioSmokeTests {
         XCTAssertTrue(drawing.prefix(800).contains(#"width="297mm" height="210mm""#))
         // One embedded relief per frame plus the portable channel image.
         XCTAssertEqual(drawing.components(separatedBy: "<image ").count - 1, 3)
+        XCTAssertTrue(drawing.contains(#"data-name="Frozen artwork" transform="matrix(1 0 0 1 441 348)""#))
+        XCTAssertTrue(drawing.contains(#"data-name="Beacon" transform="matrix(1 0 0 1 550 240)""#))
+        XCTAssertTrue(drawing.contains(#"data-name="Beacon" transform="matrix(1 0 0 1 562 252)""#))
+        XCTAssertEqual(drawing.components(separatedBy: ##"stroke="#0c616f" stroke-width="3""##).count - 1, 2)
         XCTAssertFalse(drawing.contains("file://"))
         XCTAssertFalse(drawing.contains(output.path))
     }
@@ -325,6 +339,12 @@ extension StudioSmokeTests {
         let scope = try XCTUnwrap(m.pathScope)
         XCTAssertTrue(m.applyPathAction(.mask(mask, kind: "luminance", invert: true, clip: false), scope: scope))
         try await ui.settle()
+        let scopeAfter = try XCTUnwrap(m.pathScope)
+        let applied = try XCTUnwrap(scopeAfter.items.first?.groupMask)
+        XCTAssertEqual(applied.by, mask)
+        XCTAssertEqual(applied.invert, true)
+        XCTAssertEqual(applied.clip, false)
+        XCTAssertEqual(Set(scopeAfter.children.map(\.id)), Set([second.id, pasted, mask]))
         try await ui.capture("trail-mask")
     }
 
