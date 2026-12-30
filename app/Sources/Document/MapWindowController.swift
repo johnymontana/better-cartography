@@ -274,6 +274,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         // catalog is, without touching the saved request (#52).
         studio.updateToolbar(width: window.frame.width, task: isCatalogVisible || isProcessingVisible)
         let showsDocks = studio.mode == .workbench
+        synchronizeBoard()
         // A completed control action can have a debounced style write.
         // Its visible overlay already protects that edit. Forcing it into
         // the dock mid-click removes the button and then hides the panel
@@ -435,7 +436,22 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         }
     }
 
+    private func synchronizeBoard() {
+        let active = studio.mode == .drawing && !isLayoutVisible && !isProcessingVisible && !isCatalogVisible
+        guard let canvas, active != canvas.board.active else { return }
+        canvas.showBoard(active)
+        guard let toolbar = window?.toolbar else { return }
+        if active {
+            if let index = toolbar.items.firstIndex(where: { $0.itemIdentifier == Self.canvasTools }) {
+                toolbar.removeItem(at: index)
+            }
+        } else if !toolbar.items.contains(where: { $0.itemIdentifier == Self.canvasTools }) {
+            toolbar.insertItem(withItemIdentifier: Self.canvasTools, at: min(2, toolbar.items.count))
+        }
+    }
+
     func updateStudioTools() {
+        synchronizeBoard()
         updateAddDataItem()
         toolControl?.isEnabled = allowsCanvasTool
         studio.updateToolbar(width: window?.frame.width ?? 0, task: isCatalogVisible || isProcessingVisible)
