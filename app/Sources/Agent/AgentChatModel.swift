@@ -66,6 +66,8 @@ protocol AgentChatBackend: AnyObject, Sendable {
     /// `attachSelection: false` publishes the live view and revision with no
     /// selection for this request; the map's own selection never changes.
     func prepare(conversationID: UUID?, title: String, attachSelection: Bool) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?)
+    func prepare(conversationID: UUID?, title: String, attachSelection: Bool,
+                 opened: (UUID) -> Void) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?)
     func proposalStaged(_ completion: AgentToolCompletion)
     func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?)
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool
@@ -75,6 +77,10 @@ protocol AgentChatBackend: AnyObject, Sendable {
 }
 
 extension AgentChatBackend {
+    func prepare(conversationID: UUID?, title: String, attachSelection: Bool,
+                 opened: (UUID) -> Void) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
+        try await prepare(conversationID: conversationID, title: title, attachSelection: attachSelection)
+    }
     func proposalStaged(_ completion: AgentToolCompletion) {}
     func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?) { proposalStaged(completion) }
     var nativePreparationInFlight: Bool { false }
@@ -112,6 +118,23 @@ final class AgentChatModel {
     private(set) var targetWarning: (run: UUID, message: String)?
     @ObservationIgnored private var requestSubject: StudioAskSubject?
     @ObservationIgnored private var originalDraft: String?
+    private(set) var failedDraft: String?
+
+    /// Do not replace an intervening edit or send anything from recovery.
+    func restoreFailedDraft() {
+        guard !busy, !loadingHistory, bindingIsCurrent, let failedDraft,
+              composer.isEmpty || composer == failedDraft else { return }
+        composer = failedDraft
+        self.failedDraft = nil
+    }
+
+    func historyRemoved(_ id: UUID?) {
+        guard !busy, !hasInFlightEffect else { return }
+        conversations.removeAll { id == nil || $0.id == id }
+        if id == nil || conversationID == id {
+            newConversation()
+        }
+    }
     @ObservationIgnored private var selectionBoundary: AgentRequestSelection?
 
     func acknowledgeTargetWarning() {
@@ -302,7 +325,7 @@ final class AgentChatModel {
                 guard session == sessionID, historyGeneration == request else { return }
                 let history = try await backend.history(conversationID: selected ?? conversationID)
                 guard session == sessionID, historyGeneration == request, !closed, !busy else { return }
-                if history.selected != conversationID { acknowledgeTargetWarning(); closeBrief(); clearWorkflow() }
+                if history.selected != conversationID { failedDraft = nil; acknowledgeTargetWarning(); closeBrief(); clearWorkflow() }
                 conversations = history.conversations; conversationID = history.selected
                 if workflow == nil { pausedWorkflow = history.checkpoint?.review }
                 recoveryRuns = history.runs.filter { $0.state == .interrupted }
@@ -317,6 +340,7 @@ final class AgentChatModel {
         sessionID = UUID(); historyGeneration = UUID(); currentRunID = nil; streamingRowID = nil
         loadingHistory = false
         acknowledgeTargetWarning()
+        failedDraft = nil; originalDraft = nil
         closeBrief(); clearWorkflow(); detachRunner(); conversationID = nil; rows = []; recoveryRuns = []
         runReadyForCorrections = false
         selectedCapabilityScopeName = nil; retainedConstraints = false
@@ -426,6 +450,7 @@ final class AgentChatModel {
         selectionBoundary?.invalidate()
         requestSubject = subject
         originalDraft = draft
+        failedDraft = nil
         selectionBoundary = subject?.boundary()
         targetWarning = nil
         joinIncludesSelection = step == nil && attachSelection && recovery == nil && proposalContext == nil
@@ -451,7 +476,12 @@ final class AgentChatModel {
             guard bindingIsCurrent else { refreshBinding(); return }
             do {
                 if let subject { try backend.validateForAsk(subject, tracking: selectionBoundary) }
-                let (prepared, conversation, profile, history) = try await backend.prepare(conversationID: conversationID, title: goal, attachSelection: attachSelection)
+                let (prepared, conversation, profile, history) = try await backend.prepare(
+                    conversationID: conversationID, title: goal, attachSelection: attachSelection
+                ) { id in
+                    guard session == sessionID, bindingIsCurrent, !closed, conversationID == nil else { return }
+                    conversationID = id
+                }
                 // A late preparation cannot reset a newer session or reopen a closed one.
                 guard session == sessionID, !closed else {
                     if runner !== prepared { prepared.stop() }
@@ -517,7 +547,10 @@ final class AgentChatModel {
             } catch {
                 guard session == sessionID else { return }
                 busy = false
-                if let draft, composer.isEmpty { composer = draft }
+                if let draft {
+                    if composer.isEmpty { composer = draft }
+                    if !stopping && !(error is CancellationError) { failedDraft = draft }
+                }
                 if step != nil {
                     workflow?.block("Could not start this step. Check the current map and model.")
                     workflowStep = nil
@@ -681,7 +714,7 @@ final class AgentChatModel {
         loadingHistory = false
         busy = false; stopping = false; transitioning = false; currentRunID = nil; question = nil; approval = nil; nativeInput = nil
         effects = AgentTerminalEffects(); conversationID = nil; conversations = []; rows = []; recoveryRuns = []; stage = .idle
-        selectionBoundary?.invalidate(); selectionBoundary = nil; originalDraft = nil
+        selectionBoundary?.invalidate(); selectionBoundary = nil; originalDraft = nil; failedDraft = nil
         requestSubject = nil; targetWarning = nil
         pendingProposalRequest = ""; pendingProposalTargets = nil
         proposalRequests.removeAll(); proposalRequestOrder.removeAll()
@@ -812,7 +845,10 @@ final class AgentChatModel {
             }
             checkReply(event.runID)
             if summary.stage == .failed || summary.stage == .interrupted,
-               !transitioning, composer.isEmpty, let originalDraft { composer = originalDraft }
+               !transitioning, let originalDraft {
+                failedDraft = originalDraft
+                if composer.isEmpty { composer = originalDraft }
+            }
             runReadyForCorrections = false
             stage = summary.stage; activity = transitioning ? "Finishing the previous run for the revised goal" : Self.stageText(summary.stage)
             busy = transitioning; if !transitioning { stopping = false }
@@ -969,6 +1005,9 @@ final class AgentChatModel {
         }
     }
     static func errorText(_ error: Error) -> String {
+        if let provider = error as? ProviderError, case .contextExceeded = provider {
+            return ProviderError.contextRecovery
+        }
         if let refusal = error as? ResourceRefusal {
             return refusal.localizedDescription + " Open Models to inspect or explicitly change the selected local profile."
         }
