@@ -37,9 +37,49 @@ struct PageExportRunnerTests {
         #expect(!runner.isRunning)
     }
 
-    @Test func aPageThatDoesNotExistIsTheEnginesRefusal() throws {
+    @Test func proofAndDeliveryShareOneReviewAndInvalidateItWhenSettingsChange() async throws {
+        let doc = MapDocument()
+        defer { doc.close() }
+        let model = LayoutWorkspaceModel(document: doc)
+        let page = try #require(model.addPage(.a4, landscape: false))
+        let check = StudioPreflight(document: doc)
+        check.review.selected = "A2 Poster"
+        await check.refresh()
+        let original = try #require(check.review.raw)
+        let sheet = PageExportRunner(engine: doc.engine, documentName: "Harbor", directory: nil, studio: check, preflight: {})
+        #expect(sheet.review === check.review)
+        #expect(sheet.review.raw == original)
+        #expect(sheet.review.selected == "A2 Poster")
+        #expect(sheet.review.report?.page_ids == [page.id])
+        #expect(sheet.review.report?.settings.preset.pdfx == "x4")
+        #expect(!sheet.canExport)
+        let preset = try #require(sheet.review.report?.settings.preset)
+        sheet.editCopy(preset)
+        #expect(check.choices == sheet.choices)
+        #expect(check.review.selected == nil)
+        #expect(check.report == nil)
+        sheet.choices.pdfx = false
+        sheet.choices.pages = "1"
+        await sheet.review.read(check.key)
+        #expect(check.report?.settings.preset.pdfx == nil)
+        #expect(check.report?.page_ids == [page.id])
+        let permit = try #require(sheet.destinationAdmission)
+        let dir = try directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("proof.pdf")
+        try Data("previous".utf8).write(to: url)
+        sheet.choices.dpi = 150
+        await sheet.destinationChosen(url, admission: permit)
+        #expect(!sheet.isRunning)
+        #expect(try Data(contentsOf: url) == Data("previous".utf8))
+        #expect(!sheet.canExport)
+        sheet.dismissed()
+        #expect(!check.delivering)
+    }
+    @Test func aPageThatDoesNotExistIsTheEnginesRefusal() async throws {
         let engine = try engineWithTwoPages()
         let runner = runner(engine)
+        await runner.loadGeometry()
         #expect(runner.pageCount == 2)
         runner.choices.pages = "9"
         runner.run(to: try directory().appendingPathComponent("out.pdf"))
@@ -216,6 +256,7 @@ struct PageExportRunnerTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let url = folder.appendingPathComponent("frame.tif")
         let sheet = runner(engine)
+        await sheet.loadGeometry()
         sheet.choices.format = .tiff
         sheet.choices.dpi = 72
         sheet.choices.worldFile = true
@@ -234,6 +275,7 @@ struct PageExportRunnerTests {
         #expect(Set(files.map(\.lastPathComponent)) == ["frame.tif", "frame.tfw", "frame.prj"])
         #expect(sheet.rasterFootprint?.contains("clockwise from top left") == true)
         let old = runner(engine)
+        await old.loadGeometry()
         old.choices = sheet.choices
         _ = try engine.pageAdd(specJson: #"{"name":"New revision","size_pt":[72,72]}"#)
         let bytes = try Data(contentsOf: url)
