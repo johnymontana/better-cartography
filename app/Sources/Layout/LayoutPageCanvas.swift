@@ -141,10 +141,26 @@ struct LayoutPageCanvas: View {
                 Button("Add Locator Frame") { model.addLocatorFrame() }
                     .disabled(!model.canAddLocatorFrame)
                     .help("Create an overview from the first map frame on this page")
+                Divider()
+                let targets = model.furnitureTargets
+                if targets.isEmpty {
+                    Text("Add a map frame to link a legend, scale or north arrow.")
+                } else {
+                    Text("Link to a map frame")
+                }
+                ForEach(PageFurniture.allCases, id: \.self) { type in
+                    Menu("Add " + type.rawValue) {
+                        ForEach(targets) { frame in
+                            Button(frame.title) { model.addFurniture(type, to: frame) }
+                        }
+                    }
+                    .disabled(targets.isEmpty || !model.canAddFurniture)
+                }
             } label: {
                 Label("Add Frame", systemImage: "map")
             }
             .fixedSize()
+            .help("Add a frame, or choose a named frame for a legend, scale bar or north arrow.")
             .controlSize(.small)
             .disabled(!model.canSwitchSheet)
             Toggle(isOn: $model.snapping) { Image(systemName: "dot.scope") }
