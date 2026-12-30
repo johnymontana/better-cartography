@@ -97,3 +97,39 @@ impl Engine {
         })
     }
 }
+
+/// Additional read-only facts for the native inspector. Keep art_list and its
+/// CLI JSON schema unchanged. The session still validates the actual edit.
+#[derive(serde::Serialize)]
+struct InspectorItem {
+    #[serde(flatten)]
+    item: carto_session::ArtRecord,
+    can_clip: bool,
+    can_mask: bool,
+    can_compound: bool,
+    can_boolean: bool,
+}
+
+#[uniffi::export]
+impl Engine {
+    pub fn art_inspector_list_native(&self, page_id: String) -> Result<String, EngineError> {
+        use carto_core::art::{boolean, mask};
+
+        let records = self.with(|s| s.art_list(Some(&page_id)))?;
+        let items: Vec<_> = records
+            .into_iter()
+            .map(|item| {
+                let node = &item.node;
+                let outline = boolean::operand(node).ok();
+                InspectorItem {
+                    can_clip: mask::can_clip(node),
+                    can_mask: mask::can_mask(node),
+                    can_compound: outline.is_some(),
+                    can_boolean: outline.is_some_and(|o| o.subpaths.iter().all(|p| p.closed)),
+                    item,
+                }
+            })
+            .collect();
+        Ok(serde_json::to_string(&items).map_err(carto_session::SessionError::from)?)
+    }
+}

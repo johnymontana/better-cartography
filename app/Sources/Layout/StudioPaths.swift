@@ -16,8 +16,9 @@ struct PathScope {
     var ids: [String] { items.map(\.id) }
     var operands: Bool {
         guard items.count >= 2, let top = items.last else { return false }
-        return items.allSatisfy { $0.parentID == top.parentID && ($0.kind == .rect || $0.kind == .path) }
+        return items.allSatisfy { $0.parentID == top.parentID && $0.canCompound }
     }
+    var closedOperands: Bool { operands && items.allSatisfy(\.canBoolean) }
     var single: LayoutArtItem? { items.count == 1 ? items.first : nil }
 }
 
@@ -45,7 +46,7 @@ enum StudioPathAction {
     func request(_ scope: PathScope) -> [String: Any]? {
         if scope.operands {
             switch self {
-            case .boolean(let operation): return ["op": "boolean", "ids": scope.ids, "operation": operation]
+            case .boolean(let operation) where scope.closedOperands: return ["op": "boolean", "ids": scope.ids, "operation": operation]
             case .compound(let rule): return ["op": "compound", "ids": scope.ids, "rule": rule]
             default: return nil
             }
@@ -84,10 +85,6 @@ extension LayoutWorkspaceModel {
             refuse("Check the page selection and finish the active edit first.")
             return false
         }
-        if let reason = StudioArtworkScope.refusal(for: scope.items, on: pageItems) {
-            refuse(reason)
-            return false
-        }
         var ids: [String] = []
         let changed = document.performScopedEngineEdit(action.title, expectedHistory: scope.origin.history,
                                                       onError: { self.fail($0) }) { engine, admission in
@@ -124,7 +121,11 @@ struct StudioPathInspector: View {
                         .accessibilityLabel(op.capitalized + " Paths")
                         .help(op.capitalized + " Paths")
                     }
-                }.buttonStyle(.bordered)
+                }.buttonStyle(.bordered).disabled(!scope.closedOperands)
+                if !scope.closedOperands {
+                    Text("Close all paths for boolean operations. Open paths can form a compound path.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Menu("Make Compound Path") {
                     action("Even-Odd Fill", .compound("evenodd"))
                     action("Nonzero Winding", .compound("nonzero"))
@@ -141,6 +142,29 @@ struct StudioPathInspector: View {
                         .disabled(!model.canOpenPrecision || model.tool == .anchor)
                     if Set(path.nodes.map(\.subpath)).count > 1 {
                         action("Release Compound Path", .separate).disabled(!model.canOpenPrecision)
+                    }
+                    if model.tool == .anchor {
+                        let selected = path.nodes.firstIndex { $0.id == model.selectedNode?.id }
+                        LabeledContent("Anchor number") {
+                            LayoutCommitField(text: selected.map { String($0 + 1) } ?? "", accessibilityName: "Anchor number",
+                                              prompt: "1–\(path.nodes.count)", commit: { draft in
+                                guard let index = Int(draft.trimmingCharacters(in: .whitespacesAndNewlines)),
+                                      index > 0, index <= path.nodes.count else {
+                                    model.refuse("Choose an anchor from 1 to \(path.nodes.count).")
+                                    return false
+                                }
+                                guard model.anchorPath?.artID == path.artID, let current = model.gestureOrigin(),
+                                      scope.origin.history.incarnationId() == current.history.incarnationId(),
+                                      current.pageID == scope.origin.pageID, current.revision == scope.origin.revision else {
+                                    model.refuse("The page path changed. Select it again.")
+                                    return false
+                                }
+                                model.selectNodes([path.nodes[index - 1].id])
+                                return true
+                            }, retainRejectedDraft: true, session: {
+                                "\(scope.origin.history.incarnationId())/\(scope.origin.revision)/\(path.artID)"
+                            }).frame(minWidth: 55, maxWidth: 95)
+                        }
                     }
                     if model.tool == .anchor, let node = model.selectedNode {
                         if let p = node.inHandle { handle("Incoming", .inHandle, p, node.id) }
@@ -176,7 +200,7 @@ struct StudioPathInspector: View {
                     return false
                 }
                 return model.commitNodeCoordinate(draft, vertical: axis == "Y", observed: origin, part: part)
-            }, session: { token }).frame(minWidth: 42)
+            }, retainRejectedDraft: true, session: { token }).frame(minWidth: 42)
         }
     }
 
@@ -190,8 +214,8 @@ struct StudioPathInspector: View {
     }
 
     @ViewBuilder private func groupControls(_ group: LayoutArtItem) -> some View {
-        let clips = scope.children.filter { ($0.kind == .rect || $0.kind == .path) && $0.id != group.groupMask?.by }
-        let masks = scope.children.filter { $0.kind != .frame && $0.kind != .scaleBar && $0.id != group.clipID }
+        let clips = scope.children.filter { $0.canClip && $0.id != group.groupMask?.by && $0.id != group.clipID }
+        let masks = scope.children.filter { $0.canMask && $0.id != group.clipID && $0.id != group.groupMask?.by }
         Section("Clip and mask") {
             Text("\(StudioArtworkScope.name(group)) · \(scope.children.count) direct children, front first")
                 .font(.caption).foregroundStyle(.secondary)
@@ -204,7 +228,7 @@ struct StudioPathInspector: View {
                     ForEach(clips, id: \.id) { item in action(member(item.id), .clip(item.id)) }
                 }
             } else if group.clipID == nil {
-                Text("A rectangle or path inside this group can clip it.").font(.caption)
+                Text("Choose a group with a closed shape or a path to create a clip.").font(.caption)
             }
             if let mask = group.groupMask {
                 let mode = mask.kind ?? "luminance"
@@ -252,7 +276,7 @@ private struct BooleanIcon: View {
             case "exclude": a.symmetricDifference(b)
             default: a.union(b)
             }
-            context.fill(region, with: .foreground)
+            context.fill(region, with: .color(.primary))
             context.stroke(a, with: .color(.secondary), lineWidth: 0.8)
             context.stroke(b, with: .color(.secondary), lineWidth: 0.8)
         }

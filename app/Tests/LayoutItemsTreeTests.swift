@@ -329,8 +329,39 @@ extension LayoutItemsTreeTests {
         try apply(.mask(ids[1], kind: "luminance", invert: false, clip: false))
         #expect(m.selection.items.first?.groupMask?.kind == "luminance")
         #expect(m.selection.items.first?.groupMask?.clip == false)
+        let child = try #require(m.pageItems.first { $0.id == ids[2] })
+        let group = m.selection.ids
+        #expect(step(f) { m.setLocked(child, true) })
+        m.selectItems(group)
         try apply(.releaseMask)
+        let locked = try #require(m.pageItems.first { $0.id == ids[2] })
+        #expect(locked.locked)
+        #expect(step(f) { m.setLocked(locked, false) })
         #expect(try pagesJSON(f) == grouped)
         #expect(f.document.state.layers.map(\.id) == layers)
+    }
+}
+
+extension LayoutItemsTreeTests {
+    @Test func inspectorUsesTheEngineOutlineForEveryShape() throws {
+        for tool in [LayoutTool.ellipse, .star, .polygon, .line] {
+            let (f, ids) = try fixture("outline-" + tool.rawValue)
+            defer { f.document.close() }
+            let m = f.model
+            #expect(m.chooseTool(tool))
+            m.beginShape(at: f.geometry.viewPoint(CGPoint(x: 120, y: 118)))
+            m.dragShape(to: f.geometry.viewPoint(CGPoint(x: 180, y: 180)), shift: false)
+            #expect(step(f) { m.finishShape() })
+            let child = try #require(m.selection.items.first)
+            #expect(child.canClip == (tool != .line))
+            #expect(m.chooseTool(.select))
+            m.selectItems([ids[0], child.id])
+            let scope = try #require(m.pathScope)
+            #expect(scope.operands)
+            #expect(scope.closedOperands == (tool != .line))
+            let operation: StudioPathAction = tool == .line ? .compound("nonzero") : .boolean("union")
+            #expect(step(f) { m.applyPathAction(operation, scope: scope) })
+            #expect(m.selection.items.first?.kind == .path)
+        }
     }
 }

@@ -486,10 +486,15 @@ extension LayoutWorkspaceModel {
     @discardableResult
     func commitNodeCoordinate(_ text: String, vertical: Bool, observed: LayoutGestureOrigin? = nil,
                               part: LayoutNodePart = .anchor) -> Bool {
+        let name = switch part {
+        case .anchor: "anchor"
+        case .inHandle: "incoming handle"
+        case .outHandle: "outgoing handle"
+        }
         guard let observation = observed ?? gestureOrigin(),
               let path = anchorPath, let node = selectedNode,
               part != .inHandle || node.inHandle != nil, part != .outHandle || node.outHandle != nil,
-              let value = length(text, title: vertical ? "the y coordinate" : "the x coordinate") else { return false }
+              let value = length(text, title: "the " + name + (vertical ? " Y" : " X")) else { return false }
         return moveObservedNode(.init(artId: path.artID, nodeId: node.id, part: part.rawValue,
                                       xPt: vertical ? nil : value, yPt: vertical ? value : nil),
                                 observation: observation, actionName: part == .anchor ? "Move Anchor" : "Move Handle")

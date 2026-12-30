@@ -131,7 +131,7 @@ struct LayoutAnchorReadout: View {
                                   guard let observation, let nodeID, model.anchorPath?.artID == path.artID,
                                         model.selectedNode?.id == nodeID else { return false }
                                   return model.commitNodeCoordinate(draft, vertical: vertical, observed: observation)
-                              }, session: { sessionKey })
+                              }, retainRejectedDraft: true, session: { sessionKey })
                 .frame(width: 72)
             Text(model.unit.symbol).foregroundStyle(.secondary).accessibilityHidden(true)
         }

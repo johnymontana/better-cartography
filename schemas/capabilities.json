@@ -7992,7 +7992,8 @@
           "Session.art_list"
         ],
         "ffi": [
-          "Engine.art_list"
+          "Engine.art_list",
+          "Engine.art_inspector_list_native"
         ],
         "cli": [
           "art list"
