@@ -36,7 +36,8 @@ struct AgentMapPlanTests {
             let undo = document.undoManager?.undoActionName
             let session = DocumentConversationSession(service: ConversationService(rootDirectory: root), jobs: NoJobOutcomes())
             scope.whenQuiescent { session.forget() }
-            let backend = NativeAgentChatBackend(document: document, session: session, settings: settings)
+            let backend = NativeAgentChatBackend(document: document, session: session, settings: settings,
+                                                  prepareProfile: { _ in throw CocoaError(.fileReadNoSuchFile) })
             let chat = AgentChatModel(backend: backend)
             defer { chat.invalidate(closing: true) }
             chat.composer = prompt
@@ -87,6 +88,25 @@ struct AgentMapPlanTests {
                 let history = try await backend.history(conversationID: plan.origin.conversationID)
                 #expect(history.runs.isEmpty)
                 #expect(history.events.filter { $0.kind == .userPrompt }.count == 1)
+
+                // Retry from the same corrected brief with no model installed.
+                chat.toggleManualStep(try #require(brief.plan?.steps.last))
+                chat.changeBriefOrientation("Landscape")
+                chat.reload()
+                try await settle(chat)
+                let corrected = try #require(chat.mapBrief)
+                chat.composer = "Keep this unsent draft"
+                chat.requestBriefData(corrected)
+                let deadline = ContinuousClock.now + .seconds(20)
+                while chat.busy && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+                #expect(!chat.busy && chat.stage == .failed && chat.unavailable != nil)
+                #expect(chat.mapBrief?.origin == corrected.origin)
+                #expect(chat.mapBrief?.corrections == corrected.corrections)
+                #expect(chat.mapBrief?.orientation == "Landscape")
+                #expect(chat.composer == "Keep this unsent draft")
+                #expect(chat.displayedWorkflow == nil)
+                chat.changeBriefOrientation("Portrait")
+                #expect(chat.mapBrief?.orientation == "Portrait")
             }
             #expect(document.engine.revision() == revision)
             #expect(try document.engine.projectJson() == before)
