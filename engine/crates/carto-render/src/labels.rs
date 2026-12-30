@@ -421,6 +421,9 @@ impl LabelPass {
 
         let mut trace = DecisionTrace::start(&self.requests);
         let mut candidates = Vec::new();
+        // One bit of provenance per candidate, before turned() can produce
+        // a synthetic straight path for a rotated point label.
+        let mut follows_path = Vec::new();
         // Per label id: the request it labels.
         let mut owners: Vec<usize> = Vec::new();
         // Labels fixed by hand: (request, where), drawn whatever is in the
@@ -446,26 +449,18 @@ impl LabelPass {
             for group in positions(request, extent, radius, &view, page_deg as f32) {
                 let id = owners.len() as u64;
                 let generated = !group.is_empty();
-                let inside: Vec<Position> = group
+                let inside: Vec<_> = group
                     .into_iter()
-                    .map(|p| match rotation {
-                        // Straight text turns about its anchor; text along
-                        // a line keeps to the line.
-                        Some(angle) if p.path.is_none() => Position {
-                            cost: p.cost,
-                            leader: p.leader,
-                            ..turned(extent, p.anchor, angle)
-                        },
-                        _ => p,
-                    })
-                    .filter(|p| p.boxes.iter().all(|b| within(b, &view)))
+                    .map(|p| orient_label(p, extent, rotation))
+                    .filter(|(p, _)| p.boxes.iter().all(|b| within(b, &view)))
                     .collect();
                 if inside.is_empty() {
                     trace[r].clipped |= generated;
                     continue;
                 }
                 owners.push(r);
-                for position in inside {
+                for (position, follows) in inside {
+                    follows_path.push(follows);
                     candidates.push(
                         Candidate::new(id, request.priority, position)
                             .in_layer(request.layer as u32),
@@ -501,26 +496,24 @@ impl LabelPass {
             .collect();
         let mut texts: Vec<Vec<Item>> = vec![Vec::new(); self.layers.len()];
         let mut placed_per_layer = vec![0usize; self.layers.len()];
-        let mut draw =
-            |request: &LabelRequest, position: &Position, leader: Option<[[f32; 2]; 2]>| {
-                let stroke = request.leader_stroke();
-                if let Some(leader) = leader
-                    && stroke.is_drawn()
-                {
-                    layer_groups[request.layer].push(Item::Path(PathItem {
-                        path: Path::polyline(&leader),
-                        fill: None,
-                        stroke: Some(stroke),
-                        feature: Some(request.feature),
-                    }));
-                }
-                shield::draw(&mut texts[request.layer], request, position);
-                texts[request.layer].push(Item::Text(TextItem {
-                    origin: position.anchor,
-                    path: position.path.as_deref().map(Path::polyline),
-                    ..text_item(request)
+        let mut draw = |request: &LabelRequest,
+                        position: &Position,
+                        leader: Option<[[f32; 2]; 2]>,
+                        follows_path: bool| {
+            let stroke = request.leader_stroke();
+            if let Some(leader) = leader
+                && stroke.is_drawn()
+            {
+                layer_groups[request.layer].push(Item::Path(PathItem {
+                    path: Path::polyline(&leader),
+                    fill: None,
+                    stroke: Some(stroke),
+                    feature: Some(request.feature),
                 }));
-            };
+            }
+            shield::draw(&mut texts[request.layer], request, position);
+            texts[request.layer].push(placed_text(request, position, follows_path));
+        };
         for (r, position) in &fixed {
             let request = &self.requests[*r];
             let leader = match (request.anchor_px, extent_of(request)) {
@@ -532,13 +525,18 @@ impl LabelPass {
                 ),
                 _ => None,
             };
-            draw(request, position, leader);
+            draw(request, position, leader, false);
         }
         for p in &placed {
             let request = &self.requests[owners[p.label_id as usize]];
             placed_per_layer[request.layer] += 1;
             let position = &candidates[p.candidate_index].position;
-            draw(request, position, position.leader);
+            draw(
+                request,
+                position,
+                position.leader,
+                follows_path[p.candidate_index],
+            );
         }
         let mut group = Group::named("labels");
         for (mut layer_group, texts) in layer_groups.into_iter().zip(texts) {
@@ -934,6 +932,33 @@ fn closest_on_segment(a: [f32; 2], b: [f32; 2], p: [f32; 2]) -> [f32; 2] {
     [a[0] + t * dx, a[1] + t * dy]
 }
 
+/// Keep natural paths distinct from the synthetic straight path used for
+/// rotation in both the interactive and budgeted export passes.
+fn orient_label(p: Position, extent: [f32; 4], rotation: Option<f32>) -> (Position, bool) {
+    let follows = p.path.is_some();
+    let position = match rotation {
+        Some(angle) if !follows => Position {
+            cost: p.cost,
+            leader: p.leader,
+            ..turned(extent, p.anchor, angle)
+        },
+        _ => p,
+    };
+    (position, follows)
+}
+
+fn placed_text(request: &LabelRequest, position: &Position, follows_path: bool) -> Item {
+    Item::Text(TextItem {
+        origin: position.anchor,
+        label_origin: Some(carto_core::display_list::LabelOrigin {
+            class: request.class,
+            follows_path,
+        }),
+        path: position.path.as_deref().map(Path::polyline),
+        ..text_item(request)
+    })
+}
+
 /// The request as a straight text item anchored on its centre at the
 /// origin, its text the override's when it has one.
 fn text_item(r: &LabelRequest) -> TextItem {
@@ -952,6 +977,7 @@ fn text_item(r: &LabelRequest) -> TextItem {
         align: TextAlign::Center,
         path: None,
         feature: Some(r.feature),
+        label_origin: None,
     }
 }
 

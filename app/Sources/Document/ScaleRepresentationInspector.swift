@@ -17,7 +17,7 @@ struct ScaleRepresentationSettings: Codable, Equatable, Sendable {
 
     // Canonically equivalent keys can protect different source features.
     func matchesReview(_ other: Self) -> Bool {
-        self == other && keyColumn.utf8.elementsEqual(other.keyColumn.utf8) &&
+        self == other && name.utf8.elementsEqual(other.name.utf8) && keyColumn.utf8.elementsEqual(other.keyColumn.utf8) &&
             protectedKeys.elementsEqual(other.protectedKeys) { $0.utf8.elementsEqual($1.utf8) }
     }
 
@@ -69,6 +69,8 @@ final class ScaleRepresentationModel {
     private(set) var review: ScaleRepresentationPreview?
     var settings = ScaleRepresentationSettings() { didSet { if !oldValue.matchesReview(settings) { discard() } } }
     var message: String?
+    var locked: Bool { document.isLocked || document.state.isLocked(layerID) }
+    var height: CGFloat { min(650, max(300, (document.windowForSheet?.contentLayoutRect.height ?? 720) - 48)) }
     var layerName: String { document.state.layers.first { $0.id == layerID }?.name ?? "Select a polygon layer" }
 
     init(document: MapDocument) {
@@ -115,7 +117,7 @@ final class ScaleRepresentationModel {
                 let inspection = try CatalogJSON.decode(ScaleRepresentationInspection.self, from: value.1)
                 fields = value.0
                 info = inspection
-                if let existing = inspection.variants.first(where: { $0.settings.name == settings.name }) {
+                if let existing = inspection.variants.first(where: { $0.settings.name.utf8.elementsEqual(settings.name.utf8) }) {
                     settings = existing.settings
                 }
             }, failure: { [self] error in message = tableErrorMessage(error) })
@@ -171,6 +173,9 @@ struct ScaleRepresentationInspector: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Scale representations").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             Text(model.layerName).font(.headline)
+            if model.locked {
+                Label("Unlock the document and layer to replace a drawing.", systemImage: "lock")
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if let info = model.info {
@@ -193,25 +198,27 @@ struct ScaleRepresentationInspector: View {
                     ProgressView().controlSize(.small)
                     Button("Stop") { model.discard() }
                 } else {
-                    Button("Preview") { model.preview() }.disabled(model.info?.metresPerUnit == nil)
+                    Button("Preview") { model.preview() }.disabled(model.locked || model.info?.metresPerUnit == nil)
                 }
                 if model.review != nil { Button("Discard") { model.discard() } }
-                Button("Apply") { model.apply() }.disabled(model.review == nil)
+                Button("Apply") { model.apply() }.disabled(model.locked || model.review == nil)
                 Button("Done") { model.host?.dismiss(nil) }.keyboardShortcut(.cancelAction)
             }
-        }.padding(20).frame(width: 640, height: 650)
+        }.padding(20).frame(width: 640, height: model.height)
             .onAppear { model.load() }.onDisappear { model.discard() }
     }
 
     @ViewBuilder private func saved(_ info: ScaleRepresentationInspection) -> some View {
         if !info.variants.isEmpty {
-            Text("Saved variants").font(.headline)
-            ForEach(info.variants, id: \.settings.name) { item in
+            Text("Saved drawings").font(.headline)
+            Text("Choose a name to review its settings. In Drawing Board, click a polygon with Edit Anchors and choose View at Target Scale in Anchor Options.")
+                .font(.callout).foregroundStyle(.secondary)
+            ForEach(Array(info.variants.enumerated()), id: \.offset) { _, item in
                 HStack {
                     Button(item.settings.name) { model.settings = item.settings }
                     Text("1∶\(item.settings.minScale.formatted()) to 1∶\(item.settings.maxScale.formatted())")
                     Text("\(item.counts.resultVertices) vertices")
-                    if info.stale.contains(item.settings.name) { Text("Source changed").foregroundStyle(.orange) }
+                    if info.stale.contains(where: { $0.utf8.elementsEqual(item.settings.name.utf8) }) { Text("Source changed").foregroundStyle(.orange) }
                     if !item.settings.enabled { Text("Disabled") }
                 }
             }
