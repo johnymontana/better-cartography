@@ -167,7 +167,6 @@ final class AgentChatModel {
     private(set) var visitor: VisitorPageReview?
     private(set) var areaQuestion: WorkflowData.Request?
     private(set) var sourceBrief: AgentMapBrief?
-    @ObservationIgnored private var sourceBriefStore: ConversationStore?
     @ObservationIgnored private var pendingData: WorkflowData?
     private(set) var workflow: MapWorkflowReview? {
         didSet {
@@ -409,8 +408,11 @@ final class AgentChatModel {
               plan.stop == .missing(.elevation), plan.steps.last?.id == .catalogProposal,
               plan.steps.last?.mode != .manual else { return }
         beginAction(goal: "Get elevation for this map", recovery: nil, attachSelection: false)
+        // Data preparation belongs to this brief. A cancelled run, failed
+        // profile or discarded suggestion must leave its corrections editable.
         sourceBrief = current
-        sourceBriefStore = store
+        mapBrief = current
+        briefStore = store
     }
 
     func refreshBrief(_ id: UUID, document: MapDocument) {
@@ -418,10 +420,8 @@ final class AgentChatModel {
               sourceBrief.conversationID == conversationID, sourceBrief.incarnation == backend.incarnation else { return }
         // Refresh the original event. Keep the draft, corrections and pinned labels
         // available even if the new canvas has not yet drawn one of those labels.
-        let store = sourceBriefStore
+        guard mapBrief?.origin == sourceBrief.origin else { return }
         dismissWorkflow(id)
-        mapBrief = sourceBrief
-        briefStore = store
         refreshBrief(sourceBrief.origin)
     }
 
@@ -1384,7 +1384,6 @@ extension AgentChatModel {
         areaQuestion = nil
         pendingData = nil
         sourceBrief = nil
-        sourceBriefStore = nil
         pausedWorkflow = nil
         workflow = nil
         workflowStep = nil
