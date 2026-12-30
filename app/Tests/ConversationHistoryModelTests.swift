@@ -55,6 +55,29 @@ struct ConversationHistoryModelTests {
                                updatedAt: Date(timeIntervalSince1970: 60), runCount: 2, bytes: 1024)
     }
 
+    @Test func scopePreviewIsContentFreeAndCannotWidenWhenSelectionChanges() throws {
+        let first = Self.row("Private account password=Example1234")
+        let second = Self.row("Other private project")
+        let backend = FakeBackend(rows: [first, second])
+        let model = ConversationHistoryModel(backend: backend)
+        let item = try #require(ConversationExportReview(scope: .selected(first.id), rows: model.rows))
+        let diagnostic = try #require(ConversationExportReview(scope: .diagnostics, rows: model.rows))
+        #expect(item.count == 1 && diagnostic.count == 2)
+        for preview in [item, diagnostic] {
+            let content = preview.title + preview.includes + preview.excludes
+            #expect(!content.contains("Example1234") && !content.contains("Other private"))
+        }
+        #expect(backend.calls.isEmpty)
+        backend.rows = [second]
+        model.saveReviewed(item, to: URL(fileURLWithPath: "/tmp/never-written.json"))
+        #expect(backend.calls.isEmpty && model.status?.contains("changed") == true)
+        model.saveReviewed(diagnostic, to: URL(fileURLWithPath: "/tmp/never-written.jsonl"))
+        #expect(backend.calls.isEmpty)
+        let current = try #require(ConversationExportReview(scope: .selected(second.id), rows: model.rows))
+        model.saveReviewed(current, to: URL(fileURLWithPath: "/tmp/mock-export.json"))
+        #expect(backend.calls == ["export:one"])
+    }
+
     @Test func deletingAllStatesWhatChangesAndWhatDoesNot() {
         #expect(ConversationHistoryModel.deleteAllConsequence
             == "Removes this map's conversation records from this Mac. The map, its file and its undo history are not changed. This can't be undone.")
@@ -101,6 +124,32 @@ struct ConversationHistoryModelTests {
         model.export(nil, to: URL(fileURLWithPath: "/tmp/h.json"))
         model.exportDiagnostics(to: URL(fileURLWithPath: "/tmp/d.jsonl"))
         #expect(backend.calls == ["remove", "retention:90", "removeAll", "export:all", "diagnostics"])
+    }
+
+    @Test func diagnosticsReviewDistinguishesUnreadableFromEmpty() throws {
+        let backend = FakeBackend()
+        backend.failLoad = Unreadable()
+        let model = ConversationHistoryModel(backend: backend)
+        let item = try #require(model.reviewExport(.diagnostics))
+        #expect(item.unreadable && item.includes.contains("unavailable"))
+        #expect(model.reviewExport(.map) == nil)
+        let url = URL(fileURLWithPath: "/tmp/mock-diagnostic.jsonl")
+        model.saveReviewed(item, to: url)
+        #expect(backend.calls == ["diagnostics"])
+        backend.failLoad = nil
+        model.saveReviewed(item, to: url)
+        #expect(backend.calls == ["diagnostics"] && model.status?.contains("changed") == true)
+    }
+
+    @Test func anotherSheetMayHaveExtendedGlobalRetention() {
+        let backend = FakeBackend()
+        backend.retentionDays = 30
+        let stale = ConversationHistoryModel(backend: backend)
+        let other = ConversationHistoryModel(backend: backend)
+        other.setRetention(.forever)
+        #expect(stale.retention == .days30)
+        #expect(stale.reviewRetention(.days90) == .confirm)
+        #expect(stale.retention == .forever && backend.retentionDays == nil)
     }
 
     @Test func unreadableHistoryIsReportedAndTheMapIsUnaffected() {

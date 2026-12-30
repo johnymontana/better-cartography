@@ -160,6 +160,7 @@ public enum ProviderError: Error, Sendable, Equatable {
     /// "guidedGeneration", "vision").
     case capabilityMismatch(required: String)
     case contextExceeded
+    public static let contextRecovery = "The request exceeded the local model’s context limit. Shorten the draft or start a new conversation."
     case generationInFlight
     case loadFailed(String)
     case generationFailed(String)
