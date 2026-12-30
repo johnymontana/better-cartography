@@ -1802,6 +1802,10 @@ fn process_death_never_replays_an_add_without_review() {
 fn osm_source(session: &mut Session) -> AcquisitionPlan {
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../testdata/osm/border-v1.osm.pbf");
+    osm_local_plan(session, fixture, true)
+}
+
+fn osm_local_plan(session: &mut Session, fixture: PathBuf, clip: bool) -> AcquisitionPlan {
     assert!(
         session
             .select_osm_files(
@@ -1830,7 +1834,7 @@ fn osm_source(session: &mut Session) -> AcquisitionPlan {
                     north: 47.20,
                 },
             },
-            clip: true,
+            clip,
             area_rule: Default::default(),
             layer_name: None,
             credential: CredentialRef::None,
@@ -1898,6 +1902,7 @@ fn osm_local_acquisition_replays_once_and_preserves_credit_and_gaps() {
     let mut session = Session::new("Local PBF");
     session.set_crs("EPSG:4326").unwrap();
     let plan = osm_source(&mut session);
+    assert_eq!(plan.rights.printing, carto_catalog::UseDecision::Unknown);
     let request = JobRequest {
         idempotency_key: Some("osm-add-1".into()),
         label: None,
@@ -1908,6 +1913,10 @@ fn osm_local_acquisition_replays_once_and_preserves_credit_and_gaps() {
         .into_new()
         .unwrap();
     assert_eq!(first.snapshot.delivered_count, Some(2));
+    assert_eq!(
+        first.snapshot.edition_rights(session.catalog()).printing,
+        carto_catalog::UseDecision::Unknown
+    );
     assert!(
         first
             .snapshot
@@ -1928,6 +1937,83 @@ fn osm_local_acquisition_replays_once_and_preserves_credit_and_gaps() {
     assert_eq!(session.list_layers().len(), 1);
     session.undo().unwrap();
     assert!(session.list_layers().is_empty());
+}
+
+#[test]
+fn osm_verified_local_pbf_prints_only_with_credit_after_offline_reopen() {
+    use crate::art::attribution_tests;
+    use crate::catalog_rights::CatalogUse;
+    use carto_catalog::{UseDecision, osm};
+
+    let Some(source) = std::env::var_os("CARTO_SMOKE_OSM_PBF") else {
+        return;
+    };
+    let _offline = carto_data::http::NetworkDenied::enter();
+    let (mut s, dir, page, frame) = attribution_tests::session();
+    let copy = dir.path().join("selected.osm.pbf");
+    assert_eq!(std::fs::metadata(&source).unwrap().len(), osm::BYTES);
+    std::fs::copy(source, &copy).unwrap();
+    let plan = osm_local_plan(&mut s, copy.clone(), false);
+    assert_eq!(plan.rights.printing, UseDecision::Conditional);
+    let added = s
+        .run_acquisition(plan, JobRequest::default(), Default::default())
+        .unwrap()
+        .into_new()
+        .unwrap();
+    assert_eq!(added.snapshot.delivered_count, Some(8_121));
+    assert_eq!(
+        added.snapshot.resolved_assets[0].sha256.as_deref(),
+        Some(osm::DIGEST)
+    );
+    let package = dir.path().join("trails.bcarto");
+    s.save_package(&package).unwrap();
+    drop(s);
+    std::fs::remove_file(copy).unwrap();
+
+    let mut s = Session::open_package(&package).unwrap();
+    let report = s.layer_source(&added.layer.id).unwrap().unwrap();
+    assert_eq!(report.snapshot, added.snapshot);
+    assert_eq!(report.rights.printing, UseDecision::Conditional);
+    let credit = "© OpenStreetMap contributors · openstreetmap.org/copyright";
+    assert_eq!(report.attribution_text.as_deref(), Some(credit));
+    s.set_frame(
+        &frame,
+        crate::FramePatch {
+            fit_extent: Some(Some([9.50, 47.10, 9.60, 47.20])),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let path = dir.path().join("trails.svg");
+    let options = crate::PageExportOptions {
+        format: crate::PageExportFormat::Svg,
+        ..Default::default()
+    };
+    let export =
+        |s: &Session| s.export_page(&page, &path, &options, JobRequest::default(), &mut |_| true);
+    let Err(SessionError::Validation(problems)) = export(&s) else {
+        panic!("uncredited OSM map must be refused");
+    };
+    assert!(problems.iter().any(
+        |p| p.code == "catalog_use_restricted" && p.message.contains("printing is conditional")
+    ));
+    assert!(!path.exists());
+
+    s.add_attribution(&page, attribution_tests::spec()).unwrap();
+    export(&s).unwrap().into_new().unwrap();
+    let svg = std::fs::read_to_string(&path).unwrap();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    assert!(
+        doc.descendants()
+            .any(|n| n.has_tag_name("path") && n.has_attribute("data-id"))
+    );
+    assert!(
+        doc.descendants()
+            .any(|n| n.has_tag_name("text") && n.text() == Some(credit))
+    );
+    for usage in [CatalogUse::Embedding, CatalogUse::Redistribution] {
+        assert!(s.require_snapshot_use(&report.snapshot, usage).is_err());
+    }
 }
 
 #[test]
