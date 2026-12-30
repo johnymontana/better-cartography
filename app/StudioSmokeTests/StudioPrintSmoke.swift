@@ -123,7 +123,7 @@ extension StudioSmokeTests {
         try await wait { session.proofPair && !session.plates.info.isEmpty }
         let spot = try XCTUnwrap(session.plates.info.first(where: { $0.spot }))
         XCTAssertTrue(spot.name.contains("Marine"))
-        let actual = try engine.pageSeparations(pageId: page.id, overprint: false)
+        let actual = try engine.pageSeparations(pageId: page.id, overprint: false, control: TerrainOperationControl.forPrintPreview())
         XCTAssertEqual(session.plates.info, actual.plates())
         proof.change(\.enabled, to: true)
         proof.change(\.intent, to: "perceptual")
@@ -164,7 +164,7 @@ extension StudioSmokeTests {
         session.plates.isolate(spot.id)
         try await wait { !session.plates.loading && session.plates.info.contains(where: { $0.id == spot.id }) }
         try await ui.settle()
-        XCTAssertEqual(session.plates.info, try engine.pageSeparations(pageId: page.id, overprint: true).plates())
+        XCTAssertEqual(session.plates.info, try engine.pageSeparations(pageId: page.id, overprint: true, control: TerrainOperationControl.forPrintPreview()).plates())
         XCTAssertNil(model.proofRequest(page: page, camera: session.pageCamera, plates: session.plates).plates)
         try await ui.capture("print-marine")
         try await ui.resize(800, 500)

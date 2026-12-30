@@ -19,6 +19,7 @@ extension UTType {
 /// it into the package on every save (ADR 0003).
 class MapDocument: DraftAwareDocument {
     let engine: Engine
+    @MainActor private(set) lazy var printInspections = PrintInspections()
     @MainActor private(set) lazy var printReview = PrintPreflightReview()
     @MainActor private(set) lazy var proof = LayoutProof(engine: engine)
     @MainActor lazy var linkedImages = LinkedImageCoordinator(document: self)
@@ -313,9 +314,42 @@ class MapDocument: DraftAwareDocument {
     func beginNativeDocumentReplacement() -> Bool { nativeSaveOwnership.beginReplacement() }
     func finishNativeDocumentReplacement() { nativeSaveOwnership.finishReplacement() }
 
+    // DraftAwareDocument flushes terrain comparison and pending edits before
+    // calling AppKit. Do not enter that synchronous engine path while a
+    // print inspection owns the session lock. Keep the original callback.
+    override func autosave(withImplicitCancellability cancellable: Bool,
+                           completionHandler: @escaping (Error?) -> Void) {
+        let owner = engine.documentLifecycleControl()
+        if printInspections.afterReading({ [self] in
+            guard !owner.isClosed() else { completionHandler(CocoaError(.userCancelled)); return }
+            autosave(withImplicitCancellability: cancellable, completionHandler: completionHandler)
+        }) { return }
+        super.autosave(withImplicitCancellability: cancellable, completionHandler: completionHandler)
+    }
+
+    override func autosave(withDelegate delegate: Any?, didAutosave selector: Selector?,
+                           contextInfo: UnsafeMutableRawPointer?) {
+        let owner = engine.documentLifecycleControl()
+        if printInspections.afterReading({ [self] in
+            guard !owner.isClosed() else {
+                if let delegate { BCNotifyDocumentCloseDelegate(self, delegate, selector, contextInfo, false) }
+                return
+            }
+            autosave(withDelegate: delegate, didAutosave: selector, contextInfo: contextInfo)
+        }) { return }
+        super.autosave(withDelegate: delegate, didAutosave: selector, contextInfo: contextInfo)
+    }
+
     override func save(to url: URL, ofType typeName: String,
                        for saveOperation: NSDocument.SaveOperationType,
                        completionHandler: @escaping (Error?) -> Void) {
+        if saveOperation == .autosaveInPlaceOperation || saveOperation == .autosaveElsewhereOperation || saveOperation == .autosaveAsOperation {
+            let owner = engine.documentLifecycleControl()
+            if printInspections.afterReading({ [self] in
+                guard !owner.isClosed() else { completionHandler(CocoaError(.userCancelled)); return }
+                save(to: url, ofType: typeName, for: saveOperation, completionHandler: completionHandler)
+            }) { return }
+        }
         saveWithReceipt(to: url, ofType: typeName, for: saveOperation) { _, error in completionHandler(error) }
     }
 
@@ -408,8 +442,13 @@ class MapDocument: DraftAwareDocument {
 
     nonisolated override func writeSafely(to url: URL, ofType typeName: String,
                                           for saveOperation: NSDocument.SaveOperationType) throws {
-        let contents = try identitySaves.contents(for: saveOperation, engine: engine,
-                                                 nativeBinding: nativeSaveOwnership.binding(for: saveOperation))
+        let contents = try {
+            let autosave = saveOperation == .autosaveInPlaceOperation || saveOperation == .autosaveElsewhereOperation
+            let wait = autosave ? PageExportTiming.start("Autosave snapshot wait") : nil
+            defer { if let wait { PageExportTiming.end("Autosave snapshot wait", wait) } }
+            return try identitySaves.contents(for: saveOperation, engine: engine,
+                                              nativeBinding: nativeSaveOwnership.binding(for: saveOperation))
+        }()
         // The snapshot is complete. Never leave UI blocked while another
         // process is registering a large Finder copy under the claim lock.
         unblockUserInteraction()
@@ -792,6 +831,7 @@ class MapDocument: DraftAwareDocument {
                 }
                 try self.flushPendingDocumentEdits()
             })
+        runner.formHeight = min(520, max(210, (windowForSheet?.contentLayoutRect.height ?? 640) - 190))
         let sheet = NSHostingController(rootView: ExportSheet(runner: runner))
         sheet.sizingOptions = .preferredContentSize
         runner.host = sheet
