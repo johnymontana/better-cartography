@@ -236,6 +236,67 @@ mod tests {
     use crate::art::attribution_tests::{catalog_layer, session, spec};
 
     #[test]
+    fn gpx_checks_catalog_rights_at_capture_and_before_writing() {
+        use crate::{SessionError, art::attribution_tests::snapshot};
+        use carto_catalog::firms::{THREE_DAYS, TTL};
+        use carto_core::LayerSource;
+        use carto_data::local::gpx::{GpxKind, GpxMapping, GpxPolicy};
+        const AT: i64 = 1_798_502_400;
+        const CSV: &[u8] = b"latitude,longitude,acq_date,acq_time,satellite,confidence,version\n50,10,2026-12-28,1200,N20,n,2.0NRT\n";
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let (mut s, dir, _, _) = session();
+        let path = dir.path().join("point.geojson");
+        std::fs::write(&path, r#"{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[10,50]},"properties":{"n":1}}]}"#).unwrap();
+        let id = s.import_vector(&path, None).unwrap().id.parse().unwrap();
+        let mapping = || GpxMapping {
+            kind: GpxKind::Waypoint,
+            name: None,
+            order: None,
+            elevation: None,
+            time: None,
+            row_ids: None,
+            vertices: None,
+            z_metres: false,
+            extensions: GpxPolicy::Reject,
+        };
+        let ready = s.prepare_gpx(id, mapping()).unwrap();
+        let review = ready.report().review.clone();
+        let out = dir.path().join("points.gpx");
+        // Simulate new rights evidence without changing the reviewed geometry
+        // or the document revision. A prepared output cannot skip the check.
+        let mut source = snapshot(THREE_DAYS);
+        let feed = carto_catalog::firms::parse(THREE_DAYS, &source.requested_area.bounds, CSV, AT)
+            .unwrap();
+        source.retrieved_on = carto_catalog::firms::retrieval_date(&feed).unwrap();
+        source.firms = Some(feed);
+        source.delivered_count = Some(1);
+        s.project.layer_mut(id).unwrap().source = Some(LayerSource::Catalog {
+            snapshot: serde_json::to_value(source).unwrap(),
+        });
+        CLOCK.set(Some(AT));
+        let capture = s.capture_gpx(id, mapping()).err();
+        let write = s.publish_gpx(ready, &review, &out).err();
+        CLOCK.set(Some(AT + TTL));
+        let expired = s.capture_gpx(id, mapping()).err();
+        CLOCK.set(None);
+        for result in [capture, write] {
+            let Some(SessionError::Validation(problems)) = result else {
+                panic!("a fresh FIRMS layer does not permit GPX redistribution")
+            };
+            assert!(problems.iter().any(
+                |p| p.code == "catalog_use_restricted" && p.message.contains("redistribution")
+            ));
+        }
+        assert!(
+            expired
+                .unwrap()
+                .to_string()
+                .contains("FIRMS snapshot stale")
+        );
+        assert!(!out.exists());
+    }
+
+    #[test]
     fn firms_deferred_page_exports_recheck_each_contributing_window_before_issue() {
         use crate::{
             FrameRasterFormat, FrameRasterOptions, PageExportFormat, PageExportOptions, PageSpec,
