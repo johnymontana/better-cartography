@@ -137,7 +137,7 @@ final class CatalogJobModel {
         // A Studio card follows its own transfer even after another job
         // finishes. Never let a stale card fall through to an unrelated job.
         if let transferRecord {
-            guard let transfer = transfer(for: datasetId), transfer.id == transferRecord.id,
+            guard let transfer = transfers[transferRecord.id], transfer.plan.datasetId == datasetId,
                   let record = transfer.record, record.operationId == NetworkJobPresentation.operationID,
                   operations.contains(NetworkJobPresentation.operationID),
                   record.state != .completed || transfer.layerID != nil else { return nil }
