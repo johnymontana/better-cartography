@@ -5,6 +5,7 @@ import QuartzCore
 /// A transparent, event-transparent layer over the Metal canvas. Only the
 /// selected label's quad, anchor and rotation handle are drawn here.
 final class LabelOverlayView: NSView {
+    var onBounds: ((CGRect?) -> Void)?
     private let outline = CAShapeLayer()
     private let connector = CAShapeLayer()
     private let handles = CAShapeLayer()
@@ -54,6 +55,7 @@ final class LabelOverlayView: NSView {
         dots.addEllipse(in: CGRect(x: anchor.x - 3, y: anchor.y - 3, width: 6, height: 6))
         if !locked { dots.addEllipse(in: CGRect(x: handle.x - 5, y: handle.y - 5, width: 10, height: 10)) }
         handles.path = dots
+        onBounds?(box.boundingBoxOfPath.union(dots.boundingBoxOfPath))
         connector.isHidden = locked
         CATransaction.commit()
     }
@@ -64,6 +66,7 @@ final class LabelOverlayView: NSView {
         outline.path = nil
         connector.path = nil
         handles.path = nil
+        onBounds?(nil)
         CATransaction.commit()
     }
 }

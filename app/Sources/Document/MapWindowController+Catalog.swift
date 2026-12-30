@@ -31,7 +31,7 @@ extension MapWindowController {
         catalogWorkspace.sidebar?.show(.catalog)
         catalogWorkspace.mapCenter?.show(.catalog)
         inspector?.setWorkspaceOverride(catalogWorkspace.plan)
-        presentCatalogInspector()
+        presentCatalogInspector(openOverlay: false)
         composerPresentation.hide()
         updateAddDataItem()
     }

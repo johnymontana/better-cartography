@@ -49,6 +49,8 @@ struct CatalogLookoutInventorySection: View {
     var layerID: String? = nil
     @State private var inventory: CatalogLookoutInventory?
     @State private var failure: String?
+    var onEdit: () -> Void = {}
+    @FocusState private var editing: Bool
     @State private var filter = ""
 
     var body: some View {
@@ -59,10 +61,14 @@ struct CatalogLookoutInventorySection: View {
                         .font(.headline)
                     Text("\(report.selectedRows) selected from \(report.sourceRows) records in GNIS release \(report.release).")
                     if layerID != nil { Text("The source receipt includes all statewide candidates, including those outside an acquisition clip.").font(.callout) }
+                    LabeledContent("Inventory release", value: report.release)
+                    LabeledContent("Reader", value: report.parserVersion.formatted())
                     Text(report.selection)
                     ForEach(report.limitations, id: \.self) { Text($0).foregroundStyle(.secondary) }
                     DisclosureGroup("Inspect source records (\(report.records.count))") {
                         TextField("Filter by site, county, or source key", text: $filter)
+                            .focused($editing)
+                            .onChange(of: editing) { if editing { onEdit() } }
                         let rows = report.records.filter { row in
                             filter.isEmpty || [row.name, row.county, row.sourceKey].contains { $0.localizedCaseInsensitiveContains(filter) }
                         }

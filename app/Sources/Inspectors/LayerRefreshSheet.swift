@@ -3,263 +3,165 @@ import CartoAgent
 import CartoEngine
 import SwiftUI
 
-/// Board 16's refresh preview (#360, CAT-06;
-/// `design/native-v0.2/boards/16-source-refresh.jpg`, `--demo refresh`),
-/// presentation ported from the concept's `RefreshSheet`. Opened from the
-/// layer's Source section: it starts `Engine.catalogRefreshPreview`, follows
-/// the job through `Engine.jobRecord`, then lays out the engine's
-/// `RefreshPreview` JSON. Refresh applies it as one Undo step,
-/// “Refresh “<name>””; Cancel stops a running preview, or drops a ready
-/// one (and the engine's copy of the layer's data), and changes nothing.
+/// Board 16. Reviewing a request does not fetch or replace anything.
 struct LayerRefreshSheet: View {
-    let document: MapDocument
-    /// The layer's source record, as the Source section read it.
-    let report: CatalogLayerSourceReport
-
+    @State private var model: StudioRefreshReview
     @Environment(\.dismiss) private var dismiss
+    @FocusState private var heading: Bool
+    @AccessibilityFocusState private var reading: Bool
 
-    @State private var phase: Phase = .starting
-    @State private var keepEdits = true
-
-    enum Phase: Equatable {
-        case starting
-        case running(jobID: String, detail: String)
-        case ready(CatalogRefreshPreview)
-        case failed(String)
+    init(document: MapDocument, report: CatalogLayerSourceReport) {
+        _model = State(initialValue: StudioRefreshReview(document: document, report: report))
     }
+
+    init(model: StudioRefreshReview) { _model = State(initialValue: model) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            header
-            content
-            footerButtons
-        }
-        .padding(24)
-        .frame(width: 560)
-        .task { await run() }
-    }
-
-    private var header: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "arrow.triangle.2.circlepath")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 40, height: 40)
-                .background(Color.accentColor.gradient, in: .rect(cornerRadius: 9))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Preview Refresh · \(report.layerName)").font(.title3.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                if case .ready(let preview) = phase {
-                    Text(LayerRefreshText.subtitle(preview))
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                StudioHeading("Refresh · \(model.report.layerName)", isTarget: true)
+                    .focusable().focused($heading).accessibilityFocused($reading)
+                Spacer()
+                if case .ready(let p) = model.phase {
+                    Text(LayerRefreshText.subtitle(p)).lineLimit(2)
                         .font(.callout).foregroundStyle(.secondary)
                 }
+            }.padding(16)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if !model.current {
+                        StudioNotice(text: "This layer is locked or the map changed. Close and reopen the source.", isError: true)
+                    }
+                    switch model.phase {
+                    case .inspecting: ProgressView("Reading saved source…")
+                    case .request(let source): request(source)
+                    case .running(_, let detail):
+                        ProgressView(model.stopping ? "Stopping…" : detail)
+                        Text("Comparing a separate copy. The current layer stays in the map.")
+                    case .failed(let message): StudioNotice(text: message, isError: true)
+                    case .stopped(let message): Text(message)
+                    case .ready(let p): differences(p)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
             }
+            Divider()
+            actions.padding(16)
+        }.frame(width: 704, height: 416)
+        .onAppear { heading = true; reading = true }
+        .task { if case .inspecting = model.phase { await model.inspect() } }
+        .onChange(of: model.busy) { _, busy in
+            if !busy { heading = true; reading = true }
         }
+        .onDisappear { model.close() }
     }
 
-    @ViewBuilder private var content: some View {
-        switch phase {
-        case .starting:
-            ProgressView("Starting the preview…").frame(maxWidth: .infinity, minHeight: 120)
-        case .running(_, let detail):
-            VStack(spacing: 8) {
-                ProgressView()
-                Text(detail).font(.callout).foregroundStyle(.secondary)
-                Text("Nothing changes until you choose Refresh.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, minHeight: 120)
-        case .failed(let message):
-            Label(message, systemImage: "exclamationmark.triangle")
-                .foregroundStyle(.secondary).textSelection(.enabled)
-                .frame(maxWidth: .infinity, minHeight: 80, alignment: .leading)
-        case .ready(let preview):
-            ready(preview)
-        }
+    private func request(_ source: CatalogDatasetDescriptor) -> some View {
+        let original = model.report.snapshot
+        return VStack(alignment: .leading, spacing: 9) {
+            StudioHeading("Compare with \(source.providerName)")
+            StudioSourceRow("In map", CatalogText.release(original.release))
+            StudioSourceRow("Provider", CatalogText.release(source.release))
+            Text(CatalogText.area(original.requestedArea))
+            Divider()
+            Label(source.network.destinationHost, systemImage: "network").fontWeight(.medium)
+            Text(source.network.sends)
+            if source.network.canRevealArea { Text("Requests may reveal your area.") }
+            Text("Access · \(CatalogText.credential(original.credential))")
+            Text("Dataset · \(source.id) · Review each update manually")
+            Text("Download size and request count unknown. Provider fees unknown.")
+            Text(CatalogText.licence(source.licence))
+            ForEach(source.licence.restrictions, id: \.self) { Text($0) }
+            Text("Compare fetches the saved area for review. Nothing is replaced until you choose Refresh Layer.")
+                .foregroundStyle(.secondary)
+        }.font(.callout).textSelection(.enabled)
     }
 
-    private func ready(_ preview: CatalogRefreshPreview) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
+    private func differences(_ p: CatalogRefreshPreview) -> some View {
+        let impact = StudioRefreshImpact(p)
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                ForEach(LayerRefreshText.tiles(preview), id: \.title) { tile in
-                    self.tile(tile)
+                ForEach(LayerRefreshText.tiles(p), id: \.title) { item in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.title).foregroundStyle(.secondary)
+                        Text(item.value).font(.title2.weight(.semibold)).monospacedDigit()
+                    }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
                 }
             }
-            Form {
-                Section("Schema") {
-                    let rows = LayerRefreshText.schemaRows(preview)
-                    if rows.isEmpty {
-                        Text("No column changes").foregroundStyle(.secondary)
-                    }
-                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                        LabeledContent(row.0, value: row.1)
-                    }
-                }
-                if let edits = preview.overrides?.geometryChanged, !edits.isEmpty {
-                    Section {
-                        ForEach(Array(edits.enumerated()), id: \.offset) { _, edit in
-                            LabeledContent(edit.key, value: edit.scopeTitle)
-                        }
-                    } header: {
-                        Text("Edited geometry with a changed source")
-                    } footer: {
-                        Text(keepEdits
-                             ? "Keeping the original source geometry keeps the nodes drawn against it."
-                             : "Taking changed source geometry holds the edited nodes for review. Select the feature in the attribute table and choose Edit Representation to review the held path.")
-                    }
-                }
-                heldRows(preview.overrides?.orphaned, title: "Held edits · source key missing")
-                heldRows(preview.overrides?.ambiguous, title: "Held edits · source key no longer unique")
-                Section {
-                    let rows = LayerRefreshText.editRows(preview)
-                    if rows.isEmpty {
-                        Text("No feature you have differs from the new release")
-                            .foregroundStyle(.secondary)
-                    }
-                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                        LabeledContent(row.0) {
-                            Text(row.1).multilineTextAlignment(.trailing).textSelection(.enabled)
-                        }
-                    }
-                    Picker("When both changed", selection: $keepEdits) {
-                        Text("Keep my edits").tag(true)
-                        Text("Take new values").tag(false)
-                    }
-                    .pickerStyle(.segmented)
-                } header: {
-                    Text("Your edits")
-                } footer: {
-                    Text(LayerRefreshText.editsNote(preview))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+            if !p.blockers.isEmpty { StudioNotice(text: LayerRefreshText.blockers(p), isError: true) }
+            Divider()
+            StudioHeading("Feature identity · \(p.featureKey.column)")
+            Text("\(p.counts.liveTotal) current · \(p.counts.candidateTotal) incoming · Ambiguous keys \(p.counts.ambiguous)")
+            StudioSourceRow("Label edits", "\(impact.retainedLabels) retained · \(impact.lostLabels.count) lost")
+            StudioSourceRow("Feature edits", "\(impact.retained) retained · \(impact.orphaned) orphaned · \(impact.held) ambiguous · \(impact.geometryChanged) changed paths · \(impact.previouslyHeld) previously held")
+            Text(LayerRefreshText.samples(p)).font(.caption).foregroundStyle(.secondary)
+            if !p.removed.isEmpty { StudioSourceRow("Removed keys", p.removed.joined(separator: ", ")) }
+            if !p.added.isEmpty { StudioSourceRow("Added keys", p.added.joined(separator: ", ")) }
+            if !p.ambiguous.isEmpty { StudioSourceRow("Ambiguous keys", p.ambiguous.joined(separator: ", ")) }
+            Text(LayerRefreshText.editsNote(p)).foregroundStyle(.secondary)
+            if impact.requiresDecision {
+                Picker("Matched features", selection: $model.keepEdits) {
+                    Text("Keep current values").tag(true)
+                    Text("Take incoming values").tag(false)
+                }.pickerStyle(.segmented)
+                Text(model.keepEdits
+                     ? "All matched changes retain current values and geometry. Removed keys are still removed."
+                     : "Incoming values and geometry replace matched changes. Edited paths on changed geometry are held for review.")
             }
-            .formStyle(.grouped)
-            .frame(height: 300)
-            if !preview.blockers.isEmpty {
-                Label(LayerRefreshText.blockers(preview), systemImage: "exclamationmark.octagon")
-                    .foregroundStyle(.red).font(.callout)
-                    .fixedSize(horizontal: false, vertical: true)
+            ForEach(Array(LayerRefreshText.editRows(p).enumerated()), id: \.offset) { _, row in
+                StudioSourceRow(row.0, row.1)
             }
-            Label(LayerRefreshText.footer(preview), systemImage: "info.circle")
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            edits(p.overrides?.kept, "Retained feature edits")
+            edits(p.overrides?.previouslyHeld, "Previously held")
+            edits(p.overrides?.geometryChanged, "Changed geometry")
+            edits(p.overrides?.orphaned, "Held · missing source key")
+            edits(p.overrides?.ambiguous, "Held · non-unique source key")
+            Divider()
+            StudioHeading("Schema · \(p.schema.crsFrom) → \(p.schema.crsTo)")
+            let rows = LayerRefreshText.schemaRows(p)
+            if rows.isEmpty { Text("No column changes").foregroundStyle(.secondary) }
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in StudioSourceRow(row.0, row.1) }
+            ForEach(Array(p.references.enumerated()), id: \.offset) { _, reference in
+                StudioSourceRow(reference.column, "\(reference.where) · \(reference.expression)")
+            }
+            Text("Compared with \(p.destination.destinationHost). Undo restores the prior snapshot.")
+                .foregroundStyle(.secondary)
+        }.font(.callout)
+    }
+
+    @ViewBuilder private func edits(_ items: [CatalogRefreshRepresentations.Edit]?, _ title: String) -> some View {
+        if let items, !items.isEmpty {
+            StudioHeading(title)
+            ForEach(Array(items.enumerated()), id: \.offset) { _, e in StudioSourceRow(e.key, e.scopeTitle) }
         }
     }
 
-    private func tile(_ tile: LayerRefreshText.Tile) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(tile.title).font(.caption).foregroundStyle(.secondary)
-            Text(tile.value).font(.title2.weight(.semibold)).monospacedDigit()
-                .foregroundStyle(color(tile.tone))
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.background.secondary, in: .rect(cornerRadius: 10))
-        .accessibilityElement(children: .combine)
-    }
-
-    private func color(_ tone: LayerRefreshText.Tone) -> Color {
-        switch tone {
-        case .added: .green
-        case .removed: .red
-        case .changed: .orange
-        case .neutral: .secondary
-        }
-    }
-
-    private var footerButtons: some View {
+    private var actions: some View {
         HStack {
+            if case .ready(let p) = model.phase, StudioRefreshImpact(p).requiresDecision {
+                Toggle("I reviewed removals and conflicts", isOn: $model.reviewed).toggleStyle(.checkbox)
+            }
             Spacer()
-            Button("Cancel") { cancel() }
-                .keyboardShortcut(.cancelAction)
-            Button("Refresh") { apply() }
-                .buttonStyle(.glassProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(!canApply)
-        }
-    }
-
-    @ViewBuilder private func heldRows(_ edits: [CatalogRefreshRepresentations.Edit]?, title: String) -> some View {
-        if let edits, !edits.isEmpty {
-            Section(title) {
-                ForEach(Array(edits.enumerated()), id: \.offset) { _, edit in
-                    LabeledContent(edit.key, value: edit.scopeTitle)
+            if case .running = model.phase {
+                Button("Dismiss") { model.close(); dismiss() }.keyboardShortcut(.cancelAction)
+                    .help("Continue without replacing the layer. The finished preview will be discarded.")
+                Button(model.stopping ? "Stopping…" : "Stop") { model.stop() }
+                    .disabled(model.stopping).keyboardShortcut(".", modifiers: .command)
+            } else {
+                Button("Cancel") { model.close(); dismiss() }.keyboardShortcut(.cancelAction)
+                switch model.phase {
+                case .request:
+                    Button("Compare…") { Task { await model.compare() } }
+                        .buttonStyle(.borderedProminent).disabled(model.busy || !model.current)
+                case .ready:
+                    Button("Refresh Layer") { if model.apply() { dismiss() } }
+                        .buttonStyle(.borderedProminent).disabled(!model.canApply)
+                case .failed, .stopped:
+                    Button("Review Request") { Task { await model.inspect() } }.disabled(!model.current || model.busy)
+                default: EmptyView()
                 }
             }
         }
-    }
-
-    private var canApply: Bool {
-        if case .ready(let preview) = phase { return preview.applicable }
-        return false
-    }
-
-    // MARK: Engine
-
-    private func run() async {
-        let engine = document.engine
-        let jobID: String
-        do {
-            jobID = try engine.catalogRefreshPreview(layerId: report.layerId, idempotencyKey: nil)
-        } catch {
-            phase = .failed(CatalogText.message(error))
-            return
-        }
-        document.studioActivity.remember(.source(report.layerId), for: jobID)
-        document.catalogJobs.attach()
-        phase = .running(jobID: jobID, detail: "Starting")
-        while !Task.isCancelled {
-            guard let record = engine.jobRecord(jobId: jobID) else {
-                phase = .failed("The preview job was not found.")
-                return
-            }
-            switch record.state {
-            case .queued, .running, .cancelling:
-                phase = .running(jobID: jobID, detail: LayerRefreshText.progress(record))
-            case .completed:
-                guard let json = record.resultJson else {
-                    phase = .failed("The preview has no result.")
-                    return
-                }
-                do {
-                    phase = .ready(try CatalogJSON.decode(CatalogRefreshPreview.self, from: json))
-                } catch {
-                    phase = .failed(CatalogText.message(error))
-                }
-                return
-            case .cancelled:
-                phase = .failed("Cancelled · nothing changed")
-                return
-            case .failed, .unknownEffect:
-                phase = .failed(record.diagnostic ?? "The preview failed · nothing changed")
-                return
-            }
-            try? await Task.sleep(for: .milliseconds(150))
-        }
-    }
-
-    private func cancel() {
-        switch phase {
-        case .running(let jobID, _):
-            _ = try? document.engine.cancelJob(jobId: jobID)
-        case .ready(let preview):
-            _ = try? document.engine.catalogRefreshDiscard(refreshId: preview.refreshId)
-        case .starting, .failed:
-            break
-        }
-        dismiss()
-    }
-
-    private func apply() {
-        guard case .ready(let preview) = phase else { return }
-        let request = CatalogRefreshApplyRequest(
-            refreshId: preview.refreshId, edits: keepEdits ? "keep_mine" : "take_theirs", mapping: nil)
-        let applied = document.performEngineEdit(LayerRefreshText.undoName(preview), changesSchema: true) { engine in
-            _ = try engine.catalogRefreshApply(requestJson: try CatalogJSON.encodeText(request))
-            return true
-        }
-        if applied { dismiss() }
     }
 }
 
@@ -331,12 +233,15 @@ enum LayerRefreshText {
         }
     }
 
-    /// Why every changed feature is listed, and what is lost of the label
-    /// overrides.
+    static func samples(_ p: CatalogRefreshPreview) -> String {
+        let c = p.counts
+        return "Examples shown · \(p.added.count) of \(c.added) added, \(p.removed.count) of \(c.removed) removed, \(p.changed.count) of \(c.changed) changed, \(p.ambiguous.count) of \(c.ambiguous) ambiguous. Up to 50 per list and 10 attributes per feature. Choices apply to all matches."
+    }
+
     static func editsNote(_ p: CatalogRefreshPreview) -> String {
         var note = "Matched by \(p.featureKey.column) only, never by name. "
         if p.edits.detection == "unknown" {
-            note += "Hand edits cannot be told from provider updates in this build, so every changed feature is listed; Keep my edits keeps your values for all of them."
+            note += "Hand edits and provider updates appear together. Keep current values preserves matched edits."
         }
         let dropped = p.schema.mapping.filter { $0.kind == "dropped" }.map(\.from)
         if !dropped.isEmpty {

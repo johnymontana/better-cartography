@@ -182,3 +182,186 @@ struct LayoutItemsTreeTests {
         #expect(f.model.pageItems.first { $0.id == ids[0] }?.name == "Title block")
     }
 }
+
+extension LayoutItemsTreeTests {
+    @Test func precisionNamesSelectedArtworkAndDistributesAsOneStep() throws {
+        let (f, ids) = try fixture("precision")
+        defer { f.document.close() }
+        let m = f.model
+        m.selectItems(ids)
+        let before = try pagesJSON(f)
+        m.presentArtworkDialog(forSelection: true)
+        let dialog = try #require(m.artworkDialog)
+        #expect(dialog.selectionName == "3 items")
+        #expect(dialog.itemNames == ["R1", "R2", "R3"])
+        #expect(dialog.bounds == m.selection.bounds)
+        #expect(step(f) { m.placeArtwork(dialog, edge: "left", relativeTo: "selection", distribute: true) })
+        #expect(m.selection.items.map { $0.bounds.minX } == [100, 200, 300])
+        m.artworkDialog = nil
+        f.manager.undo()
+        #expect(try pagesJSON(f) == before)
+        m.selectItems(ids)
+        m.presentArtworkDialog(forSelection: true)
+        let stale = try #require(m.artworkDialog)
+        let second = try #require(m.selection.items.first { $0.id == ids[1] })
+        #expect(step(f) { m.setLocked(second, true) })
+        let locked = try pagesJSON(f)
+        #expect(!m.placeArtwork(stale, edge: "top", relativeTo: "page", distribute: false))
+        #expect(try pagesJSON(f) == locked)
+        m.artworkDialog = nil
+        m.selectItems(ids)
+        m.presentArtworkDialog(forSelection: true)
+        #expect(m.artworkDialog == nil)
+        #expect(m.errorMessage?.contains("R2") == true)
+        #expect(try pagesJSON(f) == locked)
+    }
+
+    @Test func nestedPrecisionRefusesLockedAncestryAndMixedScope() throws {
+        let (f, ids) = try fixture("nested-precision")
+        defer { f.document.close() }
+        let m = f.model
+        m.selectItems(Array(ids.prefix(2)))
+        #expect(step(f) { m.groupSelection() })
+        let group = try #require(m.selection.items.first)
+        m.selectItems([group.id, ids[0]])
+        m.presentArtworkDialog(forSelection: true)
+        #expect(m.artworkDialog == nil)
+        #expect(!m.canUngroup)
+        m.isolate(group.id)
+        m.selectItems(Array(ids.prefix(2)))
+        m.presentArtworkDialog(forSelection: true)
+        let two = try #require(m.artworkDialog)
+        #expect(two.itemNames == ["R1", "R2"])
+        #expect(two.bounds == m.selection.bounds)
+        #expect(step(f) { m.placeArtwork(two, edge: "top", relativeTo: "selection", distribute: false) })
+        #expect(m.selection.items.map { $0.bounds.minY } == [100, 100])
+        m.artworkDialog = nil
+        f.manager.undo()
+        #expect(step(f) { m.setLocked(group, true) })
+        m.selectItems([ids[0]])
+        m.presentArtworkDialog(forSelection: true)
+        #expect(m.artworkDialog == nil)
+        #expect(m.errorMessage?.contains(group.name) == true)
+    }
+}
+
+extension LayoutItemsTreeTests {
+    @Test func lockedMemberOrTextOnPathDoesNotMoveOtherItems() throws {
+        let (f, ids) = try fixture("bound-art")
+        defer { f.document.close() }
+        let m = f.model
+        var path = ""
+        var text = ""
+        step(f) {
+            #expect(f.document.performEngineEdit("Path and title") { engine in
+                let record = try engine.artAddPath(pageId: f.page.id,
+                    specJson: ##"{"svg_d":"M40 32 C120 10 200 10 260 32","stroke":"#123456"}"##)
+                path = try JSONDecoder().decode(LayoutArtItem.self, from: Data(record.utf8)).id
+                let title = try engine.artAddText(pageId: f.page.id,
+                    specJson: #"{"name":"Summit","at_pt":[40,60],"content":"Summit","font":{"family":"Helvetica","size_pt":16}}"#)
+                text = try JSONDecoder().decode(LayoutArtItem.self, from: Data(title.utf8)).id
+                return try engine.artTextSetFrame(artId: text, frameJson: #"{"type":"on_path","path":"\#(path)"}"#)
+            })
+        }
+        m.selectItems([text, ids[0], ids[1]])
+        let before = try pagesJSON(f)
+        m.presentArtworkDialog(forSelection: true)
+        #expect(m.artworkDialog == nil)
+        #expect(m.errorMessage?.contains("Summit") == true)
+        #expect(!m.nudge(dx: 4, dy: 0))
+        #expect(try pagesJSON(f) == before)
+        m.selectItems([ids[0], ids[1]])
+        #expect(step(f) { m.groupSelection() })
+        let group = try #require(m.selection.items.first)
+        let child = try #require(m.pageItems.first { $0.id == ids[0] })
+        #expect(step(f) { m.setLocked(child, true) })
+        m.selectItems([group.id, ids[2]])
+        let locked = try pagesJSON(f)
+        m.presentArtworkDialog(forSelection: true)
+        #expect(m.artworkDialog == nil)
+        #expect(m.errorMessage?.contains("R1") == true)
+        #expect(!m.nudge(dx: 10, dy: 0))
+        #expect(try pagesJSON(f) == locked)
+        #expect(f.manager.undoActionName == "Lock Item")
+    }
+}
+
+extension LayoutItemsTreeTests {
+    @Test func pathConstructionScopesSelectionAndLeavesTheLayerListAlone() throws {
+        let (f, ids) = try fixture("path-construction")
+        defer { f.document.close() }
+        let m = f.model
+        let layers = f.document.state.layers.map(\.id)
+        m.selectItems(Array(ids.prefix(2)))
+        let start = try pagesJSON(f)
+        let observed = try #require(m.pathScope)
+        #expect(step(f) { m.applyPathAction(.boolean("union"), scope: observed) })
+        #expect(m.selection.items.first?.kind == .path)
+        #expect(m.selection.ids == [ids[1]])
+        #expect(m.pageItems.count == 2)
+        f.manager.undo()
+        #expect(try pagesJSON(f) == start)
+        m.selectItems(Array(ids.prefix(2)))
+        #expect(!m.applyPathAction(.compound("evenodd"), scope: observed))
+        #expect(try pagesJSON(f) == start)
+        let pair = try #require(m.pathScope)
+        #expect(step(f) { m.applyPathAction(.compound("evenodd"), scope: pair) })
+        let compound = try #require(m.pathScope)
+        #expect(step(f) { m.applyPathAction(.separate, scope: compound) })
+        #expect(m.selection.items.count == 2)
+        f.manager.undo()
+        f.manager.undo()
+        #expect(try pagesJSON(f) == start)
+        m.selectItems(ids)
+        #expect(step(f) { m.groupSelection() })
+        let grouped = try pagesJSON(f)
+        func apply(_ action: StudioPathAction) throws {
+            let snapshot = try #require(m.pathScope)
+            #expect(step(f) { m.applyPathAction(action, scope: snapshot) })
+        }
+        try apply(.clip(ids[0]))
+        #expect(m.selection.items.first?.clipID == ids[0])
+        try apply(.releaseClip)
+        #expect(try pagesJSON(f) == grouped)
+        try apply(.mask(ids[1], kind: "alpha", invert: true, clip: true))
+        #expect(m.selection.items.first?.groupMask?.by == ids[1])
+        #expect(m.selection.items.first?.groupMask?.invert == true)
+        try apply(.mask(ids[1], kind: "luminance", invert: false, clip: false))
+        #expect(m.selection.items.first?.groupMask?.kind == "luminance")
+        #expect(m.selection.items.first?.groupMask?.clip == false)
+        let child = try #require(m.pageItems.first { $0.id == ids[2] })
+        let group = m.selection.ids
+        #expect(step(f) { m.setLocked(child, true) })
+        m.selectItems(group)
+        try apply(.releaseMask)
+        let locked = try #require(m.pageItems.first { $0.id == ids[2] })
+        #expect(locked.locked)
+        #expect(step(f) { m.setLocked(locked, false) })
+        #expect(try pagesJSON(f) == grouped)
+        #expect(f.document.state.layers.map(\.id) == layers)
+    }
+}
+
+extension LayoutItemsTreeTests {
+    @Test func inspectorUsesTheEngineOutlineForEveryShape() throws {
+        for tool in [LayoutTool.ellipse, .star, .polygon, .line] {
+            let (f, ids) = try fixture("outline-" + tool.rawValue)
+            defer { f.document.close() }
+            let m = f.model
+            #expect(m.chooseTool(tool))
+            m.beginShape(at: f.geometry.viewPoint(CGPoint(x: 120, y: 118)))
+            m.dragShape(to: f.geometry.viewPoint(CGPoint(x: 180, y: 180)), shift: false)
+            #expect(step(f) { m.finishShape() })
+            let child = try #require(m.selection.items.first)
+            #expect(child.canClip == (tool != .line))
+            #expect(m.chooseTool(.select))
+            m.selectItems([ids[0], child.id])
+            let scope = try #require(m.pathScope)
+            #expect(scope.operands)
+            #expect(scope.closedOperands == (tool != .line))
+            let operation: StudioPathAction = tool == .line ? .compound("nonzero") : .boolean("union")
+            #expect(step(f) { m.applyPathAction(operation, scope: scope) })
+            #expect(m.selection.items.first?.kind == .path)
+        }
+    }
+}

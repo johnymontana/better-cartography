@@ -1,0 +1,1 @@
+- Press ⌘2 for Drawing Board on the live map. Pan, label and anchor tools move around your selection or dock above it. Check map precision and press ⌘1 to return to the same work.
