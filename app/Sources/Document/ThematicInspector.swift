@@ -73,6 +73,24 @@ struct ThematicReport: Decodable {
     let sizes: MagnitudeReport?
     let membershipChanges: Int?
     let affectedLegends: [String]
+    let members: [[Int64]]?
+    let legends: [Legend]
+    struct Legend: Decodable, Identifiable {
+        struct Row: Decodable {
+            let rule: Int
+            let label, source: String
+            let hidden: Bool
+        }
+        let id, name, page: String
+        let entries: [Row]
+        let orphans: Int
+        let error: String?
+    }
+    var reconciles: Bool {
+        classes.count == summary.counts.count && (members == nil || members?.map(\.count) == summary.counts) &&
+        summary.counts.reduce(0, +) + summary.excluded == summary.rows &&
+        summary.nulls + summary.invalid + summary.nonFinite + summary.zeroDenominators == summary.excluded
+    }
 }
 
 @MainActor @Observable
@@ -88,6 +106,17 @@ final class ThematicInspectorModel {
     private(set) var revision: UInt64?
     private(set) var saved: ThematicReport.Summary?
     private(set) var report: ThematicReport?
+    var highlighted: String?
+    var legendID: String?
+    var current: Bool {
+        guard let revision else { return false }
+        return revision == document.state.revision && !owner.isClosed() &&
+            owner.incarnationId() == document.engine.documentLifecycleControl().incarnationId() &&
+            document.state.selectedLayerID == layerID
+    }
+    var mayApply: Bool {
+        current && !document.state.isLocked(layerID) && report?.reconciles == true
+    }
     private(set) var savedSizes: MagnitudeReport?
     var probe = "0, 1, 4, null" { didSet { measured = [] } }
     private(set) var measured: [MagnitudeEntry] = []
@@ -195,6 +224,7 @@ final class ThematicInspectorModel {
         operation?.cancel()
         operation = nil
         report = nil
+        highlighted = nil
     }
 
     @discardableResult
@@ -210,7 +240,12 @@ final class ThematicInspectorModel {
                 try work.prepare()
             }, apply: { [self] text in
                 try checkRevision()
-                report = try CatalogJSON.decode(ThematicReport.self, from: text)
+                let result = try CatalogJSON.decode(ThematicReport.self, from: text)
+                guard result.reconciles else {
+                    throw EngineError.Failed(message: "The class totals do not match the source rows. Reload and preview again.")
+                }
+                report = result
+                if !result.legends.contains(where: { $0.id == legendID }) { legendID = nil }
             }, failure: { [self] error in
                 operation = nil
                 message = tableErrorMessage(error)
@@ -221,6 +256,10 @@ final class ThematicInspectorModel {
     @discardableResult
     func commit(detach: Bool = false) -> Bool {
         guard let revision, detach ? saved != nil : report != nil else { return false }
+        guard current, !document.state.isLocked(layerID) else {
+            message = current ? "Unlock the layer or its group in Layers before editing." : "Layer or document changed. Reopen the classification."
+            return false
+        }
         let action = detach ? "Detach Classification" : "Apply Thematic Classification"
         let changed = document.performScopedEngineEdit(action, expectedHistory: owner, onError: { [self] in
             message = tableErrorMessage($0)
@@ -243,50 +282,85 @@ struct ThematicInspector: View {
         model.document.state.layers.first(where: { $0.id == model.layerID })?.name ?? "No layer selected"
     }
 
+    @State private var pendingPreset: SavedThematicPreset?
+    @State private var presetField = ""
+    @State private var presetDivisor = ""
+    @State private var presetPolicy = "fixed"
+    @State private var panel = Panel.values
+    private enum Panel: String, CaseIterable { case values = "Values", symbols = "Symbols", presets = "Presets" }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Thematic Classification").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            Text(layerName).font(.headline)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    ThematicAssistant(model: model).disabled(model.revision == nil)
-                    controls.disabled(model.revision == nil)
-                    if model.draft.recipe.method != "categorical" || model.draft.magnitude.enabled {
-                        MagnitudeControls(draft: $model.draft.magnitude)
-                    }
-                    if let report = model.report { review(report) }
-                    else if let saved = model.saved {
-                        Text("Fixed breaks • \(saved.domain) • \(saved.rows) rows at last classification")
-                        if let sizes = model.savedSizes { MagnitudeReadout(report: sizes) }
-                        Text("Preview to review the draft. Detach to edit generated rules directly.").foregroundStyle(.secondary)
-                    }
-                    if model.savedSizes != nil {
-                        Divider()
-                        Text("Inspect the saved mapping").font(.headline)
-                        HStack {
-                            TextField("Normalized values or null", text: $model.probe)
-                            Button("Check Sizes") { model.inspectSizes() }
-                        }
-                        MagnitudeEntries(entries: model.measured)
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading)
+            HStack {
+                Text("Thematic Classification").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Label(layerName, systemImage: "square.3.layers.3d").lineLimit(1).truncationMode(.middle)
+                Text("Whole layer").foregroundStyle(.secondary)
             }
-            if let message = model.message { Text(message).foregroundStyle(.red).textSelection(.enabled) }
+            Divider()
+            HStack(alignment: .top, spacing: 15) {
+                VStack(spacing: 12) {
+                    Picker("Classification settings", selection: $panel) {
+                        ForEach(Panel.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.segmented).labelsHidden()
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            switch panel {
+                            case .values:
+                                controls
+                                if model.draft.recipe.fixedDomain != nil {
+                                    Button("Edit Fixed Domain in Presets") { panel = .presets }
+                                }
+                            case .symbols:
+                                Form { ThematicRampPicker(model: model) }
+                                Divider()
+                                if model.draft.recipe.method != "categorical" || model.draft.magnitude.enabled {
+                                    MagnitudeControls(draft: $model.draft.magnitude)
+                                }
+                                if model.savedSizes != nil {
+                                    Text("Inspect saved sizes").font(.headline)
+                                    TextField("Normalized values or null", text: $model.probe)
+                                    Button("Check Sizes") { model.inspectSizes() }
+                                    MagnitudeEntries(entries: model.measured)
+                                }
+                            case .presets:
+                                ThematicAssistant(model: model, pending: $pendingPreset, field: $presetField,
+                                                  denominator: $presetDivisor, policy: $presetPolicy)
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(3)
+                    }
+                    .id(panel)
+                    .disabled(model.revision == nil)
+                }.frame(width: 334)
+                Divider()
+                if let report = model.report, model.current {
+                    ClassificationReview(model: model, report: report)
+                } else {
+                    emptyReview
+                }
+            }
+            Divider()
+            if let explanation {
+                ScrollView {
+                    Label(explanation, systemImage: "exclamationmark.triangle")
+                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(height: 40)
+            }
             HStack {
                 Button("Reload") { model.reload() }
-                if model.saved != nil { Button("Detach Rules") { model.commit(detach: true) } }
+                if model.saved != nil { Button("Detach Rules") { model.commit(detach: true) }.disabled(!model.current) }
                 Spacer()
                 if model.request.isLoading {
                     ProgressView("Classifying…").controlSize(.small)
                     Button("Stop") { model.cancel() }
                 } else {
-                    Button("Preview") { model.preview() }.disabled(model.revision == nil)
+                    Button("Preview") { model.preview() }.disabled(!model.current)
                         .keyboardShortcut("p", modifiers: [.command, .shift])
                 }
-                Button("Apply") { model.commit() }.disabled(model.report == nil).keyboardShortcut(.return, modifiers: .command)
+                Button("Apply") { model.commit() }.disabled(!model.mayApply).keyboardShortcut(.return, modifiers: .command)
                 Button("Done") { model.host?.dismiss(nil) }.keyboardShortcut(.cancelAction)
             }
-        }.padding(20).frame(width: 620, height: 620)
+        }.padding(18).frame(width: 766, height: sheetHeight)
             .onDisappear {
                 model.cancel()
                 model.catalogRequest.cancel()
@@ -301,6 +375,11 @@ struct ThematicInspector: View {
             }
     }
 
+    private var sheetHeight: CGFloat {
+        let available = model.document.windowForSheet?.contentLayoutRect.height ?? 600
+        return min(586, max(400, available - 20))
+    }
+
     private func announce(_ text: String) {
         guard let view = model.host?.view else { return }
         NSAccessibility.post(element: view, notification: .announcementRequested,
@@ -310,62 +389,58 @@ struct ThematicInspector: View {
     private var controls: some View {
         Form {
             ThematicFieldPicker(label: "Value field", fields: model.catalog?.fields ?? [], sql: $model.draft.recipe.valueSql)
-            TextField("Field or SQL expression", text: $model.draft.recipe.valueSql, prompt: Text("e.g. \"population\""))
+            TextField("Value SQL", text: $model.draft.recipe.valueSql, prompt: Text("e.g. \"population\""))
             Picker("Method", selection: $model.draft.recipe.method) {
                 Text("Categories").tag("categorical")
                 Text("Manual breaks").tag("manual")
                 Text("Equal intervals").tag("equal_interval")
                 Text("Quantiles").tag("quantile")
-                Text("Natural breaks (Fisher–Jenks)").tag("natural_breaks")
+                Text("Natural breaks").tag("natural_breaks").help("Fisher–Jenks")
             }.disabled(model.draft.recipe.fixedDomain != nil)
             let categories = model.draft.recipe.method == "categorical"
             Stepper("\(categories ? "Category limit" : "Classes") · \(model.draft.recipe.classes)",
                     value: $model.draft.recipe.classes, in: 1...24).disabled(model.draft.recipe.fixedDomain != nil)
             if model.draft.recipe.method == "manual" {
-                TextField("Inclusive lower bounds", text: $model.draft.cuts, prompt: Text("One fewer than classes, comma-separated"))
+                TextField("Lower bounds", text: $model.draft.cuts, prompt: Text("Separate with commas"))
+                    .help("Enter inclusive lower bounds, one fewer than the number of classes.")
                     .disabled(model.draft.recipe.fixedDomain != nil)
             }
             if !categories {
-                Toggle("Per square kilometre using the document measurement policy", isOn: $model.draft.recipe.perSquareKm)
+                Toggle("Per square kilometre", isOn: $model.draft.recipe.perSquareKm)
+                    .help("Normalize area using the document measurement policy.")
                 if !model.draft.recipe.perSquareKm {
-                    ThematicFieldPicker(label: "Denominator field", fields: model.catalog?.fields ?? [], sql: $model.draft.denominator)
-                    TextField("Denominator SQL", text: $model.draft.denominator, prompt: Text("Optional"))
+                    ThematicFieldPicker(label: "Denominator", fields: model.catalog?.fields ?? [], sql: $model.draft.denominator)
+                    TextField("Divisor SQL", text: $model.draft.denominator, prompt: Text("Optional"))
                 }
                 TextField("Units", text: $model.draft.recipe.units, prompt: Text("Optional label suffix"))
             }
-            ThematicRampPicker(model: model)
         }
     }
 
-    private func review(_ review: ThematicReport) -> some View {
-        let s = review.summary
-        return VStack(alignment: .leading, spacing: 5) {
-            Text("Preview • \(s.domain) • \(s.rows) rows").font(.headline)
-            Text("\(layerName) • \(s.rows - s.excluded) classified • \(review.classes.count) classes • \(model.draft.recipe.units.isEmpty ? "No units specified" : model.draft.recipe.units)")
-            if s.excluded > 0 { Text("Excluded values use the missing or invalid style.").foregroundStyle(.orange) }
-            if s.counts.contains(0) { Text("Some classes are empty. Review the domain.").foregroundStyle(.orange) }
-            if model.draft.recipe.method != "categorical" && review.classes.count < model.draft.recipe.classes {
-                Text("Tied cuts or a constant range reduced the class count.").foregroundStyle(.orange)
+    private var explanation: String? {
+        if model.revision != nil && !model.current { return "The target changed. Reselect the layer and reopen Thematic Classification." }
+        if let message = model.message { return message }
+        if model.document.state.isLocked(model.layerID) { return "Unlock this layer or its group in Layers to apply changes." }
+        return nil
+    }
+
+    @ViewBuilder private var emptyReview: some View {
+        if let saved = model.saved, model.current {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("At last classification", systemImage: "clock").font(.headline)
+                    Text(saved.minimum == nil ? "Categorical" : "Source range · \(saved.domain)")
+                    Text("\(saved.rows) source rows · \(saved.excluded) excluded")
+                    Text("Class counts · " + saved.counts.map(String.init).joined(separator: ", ")).monospacedDigit()
+                    if let sizes = model.savedSizes { MagnitudeReadout(report: sizes) }
+                    Text("Preview to compare a new classification. Detach Rules to edit generated symbols individually.")
+                        .foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, alignment: .leading)
             }
-            if let previous = review.previous {
-                Text("Prior domain • \(previous.domain)")
-                if let changed = review.membershipChanges { Text("\(changed) rows change class.") }
-                else { Text("Input changed. Class memberships cannot be directly compared.") }
-            }
-            Text("\(s.excluded) excluded • \(s.nulls) null • \(s.invalid) invalid • \(s.nonFinite) nonfinite • \(s.zeroDenominators) zero divisors • \(s.negative) negative")
-            if !s.histogram.isEmpty {
-                ThematicHistogram(counts: s.histogram)
-            }
-            ForEach(review.classes.indices, id: \.self) { index in
-                let entry = review.classes[index]
-                HStack {
-                    Rectangle().fill(thematicColor(entry.color)).frame(width: 22, height: 12).accessibilityHidden(true)
-                    Text("\(entry.label) · \(s.counts[index]) features · \(entry.color)")
-                }
-            }
-            if let sizes = review.sizes { MagnitudeReadout(report: sizes) }
-            Text("Legends affected • \(review.affectedLegends.isEmpty ? "None" : review.affectedLegends.joined(separator: ", "))")
-        }.textSelection(.enabled)
+        } else {
+            ContentUnavailableView("Review the distribution", systemImage: "chart.bar.xaxis",
+                description: Text("Choose a field or expression, then Preview to compare classes with a page legend."))
+        }
     }
 }
 
