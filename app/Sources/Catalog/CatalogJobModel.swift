@@ -1,9 +1,7 @@
 // Better Cartography — proprietary, see app/LICENSE.
-import CartoAgent
 import CartoEngine
 import Foundation
 import Observation
-import Synchronization
 
 /// The document's catalog acquisition jobs (#336), for the toolbar pill and
 /// the job card. It keeps the engine's records as they arrive; Cancel goes
@@ -24,8 +22,6 @@ final class CatalogJobModel {
     }
     private var receipt: Receipt?
     @ObservationIgnored private weak var document: MapDocument?
-    @ObservationIgnored private var subscription: UUID?
-    @ObservationIgnored private var relay: Relay?
     /// The newest event sequence applied per job id. Events reach the main
     /// actor through separate tasks, which need not run in order.
     @ObservationIgnored private var sequences: [String: UInt64] = [:]
@@ -38,39 +34,56 @@ final class CatalogJobModel {
 
     // Bind the source and checklist to the job launched from this plan.
     // Changing selection must not turn an offline import into a download.
-    private var launch: (id: String, source: NetworkJobPresentation.Source, stages: [String])?
+    private struct Launch {
+        let operation: String
+        let source: NetworkJobPresentation.Source
+        let stages: [String]
+    }
+    private var launches: [String: Launch] = [:]
 
     func rememberLaunch(_ id: String, plan: CatalogAcquisitionPlan) {
         let source: NetworkJobPresentation.Source = plan.providerId == "osm-local" ? .localFiles
             : (plan.usesBundledSolent ? .bundled : .network)
-        launch = (id, source, plan.stages.map(\.rawValue))
+        launches[id] = Launch(operation: NetworkJobPresentation.operationID, source: source,
+                              stages: plan.stages.map(\.rawValue))
+    }
+
+    func rememberRecipeLaunch(_ id: String, plan: CatalogRecipePlan) {
+        // Match the engine's runnable roles. A missing or omitted download
+        // cannot turn a group of saved layers into a network transfer.
+        let saved = plan.roles.contains { $0.local != nil }
+        let downloads = plan.roles.contains { $0.missing == nil && $0.plan != nil }
+        launches[id] = Launch(operation: NetworkJobPresentation.recipeOperationID,
+                              source: saved && !downloads ? .savedLayers : .network,
+                              stages: plan.stages)
+    }
+
+    private func launch(for record: JobRecord) -> Launch? {
+        guard let launch = launches[record.id], launch.operation == record.operationId else { return nil }
+        return launch
+    }
+
+    func source(for record: JobRecord) -> NetworkJobPresentation.Source {
+        if record.operationId == NetworkJobPresentation.operationID,
+           record.id == last?.id, receipt?.snapshot.providerId == "osm-local" { return .localFiles }
+        return launch(for: record)?.source ?? .network
     }
 
     func presentation(for record: JobRecord, stages: [String]) -> NetworkJobPresentation? {
-        let acquisition = record.operationId == NetworkJobPresentation.operationID
-        let current = acquisition && record.id == launch?.id ? launch : nil
-        let restored = acquisition && record.id == last?.id && receipt?.snapshot.providerId == "osm-local"
-        return NetworkJobPresentation(record: record, stages: current?.stages ?? stages,
-                                      source: restored ? .localFiles : (current?.source ?? .network))
+        NetworkJobPresentation(record: record, stages: launch(for: record)?.stages ?? stages, source: source(for: record))
     }
 
-    /// Follow the engine's job events, then read its current jobs, so a job
-    /// that ends between the two is still seen. Called by the pill and the
-    /// card when they appear; idempotent.
-    func attach() {
-        guard let document, subscription == nil, let bridge = document.agentJobBridge else { return }
-        let relay = Relay { [weak self] sequence, record in
-            Task { @MainActor in self?.observe(record, sequence: sequence) }
-        }
-        self.relay = relay
-        subscription = bridge.add(observer: relay)
-        for record in document.engine.jobList() { observe(record) }
-    }
+    /// Activity owns the single document registration and updates the
+    /// catalog projection from that same journal-free snapshot.
+    func attach() { document?.studioActivity.attach() }
 
     func detach() {
-        if let subscription { document?.agentJobBridge?.removeObserver(subscription) }
-        subscription = nil
-        relay = nil
+        sequences.removeAll()
+        ended.removeAll()
+        launches.removeAll()
+        receipt = nil
+        live = nil
+        last = nil
     }
 
     /// Keep the slots distinct. On the first Stop the same job ID moves
@@ -106,17 +119,20 @@ final class CatalogJobModel {
         let status = await Task.detached(priority: .utility) {
             try? CatalogJSON.decode(CatalogTransferStatus.self, from: engine.catalogTransferStatus(planId: id))
         }.value
-        guard let status,
+        guard last?.id == job.id, let status,
               status.verifiedDelivery(plan: id, job: job.id, role: receipt.snapshot.datasetId,
                                       revision: engine.revision(), acceptedJobs: []) != nil,
               !Task.isCancelled else { return nil }
         return status
     }
 
-    /// Cancel the running acquisition through the engine's registry.
-    func cancel() {
-        guard let document, let live, live.state == .queued || live.state == .running else { return }
-        _ = try? document.engine.cancelJob(jobId: live.id)
+    /// Stop the displayed job through its Studio owner, which also records
+    /// a late Stop when publication wins the race.
+    func cancel(id: String) {
+        guard let document, let live, live.id == id, !live.cancelRequested,
+              live.state == .queued || live.state == .running,
+              let job = document.studioActivity.active.first(where: { $0.id == id }) else { return }
+        document.studioActivity.stop(job)
     }
 
     /// Apply `record`. An event (`sequence` set) older than one already
@@ -139,24 +155,13 @@ final class CatalogJobModel {
             ended.insert(record.id)
             sequences[record.id] = nil
             if live?.id == record.id || live == nil { live = nil }
+            if let previous = last?.id { launches[previous] = nil }
             receipt = nil
             if operation == NetworkJobPresentation.operationID, record.state == .completed, let json = record.resultJson {
                 receipt = try? CatalogJSON.decode(Receipt.self, from: json)
             }
             last = record
             if let document { document.activeChat?.workflowJob(record, document: document) }
-        }
-    }
-
-    /// Hears the engine's job events on the engine's thread and hands them
-    /// to the main actor; it never calls the engine.
-    private final class Relay: JobObserver, Sendable {
-        let forward: @Sendable (UInt64, JobRecord) -> Void
-        init(_ forward: @escaping @Sendable (UInt64, JobRecord) -> Void) { self.forward = forward }
-        func jobChanged(event: JobEvent) {
-            guard let operation = event.job.operationId,
-                  NetworkJobPresentation.operationIDs.contains(operation) else { return }
-            forward(event.sequence, event.job)
         }
     }
 }

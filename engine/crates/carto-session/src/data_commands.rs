@@ -376,6 +376,37 @@ impl Drop for ColumnSnapshot {
     }
 }
 
+/// Keep a reviewed per-feature value table alive exactly as long as
+/// its history command. All edits use the standard column implementations.
+#[derive(Debug)]
+pub(crate) struct ReviewedCalculation {
+    pub(crate) inner: Box<dyn Command>,
+    pub(crate) link: DataLink,
+    pub(crate) values: String,
+}
+impl Command for ReviewedCalculation {
+    fn changes(&self) -> ChangeSet {
+        self.inner.changes()
+    }
+    fn label(&self) -> String {
+        self.inner.label()
+    }
+    fn touches_data(&self) -> bool {
+        true
+    }
+    fn apply(&mut self, p: &mut Project) -> Result<(), CommandError> {
+        self.inner.apply(p)
+    }
+    fn revert(&mut self, p: &mut Project) -> Result<(), CommandError> {
+        self.inner.revert(p)
+    }
+}
+impl Drop for ReviewedCalculation {
+    fn drop(&mut self) {
+        drop_backup(&self.link, &self.values);
+    }
+}
+
 /// A compensating restore owns both its Undo backup and a separate copy
 /// of the original values. Redo therefore survives eviction of the
 /// change-set ledger entry and its snapshot.

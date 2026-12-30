@@ -48,8 +48,10 @@ pub use tiles::{
 mod capability_tests;
 #[cfg(test)]
 mod import_tests;
+mod stroke_width;
 mod style;
 mod table;
+mod table_review;
 pub use raster::*;
 mod jobs;
 pub use jobs::*;
@@ -1409,6 +1411,11 @@ impl Engine {
     /// The map CRS, e.g. `EPSG:3857`.
     pub fn crs(&self) -> String {
         self.session.lock().map(|s| s.crs()).unwrap_or_default()
+    }
+
+    /// Map axis units from the local CRS definition. Takes no session lock.
+    pub fn horizontal_unit(&self, crs: String) -> Option<String> {
+        carto_session::horizontal_unit(&crs)
     }
 
     /// The projection picker's search (#26): CRSs of the PROJ database
@@ -2913,6 +2920,22 @@ mod tests {
     /// The projection picker's path (#26): search, suggestions, and a
     /// preview that leaves the project alone; an invalid CRS throws the
     /// message `set_crs` would.
+    #[test]
+    fn map_axis_unit_matches_the_crs_without_changing_the_project() {
+        let engine = Engine::new();
+        let before = engine.revision();
+        for (code, unit) in [
+            ("EPSG:4326", "degree"),
+            ("EPSG:3857", "metre"),
+            ("EPSG:2263", "US survey foot"),
+            ("EPSG:4807", "grad"),
+        ] {
+            assert_eq!(engine.horizontal_unit(code.into()).as_deref(), Some(unit));
+        }
+        assert_eq!(engine.horizontal_unit("invalid".into()), None);
+        assert_eq!(engine.revision(), before);
+    }
+
     #[test]
     fn crs_search_suggest_and_preview_through_the_engine() {
         let engine = Engine::new();
