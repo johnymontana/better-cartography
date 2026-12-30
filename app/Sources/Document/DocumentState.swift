@@ -1,6 +1,7 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import CartoEngine
 import CoreGraphics
+import Foundation
 import Observation
 
 /// Observable mirror of the parts of the engine's project the UI shows.
@@ -81,7 +82,14 @@ final class DocumentState {
     }
     var tableSummary: TableSummary?
     /// The label the Labels tool holds, if any.
-    var selectedLabel: SelectedLabel?
+    var selectedLabel: SelectedLabel? {
+        didSet {
+            if labelClassRequest?.target != selectedLabel { labelClassRequest = nil }
+            if selectedLabel != oldValue { labelPlacement = nil }
+        }
+    }
+    var labelPlacement: LabelPlacementTarget?
+    var labelClassRequest: LabelClassRequest?
     /// The page items selected on the Layout canvas (#849), as art ids, in
     /// the order they were selected. Pushed to the engine as host context
     /// (`selected_art_ids`); the Layout canvas prunes ids whose node is gone.
@@ -192,6 +200,16 @@ final class DocumentState {
         }
         return false
     }
+}
+
+/// One-shot handoff from the live label palette to the style inspector.
+/// The host selection remains feature-scoped.
+struct LabelClassRequest: Equatable {
+    let id = UUID()
+    let target: SelectedLabel
+    let rule, symbol: Int
+    let incarnation: String
+    let revision: Int
 }
 
 /// A label selected with the Labels tool: its layer and feature.
