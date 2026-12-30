@@ -131,6 +131,10 @@ impl Session {
         } else {
             None
         };
+        #[cfg(feature = "mac-smoke")]
+        let at = snapshot
+            .as_ref()
+            .map_or(at, |r| Self::firms_smoke_time(&r.snapshot, at));
         carto_catalog::firms::report(dataset, delivery, at)
             .map_err(|e| invalid("/dataset_id", "range", e))
     }
