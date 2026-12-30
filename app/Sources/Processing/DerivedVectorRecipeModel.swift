@@ -101,8 +101,30 @@ final class DerivedVectorRecipeModel {
     private(set) var repairMode = false
     private(set) var processMode = false
     private(set) var sampleMode = false
-    var sampling = RasterSampleDraft() { didSet { if oldValue != sampling { inputsChanged() } } }
-    var spatial = SpatialOptions() { didSet { if oldValue != spatial { inputsChanged() } } }
+    var sampleBands: [UInt32]?
+    var sampleBandIssue: String? {
+        guard let sampleBands, !sampling.raster.isEmpty, !sampling.band.isEmpty else { return nil }
+        guard !sampleBands.isEmpty else { return "Check the available raster bands." }
+        return sampleBands.map(String.init).contains(sampling.band) ? nil :
+            "Band \(sampling.band) is unavailable. Choose another data band."
+    }
+    var sampling = RasterSampleDraft() {
+        didSet {
+            if oldValue.raster != sampling.raster { sampleBands = nil }
+            if oldValue != sampling || !sameWireInput(oldValue.options, sampling.options) { inputsChanged() }
+        }
+    }
+    var spatial = SpatialOptions() {
+        didSet {
+            // Swift canonical equality can conceal a different SQL literal or field.
+            if oldValue != spatial || !sameWireInput(oldValue.input, spatial.input) { inputsChanged() }
+        }
+    }
+
+    private func sameWireInput<T: Encodable>(_ left: T, _ right: T) -> Bool {
+        guard let a = try? CatalogJSON.encoder.encode(left), let b = try? CatalogJSON.encoder.encode(right) else { return false }
+        return a == b
+    }
     private(set) var inspection: GeometryInspection?
     private(set) var projection: LocalProjection?
     var coverage = false { didSet { if oldValue != coverage { inputsChanged() } } }
@@ -119,6 +141,7 @@ final class DerivedVectorRecipeModel {
         let history: DocumentLifecycleControl
         let revision: UInt64
         let input: DerivedVectorRequest
+        var inspecting = false
     }
     private var review: Review?
     @ObservationIgnored private var listingOwner: (history: DocumentLifecycleControl, revision: UInt64)?
@@ -130,6 +153,14 @@ final class DerivedVectorRecipeModel {
                 projection = nil
                 keyColumn = ""
                 keys = ""
+                useKeys = false
+                // Layer-specific fields must never migrate to another source.
+                spatial.filterField = ""
+                spatial.groups = []
+                spatial.aggregates = []
+                spatial.distance.field = ""
+                spatial.distance.expression = ""
+                if spatial.other == sourceID { spatial.other = "" }
                 inputsChanged()
             }
         }
@@ -142,7 +173,7 @@ final class DerivedVectorRecipeModel {
     var useKeys = false { didSet { if oldValue != useKeys { inputsChanged() } } }
     // Swift String equality folds canonically equivalent keys. The engine keeps them distinct.
     var keys = "" { didSet { if !oldValue.utf8.elementsEqual(keys.utf8) { inputsChanged() } } }
-    var name = "Vector extract" { didSet { if oldValue != name { inputsChanged() } } }
+    var name = "Vector extract" { didSet { if !oldValue.utf8.elementsEqual(name.utf8) { inputsChanged() } } }
 
     init(document: MapDocument) { self.document = document }
 
@@ -173,17 +204,22 @@ final class DerivedVectorRecipeModel {
         document.state.layers.first { $0.id == id }?.name ?? "Missing layer (\(id))"
     }
 
+    var listedKeys: [String] {
+        keys.split(whereSeparator: { $0 == "\n" || $0 == "\r" || $0 == "\r\n" }).map(String.init)
+    }
+
     var input: DerivedVectorRequest? {
         if !resultID.isEmpty { return selected?.request }
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard sources.contains(where: { $0.id == sourceID }), !keyColumn.isEmpty, !title.isEmpty else { return nil }
         // Unicode line and paragraph separators can be literal parts of a diagnostic key.
         // Only split on the control characters excluded by the engine's key contract.
-        let values = useKeys ? keys.split(whereSeparator: {
-            $0 == "\n" || $0 == "\r" || $0 == "\r\n"
-        }).map(String.init) : nil
+        let values = useKeys ? listedKeys : nil
         guard values?.isEmpty != true else { return nil }
-        if processMode, spatial.input == nil || (spatial.needsOther && spatial.other == sourceID) { return nil }
+        if processMode {
+            guard spatial.input != nil else { return nil }
+            if spatial.needsOther, spatial.other == sourceID || !sources.contains(where: { $0.id == spatial.other }) { return nil }
+        }
         if sampleMode, sampling.options == nil || !rasters.contains(where: { $0.id == sampling.raster }) { return nil }
         return DerivedVectorRequest(source: sourceID, keyColumn: keyColumn, keys: values, name: title, replace: nil,
                                     repair: repairMode ? true : nil, process: processMode ? spatial.input : nil,
@@ -213,9 +249,16 @@ final class DerivedVectorRecipeModel {
                     self.sourceID = self.sources.contains { $0.id == layer } ? layer : ""
                 }
             }
-            if self.sourceID.isEmpty {
-                self.sourceID = self.sources.first { $0.id == self.document.state.selectedLayerID }?.id
-                    ?? self.sources.first?.id ?? ""
+            if self.sourceID.isEmpty && self.resultID.isEmpty {
+                if let requested = layer ?? self.document.state.selectedLayerID {
+                    if self.sources.contains(where: { $0.id == requested }) {
+                        self.sourceID = requested
+                    } else {
+                        self.notice = "This input is unavailable for the selected recipe. Choose a source or reopen its recipe from Data."
+                    }
+                } else {
+                    self.sourceID = self.sources.first?.id ?? ""
+                }
             }
         }, failure: { error in
             self.allResults = []
@@ -262,6 +305,11 @@ final class DerivedVectorRecipeModel {
         notice = message
     }
 
+    func stopRecipe() {
+        guard request.isLoading else { return }
+        discard("Stop requested. Any late result will be discarded.")
+    }
+
     func retire() {
         listingOwner = nil
         listing.cancel()
@@ -272,17 +320,18 @@ final class DerivedVectorRecipeModel {
         let engine = document.engine
         return !document.isLocked && !document.terrainRequests.isClosed && !review.history.isClosed()
             && review.history.incarnationId() == engine.documentLifecycleControl().incarnationId()
-            && review.revision == engine.revision() && review.input == input
+            && review.revision == engine.revision()
+            && sameWireInput(Optional(review.input), review.inspecting ? inspectionInput : input)
     }
 
     var canEstimate: Bool {
-        !listing.isLoading && listingError == nil && !request.isLoading && input != nil
+        !listing.isLoading && listingError == nil && !request.isLoading && input != nil && studioBlocker == nil
             && !document.isLocked && !document.terrainRequests.isClosed
     }
 
     @discardableResult
     func checkGeometry() -> Task<Void, Never>? {
-        guard repairMode, canEstimate, let input, document.terrainRequests.register(request) else { return nil }
+        guard canInspect, let input = inspectionInput, document.terrainRequests.register(request) else { return nil }
         let width = Double(tolerance)
         if coverage, width?.isFinite != true || (width ?? -1) < 0 {
             discard("Enter a non-negative gap width in source coordinates.")
@@ -290,7 +339,7 @@ final class DerivedVectorRecipeModel {
         }
         discard()
         let engine = document.engine
-        let review = Review(history: engine.documentLifecycleControl(), revision: engine.revision(), input: input)
+        let review = Review(history: engine.documentLifecycleControl(), revision: engine.revision(), input: input, inspecting: true)
         self.review = review
         do {
             let settings = GeometryInspectionInput(source: input.source, keyColumn: input.keyColumn,
@@ -414,14 +463,17 @@ final class DerivedVectorRecipeModel {
     }
 
     var canApply: Bool {
-        !request.isLoading && preview?.conflicts.isEmpty == true && !document.isLocked
-            && !document.terrainRequests.isClosed
+        guard let preview, let review, !review.inspecting, !request.isLoading,
+              preview.conflicts.isEmpty, preview.revision == review.revision,
+              work?.job != nil, current(review) else { return false }
+        return preview.request.replace.map { !document.state.isLocked($0) } ?? true
     }
 
     @discardableResult
     func apply() -> Bool {
-        guard canApply, let review, let job = work?.job else { return false }
+        guard let review, let job = work?.job else { return false }
         guard current(review) else { mapChanged(); return false }
+        guard canApply else { return false }
         let replacing = review.input.replace != nil
         var layerID = ""
         let action = sampleMode ? "Sample Raster at Points" : processMode ? "Prepare Vector Layer" :
