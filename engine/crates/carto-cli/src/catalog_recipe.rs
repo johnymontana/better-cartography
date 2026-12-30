@@ -195,16 +195,19 @@ pub(crate) fn run(
                 session.run_recipe(plan, JobRequest::default(), AcquisitionOptions::default());
             session.set_job_observer(None);
             let outcome = result.context("adding the basemap")?.into_new()?;
+            // Stream progress, but hold all role and group receipts until
+            // the package containing the basemap has been saved.
+            let mut receipts = Vec::new();
             if json {
                 let record = session
                     .job_record(outcome.job_id.as_str())
                     .context("the job's record")?;
-                sink(serde_json::to_string(
+                receipts.push(serde_json::to_string(
                     &serde_json::json!({"job": record, "outcome": outcome}),
                 )?);
             } else {
                 for role in &outcome.roles {
-                    sink(match role.status {
+                    receipts.push(match role.status {
                         RoleStatus::Added => format!(
                             "added {} {}",
                             role.role,
@@ -224,12 +227,15 @@ pub(crate) fn run(
                         RoleStatus::NotRun => format!("not run {}", role.role),
                     });
                 }
-                sink(format!(
+                receipts.push(format!(
                     "group {} “{}”",
                     outcome.group_id, outcome.group_name
                 ));
             }
             crate::save_cli_session(&mut session, &package, events)?;
+            for line in receipts {
+                sink(line);
+            }
             Ok(())
         }
     }
