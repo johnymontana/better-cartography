@@ -29,6 +29,21 @@ struct CatalogRecipeCard: View {
             Button("Customize sources…") { model.edit(); model.customizing = true }
                 .accessibilityLabel("Customize sources")
             if let reason = model.jobFailure { Text(reason).font(.caption).foregroundStyle(.orange) }
+            if let plan = model.plan {
+                Text(plan.roles.map(\.title).joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+                if !plan.missingRoles.isEmpty {
+                    Label("\(plan.missingRoles.count) unavailable roles", systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                }
+                let prior = plan.roles.filter { !model.inventory.matching($0.datasetId).isEmpty }.count
+                if prior > 0 {
+                    Text("\(prior) sources already appear in this map").font(.caption.weight(.medium))
+                }
+            }
+            Button("Review Basemap…") { model.review(); model.reviewing = true }
+                .disabled(model.plan == nil || model.isPlanning)
+                .help("Inspect roles, existing coverage and transfers before adding")
             if let plan = model.activePlan {
                 CatalogJobCard(model: model.document.catalogJobs, stages: plan.stages,
                                operations: [NetworkJobPresentation.recipeOperationID])

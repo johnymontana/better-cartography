@@ -22,7 +22,7 @@ extension MapWindowController {
         }
     }
 
-    private func openActivity(_ job: StudioJob?) {
+    func openActivity(_ job: StudioJob?) {
         guard let document = inspector?.document, !document.engine.documentLifecycleControl().isClosed(),
               window?.attachedSheet == nil else { return }
         activityPopover.performClose(nil)
@@ -32,21 +32,20 @@ extension MapWindowController {
             guard canChangeStudioPresentation() else { return }
             switch review {
             case .source(let id):
-                guard let layer = document.state.layers.first(where: { $0.id == id }) else { return }
-                let tab: MapInspectorTab = layer.kind == "terrain" ? .data : .style
-                showInspector(tab: tab)
-                guard studio.mode == .workbench, !isCatalogVisible, !isProcessingVisible,
-                      !isLayoutVisible, inspector?.selectedTab == tab else { return }
-                document.state.selectedLayerIDs = [id]
+                document.inspectStudioSource(id)
             case .dataset(let inputs):
                 showCatalog()
-                if isCatalogVisible { catalogWorkspace?.model.review(inputs) }
+                if isCatalogVisible {
+                    catalogWorkspace?.model.review(inputs)
+                    presentCatalogInspector()
+                }
             case .recipe(let request):
                 showCatalog()
                 guard isCatalogVisible, let workspace = catalogWorkspace else { return }
                 workspace.model.browse(.suggested)
                 workspace.model.chooseArea(request.area)
                 workspace.recipes.restore(request)
+                workspace.recipes.reviewing = true
             }
             return
         }
@@ -146,6 +145,7 @@ private struct StudioActivityView: View {
     private func row(_ job: StudioJob) -> some View {
         let activity = document.studioActivity
         let preview = activity.hasPreview(job)
+        let transfer = document.catalogJobs.transfers[job.id]
         let action = preview ? "Discard" : "Stop"
         return HStack(alignment: .top, spacing: 10) {
             Image(systemName: job.symbol)
@@ -156,6 +156,38 @@ private struct StudioActivityView: View {
                 Text(job.category + " · " + (preview ? "Prepared for review" : job.detail))
                     .font(.callout).foregroundStyle(.secondary).monospacedDigit()
                     .fixedSize(horizontal: false, vertical: true)
+                if let transfer {
+                    let plan = transfer.plan
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("\(plan.layerName) · \(CatalogText.release(plan.release))")
+                        Text(CatalogText.bounds(plan.area.bounds))
+                        Text("\(plan.destination.destinationHost) · \(CatalogText.credential(plan.credential))")
+                        Text("Planned · " + CatalogText.estimate(plan.estimates.downloadBytes, unit: CatalogText.bytes))
+                        Text(CatalogText.licence(plan.licence))
+                        DisclosureGroup("Submitted Plan") {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(transfer.offer.effects)
+                                Text("Provider fees · \(transfer.offer.fees ?? "Unknown")")
+                                if let credit = plan.attribution { Text("Credit · \(credit)") }
+                                let lines = CatalogPlanForm.lines(plan,
+                                    attributionRequired: transfer.offer.attributionRequired,
+                                    isRaster: transfer.offer.raster)
+                                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in Text(line) }
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        if let id = transfer.layerID {
+                            if document.state.layers.contains(where: { $0.id == id }) {
+                                Button("Inspect Added Source") {
+                                    guard activity.contains(job) else { return }
+                                    close()
+                                    document.inspectStudioSource(id)
+                                }.buttonStyle(.link)
+                            } else {
+                                Text("Layer unavailable in this map")
+                            }
+                        }
+                    }.font(.caption).fixedSize(horizontal: false, vertical: true)
+                }
                 if job.needsReview {
                     ForEach(job.published, id: \.self) { path in
                         Text("Published · " + path).font(.caption).textSelection(.enabled)
@@ -172,7 +204,7 @@ private struct StudioActivityView: View {
                 if let failure = activity.stopErrors[job.id] {
                     Text(failure).font(.callout).foregroundStyle(.red)
                 }
-                if job.canStop || job.needsReview || job.state == .cancelled {
+                if job.canStop || job.needsReview || job.state == .cancelled || transfer != nil {
                     HStack {
                         if job.canStop {
                             Button(action) { activity.stop(job) }
