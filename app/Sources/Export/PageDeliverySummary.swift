@@ -43,13 +43,14 @@ struct PageExportFirstFrame: NSViewRepresentable {
 
 struct PageDeliverySummary: View {
     let settings: PagePrintSettings
+    let names: [String: String]
     let reviewed: PagePrintReport?
 
     private var scope: String {
         switch settings.pages.type {
         case "all": return "All pages"
         case "first": return "First page"
-        default: return settings.pages.page_ids?.joined(separator: ", ") ?? "No pages"
+        default: return settings.pages.page_ids?.map { names[$0] ?? "Page unavailable" }.joined(separator: ", ") ?? "No pages"
         }
     }
 
@@ -57,7 +58,7 @@ struct PageDeliverySummary: View {
         VStack(alignment: .leading, spacing: 5) {
             LabeledContent("Scope", value: scope)
             if let profile = settings.profile {
-                LabeledContent("Output intent", value: profile.reference ?? (profile.type == "fogra39" ? "FOGRA39" : "Document CMYK"))
+                LabeledContent("Requested profile", value: profile.reference ?? (profile.type == "fogra39" ? "FOGRA39" : "Document CMYK"))
             }
             if let fonts = settings.fonts {
                 LabeledContent("Fonts", value: fonts.replacingOccurrences(of: "_", with: " ").capitalized)
@@ -73,5 +74,33 @@ struct PageDeliverySummary: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// Autosave can arrive inside an AppKit file activity. Resume its original
+/// continuation on the main actor, without scheduling another file activity.
+@MainActor
+final class PrintInspections {
+    private var readers = 0
+    private var waiting: [() -> Void] = []
+    var isReading: Bool { readers > 0 }
+
+    func begin() { readers += 1 }
+    func finish() {
+        readers -= 1
+        guard readers == 0 else { return }
+        let callbacks = waiting
+        waiting.removeAll()
+        for resume in callbacks { resume() }
+    }
+
+    func afterReading(_ action: @escaping () -> Void) -> Bool {
+        guard isReading else { return false }
+        let interval = PageExportTiming.start("Autosave waiting for print review")
+        waiting.append {
+            PageExportTiming.end("Autosave waiting for print review", interval)
+            action()
+        }
+        return true
     }
 }

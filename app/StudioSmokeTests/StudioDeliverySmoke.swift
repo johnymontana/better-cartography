@@ -81,9 +81,13 @@ extension StudioSmokeTests {
         try await wait { runner.canExport }
         let next = try XCTUnwrap(runner.destinationAdmission)
         var saved: Result<Void, Error>?
+        doc.printInspections.begin()
         doc.save(to: file, ofType: type, for: .autosaveInPlaceOperation) { error in
             saved = error.map { .failure($0) } ?? .success(())
         }
+        try await ui.settle()
+        XCTAssertNil(saved)
+        doc.printInspections.finish()
         await runner.destinationChosen(url, admission: next)
         try await wait { !runner.isRunning && saved != nil }
         try XCTUnwrap(saved).get()

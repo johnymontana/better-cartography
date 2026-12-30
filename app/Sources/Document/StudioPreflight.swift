@@ -29,7 +29,7 @@ final class StudioPreflight {
     var key: PagePrintKey { review.current(choices) }
     var report: PagePrintReport? {
         guard !observing, observationFailure == nil, review.key == key, !review.owner.isClosed(),
-              review.engine.revision() == key.documentRevision else { return nil }
+              review.report?.preflight.revision == key.documentRevision else { return nil }
         return review.report
     }
     var finding: PrintFinding? {
@@ -60,9 +60,8 @@ final class StudioPreflight {
         }
         guard id == request, !Task.isCancelled, !review.owner.isClosed() else { return }
         observing = false
-        guard force || report == nil else { return }
         let wanted = key
-        await review.read(wanted)
+        if force || report == nil { await review.read(wanted) }
         guard id == request, !Task.isCancelled, wanted == key, let rows = report?.preflight.findings else { return }
         notice = nil
         guard !rows.isEmpty else { index = 0; return }
@@ -228,7 +227,7 @@ private struct StudioPreflightPanel: View {
             Text("\(report.page_ids.count) pages · Rev. \(report.preflight.revision)").font(.headline)
             Text(scope).foregroundStyle(.secondary).textSelection(.enabled)
             if let profile = report.settings.preset.profile {
-                Text("Output intent · " + (profile.reference ?? profile.type.replacingOccurrences(of: "_", with: " ")))
+                Text("Requested profile · " + (profile.reference ?? profile.type.replacingOccurrences(of: "_", with: " ")))
             }
             HStack {
                 Label("\(errors) blocking", systemImage: "xmark.octagon")

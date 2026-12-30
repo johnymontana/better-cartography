@@ -29,14 +29,20 @@ extension MapWindowController {
         // The page fields register in the document's pending edits: an
         // unfinished one is never exported or dropped.
         if inspector?.hasPendingEdits == true { refuse("Layout"); return }
+        let reviewed = studio.review?.check
+        if reviewed?.review.owner.isClosed() == true || reviewed?.observationFailure != nil {
+            refuse("stalePrint")
+            return
+        }
+        if document.printInspections.isReading || reviewed?.review.loading == true ||
+            reviewed?.acting == true || reviewed?.observing == true {
+            refuse("checkingPrint")
+            return
+        }
+        clearRefusal()
         do { try document.flushPendingDocumentEdits() }
         catch { document.presentError(error); return }
         guard let presenter = window?.contentViewController else { return }
-        let reviewed = studio.review?.check
-        if let reviewed, reviewed.review.owner.isClosed() || reviewed.acting || reviewed.observing {
-            refuse("Preflight")
-            return
-        }
         let runner = PageExportRunner(
             engine: document.engine,
             documentName: Self.exportName(of: document),

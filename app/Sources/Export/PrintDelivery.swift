@@ -124,6 +124,9 @@ final class PagePrintReview {
         do {
             try await Task.sleep(for: .milliseconds(120))
             let engine = self.engine, owner = self.owner
+            let inspections = document?.printInspections
+            inspections?.begin()
+            defer { inspections?.finish() }
             let started = PageExportTiming.start("Inspect print settings")
             defer { PageExportTiming.end("Inspect print settings", started) }
             let options = try await Task.detached(priority: .userInitiated) {
@@ -221,11 +224,18 @@ struct PrintDeliveryPanel: View {
                     Button("Edit a copy") { runner.editCopy(stored.preset) }
                     if stored.stored { Button("Remove") { review.save(remove: true, at: key) } }
                 }
-                PageDeliverySummary(settings: stored.preset, reviewed: review.key == key ? review.report : nil)
+                PageDeliverySummary(settings: stored.preset, names: runner.pageNames, reviewed: review.key == key ? review.report : nil)
             } else {
                 PageExportForm(runner: runner)
-                if runner.usesGeographicExport && runner.frameTargets.isEmpty {
-                    Text("A visible map frame is required for geographic output.").foregroundStyle(.secondary)
+                if runner.usesGeographicExport {
+                    if runner.loadingFrames {
+                        ProgressView("Checking map frames…").controlSize(.small)
+                    } else if let problem = runner.frameProblem {
+                        Text(problem).foregroundStyle(.red)
+                        Button("Retry frames") { Task { await runner.loadGeometry() } }
+                    } else if !runner.frameTargets.contains(where: \.visible) {
+                        Text("Show a map frame on the page or choose a visual format without a world file.")
+                    }
                 }
             }
             if !runner.usesGeographicExport {

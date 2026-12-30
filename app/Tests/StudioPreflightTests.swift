@@ -38,8 +38,23 @@ struct StudioPreflightTests {
                                       studio: check, preflight: {})
         #expect(export.review.raw == approved)
         #expect(export.review.report?.isAccepted(index) == true)
+        let originalChoices = check.choices
+        let preset = export.review.selected
+        export.editCopy(try #require(check.report?.settings.preset))
+        export.choices.format = .tiff
         export.dismissed()
+        #expect(check.choices == originalChoices)
+        #expect(check.review.selected == preset)
         #expect(check.report?.isAccepted(index) == true)
+        let copy = PageExportRunner(engine: document.engine, documentName: "Notes", directory: nil,
+                                    studio: check, preflight: {})
+        copy.editCopy(try #require(check.report?.settings.preset))
+        copy.choices.pages = "2"
+        await copy.review.read(check.key)
+        copy.dismissed()
+        await check.refresh()
+        #expect(check.index == 0)
+        #expect(check.finding?.target == target)
         model.locatePreflight(target)
         #expect(model.selectedPage?.id == target.pageID)
         let selected = try #require(target.artID)
