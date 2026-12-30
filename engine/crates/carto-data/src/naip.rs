@@ -9,6 +9,19 @@ pub type Channels = [Vec<u8>; 4];
 const RGBIR: [CI; 4] = [CI::RedBand, CI::GreenBand, CI::BlueBand, CI::Undefined];
 const MAX: usize = 4_194_304;
 
+// GDAL 3.10 added GCI_NIRBand. The pinned Rust wrapper unwraps unknown
+// colour roles, and older GDAL headers do not expose the constant.
+const NIR: gdal_sys::GDALColorInterp::Type = 20;
+
+fn color_role(band: &gdal::raster::RasterBand<'_>) -> gdal_sys::GDALColorInterp::Type {
+    // SAFETY: the borrowed band keeps its dataset alive for this call.
+    unsafe { gdal_sys::GDALGetRasterColorInterpretation(band.c_rasterband()) }
+}
+
+fn matches_role(index: usize, role: gdal_sys::GDALColorInterp::Type) -> bool {
+    role == CI::Undefined.c_int() || role == RGBIR[index].c_int() || (index == 3 && role == NIR)
+}
+
 pub fn read(
     path: &Path,
     expected_size: [usize; 2],
@@ -47,10 +60,17 @@ pub fn read(
             || band.scale().unwrap_or(1.) != 1.
             || band.offset().unwrap_or(0.) != 0.
             || band.no_data_value().is_some_and(|v| v != 0.)
-            || !matches!(band.color_interpretation(), CI::Undefined)
-                && band.color_interpretation() != RGBIR[index]
+            || !matches_role(index, color_role(&band))
         {
             return Err(invalid());
+        }
+        // Raw reads ignore separate validity masks. A masked, nonzero
+        // sample could otherwise win a seam over a valid neighbouring tile.
+        let mask = band.mask_flags()?;
+        if !mask.is_all_valid() && !mask.is_nodata() {
+            return Err(DataError::Other(
+                "This NAIP tile has an unsupported validity mask. Only zero marks missing data in the reviewed surveys.".into(),
+            ));
         }
         let pixels = band.read_as::<u8>(
             (offset[0] as isize, offset[1] as isize),
@@ -118,4 +138,84 @@ fn naip_fourth_channel_round_trip_and_rgba_refusal() {
         .unwrap();
     ds.close().unwrap();
     assert!(read(&p, [2, 1], gt, [0, 0], [2, 1]).is_err());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GRID: [f64; 6] = [473025., 0.3, 0., 4435041., 0., -0.3];
+
+    fn source(file: &Path) -> gdal::Dataset {
+        let values = [vec![12, 13], vec![23, 24], vec![34, 35], vec![177, 211]];
+        write(file, GRID, [2, 1], values).unwrap();
+        gdal::Dataset::open_ex(
+            file,
+            gdal::DatasetOptions {
+                open_flags: gdal::GdalOpenFlags::GDAL_OF_UPDATE,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn naip_refuses_an_independent_mask_over_nonzero_pixels() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("masked.tif");
+        let _internal = crate::raster::ThreadConfig::set("GDAL_TIFF_INTERNAL_MASK", "YES");
+        let ds = source(&file);
+        let mut band = ds.rasterband(1).unwrap();
+        band.create_mask_band(true).unwrap();
+        band.open_mask_band()
+            .unwrap()
+            .write((0, 0), (2, 1), &mut Buffer::new((2, 1), vec![255u8, 0]))
+            .unwrap();
+        ds.close().unwrap();
+        let result = read(&file, [2, 1], GRID, [1, 0], [1, 1]);
+        assert!(matches!(result, Err(DataError::Other(reason)) if reason.contains("mask")));
+    }
+
+    #[test]
+    fn naip_extended_roles_are_limited_to_band_four_nir() {
+        for i in 0..4 {
+            assert_eq!(matches_role(i, 20), i == 3);
+            assert!(!matches_role(i, 21));
+            assert!(!matches_role(i, gdal_sys::GDALColorInterp::Type::MAX));
+        }
+    }
+
+    #[test]
+    fn naip_accepts_tagged_nir_and_rejects_swir() {
+        // Older GDAL releases cannot persist the extended colour roles.
+        if gdal::version::version_info("VERSION_NUM")
+            .parse::<u32>()
+            .unwrap()
+            < 3_100_000
+        {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        for role in [20, 21] {
+            // GCI_NIRBand, GCI_SWIRBand
+            let file = dir.path().join(format!("role-{role}.tif"));
+            let ds = source(&file);
+            let band = ds.rasterband(4).unwrap();
+            // SAFETY: this band belongs to the open, writable dataset.
+            let status =
+                unsafe { gdal_sys::GDALSetRasterColorInterpretation(band.c_rasterband(), role) };
+            assert_eq!(status, gdal_sys::CPLErr::CE_None);
+            ds.close().unwrap();
+            let ds = crate::raster::open_geotiff_only(&file).unwrap();
+            let band = ds.rasterband(4).unwrap();
+            assert_eq!(color_role(&band), role);
+            ds.close().unwrap();
+            let result = read(&file, [2, 1], GRID, [1, 0], [1, 1]);
+            if role == 20 {
+                assert_eq!(result.unwrap(), [vec![13], vec![24], vec![35], vec![211]]);
+            } else {
+                assert!(result.is_err());
+            }
+        }
+    }
 }
