@@ -1,4 +1,5 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
 import SwiftUI
 
 /// Suggested for This Map. Browsing and editing the source list only
@@ -57,8 +58,7 @@ struct CatalogRecipeCard: View {
                         if role.status == "added", let layer = role.layerId,
                            model.document.state.layers.contains(where: { $0.id == layer && $0.parentId == group }) {
                             Text(role.role.capitalized).font(.caption.weight(.medium))
-                            LayerOfflineSection(document: model.document, layerID: layer,
-                                                hasSubset: role.snapshot?.overture != nil)
+                            CatalogRecipeOfflineSection(document: model.document, layerID: layer, role: role)
                         } else if role.status != "omitted" {
                             Text("\(role.role.capitalized) · Check layer").foregroundStyle(.orange)
                         }
@@ -70,6 +70,61 @@ struct CatalogRecipeCard: View {
         .onAppear { model.document.catalogJobs.attach() }
         .sheet(isPresented: $model.customizing) {
             CatalogRecipeReview(model: model, summary: summary)
+        }
+    }
+}
+
+/// A grouped layer can be refreshed without changing its ID. Re-read its
+/// source before offering the same offline actions as the Data inspector.
+@MainActor
+struct CatalogRecipeOfflineSection: View {
+    let document: MapDocument
+    let layerID: String
+    let role: CatalogRecipeRoleOutcome
+    @State private var loaded: Request?
+    @State private var report: CatalogLayerSourceReport?
+
+    struct Request: Equatable, Sendable {
+        let layerID: String
+        let generation: Int
+
+        @MainActor
+        func section(in document: MapDocument, role: CatalogRecipeRoleOutcome,
+                     report: CatalogLayerSourceReport?) -> LayerOfflineSection? {
+            guard generation == document.state.refreshGeneration, role.status == "added",
+                  role.layerId == layerID, let report, report.layerId == layerID,
+                  role.snapshot == report.snapshot else { return nil }
+            let snapshot = report.snapshot
+            return LayerOfflineSection(document: document, layerID: layerID,
+                                       hasSubset: snapshot.overture != nil,
+                                       locations: snapshot.resolvedAssets.map(\.location), credential: snapshot.credential)
+        }
+    }
+
+    private var request: Request {
+        Request(layerID: layerID, generation: document.state.refreshGeneration)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            if loaded != request {
+                Text("Checking source…").font(.caption)
+            } else if let section = request.section(in: document, role: role, report: report) {
+                section
+            } else {
+                Text("Couldn’t verify this source. Inspect the layer in Data.").font(.caption)
+            }
+        }
+        .task(id: request) {
+            let expected = request
+            let engine = document.engine
+            let result = await Task.detached(priority: .utility) { () -> CatalogLayerSourceReport? in
+                guard let json = try? engine.layerSource(layerId: expected.layerID) else { return nil }
+                return try? CatalogJSON.decode(CatalogLayerSourceReport.self, from: json)
+            }.value
+            guard !Task.isCancelled, request == expected else { return }
+            report = result
+            loaded = expected
         }
     }
 }

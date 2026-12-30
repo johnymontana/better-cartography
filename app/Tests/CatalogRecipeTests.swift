@@ -156,6 +156,32 @@ struct CatalogRecipeTests {
         #expect(plan.needsSeparateApproval)
     }
 
+    @Test func offlineActionsRequireTheCurrentRecipeLayerReceipt() throws {
+        let document = MapDocument()
+        defer { document.close() }
+        var report = try CatalogJSON.decode(CatalogLayerSourceReport.self, from: LayerSourceTextTests.reportJSON)
+        report.snapshot.credential = .profile(profileId: "reviewed")
+        var role = CatalogRecipeRoleOutcome(role: "places", status: "added", layerId: report.layerId,
+                                            snapshot: report.snapshot, duplicateIds: [])
+        let request = CatalogRecipeOfflineSection.Request(layerID: report.layerId,
+                                                          generation: document.state.refreshGeneration)
+        let section = try #require(request.section(in: document, role: role, report: report))
+        #expect(!section.hasSubset && section.credential == report.snapshot.credential)
+        #expect(StudioSourceText.hosts(section.locations) == ["127.0.0.1:8765"])
+        #expect(request.section(in: document, role: role, report: nil) == nil)
+        var other = report
+        other.layerId = "different-layer"
+        #expect(request.section(in: document, role: role, report: other) == nil)
+        report.snapshot.resolvedAssets[0].location = "https://changed.example.invalid/places"
+        #expect(request.section(in: document, role: role, report: report) == nil)
+        report.snapshot.overture = .init(options: .init(fields: ["id"], split: false), localSha256: "verified")
+        role.snapshot = report.snapshot
+        #expect(request.section(in: document, role: role, report: report)?.hasSubset == true)
+        document.state.refresh(from: document.engine)
+        #expect(request.section(in: document, role: role, report: report) == nil)
+        #expect(document.engine.jobList().isEmpty)
+    }
+
     @Test func sharedExamplesMatchAllPresetsAndRequiredRefusal() throws {
         struct Example: Decodable {
             let recipeId: String
