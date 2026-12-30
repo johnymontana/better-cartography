@@ -98,11 +98,11 @@ for mode in ("before", "before-metal", "workbench", "drawing-board", "map-review
 summary = json.loads((evidence / "summary.json").read_text())
 if (summary.get("result") != "Passed" or summary.get("passedTests") != 3
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly 3 passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly three passed Mac smoke tests, with no failures or skips")
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
              "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-connections",
              "iceland-advice", "compose-page", "compose-layout",
-             "projection-skill", "projection-paraphrase", "direct-hide-lakes", "river-style",
+             "projection-skill", "projection-paraphrase", "direct-hide-lakes", "river-style", "map-color", "color-accessibility",
              "visitor-plan", "visitor-plan-needs-elevation",
              "workflow-catalog", "workflow-review", "workflow-continued",
              "geometry-coverage", "geometry-repair", "geometry-preview", "overlay-clip", "overlay-intersect",
@@ -111,7 +111,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "join-preview", "measure-trail", "measure-parcel", "page-composition", "route-portrait",
              "route-landscape", "page-typography", "page-typography-A", "page-typography-B", "map-typography",
              "visual-hierarchy", "visual-hierarchy-small", "map-symbols", "symbols-key-before", "symbols-key-after",
-             "name-placement", "name-frames", "map-color", "color-accessibility"):
+             "name-placement", "name-frames"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")
 PY
