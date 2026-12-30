@@ -67,6 +67,7 @@ class MapDocument: DraftAwareDocument {
     @MainActor private var nativeHostClosed = false
     @MainActor private var agentChat: AgentChatModel?
     @MainActor lazy var proposalModel = AgentProposalModel(document: self)
+    @MainActor lazy var titlePreview = AgentProposalModel(document: self)
     /// The assistant's catalog plan card (#362).
     @MainActor lazy var catalogPlanProposal = CatalogPlanProposal(document: self)
     /// Catalog acquisition jobs for the toolbar pill and job card (#336).
@@ -236,6 +237,7 @@ class MapDocument: DraftAwareDocument {
         nativeUndoManager.closeAdmissions()
         agentChat?.invalidate(closing: true)
         proposalModel.invalidate()
+        titlePreview.invalidate()
         catalogPlanProposal.invalidate()
         nativeHostClosed = true
         nativeHostAdapter?.close()
@@ -555,7 +557,11 @@ class MapDocument: DraftAwareDocument {
         nativeHistory.consume(manualActionName: actionName, changesSchema: changesSchema)
     }
 
-    func registerNativeHistoryStep(_ step: String, actionName: String, changesSchema: Bool, agent: Bool, history: DocumentLifecycleControl) {
+    // The observer can deliver a receipt before the async Apply returns.
+    // Identify just that operation without changing authorship or other edits.
+    var pendingTitleOperation: String?
+
+    func registerNativeHistoryStep(_ step: String, actionName: String, changesSchema: Bool, independent: Bool, history: DocumentLifecycleControl) {
         let target = NativeHistoryUndoTarget(document: self, step: step, actionName: actionName, changesSchema: changesSchema, history: history)
         nativeUndoTargets[step] = target
         let register = {
@@ -563,7 +569,7 @@ class MapDocument: DraftAwareDocument {
                 manager.registerUndo(withTarget: target) { target in target.invoke(undo: true) }
             }
         }
-        if agent { nativeUndoManager.registerAgentUnit(register) } else { register() }
+        if independent { nativeUndoManager.registerIndependentUnit(register) } else { register() }
     }
 
     func traverseNativeHistory(_ step: String, actionName: String, changesSchema: Bool, undo: Bool, history: DocumentLifecycleControl) {
