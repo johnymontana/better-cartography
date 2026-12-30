@@ -1,0 +1,1 @@
+- Link a legend, scale bar or north arrow to a named map frame. Inspect live distances and orientation, and review unmatched legend edits before reassigning them.
