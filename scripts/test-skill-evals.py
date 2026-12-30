@@ -132,6 +132,15 @@ def mock_failure(output, code):
             failed = [i for i, row in enumerate(rows) if row["passed"] is not True]
             if failed:
                 summary.append(f"{label}={failed}")
+                if label == "assertions":
+                    # Only emit fixed comparison codes. The engine message,
+                    # result and unknown code strings may contain private data.
+                    allowed = ("tool_missing", "tool_unsuccessful", "tool_conflict",
+                               "tool_delivery_incomplete", "tool_unresolved",
+                               "tool_result_mismatch", "tool_outcome_mismatch")
+                    codes = [f"{i}:{rows[i]['code']}" for i in failed if rows[i].get("code") in allowed]
+                    if codes:
+                        summary.append("checks=" + ",".join(codes))
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
         summary.append("incomplete evidence")
     return " ".join(summary)
