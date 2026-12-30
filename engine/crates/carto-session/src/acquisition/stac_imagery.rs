@@ -502,6 +502,13 @@ fn resolve_scenes(
                 }
                 .into());
             }
+            if let Some(filter) = &request.datetime
+                && !carto_catalog::datetime_matches(filter, record.datetime.as_deref())
+            {
+                return Err(verify(format!(
+                    "item {id} does not match the date filter. Review the dates and choose scenes again."
+                )));
+            }
             record.coverage = request
                 .selection
                 .as_ref()

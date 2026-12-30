@@ -97,6 +97,37 @@ impl RefreshAnalysis {
     }
 }
 
+/// Bound both the three-way conflict and the ordinary change list in DuckDB.
+/// Keep a recognizable prefix (32 scalars use at most 128 UTF-8 bytes) and
+/// reserve the marker so a short literal cannot mimic a truncated value.
+/// The JSON branches preserve the original types in the change list.
+pub(super) fn preview_value(raw: &str) -> String {
+    let text = format!("CAST({raw} AS VARCHAR)");
+    format!(
+        "CASE WHEN strlen({text}) > 256 OR starts_with({text}, '[Preview · ') \
+         THEN to_json('[Preview · ' || strlen({text}) || ' bytes] ' || left({text}, 32) \
+                      || '… [SHA-256 ' || sha256({text}) || ']') \
+         ELSE to_json({raw}) END"
+    )
+}
+
+#[test]
+fn refresh_preview_values_bound_utf8_and_preserve_short_types() {
+    let db = Database::open_in_memory().unwrap();
+    let value = |raw: &str| {
+        rows(&db, &format!("SELECT {} AS v", preview_value(raw))).unwrap()[0]["v"].clone()
+    };
+    assert_eq!(value("NULL::VARCHAR"), serde_json::Value::Null);
+    assert_eq!(value("42"), 42);
+    assert_eq!(value("repeat('é', 128)"), "é".repeat(128));
+    let long = value("repeat('é', 129)");
+    let marker = long.as_str().unwrap();
+    assert!(marker.starts_with("[Preview · 258 bytes] é"));
+    assert_eq!(marker.matches('é').count(), 32);
+    assert!(value("repeat('🌍', 80)").as_str().unwrap().len() <= 256);
+    assert_ne!(value(&literal(marker)), long);
+}
+
 struct Field {
     name: String,
     incoming: String,
@@ -122,7 +153,7 @@ impl Field {
             // identifies each shape while the table keeps the geometry.
             format!("sha256(hex({raw}))")
         } else {
-            format!("left(CAST({raw} AS VARCHAR), 256)")
+            preview_value(&format!("CAST({raw} AS VARCHAR)"))
         }
     }
     fn local(&self) -> String {

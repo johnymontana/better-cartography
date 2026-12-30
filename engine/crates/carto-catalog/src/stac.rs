@@ -814,11 +814,7 @@ fn is_instant(text: &str) -> bool {
     let digits =
         |r: std::ops::Range<usize>| b.get(r).is_some_and(|s| s.iter().all(u8::is_ascii_digit));
     if b.len() < 20
-        || !digits(0..4)
-        || b[4] != b'-'
-        || !digits(5..7)
-        || b[7] != b'-'
-        || !digits(8..10)
+        || !text.get(..10).is_some_and(crate::valid_survey_date)
         || !matches!(b[10], b'T' | b't')
         || !digits(11..13)
         || b[13] != b':'
@@ -829,12 +825,7 @@ fn is_instant(text: &str) -> bool {
         return false;
     }
     let num = |r: std::ops::Range<usize>| text[r].parse::<u32>().unwrap_or(99);
-    if !(1..=12).contains(&num(5..7))
-        || !(1..=31).contains(&num(8..10))
-        || num(11..13) > 23
-        || num(14..16) > 59
-        || num(17..19) > 60
-    {
+    if num(11..13) > 23 || num(14..16) > 59 || num(17..19) > 60 {
         return false;
     }
     let mut rest = &text[19..];
@@ -876,11 +867,9 @@ pub fn validate_datetime(datetime: &str) -> Result<(), String> {
                     return Err(format!("{end:?} is not a date-time: {usage}"));
                 }
             }
-            if !open(a)
-                && !open(b)
-                && rfc3339_seconds(a)
-                    .zip(rfc3339_seconds(b))
-                    .is_some_and(|(x, y)| x > y)
+            if instant_key(a)
+                .zip(instant_key(b))
+                .is_some_and(|(x, y)| x > y)
             {
                 return Err(format!("the interval {text:?} ends before it starts"));
             }
@@ -975,7 +964,19 @@ pub fn normalize_imagery(request: &ImageryRequest) -> Result<ImageryRequest, Str
 /// Seconds since 1970-01-01T00:00:00Z of an RFC 3339 date-time
 /// ([`validate_datetime`]'s instants), with its fraction; `None` otherwise.
 pub fn rfc3339_seconds(text: &str) -> Option<f64> {
-    let text = text.trim();
+    let (seconds, leap, digits) = instant_key(text.trim())?;
+    let fraction = if digits.is_empty() {
+        0.0
+    } else {
+        format!("0.{digits}").parse::<f64>().ok()?
+    };
+    Some((seconds + i64::from(leap)) as f64 + fraction)
+}
+
+/// Compare UTC instants without rounding an epoch timestamp to floating point.
+/// A leap second sorts after all fractions of :59 but before the next minute.
+/// Decimal fractions without trailing zeroes sort exactly as strings.
+fn instant_key(text: &str) -> Option<(i64, bool, &str)> {
     if !is_instant(text) {
         return None;
     }
@@ -991,10 +992,10 @@ pub fn rfc3339_seconds(text: &str) -> Option<f64> {
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
     let mut rest = &text[19..];
-    let mut fraction = 0.0;
+    let mut fraction = "";
     if let Some(f) = rest.strip_prefix('.') {
         let k = f.bytes().take_while(u8::is_ascii_digit).count();
-        fraction = format!("0.{}", &f[..k]).parse::<f64>().ok()?;
+        fraction = f[..k].trim_end_matches('0');
         rest = &f[k..];
     }
     let offset = match rest.as_bytes() {
@@ -1007,26 +1008,25 @@ pub fn rfc3339_seconds(text: &str) -> Option<f64> {
         }
         _ => return None,
     };
-    Some((days * 86_400 + hh * 3600 + mm * 60 + ss - offset) as f64 + fraction)
+    let seconds = days * 86_400 + hh * 3600 + mm * 60 + ss.min(59) - offset;
+    Some((seconds, ss == 60, fraction))
 }
 
 /// Whether an item's `datetime` lies in `filter` (an instant: the same
 /// moment; an interval: within it, ends included, open ends unbounded).
 /// An item without a readable date-time matches no filter.
 pub fn datetime_matches(filter: &str, datetime: Option<&str>) -> bool {
-    let Some(at) = datetime.and_then(rfc3339_seconds) else {
+    let Some(at) = datetime.map(str::trim).and_then(instant_key) else {
         return false;
     };
     let filter = filter.trim();
-    let bound = |s: &str| {
-        (!s.is_empty() && s != "..")
-            .then(|| rfc3339_seconds(s))
-            .flatten()
-    };
+    let open = |s: &str| s.is_empty() || s == "..";
     match filter.split_once('/') {
-        None => rfc3339_seconds(filter).is_some_and(|t| (t - at).abs() < 1e-3),
+        None => instant_key(filter) == Some(at),
         Some((a, b)) => {
-            bound(a).is_none_or(|start| at >= start) && bound(b).is_none_or(|end| at <= end)
+            !(open(a) && open(b))
+                && (open(a) || instant_key(a).is_some_and(|start| at >= start))
+                && (open(b) || instant_key(b).is_some_and(|end| at <= end))
         }
     }
 }
@@ -1477,6 +1477,8 @@ mod tests {
         for ok in [
             "2026-10-21T18:32:01Z",
             "2026-10-21T18:32:01.369Z",
+            "2024-02-29t18:32:01z",
+            "/2000-02-29T00:00:00Z",
             "2026-10-21T18:32:01+02:00",
             "2026-07-01T00:00:00Z/2026-09-30T23:59:59Z",
             "../2026-09-30T23:59:59Z",
@@ -1489,6 +1491,10 @@ mod tests {
             "2026-10-21",
             "yesterday",
             "2026-13-01T00:00:00Z",
+            "2026-02-29T00:00:00Z",
+            "1900-02-29T00:00:00Z",
+            "2026-04-31T00:00:00Z/..",
+            "../2026-02-31T00:00:00Z",
             "../..",
             "2026-09-30T00:00:00Z/2026-07-01T00:00:00Z",
             "2026-07-01T00:00:00Z/2026-08-01T00:00:00Z/2026-09-01T00:00:00Z",
@@ -1508,6 +1514,31 @@ mod tests {
         assert!(!datetime_matches("2026-09-01T00:00:00Z/..", at));
         assert!(datetime_matches("2026-08-01T10:00:00Z", at));
         assert!(!datetime_matches("2026-07-01T00:00:00Z/..", None));
+    }
+
+    #[test]
+    fn stac_datetime_filters_use_exact_instants_and_inclusive_utc_bounds() {
+        let july = "2026-07-01T00:00:00Z/2026-07-31T23:59:59.999999999Z";
+        assert!(datetime_matches(july, Some("2026-06-30T20:00:00-04:00")));
+        assert!(datetime_matches(
+            july,
+            Some("2026-08-01T01:59:59.9999999990+02:00")
+        ));
+        assert!(!datetime_matches(july, Some("2026-08-01T02:00:00+02:00")));
+        let at = Some("2026-07-01T00:00:00.000000001Z");
+        assert!(datetime_matches("2026-06-30T20:00:00.0000000010-04:00", at));
+        assert!(!datetime_matches("2026-07-01T00:00:00Z", at));
+        assert!(!datetime_matches("../2026-07-01T00:00:00Z", at));
+        assert!(!datetime_matches("2026-02-31T00:00:00Z/..", at));
+        assert!(!datetime_matches("../..", at));
+        assert!(
+            validate_datetime("2026-07-01T00:00:00.000000001Z/2026-06-30T20:00:00-04:00").is_err()
+        );
+        assert!(rfc3339_seconds("2026-02-31T00:00:00Z").is_none());
+        assert!(!datetime_matches(
+            "2016-12-31T23:59:60Z",
+            Some("2017-01-01T00:00:00Z")
+        ));
     }
 }
 
