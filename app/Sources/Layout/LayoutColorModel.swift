@@ -119,6 +119,23 @@ final class LayoutColorModel {
     private(set) var profiles: Profiles?
     private(set) var slots = [ArtworkAppearanceRecord.Slot]()
     private(set) var artID: String?
+    private(set) var targetName: String?
+    private(set) var styleLinked = false
+    var slotInk: LayoutInk? { slot?.paint.color.map(LayoutInk.init) }
+    var replacesSlotSpot: Bool {
+        guard let slotInk, slotInk.mode == "Spot", let current else { return false }
+        let next = LayoutInk(current.value)
+        return next.mode != "Spot" || next.ink != slotInk.ink
+    }
+    func removalReplacesSpot(with id: String?) -> Bool {
+        guard let current, !linked.isEmpty, let id, let replacement = swatches.first(where: { $0.id == id }) else { return false }
+        let old = LayoutInk(current.value), next = LayoutInk(replacement.value)
+        return old.mode == "Spot" && (next.mode != "Spot" || old.ink != next.ink)
+    }
+    var replacesSpot: Bool {
+        guard let current else { return false }
+        return LayoutInk(current.value).mode == "Spot" && ink.mode != "Spot"
+    }
     private(set) var review: Review?
     var selected = ""
     var slotID = ""
@@ -172,6 +189,9 @@ final class LayoutColorModel {
             target = profiles?.working_cmyk?.profile ?? "none"
             let ids = document.state.selectedArtIDs
             artID = ids.count == 1 ? ids.first : nil
+            let item = artID.flatMap { id in layout.pageItems.first { $0.id == id } }
+            targetName = item.map(StudioArtworkScope.name)
+            styleLinked = item?.graphicStyle != nil
             slots = []
             if let artID, let json = try? engine.artAppearanceGet(artId: artID) {
                 slots = try decoder.decode(ArtworkAppearanceRecord.self, from: Data(json.utf8)).slots
@@ -211,20 +231,36 @@ final class LayoutColorModel {
             else if error == nil { error = "The document already has these settings." }
         } catch { fail(error) }
     }
-    func save() {
+    func save(confirmProcess: Bool = false) {
+        guard !replacesSpot || confirmProcess else {
+            error = "Review replacing the spot plate with a process color."
+            return
+        }
         let add = current == nil
         var next = ink
         if next.mode == "Spot", next.ink.isEmpty { next.ink = name }
         commit(add ? "add" : "edit", add ? "Add Swatch" : "Edit Swatch",
                .object(["name": .string(name), "global": .bool(global || next.mode == "Spot"), "value": next.value]))
     }
-    func remove(replaceWith id: String?) {
-        guard let current, id != current.id, linked.isEmpty || id != nil else { return }
+    func remove(replaceWith id: String?, confirmSpot: Bool = false) {
+        guard !changed, let current, id != current.id, linked.isEmpty || id != nil else { return }
+        guard !removalReplacesSpot(with: id) || confirmSpot else {
+            error = "Review the replacement ink for every linked slot first."
+            return
+        }
         commit("remove", "Remove Swatch", id.map(JSONValue.string) ?? .null)
     }
 
-    func apply() {
-        guard let artID, let current, !changed else { return }
+    func apply(confirmSpot: Bool = false) {
+        guard let artID, let current, !changed, !styleLinked else { return }
+        guard !replacesSlotSpot || confirmSpot else {
+            error = "Review the replacement ink for this slot first."
+            return
+        }
+        guard layout.document.state.selectedArtIDs == [artID] else {
+            error = "The artwork selection changed. Reopen Swatches to choose the destination."
+            return
+        }
         do {
             try check()
             let ref = ["swatch": current.id]

@@ -16,6 +16,7 @@ enum TerrainWorkspaceRecipe: String, CaseIterable, Identifiable {
     case sampleRaster = "Sample Raster at Points"
 
     var id: Self { self }
+    var usesVectorEditor: Bool { [.extract, .repair, .vectorTools, .sampleRaster].contains(self) }
 
     var tools: [String] {
         switch self {
@@ -56,15 +57,36 @@ final class TerrainWorkspaceController {
     var goal = ""
     var goalFeedback: String?
     var editor: TerrainEditorController?
-    var contourInfo: ContourSourceInfo?
-    var classInfo: ClassSourceInfo?
-    var classRequest = MetadataRequest()
+    private(set) var terrain: StudioTerrainVectors?
+    private(set) var intake: StudioElevationImport
+    var running: Bool {
+        switch recipe {
+        case .surface: surface.stage.request.isLoading
+        case .importDEM: intake.request.isLoading
+        case .classes, .contours: terrain?.run.request.isLoading == true
+        case .settings: false
+        default: derived.request.isLoading
+        }
+    }
+
+    func stopRecipe() {
+        guard running else { return }
+        switch recipe {
+        case .surface: surface.stop()
+        case .importDEM: intake.stop()
+        case .classes, .contours: terrain?.run.discard("Stopped waiting. No result was added.")
+        case .settings: break
+        default: derived.stopRecipe()
+        }
+    }
     private(set) var active = false
-    // A hidden recipe still owns its form and requests. In particular, removing
-    // the Contour/Class form triggers onDisappear and discards its staged job.
+    // Returning to the map parks this workspace. Only a confirmed switch,
+    // completion or window close should retire a private result.
     private(set) var mounted = false
     @ObservationIgnored private var manifest: CapabilityManifest?
     @ObservationIgnored var onChoose: ((TerrainWorkspaceRecipe, String?) -> Void)?
+    var reviewFocus = 0
+    @ObservationIgnored var onReview: (() -> Void)?
     @ObservationIgnored var onClose: (() -> Void)?
     @ObservationIgnored lazy var sidebar: NSViewController = NSHostingController(rootView: TerrainRecipeList(workspace: self))
     @ObservationIgnored lazy var center: NSViewController = NSHostingController(rootView: TerrainRecipeEditor(workspace: self))
@@ -72,6 +94,7 @@ final class TerrainWorkspaceController {
 
     init(document: MapDocument) {
         self.document = document
+        intake = StudioElevationImport(document: document)
         surface = TerrainSurfaceRecipeModel(document: document)
         derived = DerivedVectorRecipeModel(document: document)
     }
@@ -108,22 +131,54 @@ final class TerrainWorkspaceController {
         }
     }
 
+    func resumesVector(_ choice: TerrainWorkspaceRecipe, sourceID requested: String?) -> Bool {
+        guard mounted, choice == recipe, recipe.usesVectorEditor else { return false }
+        return requested == nil || requested == (derived.resultID.isEmpty ? derived.sourceID : derived.resultID)
+    }
+
+    func needsChoice(_ choice: TerrainWorkspaceRecipe, sourceID requested: String?) -> Bool {
+        guard mounted else { return false }
+        if recipe == .classes || recipe == .contours {
+            if choice == recipe && (requested == nil || requested == sourceID) { return false }
+            return terrain?.pending == true
+        }
+        if recipe == .importDEM { return choice != recipe && intake.pending }
+        if recipe == .surface && choice != .surface { return surface.stage.jobID != nil }
+        if recipe == .surface && requested != nil && choice == .surface {
+            return surface.stage.jobID != nil || surface.hasEdits
+        }
+        guard recipe.usesVectorEditor, !resumesVector(choice, sourceID: requested) else { return false }
+        let defaultName = derived.sampleMode ? "Sampled points" : derived.processMode ? "Processed features" :
+            derived.repairMode ? "Repaired geometry" : "Vector extract"
+        return derived.request.isLoading || derived.plan != nil || derived.inspection != nil ||
+            !derived.keyColumn.isEmpty || !derived.keys.isEmpty || derived.useKeys || derived.coverage ||
+            derived.tolerance != "0" || derived.spatial != SpatialOptions() || derived.sampling != RasterSampleDraft() ||
+            derived.name != defaultName || !derived.resultID.isEmpty || (!active && !derived.sourceID.isEmpty)
+    }
+
     func select(_ choice: TerrainWorkspaceRecipe, sourceID requested: String?) {
+        if resumesVector(choice, sourceID: requested) { return }
+        if mounted, recipe == choice, choice != .settings, !choice.usesVectorEditor,
+           requested == nil || (choice != .surface && requested == sourceID) { return }
         let previous = recipe
         recipe = choice
         let usesLayer = [.settings, .classes, .contours].contains(choice)
         let eligible = usesLayer ? eligibleLayers : []
         let initial = document.state.selectedLayerID.flatMap { selected in eligible.first { $0.id == selected } }
         let id = requested ?? initial?.id ?? eligible.first?.id
-        if active, previous == choice, id == sourceID, choice != .surface { return }
+        if active, previous == choice, id == sourceID, choice != .surface, !choice.usesVectorEditor { return }
+        if previous == .surface, choice != .surface { surface.stage.discard() }
         if [.extract, .repair, .vectorTools, .sampleRaster].contains(previous) { derived.retire() }
         editor?.shutdown()
         editor = nil
-        classRequest.cancel()
-        classRequest = MetadataRequest()
+        terrain?.run.discard()
+        terrain = nil
+        if previous == .importDEM || choice == .importDEM {
+            intake.invalidate()
+            intake = StudioElevationImport(document: document)
+            intake.close = { [weak self] in self?.onClose?() }
+        }
         sourceID = id
-        classInfo = nil
-        contourInfo = nil
         issue = nil
         if choice == .surface {
             if let requested { surface.reopen(layerID: requested) }
@@ -138,8 +193,8 @@ final class TerrainWorkspaceController {
         guard let id else { return }
         do {
             switch recipe {
-            case .contours: contourInfo = try document.engine.contourSourceInfo(layerId: id)
-            case .classes: classInfo = try document.engine.classSourceInfo(layerId: id)
+            case .contours, .classes:
+                terrain = try StudioTerrainVectors(document: document, id: id, contours: choice == .contours)
             case .settings: editor = TerrainEditorController(document: document, layerID: id)
             default: break
             }
@@ -161,7 +216,10 @@ final class TerrainWorkspaceController {
         mounted = false
         editor?.shutdown()
         editor = nil
-        classRequest.cancel()
+        terrain?.run.discard()
+        terrain = nil
+        intake.invalidate()
+        surface.stage.discard()
         derived.retire()
     }
 }
@@ -197,40 +255,19 @@ private struct TerrainRecipeEditor: View {
     @Bindable var workspace: TerrainWorkspaceController
     private var document: MapDocument { workspace.document }
     var body: some View {
-        if workspace.mounted {
+        if workspace.mounted, workspace.recipe.usesVectorEditor {
+            StudioRecipeEditor(workspace: workspace)
+        } else if workspace.mounted, workspace.recipe != .settings {
+            StudioTerrainEditor(workspace: workspace)
+        } else if workspace.mounted {
             ScrollView([.horizontal, .vertical]) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(workspace.recipe.rawValue).font(.title2.bold())
-                    if [.contours, .classes, .settings].contains(workspace.recipe) {
-                        Picker("Elevation input", selection: Binding(get: { workspace.sourceID ?? "" }, set: {
-                            workspace.onChoose?(workspace.recipe, $0)
-                        })) {
-                            if workspace.sourceID == nil { Text("Choose an elevation input").tag("") }
-                            ForEach(workspace.eligibleLayers, id: \.id) { layer in Text(layer.name).tag(layer.id) }
-                        }
-                    }
+                    StudioTerrainInput(workspace: workspace)
                     if let problem = workspace.issue { Text(problem).foregroundStyle(.red) }
-                    switch workspace.recipe {
-                    case .extract, .repair, .vectorTools, .sampleRaster: DerivedVectorRecipeForm(model: workspace.derived)
-                    case .surface: TerrainSurfaceRecipeForm(model: workspace.surface)
-                    case .importDEM: TerrainImportSheet(document: document) { workspace.onClose?() }
-                    case .contours:
-                        if let id = workspace.sourceID, let info = workspace.contourInfo {
-                            ContourSheet(document: document, sourceID: id, sourceInfo: info) { workspace.onClose?() }
-                                .id(id)
-                        } else { missingInput }
-                    case .classes:
-                        if let id = workspace.sourceID, let info = workspace.classInfo {
-                            TerrainClassSheet(document: document, sourceID: id, sourceInfo: info,
-                                              sourceName: document.state.layers.first { $0.id == id }?.name ?? id,
-                                              request: workspace.classRequest) { workspace.onClose?() }
-                                .id(id)
-                        } else { missingInput }
-                    case .settings:
-                        if let editor = workspace.editor {
-                            TerrainSettingsSheet(document: document, model: editor) { workspace.onClose?() }.id(editor.layerID)
-                        } else { missingInput }
-                    }
+                    if let editor = workspace.editor {
+                        TerrainSettingsSheet(document: document, model: editor) { workspace.onClose?() }.id(editor.layerID)
+                    } else { missingInput }
                 }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -246,21 +283,12 @@ private struct TerrainRecipeEditor: View {
 private struct TerrainRecipeReview: View {
     @Bindable var workspace: TerrainWorkspaceController
     var body: some View {
-        if workspace.active {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Recipe results").font(.headline)
-                    if workspace.recipe == .surface {
-                        TerrainSurfaceRecipeResults(model: workspace.surface)
-                    } else if [.extract, .repair, .vectorTools, .sampleRaster].contains(workspace.recipe) {
-                        DerivedVectorRecipeResults(model: workspace.derived) { workspace.onClose?() }
-                    } else if workspace.recipe == .settings {
-                        Text("Relief settings edit the selected layer. Each accepted edit is undoable.")
-                    } else {
-                        Text("Run the recipe to inspect its prepared result. Choose Add to Map to publish it.")
-                    }
-                }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
-            }
+        if workspace.active, workspace.recipe.usesVectorEditor {
+            StudioRecipeReview(workspace: workspace)
+        } else if workspace.active, workspace.recipe == .settings {
+            Text("Relief settings edit the selected layer. Each accepted edit is undoable.").padding()
+        } else if workspace.active {
+            StudioTerrainReview(workspace: workspace)
         }
     }
 }
