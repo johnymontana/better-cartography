@@ -14,10 +14,11 @@ struct LayoutTextOverlay: View {
         if let draft = model.textDraft, draft.pageID == page.id {
             let font = max(1, min(draft.sizePt * geometry.scale, 512))
             let anchor = geometry.viewPoint(draft.anchor)
+            let typography = model.typographyTarget()?.record
             let box = draft.box.map(geometry.viewRect)
             let drawn = draft.artID.flatMap { id in model.pageItems.first { $0.id == id } }.map { geometry.viewRect($0.bounds) }
             let bounds = Self.editorBounds(anchor: anchor, box: box, drawn: drawn, font: font, canvas: canvas)
-            LayoutTextEditor(draft: draft, model: model, scale: geometry.scale, fontSize: font, typography: model.typographyTarget()?.record)
+            LayoutTextEditor(draft: draft, model: model, scale: geometry.scale, fontSize: font, typography: typography)
                 .id(draft.id)
                 .frame(width: bounds.width, height: bounds.height)
                 .overlay { RoundedRectangle(cornerRadius: 2).stroke(Color.accentColor).allowsHitTesting(false) }
@@ -124,6 +125,30 @@ final class LayoutTitleTextView: NSTextView {
     private var compositionOriginal: String?
     override var undoManager: UndoManager? { typingUndo }
 
+    // NSWindow would otherwise resolve the Edit menu against document
+    // history. Keep these actions local even when there is nothing to undo.
+    @objc func undo(_ sender: Any?) {
+        guard !hasMarkedText(), typingUndo.canUndo else { return }
+        typingUndo.undo()
+    }
+
+    @objc func redo(_ sender: Any?) {
+        guard !hasMarkedText(), typingUndo.canRedo else { return }
+        typingUndo.redo()
+    }
+
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(undo(_:)):
+            item.title = typingUndo.undoMenuItemTitle
+            return !hasMarkedText() && typingUndo.canUndo
+        case #selector(redo(_:)):
+            item.title = typingUndo.redoMenuItemTitle
+            return !hasMarkedText() && typingUndo.canRedo
+        default: return super.validateMenuItem(item)
+        }
+    }
+
     /// The scroll viewport can clip a long title or a box at the edge of
     /// the canvas. It must never determine where the underlying text wraps.
     func configureWrapping(box: CGRect?, inset: CGFloat, zoom: CGFloat) {
@@ -183,6 +208,15 @@ final class LayoutTitleTextView: NSTextView {
 }
 
 extension LayoutTitleTextView {
+    static func editorFont(_ family: String, size: Double, weight: Double, italic: Bool) -> NSFont {
+        let pt = min(512, max(1, size))
+        let traits: NSFontTraitMask = italic ? [.italicFontMask] : []
+        // NSFontManager has 0…15 weight values, regular=5 and bold=9.
+        let nativeWeight = min(15, max(0, Int((5 + (weight - 400) / 75).rounded())))
+        return NSFontManager.shared.font(withFamily: family, traits: traits, weight: nativeWeight, size: pt)
+            ?? NSFont(name: family, size: pt) ?? .systemFont(ofSize: pt)
+    }
+
     /// Paint the editing overlay from the stored, resolved run values. Updating
     /// typography must preserve the NSTextView's selection and IME ownership.
     func displayTypography(_ record: TypographyRecord, scale: Double) {
@@ -190,12 +224,7 @@ extension LayoutTitleTextView {
               let content = record.text.node.kind["content"]?.stringValue, content.utf8.elementsEqual(string.utf8),
               let base = record.text.node.kind["font"]?.objectValue else { return }
         func font(_ family: String, _ size: Double, _ weight: Double, _ italic: Bool) -> NSFont {
-            let pt = min(512, max(1, size * scale))
-            let traits: NSFontTraitMask = italic ? [.italicFontMask] : []
-            // NSFontManager has 0…15 weight values, regular=5 and bold=9.
-            let nativeWeight = min(15, max(0, Int((5 + (weight - 400) / 75).rounded())))
-            return NSFontManager.shared.font(withFamily: family, traits: traits, weight: nativeWeight, size: pt)
-                ?? NSFont(name: family, size: pt) ?? .systemFont(ofSize: pt)
+            Self.editorFont(family, size: size * scale, weight: weight, italic: italic)
         }
         let family = base["family"]?.stringValue ?? "Helvetica"
         let size = base["size_pt"]?.doubleValue ?? 12
