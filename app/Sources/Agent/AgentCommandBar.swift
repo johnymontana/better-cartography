@@ -175,6 +175,33 @@ struct AgentCanvasOverlay: View {
         self.document = document; self.presentation = presentation
     }
 
+    /// A visible comparison owns the canvas. Parking it restores access
+    /// to a Catalog plan without discarding either review.
+    var showsCatalogPlan: Bool {
+        let design = document.proposalModel
+        return !presentation.isPage && document.catalogPlanProposal.hasCard
+            && !(design.hasCard && design.isCardVisible)
+    }
+
+    private func catalogReviews(_ incarnation: String) -> some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            CatalogProposalCard(model: document.catalogPlanProposal) {
+                guard showsCatalogPlan, isCurrent(incarnation) else { return }
+                _ = presentation.onOpenCatalogPlan?(document.catalogPlanProposal)
+            }
+            .background(GeometryReader { proxy in
+                Color.clear.preference(key: CatalogPlanCardBounds.self, value: proxy.frame(in: .named("assistantCanvas")))
+            })
+            if document.proposalModel.hasCard {
+                AgentProposalResumeButton(model: document.proposalModel)
+                    .fixedSize()
+                    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("assistantCanvas")) }) { bounds in
+                        document.proposalModel.interactionBounds = bounds
+                    }
+            }
+        }
+    }
+
     var body: some View {
         let _ = document.state.refreshGeneration
         let incarnation = document.engine.documentLifecycleControl().incarnationId()
@@ -184,17 +211,12 @@ struct AgentCanvasOverlay: View {
                 && !document.chatModel.busy && !document.chatModel.hasInFlightEffect
             let inset: CGFloat = presentation.isPresented ? (compact ? 48 : 148) : 0
             ZStack(alignment: .bottom) {
-                AgentProposalOverlay(model: document.proposalModel, bottomInset: inset)
-                if !presentation.isPage, document.catalogPlanProposal.hasCard, !document.proposalModel.hasCard {
-                    CatalogProposalCard(model: document.catalogPlanProposal) {
-                        guard isCurrent(incarnation) else { return }
-                        _ = presentation.onOpenCatalogPlan?(document.catalogPlanProposal)
-                    }
-                    .background(GeometryReader { proxy in
-                        Color.clear.preference(key: CatalogPlanCardBounds.self, value: proxy.frame(in: .named("assistantCanvas")))
-                    })
-                    .padding(12).padding(.bottom, inset)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                if showsCatalogPlan {
+                    catalogReviews(incarnation)
+                        .padding(12).padding(.bottom, inset)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                } else {
+                    AgentProposalOverlay(model: document.proposalModel, bottomInset: inset)
                 }
                 VStack(spacing: 8) {
                     if presentation.isPresented, let question = document.chatModel.question {
@@ -308,6 +330,8 @@ struct AgentCanvasOverlay: View {
         let planDetail = model.workflow.map {
             model.hasInFlightEffect ? "Results pending · Check History" : $0.checkpoint(at: document.state.revision)
         } ?? model.mapBrief?.nextStep(at: document.state.revision)
+        let reply = presentation.isPresented && planDetail == nil && model.composer.isEmpty && !conflict && !stale
+            ? model.latestAskReply : nil
         let review = model.approval != nil || model.nativeInput != nil
         let canStart = model.question != nil || (!stale && !conflict && presentation.allowsRequest(model))
         return VStack(alignment: .leading, spacing: 4) {
@@ -372,8 +396,8 @@ struct AgentCanvasOverlay: View {
                     }
                     .padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                 }
-                if let reply = model.latestAskReply, planDetail == nil, model.composer.isEmpty, !conflict, !stale {
-                    Text(reply).font(.callout).lineLimit(2)
+                if let reply {
+                    Text(reply).font(.callout).lineLimit(2).help(reply)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                 }
@@ -425,9 +449,11 @@ struct AgentCanvasOverlay: View {
             if presentation.needsMapForCatalog(model) {
                 Text("Switch to the map to review this Catalog request.").font(.caption).foregroundStyle(.secondary)
             }
-            Text(activity)
-                .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
-                .accessibilityLabel("Assistant activity: \(activity)")
+            if reply != activity {
+                Text(activity)
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                    .accessibilityLabel("Assistant activity: \(activity)")
+            }
         }.id(incarnation)
     }
     private func isCurrent(_ incarnation: String) -> Bool {
@@ -482,8 +508,7 @@ final class AgentCanvasOverlayHostingView: NSHostingView<AgentCanvasOverlay> {
         let model = rootView.document.proposalModel
         let local = superview.map { convert(point, from: $0) } ?? point
         let composer = rootView.presentation.isPresented && rootView.presentation.controlBounds.contains { $0.contains(local) }
-        let plan = rootView.document.catalogPlanProposal
-        let planCard = !rootView.presentation.isPage && plan.hasCard && !model.hasCard && rootView.presentation.catalogPlanBounds.contains(local)
+        let planCard = rootView.showsCatalogPlan && rootView.presentation.catalogPlanBounds.contains(local)
         guard composer || planCard || model.hasComparison || (model.hasCard && model.interactionBounds.contains(local)) else { return nil }
         let hit = super.hitTest(point)
         if composer, NSApp.currentEvent?.type == .leftMouseDown,

@@ -39,6 +39,23 @@ pub enum Source {
     Example,
 }
 
+impl Source {
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::Api => "ACS24_",
+            Self::Example => "DEMO24_",
+        }
+    }
+}
+
+// The fixed-width text GEOIDs are recorded after clipping, in feature order.
+// An edit to any other field should not invalidate this boundary layer.
+const IDENTITY: &str = "Census GEOIDs in boundary order · SHA-256 ";
+pub(crate) fn boundary_identity(keys: &[String]) -> String {
+    let digest = crate::catalog_service::sha256_hex(keys.join("\n").as_bytes());
+    format!("{IDENTITY}{digest}")
+}
+
 pub use carto_catalog::acs::{AcsCounts as Counts, AcsStatus as Status, AcsTarget as Target};
 #[derive(Clone, Debug, Serialize)]
 pub struct Preview {
@@ -193,12 +210,43 @@ impl Session {
         })
     }
 
-    fn acs_keys(&self, id: &str, plan: &AcsPlan) -> Result<Vec<String>, SessionError> {
+    fn acs_keys(
+        &self,
+        id: &str,
+        plan: &AcsPlan,
+        source: Source,
+    ) -> Result<Vec<String>, SessionError> {
         self.require_mutable_vector_data(id)?;
         self.check_unlocked(Self::parse_id(id)?)?;
         let (table, _, _) = self.layer_table(id)?;
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
-        Ok(db.census_geoids(table, plan.level == "county")?)
+        let keys = db.census_geoids(table, plan.level == "county")?;
+        let report = self.layer_source(id)?.ok_or_else(|| fail(CHANGED))?;
+        let mut identities = report
+            .snapshot
+            .transformations
+            .iter()
+            .filter(|s| s.starts_with(IDENTITY));
+        let Some(saved) = identities.next() else {
+            return Err(fail(
+                "This layer has no saved Census GEOID check. Add a fresh copy of the 2024 boundaries for the ACS join.",
+            ));
+        };
+        if saved != &boundary_identity(&keys) || identities.next().is_some() {
+            return Err(fail(
+                "The Census GEOIDs changed. Undo the edits or add a fresh copy of the boundaries.",
+            ));
+        }
+        let columns = db.describe(table)?;
+        for (field, _) in snapshot_fields(plan) {
+            let target = format!("{}{field}", source.prefix());
+            if columns.iter().any(|c| c.name.eq_ignore_ascii_case(&target)) {
+                return Err(fail(&format!(
+                    "This layer already has {target}. Undo the earlier join or add a fresh copy of the boundaries."
+                )));
+            }
+        }
+        Ok(keys)
     }
 
     pub fn prepare_acs_fetch(
@@ -216,7 +264,7 @@ impl Session {
             ));
         }
         let plan = status.plan;
-        let keys = self.acs_keys(id, &plan)?;
+        let keys = self.acs_keys(id, &plan, source)?;
         let key = match source {
             Source::Example => {
                 if plan.level != "county" || plan.variable.estimate != acs::TOTAL {
@@ -264,7 +312,7 @@ impl Session {
     fn validate_acs_binding(&self, b: &Binding) -> Result<(), SessionError> {
         if self.document_id().to_string() != b.document
             || self.revision() != b.revision
-            || self.acs_keys(&b.id, &b.plan)? != b.keys
+            || self.acs_keys(&b.id, &b.plan, b.source)? != b.keys
         {
             return Err(fail(CHANGED));
         }
@@ -320,7 +368,7 @@ impl Session {
             "GEOID",
             "GEOID",
             Some(&columns),
-            Some(b.prefix()),
+            Some(b.source.prefix()),
             name.clone(),
             db.describe(&name)?,
             &[],
@@ -347,12 +395,6 @@ impl Session {
 }
 
 impl Binding {
-    fn prefix(&self) -> &'static str {
-        match self.source {
-            Source::Api => "ACS24_",
-            Source::Example => "DEMO24_",
-        }
-    }
     fn credit(&self) -> &'static str {
         match self.source {
             Source::Api => acs::CREDIT,
@@ -373,7 +415,7 @@ impl Binding {
             "people · U.S. Census Bureau ACS 2020–2024"
         };
         Ok(serde_json::from_value(serde_json::json!({
-            "value_sql":format!("{}{measure}",self.prefix()),"method":"quantile","classes":5,
+            "value_sql":format!("{}{measure}",self.source.prefix()),"method":"quantile","classes":5,
             "units":units,"low":"#DCF1EC","high":"#16476A","invalid_color":"#D3CBC1","null_color":"#E0DFDC"
         }))?)
     }
@@ -489,6 +531,23 @@ fn estimate_sql(v: &Estimate) -> [String; 4] {
     ]
 }
 
+/// Preflight exactly the columns the resulting join will add.
+fn snapshot_fields(plan: &AcsPlan) -> Vec<(&str, &'static str)> {
+    let mut fields = Vec::new();
+    for v in std::iter::once(&plan.variable).chain(&plan.denominator) {
+        fields.extend(
+            v.fields()
+                .into_iter()
+                .zip(["BIGINT", "BIGINT", "VARCHAR", "VARCHAR"]),
+        );
+    }
+    if plan.denominator.is_some() {
+        fields.extend([("SHARE_PCT", "DOUBLE"), ("SHARE_MOE", "DOUBLE")]);
+    }
+    fields.extend([("STATUS", "VARCHAR"), ("SOURCE", "VARCHAR")]);
+    fields
+}
+
 /// Copy matched rows only, into a typed, private, immutable join snapshot.
 /// Fixed SQL names come from the offline index. Quote every text value, even
 /// after the Census parser has restricted annotations and geographic codes.
@@ -498,18 +557,7 @@ fn write_snapshot(
     b: &Binding,
     records: &[Record],
 ) -> Result<Vec<String>, SessionError> {
-    let mut fields = Vec::new();
-    for v in std::iter::once(&b.plan.variable).chain(&b.plan.denominator) {
-        fields.extend(
-            v.fields()
-                .into_iter()
-                .zip(["BIGINT", "BIGINT", "VARCHAR", "VARCHAR"]),
-        );
-    }
-    if b.plan.denominator.is_some() {
-        fields.extend([("SHARE_PCT", "DOUBLE"), ("SHARE_MOE", "DOUBLE")]);
-    }
-    fields.extend([("STATUS", "VARCHAR"), ("SOURCE", "VARCHAR")]);
+    let fields = snapshot_fields(&b.plan);
     let defs = fields
         .iter()
         .map(|(name, kind)| format!("{} {kind}", quote_ident(name)))
