@@ -91,7 +91,9 @@ struct NativeAttributeTable: NSViewRepresentable {
                 }
             }
             let ids = parent.rows.map(\.id)
-            if rowIDs != ids {
+            let replaced = rowIDs.isEmpty || !ids.starts(with: rowIDs)
+            let orderChanged = rowIDs != ids
+            if orderChanged {
                 rowIDs = ids
                 table.reloadData()
             } else {
@@ -102,6 +104,9 @@ struct NativeAttributeTable: NSViewRepresentable {
             if table.sortDescriptors != descriptors { table.sortDescriptors = descriptors }
             let selected = IndexSet(parent.rows.indices.filter { parent.selection.contains(parent.rows[$0].id) })
             if table.selectedRowIndexes != selected { table.selectRowIndexes(selected, byExtendingSelection: false) }
+            if replaced, let row = selected.first, !ids.isEmpty, parent.selection.count == 1 {
+                table.scrollRowToVisible(row)
+            }
         }
 
         @discardableResult
