@@ -246,6 +246,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "Engine.local_inspector",
                 "LocalIntakeJob.inspect",
                 "LocalIntakeJob.inspect_sheet",
+                "LocalIntakeJob.worksheet_names",
                 "LocalIntakeJob.cancel",
             ],
             cli: &["capability invoke"],

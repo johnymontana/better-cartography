@@ -89,7 +89,16 @@ struct CatalogLocalSource {
 /// result belongs to its ticket, document and exact reviewed address.
 @MainActor @Observable
 final class CatalogSourceReview {
-    var url = ""
+    private var address = ""
+    var url: String {
+        get { address }
+        set {
+            guard address != newValue else { return }
+            clearReport()
+            address = StudioEndpoint.publicInput(newValue, route: .service)
+        }
+    }
+    var endpoint: StudioEndpoint { StudioEndpoint(trimmed, route: .service) }
     var query = ""
     var selected: Set<String> = []
     var control: ServiceDescribeControl?
@@ -113,6 +122,10 @@ final class CatalogSourceReview {
     func inspect(engine: Engine, collection: String? = nil) {
         guard control == nil else { return }
         let target = trimmed
+        guard endpoint.allowed else {
+            if error == nil { error = endpoint.problem }
+            return
+        }
         let ticket = ServiceDescribeControl(), previous = collection == nil ? nil : receipt
         control = ticket
         error = nil
@@ -133,7 +146,7 @@ final class CatalogSourceReview {
                 if saved == nil { error = "Could not check for duplicates. Check access to My Sources." }
             } catch {
                 guard control === ticket, !ticket.isCancelled() else { return }
-                self.error = CatalogText.message(error)
+                self.error = StudioEndpoint.failure(CatalogText.message(error))
             }
         }
     }
@@ -157,12 +170,11 @@ struct CatalogServiceSheet: View {
     @State private var checkedGrant: LinkedImageGrant?
     @FocusState private var searchFocused: Bool
 
-    private var destination: String? {
-        guard let parts = URLComponents(string: review.trimmed), let host = parts.host, !host.isEmpty,
-              parts.user == nil, parts.password == nil, parts.fragment == nil,
-              let scheme = parts.scheme?.lowercased(), scheme == "https" ||
-                (scheme == "http" && ["localhost", "127.0.0.1", "[::1]"].contains(host)) else { return nil }
-        return "\(scheme)://\(host)" + (parts.port.map { ":\($0)" } ?? "")
+    private var destination: String {
+        guard review.endpoint.allowed, let scheme = URLComponents(string: review.trimmed)?.scheme else {
+            return review.endpoint.provider
+        }
+        return "\(scheme.lowercased())://\(review.endpoint.provider)"
     }
     private var busy: Bool { review.control != nil || scanning || saving }
 
@@ -172,58 +184,15 @@ struct CatalogServiceSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Label("Add Source", systemImage: "plus.circle").font(.title2.weight(.semibold))
-            HStack {
-                TextField("Service URL", text: $review.url, prompt: Text("https://example.org/ogc"))
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityHint("Paste an address, then review where Inspect will send requests")
-                Button("Inspect") { review.inspect(engine: document.engine) }.disabled(destination == nil || busy)
-                Button("Choose File or Folder…") { choosing = true }
-            }
-            .disabled(busy)
-            if let folder {
-                folderReview(folder)
+        VStack(spacing: 0) {
+            if folder != nil || review.report != nil {
+                reviewedSource
             } else {
-                if let destination {
-                    Self.inspectionDisclosure(destination)
-                } else if !review.trimmed.isEmpty {
-                    Label("Enter an HTTPS service address without sign-in details or a fragment.", systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
-                } else {
-                    Text("WFS 2, OGC API Features, WMS, WMTS and STAC. For map services, paste a GetCapabilities URL. Local files use Inspect and Import.")
-                }
-                if let report = review.report { collectionReview(report) }
-            }
-            if let error = review.error {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.orange).textSelection(.enabled)
-            }
-            Divider()
-            HStack {
-                if busy { ProgressView().controlSize(.small) }
-                if let report = review.report, let receipt = review.receipt {
-                    CatalogSaveSources(document: document, ids: review.selected.sorted(), service: report.description,
-                                       inspection: receipt, sourceBusy: $saving)
-                        .disabled(busy)
-                }
-                Spacer()
-                Button("Cancel") { review.control?.cancel(); dismiss() }
-                    .keyboardShortcut(.cancelAction).disabled(saving)
-                if review.report != nil {
-                    Button("Browse Selected") { browse() }
-                        .buttonStyle(.borderedProminent).disabled(review.selected.isEmpty || busy)
-                }
+                chooseSource
             }
         }
-        .padding(22)
-        .frame(width: 610)
-        .interactiveDismissDisabled(saving)
+        .interactiveDismissDisabled(saving || review.control != nil)
         .onAppear { review.url = initialURL }
-        .onChange(of: review.url) { _, address in
-            review.clearReport()
-            if !address.isEmpty { clearFolder() }
-        }
         .onDisappear { review.clearReport(); review.url = ""; clearFolder() }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.item, .folder]) { result in
             do {
@@ -239,6 +208,83 @@ struct CatalogServiceSheet: View {
                 }
             } catch { review.error = "Choose a readable local file or folder." }
         }
+    }
+
+    private var chooseSource: some View {
+        StudioProviderSheet(title: "Add Source", symbol: "plus.circle", provider: destination,
+                            area: "None for discovery",
+                            sends: "Inspect requests metadata and may read a collection schema and sample. No credentials, map or prompts are sent.",
+                            estimate: "Metadata size and service fees unknown",
+                            destination: "This window unless saved",
+                            error: review.error ?? (review.trimmed.isEmpty ? nil : review.endpoint.problem)) {
+            Text("WFS 2, OGC API Features, WMS, WMTS and STAC. For map services, paste a GetCapabilities URL.")
+                .font(.callout).foregroundStyle(.secondary)
+            StudioAddressField(title: "Service URL", address: $review.url, prompt: "https://example.org/ogc", route: .service)
+                .textFieldStyle(.roundedBorder).disabled(busy)
+                .accessibilityHint("Nothing is sent until Inspect")
+            Text("Use a public HTTPS address without a key. HTTP is allowed only on this Mac. Redirects require a new review.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Divider()
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Button("Choose File or Folder…") { choosing = true }
+                }
+            }
+            .disabled(busy)
+        } actions: {
+            stopOrCancel
+            Button("Inspect") { review.inspect(engine: document.engine) }
+                .buttonStyle(.borderedProminent).disabled(!review.endpoint.allowed || busy)
+        }
+    }
+
+    /// Keep the selection and the exact host visible together. Use the full
+    /// sheet width for the collection list, with its own scrolling region.
+    private var reviewedSource: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                StudioHeading("Add Source", isTarget: true)
+                Spacer()
+                if review.report != nil {
+                    Button("Change Source") { review.clearReport() }.disabled(busy)
+                }
+            }
+            if let folder {
+                folderReview(folder)
+            } else if let report = review.report {
+                Self.inspectionDisclosure(destination)
+                collectionReview(report)
+            }
+            if let error = review.error { StudioNotice(text: error, isError: true) }
+            Divider()
+            HStack {
+                if let report = review.report, let receipt = review.receipt {
+                    CatalogSaveSources(document: document, ids: review.selected.sorted(), service: report.description,
+                                       inspection: receipt, sourceBusy: $saving)
+                        .disabled(busy)
+                }
+                Spacer()
+                stopOrCancel
+                if review.report != nil {
+                    Button("Browse Selected") { browse() }
+                        .buttonStyle(.borderedProminent).disabled(review.selected.isEmpty || busy)
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: 716, height: 440, alignment: .topLeading)
+    }
+
+    @ViewBuilder private var stopOrCancel: some View {
+        if busy { ProgressView().controlSize(.small) }
+        Button(review.control == nil ? "Cancel" : "Stop") {
+            if let control = review.control {
+                control.cancel()
+                review.control = nil
+                review.error = "Stopped waiting for discovery. A request may already have reached the service."
+            } else { dismiss() }
+        }
+        .keyboardShortcut(.cancelAction).disabled(saving)
     }
 
     @ViewBuilder private func collectionReview(_ result: CatalogInspectionReport) -> some View {
@@ -325,7 +371,7 @@ struct CatalogServiceSheet: View {
     }
 
     private func browse() {
-        guard let receipt = review.receipt, let report = review.report,
+        guard !busy, review.endpoint.allowed, let receipt = review.receipt, let report = review.report,
               let first = report.description.datasets.first(where: { review.selected.contains($0.id) }) else { return }
         do {
             _ = try document.engine.catalogAcceptInspection(inspection: receipt, datasetIds: review.selected.sorted(),
