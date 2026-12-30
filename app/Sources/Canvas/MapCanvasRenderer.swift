@@ -32,6 +32,7 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
     /// Called after each settled frame is drawn, when the engine's
     /// `lastRenderWarnings` are those of the scene on screen.
     var onSettledFrame: (() -> Void)?
+    var onFailure: ((String?) -> Void)?
     #if CARTO_MAC_UI_SMOKE
     // App-hosted tests read this window's own Metal texture before presentation.
     // AppKit's view snapshots alone can omit the drawable.
@@ -127,9 +128,12 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
     }
 
     func draw(in view: MTKView) {
-        guard let device = view.device, let queue, view.bounds.width >= 1,
-              let drawable = view.currentDrawable
-        else { return }
+        guard view.bounds.width >= 1, view.bounds.height >= 1 else { onUnsettledFrame?(); return }
+        guard let device = view.device, let queue, let drawable = view.currentDrawable else {
+            onUnsettledFrame?()
+            onFailure?("Map display unavailable. Retry Preview when the window is visible.")
+            return
+        }
         let texture = drawable.texture
         if live || resizing { onUnsettledFrame?() }
         let signpost = Self.signposter.beginInterval("frame")
@@ -173,6 +177,8 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
             let refusal = engine.lastNativeResourceRefusal()
             resourceRecovery.record(refusal)
             onResourceStatus?(refusal)
+            onUnsettledFrame?()
+            onFailure?(refusal == nil ? "Map rendering failed. The previous image may be out of date." : nil)
             // Keep the previous frame on screen; report each new failure once.
             let message = String(describing: error)
             if message != lastError {
@@ -185,6 +191,8 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
         let qualificationAfter = CACurrentMediaTime()
         #endif
         guard let commands = queue.makeCommandBuffer() else {
+            onUnsettledFrame?()
+            onFailure?("Could not present the map. Retry Preview.")
             #if CANVAS_METRICS
             qualification.failed("presentation_command_buffer")
             #endif
@@ -203,15 +211,20 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
         #if CARTO_MAC_UI_SMOKE
         if !live && !resizing { captureSettledTexture?(queue, texture) }
         #endif
+        #if DEBUG || CANVAS_METRICS
+        // A fast frame may already have presented by the time commit returns.
+        frameStats.observePresentation(drawable)
+        #endif
         commands.present(drawable)
         commands.commit()
+        onFailure?(nil)
         #if CANVAS_METRICS
         if qualificationReport != nil { qualification.didSubmit(qualificationFrame) }
         #endif
         if let status = try? engine.terrainRenderStatus() { onTerrainStatus?(status) }
         if !(live || resizing) { onSettledFrame?() }
         #if DEBUG || CANVAS_METRICS
-        frameStats.record(milliseconds: (CACurrentMediaTime() - start) * 1000, drawable: drawable)
+        frameStats.record(milliseconds: (CACurrentMediaTime() - start) * 1000)
         #endif
     }
 
@@ -256,8 +269,9 @@ final class CanvasFrameStats {
     private static let log = Logger(subsystem: "com.bettercartography.app", category: "canvas")
     static let path = "/tmp/BetterCartography-canvas.log"
 
-    func record(milliseconds: Double, drawable: any MTLDrawable) {
-        drawMs.append(milliseconds)
+    func record(milliseconds: Double) { drawMs.append(milliseconds) }
+
+    func observePresentation(_ drawable: any MTLDrawable) {
         drawable.addPresentedHandler { [weak self] presented in
             let time = presented.presentedTime
             Task { @MainActor in self?.presented(at: time) }
