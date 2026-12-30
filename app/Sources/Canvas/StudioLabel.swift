@@ -85,6 +85,7 @@ struct LabelSubject: Equatable {
 final class LabelPanel {
     var subject: LabelSubject?
     var docked = false
+    @ObservationIgnored var inspectClass: (LabelSubject) -> Void = { _ in }
     @ObservationIgnored weak var host: NSView?
     @ObservationIgnored weak var editor: CanvasLabelEditor?
 
@@ -134,25 +135,28 @@ struct LabelActions: View {
                 }.font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 8) {
                     Button("Text…") { panel.editor?.editText(nil) }
-                        .help("Edit this feature’s label without changing source data")
+                        .help("Edit this feature’s label without changing source data").disabled(item.locked)
                     Button { panel.editor?.editNumbers() } label: {
                         Label("\(item.angle, format: .number.precision(.fractionLength(0...2)))°", systemImage: "rotate.right")
                             .monospacedDigit().frame(maxWidth: .infinity)
                     }.help("Set X, Y and rotation for this label. Arrow keys nudge one point on the map.")
-                        .accessibilityLabel("Position and rotation, \(item.angle) degrees")
+                        .accessibilityLabel("Position and rotation, \(item.angle) degrees").disabled(item.locked)
                     Button { panel.editor?.togglePin() } label: {
                         Label(item.pinned ? "Unpin" : "Pin", systemImage: item.pinned ? "pin.slash" : "pin")
-                    }.help("Pin fixes position. Layer locks and Assistant protection are separate.")
+                    }.help("Pin fixes position. Layer locks and Assistant protection are separate.").disabled(item.locked)
                     Menu {
+                        Button("Inspect Class in Workbench") { panel.inspectClass(item) }
+                            .disabled(item.label.rule == nil || item.label.symbol == nil)
+                        Divider()
                         Button("Reset Labels on This Feature") { panel.editor?.resetLabel(nil) }
-                            .disabled(!item.label.overridden)
-                        Button("Hide Labels on This Feature") { panel.editor?.hideLabel(nil) }
+                            .disabled(item.locked || !item.label.overridden)
+                        Button("Hide Labels on This Feature") { panel.editor?.hideLabel(nil) }.disabled(item.locked)
                         Divider()
                         Text("[ and ] select names · Return edits")
                         Text("Shift-drag handle to snap 15°")
                     } label: { Image(systemName: "ellipsis.circle") }
                         .menuIndicator(.hidden).fixedSize().accessibilityLabel("More for this label")
-                }.disabled(item.locked)
+                }
             }
             .lineLimit(1).font(.callout).controlSize(.regular)
             .padding(.horizontal, 12)
