@@ -6,6 +6,18 @@ import Testing
 
 @MainActor
 struct MapWorkflowReviewTests {
+    @Test func reopenedStepsStayOutOfUserPrompts() {
+        let conversation = UUID(), run = UUID()
+        let goal = ConversationEvent(conversationID: conversation, runID: run, kind: .goalSet, text: "Prepare the next step")
+        let marker = ConversationEvent(conversationID: conversation, runID: run, kind: .runStarted, text: "Fresh review")
+        let step = ConversationEvent(conversationID: conversation, runID: run, kind: .workflowStep, text: "Review the map")
+        #expect(AgentChatModel.historyRows([goal]).first?.kind == .user)
+        #expect(!AgentChatModel.historyRows([marker, goal]).contains { $0.kind == .user })
+        let rows = AgentChatModel.historyRows([goal, step])
+        #expect(rows.count == 1)
+        #expect(rows.first?.kind == .status && rows.first?.text == "Review the map")
+    }
+
     @Test func unrelatedJobAndMissingLayerCannotAdvanceACatalogPlan() throws {
         let engine = Engine()
         _ = try engine.setCrs(crs: "EPSG:4326")
