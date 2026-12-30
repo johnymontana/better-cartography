@@ -1117,12 +1117,14 @@ mod project {
         assert_eq!(grid.resolution_m, 1.);
         assert_eq!(grid.origin, [470752., 4427268.]);
         assert_eq!((grid.width, grid.height), (140, 140));
+        let cells = native_cells(&reopened, id, &[443]);
+        assert_eq!(cells.len(), 140 * 140);
         reopened
             .validate_local_terrain_input(id, &TerrainReadControl::new(16 << 20).unwrap())
             .unwrap();
     }
 
-    fn mosaic(s: &Session, id: &str) -> Vec<f32> {
+    fn native_cells(s: &Session, id: &str, tiles: &[i32]) -> Vec<f32> {
         let doc = s.terrain_document(id).unwrap();
         let control = TerrainReadControl::new(64 << 20).unwrap();
         let store = s
@@ -1146,7 +1148,8 @@ mod project {
             .into_shape_and_vec();
         // Compare every output cell (including the halo) with the native
         // owner's direct GDAL read, independent of the VSI and mosaic code.
-        for y in [443, 444] {
+        let mut rows = 0;
+        for &y in tiles {
             let full = gdal::Dataset::open(fx::fixture(&format!("x47y{y}.tif"))).unwrap();
             let band = full.rasterband(1).unwrap();
             let mut compared = 0;
@@ -1163,7 +1166,14 @@ mod project {
                 compared += 1;
             }
             assert!(compared > 6);
+            rows += compared;
         }
+        assert_eq!(rows, size.1);
+        v
+    }
+
+    fn mosaic(s: &Session, id: &str) -> Vec<f32> {
+        let v = native_cells(s, id, &[443, 444]);
         assert!(v.windows(2).any(|a| a == [0., -999999.]));
         v
     }
