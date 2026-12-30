@@ -430,7 +430,9 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
 
     private func synchronizeBoard() {
         let active = studio.mode == .drawing && !isLayoutVisible && !isProcessingVisible && !isCatalogVisible
-        guard let canvas, active != canvas.board.active else { return }
+        guard let canvas else { return }
+        canvas.board.layoutAvailable = isLayoutAvailable
+        guard active != canvas.board.active else { return }
         canvas.showBoard(active)
         guard let toolbar = window?.toolbar else { return }
         if active {

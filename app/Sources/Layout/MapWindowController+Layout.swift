@@ -111,6 +111,7 @@ extension MapWindowController {
             return
         }
         catalogWorkspace?.sidebar?.setLayoutAvailable(enabled)
+        canvas?.board.layoutAvailable = isLayoutAvailable
         updateAddDataItem()
     }
 }
