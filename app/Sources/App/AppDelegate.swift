@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import SwiftUI
 import CartoAgent
 import CartoEngine
 
@@ -50,6 +51,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = settingsWindow ?? AgentChatSettingsWindowController()
         settingsWindow = controller
         controller.present()
+    }
+
+    private var studioHelpWindow: NSWindowController?
+
+    @MainActor @IBAction func showStudioHelp(_ sender: Any?) {
+        let editor = NSApp.mainWindow?.windowController as? MapWindowController
+        let mode = editor?.studio.mode ?? .workbench
+        let controller: NSWindowController
+        if let existing = studioHelpWindow {
+            controller = existing
+        } else {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 510, height: 625),
+                                  styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                                  backing: .buffered, defer: true)
+            window.title = "Better Cartography Help"
+            window.isRestorable = false
+            window.isReleasedWhenClosed = false
+            window.center()
+            controller = NSWindowController(window: window)
+            studioHelpWindow = controller
+        }
+        let content = StudioHelp(mode: mode) { [weak self] in self?.showWelcome(nil) }
+        let host = NSHostingController(rootView: content)
+        host.sizingOptions = [.minSize]
+        if let window = controller.window {
+            let frame = window.frame
+            window.contentViewController = host
+            window.contentMinSize = NSSize(width: 360, height: 300)
+            window.setFrame(frame, display: true)
+        }
+        controller.showWindow(nil)
+    }
+
+    @MainActor @IBAction func showStudioAbout(_ sender: Any?) {
+        let credits = NSAttributedString(string: "Native cartography for macOS\nWorkbench · Drawing Board · Proof Room\n\nTetons sample from USGS public domain data",
+                                         attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+                                                      .foregroundColor: NSColor.secondaryLabelColor])
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
     }
 
     // MARK: - Welcome (#76)

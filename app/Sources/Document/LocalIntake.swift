@@ -91,15 +91,16 @@ final class LocalIntakeModel {
     var worksheets: [String] = []
     var join = JoinDraft()
     var joinResult: SheetJoinResult?
+    var joined = false
     let destination: String?
     var isWorkbook: Bool { path.pathExtension.lowercased() == "xlsx" }
     var isTable: Bool { isWorkbook || ["csv", "tsv"].contains(path.pathExtension.lowercased()) }
 
-    init(document: MapDocument, path: URL, catalogAccess: CatalogFolderAccess? = nil) {
+    init(document: MapDocument, path: URL, joinDestination: String? = nil, catalogAccess: CatalogFolderAccess? = nil) {
         self.catalogAccess = catalogAccess
         self.document = document
         self.path = path
-        destination = document.state.selectedLayerID
+        destination = joinDestination ?? document.state.selectedLayerID
         owner = document.engine.documentLifecycleControl()
     }
 
@@ -181,10 +182,11 @@ final class LocalIntakeModel {
     }
 }
 
-private struct IntakeLayerView: View {
+struct IntakeLayerView: View {
     let layer: LocalInspection.Layer
     @Bindable var draft: LocalSelectionDraft
     let mapping: KMLMapping?
+    var joining = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -199,7 +201,7 @@ private struct IntakeLayerView: View {
             if draft.include {
                 if let mapping { KMLDetails(mapping: mapping) }
                 ForEach(layer.bands.indices, id: \.self) { i in Text(layer.bands[i]) }
-                if layer.geometry == nil { coordinates }
+                if layer.geometry == nil && !joining { coordinates }
                 if layer.driver == "DuckDB Parquet" {
                     ParquetControls(layer: layer, draft: $draft.parquet)
                 }

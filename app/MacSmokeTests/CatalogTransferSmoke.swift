@@ -74,7 +74,7 @@ final class CatalogTransferSmoke: XCTestCase {
             let current = try status(document, plan.planId)
             return document.catalogJobs.live?.id == first && (current.attempt?.usage.checkpointBytes ?? 0) >= 512
         }
-        document.catalogJobs.cancel()
+        document.catalogJobs.cancel(id: first)
         try await wait("Stop did not finish") { document.catalogJobs.last?.id == first }
         XCTAssertEqual(document.catalogJobs.last?.state, .cancelled)
         XCTAssertEqual(document.engine.revision(), original)

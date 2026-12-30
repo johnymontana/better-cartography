@@ -28,8 +28,7 @@ impl ThematicOperation {
             .map_err(failed)?
             .take()
             .ok_or_else(|| failed("This classification has already started."))?;
-        let prepared = capture.prepare(self.cancel.clone())?;
-        let report = serde_json::to_string(prepared.preview()).map_err(failed)?;
+        let (prepared, report) = capture.prepare_studio(self.cancel.clone())?;
         let mut slot = self.ready.lock().map_err(failed)?;
         if self.cancel.load(Ordering::Acquire) {
             return Err(failed("Classification cancelled."));
