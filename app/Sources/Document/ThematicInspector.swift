@@ -72,9 +72,17 @@ struct ThematicReport: Decodable {
     let previous: Summary?
     let sizes: MagnitudeReport?
     let membershipChanges: Int?
+    let zeroValues: Int?
     let affectedLegends: [String]
     let members: [[Int64]]?
-    let legends: [Legend]
+    // Only the native studio includes page legend details. Portable
+    // previews still supply class colors and counts for the chat key.
+    private let studioLegends: [Legend]?
+    var legends: [Legend] { studioLegends ?? [] }
+    private enum CodingKeys: String, CodingKey {
+        case summary, classes, previous, sizes, membershipChanges, zeroValues, affectedLegends, members
+        case studioLegends = "legends"
+    }
     struct Legend: Decodable, Identifiable {
         struct Row: Decodable {
             let rule: Int
@@ -87,7 +95,7 @@ struct ThematicReport: Decodable {
         let error: String?
     }
     var reconciles: Bool {
-        classes.count == summary.counts.count && (members == nil || members?.map(\.count) == summary.counts) &&
+        studioLegends != nil && classes.count == summary.counts.count && (members == nil || members?.map(\.count) == summary.counts) &&
         summary.counts.reduce(0, +) + summary.excluded == summary.rows &&
         summary.nulls + summary.invalid + summary.nonFinite + summary.zeroDenominators == summary.excluded
     }

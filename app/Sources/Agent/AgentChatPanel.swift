@@ -97,27 +97,8 @@ struct AgentChatPanel: View {
                     isPresented: { presentation?.isPresented != false })
             }
             if let approval = model.approval {
-                VStack(alignment: .leading) {
-                    // #508: a protected layer's question is the same Allow Once /
-                    // Keep Protected decision the floating card shows.
-                    if let text = model.protectionQuestionText(layers: document.state.layers.map { ($0.id, $0.name) }) {
-                        Text("Needs your permission").font(.callout).bold()
-                        AgentPermissionQuestionContent(text: text, onAllowOnce: model.allow,
-                                                       onKeepProtected: model.keepProtected)
-                    } else {
-                        Text(AgentChatModel.outcomeText(approval)).font(.callout)
-                    }
-                    DisclosureGroup("Exact request details") {
-                        Text(AgentChatModel.bounded(approval.arguments.jsonText)).font(.caption.monospaced()).textSelection(.enabled)
-                        Text(approval.key.description).font(.caption2).textSelection(.enabled)
-                    }
-                    if model.protectionQuestion == nil {
-                        HStack {
-                            Button("Allow This Request") { model.allow() }
-                            Button("Deny") { model.deny() }
-                        }
-                    }
-                }
+                StudioPermissionDecision(document: document, model: model, request: approval)
+                    .id(approval.key)
             }
             if let input = model.nativeInput {
                 VStack(alignment: .leading) {

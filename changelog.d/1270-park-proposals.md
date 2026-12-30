@@ -1,0 +1,1 @@
+Park a proposal to pan and edit the map, then choose Resume proposal to review it again. Hidden previews release the canvas and cannot be applied with a shortcut. Reviews show affected counts and how many differences were omitted.
