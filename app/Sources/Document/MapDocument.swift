@@ -746,6 +746,7 @@ class MapDocument: DraftAwareDocument {
         let controller = ConversationHistoryController(session: conversationSession, engine: engine) { [weak self] in
             self?.fileURL?.path
         }
+        controller.document = self
         let model = ConversationHistoryModel(backend: controller)
         controller.model = model
         let sheet = NSHostingController(rootView: ConversationHistorySheet(model: model, controller: controller))
