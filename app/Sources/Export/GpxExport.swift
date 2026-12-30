@@ -168,10 +168,12 @@ private struct GpxExportSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Export GPX").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Text("GPX converts stored coordinates to WGS 84. Map displacement and styling stay in the document.")
+                .font(.callout).foregroundStyle(.secondary)
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     if let source = model.schema {
-                        Text("\(source.table) · \(source.geometryType ?? "Unknown geometry") · \(source.rowCount) rows")
+                        Text("\(source.table) · \(source.geometryType ?? "Unknown geometry") · ^[\(source.rowCount) row](inflect: true)")
                             .font(.headline)
                         choices(source).disabled(model.request.isLoading)
                     }
@@ -192,7 +194,8 @@ private struct GpxExportSheet: View {
                     .disabled(model.request.isLoading || model.review == nil)
             }
         }
-        .padding(20).frame(width: 560, height: 600)
+        .padding(20)
+        .frame(width: 560, height: max(320, min(600, (model.document.windowForSheet?.contentLayoutRect.height ?? 650) - 64)))
         .onAppear { model.load() }
         .onDisappear { model.cancel() }
         .interactiveDismissDisabled(model.writing)
@@ -201,7 +204,7 @@ private struct GpxExportSheet: View {
     private func choices(_ source: LayerSchema) -> some View {
         Form {
             if !model.selected.isEmpty {
-                Toggle("Only the \(model.selected.count) selected table rows", isOn: $model.draft.selectedOnly)
+                Toggle("Only the ^[\(model.selected.count) selected table row](inflect: true)", isOn: $model.draft.selectedOnly)
             }
             Picker("Write", selection: $model.draft.kind) {
                 Text("Waypoints").tag("waypoint")
@@ -235,8 +238,8 @@ private struct GpxExportSheet: View {
 
     @ViewBuilder private func summary(_ report: GpxReview) -> some View {
         Divider()
-        Text("\(report.features) features · \(report.segments) segments · \(report.positions) positions").font(.headline)
-        Text("\(report.elevations) elevations · \(report.timestamps) timestamps · \(report.bytes) bytes")
+        Text("^[\(report.features) feature](inflect: true) · ^[\(report.segments) segment](inflect: true) · ^[\(report.positions) position](inflect: true)").font(.headline)
+        Text("^[\(report.elevations) elevation](inflect: true) · ^[\(report.timestamps) timestamp](inflect: true) · ^[\(report.bytes) byte](inflect: true)")
         Text("\(report.operation.sourceCrs) → \(report.operation.targetCrs)").textSelection(.enabled)
         if let accuracy = report.operation.accuracyM { Text("Published accuracy \(accuracy) m") }
         if !report.unmapped.isEmpty {
