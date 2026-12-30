@@ -167,19 +167,19 @@ final class NativeDocumentUndoManager: UndoManager {
         // Agent publication is excluded for any existing native group. Earlier
         // receipts are consumed before such a group opens.
         guard groupingLevel == 0 else { register(); return }
-        // With automatic grouping, AppKit can wrap the explicit group in an
-        // event group. A second receipt or a manual edit arriving before the
-        // event ends would then undo together with this one.
+        // AppKit may implicitly surround beginUndoGrouping() with an
+        // event group, leaving subsequent edits inside the agent unit. At
+        // level zero open just the explicit group for this one receipt.
         let automatic = groupsByEvent
         ownsAgentGroup = true
         groupsByEvent = false
-        beginUndoGrouping()
         defer {
-            endUndoGrouping()
             groupsByEvent = automatic
             ownsAgentGroup = false
         }
+        beginUndoGrouping()
         register()
+        endUndoGrouping()
     }
     func closeAdmissions() { groupAdmission?.finish(); groupAdmission = nil }
 }
