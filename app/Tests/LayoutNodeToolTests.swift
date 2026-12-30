@@ -188,13 +188,45 @@ struct LayoutNodeToolTests {
         #expect(f.model.artworkDialog != nil)
     }
 
-    @Test func insertPanelAndRotateThroughNativeHistory() throws {
+    @Test func fireFinderPreviewsInIsolationAndRejectsNewSelection() async throws {
+        let f = try fixture("fire-review")
+        f.model.unit = .points
+        defer { f.document.close() }
+        f.model.presentArtworkDialog(forSelection: false)
+        let sheet = try #require(f.model.artworkDialog)
+        let revision = f.document.engine.revision()
+        let undo = f.manager.undoActionName
+        let placement = FireFinderPlacementDraft(left: "10", top: "20", width: "70")
+        let preview = try await FireFinderPreview.prepare(placement, unit: .points, page: f.page)
+        #expect(preview.page.sizePt == f.page.sizePt && preview.page.name == f.page.name)
+        #expect(try preview.engine.artList(pageId: preview.page.id).contains("Station A · bearing 045"))
+        #expect(f.document.engine.revision() == revision)
+        await #expect(throws: (any Error).self) {
+            _ = try await FireFinderPreview.prepare(.init(left: "10", top: "", width: "30"), unit: .points, page: f.page)
+        }
+        await #expect(throws: (any Error).self) {
+            _ = try await FireFinderPreview.prepare(.init(left: "", top: "", width: "5000"), unit: .points, page: f.page)
+        }
+        f.model.setSelection([])
+        #expect(!sheet.canInsert(in: f.model))
+        #expect(!f.model.insertFireFinder(preview, dialog: sheet))
+        #expect(f.document.engine.revision() == revision && f.manager.undoActionName == undo)
+    }
+
+    @Test func insertPanelAndRotateThroughNativeHistory() async throws {
         let f = try fixture("osborne-plate")
         f.model.presentArtworkDialog(forSelection: false)
         let insertion = try #require(f.model.artworkDialog)
         f.model.artworkDialog = nil   // Cancel.
         let before = try f.document.engine.artList(pageId: f.page.id)
-        #expect(step(f) { f.model.addFireFinder(["width_pt": 300.0], observation: insertion.observation) })
+        let preview = try await FireFinderPreview.prepare(.init(left: "", top: "", width: insertion.unit.format(300)),
+                                                          unit: insertion.unit, page: f.page)
+        #expect(!f.model.insertFireFinder(preview, dialog: insertion))
+        #expect(try f.document.engine.artList(pageId: f.page.id) == before)
+        f.model.presentArtworkDialog(forSelection: false)
+        let next = try #require(f.model.artworkDialog)
+        #expect(step(f) { f.model.insertFireFinder(preview, dialog: next) })
+        f.model.artworkDialog = nil
         let made = try f.document.engine.artList(pageId: f.page.id)
         #expect(made.contains("Station A · bearing 045"))
         f.model.presentArtworkDialog(forSelection: true)
