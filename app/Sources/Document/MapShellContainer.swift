@@ -63,10 +63,11 @@ final class MapShellContainer: NSViewController {
         overlayBody.frame = NSRect(x: 0, y: 0, width: width, height: max(0, overlay.bounds.height - 42))
         onLayout?()
     }
-    func showOverlay(_ side: MapShellOverlay?, width: CGFloat) {
-        guard overlaySide != side || overlayWidth != width else { return }
+    func showOverlay(_ side: MapShellOverlay?, width: CGFloat, pages: Bool = false) {
+        let title = side == .layers ? (pages ? "Pages and Items" : "Layers") : "Inspector"
+        guard overlaySide != side || overlayWidth != width || heading.stringValue != title else { return }
         overlaySide = side; overlayWidth = width
-        heading.stringValue = side == .layers ? "Layers" : "Inspector"
+        heading.stringValue = title
         overlay.setAccessibilityLabel(heading.stringValue)
         overlay.isHidden = side == nil
         view.needsLayout = true
