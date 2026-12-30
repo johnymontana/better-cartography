@@ -35,52 +35,25 @@ struct CatalogConnectSheet: View {
     static let note = "The key is never shown in the acquisition plan, written to logs or project files, or given to the assistant. Quota and sign-in errors are reported separately."
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 12) {
-                Image(systemName: "key.fill")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(Color.orange.gradient, in: .rect(cornerRadius: 9))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(replacing == nil ? "Connect to \(providerProfile)" : "Replace key for \(providerProfile)").font(.title3.weight(.semibold))
-                    if let datasetTitle {
-                        Text(datasetTitle).font(.callout).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-            Form {
-                SecureField("API key", text: $key)
-                    .accessibilityHint("Saved in your Keychain and sent only to \(destinationHost)")
-                LabeledContent("Saved as", value: Self.savedAs(replacing?.profileId ?? providerProfile))
-                LabeledContent("Sent to", value: Self.sentTo(destinationHost))
-                LabeledContent("Purpose", value: "Acquire a snapshot · no charges")
-            }
-            .formStyle(.grouped)
-            .frame(height: 184)
-            Label(Self.note, systemImage: "lock.shield")
-                .font(.caption).foregroundStyle(.secondary)
+        StudioProviderSheet(title: replacing == nil ? "Connect to \(providerProfile)" : "Replace key for \(providerProfile)", symbol: "key",
+                            provider: destinationHost, area: "None during setup",
+                            sends: "Nothing now. A later authorized request uses this key at \(Self.sentTo(destinationHost)).",
+                            estimate: "No transfer now. Provider charges are unknown.",
+                            destination: Self.savedAs(replacing?.profileId ?? providerProfile), error: error) {
+            if let datasetTitle { StudioHeading(datasetTitle) }
+            Label("Access required", systemImage: "lock").font(.callout.weight(.medium))
+            SecureField("API key", text: $key)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityHint("Saved in your Keychain and sent only to \(destinationHost)")
+            Text(Self.note).font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack {
-                Spacer()
-                Button("Cancel") { close() }
-                    .keyboardShortcut(.cancelAction)
-                Button(replacing == nil ? "Connect" : "Replace Key") { connect() }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!ready || key.isEmpty)
-            }
+        } actions: {
+            Button("Cancel") { close() }.keyboardShortcut(.cancelAction)
+            Button(replacing == nil ? "Connect" : "Replace Key") { connect() }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canConnect)
         }
-        .padding(24)
-        .frame(width: 460)
         .task {
             await connections.primeOnce(engine: engine)
             ready = true
@@ -88,7 +61,12 @@ struct CatalogConnectSheet: View {
         .onDisappear { key = "" }
     }
 
+    private var canConnect: Bool {
+        ready && !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private func connect() {
+        guard canConnect else { return }
         do {
             let destination = replacing == nil ? destinationHost : replacing?.destinationHost
             try connections.connect(providerProfile: providerProfile, profileId: replacing?.profileId,
@@ -98,7 +76,7 @@ struct CatalogConnectSheet: View {
             dismiss()
         } catch {
             // The engine's and the Keychain's errors never contain the key.
-            self.error = CatalogText.message(error)
+            self.error = "Could not connect. Check the key and Keychain access."
         }
     }
 

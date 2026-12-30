@@ -12,43 +12,40 @@ struct RasterURLSheet: View {
 
     private var address: String { url.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var loading: Bool { request.isLoading }
-    private var validURL: Bool {
-        guard let value = URL(string: address), let host = value.host, !host.isEmpty else { return false }
-        return value.scheme == "https" || value.scheme == "http"
-    }
+    private var endpoint: StudioEndpoint { StudioEndpoint(address, route: .raster) }
+    private var canAdd: Bool { !loading && endpoint.allowed && !document.isLocked }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Add from URL").font(.headline)
-            Text("Add a Cloud Optimized GeoTIFF or another remote raster. The map reads only the area in view.")
-                .foregroundStyle(.secondary)
-            TextField("https://example.com/imagery.tif", text: $url)
-                .textFieldStyle(.roundedBorder)
-                .disabled(loading)
-                .onSubmit { if validURL && !loading { add() } }
-            if let error {
-                Text(error).foregroundStyle(.red).textSelection(.enabled)
-            }
-            HStack {
+        StudioProviderSheet(title: "Add from URL", symbol: "photo", provider: endpoint.provider,
+                            area: StudioEndpoint.area(document.state),
+                            sends: "Add reads metadata and raster data. Byte ranges can reveal the viewed area.",
+                            estimate: "Transfer size and provider fees unknown",
+                            destination: "Linked raster and public address in this map",
+                            error: error ?? (address.isEmpty ? nil : endpoint.problem)) {
+            StudioHeading("Remote raster")
+            StudioAddressField(title: "Raster URL", address: $url, prompt: "https://example.org/imagery.tif", route: .raster)
+                .textFieldStyle(.roundedBorder).disabled(loading)
+            Text("Use a public Cloud Optimized GeoTIFF or another supported raster. Avoid private or signed links.")
+            Text("Check the provider’s terms and attribution requirements before adding this source.")
+                .font(.callout).foregroundStyle(.secondary)
+        } actions: {
+            if loading { ProgressView().controlSize(.small); Text("Opening raster…") }
+            Button(loading ? "Stop Waiting" : "Cancel", role: .cancel) {
                 if loading {
-                    ProgressView().controlSize(.small)
-                    Text("Opening raster…").foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Cancel") { request.cancel(); close() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Add") { add() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!validURL || loading)
-            }
+                    request.cancel()
+                    error = "Stopped waiting. A read may finish, but no layer will be added."
+                } else { close() }
+            }.keyboardShortcut(.cancelAction)
+            Button("Add") { add() }.keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent).disabled(!canAdd)
         }
-        .padding(24)
-        .frame(width: 480)
+        .onChange(of: url) { error = nil }
+        .interactiveDismissDisabled(loading)
         .onDisappear { request.cancel() }
     }
 
     private func add() {
-        guard !document.terrainRequests.isClosed else { return }
+        guard canAdd, !document.terrainRequests.isClosed else { return }
         error = nil
         let engine = document.engine
         let path = address
@@ -57,12 +54,16 @@ struct RasterURLSheet: View {
             let admission = try document.beginNativeEngineEdit()
             request.start(nativeAdmission: admission, prepare: { try engine.prepareRasterImport(path: path) }, apply: { prepared in
                 guard !document.terrainRequests.isClosed else { return }
+                guard !document.isLocked else {
+                    error = "The map is locked. Unlock it to add the layer."
+                    return
+                }
                 let layer = try engine.importPreparedRasterNative(admission: admission, prepared: prepared, name: nil)
                 document.registerEngineUndo(actionName: "Import “\(layer.name)”")
                 document.changed()
                 close()
-            }, failure: { error = $0.localizedDescription })
-        } catch { self.error = error.localizedDescription }
+            }, failure: { error = StudioEndpoint.failure($0.localizedDescription) })
+        } catch { self.error = StudioEndpoint.failure(error.localizedDescription) }
     }
 }
 
