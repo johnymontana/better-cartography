@@ -82,7 +82,16 @@ struct Fixture {
 /// A lon/lat document with a local layer and Fixture Places added from v1;
 /// D's name edited by hand (a Command) and label overrides on D and C.
 fn fixture(server: &FaultServer) -> Fixture {
-    serve(server, fixtures::read("vector/places-v1.geojson"), "\"v1\"");
+    fixture_with_source(server, None)
+}
+
+fn fixture_with_source(server: &FaultServer, source: Option<Vec<u8>>) -> Fixture {
+    let custom = source.is_some();
+    serve(
+        server,
+        source.unwrap_or_else(|| fixtures::read("vector/places-v1.geojson")),
+        "\"v1\"",
+    );
     let dir = tempfile::tempdir().unwrap();
     let local = dir.path().join("square.geojson");
     std::fs::write(
@@ -96,6 +105,9 @@ fn fixture(server: &FaultServer) -> Fixture {
     s.import_vector(&local, None).unwrap();
     s.set_catalog_fixture_base_url(Some(&server.base_url()))
         .unwrap();
+    if custom {
+        unpinned(&mut s, server);
+    }
     let staging = tempfile::tempdir().unwrap();
     let plan = s
         .catalog_plan(PlanRequest {
@@ -1491,6 +1503,92 @@ fn changed_source_geometry_is_held_and_reedited_atomically() {
         reopened.undo().unwrap();
         assert_eq!(feature_overrides(&reopened, &layer), prior);
     }
+}
+
+#[test]
+fn refresh_refuses_a_provider_rowid_that_hides_label_identities() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    let mut doc: Value = serde_json::from_slice(&mutated()).unwrap();
+    for feature in doc["features"].as_array_mut().unwrap() {
+        feature["properties"]["RowID"] = json!(4);
+    }
+    serve(&server, serde_json::to_vec(&doc).unwrap(), "\"v2-rowid\"");
+    let before = overrides(&f.s, &f.layer);
+    let error =
+        f.s.run_refresh_preview(&f.layer, JobRequest::default(), options(&f.staging))
+            .err()
+            .expect("shadowed row IDs cannot support a refresh");
+    assert!(error.to_string().contains("rowid field"), "{error}");
+    assert_eq!(f.s.staged_refresh_preview(), None);
+    assert_eq!(overrides(&f.s, &f.layer), before);
+}
+
+#[test]
+fn refresh_preserves_provider_fields_named_like_sql_aliases() {
+    let server = FaultServer::start();
+    let add_key = |bytes: &[u8]| {
+        let mut doc: Value = serde_json::from_slice(bytes).unwrap();
+        for feature in doc["features"].as_array_mut().unwrap() {
+            feature["properties"]["__key"] = json!("original");
+        }
+        serde_json::to_vec(&doc).unwrap()
+    };
+    let initial = add_key(&fixtures::read("vector/places-v1.geojson"));
+    let mut f = fixture_with_source(&server, Some(initial));
+    serve(&server, add_key(&mutated()), "\"v2-key\"");
+    f.s.set_column(
+        &f.layer,
+        "__key",
+        "CASE WHEN id = 'D' THEN 'local' ELSE __key END",
+    )
+    .unwrap();
+    let p = preview(&mut f);
+    assert!(
+        p.analysis
+            .fields
+            .iter()
+            .any(|d| d.column == "__key" && d.local == 1 && d.upstream == 0)
+    );
+    let result =
+        f.s.apply_refresh(RefreshApplyRequest {
+            review: approved(&p),
+            refresh_id: p.refresh_id,
+            edits: EditPolicy::KeepMine,
+            mapping: None,
+        })
+        .unwrap();
+    let rows =
+        f.s.database()
+            .unwrap()
+            .query_json(&format!(
+                "SELECT __key AS kept FROM \"{}\" WHERE id = 'D'",
+                result.table
+            ))
+            .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&rows[0]).unwrap()["kept"],
+        "local"
+    );
+}
+
+#[test]
+fn refresh_review_distinguishes_document_forks_at_the_same_revision() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    let path = f._dir.path().join("original.bcarto");
+    f.s.save_package(&path).unwrap();
+    let mut review_fork = || {
+        f.s = Session::open_package(&path).unwrap();
+        f.s.fork_document_identity();
+        unpinned(&mut f.s, &server);
+        preview(&mut f)
+    };
+    let a = review_fork();
+    let b = review_fork();
+    assert_eq!(a.revision, b.revision);
+    assert_eq!(a.layer_id, b.layer_id);
+    assert_ne!(a.analysis.review_id, b.analysis.review_id);
 }
 
 #[test]

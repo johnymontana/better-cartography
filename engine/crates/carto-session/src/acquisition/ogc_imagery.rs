@@ -241,6 +241,17 @@ fn exception_or_missing(
     .into())
 }
 
+/// Neither capabilities nor images are requested as byte ranges. Keeping
+/// missing tiles does not authorize accepting a fragment as a whole tile.
+fn require_whole_response(response: &carto_data::http::HttpResponse) -> Result<(), SessionError> {
+    if response.status == 206 || response.headers.contains_key("content-range") {
+        return Err(verify_failure(
+            "the service returned a partial response for a complete document request",
+        ));
+    }
+    Ok(())
+}
+
 /// One GET for an image, verified as the module documentation says. A
 /// 401/403 is `AuthRequired`, a 429 throttled (both from the client); a
 /// 404/204 or an exception is a missing tile.
@@ -264,6 +275,7 @@ fn fetch_image(
     }
     let limit = remaining.min(IMAGE_LIMIT as u64) as usize;
     let response = client.send_same_origin(cx, client.request(cx, url, limit))?;
+    require_whole_response(&response)?;
     *bytes += response.bytes.len() as u64;
     if *bytes > cx.limits().max_download_bytes {
         return Err(AcquisitionFailure::SizeCap {
@@ -336,6 +348,7 @@ fn resolve(
     let response =
         client.send_same_origin(cx, client.request(cx, &url, service::CAPABILITIES_LIMIT))?;
     service::check_response(&url, &response).map_err(job_failure)?;
+    require_whole_response(&response)?;
     let asset = service::document_asset(&url, &response);
     // A changed capabilities document may revoke storage, change fees,
     // remove a time or change the matrix origin. Re-inspect before a pixel

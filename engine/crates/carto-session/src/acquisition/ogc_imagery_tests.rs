@@ -642,6 +642,56 @@ fn service_exception_in_200_fails_with_its_code() {
 }
 
 #[test]
+fn map_service_rejects_partial_capabilities_and_images_even_when_decodable() {
+    let server = FaultServer::start();
+    let (base, d) = serve_wms(&server, "1.3.0");
+    let (mut s, id) = planned_session("EPSG:2056", lv95(), d, "fx:relief", true);
+    let plan = plan_with(
+        &s,
+        &id,
+        OgcImageryRequest {
+            resolution: Some(8.0),
+            keep_partial: true,
+            ..Default::default()
+        },
+    );
+    let i = plan.ogc_imagery.as_ref().unwrap();
+    let tile = route(&get_map_url(&base, i, i.extent, i.width, i.height));
+    let caps = route(&imagery_capabilities_url(
+        &base,
+        ServiceKind::Wms,
+        Some("1.3.0"),
+    ));
+    let doc = service_document("ogc-imagery/wms-1.3.0-capabilities.xml", &base);
+    server.script(
+        &caps,
+        vec![Fault::Status {
+            code: 206,
+            body: doc.clone(),
+            headers: Vec::new(),
+        }],
+    );
+    fails(&mut s, plan.clone(), "partial response");
+    assert!(server.requests_for(&tile).is_empty());
+    server.set_resource(&caps, xml(doc));
+    let body = solid_png(i.width, i.height, [0, 0, 255, 255]);
+    let range = format!("bytes 0-{}/{}", body.len() - 1, body.len() + 1);
+    server.script(
+        &tile,
+        vec![Fault::Status {
+            code: 200,
+            body,
+            headers: vec![
+                ("Content-Type".into(), "image/png".into()),
+                ("Content-Range".into(), range),
+            ],
+        }],
+    );
+    fails(&mut s, plan, "partial response");
+    assert_eq!(server.requests_for(&tile).len(), 1);
+}
+
+#[test]
 fn image_of_wrong_format_is_refused() {
     let server = FaultServer::start();
     let (base, d) = serve_wms(&server, "1.1.1");
