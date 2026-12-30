@@ -95,6 +95,12 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         let processing = TerrainWorkspaceController(document: document)
         processingWorkspace = processing
         processing.onChoose = { [weak self] recipe, id in self?.showProcessing(recipe, sourceID: id) }
+        processing.onReview = { [weak self] in
+            guard let self, self.isProcessingVisible, self.canPresentInspector() else { return }
+            if self.overlay == .layers { self.dismissOverlay() }
+            self.presentCatalogInspector()
+            self.processingWorkspace?.reviewFocus &+= 1
+        }
         processing.onClose = { [weak self] in
             guard let self, isProcessingVisible else { return }
             returnFromStudioTask()
@@ -453,13 +459,13 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     /// While the catalog is shown, the inspector request it overrides.
     var catalogInspectorRequest: Bool? { (isCatalogVisible || isProcessingVisible) ? catalogWorkspace?.inspectorRequest : nil }
     /// The catalog's acquisition plan is the inspector, so showing the
-    /// catalog reveals it: docked when the window is wide enough, otherwise
-    /// as the compact overlay. Nothing is saved in MapShellPreferences.
-    func presentCatalogInspector() {
+    /// catalog reveals it when docked. In a narrow window the explicit
+    /// Plan action presents the overlay without obscuring search on entry.
+    func presentCatalogInspector(openOverlay: Bool = true) {
         guard let catalogWorkspace else { return }
         catalogWorkspace.inspectorRequest = true
         catalogWorkspace.openedInspectorOverlay = false
-        if overlay == nil, window?.frame.width ?? 0 < MapShellLayout.inspectorCollapseWidth,
+        if openOverlay, overlay == nil, window?.frame.width ?? 0 < MapShellLayout.inspectorCollapseWidth,
            inspector?.hasPendingEdits != true {
             overlay = .inspector; catalogWorkspace.openedInspectorOverlay = true
         }
@@ -580,7 +586,13 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         composerSelection = text?.selectedRanges
         preparePanelFocusMove()
     }
+    private var runningRecipe: TerrainWorkspaceController? {
+        guard isProcessingVisible, let workspace = processingWorkspace, workspace.running else { return nil }
+        return workspace
+    }
+
     @IBAction func stopAssistant(_ sender: Any?) {
+        if sender is NSMenuItem, let runningRecipe { runningRecipe.stopRecipe(); return }
         guard let model = inspector?.document.chatModel, model.canStop else { return }
         model.stop()
     }
@@ -773,7 +785,10 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         if item.action == #selector(exportPages(_:)) { return canExportPages }
         if item.action == #selector(exportMap(_:)) { return canExportMapOrPages }
         if item.action == #selector(askAssistant(_:)) { return hasMapCommandTarget }
-        if item.action == #selector(stopAssistant(_:)) { return inspector?.document.chatModel.canStop == true }
+        if item.action == #selector(stopAssistant(_:)) {
+            item.title = runningRecipe == nil ? "Stop Assistant" : "Stop Recipe"
+            return runningRecipe != nil || inspector?.document.chatModel.canStop == true
+        }
         if item.action == #selector(applyAssistantProposal(_:)) { return acceptsAssistantProposalShortcut && inspector?.document.proposalModel.canApply == true }
         if item.action == #selector(toggleAssistantComparison(_:)) { return acceptsAssistantProposalShortcut && inspector?.document.proposalModel.hasComparison == true && inspector?.document.proposalModel.isBusy == false }
         if item.action == #selector(showSymbols(_:)) || item.action == #selector(showTextStyles(_:)) { return isLayoutAvailable && window?.attachedSheet == nil }
