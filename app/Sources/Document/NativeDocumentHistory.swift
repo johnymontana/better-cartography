@@ -104,11 +104,12 @@ final class NativeDocumentHistory: NativeHistoryObserver, @unchecked Sendable {
             if receipt.stackChange == .added, let step = receipt.stepId {
                 let fresh = lock.withLock { registered.insert(step).inserted }
                 if fresh {
-                    let label = receipt.origin == .manual ? (manualActionName ?? receipt.label) : receipt.label
+                    let treatment = receipt.operationId.flatMap { document.titleTreatmentAction[$0] }
+                    let label = receipt.origin == .manual ? (treatment ?? manualActionName ?? receipt.label) : receipt.label
                     document.registerNativeHistoryStep(step, actionName: label,
                         changesSchema: changesSchema || receipt.document.contains(.tree)
                             || receipt.layers.contains(where: { $0.facets.contains(.data) }),
-                        agent: receipt.origin == .agent, history: source)
+                        independent: receipt.origin == .agent || treatment != nil, history: source)
                 }
             }
             // Undo/Redo are registered by the actual native callback. A failed
@@ -163,7 +164,7 @@ final class NativeDocumentUndoManager: UndoManager {
             groupAdmission = nil
         }
     }
-    func registerAgentUnit(_ register: () -> Void) {
+    func registerIndependentUnit(_ register: () -> Void) {
         // Agent publication is excluded for any existing native group. Earlier
         // receipts are consumed before such a group opens.
         guard groupingLevel == 0 else { register(); return }

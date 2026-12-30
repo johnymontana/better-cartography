@@ -19,6 +19,8 @@ final class LayoutWorkspaceModel {
     @ObservationIgnored var clipboardTask: Task<Bool, Never>?
     @ObservationIgnored var svgImportTask: Task<Bool, Never>?
     let document: MapDocument
+    /// The same comparison machinery, separate from Chat’s turn and transcript.
+    let titlePreview: AgentProposalModel
     /// The page the inspector edits; the first page when `nil` or removed.
     /// Another page discards the pen's draft (#858).
     var selectedPageID: String? {
@@ -169,6 +171,7 @@ final class LayoutWorkspaceModel {
 
     init(document: MapDocument, defaults: UserDefaults = .standard) {
         self.document = document
+        self.titlePreview = AgentProposalModel(document: document)
         self.defaults = defaults
         unit = defaults.string(forKey: Self.unitKey).flatMap(LayoutLengthUnit.init(rawValue:)) ?? .millimetres
     }

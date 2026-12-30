@@ -540,7 +540,11 @@ class MapDocument: DraftAwareDocument {
         nativeHistory.consume(manualActionName: actionName, changesSchema: changesSchema)
     }
 
-    func registerNativeHistoryStep(_ step: String, actionName: String, changesSchema: Bool, agent: Bool, history: DocumentLifecycleControl) {
+    // The observer can deliver a receipt before the async Apply returns.
+    // Identify just that operation without changing authorship or other edits.
+    var titleTreatmentAction: [String: String] = [:]
+
+    func registerNativeHistoryStep(_ step: String, actionName: String, changesSchema: Bool, independent: Bool, history: DocumentLifecycleControl) {
         let target = NativeHistoryUndoTarget(document: self, step: step, actionName: actionName, changesSchema: changesSchema, history: history)
         nativeUndoTargets[step] = target
         let register = {
@@ -548,7 +552,7 @@ class MapDocument: DraftAwareDocument {
                 manager.registerUndo(withTarget: target) { target in target.invoke(undo: true) }
             }
         }
-        if agent { nativeUndoManager.registerAgentUnit(register) } else { register() }
+        if independent { nativeUndoManager.registerIndependentUnit(register) } else { register() }
     }
 
     func traverseNativeHistory(_ step: String, actionName: String, changesSchema: Bool, undo: Bool, history: DocumentLifecycleControl) {
