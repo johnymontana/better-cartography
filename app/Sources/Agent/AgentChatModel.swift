@@ -764,7 +764,11 @@ final class AgentChatModel {
     /// `user.prompt` was recorded (runs stopped during preparation before #540);
     /// conversation-level goals (steer, setGoal) are never shown as prompts.
     static func historyRows(_ events: [ConversationEvent]) -> [AgentChatRow] {
-        let prompted = Set(events.filter { $0.kind == .userPrompt }.compactMap(\.runID))
+        // A host step owns its own history row. Even if preparation stopped
+        // before that row was saved, its restricted goal was never user text.
+        let prompted = Set(events.filter {
+            $0.kind == .userPrompt || $0.kind == .workflowStep || ($0.kind == .runStarted && $0.text != nil)
+        }.compactMap(\.runID))
         return Array(events.lazy.filter { event in
             guard event.kind == .goalSet else { return true }
             guard let run = event.runID else { return false }
@@ -962,6 +966,8 @@ extension AgentChatModel {
                 append(.init(kind: .user, text: goal))
                 refreshConversationList()
                 guard !stopping else { stage = .cancelled; activity = "Stopped before showing the brief"; return }
+                failedDraft = nil
+                originalDraft = nil
                 mapBrief = brief
                 briefStore = store
                 stage = .idle; activity = "Review map brief"
