@@ -324,12 +324,13 @@ public actor AgentRunner {
         }
         let snapshot = monitor.snapshot
         let stage = Self.haltedStage(snapshot)
-        let message = snapshot.reason ?? "Run preparation stopped."
+        let message = (snapshot.reason ?? "Run preparation stopped.")
+            + " The run ended before inference; no map or file changes were made."
         let storedState: RunState = stage == .cancelled ? .cancelled : stage == .interrupted ? .interrupted : .failed
         let summary: AgentRunSummary
         do {
             try store.endRun(id, state: storedState, finalRevision: revision, transcript: nil,
-                             terminalStatus: message + " The run ended before inference; no map or file changes were made.")
+                             terminalStatus: message)
             summary = AgentRunSummary(goal: goal, stage: stage, toolCompletions: [], message: message,
                                       finalRevision: revision, hasInFlightEffect: false, jobs: [], toolCalls: snapshot.calls)
         } catch {
@@ -1116,13 +1117,13 @@ public actor AgentRunner {
             self.lifecycleStage = .failed
             send(.ended(AgentRunSummary(goal: current.goal, stage: .failed, toolCompletions: finalSnapshot.completions,
                                         message: "\(message) Conversation persistence failed: \(error)", finalRevision: revision,
-                                        hasInFlightEffect: !finalSnapshot.inFlight.isEmpty, jobs: finalSnapshot.jobs,
+                                        pendingEffectKeys: finalSnapshot.inFlight, jobs: finalSnapshot.jobs,
                                         toolCalls: finalSnapshot.calls,
                                         completion: current.bridge.controls.completion?.outcome, skillReads: finalSnapshot.skillReads)), runID: current.id)
             context = nil; activeMonitor.withLock { $0 = nil }; return
         }
         let summary = AgentRunSummary(goal: current.goal, stage: terminalStage, toolCompletions: finalSnapshot.completions,
-                                      message: terminalMessage, finalRevision: revision, hasInFlightEffect: !finalSnapshot.inFlight.isEmpty,
+                                      message: terminalMessage, finalRevision: revision, pendingEffectKeys: finalSnapshot.inFlight,
                                       jobs: finalSnapshot.jobs, toolCalls: finalSnapshot.calls,
                                       completion: completion?.outcome, finishSummary: finishSummary,
                                       presentationObservedKeys: finalSnapshot.presentationObservedKeys,

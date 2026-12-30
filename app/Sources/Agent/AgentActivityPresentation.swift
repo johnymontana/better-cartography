@@ -12,6 +12,9 @@ struct AgentActivityPresentation: Equatable {
     let kind: Kind
     let title: String
     let detail: String
+    var spokenStatus: String {
+        detail == title || detail.hasPrefix(title + ". ") ? detail : "\(title). \(detail)"
+    }
     let systemImage: String
     let progress: Double?
     let isBusy: Bool
@@ -26,9 +29,8 @@ struct AgentActivityPresentation: Equatable {
             // In-flight job callbacks may still change activity. They cannot
             // turn a Stop request into a claim of settlement or new preparation.
             value = (.stopping, "Stopping", "Stopping; waiting for actual in-flight results", "stop.fill", true)
-        } else if model.hasInFlightEffect {
-            value = (.unresolved, "Results pending",
-                     "An issued effect is still in flight; inspect its actual result before retrying.", "exclamationmark.circle", false)
+        } else if let warning = model.pendingResult {
+            value = (.unresolved, "Results pending", warning, "exclamationmark.circle", false)
         } else if model.question != nil || model.approval != nil || model.nativeInput != nil
                     || model.stage == .waitingForInput || model.stage == .waitingForApproval {
             let protection = model.protectionQuestionText(layers: document.state.layers.map { ($0.id, $0.name) })
@@ -78,7 +80,7 @@ struct AgentActivityPresentation: Equatable {
         } else if model.loadingHistory {
             value = (.history, "Loading history", "Loading this map's recorded conversation.", "clock", true)
         } else {
-            value = (.idle, model.activity, model.activity, "sparkles", false)
+            value = (.idle, model.activity, model.stopReceipt ?? model.activity, "sparkles", false)
         }
         kind = value.0; title = value.1; systemImage = value.3; isBusy = value.4
         detail = AgentChatModel.bounded(value.2)

@@ -288,6 +288,10 @@ struct AgentRunnerTests {
         #expect(id == run.id)
         let (summary, _) = try await Self.ended(stream)
         #expect(summary.stage == .cancelled)
+        #expect(summary.message.contains("before inference; no map or file changes were made."))
+        #expect(fixture.store.recentEvents(conversationID: conversation).last(where: {
+            $0.runID == id && $0.kind == .runEnded
+        })?.text == summary.message)
         #expect(fixture.store.run(id)?.state == .cancelled)
         let prompts = fixture.store.recentEvents(conversationID: conversation).filter { $0.runID == id && $0.kind == .userPrompt }
         #expect(prompts.count == 1)

@@ -403,6 +403,37 @@ struct NativeAgentChatTests {
         #expect(chat.targetWarning == nil)
     }
 
+    @Test func keepingAProtectedLayerDeclinesOnlyTheDisplayedRequest() async throws {
+        let root = try directory()
+        let doc = MapDocument()
+        defer { doc.close() }
+        let river = try lineFixture(document: doc, root: root)
+        _ = try doc.engine.setLayerAssistantProtected(id: river, protected: true)
+        doc.state.refresh(from: doc.engine)
+        doc.state.selectedLayerIDs = [river]
+        let subject = StudioAskSubject(document: doc, layout: nil)
+        let before = try doc.engine.projectJson()
+        let chat = try await model(document: doc, root: root.appendingPathComponent("history"), script: [
+            FakeTurn(steps: [.toolCall(name: "style_simple_set", argumentsJSON: #"{"layer_id":"\#(river)","width":0.25}"#)]),
+            FakeTurn(steps: [.text("Request complete")])
+        ])
+        chat.composer = "Give the selected river a stroke width of 0.25 pt."
+        chat.send(subject: subject)
+        try await eventually(model: chat) { chat.approval != nil || !chat.busy }
+        let request = try #require(chat.approval)
+        #expect(chat.protectionQuestion?.layerIDs == [river])
+        chat.hidePermissionQuestion()
+        #expect(chat.approval == request && chat.canStop)
+        chat.showPermissionQuestion()
+        #expect(chat.isPermissionQuestionVisible)
+        chat.respond(to: request, decision: .keepProtected)
+        chat.respond(to: request, decision: .allow)
+        try await eventually(model: chat) { !chat.busy }
+        #expect(chat.approval == nil)
+        #expect(try doc.engine.projectJson() == before)
+        #expect(chat.rows.contains { $0.text.contains("Kept protected") })
+    }
+
     @Test func attachedSelectionRefusesADirectEditToAnotherLayer() async throws {
         let root = try directory()
         let doc = MapDocument()
@@ -858,6 +889,9 @@ private final class FixtureBackend: AgentChatBackend {
     var documentName: String { backend.documentName }
     var capabilityScope: AgentCapabilityScope { backend.capabilityScope }
     var incarnation: UUID? { backend.incarnation }
+    func approvalDetails(approvalID: String) -> AgentApprovalDetails? {
+        backend.approvalDetails(approvalID: approvalID)
+    }
     var nativePreparationInFlight: Bool { backend.nativePreparationInFlight }
     func proposalStaged(_ completion: AgentToolCompletion) { backend.proposalStaged(completion) }
     func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?) {
