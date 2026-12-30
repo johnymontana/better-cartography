@@ -199,7 +199,7 @@ struct AgentChatPanel: View {
                 } else {
                     Button("Send") { model.submitComposer() }.disabled(!model.canSend)
                     if model.busy { Button("Revise Goal") { model.steer() }.disabled(!model.canSteer) }
-                    else {
+                    else if model.supportsMapBrief {
                         Button("Map brief") { model.requestBrief() }.disabled(!model.canSend)
                             .help("Review the request and current map without editing the document")
                     }

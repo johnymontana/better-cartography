@@ -55,6 +55,8 @@ final class AgentActivityToolbarHost: NSHostingView<AgentActivityToolbarView> {
     private var observation = UUID()
     private var pending: Task<Void, Never>?
     private var gate = AgentActivityAnnouncementGate()
+    private var observingResults = false
+    private var lastResult: StudioJob?
 
     func bind(to document: MapDocument) {
         owner = document
@@ -85,6 +87,8 @@ final class AgentActivityToolbarHost: NSHostingView<AgentActivityToolbarView> {
     }
     private func reset() {
         observation = UUID(); pending?.cancel(); pending = nil; gate.reset()
+        observingResults = false
+        lastResult = nil
     }
     @objc private func windowUnavailable(_ note: Notification) {
         reset()
@@ -101,7 +105,9 @@ final class AgentActivityToolbarHost: NSHostingView<AgentActivityToolbarView> {
             guard let self, token == self.observation else { return }
             self.observe()
         }
+        var latest: StudioJob?
         let activity = withObservationTracking {
+            latest = owner.studioActivity.recent.first { $0.kind != .terrainRender || $0.needsReview }
             _ = owner.state.refreshGeneration
             _ = owner.chatModel.documentName
             return AgentActivityPresentation(document: owner)
@@ -114,11 +120,19 @@ final class AgentActivityToolbarHost: NSHostingView<AgentActivityToolbarView> {
         guard !lifecycle.isClosed() else { reset(); return }
         if incarnation != lifecycle.incarnationId() {
             pending?.cancel(); pending = nil; gate.reset(); incarnation = lifecycle.incarnationId()
+            observingResults = false
         }
         guard let window, window.isVisible, window.isKeyWindow, !isHiddenOrHasHiddenAncestor else {
             pending?.cancel(); pending = nil; gate.reset(); return
         }
-        if let text = gate.offer(activity, at: ProcessInfo.processInfo.systemUptime) { announce(text) }
+        // Ignore background history on bind, reactivation and Revert.
+        if observingResults, let latest, latest != lastResult {
+            announce("\(latest.title). \(latest.detail)")
+        }
+        lastResult = latest
+        observingResults = true
+        if let text = gate.offer(activity, at: ProcessInfo.processInfo.systemUptime),
+           activity.kind != .idle || owner.studioActivity.active.isEmpty { announce(text) }
         // Detail/token churn must not postpone an already scheduled transition.
         guard pending == nil else { return }
         pending = Task { @MainActor [weak self] in
@@ -128,7 +142,8 @@ final class AgentActivityToolbarHost: NSHostingView<AgentActivityToolbarView> {
             guard let window = self.window, window.isVisible, window.isKeyWindow, !isHiddenOrHasHiddenAncestor,
                   let owner = self.owner, !owner.engine.documentLifecycleControl().isClosed(),
                   owner.engine.documentLifecycleControl().incarnationId() == incarnation else { gate.reset(); return }
-            if let text = gate.takePending(at: ProcessInfo.processInfo.systemUptime) { announce(text) }
+            if let text = gate.takePending(at: ProcessInfo.processInfo.systemUptime),
+               AgentActivityPresentation(document: owner).kind != .idle || owner.studioActivity.active.isEmpty { announce(text) }
         }
     }
     private func announce(_ text: String) {
