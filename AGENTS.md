@@ -178,9 +178,14 @@ repository. Cache and artifact storage remain limited.
   on the current head.
 - `.github/workflows/ci.yml` runs when the reviewer or orchestrating agent adds `approved`,
   on subsequent pushes to an approved pull request, on pushes to main and by manual dispatch.
-  Unrelated labels cannot cancel an active gate. `Guard (Linux)` on `ubuntu-latest` checks
+  A merged close event cancels leftover PR work in its own concurrency group. Unrelated
+  labels cannot cancel an active gate. `Guard (Linux)` on `ubuntu-latest` checks
   deployment targets, local-only inference and formatting, and decides whether the app is
-  affected. After Guard passes, `Engine (Rust)` and, for app-affecting changes, `App (Xcode)`
+  affected. For new PR runs, the oldest three approved `issue-*` PRs targeting main and
+  one independent tooling PR enter Mac CI. Drafts and `ci-failed` PRs are excluded.
+  A successful Guard with the **Defer Mac jobs** step still needs the full gate. Keep the
+  timer checkout up to date. `scripts/merge-queue.sh` reruns deferred checks as slots open.
+  Main and manual runs are independent. After admission, `Engine (Rust)` and, for app-affecting changes, `App (Xcode)`
   run in parallel on separate `xcode-27` runners. Cold builds have 90 minutes for Engine
   and 120 minutes for App. Manual runs always include App. Only the App job disables
   Rust LTO and uses 16 codegen units for its three release builds. Engine benchmarks
@@ -203,6 +208,13 @@ All passed on re-run.
 For a failed gate on a pull request that still merges cleanly, re-run the failed jobs once
 (`gh run rerun <run> --failed`) and remove the `ci-failed` label after starting the retry.
 The queue skips a labelled pull request. The M5 scheduler handles this automatically.
+
+On a configured Mac, `python3 scripts/ci_window.py list` shows current slots and
+`python3 scripts/ci_window.py train` tests up to three approved main-bound slices in
+order. Review the dependencies first. The selector omits PRs still based on parents,
+stops at failed or external slices, pins the heads and rechecks approval and main
+before issuing a receipt. It never merges. Keep explicitly ordered batches available
+for dependencies outside this selection.
 
 `scripts/local-ci.sh <pr> [<pr>...]` builds the merge commit GitHub would test and replays
 the applicable `ci.yml` steps in a persistent worktree (`.claude/worktrees/localci`). It is
