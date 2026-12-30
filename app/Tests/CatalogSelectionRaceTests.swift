@@ -40,6 +40,51 @@ private func block(on semaphore: DispatchSemaphore) { semaphore.wait() }
 
 @MainActor
 struct CatalogSelectionRaceTests {
+    @Test func coverageCoalescesPendingAreasAndRetriesOnlyAfterReopening() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        func area(_ west: Double) -> CatalogAreaKind {
+            .currentView(extent: CatalogBbox(minX: west, minY: 34, maxX: west + 1, maxY: 35))
+        }
+        var started: CheckedContinuation<Void, Never>?
+        var finish: CheckedContinuation<Void, Never>?
+        var rendered: [Double] = []
+        let preview = CatalogCoveragePreviewModel(document: document) { view in
+            let extent = try #require(view)
+            rendered.append(extent.minX)
+            if rendered.count == 1 {
+                await withCheckedContinuation { continuation in
+                    finish = continuation
+                    started?.resume()
+                }
+                throw CocoaError(.fileReadUnknown)
+            }
+            if rendered.count == 2 { return Data() }
+            return try document.engine.renderMapPng(width: 96, height: 50, extent: extent)
+        }
+        await withCheckedContinuation { continuation in
+            started = continuation
+            preview.activate(for: area(-103))
+        }
+        preview.update(for: area(-102))
+        preview.update(for: area(-101))
+        finish?.resume()
+        await preview.settle()
+        #expect(rendered == [-103, -101])
+        #expect(preview.image == nil)
+        #expect(preview.error == "The map preview could not be displayed.")
+        preview.update(for: area(-101))
+        #expect(preview.renderCount == 3)
+        preview.deactivate()
+        preview.activate(for: area(-101))
+        await preview.settle()
+        #expect(rendered == [-103, -101, -101])
+        #expect(preview.image != nil && preview.error == nil)
+        preview.deactivate()
+        preview.activate(for: area(-101))
+        #expect(preview.renderCount == 4)
+    }
+
     /// Review of #807: select A, A's plan in flight, select B (slow
     /// describe), A's plan returns. It must not show (or hand Add) A's plan
     /// under B's selection.
