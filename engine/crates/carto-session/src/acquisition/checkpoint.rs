@@ -602,7 +602,13 @@ impl Checkpoint {
         usage.requests += 1;
         usage.reserved_body_bytes += bytes;
         // Charge the maximum before sending, even if the process exits.
-        self.save()
+        self.save().inspect_err(|_| {
+            // Dispatch requires a successful save. Drop may have room to
+            // persist the pause after staging is removed.
+            let usage = &mut self.ledger.attempt.usage;
+            usage.requests -= 1;
+            usage.reserved_body_bytes -= bytes;
+        })
     }
 
     pub(super) fn response(
@@ -1052,6 +1058,39 @@ mod tests {
         let fresh = restart(&second).start(id()).unwrap();
         assert!(!fresh.resuming() && !file.exists());
         assert_eq!(fresh.ledger.attempt.usage, TransferUsage::default());
+    }
+
+    #[test]
+    fn catalog_replay_failed_reservation_save_does_not_charge_an_unsent_request() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let first = id();
+        let mut transfer = request(root, None).start(first.clone()).unwrap();
+        let key = transfer.bind("a", "v1", 24).unwrap();
+        transfer.begin_request("a", 8).unwrap();
+        transfer.response("a", 8, 8, 4, 12, None).unwrap();
+        transfer.store(&key, 0, b"abcdefgh").unwrap();
+        transfer.begin_request("a", 8).unwrap(); // Dispatched, no response.
+
+        // Fail just the next atomic replacement, then let Drop save the pause.
+        let status = transfer.dir.join("status.json");
+        let saved = transfer.dir.join("saved.json");
+        fs::rename(&status, &saved).unwrap();
+        fs::create_dir(&status).unwrap();
+        assert!(transfer.begin_request("a", 8).is_err());
+        fs::remove_dir(&status).unwrap();
+        fs::rename(saved, status).unwrap();
+        drop(transfer);
+
+        let mut resumed = request(root, Some(&first)).start(id()).unwrap();
+        let usage = &resumed.ledger.attempt.usage;
+        assert_eq!(usage.requests, 2);
+        assert_eq!(usage.reserved_body_bytes, 16);
+        assert_eq!(usage.observed_body_bytes, 8);
+        assert_eq!(resumed.reuse(&key, 0, 8).unwrap().unwrap(), b"abcdefgh");
+        resumed.begin_request("a", 8).unwrap();
+        resumed.begin_request("a", 8).unwrap();
+        assert!(resumed.begin_request("a", 1).is_err());
     }
 
     #[test]
