@@ -6,7 +6,7 @@ import Synchronization
 /// A host-only restriction on one ordinary run. This grants no permissions.
 /// Approval still happens via the original keyed request and engine policy.
 public enum WorkflowRunStep: Sendable, Equatable {
-    case design(revision: UInt64)
+    case design(revision: UInt64, replay: ProposalReplay? = nil)
     case png(revision: UInt64, path: String)
 
     case mapImage(revision: UInt64, operation: String, arguments: JSONValue)
@@ -19,8 +19,9 @@ public enum WorkflowRunStep: Sendable, Equatable {
                   let file = args["path"]?.stringValue, path.utf8.elementsEqual(file.utf8),
                   args["terrain_layer"] == nil, args["world_file"] == nil, args["link_images"] == nil else { return false }
             return args.jsonText == payload.jsonText
-        case .design(let expected):
-            return expected == revision && operation == "agent.proposal.begin"
+        case .design(let expected, let replay):
+            guard expected == revision, operation == "agent.proposal.begin" else { return false }
+            return replay?.matches(arguments, revision: revision) ?? true
         case .png(let expected, let path):
             guard expected == revision, operation == "export.raster.run",
                   let args = try? JSONValue.parse(arguments), let file = args["path"]?.stringValue,
@@ -275,6 +276,12 @@ public final class TurnContext: Sendable {
     }
 
     var workflowStep: WorkflowRunStep? { state.withLock { $0.workflowStep } }
+
+    func reviewArguments(for operation: String, json: String) -> String {
+        guard operation == "agent.proposal.begin",
+              case .design(_, .some) = state.withLock({ $0.workflowStep }) else { return json }
+        return ProposalReplay.canonicalArguments(json)
+    }
 
     func requireInspectionOnly() { state.withLock { $0.inspectionOnly = true } }
     var inspectionOnly: Bool { state.withLock { $0.inspectionOnly } }
