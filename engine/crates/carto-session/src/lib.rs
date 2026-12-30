@@ -12263,6 +12263,7 @@ mod export_presets;
 pub use export_presets::{PdfxReport, PdfxRequest, PdfxStandard};
 // The Layout canvas draws a page's display list (#843).
 mod page_canvas;
+pub use carto_render::separations::Region as PlateRegion;
 pub use carto_render::separations::Separations;
 pub use page_canvas::{MAX_PAGE_CANVAS_ZOOM, PageScene, PlateCanvas, SeparationJob};
 // Frame overrides and the locator frame (#859).
