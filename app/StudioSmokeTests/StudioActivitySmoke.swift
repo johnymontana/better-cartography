@@ -106,10 +106,25 @@ extension StudioSmokeTests {
         // user's area inside the local pack regardless of window aspect.
         let request = CatalogPlanRequest(datasetId: "fixture.places",
             area: .typedBounds(bounds: .init(west: 10.001, south: 50.001, east: 10.15, north: 50.09)))
-        let plan = try engine.catalogPlan(requestJson: CatalogJSON.encodeText(request))
-        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(plan.utf8)) as? [String: Any])
-        let planID = try XCTUnwrap(json["plan_id"] as? String)
-        let launcher = EngineCatalogAcquisitionLauncher(engine: engine)
+        let root = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String)
+        func capture(_ surface: NSWindow, _ name: String) async throws {
+            try await Task.sleep(for: .milliseconds(420))
+            let bitmap = try await StudioWindowCapture.capture(surface)
+            try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(
+                to: URL(fileURLWithPath: root).appending(path: "studio-\(name).png"), options: .withoutOverwriting)
+        }
+        let model = try XCTUnwrap(owner.catalogWorkspace?.model)
+        owner.showCatalog()
+        await model.settle()
+        model.chooseArea(request.area)
+        model.select(request.datasetId)
+        await model.settle()
+        let offer = try XCTUnwrap(model.offer(), model.addDisabledReason ?? "No plan")
+        model.reviewingTransfer = offer
+        try await Task.sleep(for: .milliseconds(650))
+        let sheet = try XCTUnwrap(window.attachedSheet)
+        try await capture(sheet, "transfer")
+        XCTAssertTrue(jobs.active.allSatisfy { !$0.network })
         func wait(_ id: String, live: Bool) async throws -> StudioJob {
             let deadline = ContinuousClock.now.advanced(by: .seconds(30))
             repeat {
@@ -119,17 +134,10 @@ extension StudioSmokeTests {
             return try XCTUnwrap((live ? jobs.active : jobs.recent).first(where: { $0.id == id }))
         }
         print("Studio acquisition: starting download")
-        func startTransfer() throws -> String {
-            do {
-                let jobID = try launcher.run(planJson: plan, planId: planID)
-                print("Studio acquisition: started", jobID)
-                return jobID
-            } catch {
-                print("Studio acquisition: launcher failure", String(reflecting: error), tableErrorMessage(error))
-                throw error
-            }
-        }
-        let first = try startTransfer()
+        let first = try XCTUnwrap(model.confirm(offer), model.addError ?? "Offer expired")
+        XCTAssertNil(model.confirm(offer))
+        model.reviewingTransfer = nil
+        try await Task.sleep(for: .milliseconds(400))
         let transfer = try await wait(first, live: true)
         print("Studio acquisition: transfer visible")
         XCTAssertTrue(transfer.network)
@@ -147,13 +155,32 @@ extension StudioSmokeTests {
         XCTAssertEqual(progress.total, 1230)
         XCTAssertLessThan(progress.done, 1230)
         XCTAssertEqual(doc.catalogJobs.live?.id, transfer.id)
+        owner.showActivity(nil)
+        try await Task.sleep(for: .milliseconds(350))
+        let popover = try XCTUnwrap(owner.activityPopover.contentViewController?.view.window)
+        try await capture(popover, "transfer-progress")
         print("Studio acquisition: stopping in Drawing Board")
         XCTAssertTrue(jobs.stop(transfer))
         let stopped = try await wait(first, live: false)
         print("Studio acquisition: settled", stopped.state)
         XCTAssertEqual(stopped.state, .cancelled)
         XCTAssertTrue(engine.listLayers().isEmpty)
-        let retry = try startTransfer()
+        owner.openActivity(stopped)
+        XCTAssertTrue(owner.isCatalogVisible)
+        await model.settle()
+        XCTAssertEqual(model.plan?.area.bounds, offer.plan.area.bounds)
+        XCTAssertEqual(model.plan?.datasetId, request.datasetId)
+        // No range was completed. Use the action the paused plan offers,
+        // scoped to the cancelled job, instead of issuing a second Add.
+        let next = try XCTUnwrap(model.plan)
+        let text = try engine.catalogTransferStatus(planId: next.planId)
+        let paused = try CatalogJSON.decode(CatalogTransferStatus.self, from: text)
+        XCTAssertEqual(paused.attempt?.state, "paused")
+        XCTAssertEqual(paused.attempt?.usage.checkpointBytes, 0)
+        XCTAssertEqual(paused.restartJob(for: next.planId), first)
+        XCTAssertFalse(paused.canResume)
+        let retry = try XCTUnwrap(model.restart(paused), model.addError ?? "Start Over unavailable")
+        XCTAssertNil(model.restart(paused))
         XCTAssertNotEqual(first, retry)
         let second = try await wait(retry, live: true)
         XCTAssertTrue(owner.switchStudio(to: .proof))
@@ -163,5 +190,20 @@ extension StudioSmokeTests {
         XCTAssertEqual(result.state, .completed)
         XCTAssertFalse(jobs.stop(second))
         XCTAssertEqual(engine.listLayers().count, 1)
+        let id = try XCTUnwrap(doc.catalogJobs.transfers[retry]?.layerID)
+        XCTAssertEqual(engine.listLayers().first?.id, id)
+        let receipt = try XCTUnwrap(engine.layerSource(layerId: id))
+        let source = try CatalogJSON.decode(CatalogLayerSourceReport.self, from: receipt)
+        XCTAssertEqual(source.snapshot.release, next.release)
+        XCTAssertEqual(source.snapshot.licence, next.licence)
+        XCTAssertEqual(source.snapshot.planId, next.planId)
+        try await Task.sleep(for: .milliseconds(550))
+        doc.inspectStudioSource(id)
+        XCTAssertEqual(doc.state.selectedLayerID, id)
+        XCTAssertEqual(owner.inspector?.selectedTab, .data)
+        try await capture(window, "transfer-source")
+        XCTAssertTrue(doc.undoManager?.canUndo == true)
+        doc.undoManager?.undo()
+        XCTAssertTrue(engine.listLayers().isEmpty)
     }
 }

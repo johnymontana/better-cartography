@@ -33,7 +33,8 @@ struct LayerSourceSection: View {
     }
 
     var body: some View {
-        Group {
+        // An empty Group has no host to start the receipt lookup.
+        VStack(alignment: .leading, spacing: 0) {
             if let loaded, loaded.key == key {
                 if let report = loaded.report {
                     section(report)
@@ -48,22 +49,27 @@ struct LayerSourceSection: View {
                 }
             }
         }
-        .task(id: key) { load() }
+        .task(id: key) { await load() }
     }
 
-    private func load() {
+    private func load() async {
         copied = false
-        guard let key, let id = key.split(separator: "#").first.map(String.init) else {
+        guard let requested = key, let id = selectedLayerID ?? document.state.selectedLayerID else {
             loaded = nil
             return
         }
-        do {
-            let report = try document.engine.layerSource(layerId: id)
-                .map { try CatalogJSON.decode(CatalogLayerSourceReport.self, from: $0) }
-            loaded = Loaded(key: key, report: report)
-        } catch {
-            loaded = Loaded(key: key, error: CatalogText.message(error))
-        }
+        let engine = document.engine
+        let value = await Task.detached(priority: .userInitiated) {
+            do {
+                let report = try engine.layerSource(layerId: id)
+                    .map { try CatalogJSON.decode(CatalogLayerSourceReport.self, from: $0) }
+                return Loaded(key: requested, report: report)
+            } catch {
+                return Loaded(key: requested, error: CatalogText.message(error))
+            }
+        }.value
+        guard !Task.isCancelled, requested == key else { return }
+        loaded = value
     }
 
     private func section(_ report: CatalogLayerSourceReport) -> some View {

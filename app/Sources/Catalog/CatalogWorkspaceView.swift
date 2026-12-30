@@ -31,6 +31,13 @@ struct CatalogWorkspaceView: View {
                 CatalogLibraryView(model: model, scope: model.collection == .mySources ? "user" : "project")
                     .id(model.collection)
             } else {
+                if model.previousDraft != nil {
+                    HStack {
+                        Text("Reviewing a transfer").font(.callout)
+                        Spacer()
+                        Button("Restore Previous Search") { model.restoreDraft() }
+                    }.padding(.horizontal, 12).padding(.top, 6)
+                }
                 header
                 Divider()
                 GeometryReader { proxy in
@@ -87,6 +94,10 @@ struct CatalogWorkspaceView: View {
             recipes.refresh(area: model.areaKind)
         }
         .onChange(of: model.focusRequest) { searchFocused = true }
+        .onChange(of: model.reviewRequest) { showsDetails = true }
+        .sheet(item: $model.reviewingTransfer, onDismiss: model.endReview) { offer in
+            StudioTransferSheet(model: model, offer: offer)
+        }
         .sheet(isPresented: $recipes.reviewing) { StudioBasemapPlan(model: recipes) }
         .sheet(isPresented: $showingConnections, onDismiss: { model.replan() }) {
             CatalogConnectionsSheet(engine: model.document.engine, plan: model.plan)

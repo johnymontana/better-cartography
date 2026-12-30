@@ -61,7 +61,11 @@ struct NetworkJobPresentation: Equatable {
         let recipe = operation == Self.recipeOperationID ? record.resultJson.flatMap {
             try? CatalogJSON.decode(CatalogRecipeOutcome.self, from: $0)
         } : nil
-        partial = recipe?.partial == true
+        let receipt = operation == Self.operationID && record.state == .completed ? record.resultJson.flatMap {
+            try? CatalogJSON.decode(StudioTransfer.Result.self, from: $0)
+        } : nil
+        let incomplete = receipt.map { $0.snapshot.completeness != .complete } ?? false
+        partial = recipe?.partial == true || incomplete
         title = record.label
         state = record.state
         let stage = record.progress?.stage
@@ -95,7 +99,9 @@ struct NetworkJobPresentation: Equatable {
             }
         case .completed:
             let result: String
-            if let recipe, recipe.partial {
+            if let receipt, incomplete {
+                result = "Added with limited coverage · \(LayerSourceText.delivered(receipt.snapshot))"
+            } else if let recipe, recipe.partial {
                 let missing = recipe.roles.filter { $0.status != "added" }.map { $0.role + " (" + $0.status + ")" }
                 result = "Partial basemap · " + missing.joined(separator: ", ")
             } else {

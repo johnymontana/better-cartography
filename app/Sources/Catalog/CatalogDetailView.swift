@@ -17,6 +17,12 @@ struct CatalogDetailView: View {
         if let d = model.descriptor {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if let transfer = model.document.catalogJobs.transfer(for: d.id),
+                       let record = transfer.record {
+                        CatalogJobCard(model: model.document.catalogJobs,
+                                       stages: transfer.plan.stages.map(\.rawValue), transferRecord: record)
+                            .background(.regularMaterial, in: .rect(cornerRadius: 10))
+                    }
                     CatalogRegistrySection(engine: model.document.engine, datasetID: d.id, onChange: model.replan).id(d.id)
                     CatalogDescriptorFacts(descriptor: d, plan: model.isPlanning ? nil : model.plan,
                                            cachedOn: model.plan?.cachedOn ?? model.page?.cachedOn,
@@ -47,13 +53,6 @@ struct CatalogDetailView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .trailing, spacing: 0) {
-                    // Board 05: the running (or last) acquisition's stages
-                    // above the Area/Clip/Add bar; empty until a job exists.
-                    if d.unavailable == nil, let plan = model.plan {
-                        CatalogJobCard(model: model.document.catalogJobs, stages: plan.stages.map(\.rawValue))
-                            .background(.regularMaterial, in: .rect(cornerRadius: 10))
-                            .padding(.horizontal, 20).padding(.bottom, 8)
-                    }
                     CatalogActionBar(model: model)
                 }
             }
@@ -469,14 +468,14 @@ struct CatalogActionBar: View {
             Text(model.document.catalogJobs.live?.id == current?.attempt?.jobId
                  ? "Transfer in progress" : "Another transfer is using this plan.").font(.caption)
         } else {
-            Button {
-                if model.add() == nil { refresh &+= 1 }
-            } label: { Label("Add to Map", systemImage: "plus") }
+            Button { model.reviewingTransfer = model.offer() } label: {
+                Label("Review Add…", systemImage: "plus")
+            }
                 .buttonStyle(.borderedProminent).controlSize(.large)
                 .disabled(!model.canAdd || model.document.catalogJobs.live != nil ||
                           (model.plan?.transfer?.checkpointBudget != nil && current == nil))
                 .keyboardShortcut(.return, modifiers: .command)
-                .accessibilityHint(model.addDisabledReason ?? "Adds a clipped, editable working copy")
+                .accessibilityHint(model.addDisabledReason ?? "Review provider access, cost and destination before adding")
         }
     }
 

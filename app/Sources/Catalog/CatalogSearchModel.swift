@@ -386,11 +386,48 @@ final class CatalogSearchModel {
         }
     }
 
+    var reviewingTransfer: StudioTransferOffer?
+    private(set) var reviewRequest = 0
+    private var issuedPlan: (id: UUID, sequence: UInt64, document: String, revision: Int)?
+
+    func offer() -> StudioTransferOffer? {
+        guard canAdd, let plan else { return nil }
+        let sheet = transferOffer(plan)
+        issuedPlan = (sheet.id, planSequence, document.engine.documentLifecycleControl().documentId(), document.state.revision)
+        addError = nil
+        return sheet
+    }
+
+    func endReview() { issuedPlan = nil }
+
+    func isCurrent(_ offer: StudioTransferOffer) -> Bool {
+        guard let issuedPlan, issuedPlan.id == offer.id, issuedPlan.sequence == planSequence,
+              issuedPlan.revision == document.state.revision, offer.plan == plan, canAdd else { return false }
+        let lifecycle = document.engine.documentLifecycleControl()
+        return !lifecycle.isClosed() && issuedPlan.document == lifecycle.documentId()
+    }
+
+    func confirm(_ offer: StudioTransferOffer) -> String? {
+        guard isCurrent(offer) else { return nil }
+        return add()
+    }
+
+    private func transferOffer(_ plan: CatalogAcquisitionPlan) -> StudioTransferOffer {
+        StudioTransferOffer(plan: plan, raster: CatalogAreaChoices.isRaster(descriptor),
+                            attributionRequired: descriptor?.attributionRequired,
+                            fees: descriptor?.service?.ogcImagery?.fees)
+    }
+
+    private var transferNotice: String? {
+        guard let plan else { return nil }
+        return document.catalogJobs.notice(for: plan)
+    }
+
     var canAdd: Bool {
         guard collection != .projectFolder, !document.isLocked, !needsProductReview,
               let plan, plan.datasetId == selectedDatasetId, planJSON != nil,
               planError == nil, !isPlanning, plan.acquirable, plan.blockers.isEmpty else { return false }
-        return launcher.availability == .available
+        return launcher.availability == .available && transferNotice == nil
     }
 
     /// Why Add is disabled: the plan's refusal, its first blocker, or this
@@ -403,6 +440,7 @@ final class CatalogSearchModel {
         if needsProductReview { return "Find products and resolve conflicts before adding this release." }
         guard let plan else { return nil }
         if let blocker = plan.blockers.first { return blocker.reason }
+        if let transferNotice { return transferNotice }
         if case .notInThisBuild(let reason) = launcher.availability { return reason }
         return nil
     }
@@ -760,21 +798,29 @@ final class CatalogSearchModel {
         do {
             addError = nil
             let id = try launcher.run(planJson: planJSON, planId: plan.planId)
-            let inputs = Review(dataset: plan.datasetId, area: plan.area.reviewArea, name: layerName,
-                                clip: clip, rule: areaRule, imagery: imagery, ogc: ogcImagery,
-                                collection: collection, query: query, category: categoryWords)
-            document.studioActivity.remember(.dataset(inputs), for: id)
-            if let source = workflowSource {
-                document.activeChat?.workflowAdded(source.id, proposalID: source.proposalID,
-                    plan: plan, jobID: id, document: document)
-            }
+            registerTransfer(id, plan: plan)
             return id
         }
         catch { addError = CatalogText.message(error); return nil }
     }
 
+    /// Activity, the dataset card and the workflow must observe the same
+    /// job, including a new attempt after Resume or Start Over.
+    private func registerTransfer(_ id: String, plan: CatalogAcquisitionPlan) {
+        issuedPlan = nil
+        document.catalogJobs.remember(id: id, offer: transferOffer(plan))
+        let inputs = Review(dataset: plan.datasetId, area: plan.area.reviewArea, name: layerName,
+                            clip: clip, rule: areaRule, imagery: imagery, ogc: ogcImagery,
+                            collection: collection, query: query, category: categoryWords)
+        document.studioActivity.remember(.dataset(inputs), for: id)
+        if let source = workflowSource {
+            document.activeChat?.workflowAdded(source.id, proposalID: source.proposalID,
+                plan: plan, jobID: id, document: document)
+        }
+    }
+
     struct Review {
-        let dataset: String
+        let dataset: String?
         let area: CatalogAreaKind
         let name: String?
         let clip: Bool
@@ -789,6 +835,24 @@ final class CatalogSearchModel {
     /// Return to the original inputs. A fresh inspection is mandatory, and
     /// never sends a request to a provider or automatically presses Add.
     func review(_ inputs: Review) {
+        if previousDraft == nil {
+            previousDraft = Review(dataset: selectedDatasetId, area: areaKind, name: layerName,
+                                   clip: clip, rule: areaRule, imagery: imagery, ogc: ogcImagery,
+                                   collection: collection, query: query, category: categoryWords)
+        }
+        applyReview(inputs)
+    }
+
+    private(set) var previousDraft: Review?
+
+    func restoreDraft() {
+        guard let previousDraft else { return }
+        self.previousDraft = nil
+        applyReview(previousDraft)
+    }
+
+    private func applyReview(_ inputs: Review) {
+        reviewRequest &+= 1
         cancelSceneSearch()
         select(nil)
         collection = inputs.collection
@@ -814,20 +878,28 @@ final class CatalogSearchModel {
     /// job. A stale reply must never turn into an ordinary Add.
     @discardableResult
     func resume(_ status: CatalogTransferStatus) -> String? {
-        guard canAdd, let planJSON, let id = status.pausedJob(for: plan?.planId),
+        guard canAdd, let planJSON, let plan, let id = status.pausedJob(for: plan.planId),
               document.catalogJobs.live == nil else { return nil }
-        do { addError = nil; return try launcher.resume(planJson: planJSON, priorJobId: id) }
-        catch { addError = CatalogText.message(error); return nil }
+        do {
+            addError = nil
+            let job = try launcher.resume(planJson: planJSON, priorJobId: id)
+            registerTransfer(job, plan: plan)
+            return job
+        } catch { addError = CatalogText.message(error); return nil }
     }
 
     /// Only the confirmed paused job can be discarded, even if the plan
     /// remains selected while another attempt finishes.
     @discardableResult
     func restart(_ status: CatalogTransferStatus) -> String? {
-        guard canAdd, let planJSON, let id = status.restartJob(for: plan?.planId),
+        guard canAdd, let planJSON, let plan, let id = status.restartJob(for: plan.planId),
               document.catalogJobs.live == nil else { return nil }
-        do { addError = nil; return try launcher.restart(planJson: planJSON, priorJobId: id) }
-        catch { addError = CatalogText.message(error); return nil }
+        do {
+            addError = nil
+            let job = try launcher.restart(planJson: planJSON, priorJobId: id)
+            registerTransfer(job, plan: plan)
+            return job
+        } catch { addError = CatalogText.message(error); return nil }
     }
 
     // MARK: STAC scenes (#347)
