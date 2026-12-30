@@ -1,6 +1,6 @@
 # Consolidated design baseline — v0.4
 
-**2026-12-28 · Studio replacement.** [Milestone 20](studio-roadmap.md) is active. Use [Studio v1](../../design/studio-v1/README.md) and [ST-01–17](studio.md) for that milestone. Existing milestone work retains its designated references. The historical adoption decisions remain traceable below.
+**2026-12-30 · Studio replacement.** [Milestone 20](studio-roadmap.md) is paused by owner request. Use [Studio v1](../../design/studio-v1/README.md) and [ST-01–17](studio.md) for that milestone. Existing milestone work retains its designated references. The historical adoption decisions remain traceable below.
 
 Date: 2026-10-15; v0.3 2026-10-16 (native concept adopted). Owner/tracker: #698. This is the entry point for the design workstream, not a replacement for PLAN.md, ADRs or engineering acceptance.
 

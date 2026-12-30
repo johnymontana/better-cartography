@@ -73,18 +73,33 @@ extension StudioSmokeTests {
                 XCTAssertEqual(host.studio.mode, mode)
                 XCTAssertEqual(other.controller.studio.mode, previous)
             }
-            for (mode, code) in [(StudioMode.drawing, 19), (.proof, 20), (.workbench, 18)] {
+            func shortcut(_ value: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = .command) throws {
                 let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown,
-                    location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: ui.window.windowNumber, context: nil, characters: mode.key,
-                    charactersIgnoringModifiers: mode.key, isARepeat: false, keyCode: UInt16(code)))
+                    location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: ui.window.windowNumber, context: nil, characters: value,
+                    charactersIgnoringModifiers: value, isARepeat: false, keyCode: code))
                 XCTAssertTrue(menu.performKeyEquivalent(with: key))
+            }
+            for (mode, code) in [(StudioMode.drawing, 19), (.proof, 20), (.workbench, 18)] {
+                try shortcut(mode.key, UInt16(code))
                 try await ui.settle()
                 XCTAssertEqual(host.studio.mode, mode)
                 XCTAssertEqual(other.controller.studio.mode, previous)
             }
             XCTAssertFalse(try item("View", "Zoom to Selection").isEnabled)
             XCTAssertFalse(try item("Map", "Apply Assistant Proposal").isEnabled)
+            host.askAssistant(nil)
+            try await ui.settle()
+            XCTAssertTrue(host.composerPresentation.isPresented)
+            host.cancelOperation(nil)
+            try await ui.settle()
+            XCTAssertFalse(host.composerPresentation.isPresented)
+            try shortcut("D", 2, [.shift, .command])
+            try await ui.settle()
+            XCTAssertTrue(host.isCatalogVisible)
+            try shortcut("D", 2, [.shift, .command])
+            try await ui.settle()
+            XCTAssertFalse(host.isCatalogVisible)
             try command("Catalog")
             try await ui.settle()
             XCTAssertTrue(host.isCatalogVisible)
@@ -102,6 +117,12 @@ extension StudioSmokeTests {
             XCTAssertTrue(host.isLayoutVisible)
             XCTAssertFalse(try item("Layout", "Add Map Frame").isEnabled)
             try command("Layout")
+            try await ui.settle()
+            XCTAssertFalse(host.isLayoutVisible)
+            try shortcut("L", 37, [.shift, .command])
+            try await ui.settle()
+            XCTAssertTrue(host.isLayoutVisible)
+            try shortcut("L", 37, [.shift, .command])
             try await ui.settle()
             XCTAssertFalse(host.isLayoutVisible)
             XCTAssertEqual(ui.document.engine.revision(), rev)
