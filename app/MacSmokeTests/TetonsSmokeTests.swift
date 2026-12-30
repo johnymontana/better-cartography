@@ -379,10 +379,12 @@ struct Journey {
         try menu("Window", "Welcome")
         let welcome = try XCTUnwrap(NSApp.windows.first { $0.windowController is WelcomeWindowController })
         try capture(welcome, "welcome")
-        let content = try XCTUnwrap(welcome.contentView)
-        let button = try XCTUnwrap(find(content) { (button: NSButton) in button.title == "Open Sample" })
-        guard button.isEnabled else { throw Failure("Open Sample is disabled") }
-        button.performClick(nil)
+        // Exercise the actual default action without depending on whether
+        // SwiftUI implements the control as an NSButton subview.
+        let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: welcome.windowNumber,
+            context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        guard welcome.performKeyEquivalent(with: key) else { throw Failure("Welcome did not accept Return") }
         let manager = NSDocumentController.shared
         try await wait("Open Sample did not display the Tetons map") {
             manager.documents.count == 1 && manager.documents.first?.windowForSheet?.isVisible == true
@@ -545,10 +547,24 @@ struct Journey {
         guard !sample.isDocumentEdited else { throw Failure("Save left uncommitted edits") }
         sample.close()
         try await wait("Closing the original map") { manager.documents.isEmpty }
-        let (opened, alreadyOpen) = try await manager.openDocument(withContentsOf: url, display: true)
-        let reopened = try XCTUnwrap(opened as? MapDocument)
+        // #76 opens a fresh untitled copy. After the first save, the actual
+        // package must be reachable through Welcome without a second file picker.
+        try menu("Window", "Welcome")
+        let recent = try XCTUnwrap(welcome.windowController as? WelcomeWindowController)
+        try await wait("Saved sample did not appear in Welcome") {
+            recent.model.refreshRecents()
+            return recent.model.recentMaps.contains { $0.standardizedFileURL.path == url.standardizedFileURL.path }
+        }
+        let entry = try XCTUnwrap(recent.model.recentMaps.first { $0.standardizedFileURL.path == url.standardizedFileURL.path })
+        let request = try XCTUnwrap(recent.model.openRecent(entry))
+        await request.value
+        XCTAssertNil(recent.model.problem)
+        XCTAssertFalse(welcome.isVisible)
+        XCTAssertEqual(manager.documents.count, 1)
+        let reopened = try XCTUnwrap(manager.documents.first as? MapDocument)
         defer { reopened.close() }
-        guard !alreadyOpen, reopened !== sample, reopened.engine.documentId() == identity,
+        guard reopened.fileURL?.standardizedFileURL.path == url.standardizedFileURL.path,
+              reopened !== sample, reopened.engine.documentId() == identity,
               reopened.state.layers.contains(where: { $0.id == lakes.id && $0.opacity == 0.5 }),
               reopened.state.layers.contains(where: { $0.id == contours.id && $0.parentId == group }),
               try reopened.engine.terrainSurfaceRecipe(layerId: group)?.contourIntervalM == 100 else {
@@ -1387,28 +1403,39 @@ struct Journey {
         try log("\(key) ready for native review")
     }
 
-    /// Mount the same inspector the document presents. Position its clip
-    /// view directly so a responder-chain scroll cannot re-enter the test.
+    /// Studio gives the controls and the classification review independent
+    /// scroll views. Ignore nested fields and the narrow warning strip.
+    private func showClassificationDetails(in window: NSWindow, settings: Bool, atEnd: Bool) throws {
+        let content = try XCTUnwrap(window.contentView)
+        content.layoutSubtreeIfNeeded()
+        let scroll = try XCTUnwrap(find(content) { (view: NSScrollView) in
+            let frame = view.convert(view.bounds, to: content)
+            return !view.isHiddenOrHasHiddenAncestor && frame.width > content.bounds.width / 3
+                && frame.height > content.bounds.height / 3
+                && (settings ? frame.midX < content.bounds.midX : frame.midX > content.bounds.midX)
+        }, settings ? "Missing classification controls" : "Missing classification review")
+        // Move the clip directly. Responder-chain scrolling can re-enter XCTest.
+        let clip = scroll.contentView
+        let form = try XCTUnwrap(scroll.documentView)
+        let top = form.bounds.minY
+        let bottom = max(top, form.bounds.maxY - clip.bounds.height)
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: form.isFlipped == atEnd ? bottom : top))
+        scroll.reflectScrolledClipView(clip)
+    }
+
     func classificationWindow(_ model: ThematicInspectorModel, _ name: String) async throws -> NSWindow {
         try log("Opening \(name) inspector")
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 620),
+        let content = NSHostingView(rootView: ThematicInspector(model: model))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: content.fittingSize),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        let content = NSHostingView(rootView: ThematicInspector(model: model))
         window.contentView = content
         window.orderFront(nil)
         do {
             try log("Mounted \(name) inspector")
             try await Task.sleep(for: .milliseconds(450))
-            content.layoutSubtreeIfNeeded()
-            let scroll = try XCTUnwrap(find(content) { (view: NSScrollView) in
-                view.hasVerticalScroller || view.documentVisibleRect.height < (view.documentView?.bounds.height ?? 0)
-            }, "Missing classification review scroll view")
-            let clip = scroll.contentView
-            let form = try XCTUnwrap(scroll.documentView)
-            let end = form.isFlipped ? max(0, form.bounds.maxY - clip.bounds.height) : form.bounds.minY
-            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: end))
-            scroll.reflectScrolledClipView(clip)
+            // Keep district counts in view, or reveal the linked size legend.
+            try showClassificationDetails(in: window, settings: false, atEnd: model.report?.sizes != nil)
             try log("Showing \(name) classification result")
             try await Task.sleep(for: .milliseconds(300))
             return window
@@ -1495,6 +1522,9 @@ struct Journey {
         let entries = try XCTUnwrap(linked["entries"]?.arrayValue)
         XCTAssertEqual(entries.prefix(2).compactMap { $0["label"]?.stringValue }, sizes.entries.prefix(2).map(\.label))
         XCTAssertEqual(linked["overflow"], .array([]))
+        try await Task.sleep(for: .milliseconds(300))
+        // Applying mounts the saved-size controls at the end of Symbols.
+        try showClassificationDetails(in: sheet, settings: true, atEnd: true)
         try await Task.sleep(for: .milliseconds(300))
         try capture(sheet, "visitor-size-check")
         try log("Area scaling verified at 1 and 4 visitors with linked key, three omissions and one cap.")
@@ -2425,8 +2455,28 @@ struct Journey {
         try write(NSBitmapImageRep(cgImage: image), name)
     }
 
+    func focusForMenu(_ window: NSWindow) async throws {
+        // On a developer desktop Xcode can start the isolated smoke host
+        // in the background. Ask Launch Services to foreground this exact
+        // instance. Do not bypass the menu's native enablement or target.
+        if !NSApp.isActive {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            config.createsNewApplicationInstance = false
+            let app = try await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config)
+            guard app.processIdentifier == ProcessInfo.processInfo.processIdentifier else {
+                throw Failure("Expected the isolated smoke host")
+            }
+        }
+        window.makeKeyAndOrderFront(nil)
+        try await wait("Studio document must own the menu", timeout: .seconds(30)) {
+            NSApp.keyWindow === window && window.attachedSheet == nil
+        }
+    }
+
     func export(_ document: MapDocument) async throws {
         let window = try XCTUnwrap(document.windowForSheet)
+        try await focusForMenu(window)
         try menu("File", "Export…")
         try await wait("Export Map sheet") { window.attachedSheet?.isVisible == true }
         let sheet = try XCTUnwrap(window.attachedSheet)
@@ -2680,22 +2730,7 @@ private extension Journey {
         let selected = document.state.selectedLayerIDs
         let history = document.undoManager?.undoActionName
         let center = try XCTUnwrap(controller.catalogWorkspace?.mapCenter)
-        // On a developer desktop Xcode can start the isolated smoke host
-        // in the background. Ask Launch Services to foreground this exact
-        // instance. Do not bypass the menu's native enablement or target.
-        if !NSApp.isActive {
-            let config = NSWorkspace.OpenConfiguration()
-            config.activates = true
-            config.createsNewApplicationInstance = false
-            let app = try await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config)
-            guard app.processIdentifier == ProcessInfo.processInfo.processIdentifier else {
-                throw Failure("Expected the isolated smoke host")
-            }
-        }
-        window.makeKeyAndOrderFront(nil)
-        try await wait("Studio document must own the View menu", timeout: .seconds(30)) {
-            NSApp.keyWindow === window && window.attachedSheet == nil
-        }
+        try await focusForMenu(window)
         try await captureStudio(window, "studio-workbench")
         try menu("View", "Drawing Board")
         guard controller.studio.mode == .drawing && !controller.isLayersVisible else {
