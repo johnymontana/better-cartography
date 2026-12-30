@@ -17,7 +17,19 @@ struct MapWorkflowReviewView: View {
                 Button("Close") { model.dismissWorkflow(review.id) }
                     .help("Close this workflow. Existing jobs and proposals are unchanged.")
             }
-            action
+            if model.hasInFlightEffect {
+                Text("Results pending. Check History for issued work before continuing.")
+            } else if review.needsRecheck(at: document.state.revision) {
+                Label(review.checkpoint(at: document.state.revision), systemImage: "exclamationmark.triangle")
+                Text("Close this workflow and recheck the brief or request a fresh plan. Existing jobs and proposals are unchanged.")
+            } else {
+                action
+            }
+            if !review.layers.isEmpty {
+                DisclosureGroup("Layer IDs (\(review.layers.count))") {
+                    Text(review.layers.joined(separator: "\n")).textSelection(.enabled).font(.caption.monospaced())
+                }
+            }
         }
         .font(.callout).controlSize(.small)
         .fixedSize(horizontal: false, vertical: true)
@@ -53,7 +65,8 @@ struct MapWorkflowReviewView: View {
         case .reviewed:
             Text("Current view · PNG. Choose a destination, then review the exact request before allowing the export.")
             Button("Choose PNG destination…") {
-                guard model.ownsWorkflow(review.id), model.workflow?.phase == .reviewed else { return }
+                guard model.ownsWorkflow(review.id), model.workflow?.phase == .reviewed,
+                      model.canResume, !review.needsRecheck(at: document.state.revision) else { return }
                 let panel = NSSavePanel()
                 panel.allowedContentTypes = [.png]
                 panel.title = "Choose the requested PNG destination"
@@ -65,7 +78,7 @@ struct MapWorkflowReviewView: View {
             }
         case .exported: Label("PNG export confirmed", systemImage: "checkmark.circle")
         case .blocked: Text(review.reason ?? "Review this step before continuing.")
-        case .cancelled: Text("Workflow stopped. Check History for work already issued.")
+        case .cancelled: Text("Continuation cancelled. Check History for work already issued.")
         }
     }
 }

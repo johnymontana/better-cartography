@@ -32,6 +32,26 @@ struct NativeAttributeTableTests {
         coordinator.detach()
     }
 
+    @Test func swappingTwoRowsChangesOnlyTheSelectedIndex() {
+        var selected: Set<Int64> = [207]
+        let first = AttributeRow(.init(featureId: 91, cells: [.integer(12)]))
+        let second = AttributeRow(.init(featureId: 207, cells: [.integer(8)]))
+        func table(_ rows: [AttributeRow]) -> NativeAttributeTable {
+            NativeAttributeTable(columns: [.init(name: "Population", dataType: "BIGINT")],
+                rows: rows, selection: Binding(get: { selected }, set: { selected = $0 }),
+                sortOrder: .constant([]), locked: false, recalculate: { _ in }, delete: { _ in }, loadMore: {})
+        }
+        let coordinator = table([first, second]).makeCoordinator()
+        let scroll = coordinator.makeScrollView()
+        #expect(coordinator.table.selectedRow == 1)
+        coordinator.update(table([]))
+        #expect(selected == [207] && coordinator.table.selectedRow == -1)
+        coordinator.update(table([second, first]))
+        #expect(selected == [207] && coordinator.table.selectedRow == 0)
+        #expect(scroll.documentView === coordinator.table)
+        coordinator.detach()
+    }
+
     @Test func nativeSelectionAndHeaderSortingUseFeatureIDsAndEngineColumns() {
         var selected: Set<Int64> = []
         var sorted: [AttributeSort] = []

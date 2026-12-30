@@ -446,7 +446,7 @@ struct LayoutPageArtworkView: NSViewRepresentable {
             model.selectAll()
         }
         view.onCancel = { [weak model] in model?.canvasEscape() ?? false }
-        view.hasSelection = { [weak model] in model.map { !$0.selection.isEmpty } ?? false }
+        view.hasSelection = { [weak model] in model.map { $0.activeFrameContents == nil && !$0.selection.isEmpty } ?? false }
         renderer.request = request
         view.crosshair = crosshair
         return view

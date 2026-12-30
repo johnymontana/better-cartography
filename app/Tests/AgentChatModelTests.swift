@@ -80,7 +80,7 @@ struct AgentChatModelTests {
         #expect(model.rows.first?.text == goal)
         #expect(model.rows.last?.text.hasPrefix("Stopped") == true)
         #expect(model.rows.allSatisfy { $0.runID == run })
-        #expect(model.stage == .idle && !model.busy && model.activity == "Ready")
+        #expect(model.stage == .idle && !model.busy && model.activity == "Idle")
         model.composer = "Another question"
         #expect(model.canSend)
         #expect(fixture.backend.prepareCalls == 0, "Reopening history must not start or resume a run")
@@ -229,6 +229,48 @@ struct AgentChatModelTests {
         model.invalidate(closing: true)
         #expect(!model.canResume)
     }
+    @Test func queuedSendCannotPrepareAgainstTheNextMap() async {
+        let backend = ChatPresentationBackend()
+        let model = AgentChatModel(backend: backend)
+        model.composer = "For the original only"
+        model.send()
+        #expect(model.busy)
+        backend.documentID = UUID().uuidString
+        backend.incarnation = UUID()
+        model.refreshBinding()
+        for _ in 0..<100 where model.loadingHistory { await Task.yield() }
+        #expect(!model.loadingHistory && !model.busy && backend.prepareCalls == 0)
+        #expect(model.conversationID == nil && model.rows.isEmpty)
+    }
+
+    @Test func forkClearsOldChoicesAndLateHistoryCannotReopenAClosedMap() async throws {
+        let fixture = try ReopenedChatStore()
+        defer { fixture.remove() }
+        let model = await fixture.reopen()
+        #expect(model.conversations.map(\.id) == [fixture.conversation])
+        let backend = fixture.backend
+        backend.holdHistory = true
+        model.reload()
+        for _ in 0..<1_000 where backend.heldHistory.isEmpty { await Task.yield() }
+        let old = try #require(backend.heldHistory.first)
+        backend.documentID = UUID().uuidString
+        backend.incarnation = UUID()
+        model.composer = "Keep the draft"
+        model.refreshBinding()
+        #expect(model.conversations.isEmpty && model.conversationID == nil && model.rows.isEmpty)
+        for _ in 0..<1_000 where backend.heldHistory.count < 2 { await Task.yield() }
+        let fresh = try #require(backend.heldHistory.dropFirst().first)
+        old.resume(returning: backend.immediateHistory)
+        fresh.resume(returning: AgentChatHistory())
+        for _ in 0..<1_000 where model.loadingHistory { await Task.yield() }
+        #expect(model.conversations.isEmpty && model.composer == "Keep the draft")
+        model.invalidate(closing: true)
+        backend.holdHistory = false
+        backend.incarnation = UUID()
+        model.refreshBinding()
+        #expect(!model.loadingHistory && !model.canSend && model.activity == "Map closed")
+    }
+
     @Test func lateHistoryReadCannotRetargetANewChat() async throws {
         let backend = ChatPresentationBackend(); backend.holdHistory = true
         let model = AgentChatModel(backend: backend); let previous = UUID()

@@ -13,6 +13,34 @@ struct LayerProtectionTests {
                      locked: locked, assistantProtected: protected, minScale: nil, maxScale: nil, source: nil)
     }
 
+    @Test func filteredTreeKeepsAncestorsAndTheActiveRename() {
+        let layers = [layer("water", kind: "group", protected: true), layer("rivers", parent: "water"),
+                      layer("ponds", parent: "water"), layer("lakes", locked: true)]
+        let tree = LayerNode.tree(layers)
+        let shown = LayerNode.matching(tree, query: "  RÏve  ", keeping: "lakes")
+        #expect(shown.map(\.id) == ["water", "lakes"])
+        #expect(shown.first?.children?.map(\.id) == ["rivers"])
+        #expect(shown.first?.children?.first?.isAssistantProtected == true)
+        #expect(shown.last?.isLocked == true)
+        #expect(LayerNode.actionableIDs(shown) == ["rivers", "lakes"])
+        #expect(!LayerNode.actionableIDs(shown).contains("water"))
+        #expect(LayerNode.matching(tree, query: "water").first?.children?.count == 2)
+        #expect(LayerNode.matching(tree, query: "absent").isEmpty)
+        let renamed = LayerNode.matching(tree, query: "absent", keeping: "water")
+        #expect(LayerNode.actionableIDs(renamed) == ["water", "rivers", "ponds"])
+    }
+
+    @Test func keyboardMoveUsesRealAdjacentSiblingsEvenWithAFilter() {
+        let layers = [layer("water", kind: "group"), layer("rivers", parent: "water"),
+                      layer("ponds", parent: "water"), layer("roads"), layer("buildings", locked: true)]
+        #expect(LayerNode.neighbor(of: "rivers", in: layers, offset: 1) == "ponds")
+        #expect(LayerNode.neighbor(of: "rivers", in: layers, offset: -1) == nil)
+        #expect(LayerNode.neighbor(of: "ponds", in: layers, offset: 1) == nil)
+        #expect(LayerNode.neighbor(of: "roads", in: layers, offset: -1) == "water")
+        #expect(LayerNode.neighbor(of: "buildings", in: layers, offset: -1) == nil)
+        #expect(LayerNode.neighbor(of: "missing", in: layers, offset: 1) == nil)
+    }
+
     @Test func aProtectedGroupProtectsItsChildrenWithoutLockingThem() {
         let layers = [layer("water", kind: "group", protected: true), layer("rivers", parent: "water"),
                       layer("towns", locked: true), layer("lakes")]

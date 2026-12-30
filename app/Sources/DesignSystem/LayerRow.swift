@@ -1,4 +1,5 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
 import SwiftUI
 
 /// Board 01 / SH-03, COLLAB-002. The list owner supplies selection and commands.
@@ -17,6 +18,9 @@ struct CartoLayerRow: View {
     private let visibilityEnabled: Bool
     private let lockingEnabled: Bool
     private let isAssistantProtected: Bool
+    private let preview: [SymbolLayerSpec]
+    private let inheritedProtection: Bool
+    private let toggleProtection: (() -> Void)?
 
     /// The help and accessibility text of the protection badge (#508).
     static let assistantProtectionHelp = "Protected from the assistant — it asks before changing this layer"
@@ -26,7 +30,8 @@ struct CartoLayerRow: View {
          hasProposal: Bool = false, isSelected: Bool = false, isBusy: Bool = false,
          isMissing: Bool = false, isGroup: Bool = false,
          visibilityEnabled: Bool = true, lockingEnabled: Bool = true,
-         isAssistantProtected: Bool = false) {
+         isAssistantProtected: Bool = false, preview: [SymbolLayerSpec] = [],
+         inheritedProtection: Bool = false, toggleProtection: (() -> Void)? = nil) {
         self.title = title
         self.subtitle = subtitle
         self.systemImage = systemImage
@@ -40,18 +45,27 @@ struct CartoLayerRow: View {
         self.visibilityEnabled = visibilityEnabled
         self.lockingEnabled = lockingEnabled
         self.isAssistantProtected = isAssistantProtected
+        self.preview = preview
+        self.inheritedProtection = inheritedProtection
+        self.toggleProtection = toggleProtection
     }
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: isSelected ? "checkmark.circle.fill" : (isGroup ? "folder" : systemImage))
-                .frame(width: 18).accessibilityHidden(true)
+            if !preview.isEmpty {
+                SymbolPreview(layers: preview)
+                    .frame(width: 22).help("Color sample from the first symbol rule")
+                    .accessibilityLabel("Color sample from the first symbol rule")
+            } else {
+                Image(systemName: isGroup ? "folder" : systemImage)
+                    .frame(width: 22).accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).fontWeight(isGroup || isSelected ? .semibold : .regular)
                     .fixedSize(horizontal: false, vertical: true)
                 if let subtitle {
-                    Text(subtitle).font(.callout).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(2).help(subtitle)
                 }
             }
             .foregroundStyle(isVisible ? .primary : .secondary)
@@ -67,8 +81,19 @@ struct CartoLayerRow: View {
                     .accessibilityLabel("Changed by pending proposal")
                     .help("Changed by the pending proposal")
             }
-            if isAssistantProtected {
-                Image(systemName: "hand.raised.fill")
+            if let toggleProtection {
+                Button(action: toggleProtection) {
+                    Image(systemName: isAssistantProtected ? "shield.fill" : "shield")
+                        .font(.caption).frame(width: 18, height: 22)
+                }
+                .buttonStyle(.borderless)
+                .disabled(inheritedProtection)
+                .accessibilityLabel(isAssistantProtected ? "Allow assistant changes to \(title)" : "Protect \(title) from assistant")
+                .accessibilityValue(inheritedProtection ? "Protected by group" : isAssistantProtected ? "Protected" : "Unprotected")
+                .help(inheritedProtection ? "Protected by group" : isAssistantProtected ? Self.assistantProtectionHelp :
+                      "Ask before assistant changes. Manual edits stay available.")
+            } else if isAssistantProtected {
+                Image(systemName: "shield.fill")
                     .font(.caption).foregroundStyle(.secondary)
                     .accessibilityLabel("Protected from Assistant")
                     .help(Self.assistantProtectionHelp)
@@ -93,7 +118,7 @@ struct CartoLayerRow: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
-        // The native List owns the selection background. The checkmark and
+        // The native List owns the selection background. The selected trait and
         // heavier name keep selection legible without relying on that color.
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)

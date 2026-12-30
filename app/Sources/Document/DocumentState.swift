@@ -1,6 +1,7 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import CartoEngine
 import CoreGraphics
+import Foundation
 import Observation
 
 /// Observable mirror of the parts of the engine's project the UI shows.
@@ -29,6 +30,10 @@ final class DocumentState {
     /// undone or redone, by anyone) and when the document is replaced. The
     /// Layout canvas redraws a page's artwork on it, and only on it (#843).
     private(set) var pageGeneration = 0
+
+    // Re-read selected raster metadata after a source edit, not on every pan.
+    private(set) var sourceGeneration = 0
+    func sourcesChanged() { sourceGeneration &+= 1 }
 
     func pagesChanged() { pageGeneration &+= 1 }
 
@@ -59,9 +64,32 @@ final class DocumentState {
     /// to the engine as host context (#323).
     var selectedFeatureLayerID: String?
     /// The selected attribute-table rows, as feature ids (`rowid`s).
-    var selectedFeatureIDs: Set<Int64> = []
+    var selectedFeatureIDs: Set<Int64> = [] {
+        didSet { featureSelectionRevision = UInt64(clamping: revision) }
+    }
+    /// A queued import receipt may arrive after a user already selected
+    /// rows in the refreshed layer. Only a newer edit invalidates them.
+    private(set) var featureSelectionRevision: UInt64 = 0
+    struct TableSummary: Equatable {
+        var layerID: String
+        var counts: String
+        var filtered: Bool
+        var offPage: Int
+        var sharedName: String?
+        var confirmedIDs: Set<Int64> = []
+        var revision: Int?
+        var incarnation: String?
+    }
+    var tableSummary: TableSummary?
     /// The label the Labels tool holds, if any.
-    var selectedLabel: SelectedLabel?
+    var selectedLabel: SelectedLabel? {
+        didSet {
+            if labelClassRequest?.target != selectedLabel { labelClassRequest = nil }
+            if selectedLabel != oldValue { labelPlacement = nil }
+        }
+    }
+    var labelPlacement: LabelPlacementTarget?
+    var labelClassRequest: LabelClassRequest?
     /// The page items selected on the Layout canvas (#849), as art ids, in
     /// the order they were selected. Pushed to the engine as host context
     /// (`selected_art_ids`); the Layout canvas prunes ids whose node is gone.
@@ -172,6 +200,16 @@ final class DocumentState {
         }
         return false
     }
+}
+
+/// One-shot handoff from the live label palette to the style inspector.
+/// The host selection remains feature-scoped.
+struct LabelClassRequest: Equatable {
+    let id = UUID()
+    let target: SelectedLabel
+    let rule, symbol: Int
+    let incarnation: String
+    let revision: Int
 }
 
 /// A label selected with the Labels tool: its layer and feature.

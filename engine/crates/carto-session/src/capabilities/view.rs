@@ -69,6 +69,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "MapCanvasViewController",
                 "MapCanvasViewController.zoomIn",
                 "MapCanvasViewController.zoomOut",
+                "MapWindowController.zoomToSelection",
                 "MapWindowController.goToPlace",
             ],
         },
@@ -443,10 +444,10 @@ pub(super) const ROWS: &[Capability] = &[
             "crs_search_suggest_and_preview_through_the_engine",
         ],
         bindings: Bindings {
-            session: &["search_crs"],
-            ffi: &["Engine.search_crs"],
+            session: &["search_crs", "horizontal_unit"],
+            ffi: &["Engine.search_crs", "Engine.horizontal_unit"],
             cli: &["crs search"],
-            native: &["ProjectionPickerModel"],
+            native: &["ProjectionPickerModel", "CanvasStatusBar"],
         },
     },
     Capability {

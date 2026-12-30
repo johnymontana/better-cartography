@@ -48,8 +48,10 @@ pub use tiles::{
 mod capability_tests;
 #[cfg(test)]
 mod import_tests;
+mod stroke_width;
 mod style;
 mod table;
+mod table_review;
 pub use raster::*;
 mod jobs;
 pub use jobs::*;
@@ -1409,6 +1411,11 @@ impl Engine {
         self.session.lock().map(|s| s.crs()).unwrap_or_default()
     }
 
+    /// Map axis units from the local CRS definition. Takes no session lock.
+    pub fn horizontal_unit(&self, crs: String) -> Option<String> {
+        carto_session::horizontal_unit(&crs)
+    }
+
     /// The projection picker's search (#26): CRSs of the PROJ database
     /// matching `query` (a code such as `2056` or `EPSG:2056`, or words of
     /// a name or area of use), best first, at most `limit`. Takes no lock.
@@ -1749,6 +1756,10 @@ pub struct FeatureLabelOverride {
 /// A label the last canvas frame drew, in that frame's canvas points.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct PlacedLabel {
+    /// Exact zero-based style indices for this rendered copy.
+    pub rule: Option<u64>,
+    pub symbol: Option<u64>,
+    pub follows_path: bool,
     pub layer_id: String,
     pub feature_id: i64,
     pub text: String,
@@ -1764,6 +1775,9 @@ pub struct PlacedLabel {
 impl From<carto_session::PlacedLabel> for PlacedLabel {
     fn from(l: carto_session::PlacedLabel) -> Self {
         PlacedLabel {
+            rule: l.source.map(|s| s.class[0] as u64),
+            symbol: l.source.map(|s| s.class[1] as u64),
+            follows_path: l.source.is_some_and(|s| s.follows_path),
             layer_id: l.layer_id,
             feature_id: l.feature_id,
             text: l.text,
@@ -2912,6 +2926,22 @@ mod tests {
     /// preview that leaves the project alone; an invalid CRS throws the
     /// message `set_crs` would.
     #[test]
+    fn map_axis_unit_matches_the_crs_without_changing_the_project() {
+        let engine = Engine::new();
+        let before = engine.revision();
+        for (code, unit) in [
+            ("EPSG:4326", "degree"),
+            ("EPSG:3857", "metre"),
+            ("EPSG:2263", "US survey foot"),
+            ("EPSG:4807", "grad"),
+        ] {
+            assert_eq!(engine.horizontal_unit(code.into()).as_deref(), Some(unit));
+        }
+        assert_eq!(engine.horizontal_unit("invalid".into()), None);
+        assert_eq!(engine.revision(), before);
+    }
+
+    #[test]
     fn crs_search_suggest_and_preview_through_the_engine() {
         let engine = Engine::new();
         let hits = engine.search_crs("lv95".into(), 5);
@@ -3655,6 +3685,7 @@ mod fonts;
 
 // Compound paths and path booleans, as JSON text (#873).
 mod art_boolean;
+mod art_path_action;
 // Node editing of page paths (#861).
 mod art_path_edit;
 // Offset path and outline stroke, as JSON text (#889).

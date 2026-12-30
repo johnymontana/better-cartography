@@ -14,15 +14,32 @@ struct LayoutTextPress {
 }
 
 /// One native editing session. Content and marked text stay private to the
-/// editor until a commit. The page, node and document incarnation never retarget.
+/// editor until a commit. The page, node and editing history never retarget.
 @MainActor
 final class LayoutTextDraft: Identifiable {
     let id = UUID()
     let pageID: String
     let artID: String?
-    let owner: DocumentLifecycleControl
+    private(set) var owner: DocumentLifecycleControl
+
+    /// Only an explicit Save As keeps this history. An unrelated load or
+    /// recovery, even with the same document and art IDs, cannot adopt a draft.
+    func followFork(_ current: DocumentLifecycleControl) {
+        guard !current.isClosed(), current.sharesHistoryWith(other: owner) else { return }
+        owner = current
+    }
     let anchor: CGPoint
-    let box: CGRect?
+    private(set) var box: CGRect?
+    var frameScale = CGSize(width: 1, height: 1)
+
+    /// The editor keeps its view, range and private undo stack through frame
+    /// changes, including Undo. Never replace text storage to update wrapping.
+    func followFrame(_ target: TypographyTarget) {
+        guard target.fromEditor, target.record.text.node.id == artID, !composing, !changed,
+              box != nil, let width = target.framePoints("w"), let height = target.framePoints("h") else { return }
+        box = CGRect(origin: anchor, size: CGSize(width: width * frameScale.width, height: height * frameScale.height))
+    }
+
     let inset: Double
     let original: String
     let family: String
@@ -156,12 +173,14 @@ extension LayoutWorkspaceModel {
                                         anchor: anchor, box: box, content: kind.content,
                                         family: kind.font.family, sizePt: kind.font.size_pt * scaleY,
                                         inset: (kind.frame?.inset ?? 0) * scaleX, localSizePt: kind.font.size_pt)
+            textDraft?.frameScale = CGSize(width: scaleX, height: scaleY)
         } catch { fail(error) }
         return true
     }
 
     func updateText(_ draft: LayoutTextDraft, content: String, composing: Bool, selected: NSRange) {
         guard textDraft === draft else { return }
+        draft.followFork(document.engine.documentLifecycleControl())
         draft.selectedUTF16 = selected
         draft.content = content
         draft.composing = composing
@@ -215,6 +234,7 @@ extension LayoutWorkspaceModel {
     }
 
     private func validateText(_ draft: LayoutTextDraft) throws {
+        draft.followFork(document.engine.documentLifecycleControl())
         guard !draft.composing else { throw textError("Finish or cancel the input composition before saving the page text.") }
         guard ownsTextGesture(draft.owner) else {
             throw textError("The document was replaced. Copy or discard this draft before editing the reopened map.")

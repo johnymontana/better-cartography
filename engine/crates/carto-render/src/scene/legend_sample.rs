@@ -234,6 +234,38 @@ mod tests {
     }
 
     #[test]
+    fn studio_sample_keeps_widely_offset_passes_visible() {
+        let outer = SymbolLayer::Stroke(StrokeSymbol {
+            offset: 25.0.into(),
+            width: 2.0.into(),
+            color: Color::rgb(240, 0, 0).into(),
+            ..StrokeSymbol::default()
+        });
+        let pair = symbol(vec![outer, stroke(Color::rgb(0, 0, 240), 2.)]);
+        let bytes = crate::scene::symbol_sample_png(LayerId::new(), &pair, &Assets::default())
+            .unwrap()
+            .unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+            .read_info()
+            .unwrap();
+        let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut rgba).unwrap();
+        assert_eq!(info.color_type, png::ColorType::Rgba);
+        let rows = |channel: usize| {
+            rgba.chunks_exact(416 * 4)
+                .enumerate()
+                .filter(|(_, row)| row.chunks_exact(4).any(|p| p[channel] > 150 && p[3] > 80))
+                .map(|(y, _)| y)
+                .collect::<Vec<_>>()
+        };
+        let red = rows(0);
+        let blue = rows(2);
+        assert!(!red.is_empty() && !blue.is_empty());
+        assert!(red.iter().chain(&blue).all(|y| (1..63).contains(y)));
+        assert!(red[0].abs_diff(blue[0]) > 10);
+    }
+
+    #[test]
     fn ramp_calls_name_their_ramp_and_nothing_else_does() {
         assert_eq!(
             ramp_name("color_ramp('viridis', pop / 20)"),

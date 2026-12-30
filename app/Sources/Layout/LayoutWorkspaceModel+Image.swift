@@ -506,6 +506,19 @@ struct LayoutImageBoxPatch: Equatable, Sendable {
         return .init(size: [h * i.cropPx[2] / i.cropPx[3] / sx, h / sy])
     }
 
+    /// Fit the current crop without changing source pixels, aspect or its group.
+    static func fitTransform(_ image: LayoutImageRecord, on page: [Double]) -> [Double]? {
+        guard page.count == 2, image.isAxisAligned, image.cropPx.count == 4,
+              image.width > 0, image.height > 0,
+              page.allSatisfy({ $0.isFinite && $0 > 0 }) else { return nil }
+        let w = image.cropPx[2], h = image.cropPx[3]
+        guard w > 0, h > 0, w.isFinite, h.isFinite else { return nil }
+        let scale = min(page[0] / w, page[1] / h)
+        let width = w * scale, height = h * scale
+        return [width / image.width, 0, 0, height / image.height,
+                (page[0] - width) / 2, (page[1] - height) / 2]
+    }
+
     /// Page points per point of the node's box, across and down.
     private static func pageScale(_ i: LayoutImageRecord) -> (Double, Double)? {
         let t = i.pageTransform

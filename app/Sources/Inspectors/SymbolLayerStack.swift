@@ -13,13 +13,24 @@ struct SymbolLayerStack: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            StudioHeading("Symbol layers")
+            HStack {
+                StudioHeading("Symbol layers")
+                Spacer()
+                StudioOrderButtons(noun: "Pass", count: layers.count, selection: selection, move: move)
+            }
             List(selection: $selection) {
                 ForEach(Array(layers.indices.reversed()), id: \.self) { index in
                     HStack(spacing: 6) {
                         SymbolPreview(layers: [layers[index]])
                         Text(layers[index].title)
                         Spacer(minLength: 4)
+                        if case let .stroke(stroke) = layers[index] {
+                            if stroke.dash?.isEmpty == false {
+                                Image(systemName: "line.dashed").accessibilityLabel("Dashed stroke")
+                            }
+                            Text(stroke.width.constantValue.map { SQLLiteral.number($0) + " pt" } ?? "ƒ")
+                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
                     }
                     .tag(index)
                     .contextMenu { orderActions(index) }
@@ -86,6 +97,7 @@ struct SymbolLayerStack: View {
     /// the selection follows a moved layer.
     private func move(from offsets: IndexSet, to destination: Int) {
         let count = layers.count
+        guard offsets.allSatisfy(layers.indices.contains), (0...count).contains(destination) else { return }
         let selectedRow = selection.map { count - 1 - $0 }
         var order = Array(0..<count)
         order.move(fromOffsets: offsets, toOffset: destination)

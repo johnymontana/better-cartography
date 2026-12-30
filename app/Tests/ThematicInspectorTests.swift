@@ -32,6 +32,45 @@ struct ThematicInspectorTests {
         return document
     }
 
+    @Test func membersFollowTheReviewedBreaksAndARefusedDenominatorKeepsTheDraft() async throws {
+        let document = try fixture(manualUndo: true)
+        defer { document.close() }
+        let model = ThematicInspectorModel(document: document)
+        let before = try document.engine.projectJson()
+        model.draft.recipe.valueSql = "people"
+        model.draft.recipe.classes = 2
+        await model.preview()?.value
+        let quantile = try #require(model.report)
+        #expect(quantile.summary.histogram.count == 10)
+        #expect(quantile.summary.counts == [3, 1])
+        #expect(quantile.members?.map(\.count) == [3, 1])
+        #expect(quantile.members?.flatMap { $0 }.sorted() == [0, 1, 2, 3])
+        #expect(quantile.reconciles)
+        #expect(quantile.legends.isEmpty)
+        model.highlighted = quantile.classes.first?.id
+        model.draft.recipe.method = "manual"
+        #expect(model.highlighted == nil)
+        model.draft.cuts = "1"
+        await model.preview()?.value
+        let manual = try #require(model.report)
+        #expect(manual.members == [[0], [1, 2, 3]])
+        #expect(manual.summary.counts == [1, 3])
+        #expect(manual.classes.map(\.color) == quantile.classes.map(\.color))
+        model.draft.denominator = "missing_divisor"
+        await model.preview()?.value
+        #expect(model.report == nil)
+        #expect(model.message?.localizedCaseInsensitiveContains("denominator") == true)
+        #expect(model.draft.cuts == "1")
+        #expect(!model.commit())
+        model.draft.denominator = "CASE WHEN people = 2 THEN 0 ELSE 1 END"
+        await model.preview()?.value
+        let excluded = try #require(model.report)
+        #expect(excluded.summary.zeroDenominators == 2)
+        #expect(excluded.members == [[0], [3]])
+        #expect(excluded.reconciles)
+        #expect(try document.engine.projectJson() == before)
+    }
+
     @Test func previewIsReadOnlyAndFixedClassesCanBeDetachedAndUndone() async throws {
         let document = try fixture(manualUndo: true)
         defer { document.close() }

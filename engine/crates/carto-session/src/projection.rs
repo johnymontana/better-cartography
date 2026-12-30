@@ -22,6 +22,11 @@ pub struct CrsSuggestion {
     pub reason: String,
 }
 
+/// The CRS axis unit as reported by the same local library used to measure.
+pub fn horizontal_unit(crs: &str) -> Option<String> {
+    carto_data::measurement::horizontal_unit(crs)
+}
+
 /// The CRS catalog entries that match `query`, best first, at most
 /// `limit`; see [`crs_catalog::search`].
 pub fn search_crs(query: &str, limit: usize) -> Vec<CrsEntry> {

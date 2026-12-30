@@ -11,6 +11,7 @@ struct StyleSQLContext {
     let layerID: String
     let engine: Engine
     let schemas: LayerSchemaCache
+    var finishField: @MainActor () -> Void = {}
 }
 
 extension EnvironmentValues {
@@ -135,7 +136,7 @@ struct ExpressionField: View {
                 .accessibilityLabel("\(accessibilityName) is valid")
         case let .invalid(message):
             Label {
-                Text(message).lineLimit(1).truncationMode(.tail).textSelection(.enabled)
+                Text(message).lineLimit(3).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             } icon: {
                 Image(systemName: "xmark.octagon.fill")
             }
@@ -210,6 +211,7 @@ struct SQLTextView: NSViewRepresentable {
     let onCancel: () -> Void
     var commitOnFocusLoss = true
     var singleLine = false
+    var selectOnMount = false
     @Environment(\.inspectorPresentationContext) private var presentation
 
     static let maxLines = 6
@@ -274,6 +276,7 @@ struct SQLTextView: NSViewRepresentable {
             context.coordinator.closePopover()
         }
         apply(to: textView, context: context)
+        if selectOnMount, !text.isEmpty { context.coordinator.focusRename() }
     }
 
     private func apply(to textView: SQLNSTextView, context: Context) {
@@ -339,13 +342,10 @@ struct SQLTextView: NSViewRepresentable {
         /// Captured from this mounted field's owner, never refreshed by a new
         /// parent value. Revert may replace the engine before SwiftUI retires
         /// the old coordinator or a queued native callback is delivered.
-        private let documentIncarnation: String?
+        private let editorID: String?
         private var canDeliver: Bool {
-            guard let documentIncarnation else { return true }
-            guard let presentation = parent.presentation, let document = presentation.document,
-                  presentation.incarnation == documentIncarnation else { return false }
-            let actual = document.engine.documentLifecycleControl()
-            return !actual.isClosed() && actual.incarnationId() == documentIncarnation
+            guard let editorID else { return true }
+            return parent.presentation?.acceptsEditor(editorID) == true
         }
         fileprivate weak var textView: SQLNSTextView?
         weak var scrollView: NSScrollView?
@@ -365,10 +365,26 @@ struct SQLTextView: NSViewRepresentable {
 
         init(parent: SQLTextView) {
             self.parent = parent
-            documentIncarnation = parent.presentation?.incarnation
+            editorID = parent.presentation?.editorID
         }
 
         // Focus, commit, revert.
+
+        private var offeredFocus = false
+
+        func focusRename() {
+            guard !offeredFocus else { return }
+            offeredFocus = true
+            // The List finishes its double-click before the new row editor
+            // becomes a window descendant. Do not steal focus on a later resize.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.canDeliver, let view = self.textView,
+                      let window = view.window, window.isKeyWindow, window.attachedSheet == nil,
+                      !view.isHiddenOrHasHiddenAncestor, !view.hasMarkedText(), !self.editingSinceCommit,
+                      window.makeFirstResponder(view) else { return }
+                view.selectAll(nil)
+            }
+        }
 
         func focusChanged(_ focused: Bool) {
             guard canDeliver else { return }
