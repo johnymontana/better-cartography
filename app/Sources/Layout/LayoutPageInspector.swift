@@ -42,6 +42,9 @@ struct LayoutPageInspector: View {
                     }
                 }
                 if model.selectedText == nil && !model.typographyDraftPending {
+                    if let scope = model.pathScope {
+                        StudioPathInspector(model: model, scope: scope)
+                    }
                     if let item = model.selection.items.first, model.selection.items.count == 1,
                        let shape = item.shape, let origin = model.gestureOrigin() {
                         LayoutShapeInspector(model: model, item: item, shape: shape, origin: origin).id("shape-\(item.id)")
@@ -49,6 +52,17 @@ struct LayoutPageInspector: View {
                     if let item = model.selectedLegend { LayoutLegendInspector(model: model, legend: item).id(item.id) }
                     if let item = model.selectedFurniture {
                         StudioFurnitureInspector(model: model, item: item).id(item.id)
+                    }
+                    if model.selection.items.count == 1, let item = model.selection.items.first,
+                       item.kind == .path || item.kind.isShape {
+                        ArtworkAppearanceInspector(model: model, item: item).id(item.id)
+                        if item.graphicStyle == nil {
+                            LayoutStrokeInspector(model: model, item: item).id(item.id)
+                        }
+                    }
+                    // #874: one selected image shows its box, crop and resolution.
+                    if let item = model.selectedImageItem, let image = model.imageRecord(item.id) {
+                        LayoutImageInspector(model: model, image: image)
                     }
                     pageSection(page)
                     marginsSection(page)
@@ -68,15 +82,6 @@ struct LayoutPageInspector: View {
                     // #847: one selected map frame shows its box and contents.
                     if let item = model.selectedFrameItem, let frame = model.frameRecord(item.id) {
                         LayoutFrameInspector(model: model, frame: frame)
-                    }
-                    // #874: one selected image shows its box, crop and resolution.
-                    if let item = model.selectedImageItem, let image = model.imageRecord(item.id) {
-                        LayoutImageInspector(model: model, image: image)
-                    }
-                    if model.selection.items.count == 1, let item = model.selection.items.first,
-                       item.kind == .path || item.kind.isShape {
-                        ArtworkAppearanceInspector(model: model, item: item).id(item.id)
-                        LayoutStrokeInspector(model: model, item: item).id(item.id)
                     }
                     if model.selectedFrameItem == nil, model.selectedImageItem == nil, model.selectedLegend == nil,
                        model.selectedFurniture == nil {

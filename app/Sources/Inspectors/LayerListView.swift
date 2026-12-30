@@ -229,6 +229,12 @@ struct LayerListView: View {
             }
         }
         if !targets.isEmpty {
+            if state.selectedLayerIDs == ids {
+                Button("Ask About Selection…") {
+                    guard state.selectedLayerIDs == ids else { return }
+                    document.askInCurrentEditor()
+                }
+            }
             Button(targets.count > 1 ? "Group \(targets.count) Layers" : "Group") { group(targets) }
                 .disabled(anyLocked)
         }
