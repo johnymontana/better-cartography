@@ -117,6 +117,7 @@ fn anchor_inspect(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionEr
 }
 fn anchor_edit(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let request = crate::AnchorEdit {
+        drawing_token: a.opt_str("drawing_token")?,
         surface: a.get("surface")?,
         action: a.get("action")?,
         layer_id: a.layer_id("layer_id")?,

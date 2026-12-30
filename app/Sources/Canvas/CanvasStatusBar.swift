@@ -7,10 +7,11 @@ import SwiftUI
 struct CanvasStatusBar: View {
     let document: MapDocument
     let model: CanvasInspection
+    let board: BoardPresentation
     let zoom: (Int) -> Void
     let locate: () -> Void
     let retry: () -> Void
-    @State private var unit: String?
+    private var separateSelection: Bool { board.active && board.tool != .pan }
     @State private var details = false
 
     static let height: CGFloat = 28
@@ -31,7 +32,7 @@ struct CanvasStatusBar: View {
 
     private var crs: String {
         let short = state.crs.count < 32 ? state.crs : "Custom CRS"
-        return short + " · " + (unit ?? "map units")
+        return short + " · " + (model.horizontalUnit ?? "map units")
     }
 
     private var status: [String] {
@@ -49,7 +50,7 @@ struct CanvasStatusBar: View {
         guard let selected = model.selection else { return "" }
         if model.checking { return "Locating…" }
         guard model.box != nil else { return "Bounds unavailable" }
-        return "\(selected.ids.count) selected" + (model.painted == nil ? " · not visible" : "")
+        return (separateSelection ? "Table · " : "") + "\(selected.ids.count) selected" + (model.painted == nil ? " · not visible" : "")
     }
 
     var body: some View {
@@ -89,7 +90,7 @@ struct CanvasStatusBar: View {
                         Image(systemName: "scope")
                     }
                 }.disabled(!model.canZoom)
-                    .accessibilityLabel("Zoom to Selection").accessibilityValue(selection)
+                    .accessibilityLabel(separateSelection ? "Zoom to Table Selection" : "Zoom to Selection").accessibilityValue(selection)
                     .help("\(selection) · Zoom to Selection")
             }
             Button { details.toggle() } label: {
@@ -123,11 +124,11 @@ struct CanvasStatusBar: View {
         .background(.bar).overlay(alignment: .top) { Divider() }
         .task(id: state.crs) {
             let code = state.crs
-            unit = nil
+            model.horizontalUnit = nil
             let result = await Task.detached(priority: .utility) { [engine = document.engine] in
                 engine.horizontalUnit(crs: code)
             }.value
-            if !Task.isCancelled && code == state.crs { unit = result }
+            if !Task.isCancelled && code == state.crs { model.horizontalUnit = result }
         }
     }
 
