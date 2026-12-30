@@ -1,0 +1,1 @@
+- Review elevation units, surface previews and real contour and class counts before adding them. Changing processing parameters discards the earlier result in both the editor and inspector.

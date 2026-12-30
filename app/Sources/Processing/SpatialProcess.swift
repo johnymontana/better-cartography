@@ -70,7 +70,7 @@ struct SpatialOptions: Equatable {
     var needsLiteral: Bool { !["is_null", "is_not_null"].contains(comparison) }
 
     var input: SpatialProcessInput? {
-        guard let code = UInt32(epsg), code > 0 else { return nil }
+        guard StudioSpatialTool(rawValue: kind) != nil, let code = UInt32(epsg), code > 0 else { return nil }
         var op = SpatialOperationInput(kind: kind)
         if needsOther {
             guard !other.isEmpty && !otherKey.isEmpty else { return nil }
@@ -110,18 +110,12 @@ struct SpatialProcessForm: View {
         GroupBox("Spatial operation") {
             VStack(alignment: .leading, spacing: 9) {
                 Picker("Operation", selection: $options.kind) {
-                    Text("Extract by selection or field").tag("extract")
-                    Text("Merge compatible layers").tag("merge")
-                    Text("Clip to polygons").tag("clip")
-                    Text("Intersect with polygons").tag("intersect")
-                    Text("Difference from polygons").tag("difference")
-                    Text("Dissolve by field").tag("dissolve")
-                    Text("Buffer").tag("buffer")
-                    Text("Measure length and area").tag("measure")
-                    Text("Nearest distance").tag("nearest")
-                    Section("Spatial joins") {
-                        Text("Select or join by location").tag("by_location")
-                        Text("Join nearest feature").tag("nearest_join")
+                    ForEach(["Select and summarize", "Overlay", "Distance", "Spatial joins"], id: \.self) { group in
+                        Section(group) {
+                            ForEach(StudioSpatialTool.allCases.filter { $0.group == group }) { tool in
+                                Text(tool.title).tag(tool.rawValue)
+                            }
+                        }
                     }
                 }
                 LabeledContent("Projected EPSG code") {
@@ -246,9 +240,10 @@ struct SpatialReview: View {
             LabeledContent("Primary rows", value: details.leftRows.formatted())
             LabeledContent("Secondary rows", value: details.rightRows.formatted())
             LabeledContent("Empty results omitted", value: details.emptyOmitted.formatted())
-            DisclosureGroup("Output fields") {
+            StudioHeading("Output fields (\(details.fields.count))")
+            VStack(alignment: .leading, spacing: 5) {
                 ForEach(details.fields, id: \.name) { field in
-                    LabeledContent(field.name, value: field.dataType).font(.caption)
+                    StudioSourceRow(field.name, field.dataType)
                 }
             }
             Text("The attribute table retains both sets of parent keys in bc_left_ids and bc_right_ids.")
