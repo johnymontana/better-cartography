@@ -11,6 +11,7 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, SkillRea
     static let discoveryAttemptLimit = 3
     enum HaltKind: Sendable, Equatable { case user, budget, persistence, documentChanged, closed }
     let host: any AgentRunBinding
+    let requestSelection: AgentRequestSelection?
     private let scope: AgentCapabilityScope
     let documentID: String
     let runID: UUID
@@ -106,9 +107,10 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, SkillRea
 
     init(host: any AgentRunBinding, scope: AgentCapabilityScope, documentID: String, runID: UUID, limits: AgentRunLimits,
          store: ConversationStore, conversationID: UUID, initialRevision: UInt64,
-         skillReadPromptOrigins: SkillReadPromptOrigins? = nil,
+         skillReadPromptOrigins: SkillReadPromptOrigins? = nil, requestSelection: AgentRequestSelection? = nil,
          emit: @escaping @Sendable (AgentRunEvent.Value, UInt64) -> Void) {
         self.host = host
+        self.requestSelection = requestSelection
         self.scope = scope
         self.documentID = documentID
         self.runID = runID
@@ -473,6 +475,9 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, SkillRea
                                           expectedRevision: expectedRevision, key: key) { return refusal.jsonText }
         let value = snapshot
         if value.stopped || value.pending != nil { return Outcome.cancelled(jobID: nil).jsonText }
+        guard requestSelection?.isCurrent != false else {
+            return Outcome.denied(reasonCode: "runner.selection_changed", scope: operationID).jsonText
+        }
         let raw = try host.invokeForDocument(documentID: documentID, operationID: operationID, argumentsJSON: argumentsJSON,
                                   expectedRevision: expectedRevision, idempotencyKey: idempotencyKey)
         if control, let key = idempotencyKey {
@@ -485,6 +490,9 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, SkillRea
     /// Short native admission before an asynchronous external callback. Its exact
     /// original key is prepared in durable evidence before the handler can start.
     func admitNativeContinuation(_ pending: AgentToolCompletion) -> Outcome? {
+        if requestSelection?.allows(pending.arguments) == false {
+            return .denied(reasonCode: "runner.selection_changed", scope: pending.operationID)
+        }
         guard host.documentID() == documentID else {
             stop(reason: "The document identity changed during native admission.", kind: .documentChanged)
             return .denied(reasonCode: "runner.document_changed", scope: documentID)
@@ -529,6 +537,18 @@ final class AgentRunMonitor: CapabilityInvoker, ToolInvocationObserver, SkillRea
             return .denied(reasonCode: "runner.document_changed", scope: documentID)
         }
         let row = row(id: operationID)
+        if let requestSelection {
+            guard requestSelection.isCurrent else {
+                stop(reason: "The original selection changed. Review the selection and ask again.", kind: .documentChanged)
+                return .denied(reasonCode: "runner.selection_changed", scope: operationID)
+            }
+            if row?.kind != "inspect" {
+                guard let arguments = try? JSONValue.parse(argumentsJSON), requestSelection.allows(arguments) else {
+                    stop(reason: "The action named a different target. Inspect the selection before retrying.", kind: .documentChanged)
+                    return .denied(reasonCode: "runner.selection_mismatch", scope: operationID)
+                }
+            }
+        }
         let external = isExternal(row, operationID: operationID, argumentsJSON: argumentsJSON)
         let signature = operationID + "\n" + argumentsJSON
         let refusal = state.withLock { value -> Outcome? in
