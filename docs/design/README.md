@@ -10,7 +10,7 @@ Read [experience principles](experience-principles.md), [shell](application-shel
 
 ## Studio v1 · milestone 20
 
-The [combined native design](../../design/studio-v1/README.md) is the target for a full UI replacement. [Milestone 20](https://github.com/johnymontana/better-cartography/milestone/20) is active. Follow its [production requirements](studio.md), [execution map](studio-roadmap.md), [route inventory](studio-routes.md) and [owner acceptance](https://github.com/johnymontana/better-cartography/issues/1218). The combined native study governs mode switching. The numbered boards clarify visual states. The original behavioral contracts and current engineering obligations continue.
+The [combined native design](../../design/studio-v1/README.md) is the target for a full UI replacement. [Milestone 20](https://github.com/johnymontana/better-cartography/milestone/20) is paused by owner request as of 2026-12-30. Follow its [production requirements](studio.md), [execution map](studio-roadmap.md), [route inventory](studio-routes.md) and [owner acceptance](https://github.com/johnymontana/better-cartography/issues/1218). The combined native study governs mode switching. The numbered boards clarify visual states. The original behavioral contracts and current engineering obligations continue.
 
 ## Existing implementation reference · native concept v0.2
 

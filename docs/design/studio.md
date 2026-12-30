@@ -2,7 +2,7 @@
 
 [Milestone 20](https://github.com/johnymontana/better-cartography/milestone/20) · [Execution and acceptance #1218](https://github.com/johnymontana/better-cartography/issues/1218) · [Task dependencies](studio-roadmap.md) · [Route inventory](studio-routes.md) · [Run the study](../../design/studio-v1/README.md)
 
-**Owner direction, 2026-12-28.** Implement the full replacement in milestone 20. Work already in the execution sequence continues in its existing order. The design handoff ships no change to the application.
+**Owner direction.** The full replacement authorized on 2026-12-28 is paused as of 2026-12-30. See the [handoff](studio-roadmap.md#pause-and-resumption). Work already in the execution sequence continues in its existing order.
 
 ## Adoption
 

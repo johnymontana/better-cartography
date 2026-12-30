@@ -2,7 +2,16 @@
 
 [Milestone 20](https://github.com/johnymontana/better-cartography/milestone/20) · [Owner acceptance #1218](https://github.com/johnymontana/better-cartography/issues/1218) · [Contract](studio.md) · [Existing routes](studio-routes.md) · [Design kit](../../design/studio-v1/README.md)
 
-**Active by owner request on 2026-12-28.** The index maps 64 tasks including the design handoff. It does not change the sequence in [AGENTS.md](../../AGENTS.md). The issue label `agent-ready` describes implementation detail. It does not grant permission to start. The epic remains `needs-human`.
+**Paused by owner request on 2026-12-30.** The index maps 64 tasks including the design handoff. It does not change the sequence in [AGENTS.md](../../AGENTS.md). The issue label `agent-ready` describes implementation detail. It does not grant permission to start. The epic remains `needs-human`.
+
+## Pause and resumption
+
+Leave Studio unscheduled until the owner resumes it. Other workstreams keep their existing order. The [index](https://github.com/johnymontana/better-cartography/issues/1218) tracks the live merge state, independent checks and the candidate for acceptance.
+
+1. Start with main and the last integrated baseline. The completed window, editing, acquisition, drawing, page, assistant and proof work through Q02 reached main in [PR #1437](https://github.com/johnymontana/better-cartography/pull/1437). Check the current base and tree for Q03 [#1438](https://github.com/johnymontana/better-cartography/pull/1438), Q04 [#1439](https://github.com/johnymontana/better-cartography/pull/1439) and [Q05](https://github.com/johnymontana/better-cartography/issues/1295) in that order. Retest any changed combination. Ignore stale approvals and receipts for older trees.
+2. Reconcile new commands and contextual paths against [the route inventory](studio-routes.md) before [Q06](https://github.com/johnymontana/better-cartography/issues/1296). Check clean and upgraded preferences, saved projects and relaunch in production Debug and Release. Preserve the separate Layout availability setting under D-7. Update in-product Help and current screenshots.
+3. Run the [completion matrix](studio.md#completion) on one final candidate. Isolate fixtures in the combined hosted suite, including repeated elevation input and package names. Run the installed profile separately. The on-device system model reached its context limit before a scoped proposal. Manual publication succeeded and cannot certify the model path. The owner reserved the VoiceOver walkthrough. Keep remaining accessibility, performance, release, offline and print checks explicit on the index.
+4. Leave #1218 open for the owner's decision. Studio implementation does not qualify #913, #914, #390, #391, #509 or #511.
 
 ## Working order
 

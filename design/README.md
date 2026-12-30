@@ -6,7 +6,7 @@ Specifications and review status live in [docs/design](../docs/design/README.md)
 
 [Studio v1](studio-v1/README.md) contains the combined SwiftUI study, 19 visual states, the offline interactive study and design review. Run `./design/studio-v1/run.sh`. See the [adoption contract](../docs/design/studio.md), [execution map](../docs/design/studio-roadmap.md) and [route inventory](../docs/design/studio-routes.md).
 
-[Milestone 20](https://github.com/johnymontana/better-cartography/milestone/20) is active. It targets one interface for all workflows. Existing in-flight work keeps its current reference. Marketing concepts and release screenshots below retain their original provenance.
+[Milestone 20](https://github.com/johnymontana/better-cartography/milestone/20) is paused by owner request as of 2026-12-30. It targets one interface for all workflows. Existing in-flight work keeps its current reference. Marketing concepts and release screenshots below retain their original provenance.
 
 ## Existing implementation reference
 
