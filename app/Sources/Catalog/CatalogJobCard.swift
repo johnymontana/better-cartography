@@ -13,12 +13,14 @@ struct CatalogJobCard: View {
     /// The job operations this card shows: the acquisition under a
     /// dataset's plan, the recipe job under a basemap card (#361).
     let operations: Set<String>
+    let transferRecord: JobRecord?
 
     init(model: CatalogJobModel, stages: [String],
-         operations: Set<String> = [NetworkJobPresentation.operationID]) {
+         transferRecord: JobRecord? = nil, operations: Set<String> = [NetworkJobPresentation.operationID]) {
         self.model = model
         self.stages = stages
         self.operations = operations
+        self.transferRecord = transferRecord
     }
 
     var body: some View {
@@ -28,7 +30,7 @@ struct CatalogJobCard: View {
     @ViewBuilder private var content: some View {
         // The plan's stages describe an acquisition; a refresh preview (#360)
         // shows in its own sheet and the toolbar pill, not under a plan.
-        let record = model.live ?? model.last
+        let record = transferRecord ?? model.live ?? model.last
         if let record, let operation = record.operationId, operations.contains(operation),
            let job = NetworkJobPresentation(record: record, stages: stages) {
             VStack(alignment: .leading, spacing: 10) {
@@ -45,7 +47,7 @@ struct CatalogJobCard: View {
                     ForEach(Array(stages.enumerated()), id: \.offset) { index, stage in
                         HStack(spacing: 8) {
                             Group {
-                                if index < job.currentStageIndex {
+                                if index < job.currentStageIndex && !job.partial {
                                     Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                                 } else if index == job.currentStageIndex && job.isLive {
                                     ProgressView().controlSize(.mini)
@@ -78,12 +80,13 @@ struct CatalogJobCard: View {
                     CatalogTransferMeasurements(usage: attempt.usage, providerId: completed?.delivery?.providerId)
                 }
                 HStack {
-                    Text("Nothing is added to the map until every check passes.")
+                    Text(job.isLive ? "Follow this job in Activity from any mode." : "Review the result in Activity.")
                         .font(.caption).foregroundStyle(.secondary)
                     Spacer()
-                    Button("Stop") { model.cancel(id: record.id) }
-                        .disabled(!job.canCancel)
-                        .accessibilityLabel("Stop Download")
+                    if job.canCancel {
+                        Button("Stop") { model.cancel(id: record.id) }
+                            .accessibilityLabel("Stop Download")
+                    }
                 }
             }
             .padding(16)
