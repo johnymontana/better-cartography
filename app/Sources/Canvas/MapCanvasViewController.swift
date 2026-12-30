@@ -215,7 +215,31 @@ final class MapCanvasViewController: NSViewController {
         ])
         resourceStatus.onRetry = { [weak v] in v?.needsDisplay = true }
         renderer.onResourceStatus = { [weak resourceStatus] in resourceStatus?.update($0) }
-        let editor = CanvasLabelEditor(document: document, overlay: overlay)
+        let editor = CanvasLabelEditor(document: document, overlay: overlay, panel: board.labels)
+        editor.registration = { [weak self] in
+            guard let self, let frame = inspection.frame, frame == registration else { return nil }
+            return frame
+        }
+        let palette = LabelPaletteHost(rootView: LabelActions(panel: board.labels))
+        palette.sizingOptions = []
+        palette.setAccessibilityIdentifier("label-actions")
+        palette.isHidden = true
+        v.addSubview(palette, positioned: .below, relativeTo: resourceStatus)
+        board.labels.host = palette
+        v.onLabelKey = { [weak editor] code, step in
+            guard let editor, !editor.hasActiveGesture else { return false }
+            if code == 30 || code == 33 { return editor.cycle(forward: code == 30) }
+            guard editor.panel.subject != nil else { return false }
+            switch code {
+            case 123: editor.nudge(-step, 0)
+            case 124: editor.nudge(step, 0)
+            case 125: editor.nudge(0, step)
+            case 126: editor.nudge(0, -step)
+            case 36, 76: editor.editNumbers()
+            default: return false
+            }
+            return true
+        }
         labelEditor = editor
         editor.permitsInput = { [weak self] in self?.allowsInput == true }
         v.onLabelMouseDown = { [weak self, weak editor] point, clicks in
@@ -313,7 +337,7 @@ final class MapCanvasViewController: NSViewController {
     override func viewWillDisappear() {
         super.viewWillDisappear()
         canvas?.finishPendingGesture()
-        inspection.suspend()
+        suspendFrame()
         anchorEditor.retire()
     }
 
@@ -358,11 +382,12 @@ final class MapCanvasViewController: NSViewController {
     private var selected: CanvasSelection? { CanvasSelection.current(document.state, table: table) }
 
     private func observeSelection() {
-        withObservationTracking { _ = selected } onChange: { [weak self] in
+        withObservationTracking { _ = selected; _ = document.state.selectedLabel } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
                 if let ready = self.inspection.frame, ready == self.registration { self.settleInspection() }
                 else { self.inspection.suspend() }
+                self.labelEditor?.syncTarget()
                 self.observeSelection()
             }
         }
@@ -516,7 +541,7 @@ final class MapCanvasViewController: NSViewController {
         canvas?.labelsMode = enabled
         labelEditor?.enabled = enabled
         canvas?.toolTip = enabled
-            ? "Click a label to select; drag to move; drag its handle to rotate (Shift snaps 15°). Double-click to edit text. Restore hidden labels with Reset All Labels in the layer menu. L switches to Pan; Escape clears selection."
+            ? "Click a label or use [ and ] to select. Return edits placement. Drag to move; drag its handle to rotate (Shift snaps 15°). Double-click to edit text. Restore hidden labels with Reset All Labels in the layer menu. L switches to Pan; Escape clears selection."
             : "Drag or scroll to pan. Pinch to zoom. Option-click to inspect an imported feature. L edits labels."
         board.tool = enabled ? .labels : .pan
         placeBoardTools()
