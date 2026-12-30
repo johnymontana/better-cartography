@@ -45,5 +45,50 @@ struct LayoutLegendInspectorTests {
         #expect(manager.undoActionName == "Rename Legend Entry")
         manager.undo()
         #expect(try entries().entries.first?.label == row.source_label)
+
+        let source = id.layer_id
+        var rules = try document.engine.styleRules(layerId: source)
+        var second = try #require(rules.rules.first)
+        second.name = "Unsurveyed"
+        rules.rules.append(second)
+        step {
+            #expect(document.performEngineEdit("Add class") { try $0.setStyleRules(layerId: source, rules: rules) })
+        }
+        let pair = try entries()
+        let last = try #require(pair.entries.last?.id)
+        step {
+            #expect(model.editLegend(legend.id, revision: pair.revision, action: [
+                "op": "reorder", "entry_ids": [last.object, id.object]
+            ], name: "Order"))
+        }
+        let ordered = try entries()
+        #expect(ordered.entries.first?.id == last)
+        step {
+            #expect(model.editLegend(legend.id, revision: ordered.revision, action: [
+                "op": "set", "entry_id": last.object, "hidden": true, "label": "Pending"
+            ], name: "Exclude"))
+        }
+        let frame = try #require(model.furnitureTargets.first?.id)
+        step { #expect(model.setFrame(frame, .init(scaleDenominator: 6500), actionName: "Rescale")) }
+        let refreshed = try entries()
+        #expect(refreshed.entries.first?.hidden == true)
+        #expect(refreshed.entries.first?.label == "Pending")
+        #expect(refreshed.entries.last?.id == id)
+        rules.rules.removeLast()
+        step {
+            #expect(document.performEngineEdit("Remove class") { try $0.setStyleRules(layerId: source, rules: rules) })
+        }
+        let orphaned = try entries()
+        let pending = try #require(orphaned.orphans.values.first)
+        #expect(pending.label == "Pending")
+        #expect(pending.originalRule == "Unsurveyed")
+        #expect(pending.retainedChanges == "Custom label · Excluded · Position 1")
+        manager.undo()
+        #expect(try entries().entries.first?.hidden == true)
+        manager.undo()
+        manager.undo()
+        #expect(try entries().entries.first?.hidden == false)
+        manager.undo()
+        #expect(try entries().entries.first?.id == id)
     }
 }
