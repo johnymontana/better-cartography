@@ -53,7 +53,7 @@ extension Journey {
         func compare(_ variant: String, capture: String? = nil) async throws {
             layout.setSelection([title])
             XCTAssertEqual(document.state.selectedArtIDs, [title])
-            controller.showAssistant(nil)
+            controller.showInspector(tab: .assistant)
             var script: [FakeTurn] = []
             func call(_ name: String, _ json: String = "{}") {
                 script.append(.init(steps: [.toolCall(name: name, argumentsJSON: json)]))

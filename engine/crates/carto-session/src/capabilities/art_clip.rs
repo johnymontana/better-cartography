@@ -45,9 +45,9 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.art_clip_make"],
-            ffi: &["Engine.art_clip_make"],
+            ffi: &["Engine.art_clip_make", "Engine.art_path_action_native"],
             cli: &["art clip make"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.applyPathAction"],
         },
     },
     Capability {
@@ -72,9 +72,9 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.art_clip_release"],
-            ffi: &["Engine.art_clip_release"],
+            ffi: &["Engine.art_clip_release", "Engine.art_path_action_native"],
             cli: &["art clip release"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.applyPathAction"],
         },
     },
 ];

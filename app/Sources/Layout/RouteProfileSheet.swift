@@ -10,6 +10,17 @@ struct RouteProfileSheet: View {
     @State private var metadata = MetadataRequest()
     @State private var input: RasterGridInput?
     @State private var issue: String?
+    @State private var numericDrafts: [String: String] = [:]
+
+    private func number(_ title: String, _ path: WritableKeyPath<RouteProfileModel.Request, Double>) -> some View {
+        TextField(title, text: Binding(
+            get: { numericDrafts[title] ?? model.request[keyPath: path].formatted(.number.grouping(.never).precision(.fractionLength(0...12))) },
+            set: { text in
+                numericDrafts[title] = text
+                model.editNumber(text, field: title, path: path)
+            }
+        )).monospacedDigit()
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -33,7 +44,7 @@ struct RouteProfileSheet: View {
                 Button("Cancel") { model.stop(); close() }.keyboardShortcut(.cancelAction)
                 if model.saved != nil {
                     Button("Detach & Keep Artwork") { if model.detach() { close() } }
-                        .disabled(model.preparing)
+                        .disabled(model.document.isLocked || !model.targetIsCurrent || model.preparing)
                 }
                 Spacer()
                 if model.preparing {
@@ -76,7 +87,7 @@ struct RouteProfileSheet: View {
                 ForEach(model.rasters, id: \.id) { layer in Text(layer.name).tag(layer.id) }
             }
             band
-            TextField("Interval (m)", value: $model.request.source.intervalM, format: .number)
+            number("Interval (m)", \.source.intervalM)
             Picker("Interpolation", selection: $model.request.source.interpolation) {
                 Text("Nearest").tag("nearest")
                 Text("Bilinear").tag("bilinear")
@@ -127,9 +138,9 @@ struct RouteProfileSheet: View {
                 Text("Imperial").tag("imperial")
             }
             Toggle("Raw ascent and descent", isOn: $model.request.chart.showTotals)
-            TextField("Width (pt)", value: $model.request.chart.sizePt[0], format: .number)
-            TextField("Height (pt)", value: $model.request.chart.sizePt[1], format: .number)
-            TextField("Line width (pt)", value: $model.request.chart.strokePt, format: .number)
+            number("Width (pt)", \.chart.sizePt[0])
+            number("Height (pt)", \.chart.sizePt[1])
+            number("Line width (pt)", \.chart.strokePt)
             ColorPicker("Line", selection: color($model.request.chart.strokeRgb), supportsOpacity: false)
             Toggle("Fill below line", isOn: $model.request.chart.showFill)
             if model.request.chart.showFill {
@@ -151,23 +162,33 @@ struct RouteProfileSheet: View {
     }
 
     @ViewBuilder private var review: some View {
-        if let message = model.errorMessage {
+        if !model.targetIsCurrent {
+            Label(SpecialistSelection.stale, systemImage: "exclamationmark.triangle")
+        } else if model.document.isLocked {
+            Label(SpecialistSelection.locked, systemImage: "lock")
+        } else if let field = model.invalidFields.sorted().first {
+            Text("Enter a positive number for \(field).").foregroundStyle(.red)
+        } else if let message = model.errorMessage {
             Text(message).foregroundStyle(.red).textSelection(.enabled)
         }
-        if let problem = model.placementProblem {
+        if model.targetIsCurrent, let problem = model.placementProblem {
             Text(problem).foregroundStyle(.red)
-        } else {
+        } else if model.targetIsCurrent {
             Text(model.placementNote).font(.callout)
         }
-        if let preview = model.review {
+        if let preview = model.review, model.targetIsCurrent {
+            let source = model.request.source
+            let line = model.routes.first { $0.id == source.route }?.name ?? "Missing route"
+            let dem = model.rasters.first { $0.id == source.dem }?.name ?? "Missing DEM"
             Text("Sampled elevation").font(.headline)
+            Text("\(line) · \(source.keyColumn) = \(source.key)")
+            Text("\(dem) · Band \(source.band) · \(source.interpolation)").foregroundStyle(.secondary)
             trace(preview)
             Text("Start \(height(preview.positions.first)) · End \(height(preview.positions.last))")
-            Text("Band \(model.request.source.band) · \(model.request.source.interpolation) every \(model.request.source.intervalM.formatted()) m · \(model.request.chart.units) chart")
-                .font(.callout)
+            Text("Every \(source.intervalM.formatted()) m · \(model.request.chart.units) chart").font(.callout)
             Text("Horizontal distance follows each part. Raw totals sum consecutive valid DEM heights within parts. GPX Z is ignored. Vertical datum unknown.")
                 .font(.caption)
-            metrics(preview.report.metrics, lineage: preview.report.lineage)
+            metrics(preview.report.metrics, lineage: preview.report.lineage, units: model.request.chart.units)
             ForEach(preview.report.warnings, id: \.self) { warning in
                 Text(warning).font(.callout).foregroundStyle(.secondary)
             }
@@ -181,7 +202,7 @@ struct RouteProfileSheet: View {
             Divider()
             Text("Saved profile").font(.headline)
             Text("\(saved.request.source.intervalM.formatted()) m · \(saved.request.source.interpolation)")
-            metrics(saved.metrics, lineage: saved.lineage)
+            metrics(saved.metrics, lineage: saved.lineage, units: saved.request.chart.units)
             if saved.manualEdits {
                 Text("Generated geometry or text was edited. Undo those edits to refresh, or detach to keep the current artwork.")
             } else {
@@ -192,19 +213,31 @@ struct RouteProfileSheet: View {
 
     private func height(_ position: RouteProfileModel.Position?) -> String {
         guard let value = position?.elevationM else { return "missing" }
-        return value.formatted(.number.precision(.fractionLength(0...2))) + " m"
+        let unit = model.request.chart.units == "imperial" ? UnitLength.feet : .meters
+        let height = Measurement(value: value, unit: UnitLength.meters).converted(to: unit)
+        return height.value.formatted(.number.precision(.fractionLength(0...2))) + " " + unit.symbol
     }
 
-    private func metrics(_ values: RouteProfileModel.Metrics, lineage: RouteProfileModel.Lineage) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("\(values.lengthM, specifier: "%.1f") m · \(values.segments) parts")
-            Text("\(values.minM, specifier: "%.1f")–\(values.maxM, specifier: "%.1f") m elevation")
+    private func metrics(_ values: RouteProfileModel.Metrics, lineage: RouteProfileModel.Lineage, units: String) -> some View {
+        let imperial = units == "imperial"
+        let normal = imperial ? UnitLength.feet : .meters
+        let long = imperial ? UnitLength.miles : .kilometers
+        func distance(_ metres: Double, length: Bool = false) -> String {
+            let value = Measurement(value: metres, unit: UnitLength.meters)
+            let large = length && value.converted(to: long).value >= 1
+            let measure = value.converted(to: large ? long : normal)
+            return measure.value.formatted(.number.precision(.fractionLength(large ? 2 : 1))) + " " + measure.unit.symbol
+        }
+        return VStack(alignment: .leading, spacing: 4) {
+            let parts = values.segments == 1 ? "1 part" : "\(values.segments) parts"
+            Text("\(distance(values.lengthM, length: true)) · \(parts)")
+            Text("\(distance(values.minM)) – \(distance(values.maxM)) elevation")
             if let up = values.ascentM, let down = values.descentM {
-                Text("Ascent \(up, specifier: "%.1f") m · Descent \(down, specifier: "%.1f") m")
+                Text("Ascent \(distance(up)) · Descent \(distance(down))")
             }
             Text("\(values.positions) positions · \(values.missing) missing")
             Text("Revision \(String(lineage.sourceRevision)) · \(lineage.routeCrs) → EPSG:\(String(lineage.rasterEpsg))")
-            Text("Heights in \(lineage.verticalUnit.replacingOccurrences(of: "_", with: " ")) \(lineage.bandUnit.isEmpty ? "(assumed)" : "(declared)")")
+            Text("Source heights in \(lineage.verticalUnit.replacingOccurrences(of: "_", with: " ")) \(lineage.bandUnit.isEmpty ? "(assumed)" : "(declared)")")
             Text("Scale \(String(lineage.scale)) · Offset \(String(lineage.offset))")
         }.font(.callout.monospacedDigit())
     }

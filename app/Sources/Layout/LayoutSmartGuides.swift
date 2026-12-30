@@ -76,8 +76,8 @@ extension LayoutWorkspaceModel {
     func snapPoint(_ point: CGPoint, movingBounds: CGRect? = nil, exclude: [String] = []) -> CGPoint {
         snapFeedback = nil
         guard snapping, !controlSuppressesSnap, let page = selectedPage, let g = pageGeometry else { return point }
-        var settings: [String: Any] = ["zoom": g.scale]
-        if gridEnabled { settings["grid_spacing_pt"] = gridSpacingPt }
+        var settings: [String: Any] = ["zoom": g.scale, "guides": guidesVisible]
+        if guidesVisible && gridEnabled { settings["grid_spacing_pt"] = gridSpacingPt }
         var request: [String: Any] = ["point_pt": [point.x, point.y], "exclude": exclude, "settings": settings]
         if let b = movingBounds { request["moving_bounds_pt"] = [b.minX, b.minY, b.maxX, b.maxY] }
         do {
@@ -106,7 +106,7 @@ extension LayoutWorkspaceModel {
     func beginGuide(at p: CGPoint) -> Bool {
         // A captured gesture can report points beyond the view. Rulers
         // occupy only their visible strips, including when zoom crops the page.
-        guard CGRect(origin: .zero, size: canvasSize).contains(p),
+        guard guidesVisible, CGRect(origin: .zero, size: canvasSize).contains(p),
               let g = pageGeometry, let page = selectedPage, let origin = gestureOrigin() else { return false }
         let onTop = p.y <= Self.rulerWidth
         let onLeft = p.x <= Self.rulerWidth
