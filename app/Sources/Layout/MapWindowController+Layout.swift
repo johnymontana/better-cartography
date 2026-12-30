@@ -30,6 +30,7 @@ extension MapWindowController {
         if studio.mode == .proof, !switchStudio(to: .workbench) { return }
         defer { updateStudioTools() }
         guard let layoutWorkspace, isLayoutAvailable, !isLayoutVisible else { return }
+        if canvas?.board.light != nil, !canChangeStudioPresentation() { return }
         // The layout hides the layer list and the inspector tabs (or the
         // catalog's plan): it never hides an unfinished field.
         if layersContext?.hasPendingFields == true { refuse("Layers"); return }

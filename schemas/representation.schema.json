@@ -155,6 +155,13 @@
     "AnchorEdit": {
       "type": "object",
       "properties": {
+        "drawing_token": {
+          "description": "Echo the named generation and key returned by anchor inspection.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "surface": {
           "$ref": "#/$defs/AnchorSurface"
         },
@@ -259,6 +266,26 @@
     "AnchorInspection": {
       "type": "object",
       "properties": {
+        "scale_denominator": {
+          "type": "number",
+          "format": "double"
+        },
+        "drawing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScaleDrawing"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ranges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AnchorRange"
+          }
+        },
         "geometry": {
           "$ref": "#/$defs/FeatureGeometryInspection"
         },
@@ -318,12 +345,71 @@
         }
       },
       "required": [
+        "scale_denominator",
+        "ranges",
         "geometry",
         "source_display",
         "drawn_display",
         "display_offset",
         "ancestor_clips",
         "deviation_note"
+      ]
+    },
+    "ScaleDrawing": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "min_scale": {
+          "type": "number",
+          "format": "double"
+        },
+        "max_scale": {
+          "type": "number",
+          "format": "double"
+        },
+        "key_column": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        },
+        "edited": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "min_scale",
+        "max_scale",
+        "key_column",
+        "key",
+        "token",
+        "edited"
+      ]
+    },
+    "AnchorRange": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "target_scale": {
+          "type": "number",
+          "format": "double"
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "target_scale",
+        "enabled"
       ]
     },
     "FeatureGeometryInspection": {
