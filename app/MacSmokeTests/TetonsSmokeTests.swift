@@ -1563,7 +1563,7 @@ struct Journey {
         XCTAssertEqual(live.map(\.text), [expected])
         let key = try XCTUnwrap(live.first?.operationKey)
         let mounted = document.chatModel
-        controller.showAssistant(nil)
+        try showAssistantInspector(controller)
         mounted.reload(conversationID: conversation)
         try await wait("Assistant history") { !mounted.loadingHistory }
         let restored = mounted.rows.filter { $0.kind == .skill }
@@ -1639,6 +1639,15 @@ struct Journey {
         try log("Scripted paraphrase read the projection playbook. Hide Lakes used no playbook and was undone.")
         try await composePage(document, chat: chat, controller: controller, window: window)
         controller.showStyle(nil)
+    }
+
+    /// The full transcript, workflow and brief live in the Assistant inspector.
+    /// Show Assistant opens the floating Ask editor in Studio.
+    private func showAssistantInspector(_ controller: MapWindowController) throws {
+        controller.showInspector(tab: .assistant)
+        guard controller.inspector?.presentedTabs.contains(.assistant) == true else {
+            throw Failure("Assistant inspector did not open")
+        }
     }
 
     /// Inspect actual page data and render a page proof, independently of
@@ -1757,7 +1766,7 @@ struct Journey {
         guard model.canApply, model.record?.targets == [rivers] else {
             throw Failure(model.message ?? "No river-only comparison")
         }
-        controller.showAssistant(nil)
+        try showAssistantInspector(controller)
         document.chatModel.reload(conversationID: try XCTUnwrap(chat.conversationID))
         try await wait("Show river request") { !document.chatModel.loadingHistory }
         try await Task.sleep(for: .milliseconds(350))
@@ -1900,10 +1909,19 @@ struct Journey {
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
         let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
         catalog.interpreter = nil
-        controller.showAssistant(nil)
-        try await wait("Workflow history") { !chat.loadingHistory }
+        controller.askAssistant(nil)
+        XCTAssertTrue(controller.composerPresentation.isPresented)
+        let host = try XCTUnwrap(controller.canvas?.assistantOverlay)
         chat.composer = goal
-        chat.submitComposer()
+        var editor: AgentComposerTextView?
+        try await wait("Workflow history and Ask editor") {
+            editor = find(host) { (field: AgentComposerTextView) in
+                field.window === window && !field.isHiddenOrHasHiddenAncestor && field.acceptsFirstResponder && field.string == goal
+            }
+            return !chat.loadingHistory && editor != nil
+        }
+        let submit = try XCTUnwrap(editor?.submit)
+        submit()
         try await wait("Catalog suggestion") { !chat.busy }
         let review = try XCTUnwrap(chat.workflow, chat.unavailable ?? chat.activity)
         XCTAssertEqual(review.phase, .suggested)
@@ -1943,7 +1961,7 @@ struct Journey {
         XCTAssertTrue(unproven.layers.isEmpty)
         XCTAssertEqual(provider.model.turnsPlayed, 1)
         controller.showMap()
-        controller.showAssistant(nil)
+        try showAssistantInspector(controller)
         try await wait("Workflow history after Add") { !chat.loadingHistory }
         chat.designWorkflow(review.id, document: document)
         try await wait("Unapplied design") { !chat.busy && !document.proposalModel.isBusy }
@@ -1982,7 +2000,7 @@ struct Journey {
         let revision = document.engine.revision()
         let canUndo = document.engine.canUndo()
         let chat = document.chatModel
-        controller.showAssistant(nil)
+        try showAssistantInspector(controller)
         try await wait("Assistant history for the reopened map") { !chat.loadingHistory }
         chat.composer = "Make an A4 visitor map for families"
         XCTAssertTrue(chat.canSubmitComposer)
@@ -2036,7 +2054,7 @@ struct Journey {
         otherWindow.setContentSize(NSSize(width: 1320, height: 1260))
         otherWindow.makeKeyAndOrderFront(nil)
         let controller = try XCTUnwrap(otherWindow.windowController as? MapWindowController)
-        controller.showAssistant(nil)
+        try showAssistantInspector(controller)
         let other = copy.chatModel
         other.reload()
         try await wait("Second sample history") { !other.loadingHistory }
