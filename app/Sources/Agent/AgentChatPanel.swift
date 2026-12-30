@@ -12,7 +12,7 @@ struct AgentChatPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Chat · \(model.documentName)").font(.headline)
+                StudioHeading("Chat · \(model.documentName)", isTarget: true)
                 Text("Map \(model.documentID.prefix(8)) · \(model.modelName)")
                     .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 Text("\(document.state.selectedLayerIDs.count) selected layer(s) · revision \(document.state.revision)")
@@ -27,6 +27,7 @@ struct AgentChatPanel: View {
             HStack {
                 Button("New Chat") { model.newConversation() }.disabled(model.busy || model.hasInFlightEffect)
                 Button("History…") { document.manageConversationHistory(nil) }
+                    .help("Manage conversations and review local exports for this map")
                 Button("Models…") { NSApp.sendAction(#selector(AppDelegate.showModels(_:)), to: nil, from: nil) }
             }.controlSize(.small)
             if !model.conversations.isEmpty {
@@ -53,17 +54,7 @@ struct AgentChatPanel: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         ForEach(model.rows) { row in
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(row.kind.rawValue).font(.caption).bold().foregroundStyle(row.kind == .verified ? .primary : .secondary)
-                                Text(row.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                                if let preview = row.thematicKey { AgentThematicKeyView(key: preview) }
-                                if row.kind == .skill, row.skillID == "color-accessibility" {
-                                    AgentColorProofButton(document: document).disabled(model.busy)
-                                }
-                                if let key = row.operationKey {
-                                    Text(key).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
-                                }
-                            }.frame(maxWidth: .infinity, alignment: .leading).id(row.id)
+                            ConversationTranscriptRow(row: row, document: document, model: model).id(row.id)
                         }
                     }.padding(.vertical, 4)
                 }.accessibilityLabel("Conversation text and actual engine results")
@@ -89,8 +80,23 @@ struct AgentChatPanel: View {
                !model.busy, !model.loadingHistory, result.isCurrent(document) {
                 Button(result.preflight == nil ? "Open in Layout" : "Review print findings") { result.open(document) }
             }
-            if let unavailable = model.unavailable {
+            if let unavailable = model.unavailable, model.rows.last?.text != unavailable {
                 Label(unavailable, systemImage: "exclamationmark.triangle").font(.callout).textSelection(.enabled)
+            }
+            if let draft = model.failedDraft, !model.busy {
+                let editing = !model.composer.isEmpty && model.composer != draft
+                if editing {
+                    DisclosureGroup("Original request") {
+                        ScrollView {
+                            Text(draft).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                        }.frame(maxHeight: 96)
+                    }.help("Your newer draft is unchanged. Copy the original wording here.")
+                } else {
+                    Button("Review original draft", systemImage: "square.and.pencil") {
+                        model.restoreFailedDraft()
+                        if let returnToAsk { returnToAsk() } else { document.askInCurrentEditor() }
+                    }.disabled(model.loadingHistory)
+                }
             }
             if let preparationHold = model.preparationHoldMessage {
                 Text(preparationHold).font(.callout).foregroundStyle(.secondary)
@@ -119,12 +125,19 @@ struct AgentChatPanel: View {
             }
             Divider()
             HStack {
-                if model.busy || model.loadingHistory { ProgressView().controlSize(.small) }
+                if model.busy || model.loadingHistory {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                } else {
+                    Image(systemName: model.stage == .failed ? "exclamationmark.triangle" : "bubble.left")
+                        .foregroundStyle(.secondary).accessibilityHidden(true)
+                }
                 Text(model.loadingHistory ? "Loading conversation history" : model.activity)
                     .font(.caption).accessibilityLabel("Run activity: \(model.loadingHistory ? "Loading conversation history" : model.activity)")
                 Spacer()
                 Button("Stop") { model.stop() }.disabled(!model.canStop).accessibilityHint("Stops this map's run immediately; actual issued results remain visible.")
             }
+            .padding(.horizontal, 9).padding(.vertical, 5)
+            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 7))
             HStack {
                 Button(model.question == nil ? "Ask…" : "Answer…") {
                     if let returnToAsk { returnToAsk() }
@@ -144,5 +157,44 @@ struct AgentChatPanel: View {
         }.padding(12).frame(minWidth: 300, idealWidth: 360)
             .task { if returnToAsk == nil, presentation?.claimInitialLoad() != false { model.reload() } }
             .onChange(of: document.state.refreshGeneration) { _, _ in model.refreshBinding() }
+    }
+}
+
+private struct ConversationTranscriptRow: View {
+    let row: AgentChatRow
+    let document: MapDocument
+    let model: AgentChatModel
+
+    private var symbol: String {
+        switch row.kind {
+        case .user: "person"
+        case .skill: "book"
+        case .proposed: "pencil.and.list.clipboard"
+        case .verified: "gearshape"
+        case .generated: "text.bubble"
+        case .status: "clock"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Label(row.kind.rawValue, systemImage: symbol)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(row.kind == .verified ? Color.primary : .secondary)
+            Text(row.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            if let preview = row.thematicKey { AgentThematicKeyView(key: preview) }
+            if row.kind == .skill, row.skillID == "color-accessibility" {
+                AgentColorProofButton(document: document).disabled(model.busy)
+            }
+            if let key = row.operationKey {
+                DisclosureGroup("Operation ID") {
+                    Text(key).font(.caption.monospaced()).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }.font(.caption)
+            }
+        }
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
     }
 }

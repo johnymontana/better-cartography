@@ -29,6 +29,22 @@ extension MapWindowController {
         return allowsCanvasTool
     }
 
+    func allowsProofZoom(_ step: Int) -> Bool {
+        guard studio.mode == .proof, let review = studio.review,
+              let window, window.attachedSheet == nil, !(window.firstResponder is NSText),
+              let model = layoutWorkspace?.model, !model.document.engine.documentLifecycleControl().isClosed()
+        else { return false }
+        return review.canNavigate(step, model: model)
+    }
+
+    func routeProofZoom(_ step: Int) -> Bool {
+        guard studio.mode == .proof else { return false }
+        guard allowsProofZoom(step), let review = studio.review, let model = layoutWorkspace?.model else { return true }
+        if step == 0 { review.fit() }
+        else { review.zoom(step > 0, page: review.pageID.flatMap { id in model.pages.first { $0.id == id } }) }
+        return true
+    }
+
     @IBAction func zoomToSelection(_ sender: Any?) {
         guard allowsViewportCommand, !isLayoutVisible else { return }
         canvas?.zoomToSelection()
@@ -55,6 +71,10 @@ extension MapWindowController {
         case #selector(zoomToSelection(_:)):
             return allowsViewportCommand && !isLayoutVisible && canvas?.canZoomToSelection == true
         case #selector(zoomIn(_:)), #selector(zoomOut(_:)), #selector(zoomToFit(_:)):
+            if studio.mode == .proof {
+                let step = item.action == #selector(zoomIn(_:)) ? 1 : item.action == #selector(zoomOut(_:)) ? -1 : 0
+                return allowsProofZoom(step)
+            }
             return allowsViewportCommand
         default:
             return nil
