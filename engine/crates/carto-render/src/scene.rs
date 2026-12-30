@@ -34,6 +34,39 @@ pub use feature_overrides::{RuleSymbol, rule_symbol, rule_symbol_with_geometry};
 // Legend samples drawn by this module's symbol drawer (#856).
 pub(crate) mod legend_sample;
 
+/// The inspector uses the legend's synthetic feature, not a second symbol
+/// implementation. The 208 × 32 point sample is rasterized at 2×. Labels
+/// require a placement scene and SQL uses the legend's constant fallbacks.
+pub fn symbol_sample_png(
+    layer: carto_core::LayerId,
+    symbol: &carto_core::Symbol,
+    assets: &carto_core::Assets,
+) -> Result<Option<Vec<u8>>, crate::RenderError> {
+    let mut root = legend_sample::sample_items(symbol, assets, 192., 24., layer, None);
+    let Some([x0, y0, x1, y1]) = crate::effects::content_bounds(&root.items) else {
+        return Ok(None);
+    };
+    // Include the synthetic feature as well as the ink. A single offset
+    // stroke should still move relative to the sample centre. Uniformly
+    // reduce large treatments instead of cropping an outer pass.
+    let left = x0.min(0.);
+    let top = y0.min(0.);
+    let right = x1.max(192.);
+    let bottom = y1.max(24.);
+    let s = 2.0_f32.min(408. / (right - left)).min(60. / (bottom - top));
+    let tx = 208. - (left + right) * s * 0.5;
+    let ty = 32. - (top + bottom) * s * 0.5;
+    if s <= 0. || !tx.is_finite() || !ty.is_finite() {
+        return Ok(None);
+    }
+    root.transform = [s, 0., 0., s, tx, ty];
+    let list = carto_core::display_list::DisplayList {
+        root,
+        ..Default::default()
+    };
+    crate::raster::render_png(&list, 416, 64, None).map(Some)
+}
+
 use crate::export_admission::ExportSceneAdmission;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
