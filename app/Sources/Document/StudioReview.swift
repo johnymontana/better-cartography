@@ -50,7 +50,9 @@ struct StudioReview: View {
                     if session.comparing {
                         // NSWindow can remain first responder while the editor
                         // is parked. Give this visible action the cancel key.
-                        Button("Close Comparison") { session.comparing = false }
+                        Button("Close Comparison") {
+                            if !session.cancelPan() { session.comparing = false }
+                        }
                             .keyboardShortcut(.cancelAction)
                             .help("Return to page review. Keep the treatments for later.")
                     } else {

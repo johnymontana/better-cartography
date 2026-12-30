@@ -12139,7 +12139,7 @@ pub use label_visual::{
 mod proposal;
 pub use proposal::{
     CompletedProposalBegin, CompletedProposalPreview, CompletedProposalRetry, PROPOSAL_STEP_ROWS,
-    ProposalBeginInvocation, ProposalChangeRow, ProposalError, ProposalPreview,
+    PageDetail, ProposalBeginInvocation, ProposalChangeRow, ProposalError, ProposalPreview,
     ProposalPreviewInvocation, ProposalPreviewOptions, ProposalRecord, ProposalRetryInvocation,
     ProposalRetrySpec, ProposalRowRevertSpec, ProposalRowRevertState, ProposalSession,
     ProposalSpec, ProposalState, ProposalStatus, ProposalValidity,

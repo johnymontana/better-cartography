@@ -79,6 +79,78 @@ impl Engine {
     }
 }
 
+/// A read-only region of a staged page. The model's bounded preview API and
+/// the preview required by Apply are deliberately separate.
+#[derive(uniffi::Record, Clone)]
+pub struct ProofSheet {
+    pub width: f64,
+    pub height: f64,
+    pub raster: bool,
+    pub generation: u64,
+}
+
+#[derive(uniffi::Record, Clone)]
+pub struct ProofRegion {
+    pub generation: u64,
+    pub incarnation: String,
+    pub revision: u64,
+    pub operation: String,
+    pub page: String,
+    pub variant: String,
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    pub scale: f64,
+}
+
+#[uniffi::export]
+impl Engine {
+    pub fn proof_sheet(
+        &self,
+        incarnation: String,
+        revision: u64,
+        operation: String,
+        page: String,
+    ) -> Result<ProofSheet, EngineError> {
+        self.with(|s| {
+            let sheet =
+                s.capture_page_detail(&incarnation, revision, &operation, &page, "Original")?;
+            Ok(ProofSheet {
+                width: sheet.bounds[0],
+                height: sheet.bounds[1],
+                raster: sheet.raster,
+                generation: sheet.generation,
+            })
+        })
+    }
+    pub fn proof_region(
+        &self,
+        request: ProofRegion,
+        control: Arc<crate::terrain::TerrainOperationControl>,
+    ) -> Result<Vec<u8>, EngineError> {
+        let r = request;
+        let detail = self.with(|s| {
+            control.control.check_cancelled()?;
+            s.capture_page_detail(
+                &r.incarnation,
+                r.revision,
+                &r.operation,
+                &r.page,
+                &r.variant,
+            )
+        })?;
+        if detail.generation != r.generation {
+            return Err(EngineError::Failed(
+                "The comparison changed. Reopen Linked detail.".into(),
+            ));
+        }
+        detail
+            .render([r.x, r.y, r.width, r.height], r.scale, &control.control)
+            .map_err(Into::into)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,6 +203,99 @@ mod tests {
                 .unwrap(),
         );
         assert_eq!(result["outcome"], "success", "{result}");
+
+        let cancel = crate::terrain::TerrainOperationControl::new().unwrap();
+        let sheet = engine
+            .proof_sheet(
+                control.incarnation_id(),
+                revision,
+                id.into(),
+                page["id"].as_str().unwrap().into(),
+            )
+            .unwrap();
+        assert_eq!([sheet.width, sheet.height], [595., 842.]);
+        assert!(!sheet.raster);
+        let region = ProofRegion {
+            generation: sheet.generation,
+            incarnation: control.incarnation_id(),
+            revision,
+            operation: id.into(),
+            page: page["id"].as_str().unwrap().into(),
+            variant: "B".into(),
+            x: 64,
+            y: 96,
+            width: 640,
+            height: 180,
+            scale: 2.,
+        };
+        let read = |r| engine.proof_region(r, cancel.clone());
+        let full = read(ProofRegion {
+            x: 0,
+            y: 0,
+            width: 1190,
+            height: 1684,
+            ..region.clone()
+        })
+        .unwrap();
+        let crop = read(region.clone()).unwrap();
+        assert_eq!(crop.len(), 640 * 180 * 4);
+        assert!(crop.iter().any(|v| *v < 100));
+        for (row, line) in crop.chunks_exact(640 * 4).enumerate() {
+            let start = ((96 + row) * 1190 + 64) * 4;
+            assert!(
+                line == &full[start..start + line.len()],
+                "unaligned row {row}"
+            );
+        }
+        for variant in ["A", "Original"] {
+            let other = read(ProofRegion {
+                variant: variant.into(),
+                ..region.clone()
+            })
+            .unwrap();
+            assert_eq!(other.len(), crop.len());
+            assert!(other != crop);
+        }
+        for bad in [
+            ProofRegion {
+                generation: 0,
+                ..region.clone()
+            },
+            ProofRegion {
+                scale: f64::NAN,
+                ..region.clone()
+            },
+            ProofRegion {
+                width: 2049,
+                ..region.clone()
+            },
+            ProofRegion {
+                x: u32::MAX,
+                ..region.clone()
+            },
+            ProofRegion {
+                page: "other".into(),
+                ..region.clone()
+            },
+            ProofRegion {
+                revision: revision + 1,
+                ..region.clone()
+            },
+            ProofRegion {
+                incarnation: "retired".into(),
+                ..region.clone()
+            },
+            ProofRegion {
+                variant: "C".into(),
+                ..region.clone()
+            },
+        ] {
+            assert!(read(bad).is_err());
+        }
+        cancel.cancel();
+        assert!(read(region).is_err());
+        assert_eq!(engine.revision(), revision);
+
         let admission = control.begin_native_edit().unwrap();
         assert!(
             engine

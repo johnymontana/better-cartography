@@ -17,7 +17,32 @@ final class StudioProofSession {
     private(set) var pageID: String?
     var pageCamera = LayoutPasteboard.fit
     var mapCamera = ProofMapCamera()
-    var comparing = false
+    var comparing = false { didSet { if !comparing { detail = false } } }
+    // Several page changes can coalesce into a single SwiftUI update.
+    // A new visit must render and publish again even on the same page.
+    private(set) var detailVisit = UUID()
+    var detail = false {
+        didSet {
+            if !detail {
+                detailVisit = UUID()
+                displayedDetail = nil
+                endDetailDrag()
+            }
+        }
+    }
+    var displayedDetail: StudioDisplayedDetail?
+    private(set) var detailDragging = false
+    private(set) var detailCancelled = false
+
+    func beginDetailDrag() { detailDragging = true }
+    func endDetailDrag() { detailDragging = false; detailCancelled = false }
+
+    func candidateVisible(_ operation: String, _ variant: String) -> Bool {
+        guard comparing else { return false }
+        guard detail else { return true }
+        guard let shown = displayedDetail, !detailDragging else { return false }
+        return shown.crop.page == pageID && shown.crop.operation == operation && shown.variant == variant
+    }
     var size = CGSize.zero
     private var panStart: (LayoutPasteboard, ProofMapCamera)?
     private var panCancelled = false
@@ -49,6 +74,7 @@ final class StudioProofSession {
     }
 
     @discardableResult func cancelPan() -> Bool {
+        if detailDragging { detailCancelled = true; return true }
         guard let panStart else { return false }
         (pageCamera, mapCamera) = panStart
         panCancelled = true
