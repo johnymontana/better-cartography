@@ -142,6 +142,21 @@ fn infer(s: &str) -> FieldPolicy {
     FieldPolicy::Text
 }
 
+impl LocalFile {
+    /// Recover a worksheet choice even when the first table cannot be read.
+    /// A subsequent inspection obtains its own authoritative snapshot and digest.
+    pub fn worksheet_names(path: &Path, stop: &AtomicBool) -> Result<Vec<String>> {
+        if extension(path) != "xlsx" {
+            return Err(invalid("Select an XLSX workbook"));
+        }
+        let snapshot = Snapshot::capture(path, stop)?;
+        let [name] = snapshot.files.as_slice() else {
+            return Err(invalid("Select one workbook"));
+        };
+        xlsx::names(&snapshot.root.path().join(name), stop)
+    }
+}
+
 pub(super) fn inspect(
     path: &Path,
     mut options: TableRead,

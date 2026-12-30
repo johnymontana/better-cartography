@@ -58,12 +58,38 @@ final class AttributeTableModel {
     var hasPendingFilter: Bool {
         filterText.trimmingCharacters(in: .whitespacesAndNewlines) != (appliedFilter ?? "")
     }
-    var selection: Set<Int64> = []
+    var selection: Set<Int64> = [] {
+        didSet {
+            // Never grant authority to IDs we have not read. The user may
+            // intentionally replace an off-page selection with a new one.
+            retainedIDs.formIntersection(selection)
+            if oldValue != selection { selectionNotice = nil }
+        }
+    }
+    private(set) var selectionNotice: String?
+    private var retainedIDs: Set<Int64> = []
+    private var retainedScope: AttributeReadScope?
+
+    var offPageCount: Int {
+        guard !selection.isEmpty else { return 0 }
+        return selection.subtracting(rows.lazy.map(\.id)).count
+    }
+
+    var scopeSummary: String {
+        if loading && rows.isEmpty { return "Reading rows…" }
+        if isTileLayer && !tileSnapshotHolds { return "Snapshot unavailable · Refresh to verify selection" }
+        if let error, !error.isEmpty, rows.isEmpty { return "Rows unavailable" }
+        let prefix = selection.isEmpty ? "No selection" : "\(hostSelection.count) selected"
+        let coverage = isTileLayer ? " cached" : " total"
+        if appliedFilter != nil { return "\(prefix) · \(total) matching · \(unfilteredTotal)\(coverage)" }
+        return "\(prefix) · \(unfilteredTotal)\(coverage)"
+    }
     var sortOrder: [AttributeSort] = []
 
     @ObservationIgnored private let reader: AttributeTableReader
     @ObservationIgnored private var pageTask: Task<Void, Never>?
     @ObservationIgnored private var filterTask: Task<Void, Never>?
+    @ObservationIgnored private var applyingFilter: String?
     @ObservationIgnored private var generation = 0
     /// The layer's schema says it is a tile cache; known after its first
     /// describe, so a tile layer never reaches the imported-table reads.
@@ -113,7 +139,10 @@ final class AttributeTableModel {
     /// the last read of the snapshot confirmed current, and none once a read
     /// found the snapshot stale.
     var hostSelection: Set<Int64> {
-        guard isTileLayer else { return selection }
+        guard isTileLayer else {
+            guard !selection.isEmpty, let scope = reader.readScope?() else { return selection }
+            return hasCurrentRows(selection, revision: Int(clamping: scope.revision)) ? selection : []
+        }
         guard tileSnapshotHolds else { return [] }
         return selection.intersection(confirmedTileRows)
     }
@@ -121,6 +150,10 @@ final class AttributeTableModel {
     func show(layerID: String?) {
         guard self.layerID != layerID else { return }
         cancel()
+        selection = []
+        retainedIDs = []
+        retainedScope = nil
+        selectionNotice = nil
         self.layerID = layerID
         filterText = ""
         appliedFilter = nil
@@ -137,15 +170,79 @@ final class AttributeTableModel {
         reload()
     }
 
-    /// Read the rows again from the first page. A tile layer keeps its
-    /// snapshot, so its selection stays: the same fids are the same
-    /// features until a read finds the snapshot stale (a pan commit
-    /// reloads, and Refresh then still keeps the unchanged selection).
-    func reload() {
+    /// Off-page IDs carry the exact document incarnation and revision
+    /// of the table read that established them. Never infer identity from
+    /// row position, a display name, or a new page that reused an old ID.
+    func hasCurrentRows(_ ids: Set<Int64>, revision: Int) -> Bool {
+        guard let current = reader.readScope?(), !current.history.isClosed(),
+              Int(clamping: current.revision) == revision else { return false }
+        guard !ids.isEmpty else { return true }
+        var pending = ids
+        if let retainedScope, retainedScope.revision == current.revision,
+           retainedScope.history.incarnationId() == current.history.incarnationId() {
+            pending.subtract(retainedIDs)
+        }
+        guard !pending.isEmpty else { return true }
+        for row in rows where pending.contains(row.id) {
+            guard let scope = row.readScope, scope.revision == current.revision,
+                  scope.history.incarnationId() == current.history.incarnationId() else { return false }
+            pending.remove(row.id)
+        }
+        return pending.isEmpty
+    }
+
+    func refresh(rowPreservingRevision revision: UInt64?) {
+        guard let revision, !isTileLayer, error == nil,
+              let scope = reader.readScope?(), scope.revision == revision, !scope.history.isClosed(),
+              let first = rows.first?.readScope ?? retainedScope, !first.history.isClosed(),
+              first.history.incarnationId() == scope.history.incarnationId(),
+              first.revision <= revision, revision - first.revision <= 1,
+              rows.allSatisfy({ $0.readScope?.revision == first.revision }) else {
+            // A harmless repeated refresh at the same revision can
+            // re-read attributes without losing a validated identity.
+            reload(keepingSelection: true)
+            return
+        }
+        // Manual edits publish both an immediate refresh and a later
+        // reconciled snapshot at the same revision. Both preserve table rows.
+        if first.revision != revision {
+            if let held = retainedScope, held.revision == first.revision,
+               held.history.incarnationId() == scope.history.incarnationId() { retainedScope = scope }
+            rows = rows.map { $0.rebound(to: scope) }
+            // A slow sort or Load More still belongs to the old revision.
+            // Restart only that read, preserving a validated prefix and IDs.
+            if loading {
+                pageTask?.cancel()
+                generation &+= 1
+                loading = false
+                loadNextPage()
+            }
+        }
+    }
+
+    /// Sorting, filtering and user refresh change the visible rows only.
+    /// Preserve the exact selection across pages of the same table revision.
+    /// A new document/data scope must never retarget old row IDs.
+    func reload(keepingSelection: Bool = false) {
         pageTask?.cancel()
         generation += 1
+        if !isTileLayer {
+            let scope = reader.readScope?()
+            let valid = scope.map { hasCurrentRows(selection, revision: Int(clamping: $0.revision)) }
+                ?? selection.isSubset(of: Set(rows.map(\.id)).union(retainedIDs))
+            if keepingSelection && valid {
+                retainedIDs = selection
+                retainedScope = scope
+            } else {
+                if !selection.isEmpty {
+                    selection = []
+                    selectionNotice = "Selection cleared · the source or document changed"
+                }
+                retainedIDs = []
+                retainedScope = nil
+            }
+        }
         rows = []
-        if tileScope == nil { selection = [] }
         total = 0
         unfilteredTotal = 0
         loading = false
@@ -232,6 +329,11 @@ final class AttributeTableModel {
             loading = false
             switch result {
             case let .success((scope, page)):
+                guard page.snapshotId == scope.snapshotId, scope.layerId == layerID else {
+                    tileSnapshotHolds = false
+                    error = "Snapshot changed. Refresh to verify the selected features."
+                    return
+                }
                 tileScope = scope
                 tileSnapshotHolds = true
                 confirmedTileRows.formUnion(page.rows.map(\.featureId))
@@ -270,6 +372,8 @@ final class AttributeTableModel {
         let generation = generation &+ 1
         self.generation = generation
         pageTask?.cancel()
+        filterTask?.cancel()
+        tileSnapshotHolds = false
         loading = true
         error = nil
         let zoom: UInt8? = old.scope == "zoom" ? old.zoom : nil
@@ -288,9 +392,20 @@ final class AttributeTableModel {
             loading = false
             switch result {
             case let .success((scope, kept, dropped)):
+                guard scope.layerId == layerID else {
+                    error = "Tile source changed. Refresh to verify the selected features."
+                    return
+                }
+                // Selection can change while the resolver is off the main
+                // actor. Reconcile the latest choice against both snapshots.
+                guard selection == Set(selected) else {
+                    refreshTiles()
+                    return
+                }
                 tileScope = scope
                 confirmedTileRows = kept
-                tileSnapshotHolds = true
+                // Only the first verified page may publish this snapshot.
+                tileSnapshotHolds = false
                 rows = []
                 total = 0
                 newerTiles = 0
@@ -307,14 +422,20 @@ final class AttributeTableModel {
     /// Return applies only the text that this check validated. Editing or
     /// switching layers while it runs cancels that application.
     func validateFilter(apply: Bool = false) {
+        let sql = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A paste and Return may precede SwiftUI's onChange. Its delayed
+        // validation cannot cancel an explicit submission of the same text.
+        if !apply, applyingFilter?.utf8.elementsEqual(sql.utf8) == true, filterTask?.isCancelled == false { return }
         filterTask?.cancel()
+        applyingFilter = nil
         filterError = nil
         guard let layerID else { return }
-        let sql = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
         let reader = reader
         let tileSnapshot = isTileLayer ? tileScope?.snapshotId : nil
         if isTileLayer && tileSnapshot == nil { return }
+        applyingFilter = apply ? sql : nil
         filterTask = Task {
+            defer { if !Task.isCancelled { applyingFilter = nil } }
             if !apply {
                 try? await Task.sleep(for: .milliseconds(300))
                 guard !Task.isCancelled else { return }
@@ -329,11 +450,13 @@ final class AttributeTableModel {
                 } catch { return tableErrorMessage(error) }
             }
             let message = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
-            guard !Task.isCancelled, self.layerID == layerID else { return }
+            guard !Task.isCancelled, self.layerID == layerID,
+                  self.tileScope?.snapshotId == tileSnapshot,
+                  self.filterText.trimmingCharacters(in: .whitespacesAndNewlines).utf8.elementsEqual(sql.utf8) else { return }
             filterError = message
             if apply, message == nil {
                 appliedFilter = sql.isEmpty ? nil : sql
-                reload()
+                reload(keepingSelection: true)
             }
         }
     }
@@ -343,7 +466,7 @@ final class AttributeTableModel {
         filterText = ""
         appliedFilter = nil
         filterError = nil
-        reload()
+        reload(keepingSelection: true)
     }
 
     func cancel() {

@@ -473,10 +473,18 @@ pub(super) const ROWS: &[Capability] = &[
             "style_presets_apply_and_undo",
         ],
         bindings: Bindings {
-            session: &["Session.style", "Session.style_json"],
-            ffi: &["Engine.get_style", "Engine.style_rules"],
+            session: &[
+                "Session.style",
+                "Session.style_json",
+                "Session.symbol_sample_png",
+            ],
+            ffi: &[
+                "Engine.get_style",
+                "Engine.style_rules",
+                "Engine.symbol_sample_png",
+            ],
             cli: &["style get"],
-            native: &["StyleEditor", "StyleInspectorView"],
+            native: &["StyleEditor", "StyleInspectorView", "StudioSymbolSample"],
         },
     },
     Capability {
@@ -519,12 +527,16 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[
                 "Session.set_style",
                 "Session.set_style_if_current",
+                "Session.plan_stroke_width",
+                "Session.apply_stroke_width",
                 "Session.set_style_json",
             ],
             ffi: &[
                 "Engine.set_style",
                 "Engine.set_style_rules",
                 "Engine.set_style_rules_native",
+                "Engine.plan_stroke_width",
+                "Engine.apply_stroke_width_native",
             ],
             cli: &["style set"],
             native: &[
@@ -532,6 +544,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "RuleList",
                 "SymbolLayerStack",
                 "SymbolLayerControls",
+                "StrokeWidthEditor",
                 "LabelLayerEditor",
             ],
         },

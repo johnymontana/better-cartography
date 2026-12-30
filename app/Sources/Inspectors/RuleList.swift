@@ -7,6 +7,11 @@ import SwiftUI
 /// click, or the context menu); "+" adds a rule with a copy of the selected
 /// rule's symbol, "−" removes the selected rule.
 struct RuleList: View {
+    @Environment(\.inspectorPresentationContext) private var presentation
+    private var blocked: Bool { presentation?.hasPendingFields == true }
+    private var guardedSelection: Binding<Int?> {
+        Binding(get: { selection }, set: { if !blocked { selection = $0 } })
+    }
     @Binding var rules: [StyleRule]
     @Binding var selection: Int?
     /// The rule whose name is being edited in place.
@@ -15,8 +20,13 @@ struct RuleList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            StudioHeading("Rules")
-            List(selection: $selection) {
+            HStack {
+                StudioHeading("Rules")
+                Spacer()
+                StudioOrderButtons(noun: "Rule", count: rules.count, selection: selection, move: move)
+                    .disabled(blocked)
+            }
+            List(selection: guardedSelection) {
                 ForEach(Array(rules.indices.reversed()), id: \.self) { index in
                     RuleRow(
                         rule: rules[index], isRenaming: renaming == index,
@@ -28,13 +38,13 @@ struct RuleList: View {
             .listStyle(.bordered(alternatesRowBackgrounds: false))
             .frame(height: StyleListMetrics.height(rows: rules.count))
             .contextMenu(forSelectionType: Int.self) { ids in
-                if let index = ids.first {
+                if !blocked, let index = ids.first {
                     Button("Rename") { renaming = index }
                     Button("Delete") { remove(index) }
                 }
             } primaryAction: { ids in
                 // Double-click renames.
-                renaming = ids.first
+                if !blocked { renaming = ids.first }
             }
             .overlay {
                 if rules.isEmpty {
@@ -48,6 +58,7 @@ struct RuleList: View {
                 remove: { if let index = selection { remove(index) } },
                 canRemove: selection != nil,
                 removeHelp: "Remove the selected rule")
+                .disabled(blocked)
         }
     }
 
@@ -55,6 +66,7 @@ struct RuleList: View {
     /// rules reversed; the selection follows a moved rule.
     private func move(from offsets: IndexSet, to destination: Int) {
         let count = rules.count
+        guard !blocked, offsets.allSatisfy(rules.indices.contains), (0...count).contains(destination) else { return }
         let selectedRow = selection.map { count - 1 - $0 }
         var order = Array(0..<count)
         order.move(fromOffsets: offsets, toOffset: destination)
@@ -68,7 +80,7 @@ struct RuleList: View {
     }
 
     private func remove(_ index: Int) {
-        guard rules.indices.contains(index) else { return }
+        guard !blocked, rules.indices.contains(index) else { return }
         rules.remove(at: index)
         renaming = nil
         // The rule listed next, else the one before.
@@ -96,7 +108,7 @@ private struct RuleRow: View {
         HStack(spacing: 6) {
             SymbolPreview(layers: rule.layers)
             if isRenaming {
-                CommitTextField(title: "Rule name", text: rule.name) { name in
+                CommitTextField(title: "Rule name", text: rule.name, onDismiss: { commitRename(nil) }) { name in
                     commitRename(name); return true
                 }
             } else {
@@ -137,29 +149,93 @@ struct RuleDetail: View {
                     .help("A SQL condition on the layer’s columns, e.g. CONTINENT = 'Africa'; "
                         + "empty draws every feature")
             }
-            // Label above the fields, as the layer inspector's "Hide beyond".
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Draw between")
-                HStack(spacing: 4) {
-                    scaleField("Zoomed in", value: $rule.minScale)
-                    Text("and").foregroundStyle(.secondary)
-                    scaleField("Zoomed out", value: $rule.maxScale)
-                }
-            }
-            .help("Draw the rule only between these scales (1 : N); leave a field empty for no limit")
+            RuleScaleFields(rule: $rule)
         }
     }
+}
 
-    private func scaleField(_ title: String, value: Binding<Double?>) -> some View {
+/// The two ends are one constraint and therefore one raw draft. Never
+/// compare a new value against the stale, committed end of the other field.
+private struct RuleScaleFields: View {
+    @Binding var rule: StyleRule
+    @Environment(\.inspectorPresentationContext) private var presentation
+    @State private var draft = Bounds()
+    @State private var pending = PendingTerrainEdit()
+    @State private var token = UUID()
+    @State private var invalid = false
+
+    private struct Bounds: Equatable {
+        var lower = ""
+        var upper = ""
+        var valid: Bool {
+            for value in [lower, upper] where !value.isEmpty {
+                guard let n = Double(value), n.isFinite, n > 0 else { return false }
+            }
+            return (Double(lower) ?? 0) <= (Double(upper) ?? .infinity)
+        }
+    }
+    private var committed: Bounds {
+        Bounds(lower: rule.minScale.map(SQLLiteral.number) ?? "", upper: rule.maxScale.map(SQLLiteral.number) ?? "")
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Draw between")
+            HStack(spacing: 4) {
+                field("Rule minimum scale", \.lower)
+                Text("and").foregroundStyle(.secondary)
+                field("Rule maximum scale", \.upper)
+            }
+            if invalid { StudioNotice(text: "Enter positive scales, smaller first.", isError: true) }
+        }
+        .help("Draw the rule only between these scales. Leave a field empty for no limit.")
+        .onChange(of: committed, initial: true) { _, pair in
+            if !pending.isPending { draft = pair; invalid = false }
+        }
+        .onDisappear {
+            guard presentation?.suppressesImplicitCommit != true else { return }
+            pending.clear()
+            presentation?.setPending(token, false)
+        }
+    }
+    private func field(_ title: String, _ key: WritableKeyPath<Bounds, String>) -> some View {
         HStack(spacing: 2) {
             Text("1 :").foregroundStyle(.secondary)
-            InspectorOptionalNumberField(title: title, value: value)
-                .labelsHidden()
-                .multilineTextAlignment(.trailing)
-                .frame(minWidth: 44, maxWidth: 84)
-                .help(title)
-                .accessibilityLabel("Draw between, \(title.lowercased())")
+            SQLTextView(text: Binding(get: { draft[keyPath: key] }, set: { change(key, $0) }),
+                        prompt: "any", accessibilityName: title, columns: [], helpers: [],
+                        onCommit: submit, onCancel: {
+                presentation?.withoutImplicitCommit { presentation?.dismissFocus?() }
+            }, singleLine: true)
+            .frame(minWidth: 44, maxWidth: 84)
         }
+    }
+    private func change(_ key: WritableKeyPath<Bounds, String>, _ text: String) {
+        draft[keyPath: key] = text
+        invalid = false
+        pending.clear()
+        presentation?.setPending(token, draft != committed)
+        guard draft != committed, let doc = presentation?.document else { return }
+        pending.set(in: doc.inspectorEdits, validate: {
+            guard draft.valid else {
+                invalid = true
+                throw InspectorDraftError(title: "rule scale range")
+            }
+        }, commit: accept, discard: { presentation?.setPending(token, false) })
+    }
+    private func accept() {
+        var revised = rule
+        revised.minScale = Double(draft.lower)
+        revised.maxScale = Double(draft.upper)
+        rule = revised
+        presentation?.setPending(token, false)
+        invalid = false
+    }
+    private func submit() {
+        guard presentation?.suppressesImplicitCommit != true, draft != committed else { return }
+        guard draft.valid else { invalid = true; return }
+        do {
+            if presentation != nil { try pending.submitField() }
+            else { accept() }
+        } catch { invalid = true }
     }
 }
 

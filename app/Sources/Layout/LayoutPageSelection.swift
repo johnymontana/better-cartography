@@ -20,6 +20,13 @@ struct LayoutArtItem: Decodable, Equatable, Sendable {
     var symbolID: String?
     var shape: LayoutShape?
     var graphicStyle: String?
+    var textFollowsPath = false
+    var canClip = false
+    var canMask = false
+    var canCompound = false
+    var canBoolean = false
+    var clipID: String?
+    var groupMask: LayoutGroupMask?
     /// `[a, b, c, d, e, f]`, child to page (ADR 0015).
     let transform: [Double]
     /// `[min_x, min_y, max_x, max_y]`.
@@ -37,9 +44,12 @@ struct LayoutArtItem: Decodable, Equatable, Sendable {
         return CGRect(x: boundsPt[0], y: boundsPt[1], width: boundsPt[2] - boundsPt[0], height: boundsPt[3] - boundsPt[1])
     }
 
-    private enum CodingKeys: String, CodingKey { case index, node, boundsPt = "bounds_pt", parentID = "parent_id" }
+    private enum CodingKeys: String, CodingKey {
+        case index, node, boundsPt = "bounds_pt", parentID = "parent_id"
+        case canClip = "can_clip", canMask = "can_mask", canCompound = "can_compound", canBoolean = "can_boolean"
+    }
     private enum NodeKeys: String, CodingKey { case id, name, visible, locked, transform, kind, graphicStyle = "graphic_style" }
-    private enum KindKeys: String, CodingKey { case type, symbol }
+    private enum KindKeys: String, CodingKey { case type, symbol, frame, clip, mask }
 
     init(id: String, name: String, visible: Bool = true, locked: Bool = false, index: Int = 0,
          transform: [Double] = [1, 0, 0, 1, 0, 0], boundsPt: [Double], kind: LayoutArtKind = .other,
@@ -59,11 +69,22 @@ struct LayoutArtItem: Decodable, Equatable, Sendable {
         index = try record.decode(Int.self, forKey: .index)
         boundsPt = try record.decode([Double].self, forKey: .boundsPt)
         parentID = try record.decodeIfPresent(String.self, forKey: .parentID)
+        canClip = try record.decodeIfPresent(Bool.self, forKey: .canClip) ?? false
+        canMask = try record.decodeIfPresent(Bool.self, forKey: .canMask) ?? false
+        canCompound = try record.decodeIfPresent(Bool.self, forKey: .canCompound) ?? false
+        canBoolean = try record.decodeIfPresent(Bool.self, forKey: .canBoolean) ?? false
         graphicStyle = try node.decodeIfPresent(String.self, forKey: .graphicStyle)
         let details = try? node.nestedContainer(keyedBy: KindKeys.self, forKey: .kind)
         symbolID = try details?.decodeIfPresent(String.self, forKey: .symbol)
         let type = try? details?.decode(String.self, forKey: .type)
         kind = type.flatMap(LayoutArtKind.init(rawValue:)) ?? .other
+        if kind == .group {
+            clipID = try details?.decodeIfPresent(String.self, forKey: .clip)
+            groupMask = try details?.decodeIfPresent(LayoutGroupMask.self, forKey: .mask)
+        }
+        if kind == .text, let frame = try? details?.nestedContainer(keyedBy: KindKeys.self, forKey: .frame) {
+            textFollowsPath = (try? frame.decode(String.self, forKey: .type)) == "on_path"
+        }
         if kind.isShape { shape = try? node.decode(LayoutShape.self, forKey: .kind) }
     }
 
@@ -314,6 +335,7 @@ struct LayoutDrag: Equatable, Sendable {
 enum LayoutArtKind: String, Sendable {
     case rect, ellipse, polygon, star, line, path, text, frame, group, image, legend
     var isShape: Bool { LayoutTool(rawValue: rawValue)?.isShape == true }
+    case scaleBar = "scale_bar", northArrow = "north_arrow"
     case symbolInstance = "symbol_instance"
     /// A kind this build does not know yet (a later engine's).
     case other
@@ -331,6 +353,8 @@ enum LayoutArtKind: String, Sendable {
         case .group: "folder"
         case .image: "photo"
         case .legend: "list.bullet.rectangle"
+        case .scaleBar: "ruler"
+        case .northArrow: "location.north"
         case .symbolInstance: "square.stack.3d.up"
         case .other: "square.dashed"
         }
@@ -347,6 +371,8 @@ enum LayoutArtKind: String, Sendable {
         case .group: "group"
         case .image: "image"
         case .legend: "legend"
+        case .scaleBar: "scale bar"
+        case .northArrow: "north arrow"
         case .symbolInstance: "symbol instance"
         case .other: "item"
         }

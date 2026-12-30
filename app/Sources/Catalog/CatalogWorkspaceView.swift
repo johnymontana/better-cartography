@@ -14,43 +14,125 @@ struct CatalogWorkspaceView: View {
     let preview: CatalogCoveragePreviewModel
     /// The suggested basemap (#361): shown first in Suggested for This Map
     /// when a recipe fits the area.
-    let recipes: CatalogRecipeModel
+    @Bindable var recipes: CatalogRecipeModel
     /// Compare up to three results (#779).
     @Bindable var compare: CatalogCompareModel
     @FocusState private var searchFocused: Bool
+    @State private var showsDetails = false
     @State private var showingConnections = false
 
     var body: some View {
         VStack(spacing: 0) {
             if model.collection == .mySources || model.collection == .projectFolder {
+                if model.collection == .projectFolder {
+                    projectFolder
+                    Divider()
+                }
                 CatalogLibraryView(model: model, scope: model.collection == .mySources ? "user" : "project")
                     .id(model.collection)
             } else {
+                if model.previousDraft != nil {
+                    HStack {
+                        Text("Reviewing a transfer").font(.callout)
+                        Spacer()
+                        Button("Restore Previous Search") { model.restoreDraft() }
+                    }.padding(.horizontal, 12).padding(.top, 6)
+                }
                 header
                 Divider()
-                HStack(spacing: 0) {
-                    results.frame(width: 320)
-                    Divider()
-                    CatalogDetailView(model: model, preview: preview)
-                        .frame(minWidth: 360, idealWidth: 480, maxWidth: .infinity)
+                GeometryReader { proxy in
+                    let compact = proxy.size.width < 840
+                    let details = compact && showsDetails && model.selectedDatasetId != nil
+                    VStack(spacing: 0) {
+                        if compact {
+                            HStack {
+                                Picker("Catalog view", selection: $showsDetails) {
+                                    Text("Results").tag(false)
+                                    Text("Details").tag(true)
+                                }.pickerStyle(.segmented).labelsHidden().frame(width: 200)
+                                    .disabled(model.selectedDatasetId == nil)
+                                Spacer()
+                                planButton
+                            }.padding(.horizontal, 14).padding(.vertical, 6)
+                            Divider()
+                        }
+                        // Keep both subtrees mounted while changing the width.
+                        // In particular recipe controls and list scroll survive.
+                        HStack(spacing: 0) {
+                            results
+                                .frame(width: compact ? proxy.size.width : 318)
+                                .frame(width: details ? 0 : nil, alignment: .leading)
+                                .clipped().accessibilityHidden(details)
+                                .allowsHitTesting(!details).disabled(details)
+                            if !compact { Divider() }
+                            CatalogDetailView(model: model, preview: preview, inventory: recipes.inventory, onEdit: { showsDetails = true })
+                                .frame(width: compact ? proxy.size.width : nil)
+                                .frame(width: compact && !details ? 0 : nil, alignment: .leading)
+                                .clipped().accessibilityHidden(compact && !details)
+                                .disabled(compact && !details)
+                                .allowsHitTesting(!compact || details)
+                        }
+                    }
                 }
             }
         }
         .onAppear {
-            if model.page == nil { model.search() }
+            model.searchIfNeeded()
             recipes.refresh(area: model.areaKind)
         }
         .onChange(of: model.document.state.revision) {
+            compare.invalidate()
             model.documentChanged()
             // A recipe plan is frozen at a revision, as a dataset plan is.
-            if model.isActive { recipes.refresh(area: model.areaKind) }
+            if model.isActive {
+                recipes.inventory.refresh(model.document)
+                recipes.refresh(area: model.areaKind)
+            }
         }
-        .onChange(of: model.areaKind) { recipes.refresh(area: model.areaKind) }
+        .onChange(of: model.areaKind) {
+            compare.invalidate()
+            recipes.refresh(area: model.areaKind)
+        }
         .onChange(of: model.focusRequest) { searchFocused = true }
+        .onChange(of: model.reviewRequest) { showsDetails = true }
+        .sheet(item: $model.reviewingTransfer, onDismiss: model.endReview) { offer in
+            StudioTransferSheet(model: model, offer: offer)
+        }
+        .sheet(isPresented: $recipes.reviewing) { StudioBasemapPlan(model: recipes) }
         .sheet(isPresented: $showingConnections, onDismiss: { model.replan() }) {
             CatalogConnectionsSheet(engine: model.document.engine, plan: model.plan)
         }
         .sheet(isPresented: $compare.isPresented) { CatalogCompareView(model: compare) }
+    }
+
+    private var planButton: some View {
+        Button("Plan", systemImage: "sidebar.right") {
+            guard let host = model.document.windowForSheet?.windowController as? MapWindowController,
+                  host.isCatalogVisible else { return }
+            host.presentCatalogInspector()
+        }.disabled(model.selectedDatasetId == nil)
+            .help("Show the acquisition plan")
+    }
+
+    private var projectFolder: some View {
+        let folder = model.document.fileURL?.deletingLastPathComponent()
+        return HStack(spacing: 12) {
+            Button("Back to Catalog", systemImage: "chevron.backward") { model.leaveProjectFolder() }
+                .labelStyle(.iconOnly)
+                .help("Back to Catalog")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(folder?.lastPathComponent ?? "Local data").font(.headline)
+                    .lineLimit(1).truncationMode(.middle)
+                Text("Inspect a file and its companions without saving folder access.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Choose Local Data…") {
+                model.document.chooseLocalInput(inspect: true, inProjectFolder: true)
+            }
+            .help("Review layers, sheets and fields before copying or linking data")
+        }
+        .padding(12)
     }
 
     // MARK: Search
@@ -64,7 +146,10 @@ struct CatalogWorkspaceView: View {
                 TextField("Search datasets by name, theme, column or provider", text: $model.query)
                     .textFieldStyle(.plain).font(.system(size: 15))
                     .focused($searchFocused)
-                    .onSubmit { model.submitQuery(model.query) }
+                    .onSubmit {
+                        showsDetails = false
+                        model.submitQuery(model.query)
+                    }
                     .accessibilityLabel("Search the catalog")
                 CatalogFilterButton(model: model)
                 if !model.query.isEmpty {
@@ -73,19 +158,19 @@ struct CatalogWorkspaceView: View {
                         .accessibilityLabel("Clear search")
                 }
             }
-            .padding(.horizontal, 14).frame(height: 40)
+            .padding(.horizontal, 12).frame(height: 32)
             .background(.regularMaterial, in: .capsule)
             .overlay(Capsule().strokeBorder(.separator))
             chipRow
             HStack {
-                Label("Searches cached descriptions on this Mac. Footprints do not verify valid cells or gaps.", systemImage: "lock.shield")
+                Label("Search and comparison use cached data. Footprints may contain gaps. Place lookup sends the name to Apple Maps.", systemImage: "lock.shield")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("Connections…", systemImage: "key") { showingConnections = true }
                     .accessibilityHint("Check a saved provider account, replace a key or revoke access on this Mac")
             }
         }
-        .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 12)
+        .padding(.horizontal, 16).padding(.vertical, 10)
     }
 
     /// "Understood as" (#777) or "Filters", the chips and the summary.
@@ -97,21 +182,27 @@ struct CatalogWorkspaceView: View {
 
     private var results: some View {
         VStack(spacing: 0) {
-            List(selection: Binding(get: { model.selectedDatasetId }, set: { model.select($0) })) {
+            List(selection: Binding(get: { model.selectedDatasetId }, set: { id in
+                // Refiltering a List can emit nil for a hidden row. Keep the
+                // existing plan visible until an actual choice supersedes it.
+                if let id { model.select(id) }
+            })) {
                 Section(model.collection.title) {
-                    if model.collection == .suggested, let summary = recipes.suggested {
+                    if model.collection == .suggested, model.query.isEmpty, let summary = recipes.suggested {
                         CatalogRecipeCard(model: recipes, summary: summary)
                             .selectionDisabled()
                     }
                     if let error = model.searchError {
-                        Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                            .selectionDisabled()
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label(error, systemImage: "exclamationmark.triangle")
+                            Button("Retry Dataset Search") { model.search() }
+                        }.selectionDisabled()
                     } else if model.page != nil, model.visibleHits.isEmpty {
                         Text("No cached descriptor matches. Try fewer words or another collection.")
                             .font(.callout).foregroundStyle(.secondary)
                             .selectionDisabled()
                     }
-                    ForEach(model.visibleHits) { hit in
+                    ForEach(model.searchError == nil ? model.visibleHits : []) { hit in
                         CatalogResultRow(hit: hit).tag(hit.datasetId)
                     }
                     if model.collection != .projectFolder, let page = model.page {
@@ -346,7 +437,7 @@ struct CatalogResultRow: View {
     let hit: CatalogSearchHit
 
     var licenceText: String { CatalogText.licence(status: hit.licenceStatus, name: hit.licenceName, checkedOn: nil) }
-    var estimateText: String { CatalogText.features(hit.estimates.features) }
+    var estimateText: String { CatalogText.inArea(hit.estimates) }
     var matchedLines: [String] { CatalogText.matched(hit.matched) }
 
     private var scopeText: String? {
@@ -403,6 +494,7 @@ struct CatalogResultRow: View {
                 }
                 if let scopeText { Text(scopeText).font(.caption).foregroundStyle(.secondary) }
                 Text(estimateText).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    .help(estimateText)
                 ForEach(matchedLines, id: \.self) { line in
                     Label(line, systemImage: "text.magnifyingglass")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -460,7 +552,7 @@ struct CatalogCollectionsView: View {
             .accessibilityLabel("Catalog collections")
             CatalogFooter(cachedOn: model.page?.cachedOn)
         }
-        .onAppear { if model.page == nil { model.search() } }
+        .onAppear { model.searchIfNeeded() }
         .sheet(isPresented: $connectingService) {
             CatalogServiceSheet(client: model.engineClient, document: model.document) { model.servicesDescribed(kind: $0.kind) }
         }

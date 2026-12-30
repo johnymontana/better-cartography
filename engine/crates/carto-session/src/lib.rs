@@ -35,7 +35,9 @@ use serde::{Deserialize, Serialize};
 
 mod vector_import;
 pub mod local {
-    pub use crate::joins::sheet::{PreparedSheetJoin, SheetCapture};
+    pub use crate::joins::sheet::{
+        PreparedSheetJoin, ReviewedTableCopy, SheetCapture, WorkbookLink,
+    };
     pub use crate::vector_import::local::*;
 }
 pub use vector_import::{LayerImportSummary, PreparedVectorImport, VectorImportSnapshot};
@@ -123,6 +125,25 @@ impl RasterSourceSnapshot {
     pub fn prepare_style(self, style: RasterStyle) -> Result<PreparedRasterStyle, SessionError> {
         style.validate(None)?;
         let bands = self.read_info().ok().map(|info| info.bands);
+        self.validated_style(style, bands)
+    }
+
+    /// A band choice made against the inspector must still exist on disk.
+    /// Leave offline, unverified edits to the existing programmatic API.
+    pub fn prepare_inspected_style(
+        self,
+        style: RasterStyle,
+    ) -> Result<PreparedRasterStyle, SessionError> {
+        style.validate(None)?;
+        let count = self.read_info()?.bands;
+        self.validated_style(style, Some(count))
+    }
+
+    fn validated_style(
+        self,
+        style: RasterStyle,
+        bands: Option<u32>,
+    ) -> Result<PreparedRasterStyle, SessionError> {
         style.validate(bands)?;
         Ok(PreparedRasterStyle {
             source: self,
@@ -216,7 +237,7 @@ pub use carto_data::{CrsEntry, CrsKind};
 pub use carto_render::metal::MetalTarget;
 pub use carto_render::svg::{LinkedImage, SvgDocument, SvgImages, SvgOptions, SvgUnit};
 pub use carto_render::{FrameKind, SceneObserver};
-pub use projection::{CrsSuggestion, search_crs};
+pub use projection::{CrsSuggestion, horizontal_unit, search_crs};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
@@ -438,6 +459,10 @@ pub fn style_sql_helpers() -> Vec<String> {
 pub struct PlacedLabel {
     pub layer_id: String,
     pub feature_id: i64,
+    /// Picking metadata only. The serialized diagnostics and preview
+    /// contracts remain unchanged.
+    #[serde(skip)]
+    pub source: Option<carto_core::display_list::LabelOrigin>,
     /// As drawn: the override's text when it has one.
     pub text: String,
     /// The box around the drawn glyphs, turned with the text, in canvas
@@ -476,6 +501,7 @@ struct CanvasLabels {
 #[derive(Debug, Clone)]
 struct SceneLabel {
     feature: DrawnFeature,
+    source: Option<carto_core::display_list::LabelOrigin>,
     text: String,
     quad: [[f32; 2]; 4],
     anchor: [f32; 2],
@@ -3669,6 +3695,27 @@ impl Session {
         Ok(self.vector_style(id)?.clone())
     }
 
+    /// Sample just the named rule at its exact position. Superseded
+    /// requests and rules without drawable symbols have no sample.
+    pub fn symbol_sample_png(
+        &self,
+        id: &str,
+        index: u32,
+        expected: &carto_core::style::Rule,
+    ) -> Result<Option<Vec<u8>>, SessionError> {
+        let Some(rule) = self.vector_style(id)?.rules.get(index as usize) else {
+            return Ok(None);
+        };
+        if rule != expected {
+            return Ok(None);
+        }
+        Ok(carto_render::scene::symbol_sample_png(
+            Self::parse_id(id)?,
+            &rule.symbol,
+            &self.assets,
+        )?)
+    }
+
     /// The table a vector layer reads: its name, geometry column and CRS.
     /// Groups and rasters are [`SessionError::NotVectorLayer`]; a layer
     /// that reads a file rather than a table is an error too.
@@ -4008,6 +4055,18 @@ impl Session {
         data_type: Option<&str>,
         expr: &str,
     ) -> Result<Option<Box<dyn Command>>, SessionError> {
+        Ok(Some(Box::new(
+            self.checked_add_column(id, name, data_type, expr)?,
+        )))
+    }
+
+    fn checked_add_column(
+        &self,
+        id: &str,
+        name: &str,
+        data_type: Option<&str>,
+        expr: &str,
+    ) -> Result<AddColumn, SessionError> {
         self.require_mutable_vector_data(id)?;
         let (table, _, _) = self.layer_table(id)?;
         let table = table.to_string();
@@ -4047,7 +4106,7 @@ impl Session {
             data_type,
             expr: expr.to_string(),
         };
-        Ok(Some(Box::new(command)))
+        Ok(command)
     }
 
     /// Recompute an existing column of a vector layer's table from `expr`,
@@ -4282,6 +4341,15 @@ impl Session {
     /// raster inspector's band popups).
     pub fn layer_raster_info(&self, id: &str) -> Result<RasterInfo, SessionError> {
         self.raster_source_snapshot(id)?.read_info()
+    }
+
+    /// Explicit retry after restoring a linked raster. Use a new scene data
+    /// version so even a failed window cached at this viewport is read again.
+    /// Does not mutate the project, its database or Undo history.
+    pub fn retry_raster_render(&mut self, id: &str) -> Result<(), SessionError> {
+        self.raster_style_ref(id)?;
+        self.scene.invalidate();
+        Ok(())
     }
 
     /// Snapshot only: no file or network reads while the session is locked.
@@ -4710,6 +4778,7 @@ impl Session {
                     layer_id: l.feature.layer.to_string(),
                     feature_id: l.feature.feature_id,
                     text: l.text.clone(),
+                    source: l.source,
                     quad: l.quad.map(map),
                     anchor: map(l.anchor),
                     rotation_deg: l.rotation_deg,
@@ -5265,6 +5334,7 @@ fn scene_label_from_quads(t: &TextItem, quads: &[[[f32; 2]; 4]]) -> Option<Scene
     };
     Some(SceneLabel {
         feature,
+        source: t.label_origin,
         text: t.text.clone(),
         quad: [at(s0, n0), at(s1, n0), at(s1, n1), at(s0, n1)],
         anchor,
@@ -9263,6 +9333,11 @@ mod tests {
             (layer.as_str(), 0)
         );
         assert_eq!((label.text.as_str(), label.overridden), ("Square", false));
+        let source = label.source.expect("the exact class travels with the hit");
+        let report = s.canvas_label_diagnostics().unwrap();
+        let decision = &report.decisions[0];
+        assert_eq!(source.class, [decision.rule, decision.symbol]);
+        assert!(!source.follows_path);
         assert!(contains(&label.quad, label.anchor), "{label:?}");
         assert!(
             (label.anchor[0] - 200.0).abs() < 2.0 && (label.anchor[1] - 100.0).abs() < 8.0,
@@ -11885,7 +11960,9 @@ pub use credentials::{
     CatalogConnections, ConnectionCheck, ConnectionProfile, CredentialError, CredentialStore,
     FileCredentialStore, MemoryCredentialStore, Secret,
 };
+pub mod stroke_width;
 pub mod style_patch;
+pub mod table_review;
 
 mod jobs;
 mod native_resources;

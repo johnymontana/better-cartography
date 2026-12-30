@@ -1055,6 +1055,16 @@ impl Engine {
         self.with(|s| s.style(&layer_id).map(Into::into))
     }
 
+    /// Render the registered rule without installing or changing a style.
+    pub fn symbol_sample_png(
+        &self,
+        layer_id: String,
+        index: u32,
+        expected: StyleRule,
+    ) -> Result<Option<Vec<u8>>, EngineError> {
+        self.with(|s| s.symbol_sample_png(&layer_id, index, &expected.into()))
+    }
+
     /// Replace the vector layer's style with `rules` as one undo step,
     /// validated as `set_style` validates JSON; refused when the layer is
     /// locked. Returns `false` when the style is unchanged (no undo step).
@@ -1591,6 +1601,25 @@ mod tests {
         );
         assert_eq!(engine.style_rules(LAYER.into()).unwrap(), competing);
         assert_eq!(engine.revision(), revision);
+    }
+
+    #[test]
+    fn symbol_sample_tracks_casing_order_and_rejects_replaced_rules() {
+        let engine = engine_with(RULES_STYLE);
+        let mut style = engine.style_rules(LAYER.into()).unwrap();
+        let first = style.rules[0].clone();
+        let sample = |rule: StyleRule| engine.symbol_sample_png(LAYER.into(), 0, rule).unwrap();
+        let original = sample(first.clone()).unwrap();
+        assert!(original.starts_with(b"\x89PNG"));
+        assert!(!engine.can_undo());
+        style.rules[0].layers.reverse();
+        let reversed = style.rules[0].clone();
+        assert!(engine.set_style_rules(LAYER.into(), style).unwrap());
+        assert!(sample(first.clone()).is_none());
+        assert_ne!(original, sample(reversed.clone()).unwrap());
+        engine.undo().unwrap();
+        assert!(sample(reversed).is_none());
+        assert_eq!(original, sample(first).unwrap());
     }
 
     /// The inspector's path: read the places label, write it back

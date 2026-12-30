@@ -1,0 +1,1 @@
+Filter the layer tree by layer or source, see symbol samples and visibility reasons, and use Option–Up or Option–Down to reorder a selected sibling. Separate shield, lock and eye controls identify assistant permissions, editing and display.
