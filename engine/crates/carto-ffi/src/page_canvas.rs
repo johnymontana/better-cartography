@@ -150,24 +150,27 @@ impl Engine {
         &self,
         page_id: String,
         revision: u64,
+        control: Arc<crate::terrain::TerrainOperationControl>,
     ) -> Result<Arc<NativeProofPage>, EngineError> {
-        self.with(|s| {
+        let capture = self.with(|s| {
             if s.revision() != revision || s.agent_document_control().is_closed() {
                 return Err(SessionError::Other(
                     "The document changed. Reopen Print Review.".into(),
                 ));
             }
-            Ok(Arc::new(NativeProofPage {
-                job: s.separation_job(&page_id)?,
-            }))
-        })
+            s.capture_print_job(&page_id)
+        })?;
+        let job = capture.prepare(&control.control)?;
+        Ok(Arc::new(NativeProofPage { job }))
     }
     pub fn page_separations(
         &self,
         page_id: String,
         overprint: bool,
+        control: Arc<crate::terrain::TerrainOperationControl>,
     ) -> Result<Arc<NativeSeparations>, EngineError> {
-        let job = self.with(|s| s.separation_job(&page_id))?;
+        let capture = self.with(|s| s.capture_print_job(&page_id))?;
+        let job = capture.prepare(&control.control)?;
         Ok(Arc::new(NativeSeparations {
             inner: job.run(overprint)?,
         }))
