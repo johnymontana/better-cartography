@@ -87,7 +87,9 @@ struct StudioProofDetailTests {
         await cache.read(wrong, variants: ["B"], engine: engine)
         #expect(cache.images.isEmpty && cache.problem != nil)
         let other = try #require(model.addPage(.a4, landscape: true))
+        let visit = session.detailVisit
         session.choose(other.id)
+        #expect(session.detailVisit != visit)
         #expect(!session.candidateVisible(record.operationID, "B") && session.displayedDetail == nil)
         let invalid = try crop(68, page: other, owner: target.owner)
         await cache.read(invalid, variants: ["B"], engine: engine)

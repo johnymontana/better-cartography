@@ -135,6 +135,7 @@ struct StudioTreatments: View {
                         variant: Binding(get: { proposal.selectedVariant }, set: { proposal.selectedVariant = $0 }),
                         original: $original)
                         .id(record.operationID)
+                        .id(session.detailVisit)
                 } else if available {
                     overview
                 } else if proposal.isBusy {

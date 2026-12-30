@@ -18,9 +18,18 @@ final class StudioProofSession {
     var pageCamera = LayoutPasteboard.fit
     var mapCamera = ProofMapCamera()
     var comparing = false { didSet { if !comparing { detail = false } } }
-    var detail = false { didSet {
-        if !detail { displayedDetail = nil; endDetailDrag() }
-    } }
+    // Several page changes can coalesce into a single SwiftUI update.
+    // A new visit must render and publish again even on the same page.
+    private(set) var detailVisit = UUID()
+    var detail = false {
+        didSet {
+            if !detail {
+                detailVisit = UUID()
+                displayedDetail = nil
+                endDetailDrag()
+            }
+        }
+    }
     var displayedDetail: StudioDisplayedDetail?
     private(set) var detailDragging = false
     private(set) var detailCancelled = false
