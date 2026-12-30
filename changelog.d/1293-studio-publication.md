@@ -1,0 +1,1 @@
+Park a named stroke width while refining ink. Refresh Width checks the current rule and count before applying. Proof Room now includes prepared relief in page comparisons and reports omitted labels. The new publication test covers the Snake River map, page, export and file round trip with separate manual and installed local runs.
