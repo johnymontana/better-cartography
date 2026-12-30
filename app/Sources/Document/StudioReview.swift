@@ -47,7 +47,11 @@ struct StudioReview: View {
                 }
                 Spacer(minLength: 6)
                 if page != nil {
-                    if session.comparing {
+                    if session.printReview {
+                        Button("Close Print Review") {
+                            if !session.cancelPan() { session.endPrintReview() }
+                        }.keyboardShortcut(.cancelAction)
+                    } else if session.comparing {
                         // NSWindow can remain first responder while the editor
                         // is parked. Give this visible action the cancel key.
                         Button("Close Comparison") {
@@ -56,6 +60,8 @@ struct StudioReview: View {
                             .keyboardShortcut(.cancelAction)
                             .help("Return to page review. Keep the treatments for later.")
                     } else {
+                        Button("Print Review") { session.printReview = true }
+                            .help("Compare document colors with an output profile and inspect plates")
                         Button("Compare…") { session.comparing = true }
                             .help("Compare manual title treatments or review a staged page proposal")
                     }
@@ -72,6 +78,33 @@ struct StudioReview: View {
             if session.comparing, let page {
                 StudioTreatments(model: model, page: page, session: session)
                     .id(page.id)
+            } else if session.printReview, let page {
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        StudioSheetProof(model: model, page: page, session: session)
+                            .background(Color(white: 0.28))
+                            .environment(\.colorScheme, .dark)
+                            .contentShape(Rectangle())
+                            .simultaneousGesture(pan)
+                            .onChange(of: dragging) {
+                                if !dragging { session.cancelPan(); session.endPan() }
+                            }
+                        controls
+                    }
+                    Divider()
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack {
+                            Label("Print review", systemImage: "printer").font(.headline)
+                            Spacer()
+                            if !session.proofPair {
+                                Button("Flip") { session.inspectDocument.toggle() }
+                                    .help("Switch between document and output preview")
+                            }
+                        }.padding(12)
+                        LayoutProofInspector(proof: document.proof, review: session)
+                    }
+                    .frame(width: 298).background(.bar)
+                }
             } else {
                 artwork
             }
@@ -93,6 +126,10 @@ struct StudioReview: View {
         .onChange(of: dragging) {
             if !dragging { session.cancelPan(); session.endPan() }
         }
+        controls
+    }
+
+    private var controls: some View {
         HStack(spacing: 10) {
             Button { session.zoom(false, page: page) } label: { Label("Zoom Out", systemImage: "minus.magnifyingglass") }
                 .labelStyle(.iconOnly).disabled(!session.canNavigate(-1, model: model))

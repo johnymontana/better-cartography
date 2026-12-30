@@ -31,6 +31,11 @@ final class LayoutSeparations {
 
     var enabled: Bool { overprint || !hidden.isEmpty }
 
+    func isolate(_ id: String) {
+        guard info.contains(where: { $0.id == id }) else { return }
+        hidden = Set(info.map(\.id)).subtracting([id])
+    }
+
     func request(_ page: LayoutPageDrawRequest) -> LayoutPlateRequest? {
         guard visible || enabled else { return nil }
         return LayoutPlateRequest(scene: page.sceneKey, pageID: page.page.id, overprint: overprint, hidden: hidden)
@@ -100,6 +105,10 @@ struct LayoutSeparationsInspector: View {
                     Spacer()
                     Text(plate.coverage, format: .percent.precision(.fractionLength(1)))
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Button("Solo") { plates.isolate(plate.id) }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Isolate " + plate.name)
+                        .help("Show only " + plate.name)
                     Button {
                         if hidden { plates.hidden.remove(plate.id) }
                         else { plates.hidden.insert(plate.id) }

@@ -15,6 +15,7 @@ struct LayoutPageDrawRequest: Equatable {
     let mapGeneration: Int?
     var proof: Data?
     var plates: LayoutPlateDraw?
+    var vision: StudioVision = .normal
 
     var sceneKey: String {
         "\(page.id)#\(generation)#\(mapGeneration.map { String($0) } ?? "-")"
@@ -102,7 +103,7 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
         // Render once into a private target for proofing. The unproofed
         // path retains the original direct-to-drawable render.
         let target: any MTLTexture
-        if request.proof != nil {
+        if request.proof != nil || request.vision != .normal {
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: texture.pixelFormat,
                 width: texture.width, height: texture.height, mipmapped: false)
             descriptor.storageMode = .private
@@ -125,9 +126,9 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
                 texture: Self.handle(target), width: UInt32(texture.width), height: UInt32(texture.height),
                 zoom: zoom, offsetX: Double(offset.x), offsetY: Double(offset.y))
         }
-        if let cube = request.proof {
+        if request.proof != nil || request.vision != .normal {
             let trim = CGRect(origin: offset, size: CGSize(width: request.page.width * zoom, height: request.page.height * zoom))
-            try proof(target, into: texture, on: queue, trim: trim, cube: cube)
+            try proof(target, into: texture, on: queue, trim: trim, cube: request.proof, vision: request.vision)
         }
         return true
     }
@@ -138,12 +139,12 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
     /// the press, preserving transparency outside the page and leaving
     /// SwiftUI guides, text handles and inspector chrome untouched.
     private func proof(_ source: any MTLTexture, into destination: any MTLTexture,
-                       on queue: any MTLCommandQueue, trim: CGRect, cube: Data) throws {
+                       on queue: any MTLCommandQueue, trim: CGRect, cube: Data?, vision: StudioVision) throws {
         // The lookup table consumes and produces encoded sRGB. Keep the
         // image, working space and Metal destination in that same space.
         guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
               let image = CIImage(mtlTexture: source, options: [.colorSpace: sRGB]),
-              let commands = queue.makeCommandBuffer(), cube.count == 33 * 33 * 33 * 16 else {
+              let commands = queue.makeCommandBuffer() else {
             throw ProofFailure.composition
         }
         let context = proofContext ?? CIContext(mtlCommandQueue: queue, options: [
@@ -151,9 +152,12 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
         ])
         proofContext = context
         let paper = CIImage(color: .white).cropped(to: trim)
-        let preview = image.composited(over: paper).cropped(to: image.extent)
-            .applyingFilter("CIColorCube", parameters: ["inputCubeDimension": 33, "inputCubeData": cube])
-        context.render(preview, to: destination, commandBuffer: commands, bounds: image.extent, colorSpace: sRGB)
+        var preview = image.composited(over: paper).cropped(to: image.extent)
+        if let cube {
+            guard cube.count == 33 * 33 * 33 * 16 else { throw ProofFailure.composition }
+            preview = preview.applyingFilter("CIColorCube", parameters: ["inputCubeDimension": 33, "inputCubeData": cube])
+        }
+        context.render(vision.apply(to: preview), to: destination, commandBuffer: commands, bounds: image.extent, colorSpace: sRGB)
         commands.commit()
     }
 
