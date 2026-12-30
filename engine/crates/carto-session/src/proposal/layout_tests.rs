@@ -156,6 +156,33 @@ fn layout_variants_respect_pins_and_compensate_only_reviewed_values() {
 }
 
 #[test]
+fn stopping_a_registered_page_read_keeps_the_title_and_allows_fresh_comparison() {
+    let _guard = tests::proposal_test_guard();
+    let (mut s, _, title, _) = fixture();
+    let revision = s.revision();
+    s.begin_proposal(request(&s, title)).unwrap();
+    let run = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+    let crate::PreparedInvocation::ProposalPreview(read) = s.prepare_agent_invocation(
+        &run,
+        crate::InvokeRequest::new(
+            "agent.proposal.preview",
+            json!({"operation_id":"layout","width":320,"height":240}),
+        ),
+    ) else {
+        panic!("off-lock page read")
+    };
+    // Stop only after the engine registered the cancellation lease.
+    run.stop();
+    assert!(read.run().is_err());
+    assert_eq!(s.revision(), revision);
+    let next = s.preview_proposal("layout", options()).unwrap();
+    assert!(next.alternative_png.is_some());
+    assert_eq!(s.revision(), revision);
+    s.apply_proposal_variant("layout", Some("B")).unwrap();
+    assert_eq!(s.revision(), revision + 1);
+}
+
+#[test]
 fn layout_proposal_checks_scope_locks_new_pins_and_same_value_rewrites() {
     let _guard = tests::proposal_test_guard();
     let (mut s, page, title, _) = fixture();
