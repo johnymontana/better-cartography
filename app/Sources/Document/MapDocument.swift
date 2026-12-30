@@ -67,6 +67,7 @@ class MapDocument: DraftAwareDocument {
     /// The assistant's catalog plan card (#362).
     @MainActor lazy var catalogPlanProposal = CatalogPlanProposal(document: self)
     /// Catalog acquisition jobs for the toolbar pill and job card (#336).
+    @MainActor lazy var studioActivity = StudioActivity(document: self)
     @MainActor lazy var catalogJobs = CatalogJobModel(document: self)
     /// Native job and review callbacks must never create a chat session.
     @MainActor var activeChat: AgentChatModel? { agentChat }
@@ -200,6 +201,7 @@ class MapDocument: DraftAwareDocument {
         hostContextSync.start()
         linkedImages.start()
         if jobBridge == nil { jobBridge = AgentResources.coordinator.attach(to: engine) }
+        studioActivity.attach()
         addWindowController(MapWindowController(document: self))
         #if DEBUG
         ProviderProbe.runIfRequested(engine: engine)
@@ -235,6 +237,7 @@ class MapDocument: DraftAwareDocument {
         copySVGTask?.cancel()
         linkedImages.stop()
         hostContextSync.stop()
+        studioActivity.detach()
         jobBridge?.detach()
         jobBridge = nil
         super.close()
@@ -601,6 +604,8 @@ class MapDocument: DraftAwareDocument {
     }
 
     func nativeHistoryDidReplace(_ current: DocumentLifecycleControl) {
+        studioActivity.detach()
+        studioActivity.attach()
         agentChat?.refreshBinding()
         proposalModel.refreshBinding()
         inspectorHistory.reset()
