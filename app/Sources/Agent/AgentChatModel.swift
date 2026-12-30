@@ -51,6 +51,7 @@ protocol AgentChatBackend: AnyObject, Sendable {
     var capabilityScope: AgentCapabilityScope { get }
     var skillFocus: Set<SkillFocus> { get }
     func styleTargets(for goal: String, attachSelection: Bool) -> [String]?
+    var checksProfileBeforeSend: Bool { get }
     func validateForAsk(_ subject: StudioAskSubject, tracking: AgentRequestSelection?) throws
     func blockConflictingReply(run: UUID)
     func history(conversationID: UUID?) async throws -> AgentChatHistory
@@ -72,6 +73,7 @@ extension AgentChatBackend {
     var capabilityScope: AgentCapabilityScope { .interactivePreview }
     var skillFocus: Set<SkillFocus> { [] }
     func styleTargets(for goal: String, attachSelection: Bool) -> [String]? { nil }
+    var checksProfileBeforeSend: Bool { false }
     func validateForAsk(_ subject: StudioAskSubject, tracking: AgentRequestSelection?) throws { }
     func blockConflictingReply(run: UUID) { }
     func approvalDetails(approvalID: String) -> AgentApprovalDetails? { nil }
@@ -113,8 +115,8 @@ final class AgentChatModel {
         }
     }
     private(set) var stage: AgentRunStage = .idle
-    private(set) var activity = "Ready"
-    private(set) var modelName = "Selected local profile"
+    private(set) var activity = "Idle"
+    private(set) var modelName = "Local assistant"
     private(set) var unavailable: String?
     private(set) var conversations: [ConversationSummary] = []
     private(set) var conversationID: UUID?
@@ -157,6 +159,11 @@ final class AgentChatModel {
     }
     var canChangeIncludesSelection: Bool { !closed && !busy && !transitioning && !hasInFlightEffect }
     /// Return in the shared composer answers a pending question or sends.
+    var checksProfileBeforeSend: Bool { backend.checksProfileBeforeSend }
+    var requiresInference: Bool {
+        question == nil && mapBrief == nil && !(supportsMapBrief && MapBriefRequest.recognizes(composer))
+    }
+
     var canSubmitComposer: Bool {
         question != nil
             ? stage == .waitingForInput && !stopping && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -517,8 +524,8 @@ final class AgentChatModel {
         streamingRowID = nil; endedRunIDs.removeAll()
         runReadyForCorrections = false
         selectedCapabilityScopeName = nil; retainedConstraints = false
-        modelName = "Selected local profile"; unavailable = nil
-        activity = closing ? "Map closed" : hadConversation ? "Map changed. Start a new request." : "Ready"
+        modelName = "Local assistant"; unavailable = nil
+        activity = closing ? "Map closed" : hadConversation ? "Map changed. Start a new request." : "Idle"
         boundDocumentID = backend.documentID; boundIncarnation = backend.incarnation
         if !closing { reload() }
     }
@@ -764,7 +771,7 @@ final class AgentChatModel {
     }
     static func stageText(_ stage: AgentRunStage) -> String {
         switch stage {
-        case .idle: "Ready"
+        case .idle: "Idle"
         case .planning: "Planning"
         case .inspecting: "Inspecting the map"
         case .preparing: "Preparing tools"
@@ -856,7 +863,7 @@ extension AgentChatModel {
         formatTask?.cancel(); formatTask = nil
         mapBrief = nil; briefStore = nil
         unavailable = nil
-        activity = "Ready"
+        activity = "Idle"
     }
 
     func suggestBriefFormat() {

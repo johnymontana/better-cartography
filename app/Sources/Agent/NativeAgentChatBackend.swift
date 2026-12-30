@@ -16,6 +16,7 @@ final class NativeAgentChatBackend: AgentChatBackend {
     private let settings: AgentChatSettings
     private let skillLibrary: BundledSkillLibrary?
     private var requiresBundledSkills = false
+    var checksProfileBeforeSend: Bool { prepareProfile == nil }
     private let prepareProfile: (@Sendable (ResourceCoordinator) async throws -> ModelProfile)?
     private var current: (conversationID: UUID, incarnation: UUID, scope: AgentCapabilityScope, runner: AgentRunner)?
 

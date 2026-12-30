@@ -540,7 +540,12 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     private func inspectAskSubject() {
         guard acceptsAsk else { return }
         if isLayoutVisible {
+            if let page = layoutWorkspace?.model, page.inspectorTab != .layout {
+                guard page.textDraft == nil, page.selectInspectorTab(.layout) else { refuse("Layout"); return }
+            }
             if !layoutState.inspectorDocked && overlay != .inspector { toggleInspector(nil) }
+        } else if inspector?.document.state.selectedLayerIDs.isEmpty == true {
+            if !isLayersVisible { toggleLayersSidebar(nil) }
         } else { showInspector(tab: .style) }
     }
     /// While the catalog is shown, the inspector request it overrides.
@@ -703,7 +708,9 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         if refresh || document.chatModel.composer.isEmpty || composerPresentation.subject == nil {
             composerPresentation.subject = StudioAskSubject(document: document, layout: layout)
         }
+        let alreadyOpen = composerPresentation.isPresented
         composerPresentation.showAndFocus()
+        if alreadyOpen { composerPresentation.checkProfile(for: document.chatModel) }
     }
 
     /// Mouse-down reaches the overlay before Ask fires. The second call must

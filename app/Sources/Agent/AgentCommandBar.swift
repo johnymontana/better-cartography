@@ -12,6 +12,25 @@ final class AgentComposerPresentation {
     var isPresented = false
     var isPage = false
     var alignLeading = false
+    private(set) var profile: LocalProfileStatus?
+    @ObservationIgnored private var check = UUID()
+
+    func checkProfile(for model: AgentChatModel) {
+        guard isPresented, model.checksProfileBeforeSend else { return }
+        let id = UUID()
+        check = id
+        profile = .checking
+        Task { @MainActor [weak self] in
+            let status = await LocalProfileStatus.read()
+            guard let self, self.isPresented, self.check == id else { return }
+            self.profile = status
+        }
+    }
+
+    func allowsRequest(_ model: AgentChatModel) -> Bool {
+        !model.checksProfileBeforeSend || !model.requiresInference || profile?.available == true ||
+            (!isPage && catalogQuery(model) != nil)
+    }
     var subject: StudioAskSubject?
     @ObservationIgnored var onDismiss: (() -> Void)?
     @ObservationIgnored var onRefresh: (() -> Void)?
@@ -43,7 +62,7 @@ final class AgentComposerPresentation {
         focusRequest &+= 1
     }
 
-    func hide() { isPresented = false; expandedInSmallCanvas = false }
+    func hide() { isPresented = false; expandedInSmallCanvas = false; check = UUID(); profile = nil }
 
     /// The catalog query of a "Find …"/"Add data …" draft, only while no
     /// assistant question is pending and the window can open the catalog.
@@ -158,8 +177,20 @@ struct AgentCanvasOverlay: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .coordinateSpace(name: "assistantCanvas")
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { event in
+                guard let host = (event.object as? NSWindow)?.windowController as? MapWindowController,
+                      host.composerPresentation === presentation else { return }
+                presentation.checkProfile(for: document.chatModel)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .localProfilesUpdated)) { _ in
+                presentation.checkProfile(for: document.chatModel)
+            }
+            .onChange(of: document.chatModel.busy) { _, busy in
+                if !busy { presentation.checkProfile(for: document.chatModel) }
+            }
             .onChange(of: presentation.isPresented) { _, visible in
-                if !visible { showsConversation = false }
+                if visible { presentation.checkProfile(for: document.chatModel) }
+                else { showsConversation = false }
             }
             .onChange(of: focused) { _, editing in
                 if !editing { presentation.expandedInSmallCanvas = false }
@@ -200,7 +231,7 @@ struct AgentCanvasOverlay: View {
         let stale = attached?.matches(document) == false
         let proposalConflict = document.proposalModel.requiredTargetsMismatch
         let conflict = proposalConflict || model.targetWarning != nil
-        let canStart = model.question != nil || (!stale && !conflict)
+        let canStart = model.question != nil || (!stale && !conflict && presentation.allowsRequest(model))
         return VStack(alignment: .leading, spacing: 4) {
             if presentation.isPresented {
                 HStack(spacing: 8) {
@@ -229,6 +260,28 @@ struct AgentCanvasOverlay: View {
                         .buttonStyle(.plain).accessibilityLabel("Dismiss Ask").help("Keep draft and return to the editor (Esc)")
                 }.font(.callout).padding(.horizontal, 10).padding(.vertical, 5)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                if let profile = presentation.profile, !model.busy, !conflict, !stale, !document.proposalModel.hasProposal {
+                    HStack(spacing: 8) {
+                        LocalProfileSummary(status: profile, compact: true)
+                        Spacer(minLength: 0)
+                        HStack(spacing: 5) {
+                            Button("Models…") {
+                                NSApp.sendAction(#selector(AppDelegate.showModels(_:)), to: nil, from: nil)
+                            }
+                            if !profile.available {
+                                Button(presentation.isPage ? "Page Inspector" :
+                                        (document.state.selectedLayerIDs.isEmpty ? "Choose Layer" : "Edit Style")) {
+                                    guard isCurrent(incarnation) else { return }
+                                    presentation.onDismiss?()
+                                    presentation.onInspect?()
+                                }
+                            }
+                            Button { presentation.checkProfile(for: model) } label: { Image(systemName: "arrow.clockwise") }
+                                .help("Check Again").accessibilityLabel("Check Again")
+                        }.controlSize(.small)
+                    }
+                    .padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                }
                 if let reply = model.latestAskReply, model.composer.isEmpty, !conflict, !stale {
                     Text(reply).font(.callout).lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -271,6 +324,7 @@ struct AgentCanvasOverlay: View {
                           attached == (model.includesSelection ? presentation.subject : nil),
                           attached?.matches(document) != false else { return }
                     if !presentation.isPage, presentation.submitCatalogRoute(model) { return }
+                    guard presentation.allowsRequest(model) else { return }
                     model.send(subject: attached)
                 },
                 onRemoveContext: model.canChangeIncludesSelection ? { if isCurrent(incarnation) { model.includesSelection = false } } : nil,
