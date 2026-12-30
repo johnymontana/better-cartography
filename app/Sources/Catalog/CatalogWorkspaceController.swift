@@ -57,6 +57,8 @@ final class CatalogWorkspaceController {
     /// catalog neither searches, plans nor renders its preview).
     func activate() {
         model.isActive = true
+        recipes.inventory.refresh(model.document)
+        recipes.refresh(area: model.areaKind)
         model.loadIndex()
         if model.page == nil { model.search() } else { model.documentChanged() }
         preview.activate(for: model.areaKind)

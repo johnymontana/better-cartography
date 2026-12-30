@@ -33,11 +33,15 @@ impl Engine {
     pub fn page_legend_add_native(
         &self,
         admission: std::sync::Arc<crate::NativeEditAdmission>,
+        expected_revision: u64,
         page_id: String,
         spec_json: String,
     ) -> Result<String, EngineError> {
         let spec: LegendSpec = serde_json::from_str(&spec_json).map_err(failed)?;
-        let record = self.with_native_edit(&admission, |s| s.add_legend(&page_id, spec))?;
+        let record = self.with_native_edit(&admission, |s| {
+            s.check_revision(Some(expected_revision))?;
+            s.add_legend(&page_id, spec)
+        })?;
         serde_json::to_string(&record).map_err(failed)
     }
 

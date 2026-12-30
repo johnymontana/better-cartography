@@ -33,10 +33,15 @@ struct LayerSourceSection: View {
     }
 
     var body: some View {
-        Group {
+        // An empty Group has no host to start the receipt lookup.
+        VStack(alignment: .leading, spacing: 0) {
             if let loaded, loaded.key == key {
                 if let report = loaded.report {
                     section(report)
+                } else if loaded.error == nil, let id = selectedLayerID ?? document.state.selectedLayerID,
+                          let layer = document.state.layers.first(where: { $0.id == id }),
+                          layer.kind != "terrain", layer.kind != "group" {
+                    LayerOfflineSection(document: document, layerID: id)
                 } else if let error = loaded.error {
                     VStack(alignment: .leading, spacing: 6) {
                         Divider()
@@ -48,42 +53,76 @@ struct LayerSourceSection: View {
                 }
             }
         }
-        .task(id: key) { load() }
+        .task(id: key) { await load() }
     }
 
-    private func load() {
+    private func load() async {
         copied = false
-        guard let key, let id = key.split(separator: "#").first.map(String.init) else {
+        guard let requested = key, let id = selectedLayerID ?? document.state.selectedLayerID else {
             loaded = nil
             return
         }
-        do {
-            let report = try document.engine.layerSource(layerId: id)
-                .map { try CatalogJSON.decode(CatalogLayerSourceReport.self, from: $0) }
-            loaded = Loaded(key: key, report: report)
-        } catch {
-            loaded = Loaded(key: key, error: CatalogText.message(error))
-        }
+        let engine = document.engine
+        let value = await Task.detached(priority: .userInitiated) {
+            do {
+                let report = try engine.layerSource(layerId: id)
+                    .map { try CatalogJSON.decode(CatalogLayerSourceReport.self, from: $0) }
+                return Loaded(key: requested, report: report)
+            } catch {
+                return Loaded(key: requested, error: CatalogText.message(error))
+            }
+        }.value
+        guard !Task.isCancelled, requested == key else { return }
+        loaded = value
     }
 
     private func section(_ report: CatalogLayerSourceReport) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Divider()
-            Text("Source").font(.headline)
-                .accessibilityAddTraits(.isHeader)
-            ForEach(Array(LayerSourceText.rows(report).enumerated()), id: \.offset) { _, row in
-                LabeledContent(row.0) {
-                    Text(row.1).multilineTextAlignment(.trailing).textSelection(.enabled)
-                }
-                .font(.callout)
+            StudioHeading("Source receipt")
+            let rows = LayerSourceText.rows(report)
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                StudioSourceRow(row.0, row.1)
             }
-            HStack {
-                Spacer()
+            let snapshot = report.snapshot
+            if let key = snapshot.featureKey {
+                StudioSourceRow("Feature key", key.column)
+                StudioSourceRow("Identity", "\(key.scope) · \(key.stability)")
+            }
+            if let detail = snapshot.requestedDetail { StudioSourceRow("Requested detail", detail) }
+            if let date = snapshot.licence.checkedOn { StudioSourceRow("Licence checked", CatalogText.date(date)) }
+            if !snapshot.resolvedAssets.isEmpty {
+                DisclosureGroup("Source assets (\(snapshot.resolvedAssets.count))") {
+                    ForEach(Array(snapshot.resolvedAssets.enumerated()), id: \.offset) { _, asset in
+                        let url = URL(string: asset.location)
+                        StudioSourceRow(url?.host ?? "Source", url?.lastPathComponent ?? "File")
+                        if let bytes = asset.bytes { StudioSourceRow("Size", CatalogText.bytes(bytes)) }
+                        if let hash = asset.sha256 { StudioSourceRow("SHA-256", hash) }
+                    }
+                }
+            }
+            if document.isLocked || document.state.isLocked(report.layerId) {
+                Text("Unlock the map and layer to refresh or prepare source files.").font(.caption)
+            }
+            if !report.snapshot.transformations.isEmpty {
+                DisclosureGroup("Transformations") {
+                    ForEach(Array(report.snapshot.transformations.enumerated()), id: \.offset) { _, step in
+                        Text(step).font(.callout).textSelection(.enabled)
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
                 // #360, board 16: preview a refresh of this snapshot.
+                let vector = document.state.layers.contains { $0.id == report.layerId && $0.kind == "vector" }
+                let supported = vector && report.snapshot.featureKey != nil
                 Button("Preview Refresh…") { refreshing = report }
                     .controlSize(.small)
-                    .disabled(document.isLocked)
-                    .help("Fetch the current snapshot of the same request and compare it before anything is replaced")
+                    .disabled(!supported || document.isLocked || document.state.isLocked(report.layerId))
+                    .help("Review the provider request before comparing source data")
+                if !supported {
+                    Text(vector ? "A stable feature key is required for refresh." : "Catalog refresh is available for keyed vector layers.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 let text = LayerSourceText.copyText(report)
                 Button(copied ? "Copied" : "Copy Attribution") {
                     guard let text else { return }
@@ -95,9 +134,10 @@ struct LayerSourceSection: View {
                 .disabled(text == nil)
                 .help(text == nil ? "No attribution given by the descriptor" : "Copy “\(text ?? "")”")
             }
-            LayerOfflineSection(document: document, layerID: report.layerId)
+            LayerOfflineSection(document: document, layerID: report.layerId,
+                                locations: snapshot.resolvedAssets.map(\.location), credential: snapshot.credential)
         }
-        .padding(12)
+        .padding(.vertical, 6)
         .sheet(item: $refreshing) { report in
             LayerRefreshSheet(document: document, report: report)
         }

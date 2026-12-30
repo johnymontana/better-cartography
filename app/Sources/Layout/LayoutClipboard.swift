@@ -10,6 +10,15 @@ enum LayoutClipboard {
     static let artwork = NSPasteboard.PasteboardType("com.bettercartography.art")
     static let svg = NSPasteboard.PasteboardType(UTType.svg.identifier)
 
+    static func publishSVG(_ svgData: Data, to board: NSPasteboard) -> Bool {
+        let item = NSPasteboardItem()
+        let vector = ExportOptions.pasteboardSvg(String(decoding: svgData, as: UTF8.self))
+        guard vector.hasPrefix("<svg"), item.setData(Data(vector.utf8), forType: svg),
+              item.setString(vector, forType: .string) else { return false }
+        board.clearContents()
+        return board.writeObjects([item])
+    }
+
     static func publish(_ payload: String, svgData: Data, png: Data, to board: NSPasteboard) -> Bool {
         let item = NSPasteboardItem()
         let data = Data(payload.utf8)
@@ -32,6 +41,12 @@ extension LayoutWorkspaceModel {
             && crop == nil && frameContents == nil && frameAnchorEditor == nil && artworkDialog == nil
     }
 
+    // A delayed parse or cut must never present or commit in another editor.
+    func cancelArtworkExchange() {
+        clipboardTask?.cancel()
+        svgImportTask?.cancel()
+    }
+
     private var clipboardReady: Bool { artworkInsertionReady && svgImportTask == nil }
 
     var canCopyArtwork: Bool {
@@ -44,14 +59,13 @@ extension LayoutWorkspaceModel {
 
     var canPasteArtwork: Bool {
         clipboardReady && clipboardTask == nil && !document.isLocked
-            && NSPasteboard.general.availableType(from: [LayoutClipboard.artwork, LayoutClipboard.svg]) != nil
     }
 
     /// Capture the selection and clipboard generation before rendering. A
     /// later Copy in another app or a replaced document wins the race.
     @discardableResult
-    func copyArtwork(cut: Bool, to board: NSPasteboard = .general) -> Task<Bool, Never>? {
-        guard canCopyArtwork, let origin = gestureOrigin() else { return nil }
+    func copyArtwork(cut: Bool, to board: NSPasteboard = .general, svgOnly: Bool = false) -> Task<Bool, Never>? {
+        guard !(svgOnly && cut), canCopyArtwork, let origin = gestureOrigin() else { return nil }
         guard !cut || canCutArtwork else {
             refuse("Unlock the document and selected artwork before cutting.")
             return nil
@@ -73,13 +87,16 @@ extension LayoutWorkspaceModel {
                     refuse("The clipboard changed while preparing the artwork. Copy again.")
                     return false
                 }
-                if cut && (!clipboardReady || document.isLocked || selectedPage?.id != origin.pageID
+                if (cut || svgOnly) && (!clipboardReady || (cut && document.isLocked) || selectedPage?.id != origin.pageID
                             || selection.items.map(\.id) != ids || engine.revision() != revision) {
-                    refuse("The selection changed. Select the artwork again before cutting.")
+                    refuse("The selection changed. Select the artwork again and retry.")
                     return false
                 }
-                guard LayoutClipboard.publish(payload, svgData: svg, png: png, to: board) else {
-                    refuse("Couldn’t put editable artwork on the clipboard. Nothing was removed.")
+                let published = svgOnly ? LayoutClipboard.publishSVG(svg, to: board)
+                    : LayoutClipboard.publish(payload, svgData: svg, png: png, to: board)
+                guard published else {
+                    refuse(svgOnly ? "Couldn’t copy this artwork as SVG." :
+                        "Couldn’t put editable artwork on the clipboard. Nothing was removed.")
                     return false
                 }
                 if cut {
@@ -102,7 +119,7 @@ extension LayoutWorkspaceModel {
 
     @discardableResult
     func pasteArtwork(inPlace: Bool, from board: NSPasteboard = .general,
-                      review: @escaping @MainActor (LayoutSVGReport) -> Bool = { $0.review() }) -> Bool {
+                      review: (@MainActor (LayoutSVGReport) -> Bool)? = nil) -> Bool {
         guard clipboardReady, clipboardTask == nil, !document.isLocked, let origin = gestureOrigin() else { return false }
         let generation = board.changeCount
         // Never fall back to an approximation when editable data is
@@ -114,7 +131,9 @@ extension LayoutWorkspaceModel {
                 return false
             }
             return reviewSVG(.clipboard(svg, inPlace: inPlace), origin: origin) { report in
-                board.changeCount == generation && review(report) && board.changeCount == generation
+                let placement = inPlace ? "Paste in Place · SVG origin at the page origin." : "Paste · SVG origin at 12 pt from the top and left."
+                return board.changeCount == generation && (review?(report) ?? report.review(placement: placement))
+                    && board.changeCount == generation
             } != nil
         }
         guard let data = board.data(forType: LayoutClipboard.artwork), data.count <= 16 * 1024 * 1024,
@@ -144,8 +163,18 @@ extension LayoutWorkspaceModel {
 /// their field editors handle their own shortcuts before the window.
 extension MapWindowController {
     var clipboardModel: LayoutWorkspaceModel? {
-        guard isLayoutVisible, window?.attachedSheet == nil, !(window?.firstResponder is NSTextView) else { return nil }
+        guard isLayoutVisible, studio.mode != .proof, let window, window.attachedSheet == nil,
+              !(window.firstResponder is NSTextView) else { return nil }
         return layoutWorkspace?.model
+    }
+
+    // Resolve the command on this responder chain. A second window for
+    // the same document can have a different active workspace.
+    @objc(copyAsSVG:) func copyArtworkOrMapAsSVG(_ sender: Any?) {
+        guard studio.mode != .proof, let window, window.attachedSheet == nil,
+              !(window.firstResponder is NSTextView) else { return }
+        if isLayoutVisible { clipboardModel?.copyArtwork(cut: false, svgOnly: true) }
+        else if allowsCanvasTool { (document as? MapDocument)?.copyAsSVG(sender) }
     }
 
     @objc(copy:) func copyLayoutArtwork(_ sender: Any?) { clipboardModel?.copyArtwork(cut: false) }
