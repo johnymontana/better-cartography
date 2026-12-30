@@ -13,10 +13,11 @@ final class RecordingCatalogClient: CatalogEngineClient {
     private let failPlans: Bool
     private let sceneReply: String?
     private let planProfile: String?
-    init(engine: Engine = Engine(), failPlans: Bool = false, sceneReply: String? = nil, planProfile: String? = nil) {
+    init(engine: Engine = Engine(), failPlans: Bool = false, sceneReply: String? = nil,
+         planProfile: String? = nil, sceneResponse: String? = nil) {
         self.engine = engine
         self.failPlans = failPlans
-        self.sceneReply = sceneReply
+        self.sceneReply = sceneReply ?? sceneResponse
         self.planProfile = planProfile
     }
     var calls: [Call] { recorded.withLock { $0 } }
@@ -338,6 +339,12 @@ struct CatalogSearchModelTests {
         await model.settle()
         #expect(model.visibleHits.map(\.datasetId) == ["hydrosheds.rivers-na", "hydrosheds.basins-na-06", "hydrosheds.lakes"])
         #expect(model.canAdd)
+        let river = try #require(model.plan)
+        model.browse(.projectFolder)
+        #expect(!model.canAdd)
+        model.leaveProjectFolder()
+        #expect(model.collection == .hydrosheds && model.hydroRegion == .na)
+        #expect(model.plan == river && model.canAdd)
         #expect(model.page?.total == 3 && !model.canLoadNextPage)
         model.select("hydrosheds.basins-na-06")
         model.chooseHydro(.na, level: "12")
@@ -517,6 +524,24 @@ struct CatalogSearchModelTests {
         await model.settle()
         #expect(model.add() == "job-1")
         #expect(launcher.planIds == [plan.planId])
+    }
+
+    @Test func projectFolderSuspendsProviderActionsWithoutClearingInputs() async throws {
+        let client = RecordingCatalogClient()
+        let (model, document) = model(client)
+        defer { document.close() }
+        model.query = "buildings"
+        model.search()
+        await model.settle()
+        model.select("overture.buildings")
+        await model.settle()
+        let id = try #require(model.plan?.planId)
+        let calls = client.calls.count
+        model.browse(.projectFolder)
+        #expect(!model.canAdd && model.add() == nil)
+        model.leaveProjectFolder()
+        #expect(model.query == "buildings" && model.collection == .suggested)
+        #expect(model.plan?.planId == id && client.calls.count == calls)
     }
 
     @Test func pagingAppendsMatchingRowsAndKeepsSelection() async throws {

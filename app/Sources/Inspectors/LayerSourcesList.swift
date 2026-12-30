@@ -25,7 +25,7 @@ struct LayerSourcesList: View {
                         ForEach(sources, id: \.id) { layer in
                             if let source = layer.source {
                                 Button {
-                                    state.selectedLayerIDs = [layer.id]
+                                    document.inspectStudioSource(layer.id)
                                 } label: {
                                     HStack(spacing: 6) {
                                         Image(systemName: "arrow.down.circle")

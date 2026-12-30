@@ -342,6 +342,13 @@ struct MapShellTests {
         #expect(field.undoManager === typing && document.engine.revision() == revision)
         typing.undo()
         #expect(field.string == "-" && window.firstResponder === field)
+        for tab in [MapInspectorTab.history, .data, .brief] {
+            controller.showInspector(tab: tab)
+            try await settle(inspector.view)
+            #expect(inspector.presentedTabs == [tab])
+            #expect(field.string == "-" && field.undoManager === typing)
+            #expect(document.chatModel.mapBrief == nil)
+        }
         controller.showAssistant(nil)
         try await settle(inspector.view)
         #expect(document.chatModel === chat && inspector.selectedTab == .assistant)

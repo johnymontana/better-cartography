@@ -5,6 +5,24 @@ fn fixture() -> PathBuf {
 }
 
 #[test]
+fn workbook_index_does_not_depend_on_valid_column_headings() {
+    let stop = AtomicBool::new(false);
+    let options = TableRead {
+        worksheet: Some("Two headings".into()),
+        range: Some("B2:C5".into()),
+        header_row: Some(2),
+        ..Default::default()
+    };
+    assert!(LocalFile::inspect_with(&fixture(), Some(&options), &stop).is_err());
+    assert_eq!(
+        LocalFile::worksheet_names(&fixture(), &stop).unwrap(),
+        ["Counts", "Duplicate keys", "Corrections", "Two headings"]
+    );
+    stop.store(true, std::sync::atomic::Ordering::Release);
+    assert!(LocalFile::worksheet_names(&fixture(), &stop).is_err());
+}
+
+#[test]
 fn workbook_cells_keep_identifiers_and_only_cached_results() {
     let stop = AtomicBool::new(false);
     let file = LocalFile::inspect(&fixture(), &stop).unwrap();
