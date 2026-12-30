@@ -10,7 +10,11 @@ private struct DataExportSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Export Geographic Data").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            Text("Uses the selected layers’ stored geometry. Map styling and displacement do not move exported coordinates.")
+            Text("Stored feature coordinates exclude style and displacement. Review row counts, coordinates and fields before export.")
+            if model.draft.format == "csv", model.draft.csv == "attributes" {
+                Label("Attributes only. This CSV omits geometry.", systemImage: "tablecells")
+                    .foregroundStyle(.secondary)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     options.disabled(busy)
@@ -41,7 +45,8 @@ private struct DataExportSheet: View {
                     .disabled(busy || model.review == nil || !model.accepted)
             }
         }
-        .frame(width: 604, height: 556).padding(20)
+        .frame(width: 604, height: max(280, min(556, (model.document.windowForSheet?.contentLayoutRect.height ?? 650) - 104)))
+        .padding(20)
         .onAppear { model.load() }
         .onDisappear { model.cancel() }
         .interactiveDismissDisabled(model.publishing)
@@ -79,7 +84,10 @@ private struct DataExportLayerEditor: View {
     @Binding var layer: DataExportDraft.Layer
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("\(layer.title) · \(layer.count) rows").font(.headline)
+            Text("\(layer.title) · \(layer.count) source rows").font(.headline)
+            Text(layer.ids.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?
+                "All rows requested" : "Only the listed feature IDs. Review to verify the count.")
+                .foregroundStyle(.secondary)
             TextField("Output name", text: $layer.name)
             TextField("Row IDs", text: $layer.ids, prompt: Text("All rows"))
             Text("Use comma-separated feature IDs or leave blank for all rows.").font(.caption)

@@ -29,6 +29,35 @@ struct MapExportAdapterTests {
         #expect(directory == URL(fileURLWithPath: "/tmp/recovery"))
     }
 
+    @MainActor
+    @Test func deliveryScaleUsesPhysicalPointsAndStatesFormatLoss() throws {
+        let engine = Engine()
+        try engine.setViewExtent(extent: .init(minX: 0, minY: 0, maxX: 400, maxY: 200))
+        let runner = ExportRunner(engine: engine, documentName: "Route", directory: nil,
+                                  canvasSize: CGSize(width: 600, height: 300), preflight: {})
+        runner.select(format: .svg)
+        runner.options = ExportOptions.defaults(for: .svg, canvasSize: CGSize(width: 600, height: 300))
+        runner.options.requirePhysicalSvg(canvasSize: CGSize(width: 600, height: 300))
+        runner.options.customWidthMm = 100
+        runner.options.customHeightMm = 50
+        for dpi in [150.0, 600.0] {
+            runner.options.dpi = dpi
+            let layout = try #require(runner.layout)
+            let scale = try #require(runner.unitsPerPageUnit)
+            #expect(abs(scale - 400 / layout.pageWidthPoints) < 1e-9)
+            #expect(runner.outputBounds == layout.extent)
+        }
+        runner.options.outlineText = true
+        #expect(runner.fidelity.contains("outlines"))
+        runner.options.outlineText = false
+        #expect(runner.fidelity.contains("fonts"))
+        #expect(runner.fidelity.contains("embedded"))
+        runner.options.linkImages = true
+        #expect(runner.fidelity.contains("linked images"))
+        #expect(!runner.fidelity.contains("embedded"))
+        runner.select(format: .png)
+        #expect(runner.fidelity.contains("pixels"))
+    }
     @Test func physicalSvgUsesSharedLayoutAndKeepsFootprintAcrossDpi() throws {
         var options = ExportOptions.defaults(for: .svg, canvasSize: CGSize(width: 800, height: 400))
         options.requirePhysicalSvg(canvasSize: CGSize(width: 800, height: 400))

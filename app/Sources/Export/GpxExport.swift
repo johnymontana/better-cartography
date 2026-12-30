@@ -168,6 +168,8 @@ private struct GpxExportSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Export GPX").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Text("Stored geometry in WGS 84. Map displacement and styling stay in the document.")
+                .font(.callout).foregroundStyle(.secondary)
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     if let source = model.schema {
@@ -192,7 +194,8 @@ private struct GpxExportSheet: View {
                     .disabled(model.request.isLoading || model.review == nil)
             }
         }
-        .padding(20).frame(width: 560, height: 600)
+        .padding(20)
+        .frame(width: 560, height: max(320, min(600, (model.document.windowForSheet?.contentLayoutRect.height ?? 650) - 64)))
         .onAppear { model.load() }
         .onDisappear { model.cancel() }
         .interactiveDismissDisabled(model.writing)

@@ -23,6 +23,7 @@ final class ExportRunner {
         case recovery(message: String, files: [URL], directory: URL?)
     }
 
+    var formHeight: CGFloat = 480
     var options: ExportOptions {
         didSet { if options.format == oldValue.format { options.remember() } }
     }
@@ -37,6 +38,8 @@ final class ExportRunner {
     var customExtent: ViewExtent
     /// The view, as the project stores it.
     private(set) var viewExtent: ViewExtent
+    private(set) var mapCRS: String
+    private(set) var mapRevision: UInt64
     /// Every layer's extent (`Engine.dataExtent`), or `nil` without data.
     private(set) var allLayersExtent: ViewExtent?
     private var allLayersLoading = false
@@ -67,6 +70,8 @@ final class ExportRunner {
     init(engine: Engine, documentName: String, directory: URL?, canvasSize: CGSize,
          preflight: @escaping @MainActor () throws -> Void) {
         self.engine = engine
+        mapCRS = engine.crs()
+        mapRevision = engine.revision()
         self.documentName = documentName
         self.directory = directory
         self.canvasSize = canvasSize
@@ -120,8 +125,34 @@ final class ExportRunner {
     /// Map units per pixel (or, for SVG, per point) of the export.
     var unitsPerPageUnit: Double? {
         guard let extent = exportExtent else { return nil }
+        if usesBoundedExport {
+            guard let layout else { return nil }
+            if options.format == .svg {
+                return (layout.extent.maxX - layout.extent.minX) / layout.pageWidthPoints
+            }
+            return layout.pixelWidthMapUnits
+        }
         let size = pageSize
         return ExportOptions.unitsPerPageUnit(extent: extent, width: size.width, height: size.height)
+    }
+
+    /// The fitted footprint includes the padding added to preserve aspect.
+    var outputBounds: ViewExtent? {
+        if usesBoundedExport { return layout?.extent }
+        guard let box = exportExtent, unitsPerPageUnit != nil else { return nil }
+        return fitViewExtent(extent: box, width: Double(pageSize.width), height: Double(pageSize.height))
+    }
+
+    var fidelity: String {
+        switch options.format {
+        case .svg:
+            let text = options.outlineText ? "Text is converted to outlines." : "Editable text depends on matching fonts."
+            let images = options.linkImages ? "Keep linked images beside the SVG." : "Raster content stays embedded as pixels."
+            return text + " " + images
+        case .png: return "Style and lettering become pixels. PNG keeps transparency when selected."
+        case .tiff: return "Georeferenced pixels preserve placement. Features are flattened."
+        case .jpeg: return "Lossy compression flattens lettering and artwork onto an opaque background."
+        }
     }
 
     /// Why the options or the extent cannot be exported, or `nil`.
@@ -283,6 +314,8 @@ final class ExportRunner {
             terrainLayers = engine.listLayers().filter { $0.kind == "terrain" }
             if hasTerrain { options.requirePhysicalSvg(canvasSize: canvasSize) }
             let coordinates = try coordinatesForCapture()
+            mapCRS = engine.crs()
+            mapRevision = engine.revision()
             if let problem { phase = .editing(message: problem); return }
             if usesBoundedExport {
                 try runMap(to: url, context: coordinates.context, mode: coordinates.mode, extent: coordinates.extent)

@@ -10,14 +10,25 @@ struct ExportSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Export Map").font(.headline)
+            HStack(alignment: .firstTextBaseline) {
+                Label("Export Map", systemImage: "map").font(.headline)
+                Spacer()
+                Text("\(runner.mapCRS) · Rev. \(runner.mapRevision)").foregroundStyle(.secondary)
+            }
             switch runner.phase {
             case let .editing(message):
                 ScrollView {
-                    ExportOptionsForm(runner: runner)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Map artwork includes committed displacement. To keep feature coordinates, use File → Export Geographic Data or Export GPX. For PDF, export a Layout page.")
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        ExportOptionsForm(runner: runner)
+                        Divider()
+                        Label(runner.fidelity, systemImage: runner.options.format.isRaster ? "square.grid.3x3" : "point.topleft.down.to.point.bottomright.curvepath")
+                            .font(.callout).fixedSize(horizontal: false, vertical: true)
+                    }.padding(.trailing, 8)
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: 520)
+                .frame(height: runner.formHeight)
                 if let message {
                     TerrainDiagnosticsView(messages: [message], maximumHeight: 140)
                 }
@@ -141,6 +152,14 @@ private struct ExportOptionsForm: View {
             }
             .accessibilityElement(children: .contain)
         }
+        if let bounds = runner.outputBounds {
+            LabeledContent("Output bounds") {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("X  " + range(bounds.minX, bounds.maxX))
+                    Text("Y  " + range(bounds.minY, bounds.maxY))
+                }.monospacedDigit().textSelection(.enabled)
+            }
+        }
         LabeledContent(options.format.isRaster ? "Pixel size" : "Point size") {
             Text(pixelSizeText).monospacedDigit().foregroundStyle(.secondary)
                 .help("Map units per \(options.format.isRaster ? "pixel" : "point") once the extent is fitted to the page")
@@ -155,14 +174,17 @@ private struct ExportOptionsForm: View {
             .accessibilityIdentifier("export-extent-\(title)")
     }
 
+    private func range(_ low: Double, _ high: Double) -> String {
+        [low, high].map { $0.formatted(.number.precision(.significantDigits(1...10)).grouping(.never)) }
+            .joined(separator: " … ")
+    }
+
     private var pixelSizeText: String {
         if let layout = runner.layout {
             let format = FloatingPointFormatStyle<Double>.number.precision(.significantDigits(1...6))
             if options.format.isRaster {
                 return "1 px = \(layout.pixelWidthMapUnits.formatted(format)) × \(layout.pixelHeightMapUnits.formatted(format)) map units"
             }
-            let units = (layout.extent.maxX - layout.extent.minX) / layout.pageWidthPoints
-            return "1 pt = \(units.formatted(format)) map units"
         }
         guard let units = runner.unitsPerPageUnit else { return "—" }
         let unit = options.format.isRaster ? "px" : "pt"

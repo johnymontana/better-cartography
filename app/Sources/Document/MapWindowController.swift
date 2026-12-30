@@ -945,7 +945,10 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
             return clipboardModel?.canPasteArtwork == true
         }
         if item.action == #selector(exportPages(_:)) { return canExportPages }
-        if item.action == #selector(exportMap(_:)) { return canExportMapOrPages }
+        if item.action == #selector(exportMap(_:)) {
+            item.title = fileExportRoute == .map ? "Export Map…" : "Export Pages…"
+            return canExportMapOrPages
+        }
         if item.action == #selector(askAssistant(_:)) || item.action == #selector(showAssistant(_:)) {
             return acceptsAsk
         }
