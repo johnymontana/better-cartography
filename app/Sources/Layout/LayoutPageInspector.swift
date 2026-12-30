@@ -53,6 +53,13 @@ struct LayoutPageInspector: View {
                     if let item = model.selectedFurniture {
                         StudioFurnitureInspector(model: model, item: item).id(item.id)
                     }
+                    if model.selection.items.count == 1, let item = model.selection.items.first,
+                       item.kind == .path || item.kind.isShape {
+                        ArtworkAppearanceInspector(model: model, item: item).id(item.id)
+                        if item.graphicStyle == nil {
+                            LayoutStrokeInspector(model: model, item: item).id(item.id)
+                        }
+                    }
                     pageSection(page)
                     marginsSection(page)
                     Section {
@@ -75,11 +82,6 @@ struct LayoutPageInspector: View {
                     // #874: one selected image shows its box, crop and resolution.
                     if let item = model.selectedImageItem, let image = model.imageRecord(item.id) {
                         LayoutImageInspector(model: model, image: image)
-                    }
-                    if model.selection.items.count == 1, let item = model.selection.items.first,
-                       item.kind == .path || item.kind.isShape {
-                        ArtworkAppearanceInspector(model: model, item: item).id(item.id)
-                        LayoutStrokeInspector(model: model, item: item).id(item.id)
                     }
                     if model.selectedFrameItem == nil, model.selectedImageItem == nil, model.selectedLegend == nil,
                        model.selectedFurniture == nil {
