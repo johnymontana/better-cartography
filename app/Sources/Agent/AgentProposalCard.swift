@@ -8,23 +8,32 @@ struct AgentProposalOverlay: View {
     @Bindable var model: AgentProposalModel
     @State private var compareSizes = false
     var bottomInset: CGFloat = 0
+    @State private var confirming: ProposalRefreshReview?
     var body: some View {
         if model.hasCard {
             ZStack(alignment: .bottomTrailing) {
                 if let image = model.image {
-                    Image(nsImage: image).resizable().aspectRatio(contentMode: model.record?.isLayout == true ? .fit : .fill).clipped()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Color.clear.overlay {
+                        Image(nsImage: image).resizable().aspectRatio(contentMode: model.record?.isLayout == true ? .fit : .fill)
+                    }.clipped()
                         .contentShape(Rectangle()).onTapGesture { model.showCard() }
                         .accessibilityLabel(model.record?.isLayout == true
                             ? (model.showingAfter ? "Proposed page " + model.selectedVariant : "Original page")
                             : (model.showingAfter ? "Proposed map, not applied" : "Map before proposal"))
                 }
                 VStack(alignment: .trailing, spacing: 8) {
-                    Button(model.badge) { model.showCard() }
-                        .buttonStyle(.bordered).accessibilityHint("Show the proposal card")
+                    if !model.isCardVisible {
+                        Button(model.hasProposal ? "Resume proposal" : model.badge, systemImage: "rectangle.on.rectangle") {
+                            model.showCard()
+                        }
+                        .buttonStyle(.bordered).accessibilityHint(model.badge)
+                    }
                     if model.isCardVisible, let record = model.record {
                         CartoFloatingCard(title: record.title, subtitle: model.badge) {
-                            Text(record.rationale).font(.callout).lineLimit(4).help(record.rationale)
+                            let steps = record.displayedSteps(model.selectedVariant)
+                            let count = AgentProposalRecord.targets(of: steps).count
+                            Text("\(count) \(count == 1 ? "target" : "targets") · \(steps.count) \(steps.count == 1 ? "step" : "steps")")
+                                .font(.caption.weight(.medium)).foregroundStyle(.secondary)
                             HStack {
                                 if model.hasProposal {
                                     CartoBeforeAfterControl(selection: Binding(
@@ -32,7 +41,9 @@ struct AgentProposalOverlay: View {
                                         set: { model.showingAfter = $0 == .after }), isEnabled: model.hasComparison && !model.isBusy)
                                 }
                                 Spacer()
-                                Button("Hide", systemImage: "xmark") { model.hideCard() }.labelStyle(.iconOnly)
+                                Button(model.hasProposal ? "Park" : "Hide", systemImage: "xmark") { model.hideCard() }
+                                    .labelStyle(.titleOnly).controlSize(.small).disabled(model.applying)
+                                    .help("Return to the map without discarding this review")
                             }
                             if model.hasComparison, !record.isLayout, !model.comparesVariants,
                                let before = model.beforeImage, let after = model.afterImage {
@@ -41,51 +52,76 @@ struct AgentProposalOverlay: View {
                                         AgentMapScaleComparison(before: before, after: after, targets: record.targets.sorted())
                                     }
                             }
-                            if model.hasComparison, model.comparesVariants,
-                               let a = model.afterImage, let b = model.alternativeImage {
-                                HStack(spacing: 10) {
-                                    treatment("A", a)
-                                    treatment("B", b)
-                                }.disabled(model.isBusy)
-                            }
                             ScrollView {
-                                if model.hasAppliedCard, let status = model.status {
-                                    VStack(alignment: .leading, spacing: 8) {
-                                        if status.record.steps.count == 1, status.record.steps.first?.operation == "terrain.pipeline.set" {
-                                            Button("Check relief") { Task { await model.checkRelief() } }
-                                                .disabled(model.isBusy)
-                                        }
-                                        ForEach(status.rows) { row in
-                                            VStack(alignment: .leading, spacing: 4) {
-                                                CartoProposalChangeTable(changes: [CartoProposalChange(id: String(row.rowID), label: AgentProposalRecord.layoutLabel(row.path) ?? row.path,
-                                                    before: row.before.stringValue ?? row.before.jsonText,
-                                                    after: row.after?.stringValue ?? row.after?.jsonText ?? "Unchanged")])
-                                                HStack {
-                                                    Text(row.revertState == "conflict" ? "Keep current — later edit conflicts" : row.revertState.capitalized).font(.caption)
-                                                    Spacer()
-                                                    Button("Revert change") { Task { await model.revert(rowID: row.rowID) } }
-                                                        .disabled(model.isBusy || row.revertState != "available")
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text(record.rationale).font(.callout).fixedSize(horizontal: false, vertical: true)
+                                    if model.hasComparison, model.comparesVariants,
+                                       let a = model.afterImage, let b = model.alternativeImage {
+                                        HStack(spacing: 10) {
+                                            treatment("A", a)
+                                            treatment("B", b)
+                                        }.disabled(model.isBusy)
+                                    }
+                                    if model.hasAppliedCard, let status = model.status {
+                                        VStack(alignment: .leading, spacing: 8) {
+                                            if status.record.steps.count == 1, status.record.steps.first?.operation == "terrain.pipeline.set" {
+                                                Button("Check relief") { Task { await model.checkRelief() } }
+                                                    .disabled(model.isBusy)
+                                            }
+                                            ForEach(status.rows) { row in
+                                                VStack(alignment: .leading, spacing: 4) {
+                                                    CartoProposalChangeTable(changes: [CartoProposalChange(id: String(row.rowID), label: AgentProposalRecord.layoutLabel(row.path) ?? row.path,
+                                                        before: row.before.stringValue ?? row.before.jsonText,
+                                                        after: row.after?.stringValue ?? row.after?.jsonText ??
+                                                            (row.operation == "label.override.remove" && row.before != .null ? "Removed" : "Unchanged"))])
+                                                    HStack {
+                                                        Text(row.revertState == "conflict" ? "Keep current — later edit conflicts" : row.revertState.capitalized).font(.caption)
+                                                        Spacer()
+                                                        Button("Revert change") { Task { await model.revert(rowID: row.rowID) } }
+                                                            .disabled(model.isBusy || row.revertState != "available")
+                                                    }
                                                 }
                                             }
                                         }
+                                    } else {
+                                        CartoProposalChangeTable(changes: model.shownChanges.map {
+                                            CartoProposalChange(id: $0.id, label: $0.label, before: $0.before, after: $0.after)
+                                        })
                                     }
-                                } else {
-                                    CartoProposalChangeTable(changes: model.shownChanges.map {
-                                        CartoProposalChange(id: $0.id, label: $0.label, before: $0.before, after: $0.after)
-                                    })
                                 }
-                            }.frame(maxHeight: 160)
-                            if model.isBusy { ProgressView("Updating preview and change status…").controlSize(.small) }
+                            }.frame(minHeight: 44, maxHeight: 190)
+                            if model.isBusy { ProgressView(model.applying ? "Applying proposal…" : "Updating preview and change status…").controlSize(.small) }
+                            if model.locked && model.hasProposal {
+                                Label("Unlock the document to apply.", systemImage: "lock").font(.callout)
+                            }
                             if let message = model.message { Text(message).font(.callout).lineLimit(3).foregroundStyle(.secondary).accessibilityLabel(message).help(message) }
                             HStack {
                                 if model.hasProposal {
                                     Button("Discard") { Task { await model.discard() } }.disabled(model.isBusy)
-                                    Button("Re-prepare") { Task { await model.reprepare() } }.disabled(model.isBusy)
+                                    Button("Re-prepare") {
+                                        if let review = model.refreshReview, review.requiresDecision {
+                                            confirming = review
+                                        } else {
+                                            let review = model.refreshReview
+                                            Task { await model.reprepare(confirming: review) }
+                                        }
+                                    }
+                                    .disabled(model.isBusy || model.requiredTargetsMismatch ||
+                                              (model.isOutOfDate && model.refreshReview?.replay == nil))
+                                    .confirmationDialog("Review the changes", isPresented: Binding(
+                                        get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+                                        presenting: confirming) { review in
+                                            Button("Prepare Another Preview") {
+                                                Task { await model.reprepare(confirming: review) }
+                                            }
+                                            Button("Keep My Edit", role: .cancel) {}
+                                        } message: { review in Text(review.summary) }
                                     if !model.hasComparison && !model.isOutOfDate {
                                         Button("Retry preview") { model.refreshStatus() }.disabled(model.isBusy)
                                     }
                                     Spacer()
-                                    Button(model.applyTitle) { Task { await model.apply() } }.buttonStyle(.borderedProminent)
+                                    let review = model.review
+                                    Button(model.applyTitle) { Task { await model.apply(review: review) } }.buttonStyle(.borderedProminent)
                                         .disabled(!model.canApply)
                                 } else {
                                     Button("Refresh status") { model.refreshStatus() }.disabled(model.isBusy)
@@ -93,11 +129,13 @@ struct AgentProposalOverlay: View {
                             }
                         }.onExitCommand { model.hideCard() }
                     }
-                }.padding(12).padding(.bottom, bottomInset)
-                    .background(GeometryReader { proxy in Color.clear.preference(key: ProposalInteractionBounds.self, value: proxy.frame(in: .named("proposalOverlay"))) })
+                }
+                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("proposalOverlay")) }) { bounds in
+                    model.interactionBounds = bounds
+                }
+                .padding(12).padding(.bottom, bottomInset)
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                 .coordinateSpace(name: "proposalOverlay")
-                .onPreferenceChange(ProposalInteractionBounds.self) { model.interactionBounds = $0 }
         }
     }
 
@@ -120,9 +158,4 @@ struct AgentProposalOverlay: View {
         .accessibilityLabel("Review treatment " + id)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
-}
-
-private struct ProposalInteractionBounds: PreferenceKey {
-    static let defaultValue = CGRect.zero
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
 }
