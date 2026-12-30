@@ -1728,6 +1728,13 @@ impl JobRegistry {
         self.register(JobSpec::export_to(operation_id, path, request))
     }
 
+    /// Whether this open registry holds the job. Native Activity observes
+    /// these records only. Do not fall back to a journal or copy results.
+    pub fn contains_local_job(&self, id: &JobId) -> bool {
+        let table = self.shared.lock();
+        !table.closed && table.jobs.contains_key(id)
+    }
+
     /// This registry's record of `id`, else another process's journaled one.
     pub fn record(&self, id: &str) -> Option<JobRecord> {
         let journal = {
