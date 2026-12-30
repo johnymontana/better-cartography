@@ -1,0 +1,1 @@
+Inspect files from Layers, a Finder drop on the Workbench map, Project Folder or File. Review package layers and worksheets before importing, see what is copied or linked, and undo a reviewed import in one step.
