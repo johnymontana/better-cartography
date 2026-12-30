@@ -284,9 +284,6 @@ struct Journey {
         try await projectionSkill(sample, controller: controller, window: window)
         try await riverWeight(sample, controller: controller, window: window)
         try await missingTown(sample, controller: controller, window: window)
-        try await colorKeys()
-        try await colorProof()
-        window.makeKeyAndOrderFront(nil)
         try await mapTypography(sample, controller: controller, window: window)
         try await visualHierarchy(sample, controller: controller, window: window)
         try await mapSymbols()
@@ -300,6 +297,9 @@ struct Journey {
         try await measureFeatures()
         window.makeKeyAndOrderFront(nil)
         window.setContentSize(initialSize)
+        try await colorKeys()
+        try await colorProof()
+        window.makeKeyAndOrderFront(nil)
 
         do {
             // Inspect a real bundled product with no live provider contact.
