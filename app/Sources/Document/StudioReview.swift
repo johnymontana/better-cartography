@@ -3,53 +3,195 @@ import CartoEngine
 import MetalKit
 import SwiftUI
 
-/// Preview the editor's committed subject. There is no synthetic page, alternate
-/// session or editable responder in this view. Keep the original target ID so
-/// removal cannot silently substitute the next page in the document.
+/// The parked editor remains the only owner of page selection, frame
+/// contents and Undo. Proof navigation is transient to this window.
 struct StudioReview: View {
     let model: LayoutWorkspaceModel
-    let pageID: String?
-    let canvasSize: CGSize
+    let session: StudioProofSession
     let renderer: StudioMapRenderer
+    let close: () -> Void
+    let create: (LayoutPagePreset, Bool) -> Void
+    @GestureState private var dragging = false
+    @State private var creating = false
+    @State private var paper = LayoutPagePreset.a4
+    @State private var landscape = false
+
     private var document: MapDocument { model.document }
+    private var pageError: String? { session.layoutAvailable ? model.pageListError : nil }
+    private var pages: [LayoutPageSummary] { session.layoutAvailable ? model.pages : [] }
+    private var page: LayoutPageSummary? { pages.first { $0.id == session.pageID } }
+    private var hasArtwork: Bool { page != nil || (session.pageID == nil && !document.state.layers.isEmpty) }
+    private var subject: String {
+        guard session.pageID != nil else { return "Map review" }
+        guard let page else { return "Page unavailable" }
+        return "\(page.index + 1) · \(page.name)"
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            ZStack {
-                Color(white: 0.26)
-                if let pageID {
-                    if let request = model.drawRequest, request.page.id == pageID {
-                        StudioPagePreview(engine: document.engine, request: request)
-                            .id(request.sceneKey)
-                    } else {
-                        ContentUnavailableView("Page unavailable", systemImage: "doc.badge.ellipsis",
-                            description: Text("Return to Workbench to choose a page."))
-                    }
-                } else if document.state.layers.isEmpty {
-                    ContentUnavailableView("No layers to review", systemImage: "map",
-                        description: Text("Use Add Data to bring layers into this map."))
-                } else {
-                    StudioMapArtwork(document: document, size: canvasSize, renderer: renderer)
-                        .id(document.state.refreshGeneration)
-                        .padding(28)
+            HStack(spacing: 10) {
+                Button(action: close) {
+                    Label(session.origin.title, systemImage: "chevron.backward")
                 }
+                .fixedSize()
+                .help("Return to \(session.origin.title)")
+                Divider().frame(height: 14)
+                Text(document.displayName).lineLimit(1).truncationMode(.middle)
+                Image(systemName: "chevron.forward").font(.caption).foregroundStyle(.tertiary)
+                navigator
+                if let frame = session.frame, session.entryPage == session.pageID, page != nil, !frame.isEmpty {
+                    let current = model.selectedPage?.id == page?.id
+                        ? model.pageItems.first { $0.id == frame && $0.kind == .frame } : nil
+                    Label(current?.name ?? "Frame unavailable", systemImage: "viewfinder").lineLimit(1)
+                        .help("Frame " + frame)
+                }
+                Spacer(minLength: 6)
+                Text("Rev. \(document.state.revision)").monospacedDigit().foregroundStyle(.secondary)
+                    .fixedSize()
+            }
+            .padding(.horizontal, 14).padding(.vertical, 9).background(.bar)
+            ZStack {
+                Color(white: 0.28)
+                preview
             }
             .environment(\.colorScheme, .dark)
-            HStack(spacing: 10) {
-                if let pageID {
-                    Label(model.selectedPage?.id == pageID ? model.selectedPage?.name ?? "Page" : "Page unavailable",
-                          systemImage: "doc")
-                } else {
-                    Label("Map review", systemImage: "map")
-                    Divider().frame(height: 12)
-                    Text(document.state.layers.count == 1 ? "1 layer" : "\(document.state.layers.count) layers").foregroundStyle(.secondary)
-                }
-                Spacer()
-                Label("Read-only preview", systemImage: "eye").foregroundStyle(.secondary)
+            .contentShape(Rectangle())
+            .clipped()
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { session.size = $0 }
+            .simultaneousGesture(pan)
+            .onChange(of: dragging) {
+                if !dragging { session.cancelPan(); session.endPan() }
             }
-            .font(.callout)
-            .padding(.horizontal, 16).padding(.vertical, 8)
-            .background(.bar)
+            HStack(spacing: 10) {
+                Button { session.zoom(false, page: page) } label: { Label("Zoom Out", systemImage: "minus.magnifyingglass") }
+                    .labelStyle(.iconOnly).disabled(!session.canNavigate(-1, model: model))
+                Button { session.fit() } label: { Text("Fit").frame(minWidth: 22) }
+                    .disabled(!session.canNavigate(0, model: model))
+                Text(percent).monospacedDigit().frame(minWidth: 44)
+                Button { session.zoom(true, page: page) } label: { Label("Zoom In", systemImage: "plus.magnifyingglass") }
+                    .labelStyle(.iconOnly).disabled(!session.canNavigate(1, model: model))
+                Menu("Region") {
+                    Button("Top Left") { inspect(0.25, 0.25) }
+                    Button("Top Right") { inspect(0.75, 0.25) }
+                    Button("Center") { inspect(0.5, 0.5) }
+                    Button("Bottom Left") { inspect(0.25, 0.75) }
+                    Button("Bottom Right") { inspect(0.75, 0.75) }
+                }
+                .fixedSize().disabled(!hasArtwork)
+                Spacer(minLength: 6)
+                ViewThatFits(in: .horizontal) {
+                    Text(detail).fixedSize().foregroundStyle(.secondary)
+                    Text("Read-only").fixedSize()
+                }
+                if session.pageID == nil && pageError == nil {
+                    Button("Create Page…") { creating = true }
+                        .disabled(!session.layoutAvailable)
+                        .help(session.layoutAvailable ? "Choose a paper size and enter Layout" : "Enable Show Layout workspace in Settings.")
+                        .popover(isPresented: $creating) { createPage }
+                }
+            }
+            .font(.callout).padding(.horizontal, 14).padding(.vertical, 9).background(.bar)
+        }
+        .controlSize(.small)
+        .onChange(of: session.layoutAvailable) { if !session.layoutAvailable { creating = false } }
+    }
+
+    private var navigator: some View {
+        Menu {
+            Button { session.choose(nil) } label: {
+                Label("Map review", systemImage: session.pageID == nil ? "checkmark" : "map")
+            }
+            Divider()
+            if pageError != nil {
+                Text("Pages unavailable. Reopen the document to try again.")
+            } else if pages.isEmpty {
+                Text(session.layoutAvailable ? "Create a page to review sheets" : "Enable Layout in Settings to review sheets")
+            }
+            ForEach(pages) { sheet in
+                Button { session.choose(sheet.id) } label: {
+                    Label("\(sheet.index + 1) · \(sheet.name)", systemImage: session.pageID == sheet.id ? "checkmark" : "doc")
+                }
+            }
+        } label: {
+            Text(subject).fontWeight(.medium).lineLimit(1)
+        }
+        .frame(minWidth: 106, idealWidth: 180, maxWidth: 240).layoutPriority(1)
+        .accessibilityLabel("Review subject").accessibilityValue(subject)
+    }
+
+    private var createPage: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Create Page").font(.headline)
+            Text("Adds a blank page and opens Layout. Your map stays in this document.")
+                .fixedSize(horizontal: false, vertical: true)
+            Picker("Paper", selection: $paper) {
+                ForEach(LayoutPagePreset.allCases) { Text("\($0.name) · \($0.caption)").tag($0) }
+            }
+            Toggle("Landscape", isOn: $landscape)
+            HStack {
+                Button("Cancel") { creating = false }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Create Page") {
+                    creating = false
+                    create(paper, landscape)
+                }.keyboardShortcut(.defaultAction)
+            }
+        }.padding(16).frame(width: 320).controlSize(.regular)
+    }
+
+    private var detail: String {
+        if let page {
+            return "\(model.unit.label(page.width)) × \(model.unit.label(page.height)) · \(model.unit.label(page.bleedPt)) bleed · Read-only"
+        }
+        if pageError != nil { return "Pages unavailable · Reopen the document to retry" }
+        if session.pageID != nil { return "Sheet unavailable · Choose a different sheet" }
+        if !session.layoutAvailable { return "Show Layout in Settings for page tools" }
+        return pages.isEmpty ? "Read-only · Create a page for print review" : "Map only · Choose a sheet for print review"
+    }
+    private var percent: String {
+        guard hasArtwork else { return "—" }
+        if let page { return session.pageCamera.percentText(page, in: session.size) }
+        return "\(Int(session.mapCamera.zoom * 100)) %"
+    }
+
+    private func inspect(_ x: Double, _ y: Double) {
+        session.inspect(CGPoint(x: x, y: y), page: page)
+    }
+
+    private var pan: some Gesture {
+        DragGesture(minimumDistance: 3)
+            .updating($dragging) { _, active, _ in active = true }
+            .onChanged { session.pan(by: $0.translation, page: page) }
+            .onEnded { _ in session.endPan() }
+    }
+
+    @ViewBuilder private var preview: some View {
+        if let page {
+            let plates = session.plates
+            let request = model.proofRequest(page: page, camera: session.pageCamera, plates: plates)
+            let target = plates.request(request)
+            ZStack {
+                if !plates.enabled || request.plates != nil {
+                    StudioPagePreview(engine: document.engine, request: request)
+                        .id(request.sceneKey)
+                } else if let failure = plates.failure {
+                    ContentUnavailableView("Separations unavailable", systemImage: "printer",
+                                           description: Text(failure))
+                } else {
+                    ProgressView("Preparing separations…")
+                }
+            }
+            .task(id: target) { await plates.refresh(target, engine: document.engine) }
+        } else if session.pageID != nil {
+            ContentUnavailableView("Page unavailable", systemImage: "doc.badge.ellipsis",
+                description: Text(pageError ?? "Choose another sheet or return to the editor."))
+        } else if document.state.layers.isEmpty {
+            ContentUnavailableView("No layers to review", systemImage: "map",
+                description: Text(pageError ?? "Return to the editor to add data, or choose a sheet if available."))
+        } else {
+            StudioMapArtwork(document: document, size: session.mapSize, renderer: renderer, camera: session.mapCamera)
+                .id(document.state.refreshGeneration)
+                .padding(28)
         }
     }
 }
@@ -67,13 +209,19 @@ private struct StudioMapArtwork: View {
     let document: MapDocument
     let size: CGSize
     let renderer: StudioMapRenderer
+    private struct Input: Equatable {
+        let camera: ProofMapCamera
+        let retry: Int
+    }
+    let camera: ProofMapCamera
     @State private var image: NSImage?
+    @State private var rendered: ProofMapCamera?
     @State private var problem: String?
     @State private var retry = 0
 
     var body: some View {
         ZStack {
-            if let image {
+            if let image, rendered == camera {
                 StudioMapImage(image: image)
                     .aspectRatio(image.size.width / image.size.height, contentMode: .fit)
                     .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
@@ -90,7 +238,11 @@ private struct StudioMapArtwork: View {
                 ProgressView("Rendering map…")
             }
         }
-        .task(id: retry) {
+        .task(id: Input(camera: camera, retry: retry)) {
+            image = nil
+            if camera.zoom != 1 {
+                do { try await Task.sleep(for: .milliseconds(75)) } catch { return }
+            }
             problem = nil
             let engine = document.engine, revision = engine.revision()
             let owner = engine.documentLifecycleControl()
@@ -98,7 +250,8 @@ private struct StudioMapArtwork: View {
             let scale = 1024 / max(1, size.width, size.height)
             let w = UInt32(max(1, (size.width * scale).rounded()))
             let h = UInt32(max(1, (size.height * scale).rounded()))
-            let extent = document.state.extent
+            let fitted = fitViewExtent(extent: document.state.extent, width: Double(w), height: Double(h))
+            let extent = camera.region(fitted)
             let result: Result<Data, Error>
             do {
                 result = .success(try await renderer.render(engine: engine, width: w, height: h, extent: extent))
@@ -108,6 +261,7 @@ private struct StudioMapArtwork: View {
             else { problem = "The map changed while rendering."; return }
             do {
                 image = NSImage(data: try result.get())
+                rendered = camera
                 if image == nil { problem = "The preview image could not be opened." }
             } catch { problem = error.localizedDescription }
         }
@@ -129,7 +283,7 @@ private struct StudioMapImage: NSViewRepresentable {
     func updateNSView(_ view: NSImageView, context: Context) { view.image = image }
 }
 
-private struct StudioPagePreview: View {
+struct StudioPagePreview: View {
     let engine: Engine
     let request: LayoutPageDrawRequest
     @State private var problem: String?
@@ -145,7 +299,7 @@ private struct StudioPagePreview: View {
             }
         } else {
             Canvas { context, size in
-                if let geometry = LayoutPasteboard.fit.geometry(request.page, in: size) {
+                if let geometry = request.pasteboard.geometry(request.page, in: size) {
                     LayoutPageCanvas.drawPaper(&context, geometry: geometry)
                 }
             }
@@ -184,8 +338,6 @@ private struct StudioPageArtwork: NSViewRepresentable {
     }
 
     func updateNSView(_ view: MTKView, context: Context) {
-        context.coordinator.request = LayoutPageDrawRequest(page: request.page, pasteboard: .fit,
-            generation: request.generation, mapGeneration: request.mapGeneration, proof: request.proof,
-            plates: request.plates)
+        context.coordinator.request = request
     }
 }

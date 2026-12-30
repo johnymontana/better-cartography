@@ -1,0 +1,1 @@
+- Review the Osborne Fire Finder on the page trim, check chart units before insertion and keep changes to the reviewed frame or profile.
