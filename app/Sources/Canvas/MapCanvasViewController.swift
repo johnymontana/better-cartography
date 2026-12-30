@@ -728,6 +728,7 @@ final class MapCanvasViewController: NSViewController {
     }
 
     @IBAction func zoomToFit(_ sender: Any?) {
+        if studioWindow?.routeProofZoom(0) == true { return }
         if let owner = studioWindow, !owner.allowsViewportCommand || owner.isLayoutVisible { return }
         guard !document.proposalModel.hasComparison else { resetComparisonViewport(); return }
         do {
@@ -777,12 +778,14 @@ final class MapCanvasViewController: NSViewController {
     }
 
     @IBAction func zoomIn(_ sender: Any?) {
+        if studioWindow?.routeProofZoom(1) == true { return }
         if let owner = studioWindow, !owner.allowsViewportCommand || owner.isLayoutVisible { return }
         zoom(factor: 0.5, at: CGPoint(x: view.bounds.midX, y: view.bounds.midY))
         commitExtent(actionName: "Zoom In")
     }
 
     @IBAction func zoomOut(_ sender: Any?) {
+        if studioWindow?.routeProofZoom(-1) == true { return }
         if let owner = studioWindow, !owner.allowsViewportCommand || owner.isLayoutVisible { return }
         zoom(factor: 2.0, at: CGPoint(x: view.bounds.midX, y: view.bounds.midY))
         commitExtent(actionName: "Zoom Out")
