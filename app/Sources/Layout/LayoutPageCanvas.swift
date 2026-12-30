@@ -115,6 +115,8 @@ struct LayoutPageCanvas: View {
             if let session = model.returnToPrint, let check = session.check, !check.review.owner.isClosed() {
                 HStack {
                     Button("Return to Preflight") { model.resumePreflight() }
+                        .keyboardShortcut("j", modifiers: [.command, .option])
+                        .help("Return to the reviewed finding (⌥⌘J)")
                     Text(check.finding?.message ?? "Recheck the current document.").lineLimit(1)
                     Spacer()
                     Button { model.returnToPrint = nil } label: {

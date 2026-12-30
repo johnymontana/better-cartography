@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 mod layout;
 pub use layout::PageDetail;
 pub(crate) use layout::ProofPage;
+pub(crate) use layout::shadow as layout_shadow;
 #[cfg(test)]
 mod layout_tests;
 mod retry;
@@ -639,11 +640,16 @@ impl Session {
             extent: Some(extent),
             ..crate::RasterExportOptions::default().into()
         };
+        // Each read owns a fresh cancellation token on the shared process
+        // budget. Stopping one read must not poison the proposal retained
+        // for retry, or a later Apply after a successful new preview.
+        let read = MapExportControl::preview()?;
+        debug_assert!(read.terrain().same_budget(p.control.terrain()));
         let maps = if p.page.is_some() {
             None
         } else {
             let capture = |s: &Session| {
-                s.capture_map_preview(map, &p.control).map(|capture| {
+                s.capture_map_preview(map, &read).map(|capture| {
                     capture.with_url_resolver(crate::terrain::local_only_url_resolver())
                 })
             };
@@ -652,10 +658,11 @@ impl Session {
         let agent = self.active_agent_run();
         let cancel = agent
             .as_ref()
-            .map(|a| a.track_read_cancellation(p.control.terrain().cancellation_token()))
+            .map(|a| a.track_read_cancellation(read.terrain().cancellation_token()))
             .transpose()?;
         drop(p);
         Ok(ProposalPreviewInvocation {
+            read,
             active,
             maps,
             options,
@@ -846,6 +853,7 @@ impl Session {
                 preview_options.width,
                 preview_options.height,
                 p.control.terrain(),
+                None,
             )?
         } else {
             current
@@ -1001,6 +1009,9 @@ impl Session {
         }
         let mut warnings = completed.before.warnings.clone();
         warnings.extend(completed.after.warnings.clone());
+        if let Some(alternative) = &completed.alternative {
+            warnings.extend(alternative.warnings.iter().cloned());
+        }
         let preview = ProposalPreview {
             record: p.record.clone().expect("staged record"),
             width: completed.options.width,
@@ -1105,6 +1116,7 @@ impl ProposalSession {
 }
 /// Immutable pair of captures; SQL and encoding run outside Engine.session.
 pub struct ProposalPreviewInvocation {
+    read: MapExportControl,
     active: Arc<Mutex<ProposalSession>>,
     maps: Option<Box<(MapExportCapture, MapExportCapture)>>,
     options: ProposalPreviewOptions,
@@ -1145,7 +1157,7 @@ impl ProposalPreviewInvocation {
                     .active
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                layout::PageComparison::capture(&p)?
+                layout::PageComparison::capture(&p, self.read.terrain())?
             };
             comparison.render(&self.options)?
         };

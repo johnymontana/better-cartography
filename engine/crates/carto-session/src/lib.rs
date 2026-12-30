@@ -12311,7 +12311,9 @@ pub use export_presets::{PdfxReport, PdfxRequest, PdfxStandard};
 mod page_canvas;
 pub use carto_render::separations::Region as PlateRegion;
 pub use carto_render::separations::Separations;
-pub use page_canvas::{MAX_PAGE_CANVAS_ZOOM, PageScene, PlateCanvas, SeparationJob};
+pub use page_canvas::{
+    MAX_PAGE_CANVAS_ZOOM, PageScene, PlateCanvas, PrintPageCapture, SeparationJob,
+};
 // Frame overrides and the locator frame (#859).
 pub use art::{ADD_LOCATOR_FRAME, FrameOverrideRow, FrameOverrides};
 // Graticules and projected grids of a map frame (#872).

@@ -125,6 +125,18 @@ struct StudioTreatments: View {
     }
 
     var body: some View {
+        // Applying verifies the original inputs against Final pixels on a
+        // worker. Avoid asking the session for comparison state while it owns
+        // the edit, and keep a second Apply out of the accessibility tree.
+        if proposal.applying {
+            ProgressView("Checking the selected treatment…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            comparisonContent
+        }
+    }
+
+    private var comparisonContent: some View {
         HStack(spacing: 0) {
             ZStack {
                 Color(white: 0.28)
@@ -139,7 +151,13 @@ struct StudioTreatments: View {
                 } else if available {
                     overview
                 } else if proposal.isBusy {
-                    ProgressView("Preparing treatments…")
+                    VStack(spacing: 12) {
+                        ProgressView(proposal.stoppingTitle ? "Stopping preview…" : "Preparing treatments…")
+                        if proposal.canStopTitle {
+                            Button("Stop Preview") { proposal.stopTitlePreview() }
+                                .help("Stop preparing this title comparison without changing the page")
+                        }
+                    }
                 } else if proposal.hasProposal {
                     ContentUnavailableView("Comparison unavailable", systemImage: "doc.on.doc",
                         description: Text(attached ? proposal.message ?? "Check the revision or resume the comparison."
@@ -285,6 +303,8 @@ struct StudioTreatments: View {
                 Spacer()
                 if attached && !shown.isCardVisible {
                     Button("Resume") { shown.showCard() }
+                } else if attached && !available && shown.manualTitle != nil && !shown.isOutOfDate {
+                    Button("Retry Preview") { shown.refreshStatus() }
                 } else if attached && original {
                     Button("Keep Original") { Task { await shown.discard() } }
                 } else if attached {

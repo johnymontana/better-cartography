@@ -28,6 +28,9 @@ final class StudioProofSession {
     private var previousOverprint = false
     var check: StudioPreflight?
     var showPreflight = false
+    // One immutable print capture follows this visit and is released
+    // when leaving Print Review, even if the inspector remains visible.
+    var printCapture: StudioPrintCapture?
     var proofPair = false
     var inspectDocument = false
     var vision = StudioVision.normal
@@ -36,6 +39,7 @@ final class StudioProofSession {
         guard printReview else { return }
         endPan()
         printReview = false
+        printCapture = nil
         inspectDocument = false
         proofPair = false
         vision = .normal
@@ -156,15 +160,16 @@ final class StudioProofSession {
     }
 
     /// Top-left origin, fractions of trim or original map extent.
-    func inspect(_ point: CGPoint, page: LayoutPageSummary?) {
+    func inspect(_ point: CGPoint, page: LayoutPageSummary?, preserveZoom: Bool = false) {
         if let page, page.id == pageID, let fit = LayoutPageGeometry.fit(page, in: size) {
-            let scale = min(LayoutPasteboard.zoomRange.upperBound,
-                            max(LayoutPasteboard.zoomRange.lowerBound, fit.scale * 3))
+            let defaultScale = min(LayoutPasteboard.zoomRange.upperBound,
+                                   max(LayoutPasteboard.zoomRange.lowerBound, fit.scale * 3))
+            let scale = preserveZoom ? (pageCamera.zoom ?? defaultScale) : defaultScale
             pageCamera = LayoutPasteboard(zoom: scale,
                 pan: CGSize(width: (0.5 - point.x) * page.width * scale,
                             height: (0.5 - point.y) * page.height * scale))
         } else if pageID == nil {
-            mapCamera = ProofMapCamera(zoom: 3, center: point)
+            mapCamera = ProofMapCamera(zoom: preserveZoom && mapCamera.zoom > 1 ? mapCamera.zoom : 3, center: point)
         }
     }
 }

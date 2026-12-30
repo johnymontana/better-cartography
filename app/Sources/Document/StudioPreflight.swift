@@ -134,6 +134,12 @@ extension LayoutWorkspaceModel {
             locatePreflight(target)
         }
         if source { host.manageLinkedImages(nil) }
+        else if let window = host.window, window.isKeyWindow {
+            let destination = target.type == "document" ? "Document" : selectedPage?.name ?? "Layout"
+            NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [
+                .announcement: "\(finding.code). \(destination). Press Option Command J to return to Preflight.",
+                .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        }
     }
 }
 struct StudioPrintInspector: View {
@@ -224,14 +230,14 @@ private struct StudioPreflightPanel: View {
         let warnings = rows.filter { $0.severity == "warning" }.count
         let scope = report.page_ids.map(pageName).joined(separator: ", ")
         VStack(alignment: .leading, spacing: 5) {
-            Text("\(report.page_ids.count) pages · Rev. \(report.preflight.revision)").font(.headline)
+            Text("^[\(report.page_ids.count) page](inflect: true) · Rev. \(report.preflight.revision)").font(.headline)
             Text(scope).foregroundStyle(.secondary).textSelection(.enabled)
             if let profile = report.settings.preset.profile {
                 Text("Requested profile · " + (profile.reference ?? profile.type.replacingOccurrences(of: "_", with: " ")))
             }
             HStack {
                 Label("\(errors) blocking", systemImage: "xmark.octagon")
-                Label("\(warnings) warnings", systemImage: "exclamationmark.triangle")
+                Label("^[\(warnings) warning](inflect: true)", systemImage: "exclamationmark.triangle")
             }.monospacedDigit()
             if let gate = report.gate {
                 Text(gate).foregroundStyle(.secondary)
@@ -259,6 +265,8 @@ private struct StudioPreflightPanel: View {
                     Text("\(i + 1) of \(rows.count) · \(rows[i].code)").tag(i)
                 }
             }.labelsHidden()
+            .accessibilityLabel("Preflight finding")
+            .accessibilityValue("\(row + 1) of \(rows.count), \(finding.code), \(accepted ? "accepted" : finding.severity)")
             Button { check.select(row + 1) } label: {
                 Label("Next finding", systemImage: "chevron.right").labelStyle(.iconOnly)
             }.keyboardShortcut("]", modifiers: [.command, .option]).disabled(row + 1 == rows.count)
@@ -284,6 +292,9 @@ private struct StudioPreflightPanel: View {
             }
             HStack {
                 Button("Locate") { model.locateForPrint(session, source: false) }
+                    .keyboardShortcut("j", modifiers: [.command, .option])
+                    .accessibilityLabel("Locate \(finding.severity) \(finding.code)")
+                    .help("Locate this finding. Use ⌥⌘J again to return to Preflight.")
                 if let id = finding.target.pageID, id != session.pageID {
                     Button("Preview page") { session.choose(id) }
                 }
@@ -311,6 +322,13 @@ private struct StudioPreflightPanel: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+        .onChange(of: row, initial: true) {
+            guard let window = model.studioPrintWindow?.window, window.isKeyWindow else { return }
+            let page = finding.target.pageID.map(pageName) ?? "Document"
+            NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [
+                .announcement: "\(row + 1) of \(rows.count), \(accepted ? "accepted" : finding.severity) \(finding.code). \(page). \(finding.message)",
+                .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        }
         .background(color.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(color.opacity(0.5)))
         .disabled(check.acting)
