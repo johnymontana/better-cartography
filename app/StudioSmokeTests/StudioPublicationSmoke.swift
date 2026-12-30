@@ -2,7 +2,6 @@
 import AppKit
 import CartoAgent
 import CartoEngine
-import MetalKit
 import SwiftUI
 import XCTest
 @testable import BetterCartography
@@ -221,17 +220,8 @@ extension StudioSmokeTests {
             proof.printCapture?.key.revision == engine.revision()
         }
         try await ui.settle()
-        // An admitted scene alone is insufficient. Each visible proof must
-        // have submitted real artwork, including when the first GPU lease
-        // was still in flight as the second pane attempted to draw.
-        func printedPanes(_ view: NSView) -> Int {
-            guard !view.isHidden else { return 0 }
-            if let metal = view as? MTKView, let page = metal.delegate as? LayoutPageRenderer,
-               page.request?.plates != nil, page.presentedArtwork { return 1 }
-            return view.subviews.reduce(0) { $0 + printedPanes($1) }
-        }
         let content = try XCTUnwrap(ui.window.contentView)
-        try await wait("Both print panes") { printedPanes(content) == 2 }
+        try await wait("Both print panes") { StudioSample.printedPanes(content) == 2 }
         try await ui.capture("publication-preflight")
         host.exportMap(nil)
         try await wait("Export") { ui.window.attachedSheet != nil }

@@ -380,6 +380,9 @@ private struct StudioMapImage: NSViewRepresentable {
 struct StudioPagePreview: View {
     let engine: Engine
     let request: LayoutPageDrawRequest
+    var allowReducedProof = false
+    @Environment(\.displayScale) private var backing
+    @State private var reduced = false
     @State private var problem: String?
 
     var body: some View {
@@ -389,7 +392,10 @@ struct StudioPagePreview: View {
             } description: {
                 Text(problem)
             } actions: {
-                Button("Try Again") { self.problem = nil }
+                Button("Try Again") {
+                    reduced = false
+                    self.problem = nil
+                }
             }
         } else {
             Canvas { context, size in
@@ -397,8 +403,31 @@ struct StudioPagePreview: View {
                     LayoutPageCanvas.drawPaper(&context, geometry: geometry)
                 }
             }
-            StudioPageArtwork(engine: engine, request: request) { problem = $0 }
+            GeometryReader { bounds in
+                let factor = backing / 2
+                let size = CGSize(width: max(1, (bounds.size.width * factor).rounded()),
+                                  height: max(1, (bounds.size.height * factor).rounded()))
+                StudioPageArtwork(engine: engine, request: request, pixels: reduced ? size : nil) { message in
+                    // A clipped sheet can exceed the allowance on its own,
+                    // even after the GPU fence. Reduce only the proof drawable.
+                    if allowReducedProof, !reduced, message.contains("terrain memory budget exceeded") ||
+                        message.contains("terrain canvas submission allowance exhausted") {
+                        reduced = true
+                    } else {
+                        problem = message
+                    }
+                }
+                .id(reduced)
                 .accessibilityLabel("Page preview, \(request.page.name)")
+            }
+            .overlay(alignment: .bottom) {
+                if reduced {
+                    Button("Reduced preview · Retry full resolution") { reduced = false }
+                        .controlSize(.small)
+                        .help("Memory is limited. Export resolution is unchanged.")
+                        .padding(.bottom, 4)
+                }
+            }
         }
     }
 }
@@ -409,6 +438,7 @@ private struct StudioPageArtwork: NSViewRepresentable {
     let engine: Engine
     let request: LayoutPageDrawRequest
 
+    let pixels: CGSize?
     let onFailure: (String) -> Void
 
     func makeCoordinator() -> LayoutPageRenderer {
@@ -432,6 +462,10 @@ private struct StudioPageArtwork: NSViewRepresentable {
     }
 
     func updateNSView(_ view: MTKView, context: Context) {
+        if let pixels {
+            view.autoResizeDrawable = false
+            if view.drawableSize != pixels { view.drawableSize = pixels }
+        }
         context.coordinator.request = request
     }
 }

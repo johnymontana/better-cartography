@@ -80,7 +80,7 @@ struct StudioSheetProof: View {
         return HStack(spacing: 12) {
             if pair || session.inspectDocument {
                 pane("Document colors", size: size) {
-                    StudioPagePreview(engine: engine, request: request.documentColors.displaying(capture.original))
+                    StudioPagePreview(engine: engine, request: request.documentColors.displaying(capture.original), allowReducedProof: true)
                 }
             }
             if pair || !session.inspectDocument {
@@ -96,7 +96,7 @@ struct StudioSheetProof: View {
                                 .padding()
                         }
                     } else {
-                        StudioPagePreview(engine: engine, request: request.displaying(capture.original))
+                        StudioPagePreview(engine: engine, request: request.displaying(capture.original), allowReducedProof: true)
                     }
                 }
             }
