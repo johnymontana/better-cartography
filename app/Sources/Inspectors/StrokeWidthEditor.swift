@@ -1,0 +1,217 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
+import SwiftUI
+
+/// A sheet owns one pass in one document revision. A result can only be
+/// submitted for the exact input that produced it, even during debounce.
+@MainActor @Observable
+final class StrokeWidthReview: Identifiable {
+    enum Scope { case layer, name, selection }
+    struct Input: Equatable {
+        var scope = Scope.layer
+        var width = ""
+        var name = ""
+
+        // Swift String equality normalizes Unicode. DuckDB compares the
+        // stored spelling, so changing normalization must invalidate review.
+        static func == (left: Self, right: Self) -> Bool {
+            left.scope == right.scope && left.width == right.width && left.name.utf8.elementsEqual(right.name.utf8)
+        }
+
+        func target(confirmed: Set<Int64>) -> StrokeTarget? {
+            switch scope {
+            case .layer: .layer
+            case .name: .byName(name: name)
+            case .selection: confirmed.isEmpty ? nil : .selection(ids: confirmed.sorted())
+            }
+        }
+    }
+
+    private let document: MapDocument
+    private let history: DocumentLifecycleControl
+    private let revision: UInt64
+    private let style: StyleRules
+    private let layerID: String
+    let layerName: String
+    let rule: Int
+    let pass: Int
+    let selected: Set<Int64>
+    let currentWidth: String
+    let initialPoints: Double?
+    var unchanged: Bool {
+        guard let initialPoints else { return false }
+        return Double(input.width.trimmingCharacters(in: .whitespacesAndNewlines)) == initialPoints
+    }
+    var input = Input()
+    private var result: (Input, StrokeWidthPreview)?
+    private var failure: (Input, String)?
+
+    init(document: MapDocument, layerID: String, layerName: String, style: StyleRules,
+         rule: Int, pass: Int, width: NumberValue) {
+        self.document = document
+        self.layerID = layerID
+        self.layerName = layerName
+        self.style = style
+        self.rule = rule
+        self.pass = pass
+        history = document.engine.documentLifecycleControl()
+        revision = document.engine.revision()
+        selected = Self.confirmed(document, layerID)
+        let summary = document.state.tableSummary
+        initialPoints = width.constantValue
+        if case .constant(let points) = width {
+            currentWidth = "\(points) pt"
+            input.width = String(points)
+        } else {
+            currentWidth = "Expression"
+        }
+        if summary?.layerID == layerID { input.name = summary?.sharedName ?? "" }
+    }
+
+    private static func confirmed(_ document: MapDocument, _ layerID: String) -> Set<Int64> {
+        let state = document.state
+        guard state.selectedFeatureLayerID == layerID, let table = state.tableSummary,
+              table.layerID == layerID, table.confirmedIDs == state.selectedFeatureIDs,
+              table.revision == state.revision, table.incarnation == document.engine.documentLifecycleControl().incarnationId()
+        else { return [] }
+        return table.confirmedIDs
+    }
+
+    private var changed: Bool {
+        let state = document.state
+        return state.selectedLayerID != layerID || state.isLocked(layerID) || state.revision != revision ||
+            (input.scope == .selection && selected != Self.confirmed(document, layerID))
+    }
+
+    var preview: StrokeWidthPreview? {
+        guard !changed, let result, result.0 == input, error == nil else { return nil }
+        return result.1
+    }
+
+    var error: String? {
+        if changed { return "The map or selection changed. Close this sheet and review the current stroke." }
+        if let failure, failure.0 == input { return failure.1 }
+        return nil
+    }
+
+    func check() async {
+        let request = input
+        result = nil
+        failure = nil
+        guard let target = request.target(confirmed: selected) else {
+            failure = (request, "Select rows in the attribute table, then reopen Scope Width.")
+            return
+        }
+        guard let points = Double(request.width.trimmingCharacters(in: .whitespacesAndNewlines)), points.isFinite else {
+            failure = (request, "Enter a numeric width in points.")
+            return
+        }
+        do {
+            try await Task.sleep(for: .milliseconds(160))
+            guard request == input, !changed else { return }
+            let engine = document.engine
+            let response = try await Task.detached(priority: .userInitiated) { [style, layerID, revision, history, rule, pass] in
+                guard !history.isClosed(), engine.documentLifecycleControl().incarnationId() == history.incarnationId(),
+                      try engine.styleRules(layerId: layerID) == style else { return nil as StrokeWidthPreview? }
+                return try engine.planStrokeWidth(layerId: layerID, revision: revision, rule: UInt32(rule),
+                                                  pass: UInt32(pass), target: target, width: points)
+            }.value
+            guard !Task.isCancelled, request == input else { return }
+            if let response { result = (request, response) }
+            else { failure = (request, "The rule changed. Reopen Scope Width to review it.") }
+        } catch {
+            guard !Task.isCancelled, request == input else { return }
+            failure = (request, tableErrorMessage(error))
+        }
+    }
+
+    func apply() -> Bool {
+        guard let preview, !unchanged, document.engine.documentLifecycleControl().incarnationId() == history.incarnationId() else {
+            failure = (input, "Review the current rule and selection again.")
+            return false
+        }
+        let ok = document.performScopedEngineEdit("Change Scoped Stroke Width", expectedHistory: history,
+            onError: { self.failure = (self.input, tableErrorMessage($0)) }) { engine, admission in
+                try engine.applyStrokeWidthNative(admission: admission, reviewed: preview.reviewed)
+            }
+        if !ok && failure == nil { failure = (input, "The stroke is unchanged.") }
+        return ok
+    }
+}
+
+struct StrokeWidthEditor: View {
+    @Bindable var review: StrokeWidthReview
+    let close: () -> Void
+    @FocusState private var editingWidth: Bool
+
+    /// Suggest a name only when the complete filtered result agrees.
+    /// The session still counts exact matches over the whole layer.
+    static func sharedName(columns: [ColumnInfo], rows: [AttributeRow], total: Int64, filtered: Bool) -> String? {
+        guard filtered, total == rows.count, let first = rows.first,
+              let index = columns.firstIndex(where: { $0.name.lowercased() == "name" }),
+              first.cells.indices.contains(index), case let .text(name) = first.cells[index], !name.isEmpty,
+              rows.allSatisfy({ row in
+                  guard row.cells.indices.contains(index), case let .text(value) = row.cells[index] else { return false }
+                  return name.utf8.elementsEqual(value.utf8)
+              }) else { return nil }
+        return name
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Stroke width").font(.title2.weight(.semibold))
+                Text("\(review.layerName)   ·   Rule \(review.rule + 1)   ·   Pass \(review.pass + 1)   ·   \(review.currentWidth)")
+                    .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            Picker("Apply to", selection: $review.input.scope) {
+                Text("Whole Layer").tag(StrokeWidthReview.Scope.layer)
+                Text("By Name").tag(StrokeWidthReview.Scope.name)
+                Text("Selected (\(review.selected.count))").tag(StrokeWidthReview.Scope.selection)
+            }.pickerStyle(.segmented).labelsHidden()
+            if review.input.scope == .name {
+                HStack {
+                    Text("Exact name").frame(width: 78, alignment: .leading)
+                    TextField("Exact name", text: $review.input.name).textFieldStyle(.roundedBorder)
+                }
+            }
+            HStack {
+                Text("New width").frame(width: 78, alignment: .leading)
+                TextField("New width", text: $review.input.width).textFieldStyle(.roundedBorder)
+                    .frame(width: 84).focused($editingWidth)
+                Text("pt").foregroundStyle(.secondary)
+                Spacer()
+                if let preview = review.preview {
+                    Text("\(preview.matched) of \(preview.total) features").fontWeight(.semibold).monospacedDigit()
+                }
+            }
+            GroupBox {
+                VStack(alignment: .leading, spacing: 5) {
+                    if let error = review.error {
+                        Label("Review required", systemImage: "exclamationmark.triangle").fontWeight(.medium)
+                        ScrollView { Text(error).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                    } else if let preview = review.preview {
+                        Text(preview.key).foregroundStyle(.secondary)
+                        ScrollView {
+                            Text(preview.expression).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    } else {
+                        Text("Checking features…").foregroundStyle(.secondary)
+                    }
+                }.frame(maxWidth: .infinity, minHeight: 72, maxHeight: 86, alignment: .topLeading).padding(4)
+            }
+            Text("Table filters only change which rows you see. For a custom condition, edit Width in SQL mode in Style.")
+                .foregroundStyle(.secondary).font(.callout).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Cancel", action: close).keyboardShortcut(.cancelAction)
+                Button("Apply Width") { if review.apply() { close() } }
+                    .keyboardShortcut(.defaultAction).disabled(review.preview == nil || review.unchanged)
+            }
+        }
+        .padding(20).frame(width: 462)
+        .onAppear { editingWidth = true }
+        .task(id: review.input) { await review.check() }
+    }
+}
