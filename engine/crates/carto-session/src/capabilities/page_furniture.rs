@@ -140,7 +140,10 @@ pub(super) const ROWS: &[Capability] = &[
                 "Engine.page_scale_bar_add_native",
             ],
             cli: &["art add scale-bar"],
-            native: &[],
+            native: &[
+                "MapWindowController.addScaleBar",
+                "LayoutWorkspaceModel.addFurniture",
+            ],
         },
     },
     Capability {
@@ -169,7 +172,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.scale_bar_get"],
             ffi: &["Engine.page_scale_bar_get"],
             cli: &["art get"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.readFurniture"],
         },
     },
     Capability {
@@ -235,7 +238,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "Engine.page_scale_bar_set_native",
             ],
             cli: &["art set"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.patchFurniture"],
         },
     },
 ];
@@ -360,7 +363,10 @@ pub(super) const NORTH_ROWS: &[Capability] = &[
                 "Engine.page_north_arrow_add_native",
             ],
             cli: &["art add north-arrow"],
-            native: &[],
+            native: &[
+                "MapWindowController.addNorthArrow",
+                "LayoutWorkspaceModel.addFurniture",
+            ],
         },
     },
     Capability {
@@ -389,7 +395,7 @@ pub(super) const NORTH_ROWS: &[Capability] = &[
             session: &["Session.north_arrow_get"],
             ffi: &["Engine.page_north_arrow_get"],
             cli: &["art get"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.readFurniture"],
         },
     },
     Capability {
@@ -451,7 +457,7 @@ pub(super) const NORTH_ROWS: &[Capability] = &[
                 "Engine.page_north_arrow_set_native",
             ],
             cli: &["art set"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.patchFurniture"],
         },
     },
 ];

@@ -42,6 +42,11 @@ struct FurnitureRecord: Decodable {
     let true_north_deg: Double?
     // drawn_deg is local to the arrow box, which can itself be rotated.
     var pageNorth: Double? { node.kind.mode == "grid" ? grid_north_deg : true_north_deg }
+
+    static func angleText(_ degrees: Double) -> String {
+        let rounded = (degrees * 100).rounded() / 100
+        return (rounded == 0 ? 0.0 : rounded).formatted(.number.precision(.fractionLength(0...2))) + "°"
+    }
     let warning: String?
 }
 
@@ -210,7 +215,7 @@ struct StudioFurnitureInspector: View {
                         Text("Split").tag("split")
                     }
                     if let angle = data.pageNorth {
-                        LabeledContent("From page up", value: angle.formatted(.number.precision(.fractionLength(0...2))) + "°")
+                        LabeledContent("From page up", value: FurnitureRecord.angleText(angle))
                             .monospacedDigit().help("Clockwise, measured on the linked frame")
                     }
                 }

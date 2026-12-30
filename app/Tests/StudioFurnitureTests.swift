@@ -5,6 +5,12 @@ import Testing
 
 @MainActor @Suite
 struct StudioFurnitureTests {
+    @Test func northAtDisplayPrecisionHasNoNegativeZero() {
+        #expect(FurnitureRecord.angleText(-0.0) == FurnitureRecord.angleText(0))
+        #expect(FurnitureRecord.angleText(-0.001) == FurnitureRecord.angleText(0))
+        #expect(FurnitureRecord.angleText(-0.01) != FurnitureRecord.angleText(0))
+    }
+
     @Test func namedTargetsRemeasureAndUndoIndependently() throws {
         _ = NSApplication.shared
         let doc = MapDocument()
