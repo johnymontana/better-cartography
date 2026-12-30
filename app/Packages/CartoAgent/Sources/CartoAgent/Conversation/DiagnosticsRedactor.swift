@@ -53,7 +53,7 @@ public enum DiagnosticsRedactor {
 
     /// Normalize only for matching. Keep a UTF-16 boundary map back to the
     /// original text so JSON escapes, encoded URLs and unrelated prose survive.
-    /// Decode ASCII only, including slashes escaped inside nested tool JSON.
+    /// Decode ASCII syntax and Unicode whitespace, including escapes inside tool JSON.
     private static func firmsInput(_ text: String) -> (text: String, offsets: [Int])? {
         let bytes = text.utf8
         guard bytes.contains(0x25) || bytes.contains(0x5C) else {
@@ -74,9 +74,26 @@ public enum DiagnosticsRedactor {
             }
         }
         func hex(_ index: Int) -> UInt16? {
-            guard index + 2 <= count, let high = digit(units[index]), high < 8,
+            guard index + 2 <= count, let high = digit(units[index]),
                   let low = digit(units[index + 1]) else { return nil }
             return high * 16 + low
+        }
+        // All non-ASCII whitespace fits in one UTF-16 unit and two or
+        // three UTF-8 bytes. Leave unrelated and malformed escapes alone.
+        func percentSpace(_ lead: UInt16, at index: Int) -> (unit: UInt16, end: Int)? {
+            guard (0xC2...0xEF).contains(lead) else { return nil }
+            let length = lead < 0xE0 ? 2 : 3
+            var scalar = lead & (length == 2 ? 0x1F : 0x0F)
+            var end = index + 2
+            for _ in 1..<length {
+                guard end < count, units[end] == 0x25, let byte = hex(end + 1),
+                      (0x80...0xBF).contains(byte) else { return nil }
+                scalar = (scalar << 6) | (byte & 0x3F)
+                end += 3
+            }
+            guard length == 2 || scalar >= 0x800,
+                  Unicode.Scalar(scalar)?.properties.isWhitespace == true else { return nil }
+            return (scalar, end)
         }
         for _ in 0..<2 {
             var read = 0, write = 0
@@ -85,8 +102,13 @@ public enum DiagnosticsRedactor {
                 var unit = units[read]
                 read += 1
                 if unit == 0x25, let byte = hex(read) {
-                    unit = byte
-                    read += 2
+                    if byte < 128 {
+                        unit = byte
+                        read += 2
+                    } else if let space = percentSpace(byte, at: read) {
+                        unit = space.unit
+                        read = space.end
+                    }
                 } else if unit == 0x5C {
                     while read < count, units[read] == 0x5C { read += 1 }
                     if read < count, units[read] == 0x2F || units[read] == 0x22 {
@@ -95,9 +117,11 @@ public enum DiagnosticsRedactor {
                     } else if read < count, units[read] == 110 || units[read] == 114 || units[read] == 116 {
                         unit = units[read] == 116 ? 9 : 10 // JSON tab, newline or carriage return
                         read += 1
-                    } else if read + 3 < count, units[read] == 0x75,
-                              units[read + 1] == 48, units[read + 2] == 48, let byte = hex(read + 3) {
-                        unit = byte
+                    } else if read < count, units[read] == 0x75,
+                              let high = hex(read + 1), let low = hex(read + 3),
+                              let scalar = Unicode.Scalar(high * 256 + low),
+                              scalar.isASCII || scalar.properties.isWhitespace {
+                        unit = high * 256 + low
                         read += 5
                     }
                 }
