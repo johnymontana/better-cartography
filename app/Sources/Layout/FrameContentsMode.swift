@@ -50,10 +50,13 @@ extension LayoutWorkspaceModel {
         crop = nil
         guard let frame = frameRecord(artID) else { return false }
         if frame.locked { refuse("“\(frame.name)” is locked: unlock it to edit its map contents."); return false }
-        guard let session = LayoutFrameContents(frame, item: pageItems.first { $0.id == artID }) else {
+        guard let session = LayoutFrameContents(frame, items: pageItems) else {
             refuse("The map of “\(frame.name)” cannot be panned here; type its centre and scale in the inspector.")
             return false
         }
+        // The page dispatches shape, text and anchor tools before frame
+        // navigation. Resolve the active editor before giving Pan the drag.
+        guard tool != .pen, chooseTool(.select) else { return false }
         selectItems([artID])
         frameContents = session
         clearError()
@@ -100,8 +103,7 @@ extension LayoutWorkspaceModel {
             return false
         }
         let point = geometry.pagePoint(viewPoint)
-        let bounds = pageItems.first { $0.id == frame.frameID }?.bounds ?? frame.box
-        guard bounds.contains(point) else { exitFrameContents(); return false }
+        guard frame.contains(point) else { exitFrameContents(); return false }
         editor.down(point, scale: geometry.scale)
         return true
     }
@@ -109,7 +111,9 @@ extension LayoutWorkspaceModel {
     /// Whether Layout ▸ Edit Map Contents and the accessibility action
     /// apply: one unlocked frame is selected, or contents mode is on.
     var canEditMapContents: Bool {
-        if activeFrameContents != nil { return true }
+        if let current = activeFrameContents {
+            return current.gesture == nil && activeFrameAnchorEditor?.hasDrag != true && !document.hasRegisteredDrafts
+        }
         guard tool != .pen, let item = selectedFrameItem else { return false }
         return !item.locked
     }
@@ -119,7 +123,11 @@ extension LayoutWorkspaceModel {
     /// `false` when there was nothing to do (`errorMessage` says why).
     @discardableResult
     func toggleFrameContents() -> Bool {
-        if activeFrameContents != nil { exitFrameContents(); return true }
+        if activeFrameContents != nil {
+            guard canEditMapContents else { return false }
+            exitFrameContents()
+            return true
+        }
         guard tool != .pen, let item = selectedFrameItem else {
             refuse("Select one map frame to edit its map contents.")
             return false
@@ -134,7 +142,7 @@ extension LayoutWorkspaceModel {
     func refreshFrameContents() {
         guard let frameContents, frameContents.gesture == nil else { return }
         guard activeFrameContents != nil, let frame = frameRecord(frameContents.frameID), !frame.locked,
-              let next = LayoutFrameContents(frame, item: pageItems.first { $0.id == frame.id })
+              let next = LayoutFrameContents(frame, items: pageItems)
         else { self.frameContents = nil; return }
         if next != frameContents { self.frameContents = next }
     }
@@ -148,7 +156,7 @@ extension LayoutWorkspaceModel {
         if frameAnchorEditor != nil { return false }
         guard var session = activeFrameContents, let geometry = pageGeometry else { frameContents = nil; return false }
         let point = geometry.pagePoint(viewPoint)
-        guard session.box.contains(point) else { frameContents = nil; return false }
+        guard session.contains(point) else { frameContents = nil; return false }
         session.beginPan(at: point, thresholdPt: Self.dragThresholdView / geometry.scale)
         frameContents = session
         return true
@@ -218,7 +226,7 @@ extension LayoutWorkspaceModel {
             // A pinch starts over the frame; one AppKit reports without a
             // phase is a whole gesture.
             let point = geometry.pagePoint(viewPoint)
-            guard phase.contains(.began) || phase.isEmpty, session.box.contains(point) else { return false }
+            guard phase.contains(.began) || phase.isEmpty, session.contains(point) else { return false }
             session.beginZoom(at: point)
         }
         if magnification.isFinite, magnification != 0 { session.zoom(by: magnification) }
@@ -299,7 +307,10 @@ extension LayoutWorkspaceModel {
     /// or scaled, clipped to the frame (the map redraws on release).
     func frameContentsDrawing(_ session: LayoutFrameContents, geometry g: LayoutPageGeometry) -> LayoutSelectionDrawing {
         var drawing = LayoutSelectionDrawing()
-        drawing.contentsEdge = g.viewRect(session.box)
+        let rect = g.viewRect(session.box)
+        drawing.contentsEdge = rect
+        drawing.contentsTurn = CGAffineTransform(translationX: rect.midX, y: rect.midY)
+            .rotated(by: session.boxAngle).translatedBy(x: -rect.midX, y: -rect.midY)
         drawing.preview = session.previewRect.map { g.viewRect($0) }
         return drawing
     }
@@ -320,7 +331,7 @@ extension LayoutWorkspaceModel {
         // Around the view the engine now holds: moved, or as it was when it
         // refused.
         if frameContents?.frameID == artID, frameContents?.gesture == nil, let frame = frameRecord(artID) {
-            frameContents = LayoutFrameContents(frame, item: pageItems.first { $0.id == artID })
+            frameContents = LayoutFrameContents(frame, items: pageItems)
         }
         return accepted
     }
@@ -343,8 +354,10 @@ struct LayoutFrameContents: Equatable, Sendable {
 
     let frameID: String
     let name: String
-    /// The frame's box on the page, in page points.
+    /// Axis-aligned around the actual centre on paper. Rotate around that
+    /// centre by boxAngle to obtain the four edges drawn by the renderer.
     let box: CGRect
+    let boxAngle: CGFloat
     /// The view the engine holds: centre in CRS units and the N of 1 : N.
     let center: [Double]
     let scaleDenominator: Double
@@ -359,30 +372,53 @@ struct LayoutFrameContents: Equatable, Sendable {
     /// Escape dropped a pinch: its remaining events are swallowed.
     var ignoringPinch = false
 
-    /// `nil` for a frame without a usable view. A frame in a group is
-    /// placed by its page bounds' centre (#855 groups translate frames;
-    /// a frame's own transform is a translation, ADR 0015).
-    init?(_ frame: LayoutFrameRecord, item: LayoutArtItem?) {
+    /// A frame remains rigid through its ancestor groups (ADR 0015).
+    /// The world transform turns the paper box. The view turns its map again.
+    init?(_ frame: LayoutFrameRecord, items: [LayoutArtItem]) {
         guard let m = frame.unitsPerPoint, m.isFinite, m > 0, frame.center.count == 2,
               frame.center.allSatisfy(\.isFinite), frame.scaleDenominator.isFinite, frame.scaleDenominator > 0,
               frame.width > 0, frame.height > 0 else { return nil }
         frameID = frame.id
         name = frame.name
-        if let item, item.parentID != nil, !item.bounds.isNull {
-            let b = item.bounds
-            box = CGRect(x: Double(b.midX) - frame.width / 2, y: Double(b.midY) - frame.height / 2,
-                         width: frame.width, height: frame.height)
-        } else {
-            box = CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
-        }
+        guard let pose = Self.placement(frame, items: items) else { return nil }
+        boxAngle = atan2(pose.b, pose.a)
+        let middle = CGPoint(x: frame.width / 2, y: frame.height / 2).applying(pose)
+        box = CGRect(x: middle.x - frame.width / 2, y: middle.y - frame.height / 2,
+                     width: frame.width, height: frame.height)
         center = frame.center
         scaleDenominator = frame.scaleDenominator
         unitsPerPoint = m
         let degrees = frame.rotationDeg.truncatingRemainder(dividingBy: 360)
-        inverseViewTurn = CGAffineTransform(rotationAngle: CGFloat(-degrees * Double.pi / 180))
+        inverseViewTurn = CGAffineTransform(rotationAngle: -boxAngle - CGFloat(degrees * Double.pi / 180))
         fitted = frame.scalePolicy == "fit_extent"
         crs = frame.crs
     }
+
+    private static func placement(_ frame: LayoutFrameRecord, items: [LayoutArtItem]) -> CGAffineTransform? {
+        func affine(_ t: [Double]) -> CGAffineTransform? {
+            guard t.count == 6, t.allSatisfy(\.isFinite) else { return nil }
+            return CGAffineTransform(a: t[0], b: t[1], c: t[2], d: t[3], tx: t[4], ty: t[5])
+        }
+        guard var transform = affine(frame.transform) else { return nil }
+        var parent = items.first { $0.id == frame.id }?.parentID
+        var seen: Set<String> = [frame.id]
+        while let id = parent {
+            guard seen.insert(id).inserted, let group = items.first(where: { $0.id == id }),
+                  let pose = affine(group.transform) else { return nil }
+            transform = transform.concatenating(pose)
+            parent = group.parentID
+        }
+        return transform
+    }
+
+    /// Undo the paper rotation only. The map rotation cannot affect the hit region.
+    private func boxPoint(_ p: CGPoint) -> CGPoint {
+        let delta = CGPoint(x: p.x - box.midX, y: p.y - box.midY)
+            .applying(CGAffineTransform(rotationAngle: -boxAngle))
+        return CGPoint(x: box.midX + delta.x, y: box.midY + delta.y)
+    }
+
+    func contains(_ point: CGPoint) -> Bool { box.contains(boxPoint(point)) }
 
     // MARK: Pure arithmetic
 
@@ -439,8 +475,11 @@ struct LayoutFrameContents: Equatable, Sendable {
         switch gesture {
         case let .pan(start, current, _, didMove):
             guard didMove else { return nil }
-            moved = box.offsetBy(dx: current.x - start.x, dy: current.y - start.y)
-        case let .zoom(anchor, _, factor):
+            let delta = CGPoint(x: current.x - start.x, y: current.y - start.y)
+                .applying(CGAffineTransform(rotationAngle: -boxAngle))
+            moved = box.offsetBy(dx: delta.x, dy: delta.y)
+        case let .zoom(pointer, _, factor):
+            let anchor = boxPoint(pointer)
             guard factor.isFinite, factor > 0, factor != 1 else { return nil }
             // Zooming in, the part of the map that will fill the frame;
             // zooming out, where the map shown now will sit. Either is
@@ -467,7 +506,7 @@ struct LayoutFrameContents: Equatable, Sendable {
         let places = max(0, min(6, Int((-log10(unitsPerPoint * n / scaleDenominator)).rounded(.up))))
         let x = LayoutFrameRecord.formatCoordinate(c[0], places: places)
         let y = LayoutFrameRecord.formatCoordinate(c[1], places: places)
-        return "Centre \(x), \(y) · \(LayoutFrameRecord.scaleText(n))"
+        return "Centre \(x), \(y) · \(crs) · \(LayoutFrameRecord.scaleText(n))"
     }
 
     // MARK: Gestures
