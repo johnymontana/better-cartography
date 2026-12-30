@@ -141,6 +141,8 @@ impl Resources {
                         align,
                         path,
                         feature,
+                        // Canvas picking metadata has no ink or print resource.
+                        label_origin: _,
                     } = t;
                     self.field((
                         "text", text, origin, size, font, tracking, halo, align, path, feature,
