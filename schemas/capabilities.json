@@ -11785,10 +11785,15 @@
       ],
       "bindings": {
         "session": [
-          "Session.add_column"
+          "Session.add_column",
+          "Session.review_calculation",
+          "Session.capture_calculation",
+          "Session.apply_calculation"
         ],
         "ffi": [
-          "Engine.add_column"
+          "Engine.add_column",
+          "Engine.review_calculation",
+          "Engine.apply_calculation_native"
         ],
         "cli": [
           "column add"
@@ -11967,10 +11972,15 @@
       ],
       "bindings": {
         "session": [
-          "Session.set_column"
+          "Session.set_column",
+          "Session.review_calculation",
+          "Session.capture_calculation",
+          "Session.apply_calculation"
         ],
         "ffi": [
-          "Engine.set_column"
+          "Engine.set_column",
+          "Engine.review_calculation",
+          "Engine.apply_calculation_native"
         ],
         "cli": [
           "column set"
@@ -13066,10 +13076,14 @@
       "bindings": {
         "session": [
           "Session.join_table",
-          "Session.join_table_job"
+          "Session.join_table_job",
+          "Session.publish_table_copy",
+          "Session.capture_sheet_join"
         ],
         "ffi": [
-          "Engine.join_table"
+          "Engine.join_table",
+          "Engine.review_table_copy",
+          "Engine.publish_table_copy_native"
         ],
         "cli": [
           "join"
@@ -14066,16 +14080,74 @@
       ],
       "bindings": {
         "session": [
-          "Session.review_sheet_join"
+          "Session.review_sheet_join",
+          "Session.workbook_link"
         ],
         "ffi": [
-          "Engine.review_sheet_join"
+          "Engine.review_sheet_join",
+          "Engine.workbook_link"
         ],
         "cli": [
           "capability invoke"
         ],
         "native": [
           "LocalIntakeModel.reviewJoin"
+        ]
+      }
+    },
+    {
+      "id": "data.sheet.remove_binding",
+      "version": 1,
+      "domain": "data",
+      "kind": "action",
+      "summary": "Detach the saved spreadsheet refresh mapping and keep the copied values as ordinary editable columns.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "Layer with a saved mapping."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "none",
+          "required": true,
+          "doc": "Current document revision reviewed before detaching."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "vector_layer",
+        "terrain_writable",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1234",
+      "tests": [
+        "sheet_review_through_registry"
+      ],
+      "bindings": {
+        "session": [
+          "Session.detach_workbook"
+        ],
+        "ffi": [
+          "Engine.detach_workbook_native"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "AttributeTableView"
         ]
       }
     },
