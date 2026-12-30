@@ -107,7 +107,17 @@ public struct ProposedCatalogPlan: Sendable, Equatable {
            let edition = choice["edition"]?.stringValue {
             self.printIntent = " \(reason) Layer edition \(edition)."
         } else {
-            self.printIntent = ""
+            var notes: [String] = []
+            for candidate in candidates where candidate["boundary"] != nil {
+                if candidate["acquirable"]?.boolValue == true,
+                   let detail = candidate["detail"]?.stringValue,
+                   let credit = candidate["attribution"]?.stringValue {
+                    notes.append("\(detail). Credit \(credit).")
+                } else if let reason = candidate["blockers"]?.arrayValue?.compactMap({ $0["owner"]?.stringValue }).first {
+                    notes.append(reason)
+                }
+            }
+            self.printIntent = notes.isEmpty ? "" : " " + notes.joined(separator: " ")
         }
         self.proposalID = proposalID
         self.titles = titles

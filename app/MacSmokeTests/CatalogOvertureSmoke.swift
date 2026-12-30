@@ -150,6 +150,7 @@ final class CatalogOvertureSmoke: XCTestCase {
         XCTAssertEqual(reviewed.recipeId, "hiking")
         let work = reviewed.roles.compactMap(\.plan)
         guard work.map(\.datasetId) == ["overture.transportation", "overture.places"],
+              !reviewed.needsSeparateApproval,
               work.allSatisfy({ $0.destination.destinationHost == "127.0.0.1:\(port)" }) else {
             return XCTFail("Hiking must use only the isolated district server")
         }
@@ -165,7 +166,16 @@ final class CatalogOvertureSmoke: XCTestCase {
         XCTAssertFalse(group.partial)
         XCTAssertEqual(group.recipePlanId, reviewed.recipePlanId)
         XCTAssertEqual(group.roles.map(\.status), ["omitted", "omitted", "added", "added"])
-        let child = try XCTUnwrap(group.roles.first { $0.role == "paths" }?.layerId)
+        let pathRole = try XCTUnwrap(group.roles.first { $0.role == "paths" })
+        let child = try XCTUnwrap(pathRole.layerId)
+        let expectedHash = try XCTUnwrap(pathRole.snapshot?.overture?.localSha256)
+        let sourceReport = try CatalogJSON.decode(CatalogLayerSourceReport.self,
+            from: XCTUnwrap(document.engine.layerSource(layerId: child)))
+        XCTAssertEqual(sourceReport.snapshot.planId, work[0].planId)
+        XCTAssertNotNil(sourceReport.attributionText)
+        var unrelated = group
+        unrelated.roles[2].snapshot?.planId = "different"
+        XCTAssertFalse(unrelated.matchesReview(reviewed))
         let paths = LayerOfflineModel(document: document, layerID: child)
         paths.attach()
         defer { paths.detach() }
@@ -174,7 +184,7 @@ final class CatalogOvertureSmoke: XCTestCase {
         let receipt = try XCTUnwrap(paths.last?.resultJson, paths.refusal ?? "Missing paths receipt")
         let verified = try CatalogJSON.decode(CatalogOfflineOutcome.self, from: receipt)
         XCTAssertEqual(verified.layerId, child)
-        XCTAssertNotNil(verified.verifiedSubsetSha256)
+        XCTAssertEqual(verified.verifiedSubsetSha256, expectedHash)
         controller.showMap()
         document.state.selectedLayerIDs = [child]
         try await capture("catalog-hiking-offline")

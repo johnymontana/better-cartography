@@ -39,6 +39,24 @@ PACK = Path(__file__).resolve().parent.parent / "testdata" / "catalog-fixtures"
 SURVEY = PACK.parent / "terrain" / "usgs-project"
 PRODUCTS = "/api/v1/products"
 PROJECTS = "/StagedProducts/Elevation/1m/Projects/"
+SEAMLESS = PACK.parent / "terrain" / "usgs-seamless"
+S1M_PATH = "/StagedProducts/Elevation/S1M/"
+S1M_INDEX = "/s1m/index"
+
+
+def seamless_fixture(route, port):
+    """Serve the two Florida seam windows, current grid index and source polygons."""
+    if route in (PRODUCTS, S1M_INDEX):
+        name = "products.json" if route == PRODUCTS else "index.json"
+        return (SEAMLESS / name).read_text(encoding="utf-8").replace(
+            "{{base}}", f"http://127.0.0.1:{port}").encode()
+    for tile in ("n0450e1510", "n0450e1520"):
+        stem = f"{S1M_PATH}n04e15/{tile}/S1M_{tile}_20260821"
+        if route == stem + ".tif":
+            return (SEAMLESS / f"{tile}.tif").read_bytes().ljust(1048576, b"\0")
+        if route == stem + ".gpkg":
+            return (SEAMLESS / f"{tile}.gpkg").read_bytes()
+    return None
 
 
 def survey_fixture(route, port):
@@ -62,15 +80,35 @@ KEYED = "/keyed/"
 OVERTURE = re.compile(r"/release/[0-9.-]+/theme=places/type=place/(part-\d+\.parquet)")
 
 
-def handler(rate: int, key):
+CENSUS_ROUTES = {
+    "/cb_2025_us_county_20m.zip": (907162, "745a193ddcb63337befa83a55c031c0fdd0c16a66fd12b56e2f274829624bb65"),
+    "/cb_2024_us_county_20m.zip": (900230, "c9a54fd95422436b8822e0b070a45a9bc3de08eb13f943cdba66e7a9c2a135ff"),
+}
+
+
+def handler(rate: int, key, census=None, water=None):
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
         def resolve(self):
+            # One HTTP/1.1 connection may alternate archives and JSON pages.
+            self.archive = self.survey = False
+            self.water = water is not None and self.path in water
+            if self.water:
+                return water[self.path]
             route = self.path.split("?", 1)[0]
-            self.survey = route == PRODUCTS or route.startswith(PROJECTS)
+            self.archive = route == "/rivers-na.zip" or (census is not None and route in census)
+            if self.archive:
+                if route != "/rivers-na.zip":
+                    return census[route]
+                hydro = json.loads((PACK.parent / "hydrosheds/fixtures.json").read_text())
+                return base64.b64decode(hydro["rivers-na"]["zip"], validate=True)
+            seamless = (route == S1M_INDEX or route.startswith(S1M_PATH)
+                        or (route == PRODUCTS and "S1M" in self.path))
+            self.survey = seamless or route == PRODUCTS or route.startswith(PROJECTS)
             if self.survey:
-                body = survey_fixture(route, self.server.server_port)
+                reply = seamless_fixture if seamless else survey_fixture
+                body = reply(route, self.server.server_port)
                 if body is None:
                     self.send_error(404)
                 return body
@@ -104,6 +142,8 @@ def handler(rate: int, key):
                 return False
             self.send_response(status)
             mime = "application/vnd.apache.parquet" if self.path.endswith(".parquet") else "application/geo+json"
+            if self.archive:
+                mime = "application/zip"
             self.send_header("Content-Type", mime)
             self.send_header("ETag", etag)
             self.send_header("Accept-Ranges", "bytes")
@@ -133,8 +173,9 @@ def handler(rate: int, key):
             status, start, end = self.span(body)
             if not self.headers_for(body, status, start, end):
                 return
-            # The transfer Stop test throttles the original QA pack only.
-            step = 262144 if self.survey or self.path.startswith("/district-v1/") else max(1, rate // 10)
+            # Throttle the transfer Stop fixture independently of the larger replays.
+            replay = self.water or self.archive or self.survey or self.path.startswith("/district-v1/")
+            step = 262144 if replay else max(1, rate // 10)
             try:
                 for offset in range(start, end, step):
                     self.wfile.write(body[offset:min(offset + step, end)])
@@ -161,16 +202,34 @@ def main():
     parser.add_argument("--rate", type=int, default=100, help="bytes per second")
     parser.add_argument("--require-key", metavar="TOKEN",
                         help="serve /keyed/ only with Authorization: Bearer TOKEN")
+    parser.add_argument("--water", action="store_true", help="serve exact synthetic USGS and USFWS page requests")
+    parser.add_argument("--census", action="store_true", help="also serve the pinned 2024 and 2025 county ZIPs")
     args = parser.parse_args()
+    water = {}
+    if args.water:
+        data = json.loads((PACK.parent / "water" / "pages.json").read_text(encoding="utf-8"))
+        water = {url: json.dumps(page).encode() for url, page in data.items()}
+    census = None
+    if args.census:
+        print("fixture-start: verify census", file=sys.stderr, flush=True)
+        census = {}
+        for route, (size, sha) in CENSUS_ROUTES.items():
+            path = PACK.parent / "downloads" / "census" / route[1:]
+            if path.is_symlink() or not path.is_file() or path.stat().st_size != size:
+                parser.error("run testdata/fetch.sh --census to verify the ZIPs")
+            census[route] = path.read_bytes()
+            if hashlib.sha256(census[route]).hexdigest() != sha:
+                parser.error("unexpected Census ZIP contents")
     print("fixture-start: bind loopback", file=sys.stderr, flush=True)
     server = LoopbackServer(
-        ("127.0.0.1", args.port), handler(args.rate, args.require_key))
+        ("127.0.0.1", args.port), handler(args.rate, args.require_key, census=census, water=water))
     if args.port_file:
         print("fixture-start: publish port", file=sys.stderr, flush=True)
         with args.port_file.open("x", encoding="ascii") as out:
             print(server.server_port, file=out)
     keyed = "; /keyed/ needs the key" if args.require_key else "; /keyed/ refused (no --require-key)"
-    print(f"serving {PACK} on http://127.0.0.1:{server.server_port} at {args.rate} B/s{keyed}")
+    print(f"serving {PACK} at {args.rate} B/s{keyed}", file=sys.stderr)
+    print(f"http://127.0.0.1:{server.server_port}", flush=True)
     server.serve_forever()
 
 

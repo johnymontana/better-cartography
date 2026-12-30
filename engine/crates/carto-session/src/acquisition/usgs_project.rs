@@ -32,11 +32,35 @@ pub(super) fn run(
 ) -> Result<TerrainDelivered, SessionError> {
     cx.enter(Stage::ListTiles)?;
     let files = &descriptor.pinned_assets;
-    let survey = selected_project(&descriptor.source_location, files).map_err(verify)?;
-    let crs = survey.footprint.crs();
-    let epsg = 26900 + u32::from(survey.footprint.utm_zone);
-    let core = Window::for_area(&plan.area.bounds, &crs).map_err(verify)?;
-    let target = core.with_halo();
+    let seamless = descriptor.id == carto_catalog::SEAMLESS_1M;
+    let (project, epsg, target, border, priority) = if seamless {
+        carto_catalog::selected_s1m(&descriptor.source_location, files).map_err(verify)?;
+        let [west, south, east, north] = crate::tnm::s1m::window(&plan.area.bounds)
+            .ok_or_else(|| verify("Review S1M coverage for this area again"))?;
+        (
+            "Seamless 1 m",
+            6350,
+            Window {
+                west,
+                south,
+                east,
+                north,
+            },
+            0,
+            carto_catalog::S1M_RULE,
+        )
+    } else {
+        let survey = selected_project(&descriptor.source_location, files).map_err(verify)?;
+        let core = Window::for_area(&plan.area.bounds, &survey.footprint.crs()).map_err(verify)?;
+        (
+            survey.footprint.project_id.as_str(),
+            26900 + u32::from(survey.footprint.utm_zone),
+            core.with_halo(),
+            PROJECT_HALO,
+            PROJECT_PRIORITY,
+        )
+    };
+    let crs = format!("EPSG:{epsg}");
     let width = (target.east - target.west) as usize;
     let height = (target.north - target.south) as usize;
     let mut data = vec![f32::NAN; width * height];
@@ -53,27 +77,39 @@ pub(super) fn run(
     )?;
     cx.enter(Stage::Download)?;
     for file in files {
-        let tile = file
+        let item = file
             .item
             .as_ref()
-            .and_then(|i| i.survey.as_ref())
-            .ok_or_else(|| verify("missing survey tile"))?;
-        let [west, north] = tile.footprint.origin();
+            .ok_or_else(|| verify("missing 1 m tile"))?;
+        let [west, north] = if seamless {
+            let grid = item
+                .seamless
+                .as_ref()
+                .ok_or_else(|| verify("missing S1M grid"))?
+                .grid;
+            [grid.west, grid.north]
+        } else {
+            item.survey
+                .as_ref()
+                .ok_or_else(|| verify("missing survey tile"))?
+                .footprint
+                .origin()
+        };
         let east = west + PROJECT_TILE_SIDE;
         let south = north - PROJECT_TILE_SIDE;
-        let x0 = target.west.max(west - PROJECT_HALO);
-        let y0 = target.north.min(north + PROJECT_HALO);
-        let x1 = target.east.min(east + PROJECT_HALO);
-        let y1 = target.south.max(south - PROJECT_HALO);
+        let x0 = target.west.max(west - border);
+        let y0 = target.north.min(north + border);
+        let x1 = target.east.min(east + border);
+        let y1 = target.south.max(south - border);
         if x0 >= x1 || y0 <= y1 {
             // A geographic envelope can meet a corner outside the UTM grid.
             continue;
         }
-        let [left, top] = [west - PROJECT_HALO, north + PROJECT_HALO];
+        let [left, top] = [west - border, north + border];
         let offset = [(x0 - left) as usize, (top - y0) as usize];
         let size = [(x1 - x0) as usize, (y0 - y1) as usize];
         let probe = client.probe_capped(cx, &file.location, None)?;
-        if probe.length != file.bytes {
+        if probe.length != file.bytes || (seamless && probe.etag != file.etag) {
             return Err(AcquisitionFailure::Changed {
                 location: file.location.clone(),
             }
@@ -88,8 +124,18 @@ pub(super) fn run(
             &mut read_bytes,
             |cog| {
                 let path = std::path::Path::new(&cog.vsi_path);
-                carto_data::raster_crop::read_project_window(path, epsg, [left, top], offset, size)
-                    .map_err(|e| verify(format!("{}: {e}", tile.footprint.title())))
+                let read = if seamless {
+                    carto_data::raster_crop::read_s1m_window(path, [left, top], offset, size)
+                } else {
+                    carto_data::raster_crop::read_project_window(
+                        path,
+                        epsg,
+                        [left, top],
+                        offset,
+                        size,
+                    )
+                };
+                read.map_err(|e| verify(format!("{project}: {e}")))
             },
         )?;
         asset.bbox = file.bbox;
@@ -114,7 +160,7 @@ pub(super) fn run(
         }
     }
     cx.enter(Stage::Verify)?;
-    let halo = PROJECT_HALO as usize;
+    let halo = border as usize;
     let mut valid = 0;
     let mut missing = 0;
     for (row, line) in data.chunks_exact_mut(width).enumerate() {
@@ -131,7 +177,6 @@ pub(super) fn run(
             }
         }
     }
-    let project = &survey.footprint.project_id;
     if valid == 0 {
         return Err(verify(format!(
             "{project} has no usable cells inside this window. Choose another survey or search usgs.3dep-13as separately."
@@ -160,8 +205,13 @@ pub(super) fn run(
         let bytes = path.metadata().map_err(failure)?.len();
         cache.borrow_mut().staged(bytes).map_err(failure)?;
     }
+    let suffix = if seamless {
+        " · GEOID18 · 1 m postings. See source footprints for measured detail."
+    } else {
+        ", plus 6 m halo"
+    };
     let detail = format!(
-        "{project} • {crs} • 1 m native grid {width} × {height}, NW ({}, {}) • NAVD88 metres • {valid} valid and {missing} NoData (−999999) cells inside the window, plus 6 m halo",
+        "{project} • {crs} • 1 m native grid {width} × {height}, NW ({}, {}) • NAVD88 metres • {valid} valid and {missing} NoData (−999999) cells inside the window{suffix}",
         target.west, target.north
     );
     let (completeness, no_tile) = if missing == 0 {
@@ -185,12 +235,12 @@ pub(super) fn run(
         assets,
         delivered_detail: Some(detail),
         no_tile,
-        no_tile_why: "the chosen project reports NoData",
+        no_tile_why: "the source reports NoData",
         transformations: vec![
             format!(
                 "USGS 3DEP {project}. Native 1 m COG windows snapped to the metre grid (maximum origin drift 1 mm). No resampling."
             ),
-            PROJECT_PRIORITY.into(),
+            priority.into(),
         ],
         completeness,
         encoding: None,

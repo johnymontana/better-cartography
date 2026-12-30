@@ -14,6 +14,7 @@
 //! statistics meet the area: `resolve_release → read_footers → download →
 //! verify → clip_write → add_layer`.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -180,6 +181,31 @@ pub struct OvertureReleaseReview {
 }
 
 impl OvertureReleaseReview {
+    /// Separate known Overture editions before lexical search. Keep other
+    /// version terms intact. A comparison mentioning both still needs review.
+    pub fn query_parts(text: &str) -> (Cow<'_, str>, Option<&'static str>) {
+        if !text.contains(RETIRED_OVERTURE_RELEASE) && !text.contains(OVERTURE_RELEASE) {
+            return (Cow::Borrowed(text), None);
+        }
+        let mut edition = None;
+        let mut terms = Vec::new();
+        for word in text.split(|c: char| !c.is_alphanumeric() && c != '-' && c != '.') {
+            match word.trim_end_matches('.') {
+                RETIRED_OVERTURE_RELEASE => edition = Some(RETIRED_OVERTURE_RELEASE),
+                OVERTURE_RELEASE => {
+                    edition.get_or_insert(OVERTURE_RELEASE);
+                }
+                _ if !word.is_empty() => terms.push(word),
+                _ => {}
+            }
+        }
+        if edition.is_some() {
+            (Cow::Owned(terms.join(" ")), edition)
+        } else {
+            (Cow::Borrowed(text), None)
+        }
+    }
+
     /// Limit the offer to the three reviewed products and the same dataset.
     pub fn for_release(d: &DatasetDescriptor, release: &str) -> Option<Self> {
         if release != RETIRED_OVERTURE_RELEASE

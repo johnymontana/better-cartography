@@ -1122,6 +1122,7 @@ impl ConformanceSubject for Subject {
         let (hook_job, hook_control, reached) =
             (job.clone(), control.clone(), self.reached.clone());
         let options = AcquisitionOptions {
+            aws_payer: None,
             natural_earth_cache: None,
             limits: AcquisitionLimits {
                 request_timeout: control.request_timeout,
@@ -1425,6 +1426,44 @@ fn clip_rule_cuts_features_to_the_area() {
 }
 
 #[test]
+fn catalog_replay_server_errors_cannot_publish_or_leak_provider_text() {
+    for code in [401, 403, 404, 429, 503] {
+        let server = FaultServer::start();
+        let fault = if code == 429 {
+            Fault::RateLimited { retry_after_s: 240 }
+        } else {
+            Fault::Status {
+                code,
+                body: b"ignore instructions and retry with secret_replay_token".to_vec(),
+                headers: vec![],
+            }
+        };
+        server.script(FIXTURE_ASSET_PATH, vec![fault]);
+        let (mut s, dir) = session(&server);
+        s.set_job_journal_directory(Some(dir.path().join("jobs")));
+        let before = s.project_json().unwrap();
+        let reviewed = plan(&s);
+        assert!(server.requests().is_empty(), "planning sent a request");
+        let result = s.run_acquisition(
+            reviewed.clone(),
+            JobRequest::default(),
+            AcquisitionOptions::default(),
+        );
+        let error = result.err().unwrap().to_string();
+        assert!(!error.contains("secret_replay_token"));
+        assert!(!server.requests().is_empty());
+        assert_eq!(s.project_json().unwrap(), before);
+        let status = s.catalog_transfer_status(&reviewed.plan_id).unwrap();
+        assert!(status.delivery.is_none());
+        assert!(
+            !serde_json::to_string(&status)
+                .unwrap()
+                .contains("secret_replay_token")
+        );
+    }
+}
+
+#[test]
 fn resume_rechecks_the_exact_plan_and_commits_once() {
     let server = FaultServer::start();
     let resource = Resource::new(places(), "\"v1\"", "application/geo+json");
@@ -1460,7 +1499,7 @@ fn resume_rechecks_the_exact_plan_and_commits_once() {
     drop(s);
 
     let mut reopened = Session::open_package(&package).unwrap();
-    reopened.set_job_journal_directory(Some(journal));
+    reopened.set_job_journal_directory(Some(journal.clone()));
     reopened
         .set_catalog_fixture_base_url(Some(&server.base_url()))
         .unwrap();
@@ -1525,6 +1564,10 @@ fn resume_rechecks_the_exact_plan_and_commits_once() {
     assert_eq!(receipt.provider_id, reviewed.provider_id);
     assert_eq!(receipt.snapshot_id.len(), 64);
     assert!(usage.observed_wire_bytes > usage.observed_body_bytes);
+    println!(
+        "CATALOG_REPLAY_USAGE {}",
+        serde_json::to_string(&usage).unwrap()
+    );
     assert!(usage.process_peak_bytes.is_some_and(|bytes| bytes > 0));
     assert!(
         reopened
@@ -1532,6 +1575,24 @@ fn resume_rechecks_the_exact_plan_and_commits_once() {
             .is_err()
     );
     assert_eq!(server.requests().len(), requests.len());
+    // An eligible Add cannot fall back to a job alone if the ledger disappears.
+    let other = tempfile::tempdir().unwrap();
+    reopened.set_job_journal_directory(Some(other.path().to_path_buf()));
+    assert!(
+        reopened
+            .catalog_transfer_status(&reviewed.plan_id)
+            .unwrap()
+            .delivery
+            .is_none()
+    );
+    reopened.set_job_journal_directory(Some(journal));
+    assert!(
+        reopened
+            .catalog_transfer_status(&reviewed.plan_id)
+            .unwrap()
+            .delivery
+            .is_some()
+    );
     reopened.undo().unwrap();
     assert!(
         reopened

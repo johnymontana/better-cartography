@@ -867,6 +867,61 @@ fn recipe_presets_plan_offline_and_required_gaps_block_even_partial_add() {
 }
 
 #[test]
+fn recipe_never_adopts_an_account_or_requester_pays_approval() {
+    let _offline = carto_data::http::NetworkDenied::enter();
+    let server = FaultServer::start();
+    let mut s = session(&server);
+    let options = AcquisitionOptions {
+        aws_payer: Some("imagery".into()),
+        ..Default::default()
+    };
+    let error = s
+        .begin_recipe(plan(&s, false), JobRequest::default(), options)
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("Requester Pays"));
+
+    // Even a new bundled recipe listing these as reviewed alternatives
+    // cannot borrow the user's account via the regular catalog planner.
+    let mut recipe = test_recipe();
+    let ids = [
+        carto_catalog::LANDSAT_DATASET,
+        carto_catalog::naip::IDS[0],
+        carto_catalog::firms::TODAY,
+    ];
+    recipe.roles = vec![role("context", "overture.places", "Context")];
+    recipe.roles[0].alternatives = ids.map(String::from).to_vec();
+    s.set_acquisition_catalog(Arc::new(
+        Catalog::from_json(carto_catalog::BUNDLED_DESCRIPTORS)
+            .unwrap()
+            .with_recipes(vec![recipe]),
+    ));
+    for id in ids {
+        let error = s
+            .catalog_recipe_plan(RecipePlanRequest {
+                recipe_id: RECIPE.into(),
+                area: AreaKind::MapExtent,
+                choices: [(
+                    "context".into(),
+                    carto_catalog::RecipeChoice::Download {
+                        dataset_id: id.into(),
+                    },
+                )]
+                .into(),
+                keep_completed: true,
+            })
+            .unwrap_err();
+        let SessionError::Validation(problems) = error else {
+            panic!("expected a recipe refusal for {id}");
+        };
+        assert_eq!(problems[0].path, "/choices");
+        assert_eq!(problems[0].code, "conflict");
+    }
+    assert!(s.job_list().is_empty());
+    assert!(server.requests().is_empty());
+}
+
+#[test]
 fn recipe_reuses_local_layer_and_restores_it_on_undo() {
     let server = FaultServer::start();
     let mut s = session(&server);

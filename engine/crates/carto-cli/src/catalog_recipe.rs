@@ -196,13 +196,35 @@ pub(crate) fn run(
                 keep_completed,
                 reviewed.as_deref(),
             )?;
-            crate::catalog::load_credentials(&mut session)?;
             if !plan.acquirable {
                 let lines = preview_lines(&plan);
                 bail!(
                     "the recipe cannot be added: {}",
                     lines.last().map(String::as_str).unwrap_or("")
                 );
+            }
+            // Bundled recipes cannot approve per-read charges. Local reuse
+            // and ordinary public inputs do not need a credential store.
+            let mut needs_credentials = false;
+            for role in &plan.roles {
+                let Some(input) = &role.plan else { continue };
+                if role.missing.is_some() {
+                    continue;
+                }
+                if input.connection_scope.as_ref().is_some_and(|scope| {
+                    scope.cost == carto_catalog::ConnectionCost::AwsRequesterPays
+                }) {
+                    bail!(
+                        "Review and approve each Requester Pays source separately before using it in a basemap."
+                    );
+                }
+                needs_credentials |= matches!(
+                    input.credential,
+                    carto_session::CredentialRef::Profile { .. }
+                );
+            }
+            if needs_credentials {
+                crate::catalog::load_credentials(&mut session)?;
             }
             let stages = Arc::new(StageLines {
                 sink: sink.clone(),
@@ -301,7 +323,7 @@ fn add_plan(
 ) -> Result<RecipePlan> {
     if let Some(file) = reviewed {
         let saved: RecipePlan = serde_json::from_reader(std::fs::File::open(file)?)
-            .context("expected a catalog recipe preview --json file")?;
+            .map_err(|_| anyhow::anyhow!("expected a catalog recipe preview --json file"))?;
         // The file supplies choices, never the source or cost to trust.
         let current = session.catalog_recipe_plan(RecipePlanRequest {
             recipe_id,
@@ -480,6 +502,7 @@ mod tests {
 
     #[test]
     fn catalog_cli_recipe_presets() {
+        let _offline = carto_data::http::NetworkDenied::enter();
         use carto_testkit::catalog::recipe::{EXTENT, check_presets};
         let dir = tempfile::tempdir().unwrap();
         let package = dir.path().join("recipes.bcarto");
@@ -514,11 +537,24 @@ mod tests {
             .unwrap();
         session.save_package(&package).unwrap();
         let p = package.to_str().unwrap();
+        // Neither a paid source nor a live feed can be substituted for a
+        // bundled role by an unreviewed choice.
+        for id in [carto_catalog::naip::IDS[0], carto_catalog::firms::TODAY] {
+            let rejected =
+                serde_json::json!({"paths":{"kind":"download","dataset_id":id}}).to_string();
+            let error = lines(&["add", p, "hiking", "--choices", &rejected]).unwrap_err();
+            assert!(format!("{error:#}").contains("documented alternatives"));
+        }
         let choices = r#"{"paths":{"kind":"download","dataset_id":"osm.liechtenstein-trails"}}"#;
         let err = lines(&["add", p, "hiking", "--choices", choices]).unwrap_err();
         assert!(err.to_string().contains("--plan"));
         let output = lines(&["preview", p, "hiking", "--choices", choices, "--json"]).unwrap();
         let file = dir.path().join("review.json");
+        let raw = r#"{"recipe_id":"hiking","https://firms.modaps.eosdis.nasa.gov/api/area/csv/never-echo":true}"#;
+        std::fs::write(&file, raw).unwrap();
+        let error = lines(&["add", p, "hiking", "--plan", file.to_str().unwrap()]).unwrap_err();
+        let diagnostic = format!("{error:#}");
+        assert!(diagnostic.contains("preview --json") && !diagnostic.contains("never-echo"));
         std::fs::write(&file, &output[0]).unwrap();
         let reopened = crate::open_cli_session_in(&package, None).unwrap();
         let mut verified = add_plan(&reopened, "hiking".into(), None, false, Some(&file)).unwrap();

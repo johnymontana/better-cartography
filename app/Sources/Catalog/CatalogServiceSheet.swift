@@ -113,6 +113,11 @@ final class CatalogSourceReview {
     func inspect(engine: Engine, collection: String? = nil) {
         guard control == nil else { return }
         let target = trimmed
+        guard !CatalogFirmsReport.containsKeyPath(target) else {
+            clearReport()
+            error = CatalogFirmsReport.keyHint
+            return
+        }
         let ticket = ServiceDescribeControl(), previous = collection == nil ? nil : receipt
         control = ticket
         error = nil
@@ -145,10 +150,12 @@ struct CatalogServiceSheet: View {
     var initialURL = ""
     @Binding var local: CatalogLocalSource?
     @Bindable var review: CatalogSourceReview
+    var openDirectories: (() -> Void)? = nil
     let onDescribed: (CatalogServiceDescription, String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var saving = false
     @State private var choosing = false
+    @State private var choosingTiles = false
     @State private var folder: URL?
     @State private var scan: CatalogFolderAccess.Scan?
     @State private var access: CatalogFolderAccess?
@@ -158,7 +165,8 @@ struct CatalogServiceSheet: View {
     @FocusState private var searchFocused: Bool
 
     private var destination: String? {
-        guard let parts = URLComponents(string: review.trimmed), let host = parts.host, !host.isEmpty,
+        guard !CatalogFirmsReport.containsKeyPath(review.trimmed),
+              let parts = URLComponents(string: review.trimmed), let host = parts.host, !host.isEmpty,
               parts.user == nil, parts.password == nil, parts.fragment == nil,
               let scheme = parts.scheme?.lowercased(), scheme == "https" ||
                 (scheme == "http" && ["localhost", "127.0.0.1", "[::1]"].contains(host)) else { return nil }
@@ -173,13 +181,23 @@ struct CatalogServiceSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label("Add Source", systemImage: "plus.circle").font(.title2.weight(.semibold))
+            HStack {
+                Label("Add Source", systemImage: "plus.circle").font(.title2.weight(.semibold))
+                Spacer()
+                if let openDirectories {
+                    Button("Public directories…", action: openDirectories)
+                        .disabled(busy)
+                        .help("Choose a Records or DCAT metadata feed. No request is made on opening.")
+                }
+            }
             HStack {
                 TextField("Service URL", text: $review.url, prompt: Text("https://example.org/ogc"))
                     .textFieldStyle(.roundedBorder)
                     .accessibilityHint("Paste an address, then review where Inspect will send requests")
                 Button("Inspect") { review.inspect(engine: document.engine) }.disabled(destination == nil || busy)
                 Button("Choose File or Folder…") { choosing = true }
+                Button("PMTiles or XYZ…") { choosingTiles = true }
+                    .help("Display a local subset or an authorized tile service")
             }
             .disabled(busy)
             if let folder {
@@ -187,6 +205,8 @@ struct CatalogServiceSheet: View {
             } else {
                 if let destination {
                     Self.inspectionDisclosure(destination)
+                } else if CatalogFirmsReport.containsKeyPath(review.trimmed) {
+                    Label(CatalogFirmsReport.keyHint, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 } else if !review.trimmed.isEmpty {
                     Label("Enter an HTTPS service address without sign-in details or a fragment.", systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
@@ -225,6 +245,9 @@ struct CatalogServiceSheet: View {
             if !address.isEmpty { clearFolder() }
         }
         .onDisappear { review.clearReport(); review.url = ""; clearFolder() }
+        .sheet(isPresented: $choosingTiles) {
+            TileLayerSheet(document: document) { choosingTiles = false }
+        }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.item, .folder]) { result in
             do {
                 let item = try result.get()
@@ -244,8 +267,14 @@ struct CatalogServiceSheet: View {
     @ViewBuilder private func collectionReview(_ result: CatalogInspectionReport) -> some View {
         let rows = result.rows(matching: review.query)
         let service = result.description
+        let display = service.kind == "wms" || service.kind == "wmts"
         VStack(alignment: .leading, spacing: 4) {
             Text("\(service.kindTitle) · Checked \(CatalogText.date(service.retrievedOn))").font(.headline)
+            if display {
+                Label("Display only · Review style, time and storage in the plan.", systemImage: "photo")
+            } else if service.kind == "ogc_features" || service.kind == "wfs" {
+                Label("Editable features · Add checks all pages before import.", systemImage: "list.bullet.rectangle")
+            }
             if let title = service.title { Text(verbatim: title).lineLimit(2) }
             Text("Terms · \(service.licenceText ?? "Unknown. Save a reference only and check the licence before Add.")")
                 .lineLimit(3).textSelection(.enabled)
@@ -297,7 +326,7 @@ struct CatalogServiceSheet: View {
                                 Text(verbatim: item.name).font(.caption).lineLimit(2)
                             }
                             Spacer()
-                            Button("Inspect Collection") { review.inspect(engine: document.engine, collection: item.name) }
+                            Button(display ? "Inspect Layer" : "Inspect Collection") { review.inspect(engine: document.engine, collection: item.name) }
                                 .accessibilityLabel("Inspect collection \(item.name)")
                                 .disabled(service.datasets.count >= 64)
                         }

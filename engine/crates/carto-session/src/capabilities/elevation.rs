@@ -28,16 +28,16 @@ const VIEW_EXTENT: Parameter = opt(
 
 pub(super) const ROWS: &[Capability] = &[Capability {
     id: "catalog.elevation_products.query",
-    version: 2,
+    version: 3,
     domain: Domain::Catalog,
     kind: Kind::Inspect,
-    summary: "Find USGS 3DEP products. Ask before sending an area to tnmaccess.nationalmap.gov and requesting 1 m tile metadata from prd-tnm.s3.amazonaws.com. For usgs.3dep-1m show survey choices, reported date ranges, UTM zones, vertical reference and uncovered footprints. Ask the user to choose project_id and utm_zone, then search with that choice. Missing coverage and incompatible grids block selection. Actual pixel coverage is checked during Add. Offer usgs.3dep-13as separately. Arc-second products select the newest publication per cell and list conflicts. Preview is offline. Only the user starts Add.",
+    summary: "Find USGS 3DEP products. Ask before sending an area to tnmaccess.nationalmap.gov and requesting 1 m tile metadata from prd-tnm.s3.amazonaws.com. For usgs.3dep-s1m also ask to read the projected tile index at index.nationalmap.gov, one-byte object probes and source footprints. Report seamless_evidence. A posting interval cannot establish accuracy. For usgs.3dep-1m show survey choices, reported date ranges, UTM zones, vertical reference and uncovered footprints. Ask the user to choose project_id and utm_zone, then search with that choice. Missing coverage and incompatible grids block selection. Actual pixel coverage is checked during Add. Offer usgs.3dep-13as separately. Arc-second products select the newest publication per cell and list conflicts. Preview is offline. Only the user starts Add.",
     arguments: &[
         arg(
             "dataset_id",
             ValueType::String,
             Unit::None,
-            "usgs.3dep-1as, usgs.3dep-13as or usgs.3dep-1m, as catalog.dataset.query lists them.",
+            "usgs.3dep-1as, usgs.3dep-13as, usgs.3dep-1m or usgs.3dep-s1m, as catalog.dataset.query lists them.",
         ),
         arg(
             "area",
@@ -52,7 +52,7 @@ pub(super) const ROWS: &[Capability] = &[Capability {
             "project_id",
             ValueType::String,
             Unit::None,
-            "For 1 m only. Use the exact survey ID chosen by the user. Omit to list choices.",
+            "For usgs.3dep-1m only. Use the exact survey ID chosen by the user. Omit to list choices.",
         ),
         opt(
             "utm_zone",
@@ -81,6 +81,12 @@ pub(super) const ROWS: &[Capability] = &[Capability {
     undoable: false,
     owner: "#354",
     tests: &[
+        "s1m_footprints_require_approval_and_strip_urls",
+        "s1m_footprints_and_native_seam_survive_offline_reopen",
+        "s1m_missing_footprint_is_unknown_and_changed_validator_refuses_checkpoint",
+        "s1m_listed_length_is_only_an_estimate_and_coverage_does_not_substitute_a_survey",
+        "catalog_cli_s1m_seam_and_refusal",
+        "catalog_ffi_s1m_plan_and_refusal",
         "boulder_choices_require_approval_and_hide_query_credentials",
         "boulder_requires_an_explicit_project_and_keeps_the_exact_choice",
         "boulder_interrupt_resumes_verified_blocks_with_identical_seam_and_halo",

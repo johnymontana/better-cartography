@@ -389,6 +389,16 @@ impl Session {
             };
             let mut plan = match self.catalog().describe(&dataset_id) {
                 None => None,
+                Some(_) if choice == Some(RecipeChoice::Omit) => None,
+                // A group review cannot authorize a connected account or a
+                // charge. Check before catalog_plan can attach a saved profile.
+                Some(d) if crate::credentials::needed_profile(d).is_some() => {
+                    return Err(problem(
+                        "/choices",
+                        "conflict",
+                        "Review sources requiring an account separately in Catalog.",
+                    ));
+                }
                 Some(_) => Some(self.catalog_plan(PlanRequest {
                     area_rule: Default::default(),
                     dataset_id: dataset_id.clone(),
@@ -512,6 +522,12 @@ impl Session {
     ) -> Result<Started<RecipeSnapshot>, SessionError> {
         if let Some(record) = self.existing_job(&request) {
             return Ok(Started::Existing(record));
+        }
+        if options.aws_payer.is_some() {
+            return Err(SessionError::Other(
+                "Requester Pays approval is for a single imagery Add and cannot authorize a recipe."
+                    .into(),
+            ));
         }
         self.check_recipe_plan(&plan)?;
         let mut captures = Vec::new();

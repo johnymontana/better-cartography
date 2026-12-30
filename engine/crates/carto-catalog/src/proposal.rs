@@ -192,11 +192,17 @@ pub struct CatalogProposal {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProposalCandidate {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boundary: Option<crate::boundary::BoundaryEdition>,
     pub dataset_id: String,
     pub title: String,
     pub provider_name: String,
     pub geometry: Geometry,
-    /// The descriptor summary, or the narrower requested subset and limits.
+    /// Trusted interpretation from the descriptor kind, never provider text.
+    /// A plan alone cannot establish snapshot completeness.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_use: Option<String>,
+    /// A source description, the requested subset and limits, or offline eligibility and join advice.
     pub summary: String,
     /// Native resolution or source scale, as the descriptor states it.
     pub detail: Option<String>,
@@ -228,6 +234,20 @@ pub struct ProposalCandidate {
 }
 
 impl ProposalCandidate {
+    /// Limit the separate review line to local, engine-authored guidance.
+    /// A connected service's abstract may contain arbitrary provider text.
+    pub fn review_text(&self) -> Option<&str> {
+        let text = match self.dataset_id.as_str() {
+            crate::swiss::ID => self.detail.as_deref()?,
+            id if crate::naip::IDS.contains(&id) => self.detail.as_deref()?,
+            crate::opentopography::DATASET => &self.summary,
+            id if id.starts_with("census.") => &self.summary,
+            _ => return None,
+        };
+        (!text.is_empty() && text.len() <= 2048 && !text.chars().any(char::is_control))
+            .then_some(text)
+    }
+
     /// `d` with its plan, made from `request`.
     pub fn new(
         d: &DatasetDescriptor,
@@ -236,10 +256,20 @@ impl ProposalCandidate {
         plan: &AcquisitionPlan,
     ) -> ProposalCandidate {
         ProposalCandidate {
+            boundary: d.boundary.clone(),
             dataset_id: d.id.clone(),
             title: d.title.clone(),
             provider_name: d.provider_name.clone(),
             geometry: d.geometry,
+            service_use: match d.service.as_ref().map(|e| e.kind) {
+                Some(crate::ServiceKind::Wfs | crate::ServiceKind::OgcFeatures) => Some(
+                    "Editable features · completeness unknown until Add checks every page".into(),
+                ),
+                Some(crate::ServiceKind::Wms | crate::ServiceKind::Wmts) => {
+                    Some("Display reference only · no editable features".into())
+                }
+                _ => None,
+            },
             summary: d.summary.clone(),
             detail: d.detail.clone(),
             matched,
@@ -476,6 +506,8 @@ mod tests {
         local.product = "trails".into();
         local.id = "osm-local.trails".into();
         let catalog = Catalog::from_bundle(crate::DescriptorBundle {
+            include_census: false,
+            include_hydrosheds: false,
             schema_version: crate::BUNDLE_SCHEMA_VERSION,
             cached_on: catalog.cached_on().into(),
             descriptors: vec![catalog.describe(regional).unwrap().clone(), local],

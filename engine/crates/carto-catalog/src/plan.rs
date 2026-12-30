@@ -300,6 +300,11 @@ pub struct AcquisitionPlan {
     /// The provider's unit of work and its checkpoint limits when eligible.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transfer: Option<crate::TransferPlan>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water: Option<crate::water::WaterReview>,
+    /// Local eligibility only. No credentials are resolved or supplied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opentopography: Option<crate::opentopography::OpenTopographyReview>,
     pub dataset_id: String,
     pub title: String,
     pub provider_id: String,
@@ -507,6 +512,11 @@ impl AcquisitionPlan {
     /// so nothing computed from it describes what the user asked for.
     pub fn with_area_unsupported(mut self, reason: impl Into<String>) -> AcquisitionPlan {
         let reason = reason.into();
+        if let Some(review) = &mut self.opentopography {
+            let profile = review.profile_present;
+            *review = crate::opentopography::OpenTopographyReview::from_size(None);
+            review.profile_present = profile;
+        }
         self.estimates = Estimates::unknown(&format!("area unsupported: {reason}"));
         self.estimates.area_km2 = Some(Estimate::unknown(format!("area unsupported: {reason}")));
         self.blockers

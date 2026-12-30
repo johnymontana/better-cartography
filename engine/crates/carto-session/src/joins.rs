@@ -8,9 +8,32 @@ use crate::{
 };
 use carto_core::command::Command;
 use carto_data::JoinSummary;
-use carto_data::join::JOIN_SNAPSHOT_PREFIX;
+use carto_data::join::{CensusJoin, JOIN_SNAPSHOT_PREFIX};
 
 impl Session {
+    fn census_join(&self, id: &str) -> Result<Option<CensusJoin>, SessionError> {
+        let Some(source) = self.layer_source(id)? else {
+            return Ok(None);
+        };
+        if source.snapshot.provider_id != "census" {
+            return Ok(None);
+        }
+        let a = carto_catalog::census::archive(&source.snapshot.dataset_id).ok_or_else(|| {
+            SessionError::Other(
+                "Unknown Census geography. Review the GEOID vintage before joining.".into(),
+            )
+        })?;
+        let (table, _, _) = self.layer_table(id)?;
+        self.db
+            .as_ref()
+            .ok_or(SessionError::NoDatabase)?
+            .census_geoids(table, a.level == "county")?;
+        Ok(Some(CensusJoin {
+            county: a.level == "county",
+            vintage: a.vintage,
+        }))
+    }
+
     pub fn table_columns(&self, path: &Path) -> Result<Vec<ColumnInfo>, SessionError> {
         if let Some(db) = &self.db {
             Ok(db.table_columns(path)?)
@@ -166,7 +189,14 @@ impl Session {
         let (table, _, _) = self.layer_table(id)?;
         self.check_unlocked(Self::parse_id(id)?)?;
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
+        let census = self.census_join(id)?;
+        if let Some(rule) = census
+            && key.eq_ignore_ascii_case("GEOID")
+        {
+            rule.check_file(db, path, other_key)?;
+        }
         Self::build_join(
+            census,
             db,
             self.data_link()?,
             table.to_owned(),
@@ -185,7 +215,8 @@ impl Session {
     /// Shared checks for file joins and detached workbook snapshots. The
     /// caller validates the destination's identity and edit permissions.
     #[allow(clippy::too_many_arguments)]
-    fn build_join(
+    pub(crate) fn build_join(
+        census: Option<CensusJoin>,
         db: &Database,
         link: crate::data_commands::DataLink,
         table: String,
@@ -210,6 +241,11 @@ impl Session {
         };
         let key = find(&layer_columns, key)?;
         let other_key = find(&source_columns, other_key)?;
+        if census.is_some() && !key.name.eq_ignore_ascii_case("GEOID") {
+            return Err(SessionError::Other(
+                "Select GEOID as the Census boundary key for a geography join.".into(),
+            ));
+        }
         let chosen = match columns {
             Some(names) => names
                 .iter()
@@ -256,7 +292,17 @@ impl Session {
             }
             joined.push((column.name, target, column.data_type));
         }
+        if census.is_some()
+            && joined.iter().all(|(name, _, _)| {
+                matches!(name.to_ascii_uppercase().as_str(), "GEOLEVEL" | "VINTAGE")
+            })
+        {
+            return Err(SessionError::Other(
+                "Choose a separate statistics measure to join on GEOID.".into(),
+            ));
+        }
         Ok(JoinColumns {
+            census,
             link,
             layer,
             table,

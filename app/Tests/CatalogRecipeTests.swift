@@ -116,6 +116,46 @@ struct CatalogRecipeTests {
         #expect(!model.canAdd && model.add() == nil)
     }
 
+    @Test func changedMapRequiresANewGroupReview() async throws {
+        let document = try tetonsDocument()
+        defer { document.close() }
+        let launcher = RecordingRecipeLauncher()
+        let model = CatalogRecipeModel(document: document, client: document.engine, launcher: launcher)
+        model.refresh(area: .mapExtent)
+        await model.settle()
+        model.review()
+        let first = try #require(model.reviewedID)
+        try document.engine.setViewExtent(extent: ViewExtent(minX: -110.83, minY: 43.65, maxX: -110.65, maxY: 43.85))
+        #expect(model.add() == nil && launcher.ids.isEmpty)
+        #expect(model.reviewedID == nil && model.addError != nil)
+        await model.settle()
+        let second = try #require(model.plan?.recipePlanId)
+        #expect(first != second)
+        #expect(model.add() == nil)
+        model.review()
+        #expect(model.add() == "job-1" && launcher.ids == [second])
+    }
+
+    @Test func reusedFirstRoleDoesNotHideOtherDownloadsOrGrantPayerConsent() throws {
+        let document = try tetonsDocument()
+        defer { document.close() }
+        let text = try document.engine.catalogRecipePlan(
+            requestJson: #"{"recipe_id":"world-reference","area":{"kind":"map_extent"}}"#)
+        var plan = try CatalogJSON.decode(CatalogRecipePlan.self, from: text)
+        let first = try #require(plan.roles[0].plan)
+        let second = try #require(plan.roles[1].plan)
+        plan.roles[0].plan = nil
+        plan.roles[0].local = .init(layerId: "saved", planId: first.planId, offline: true)
+        #expect(plan.destinations.first == second.destination)
+        #expect(!plan.needsSeparateApproval)
+        plan.roles[1].plan?.credential = .profile(profileId: "test")
+        #expect(plan.needsSeparateApproval)
+        plan.roles[1].plan = second
+        plan.roles[1].plan?.connectionScope = .init(profileId: "test", providerProfile: "aws",
+            destinationHost: second.destination.destinationHost, intendedUse: "download", cost: "aws_requester_pays")
+        #expect(plan.needsSeparateApproval)
+    }
+
     @Test func sharedExamplesMatchAllPresetsAndRequiredRefusal() throws {
         struct Example: Decodable {
             let recipeId: String
@@ -216,12 +256,19 @@ struct CatalogRecipeTests {
         model.select("hiking")
         model.choose(.init(kind: "download", datasetId: "osm.liechtenstein-trails"), for: "paths")
         await model.settle()
+        model.customizing = true
         model.review()
         let first = try #require(model.reviewedID)
         #expect(model.downloadsRegionalOSM && !model.canAdd)
         #expect(model.add() == nil && launcher.ids.isEmpty)
         model.confirmedOSMPlan = first
         #expect(model.canAdd)
+        model.customizing = false
+        #expect(model.confirmedOSMPlan == nil && model.reviewedID == nil)
+        #expect(model.add() == nil && launcher.ids.isEmpty)
+        model.customizing = true
+        model.review()
+        model.confirmedOSMPlan = first
         model.choose(.init(kind: "omit"), for: "water")
         #expect(model.confirmedOSMPlan == nil && model.reviewedID == nil)
         await model.settle()
@@ -247,6 +294,16 @@ struct CatalogRecipeTests {
         #expect(!group.matchesChildren(["a"]))
         #expect(!group.matchesChildren(["b", "a"]))
         #expect(!group.matchesChildren(["a", "b", "c"]))
+        var duplicate = group
+        duplicate.roles[2].layerId = "a"
+        #expect(!duplicate.matchesChildren(["a", "a"]))
+        var incomplete = group
+        incomplete.roles[1].status = "failed"
+        #expect(!incomplete.matchesChildren(["a", "b"]))
+        incomplete.partial = true
+        #expect(incomplete.matchesChildren(["a", "b"]))
+        incomplete.roles[1].status = "not_run"
+        #expect(!incomplete.matchesChildren(["a", "b"]))
     }
 
     @Test func stageTitlesNameTheRoleAndTheGroup() {

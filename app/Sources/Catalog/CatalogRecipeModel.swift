@@ -59,7 +59,7 @@ final class CatalogRecipeModel {
     /// as this Catalog workspace stays open, including area changes.
     private(set) var selectedID: String?
     private var choices: [String: [String: CatalogRecipeChoice]] = [:]
-    var customizing = false
+    var customizing = false { didSet { if oldValue && !customizing { edit() } } }
     private(set) var reviewedID: String?
     var confirmedOSMPlan: String?
 
@@ -126,6 +126,9 @@ final class CatalogRecipeModel {
               outcome.recipeId == suggested?.recipeId, let group = outcome.groupId,
               let reviewed = outcome.recipePlanId, job.idempotencyKey?.split(separator: "#").first.map(String.init) == reviewed,
               document.state.layers.contains(where: { $0.id == group && $0.kind == "group" }) else { return nil }
+        if let started {
+            guard job.id == started.job, outcome.matchesReview(started.plan) else { return nil }
+        }
         // The job records what was added. A later move, deletion or reorder
         // can leave the group itself intact while changing its contents.
         let children = document.state.layers.filter { $0.parentId == group }.map(\.id)
@@ -137,7 +140,7 @@ final class CatalogRecipeModel {
     var canAdd: Bool {
         guard let plan, planJSON != nil, !isPlanning, error == nil else { return false }
         if downloadsRegionalOSM, confirmedOSMPlan != plan.recipePlanId { return false }
-        return plan.acquirable && document.catalogJobs.live == nil
+        return plan.acquirable && !plan.needsSeparateApproval && document.catalogJobs.live == nil
     }
 
     /// List the recipes for `area` and plan the one that fits (offline).
@@ -161,10 +164,12 @@ final class CatalogRecipeModel {
         let client = client
         isPlanning = true
         inFlight = Task { @MainActor [weak self] in
+            guard self?.sequence == sequence else { return }
             let reply: Result<([CatalogRecipeSummary], (String, CatalogRecipePlan)?), Error>
             do {
                 let areaJSON = try CatalogJSON.encodeText(area)
                 let listed = try await Task.detached { try client.catalogRecipeList(areaJson: areaJSON) }.value
+                guard self?.sequence == sequence else { return }
                 let recipes = try CatalogJSON.decode([CatalogRecipeSummary].self, from: listed)
                 if let fit = recipes.first(where: { $0.recipeId == selected }) ?? recipes.first(where: \.fits) {
                     let request = try CatalogJSON.encodeText(
@@ -193,6 +198,11 @@ final class CatalogRecipeModel {
     @discardableResult
     func add() -> String? {
         guard canAdd, let planJSON, let plan, reviewedID == plan.recipePlanId else { return nil }
+        guard plan.area.frozenAtRevision == document.engine.revision() else {
+            replan()
+            addError = "The map changed. Review the updated sources before adding the group."
+            return nil
+        }
         do {
             addError = nil
             let job = try launcher.runRecipe(planJson: planJSON, recipePlanId: plan.recipePlanId)
@@ -256,7 +266,9 @@ final class CatalogRecipeModel {
     /// Why Add Basemap is disabled; `nil` when enabled or nothing is planned.
     var addDisabledReason: String? {
         if let error { return error }
-        guard let plan, !plan.acquirable else { return nil }
+        guard let plan else { return nil }
+        if plan.needsSeparateApproval { return "Review and authorize connected or paid sources individually." }
+        guard !plan.acquirable else { return nil }
         if !plan.fits { return "The map area is outside this basemap's coverage." }
         if plan.roles.contains(where: { $0.required && $0.missing != nil }) {
             return "Restore the required source or choose a compatible alternative."

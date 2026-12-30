@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import socketserver
 import sys
+from urllib.parse import parse_qs, urlsplit
 
 FIXTURES = Path(__file__).resolve().parents[2] / "testdata/catalog-fixtures/ogc"
 
@@ -34,17 +35,53 @@ def documents(base):
             ],
             "links": [] if start else [{"rel": "next", "href": "?offset=20"}],
         }
+    arcgis = FIXTURES.parents[1] / "catalog-arcgis/replay.json"
+    for path, response in json.loads(arcgis.read_text()).items():
+        result["/trails/MapServer/0" + path] = response
+    # The exact dated trail fixture used by carto-session's outdoor tests.
+    # Serve only its four inspection requests and the one approved envelope.
+    trail = json.loads((FIXTURES.parents[1] / "catalog-outdoors/usfs.json").read_text())
+    layer = "/outdoors/MapServer/0"
+    fields = ",".join(field["name"] for field in trail["metadata"]["fields"])
+    ids = [f["id"] for f in trail["page"]["features"]]
+    area = "&geometry=10,50,10.1,50.08&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects"
+    count = layer + "/query?f=json&where=1%3D1&returnCountOnly=true"
+    output = f"&outFields={fields}&returnGeometry=true&outSR=4326&returnZ=false&returnM=false"
+    result[layer + "?f=json"] = trail["metadata"]
+    result[count] = result[count + area] = {"count": len(ids)}
+    result[layer + "/query?f=json&where=1%3D0&returnIdsOnly=true"] = {"objectIdFieldName": "objectid", "objectIds": []}
+    result[layer + "/query?f=geojson&where=1%3D0" + output] = {"type": "FeatureCollection", "features": []}
+    result[layer + "/query?f=json&where=1%3D1&returnIdsOnly=true" + area] = {"objectIdFieldName": "objectid", "objectIds": ids}
+    result[layer + "/query?f=geojson&objectIds=" + ",".join(map(str, ids)) + output] = trail["page"]
     return result
 
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path not in self.server.documents:
+        parsed = urlsplit(self.path)
+        query = parse_qs(parsed.query)
+        if self.path in self.server.documents:
+            data = json.dumps(self.server.documents[self.path]).encode()
+            content_type = "application/json"
+        elif parsed.path == "/routes" and query == {
+            "SERVICE": ["WMS"], "REQUEST": ["GetCapabilities"], "VERSION": ["1.3.0"]
+        }:
+            data = (FIXTURES.parents[1] / "map-service-layers.xml").read_bytes()
+            content_type = "application/xml"
+        elif parsed.path == "/routes" and query == {
+            "SERVICE": ["WMS"], "REQUEST": ["GetMap"], "VERSION": ["1.3.0"],
+            "LAYERS": ["route-200"], "STYLES": ["grey"], "CRS": ["EPSG:4326"],
+            "BBOX": ["50,10,50.25,10.25"], "WIDTH": ["256"], "HEIGHT": ["256"],
+            "FORMAT": ["image/png"], "TRANSPARENT": ["TRUE"], "EXCEPTIONS": ["XML"],
+            "TIME": ["2025-01-01"],
+        }:
+            data = (FIXTURES.parent / "ogc-imagery/tile-256.png").read_bytes()
+            content_type = "image/png"
+        else:
             self.send_error(404)
             return
-        data = json.dumps(self.server.documents[self.path]).encode()
         self.send_response(200)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)

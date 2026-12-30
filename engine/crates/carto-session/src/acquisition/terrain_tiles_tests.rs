@@ -110,7 +110,7 @@ impl crate::JobObserver for Recorder {
 
 /// The terrain document of layer `id` and every height of its managed
 /// mosaic, row by row, with its size.
-fn heights(
+pub(super) fn heights(
     s: &Session,
     id: &str,
 ) -> (

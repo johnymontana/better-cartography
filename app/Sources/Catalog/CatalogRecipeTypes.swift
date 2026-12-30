@@ -83,6 +83,20 @@ struct CatalogRecipePlan: Codable, Equatable, Sendable {
     var totalDownloadBytes: CatalogEstimate
     var acquirable: Bool
     var cachedOn: String
+
+    /// A group review does not grant profile access or requester-pays consent.
+    var needsSeparateApproval: Bool {
+        roles.contains { role in
+            guard role.missing == nil, let plan = role.plan else { return false }
+            return plan.credential != .none || plan.connectionScope?.cost == "aws_requester_pays"
+        }
+    }
+
+    var destinations: [CatalogNetworkDisclosure] {
+        roles.compactMap { $0.plan?.destination }.reduce(into: []) { result, destination in
+            if !result.contains(destination) { result.append(destination) }
+        }
+    }
 }
 
 /// What `catalog_recipe_plan` is asked for.
@@ -116,8 +130,30 @@ struct CatalogRecipeOutcome: Codable, Equatable, Sendable {
 
     func matchesChildren(_ children: [String]) -> Bool {
         let added = roles.filter { $0.status == "added" }
-        guard !added.isEmpty, added.count == children.count,
-              partial || roles.allSatisfy({ $0.status == "added" || $0.status == "omitted" }) else { return false }
+        guard !added.isEmpty, added.count == children.count, Set(children).count == children.count,
+              Set(roles.map(\.role)).count == roles.count,
+              partial == roles.contains(where: { $0.status == "failed" || $0.status == "missing" }),
+              roles.allSatisfy({ role in
+                  role.status == "added" || (["failed", "missing", "omitted"].contains(role.status)
+                      && role.layerId == nil && role.snapshot == nil)
+              }) else { return false }
         return added.compactMap(\.layerId) == children
+    }
+
+    func matchesReview(_ plan: CatalogRecipePlan) -> Bool {
+        guard recipePlanId == plan.recipePlanId, recipeId == plan.recipeId,
+              roles.count == plan.roles.count, !partial || plan.keepCompleted else { return false }
+        return zip(roles, plan.roles).allSatisfy { result, reviewed in
+            guard result.role == reviewed.role else { return false }
+            if reviewed.missing != nil { return result.status == "missing" }
+            if reviewed.choice?.kind == "omit" { return result.status == "omitted" }
+            if result.status == "failed" { return reviewed.plan != nil && partial }
+            guard result.status == "added", let source = result.snapshot,
+                  source.datasetId == reviewed.datasetId else { return false }
+            if let local = reviewed.local {
+                return result.layerId == local.layerId && source.planId == local.planId
+            }
+            return source.planId == reviewed.plan?.planId
+        }
     }
 }

@@ -51,6 +51,7 @@ pub(super) fn prepare(
             lookout::SELECTION.into(),
             "Key each candidate by GNIS feature ID. Structure status, operation dates, staffing and observer height are unknown.".into(),
         ],
+        firms: None,
         lookout: Some(lookout::LookoutDelivery {
             parser_version: inventory.parser_version,
             source_sha256: inventory.source_sha256,
@@ -120,9 +121,11 @@ mod tests {
             server.base_url().strip_prefix("http://").unwrap().into();
         session.set_acquisition_catalog(Arc::new(
             Catalog::from_bundle(DescriptorBundle {
+                include_hydrosheds: false,
                 schema_version: 1,
                 cached_on: "2026-11-01".into(),
                 descriptors: vec![descriptor],
+                include_census: false,
             })
             .unwrap(),
         ));

@@ -17,15 +17,20 @@ struct NetworkJobPresentation: Equatable {
     static let addingOperationIDs: Set<String> = ["catalog.acquisition.run", "catalog.recipe.run"]
 
     let title: String
-    let localFiles: Bool
-    var sourceLabel: String { localFiles ? "Local files" : "Network" }
+    enum Source: String {
+        case network = "Network"
+        case bundled = "Offline"
+        case localFiles = "Local files"
+    }
+    let source: Source
+    var sourceLabel: String { source.rawValue }
 
     /// A finished job shows the outcome instead of an active checklist.
     let liveStages: [String]
     let isLive: Bool
 
     func displayedStage(_ stage: String) -> String {
-        Self.stageTitle(stage, localFiles: localFiles)
+        Self.stageTitle(stage, source: source)
     }
 
     /// "download · 23,552 of 38,912 bytes", or the terminal outcome.
@@ -41,18 +46,28 @@ struct NetworkJobPresentation: Equatable {
 
     /// The job card's line for each engine stage name. A recipe role's
     /// stage (`places/download`) reads "Places · Downloading".
-    static func stageTitle(_ stage: String, localFiles: Bool = false) -> String {
+    static func stageTitle(_ stage: String, source: Source = .network) -> String {
         if let slash = stage.firstIndex(of: "/") {
             let role = stage[..<slash].replacingOccurrences(of: "_", with: " ")
-            return role.prefix(1).uppercased() + role.dropFirst() + " · " + stageTitle(String(stage[stage.index(after: slash)...]))
+            return role.prefix(1).uppercased() + role.dropFirst() + " · " + stageTitle(String(stage[stage.index(after: slash)...]), source: source)
         }
         return switch stage {
         case "resolve_release": "Resolving release"
         case "read_footers": "Reading GeoParquet footers"
         case "list_tiles": "Listing tiles"
-        case "download": localFiles ? "Opening local files" : "Downloading"
-        case "verify": localFiles ? "Verifying files and extracting features" : "Verifying schema, CRS and feature counts"
-        case "clip_write": "Keeping features in the area · writing working copy"
+        case "download":
+            switch source {
+            case .localFiles: "Opening local files"
+            case .bundled: "Reading bundled cells"
+            case .network: "Downloading"
+            }
+        case "verify":
+            switch source {
+            case .localFiles: "Verifying files and extracting features"
+            case .bundled: "Verifying grid and source"
+            case .network: "Verifying schema, CRS and feature counts"
+            }
+        case "clip_write": source == .bundled ? "Writing terrain cells" : "Keeping features in the area · writing working copy"
         case "add_layer": "Adding layer to the map"
         case "compare": "Comparing with your layer"
         case "add_group": "Adding group to the map"
@@ -65,9 +80,9 @@ struct NetworkJobPresentation: Equatable {
     }
 
     /// `nil` for a job that is not a catalog acquisition.
-    init?(record: JobRecord, stages: [String], localFiles: Bool = false) {
+    init?(record: JobRecord, stages: [String], source: Source = .network) {
         guard let operation = record.operationId, Self.operationIDs.contains(operation) else { return nil }
-        self.localFiles = localFiles
+        self.source = source
         state = record.state
         isLive = record.state == .queued || record.state == .running || record.state == .cancelling
         liveStages = isLive ? stages : []
@@ -84,13 +99,13 @@ struct NetworkJobPresentation: Equatable {
         switch record.state {
         case .queued:
             detail = "Waiting to start"
-            systemImage = localFiles ? "doc" : "arrow.down.circle"
+            systemImage = source == .network ? "arrow.down.circle" : "doc"
             progress = nil
         case .running, .cancelling:
-            let name = stage.map { Self.stageTitle($0, localFiles: localFiles) } ?? "Starting"
+            let name = stage.map { Self.stageTitle($0, source: source) } ?? "Starting"
             if record.state == .cancelling || record.cancelRequested {
                 detail = "Cancelling · nothing is added"
-            } else if !localFiles, stage.map(Self.isDownload) == true, let progress = record.progress {
+            } else if source == .network, stage.map(Self.isDownload) == true, let progress = record.progress {
                 let total = progress.total.map(Self.bytes) ?? "an unknown size"
                 detail = "\(name) · \(progress.done.formatted(.number)) of \(total)"
             } else if stage.map(Self.baseStage) == "list_tiles", let progress = record.progress, let total = progress.total {
@@ -99,8 +114,8 @@ struct NetworkJobPresentation: Equatable {
             } else {
                 detail = name
             }
-            systemImage = localFiles ? "doc" : "arrow.down.circle"
-            if !localFiles, stage.map({ Self.isDownload($0) || Self.baseStage($0) == "list_tiles" }) == true,
+            systemImage = source == .network ? "arrow.down.circle" : "doc"
+            if source == .network, stage.map({ Self.isDownload($0) || Self.baseStage($0) == "list_tiles" }) == true,
                let p = record.progress, let total = p.total, total > 0 {
                 progress = min(1, Double(p.done) / Double(total))
             } else {

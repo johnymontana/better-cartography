@@ -109,4 +109,33 @@ struct LayerRefreshTextTests {
         #expect(job.detail == "Comparing with your layer")
         #expect(LayerRefreshText.progress(record) == "Comparing with your layer")
     }
+
+    @Test func cancellingBetweenPollsOnlyDiscardsTheOriginalPreview() throws {
+        let p = try preview()
+        #expect(CatalogRefreshPreview.cancellationTarget(in: Self.previewJSON, jobID: p.jobId, layerID: p.layerId) == p.refreshId)
+        #expect(CatalogRefreshPreview.cancellationTarget(in: Self.previewJSON, jobID: "another", layerID: p.layerId) == nil)
+        #expect(CatalogRefreshPreview.cancellationTarget(in: Self.previewJSON, jobID: p.jobId, layerID: "another") == nil)
+        #expect(CatalogRefreshPreview.cancellationTarget(in: "{}", jobID: p.jobId, layerID: p.layerId) == nil)
+    }
+
+    @Test func fieldDecisionsRequireACompleteCurrentReview() throws {
+        let json = #"""
+        {"review_id":"current","has_baseline":true,"fields":[{"column":"population","local":1,"upstream":1,"conflicts":1}],
+        "conflicts":[{"key":"D","column":"population","base":"80","live":"81","candidate":"82"}],
+        "conflict_count":1,"split_keys":["F"],"warnings":["Duplicate IDs"],
+        "from_licence":{"status":"known","name":"Fixture"},"to_licence":{"status":"known","name":"Fixture"}}
+        """#
+        var comparison = try CatalogJSON.decode(CatalogRefreshAnalysis.self, from: json)
+        #expect(comparison.fields.first?.conflicts == 1)
+        #expect(comparison.splitKeys == ["F"])
+        #expect(comparison.approval(choices: [:], acknowledged: true) == nil)
+        #expect(comparison.approval(choices: [0: "take_theirs"], acknowledged: false) == nil)
+        #expect(comparison.approval(choices: [0: "guess"], acknowledged: true) == nil)
+        let review = try #require(comparison.approval(choices: [0: "take_theirs"], acknowledged: true))
+        let request = CatalogRefreshApplyRequest(refreshId: "staged", edits: "keep_mine", mapping: nil, review: review)
+        #expect(try CatalogJSON.encodeText(request) == #"{"edits":"keep_mine","refresh_id":"staged","review":{"decisions":[{"choice":"take_theirs","column":"population","key":"D"}],"review_id":"current"}}"#)
+        comparison.conflictCount = 2
+        #expect(comparison.approval(choices: [0: "keep_mine"], acknowledged: true) == nil)
+    }
+
 }

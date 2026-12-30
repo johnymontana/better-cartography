@@ -56,9 +56,23 @@ impl AcquisitionRunner for PinnedFilesRunner {
         descriptor: &DatasetDescriptor,
         cx: &mut StageContext<'_>,
     ) -> Result<Delivered, SessionError> {
-        let (file, asset) = verified_file(plan, descriptor, cx)?;
+        if descriptor.provider_id == carto_catalog::osm::LOCAL {
+            return Err(SessionError::Other(
+                "Choose the local OSM files again and review a new Add.".into(),
+            ));
+        }
+        let hydro = (descriptor.provider_id == carto_catalog::hydrosheds::PROVIDER)
+            .then(|| super::hydrosheds::review(descriptor))
+            .transpose()?;
+        let (file, asset) = verified_file(plan, descriptor, cx, hydro.as_ref())?;
         if descriptor.provider_id == "osm" {
             return super::osm::prepare(descriptor, vec![file], vec![asset], cx);
+        }
+        if let Some(a) = hydro {
+            return super::hydrosheds::prepare(&a, descriptor, &file, asset, cx);
+        }
+        if descriptor.provider_id == "census" {
+            return super::census::prepare(&file, descriptor, asset, cx);
         }
         if descriptor.id == carto_catalog::lookout::DATASET {
             return super::lookout::prepare(&file, asset, cx);
@@ -79,12 +93,30 @@ impl AcquisitionRunner for PinnedFilesRunner {
             .into());
         }
         let count = layer.feature_count;
+        if let Some(edition) = &descriptor.boundary {
+            let source = std::fs::File::open(&file).map_err(|_| AcquisitionFailure::Verify {
+                reason: "Cannot read the verified boundary file".into(),
+            })?;
+            edition
+                .verify(
+                    std::io::BufReader::new(source),
+                    descriptor.feature_count.unwrap_or_default(),
+                )
+                .map_err(|reason| AcquisitionFailure::Verify {
+                    reason: reason.into(),
+                })?;
+        }
         cx.bytes(count, Some(count))?;
         Ok(Delivered {
+            firms: None,
             lookout: None,
             file,
             assets: vec![asset],
-            delivered_detail: descriptor.natural_earth.as_ref().map(|e| e.detail()),
+            delivered_detail: descriptor
+                .natural_earth
+                .as_ref()
+                .map(|e| e.detail())
+                .or_else(|| descriptor.boundary.as_ref().map(|b| b.detail())),
             delivered_count: Some(count),
             duplicate_ids: Vec::new(),
             transformations: Vec::new(),
@@ -97,6 +129,7 @@ pub(super) fn verified_file(
     plan: &AcquisitionPlan,
     descriptor: &DatasetDescriptor,
     cx: &mut StageContext<'_>,
+    hydro: Option<&carto_catalog::hydrosheds::Archive>,
 ) -> Result<(PathBuf, ResolvedAsset), SessionError> {
     let pinned: Vec<(String, Option<String>)> = if descriptor.pinned_assets.is_empty() {
         vec![(descriptor.source_location.clone(), None)]
@@ -143,6 +176,10 @@ pub(super) fn verified_file(
         .map(|host| format!("http://{host}/montana.txt"));
     #[cfg(test)]
     let transport = fixture.as_deref().unwrap_or(transport);
+    #[cfg(any(test, feature = "test-support"))]
+    let local = super::hydrosheds::test_transport(descriptor);
+    #[cfg(any(test, feature = "test-support"))]
+    let transport = local.as_deref().unwrap_or(transport);
     let client = Client {
         credential: &plan.credential,
     };
@@ -164,19 +201,27 @@ pub(super) fn verified_file(
         cx.enter(Stage::Verify)?;
         return Ok((file, hit));
     }
-    let mut probe = client.probe(cx, transport)?;
-    if osm && probe.length != Some(carto_catalog::osm::BYTES) {
-        return Err(AcquisitionFailure::Changed {
-            location: location.clone(),
+    let probe_archive = |cx: &StageContext<'_>| -> Result<Probe, SessionError> {
+        let probe = client.probe(cx, transport)?;
+        if osm && probe.length != Some(carto_catalog::osm::BYTES) {
+            return Err(AcquisitionFailure::Changed {
+                location: location.clone(),
+            }
+            .into());
         }
-        .into());
-    }
+        super::census::check_size(descriptor, probe.length)?;
+        if let Some(a) = hydro {
+            super::hydrosheds::check_size(a, probe.length)?;
+        }
+        Ok(probe)
+    };
+    let mut probe = probe_archive(cx)?;
 
     cx.enter(Stage::Download)?;
     let mut downloaded = match client.download(cx, transport, &probe, &file) {
         Err(Fetch::Changed) if !osm => {
             // The file changed under us: start it again, once.
-            probe = client.probe(cx, transport)?;
+            probe = probe_archive(cx)?;
             match client.download(cx, transport, &probe, &file) {
                 Err(Fetch::Changed) => {
                     return Err(AcquisitionFailure::Changed {
@@ -208,6 +253,9 @@ pub(super) fn verified_file(
     }
     #[cfg(test)]
     if fixture.is_some() {
+        downloaded.asset.location = location.clone();
+    }
+    if hydro.is_some() {
         downloaded.asset.location = location.clone();
     }
     downloaded.asset.sha256 = Some(sha256);
@@ -297,6 +345,49 @@ pub(super) fn strong(etag: Option<&str>) -> Option<&str> {
     })
 }
 
+/// Validate an identity-encoded slice of the exact approved object. A 200
+/// response to a partial request must never be used as a full-file fallback.
+pub(super) fn check_interval(
+    response: &HttpResponse,
+    url: &str,
+    etag: &str,
+    bytes: u64,
+    at: u64,
+    len: u64,
+) -> Result<(), SessionError> {
+    let last = at + len - 1;
+    if response.status == 412
+        || (response.status == 206 && strong(response.header("etag")) != Some(etag))
+    {
+        return Err(AcquisitionFailure::Changed {
+            location: without_query(url),
+        }
+        .into());
+    }
+    if response.status != 206 {
+        return Err(Client::failed(url, response).into());
+    }
+    let expected = format!("bytes {at}-{last}/{}", bytes);
+    if response.header("content-range") != Some(expected.as_str())
+        || response.bytes.len() as u64 != len
+        || (response.headers.contains_key("content-length")
+            && response
+                .header("content-length")
+                .and_then(|v| v.parse::<u64>().ok())
+                != Some(len))
+        || (response.headers.contains_key("content-encoding")
+            && !response
+                .header("content-encoding")
+                .is_some_and(|s| s.eq_ignore_ascii_case("identity")))
+    {
+        return Err(AcquisitionFailure::Verify {
+            reason: "Invalid pinned byte range or encoding.".into(),
+        }
+        .into());
+    }
+    Ok(())
+}
+
 /// `Retry-After` in whole seconds (the HTTP-date form is not read).
 fn retry_after(response: &HttpResponse) -> Option<u64> {
     response.header("retry-after")?.parse().ok()
@@ -381,7 +472,14 @@ impl Client<'_> {
                 }
                 // A HEAD's 403 is often a GET-signed URL refusing the
                 // method: the probe falls back to a range GET.
-                403 if head => return Ok(response),
+                403 if head && cx.aws.is_none() => return Ok(response),
+                400 if cx.aws.is_some() => {
+                    return Err(AcquisitionFailure::AuthRequired {
+                        credential: self.credential.clone(),
+                        reason: super::AuthReason::Refused,
+                    }
+                    .into());
+                }
                 401 | 403 => {
                     return Err(AcquisitionFailure::AuthRequired {
                         credential: self.credential.clone(),
@@ -572,7 +670,10 @@ impl Client<'_> {
                 continue;
             }
             // An unapproved full file is never a fallback on a tracked job.
-            let limit = if cx.checkpoint.is_some() || cx.provider_id == "osm" {
+            let limit = if cx.checkpoint.is_some()
+                || cx.provider_id == "osm"
+                || cx.provider_id == carto_catalog::hydrosheds::PROVIDER
+            {
                 requested as usize
             } else if done == 0 {
                 usize::try_from(cap).unwrap_or(usize::MAX)
@@ -648,7 +749,12 @@ impl Client<'_> {
                         total = Some(done);
                     }
                 }
-                200 if done == 0 && (cx.checkpoint.is_none() || total == Some(requested)) => {
+                200 if done == 0
+                    && ((cx.checkpoint.is_none()
+                        && cx.provider_id != "osm"
+                        && cx.provider_id != carto_catalog::hydrosheds::PROVIDER)
+                        || total == Some(requested)) =>
+                {
                     if etag.is_some() && served_etag.is_some() && served_etag != etag {
                         return Err(Fetch::Changed);
                     }

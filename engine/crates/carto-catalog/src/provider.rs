@@ -138,7 +138,13 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
                     provider_profile: provider.clone(),
                     destination_host: descriptor.network.destination_host.clone(),
                     intended_use: crate::ConnectionUse::AcquireSnapshot,
-                    cost: crate::ConnectionCost::NoCharge,
+                    cost: if descriptor.id == crate::LANDSAT_DATASET
+                        || crate::naip::IDS.contains(&descriptor.id.as_str())
+                    {
+                        crate::ConnectionCost::AwsRequesterPays
+                    } else {
+                        crate::ConnectionCost::NoCharge
+                    },
                 })
             }
             _ => None,
@@ -167,14 +173,23 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
                 ),
             });
         }
+        if descriptor.provider_id == "gebco" && !request.clip {
+            blockers.push(Blocker::AreaUnsupported {
+                reason: "Enable Clip to area to request a native GEBCO window. Global archives are not downloaded.".into(),
+            });
+        }
         blockers.extend(provider.extra_blockers(descriptor, &area));
-        if descriptor.id == crate::PROJECT_1M && !request.clip {
+        if crate::is_usgs_window(&descriptor.id) && !request.clip {
             blockers.push(Blocker::AreaUnsupported {
                 reason: "3DEP 1 m reads native windows only. Crop to the area or choose a coarser product.".into(),
             });
         }
         // Listed for discovery only (#835): no plan of it can be added.
-        if let Some(reason) = &descriptor.unavailable {
+        let opentopography = (descriptor.provider_id == crate::opentopography::PROVIDER)
+            .then(|| crate::opentopography::OpenTopographyReview::new(&area));
+        if let Some(review) = &opentopography {
+            blockers.extend(review.blockers());
+        } else if let Some(reason) = &descriptor.unavailable {
             blockers.push(Blocker::ProviderUnavailable {
                 owner: reason.clone(),
             });
@@ -195,6 +210,8 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
             _ => descriptor.detail.clone(),
         };
         let mut plan = AcquisitionPlan {
+            water: None,
+            opentopography,
             transfer: Some(crate::TransferPlan::new(
                 descriptor,
                 &credential,
@@ -253,6 +270,19 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
             plan.estimates.download_bytes = Estimate::known_with(0, "Local files only");
             plan.estimates.requests = Estimate::known(0);
         }
+        if plan.opentopography.is_some() {
+            plan.transfer = None;
+            plan.result = "eligibility_review".into();
+        }
+        if descriptor.provider_id == "gebco"
+            && crate::gebco::Window::covering(plan.area.bounds)
+                .is_some_and(crate::gebco::Window::cached)
+        {
+            plan.destination.sends =
+                "Nothing. This extent uses the verified Solent extract bundled with the app."
+                    .into();
+            plan.destination.can_reveal_area = false;
+        }
         // The area rule (#778) is part of the id only when it cuts.
         plan.plan_id = plan.expected_id();
         plan
@@ -289,19 +319,43 @@ pub(crate) enum Family {
     Overture,
     /// A complete pinned file, with a format-specific verification step.
     PinnedVector,
+    Firms,
+    WorldCover,
     /// 1° Cloud Optimized GeoTIFF tiles (#353).
     Copernicus,
+    Swiss,
+    /// Registered numeric windows, with optional source types.
+    Gebco,
     /// Terrarium PNG tiles by zoom (#352).
     AwsTerrain,
+    Naip,
+    OpenTopography,
 }
 
 impl Family {
     pub(crate) fn of(provider_id: &str) -> Option<Family> {
         match provider_id {
+            "firms" => Some(Family::Firms),
             "overture" => Some(Family::Overture),
-            "natural-earth" | "gnis" | "ffla" | "osm" | "osm-local" => Some(Family::PinnedVector),
+            "usgs-water"
+            | "usgs-hydro"
+            | "fws-nwi"
+            | "natural-earth"
+            | "gnis"
+            | "gadm"
+            | "gbopen"
+            | "ffla"
+            | "osm"
+            | "osm-local"
+            | "census"
+            | crate::hydrosheds::PROVIDER => Some(Family::PinnedVector),
             "copernicus" => Some(Family::Copernicus),
+            "swisstopo" => Some(Family::Swiss),
+            "gebco" => Some(Family::Gebco),
             "aws" => Some(Family::AwsTerrain),
+            "naip" => Some(Family::Naip),
+            "worldcover" => Some(Family::WorldCover),
+            crate::opentopography::PROVIDER => Some(Family::OpenTopography),
             _ => None,
         }
     }
@@ -373,6 +427,7 @@ impl Provider for BundledProvider {
     fn stages(&self, _descriptor: &DatasetDescriptor) -> Vec<Stage> {
         use Stage::*;
         match self.family {
+            Family::OpenTopography => vec![],
             Family::Overture => vec![
                 ResolveRelease,
                 ReadFooters,
@@ -381,8 +436,14 @@ impl Provider for BundledProvider {
                 ClipWrite,
                 AddLayer,
             ],
-            Family::PinnedVector => vec![ResolveRelease, Download, Verify, ClipWrite, AddLayer],
-            Family::Copernicus | Family::AwsTerrain => {
+            Family::PinnedVector | Family::Firms | Family::Gebco => {
+                vec![ResolveRelease, Download, Verify, ClipWrite, AddLayer]
+            }
+            Family::Naip
+            | Family::WorldCover
+            | Family::Copernicus
+            | Family::Swiss
+            | Family::AwsTerrain => {
                 vec![
                     ResolveRelease,
                     ListTiles,
@@ -399,7 +460,16 @@ impl Provider for BundledProvider {
         let Some(area) = area else {
             return Estimates::unknown(NO_AREA);
         };
+        if crate::water::product(&descriptor.id) {
+            return Estimates::unknown(
+                "Live observations and context. At most 64 pages, 25,000 features and 32 MiB per Add.",
+            );
+        }
         match self.family {
+            Family::Naip => Estimates::unknown(
+                "Compressed tile window bytes are measured only during a payer-approved Add.",
+            ),
+            Family::OpenTopography => crate::opentopography::estimates(),
             Family::Overture => {
                 // Only the pinned parts' bboxes are known offline: they
                 // bound which parts the job reads, not how much of them.
@@ -426,6 +496,11 @@ impl Provider for BundledProvider {
                     ..Estimates::unknown(OVERTURE_UNKNOWN)
                 }
             }
+            Family::Firms => Estimates {
+                requests: Estimate::known_with(1, crate::firms::RATE),
+                ..Estimates::unknown("Detection count depends on overpasses and clouds")
+            },
+            Family::WorldCover => crate::land_cover::estimate(&area.bounds),
             Family::PinnedVector => {
                 // The whole pinned file is downloaded whatever the area, so
                 // its measured size is the download; only numbers measured
@@ -486,6 +561,7 @@ impl Provider for BundledProvider {
                     tiles: None,
                 }
             }
+            Family::Gebco => crate::gebco::estimate(descriptor, area.bounds),
             Family::Copernicus => {
                 let Some(product) = CopernicusProduct::from_id(&descriptor.id) else {
                     return Estimates::unknown("unrecognised Copernicus product");
@@ -530,6 +606,9 @@ impl Provider for BundledProvider {
                     ),
                     tiles: Some(Estimate::known_with(present.len() as u64, tiles_reason)),
                 }
+            }
+            Family::Swiss => {
+                Estimates::unknown("Review the chosen survey and spacing to count the tiles.")
             }
             Family::AwsTerrain => {
                 let zoom = descriptor.xyz.as_ref().map(|t| t.default_zoom);
@@ -593,6 +672,16 @@ impl Provider for BundledProvider {
     }
 
     fn extra_blockers(&self, descriptor: &DatasetDescriptor, area: &Area) -> Vec<Blocker> {
+        if let Some(source) = crate::census::archive(&descriptor.id)
+            && !source.meets(&area.bounds)
+        {
+            return vec![Blocker::AreaUnsupported {
+                reason: format!(
+                    "This area is outside the indexed United States coverage. {}",
+                    source.regions()
+                ),
+            }];
+        }
         match self.family {
             Family::Copernicus => {
                 let Some(product) = CopernicusProduct::from_id(&descriptor.id) else {
@@ -630,7 +719,23 @@ impl Provider for BundledProvider {
                     Vec::new()
                 }
             }
-            Family::Overture | Family::PinnedVector | Family::AwsTerrain => Vec::new(),
+            Family::Firms => crate::firms::check_area(area)
+                .err()
+                .map(|msg| Blocker::AreaUnsupported { reason: msg.into() })
+                .into_iter()
+                .collect(),
+            Family::WorldCover => crate::land_cover::grid(&area.bounds)
+                .err()
+                .map(|why| Blocker::AreaUnsupported { reason: why.into() })
+                .into_iter()
+                .collect(),
+            Family::Gebco => crate::gebco::blockers(descriptor, area.bounds),
+            Family::Naip
+            | Family::Overture
+            | Family::PinnedVector
+            | Family::AwsTerrain
+            | Family::Swiss
+            | Family::OpenTopography => Vec::new(),
         }
     }
 }

@@ -49,7 +49,8 @@ impl From<Option<bool>> for UseDecision {
 
 /// The accompanying release and licence hold the edition, terms, credit,
 /// review date, restrictions and evidence. A conditional print needs the
-/// exact credit on the exported page. Conditional data uses stay unavailable.
+/// exact credit on the exported page. Conditional data uses require
+/// verification of the specific export conditions.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EditionRights {
@@ -66,6 +67,17 @@ impl DatasetDescriptor {
     /// Review the installed descriptor, never a plan supplied by a caller.
     pub fn edition_rights(&self) -> EditionRights {
         use UseDecision::*;
+        if self.provider_id == "gadm" {
+            return EditionRights {
+                viewing: Blocked,
+                processing: Blocked,
+                caching: Blocked,
+                printing: Blocked,
+                embedding: Blocked,
+                redistribution: Blocked,
+                notice: self.unavailable.clone(),
+            };
+        }
         if self.licence.status != LicenceStatus::Known {
             return EditionRights {
                 notice: Some("Review the terms for this edition in Catalog before adding or exporting. A connection does not clear missing rights.".into()),
@@ -110,7 +122,11 @@ impl DatasetDescriptor {
             rights.printing = Conditional;
             rights.embedding = Conditional;
             rights.redistribution = Conditional;
-            rights.notice = Some("Print from a page with a visible attribution block. Review source-specific conditions before embedding or redistributing data. Those uses are unavailable in this build.".into());
+            rights.notice = Some(if crate::gebco::Product::for_id(&self.id).is_some() {
+                "Print with a visible page credit. Only the verified numeric GeoTIFF can be exported with its embedded GEBCO credit and limitations. Never use it for navigation. Embedding and other redistribution are unavailable.".into()
+            } else {
+                "Print from a page with a visible attribution block. Review source-specific conditions before embedding or redistributing data. Those uses are unavailable in this build.".into()
+            });
         } else {
             // A reviewed working copy is distinct from a permanent cache
             // of source files. That additional use needs explicit evidence.
@@ -145,11 +161,17 @@ impl SourceSnapshot {
     /// Match the installed edition again, including after opening a project
     /// on a different host. A local copy remains viewable during re-review.
     pub fn edition_rights(&self, catalog: &Catalog) -> EditionRights {
+        if let Some(rights) = crate::land_cover::local_print_rights(self) {
+            return rights;
+        }
         if let Some(d) = catalog.describe(&self.dataset_id)
             && d.provider_id == self.provider_id
-            && d.release == self.release
             && d.licence.status == LicenceStatus::Known
-            && d.licence == self.licence
+            && if crate::outdoors::curated(d) {
+                crate::outdoors::review_matches(self, d)
+            } else {
+                d.release == self.release && d.licence == self.licence
+            }
         {
             return d.edition_rights();
         }

@@ -1,0 +1,1 @@
+- Find Sentinel-2 Collection 1 scenes by date and compare local clear coverage before choosing imagery. Review mask and RGB reads separately. The preview shows the styled image and the measured reflectance range of each band.

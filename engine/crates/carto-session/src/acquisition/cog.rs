@@ -102,6 +102,20 @@ fn fetch_range(
     Ok((response, length))
 }
 
+/// Resolve an omitted HEAD length with a single conditional range.
+pub(super) fn window_length(
+    cx: &StageContext<'_>,
+    client: &Client<'_>,
+    url: &str,
+    etag: &str,
+    length: Option<u64>,
+) -> Result<u64, SessionError> {
+    match length {
+        Some(n) => Ok(n),
+        None => Ok(fetch_range(cx, client, url, Some(etag), 0, 1, None)?.1),
+    }
+}
+
 /// The caller owns the HEAD, native-grid checks and window operation.
 pub(super) fn read_window<T: Send>(
     cx: &mut StageContext<'_>,
@@ -128,10 +142,7 @@ pub(super) fn read_window<T: Send>(
             ))
         }
     })?;
-    let length = match probe.length {
-        Some(n) => n,
-        None => fetch_range(cx, client, url, Some(etag), 0, 1, None)?.1,
-    };
+    let length = window_length(cx, client, url, etag, probe.length)?;
     let checkpoint = cx
         .checkpoint
         .map(|cache| {

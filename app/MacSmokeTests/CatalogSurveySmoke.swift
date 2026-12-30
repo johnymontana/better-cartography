@@ -91,11 +91,54 @@ final class CatalogSurveySmoke: XCTestCase {
         let delivery = try XCTUnwrap(status.delivery)
         XCTAssertEqual(delivery.jobId, job)
         XCTAssertEqual(delivery.datasetId, CatalogSurveyChoice.dataset)
+        XCTAssertGreaterThan(map.engine.revision(), revision)
+        let receipt = try XCTUnwrap(map.catalogJobs.cardRecord(for: delivery.datasetId))
+        XCTAssertEqual(receipt.id, job)
+        let completed = await map.catalogJobs.completedTransfer(receipt)
+        XCTAssertEqual(completed?.planId, plan.planId)
         let sourceJSON = try XCTUnwrap(map.engine.layerSource(layerId: delivery.layerId))
         let source = try CatalogJSON.decode(CatalogLayerSourceReport.self, from: sourceJSON)
         let tile = try XCTUnwrap(source.snapshot.resolvedAssets.first?.item?.survey)
         XCTAssertEqual(tile.footprint.projectId, project)
         XCTAssertEqual(tile.acquiredThrough, "2023-10-30")
         XCTAssertTrue(source.snapshot.deliveredDetail?.contains("EPSG:26913") == true)
+
+        // The adjacent product is a separate search. Its one-metre postings
+        // span a seam, including measured source detail and coarser backfill.
+        catalog.chooseArea(.typedBounds(bounds: .init(west: -80.89748, south: 25.96560,
+                                                     east: -80.89726, north: 25.96577)))
+        catalog.select(CatalogSeamlessTile.dataset)
+        await catalog.settle()
+        let afterBoulder = map.engine.revision()
+        XCTAssertFalse(catalog.canAdd)
+        XCTAssertNil(catalog.add())
+        let wrong = CatalogElevationProductQuery(datasetId: CatalogSeamlessTile.dataset,
+            area: catalog.areaKind, accept: [], projectId: chosen.projectId, utmZone: chosen.utmZone)
+        let wrongJSON = try CatalogJSON.encodeText(wrong)
+        XCTAssertThrowsError(try map.engine.catalogQueryElevationProducts(requestJson: wrongJSON))
+        catalog.showSourceFootprints()
+        await catalog.settle()
+        let result = try XCTUnwrap(catalog.surveySearch?.selection, catalog.surveyError ?? "Missing S1M tiles")
+        let tiles = result.assets.compactMap { $0.item?.seamless }
+        XCTAssertEqual(tiles.count, 2)
+        XCTAssertTrue(tiles.allSatisfy { $0.valid && $0.verifiedBytes == $0.listedBytes + 12 })
+        for (x, kind) in [(1519995, CatalogSeamlessTile.Kind.survey), (1519997, .backfillBlend),
+                          (1519999, .blend),
+                          (1520000, .backfill), (1520004, .interpolated), (1520009, .unknown)] {
+            let cell = CatalogSeamlessTile.Cell(x: x, y: 445000)
+            let tile = try XCTUnwrap(tiles.first { cell.isInside($0.window) })
+            XCTAssertEqual(tile.footprint(at: cell)?.kind, kind)
+        }
+        XCTAssertTrue(catalog.canAdd, catalog.addDisabledReason ?? "Missing S1M plan")
+        XCTAssertEqual(catalog.plan?.release.id, result.release.id)
+        XCTAssertEqual(catalog.descriptor?.id, CatalogSeamlessTile.dataset)
+        XCTAssertNil(map.catalogJobs.cardRecord(for: catalog.descriptor?.id))
+        try await capture("catalog-s1m-footprints")
+        catalog.select(CatalogSurveyChoice.dataset)
+        await catalog.settle()
+        XCTAssertEqual(map.catalogJobs.cardRecord(for: catalog.descriptor?.id)?.id, job)
+        XCTAssertNil(catalog.surveySearch)
+        XCTAssertFalse(catalog.canAdd)
+        XCTAssertEqual(map.engine.revision(), afterBoulder)
     }
 }

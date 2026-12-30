@@ -36,20 +36,22 @@ final class CatalogJobModel {
         self.document = document
     }
 
-    // The selection and plan can change while Add runs. Bind local file
-    // progress to the returned job, and recover completed jobs from the journal.
-    private var localLaunch: (id: String, stages: [String])?
+    // Bind the source and checklist to the job launched from this plan.
+    // Changing selection must not turn an offline import into a download.
+    private var launch: (id: String, source: NetworkJobPresentation.Source, stages: [String])?
 
     func rememberLaunch(_ id: String, plan: CatalogAcquisitionPlan) {
-        localLaunch = plan.providerId == "osm-local" ? (id, plan.stages.map(\.rawValue)) : nil
+        let source: NetworkJobPresentation.Source = plan.providerId == "osm-local" ? .localFiles
+            : (plan.usesBundledSolent ? .bundled : .network)
+        launch = (id, source, plan.stages.map(\.rawValue))
     }
 
     func presentation(for record: JobRecord, stages: [String]) -> NetworkJobPresentation? {
         let acquisition = record.operationId == NetworkJobPresentation.operationID
-        let launch = acquisition && record.id == localLaunch?.id ? localLaunch : nil
+        let current = acquisition && record.id == launch?.id ? launch : nil
         let restored = acquisition && record.id == last?.id && receipt?.snapshot.providerId == "osm-local"
-        return NetworkJobPresentation(record: record, stages: launch?.stages ?? stages,
-                                      localFiles: launch != nil || restored)
+        return NetworkJobPresentation(record: record, stages: current?.stages ?? stages,
+                                      source: restored ? .localFiles : (current?.source ?? .network))
     }
 
     /// Follow the engine's job events, then read its current jobs, so a job
@@ -81,6 +83,18 @@ final class CatalogJobModel {
 
     func transferKey(for planId: String?) -> TransferKey {
         TransferKey(planId: planId, live: live?.id, last: last?.id)
+    }
+
+    /// Add changes the plan revision. Match a successful receipt to the
+    /// dataset instead, keeping Stop and failures available across selections.
+    func cardRecord(for datasetId: String?,
+                    operations: Set<String> = [NetworkJobPresentation.operationID]) -> JobRecord? {
+        guard let record = live ?? last, let operation = record.operationId,
+              operations.contains(operation) else { return nil }
+        if operation == NetworkJobPresentation.operationID, record.state == .completed {
+            guard let datasetId, receipt?.snapshot.datasetId == datasetId else { return nil }
+        }
+        return record
     }
 
     /// A successful Add advances the revision, so the current plan will
