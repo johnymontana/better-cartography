@@ -61,6 +61,8 @@ struct CatalogLookoutInventorySection: View {
                         .font(.headline)
                     Text("\(report.selectedRows) selected from \(report.sourceRows) records in GNIS release \(report.release).")
                     if layerID != nil { Text("The source receipt includes all statewide candidates, including those outside an acquisition clip.").font(.callout) }
+                    LabeledContent("Inventory release", value: report.release)
+                    LabeledContent("Reader", value: report.parserVersion.formatted())
                     Text(report.selection)
                     ForEach(report.limitations, id: \.self) { Text($0).foregroundStyle(.secondary) }
                     DisclosureGroup("Inspect source records (\(report.records.count))") {

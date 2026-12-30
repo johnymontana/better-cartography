@@ -10,6 +10,7 @@ import SwiftUI
 struct CatalogDetailView: View {
     @Bindable var model: CatalogSearchModel
     let preview: CatalogCoveragePreviewModel
+    let inventory: StudioProductInventory
     let onEdit: () -> Void
 
     var body: some View {
@@ -21,6 +22,10 @@ struct CatalogDetailView: View {
                                            cachedOn: model.plan?.cachedOn ?? model.page?.cachedOn,
                                            preview: preview, areaKind: model.areaKind,
                                            planError: model.isPlanning ? nil : model.planError)
+                    VStack(alignment: .leading, spacing: 6) {
+                        StudioHeading("Already in this map")
+                        StudioProductCoverage(inventory: inventory, dataset: d.id).font(.callout)
+                    }
                     CatalogSaveSources(document: model.document, ids: [d.id], endpoint: d.service).id(d.id)
                     // #347: a STAC dataset's scenes, searched on request;
                     // one this build cannot add (#835, Landsat) says why

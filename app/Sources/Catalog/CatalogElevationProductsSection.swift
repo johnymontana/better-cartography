@@ -56,15 +56,19 @@ struct CatalogElevationProductsSection: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(4)
         } label: { Label("Products in The National Map", systemImage: "square.grid.3x3") }
-        .onChange(of: descriptor.id) { reset() }
-        .onChange(of: model.areaKind) { reset() }
-        .onChange(of: model.document.state.revision) { reset() }
+        .onAppear { restore() }
+        .onChange(of: descriptor.id) { restore() }
+        .onChange(of: model.areaVersion) { reset() }
+        .onChange(of: model.productSearch) { if !searching { restore() } }
+        .onChange(of: model.document.state.revision) { cancel() }
         .onDisappear { cancel() }
     }
 
     @ViewBuilder
     private func results(_ s: CatalogElevationProductSearch) -> some View {
         Text(Self.summary(s)).font(.callout.weight(.medium))
+        Text("Original search · \(CatalogText.bounds(s.area.bounds))")
+            .font(.caption).foregroundStyle(.secondary)
         if !s.candidates.isEmpty {
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 5) {
                 GridRow {
@@ -124,6 +128,13 @@ struct CatalogElevationProductsSection: View {
         return "Listed only"
     }
 
+    private func restore() {
+        reset()
+        guard descriptor.id == model.selectedDatasetId else { return }
+        found = model.productSearch
+        accepted = found?.acceptedCodes ?? []
+    }
+
     private func reset() {
         cancel(); found = nil; error = nil; accepted = []
     }
@@ -133,6 +144,7 @@ struct CatalogElevationProductsSection: View {
     }
 
     private func search() {
+        model.beginProducts(descriptor.id)
         let client = client
         let query = CatalogElevationProductQuery(datasetId: descriptor.id, area: model.areaKind,
                                                  accept: accepted.sorted())
@@ -157,9 +169,13 @@ struct CatalogElevationProductsSection: View {
             searching = false
             switch reply {
             case .success(let s):
+                guard s.datasetId == query.datasetId else {
+                    error = "The returned products belong to a different dataset."
+                    return
+                }
                 found = s
-                // The stored selection is the dataset's release: plan again.
-                if s.stored { model.reloadSource(query.datasetId) }
+                accepted = s.acceptedCodes
+                model.remember(s)
             case .failure(let e): error = CatalogText.message(e)
             }
         }
