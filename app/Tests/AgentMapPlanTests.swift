@@ -114,6 +114,37 @@ struct AgentMapPlanTests {
         }
     }
 
+    @Test func hikingDeliveryRequiresTheConfirmedProofEvenWhenAnotherPageIsCurrent() throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let defaults = try #require(UserDefaults(suiteName: "HikePages-\(UUID())"))
+        let layout = LayoutWorkspaceModel(document: document, defaults: defaults)
+        let first = try #require(layout.addPage(.a4, landscape: false))
+        let other = try #require(layout.addPage(.a4, landscape: true))
+        layout.select(first.id)
+        let confirmation = UUID()
+        let revision = document.engine.revision()
+        let proof = AgentHikingGuide.PDFProof(runID: confirmation, pageID: first.id, revision: revision)
+        #expect(proof.matches(confirmation: confirmation, page: first.id, revision: revision, format: "pdf"))
+        #expect(!proof.matches(confirmation: nil, page: first.id, revision: revision, format: "pdf"))
+        #expect(!proof.matches(confirmation: UUID(), page: first.id, revision: revision, format: "pdf"))
+        #expect(!proof.matches(confirmation: confirmation, page: first.id, revision: revision, format: "png"))
+
+        // Preparation can observe a different page without a revision change.
+        layout.select(other.id)
+        let target = LayoutTarget(pageID: layout.selectedPageID)
+        #expect(target.stillTargets(other.id, selection: layout.selectedPageID))
+        #expect(document.engine.revision() == revision)
+        #expect(!proof.matches(confirmation: confirmation, page: other.id, revision: revision, format: "pdf"))
+
+        // A new preflight can also resolve the original page after an edit.
+        layout.select(first.id)
+        try #require(layout.apply(.rename("Revised hiking page"), to: first.id, actionName: "Rename Page"))
+        let edited = document.engine.revision()
+        #expect(edited > revision)
+        #expect(!proof.matches(confirmation: confirmation, page: first.id, revision: edited, format: "pdf"))
+    }
+
     @Test(arguments: [false, true])
     func hikingInputsNeedHumanChoicesAndTrackEditsIndependently(westShore: Bool) async throws {
         let scope = try #require(ConversationFixtureScope.current)
@@ -135,6 +166,16 @@ struct AgentMapPlanTests {
         try await settle(chat)
         let initial = try #require(chat.mapBrief)
         #expect(initial.offersHikingGuide && !initial.hikingReady)
+        var explicit = initial
+        let request = "Make a hiking map of Jenny Lake for students with trails, landmarks, contours and a legend"
+        explicit.request = MapBriefRequest(humanRequest: request + " as a PDF")
+        #expect(explicit.hikingReady)
+        explicit.request = MapBriefRequest(humanRequest: request + " as an A4 landscape PDF")
+        #expect(explicit.hikingReady)
+        for output in ["A3 PDF", "A5 printable PDF", "A4 or A3 PDF", "printable PNG", "SVG"] {
+            explicit.request = MapBriefRequest(humanRequest: request + " as an " + output)
+            #expect(!explicit.offersHikingGuide)
+        }
         chat.startHike(initial, document: document)
         #expect(chat.hike == nil)
         var edited = initial.request

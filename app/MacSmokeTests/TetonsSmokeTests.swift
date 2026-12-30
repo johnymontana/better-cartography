@@ -1653,6 +1653,7 @@ struct Journey {
     }
 
     func prepareReview(_ document: MapDocument, goal: String, script: [FakeTurn],
+                       onPrepare: (@MainActor @Sendable () throws -> Void)? = nil,
                        resolve: FakeToolArgumentsResolver? = nil) async throws -> (AgentChatModel, NSWindow) {
         let engine = document.engine
         let library = try BundledAgentSkills.load(manifest: CapabilityManifest(json: engine.capabilitiesJson()))
@@ -1664,6 +1665,7 @@ struct Journey {
                                               thermal: FakeThermalStateSource())
         let backend = NativeAgentChatBackend(document: document, coordinator: coordinator, prepareProfile: { resources in
             try await resources.ensureProvider(provider, role: .text)
+            try await onPrepare?()
             return ModelProfile(id: "local", name: "Scripted smoke", text: identity.reference, vision: nil)
         }, skillLibrary: library)
         let chat = AgentChatModel(backend: backend)

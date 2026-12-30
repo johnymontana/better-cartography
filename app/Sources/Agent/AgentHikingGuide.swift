@@ -6,9 +6,14 @@ import SwiftUI
 extension AgentMapBrief {
     var offersHikingGuide: Bool {
         let text = request.original.lowercased()
-        return (request.planTarget == nil || request.planTarget == .pagePDF) &&
+        let medium = Set(request.medium.uppercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
+        // The guide's frame setup supports A4 only. Keep an explicit size
+        // conflict in the editable brief instead of substituting another size.
+        return medium.isDisjoint(with: ["A0", "A1", "A2", "A3", "A5", "A6"]) &&
+            (request.planTarget == nil || request.planTarget == .pagePDF) &&
             (request.purpose == "Trail map" || text.contains("hiking map")) && text.contains("landmark") && text.contains("contour")
-            && (text.contains("key") || text.contains("legend")) && (text.contains("page") || text.contains("print"))
+            && (text.contains("key") || text.contains("legend"))
+            && (text.contains("page") || text.contains("print") || request.planTarget == .pagePDF)
     }
 
     var hikingReady: Bool {
@@ -44,6 +49,18 @@ final class AgentHikingGuide {
         let detail: String
     }
 
+    /// Starting a new run clears the chat's previous page result. Keep the
+    /// exact proof the user checked through provider preparation and approval.
+    struct PDFProof {
+        let runID: UUID
+        let pageID: String
+        let revision: UInt64
+
+        func matches(confirmation: UUID?, page: String, revision: UInt64, format: String?) -> Bool {
+            confirmation == runID && page == pageID && revision == self.revision && format == "pdf"
+        }
+    }
+
     let origin: MapWorkflowPlan.Origin
     let request: MapBriefRequest
     private(set) var inputs: [Role: Input] = [:]
@@ -51,6 +68,7 @@ final class AgentHikingGuide {
     var message: String?
     var interval = ""
     var proofRun: UUID?
+    private(set) var deliveryProof: PDFProof?
     private(set) var checkedRevision: UInt64?
 
     init(_ brief: AgentMapBrief) {
@@ -142,6 +160,7 @@ final class AgentHikingGuide {
 
     func goal(_ action: Action, document: MapDocument, chat: AgentChatModel) throws -> String {
         guard !reading else { throw AgentMapBrief.BriefError.changed }
+        deliveryProof = nil
         let engine = document.engine
         let context = try AgentMapBrief.read(engine, documentID: origin.documentID).0
         reconcile(context)
@@ -179,7 +198,7 @@ final class AgentHikingGuide {
             let frames = items.filter { $0.kind == .frame && $0.visible && $0.parentID == nil }
             guard frames.count == 1, let frame = frames.first,
                   let rows = LayoutFrameOverrides.decode(try engine.artFrameOverrides(artId: frame.id)),
-                  inputs.values.allSatisfy({ input in rows.layers.contains { $0.id == input.id && $0.frameVisible } }),
+                  let visible = rows.visibleLayerIDs, inputs.values.allSatisfy({ visible.contains($0.id) }),
                   rows.layers.contains(where: { $0.id == inputs[.sites]?.id && $0.frameLabels && $0.labelsAvailable }),
                   items.contains(where: { item in
                       guard item.kind == .legend, item.visible, item.parentID == nil,
@@ -189,6 +208,7 @@ final class AgentHikingGuide {
                       return data["frame_id"] == .string(frame.id) && data["overflow"] == .array([]) &&
                           expected.allSatisfy(layers.contains)
                   }) else { throw EngineError.Failed(message: "Check the visible map frame, landmark labels and a linked key for trails, landmarks and contours.") }
+            deliveryProof = PDFProof(runID: result.runID, pageID: result.pageID, revision: result.revision)
             return "Export this whole page as a PDF"
         default: throw AgentMapBrief.BriefError.changed
         }

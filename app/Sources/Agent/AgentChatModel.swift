@@ -418,8 +418,8 @@ final class AgentChatModel {
             try await document.synchronizeAgentContext(attachSelection: includesSelection)
             guard ownsHike(guide, document: document), !Task.isCancelled else { return }
             let goal = try guide.goal(action, document: document, chat: self)
-            if action == .pdf, let result = pageResult,
-               !backend.pageIsCurrent(result.pageID, revision: result.revision) {
+            if let proof = guide.deliveryProof,
+               !currentPageDelivery(proof.pageID, revision: proof.revision, format: "pdf") {
                 throw AgentMapBrief.BriefError.changed
             }
             guide.message = nil
@@ -434,6 +434,18 @@ final class AgentChatModel {
     func endHike(_ guide: AgentHikingGuide) {
         guard canResume, hike === guide else { return }
         hike = nil
+    }
+
+    private func currentPageDelivery(_ id: String, revision: UInt64, format: String?) -> Bool {
+        let current = backend.pageIsCurrent(id, revision: revision)
+        guard let hike else { return current }
+        guard current, let proof = hike.deliveryProof,
+              proof.matches(confirmation: hike.proofRun, page: id, revision: revision, format: format) else {
+            hike.proofRun = nil
+            hike.message = "The page changed. Check the hiking proof again before exporting."
+            return false
+        }
+        return true
     }
 
     func requestBriefData(_ brief: AgentMapBrief) {
@@ -560,6 +572,11 @@ final class AgentChatModel {
                 if let hikingGuide {
                     guard hike === hikingGuide, conversation == hikingGuide.origin.conversationID,
                           backend.capabilityScope.isFull else { prepared.stop(); invalidate(); return }
+                    if let proof = hikingGuide.deliveryProof,
+                       !currentPageDelivery(proof.pageID, revision: proof.revision, format: "pdf") {
+                        prepared.stop()
+                        throw AgentMapBrief.BriefError.changed
+                    }
                 }
                 if continuingVisitor {
                     guard let chain = visitor, chain.phase == .working, backend.capabilityScope.isFull,
@@ -673,7 +690,7 @@ final class AgentChatModel {
         guard question?.pageDestination == request, stage == .waitingForInput, !stopping,
               currentRunID == request.runID, let runner else { return }
         guard let url else { answer("Cancel"); return }
-        guard backend.pageIsCurrent(request.pageID, revision: request.revision) else {
+        guard currentPageDelivery(request.pageID, revision: request.revision, format: request.format) else {
             unavailable = "The selected page changed. Request a new export."
             answer("Cancel")
             return
@@ -706,7 +723,7 @@ final class AgentChatModel {
         }
         if approval.operationID == "export.page.run" {
             guard let revision = approval.expectedRevision, let id = approval.arguments["page_id"]?.stringValue,
-                  backend.pageIsCurrent(id, revision: revision) else {
+                  currentPageDelivery(id, revision: revision, format: approval.arguments["format"]?.stringValue) else {
                 self.approval = nil
                 perform { try await runner.denyApproval(message: "The page changed. Review it again before exporting.") }
                 return
@@ -898,7 +915,16 @@ final class AgentChatModel {
             activity = "\(job.label): \(job.state)"
             if let progress = job.progress { activity += " · \(progress.stage): \(progress.done)\(progress.total.map { " of \($0)" } ?? "")" }
         case .compacted: append(.init(kind: .status, text: "Earlier context summarized; recorded changes remain in history.", runID: event.runID))
-        case .question(let pending): if !stopping, nativeInput == nil { questionGeneration = UUID(); question = pending }
+        case .question(let pending):
+            if !stopping, nativeInput == nil {
+                if hike != nil, let request = pending.pageDestination,
+                   !currentPageDelivery(request.pageID, revision: request.revision, format: request.format) {
+                    stop()
+                    return
+                }
+                questionGeneration = UUID()
+                question = pending
+            }
         case .approval(let completion):
             workflow?.trackExport(completion)
             if !stopping {

@@ -7,6 +7,16 @@ import XCTest
 @testable import BetterCartography
 
 extension Journey {
+    @MainActor private final class PendingPageEdit {
+        var edit: (() throws -> Void)?
+
+        func apply() throws {
+            let action = edit
+            edit = nil
+            try action?()
+        }
+    }
+
     enum HikingSample: String {
         case fictional = "hiking"
         case westShore = "jenny"
@@ -100,6 +110,8 @@ extension Journey {
         call("layer_style_get", #"{"layer_id":"site"}"#)
         call("agent_proposal_begin")
         read("compose-page")
+        // The edit during export preparation must stop before a model turn.
+        if sample == .fictional { read("page-preflight") }
         read("page-preflight")
         read("page-export")
         read("page-preflight")
@@ -130,7 +142,9 @@ extension Journey {
             ]}
             """##
         }
-        let (chat, window) = try await prepareReview(document, goal: prompt, script: script, resolve: resolver)
+        let change = PendingPageEdit()
+        let (chat, window) = try await prepareReview(document, goal: prompt, script: script,
+                                                    onPrepare: { try change.apply() }, resolve: resolver)
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
         let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
         catalog.interpreter = nil
@@ -393,7 +407,7 @@ extension Journey {
         let layout = try XCTUnwrap(controller.layoutWorkspace?.model)
         try await wait("Selected hiking frame") { layout.selectedFrameItem?.id == frame.frameID }
         let delivered = try await hikingProof(document, guide: guide, chat: chat, frame: frame, controller: controller,
-                                              window: window, destination: destination, sample: sample)
+                                              window: window, destination: destination, sample: sample, change: change)
         // A fresh composer request in the same conversation is independent,
         // even when it asks for precisely the same advice as a guide button.
         XCTAssertTrue(chat.hike === guide)
@@ -438,7 +452,8 @@ extension Journey {
 
     private func hikingProof(_ document: MapDocument, guide: AgentHikingGuide, chat: AgentChatModel,
                              frame: AgentPageResult, controller: MapWindowController,
-                             window: NSWindow, destination: URL, sample: HikingSample) async throws -> DeliveredPage {
+                             window: NSWindow, destination: URL, sample: HikingSample,
+                             change: PendingPageEdit) async throws -> DeliveredPage {
         let slug = sample.rawValue
         let engine = document.engine
         let layout = try XCTUnwrap(controller.layoutWorkspace?.model)
@@ -495,7 +510,10 @@ extension Journey {
         try await Task.sleep(for: .milliseconds(350))
         try capture(window, "\(slug)-layout")
         controller.showInspector(tab: .assistant)
-        for cancel in [true, false] {
+        enum Attempt { case editDuringPreparation, cancel, deliver }
+        let attempts: [Attempt] = sample == .fictional ? [.editDuringPreparation, .cancel, .deliver] : [.cancel, .deliver]
+        defer { change.edit = nil }
+        for attempt in attempts {
             try await wait("Ready for proof") { !guide.reading && chat.canResume }
             await chat.hikingStep(.proof, guide: guide, document: document)
             try await wait("Inspect hiking proof") { !chat.busy }
@@ -504,11 +522,30 @@ extension Journey {
             XCTAssertEqual(proof.pageID, frame.pageID)
             try await wait("Ready for destination") { !guide.reading && chat.canResume }
             guide.proofRun = proof.runID
+            if attempt == .editDuringPreparation {
+                // Rename the page after the guide checked it but before the
+                // backend captures Layout. Keep the printed artwork identical.
+                change.edit = {
+                    try self.nativeEdit(document) {
+                        XCTAssertTrue(layout.apply(.rename("Fictional Valley"), to: frame.pageID, actionName: "Rename Page"))
+                    }
+                }
+            }
             await chat.hikingStep(.pdf, guide: guide, document: document)
             try await wait("Hiking PDF destination") { chat.question != nil || !chat.busy }
+            if attempt == .editDuringPreparation {
+                XCTAssertNil(change.edit)
+                XCTAssertGreaterThan(engine.revision(), proof.revision)
+                XCTAssertNil(guide.proofRun)
+                XCTAssertNil(chat.question)
+                XCTAssertNil(chat.approval)
+                XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+                XCTAssertEqual(pageExportIDs(document), proofs, "An edited proof cannot start a PDF job")
+                continue
+            }
             let picker = try XCTUnwrap(chat.question?.pageDestination, guide.message ?? chat.rows.last?.text ?? "No destination")
             XCTAssertEqual(picker.pageID, frame.pageID)
-            if cancel {
+            if attempt == .cancel {
                 chat.stop()
                 try await wait("Stopped before hiking export") { !chat.busy }
                 XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
