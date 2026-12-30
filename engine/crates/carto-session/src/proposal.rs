@@ -13,6 +13,7 @@ use serde_json::json;
 use std::sync::{Arc, Mutex};
 
 mod layout;
+pub use layout::PageDetail;
 #[cfg(test)]
 mod layout_tests;
 mod retry;

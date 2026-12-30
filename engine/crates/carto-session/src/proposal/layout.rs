@@ -87,3 +87,109 @@ impl PageComparison {
         ))
     }
 }
+
+/// Native proof reads use the staged shadows, never the live page and never
+/// the model's overview bytes. They cannot create an Apply receipt.
+pub struct PageDetail {
+    source: Session,
+    page: PageId,
+    live: AgentDocumentControl,
+}
+
+impl Session {
+    pub fn capture_page_detail(
+        &self,
+        owner: &str,
+        revision: u64,
+        operation: &str,
+        page: &str,
+        variant: &str,
+    ) -> Result<PageDetail, SessionError> {
+        let invalid =
+            || SessionError::Other("Review the current page and treatments again.".into());
+        let live = self.agent_document_control();
+        if live.is_closed()
+            || live.incarnation_id().to_string() != owner
+            || self.revision() != revision
+        {
+            return Err(invalid());
+        }
+        let active = self.proposals.active.as_ref().ok_or_else(invalid)?;
+        let p = active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        p.check(self).map_err(|_| invalid())?;
+        let id = p.page.ok_or_else(invalid)?;
+        if id.to_string() != page
+            || p.previewed.is_none()
+            || p.record
+                .as_ref()
+                .is_none_or(|r| r.operation_id != operation || r.alternative_steps.is_none())
+        {
+            return Err(invalid());
+        }
+        let source = match variant {
+            "Original" => &p.before,
+            "A" => &p.after,
+            "B" => p.alternative.as_deref().ok_or_else(invalid)?,
+            _ => return Err(invalid()),
+        };
+        Ok(PageDetail {
+            source: shadow(source)?,
+            page: id,
+            live,
+        })
+    }
+}
+
+impl PageDetail {
+    /// The supplied origin is in output pixels, registered to page top left.
+    /// No full-page raster is allocated. Return opaque, packed RGBA8.
+    pub fn render(
+        self,
+        rect: [u32; 4],
+        scale: f64,
+        control: &TerrainReadControl,
+    ) -> Result<Vec<u8>, SessionError> {
+        use carto_render::raster::{SampleDepth, render_export_tile};
+        let invalid =
+            || SessionError::Other("Choose a smaller proof region within this page.".into());
+        let [x, y, w, h] = rect;
+        let [width, height] = self
+            .source
+            .project
+            .page(self.page)
+            .ok_or_else(invalid)?
+            .size_pt;
+        if self.live.is_closed()
+            || !scale.is_finite()
+            || !(0.125..=64.).contains(&scale)
+            || !(1..=2048).contains(&w)
+            || !(1..=2048).contains(&h)
+            || f64::from(x) + f64::from(w) > (scale * width).ceil().min(16_777_216.)
+            || f64::from(y) + f64::from(h) > (scale * height).ceil().min(16_777_216.)
+        {
+            return Err(invalid());
+        }
+        control.check_cancelled()?;
+        let _lease = control.reserve_bytes(12 * u64::from(w) * u64::from(h))?;
+        let (_, dl) = self.source.compile_canvas_page(&self.page.to_string())?;
+        if !dl.warnings.is_empty() {
+            return Err(SessionError::Other(dl.warnings.join(", ")));
+        }
+        let tile = render_export_tile(
+            &dl,
+            rect,
+            [scale; 2],
+            Some(carto_core::style::Color::WHITE),
+            SampleDepth::Eight,
+            control,
+        )
+        .map_err(|e| SessionError::Other(e.to_string()))?;
+        control.check_cancelled()?;
+        if self.live.is_closed() {
+            return Err(invalid());
+        }
+        Ok(tile.rgba)
+    }
+}

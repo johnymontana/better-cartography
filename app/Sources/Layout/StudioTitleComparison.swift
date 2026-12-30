@@ -94,9 +94,14 @@ extension AgentProposalRecord {
 struct StudioTreatments: View {
     let model: LayoutWorkspaceModel
     let page: LayoutPageSummary
-    let session: StudioProofSession
+    @Bindable var session: StudioProofSession
     @State private var pair = ProofTitlePair()
     @State private var original = false
+    private func focus(_ record: AgentProposalRecord) -> CGPoint? {
+        guard let item = model.pageItems.first(where: { record.targets.contains("art:" + $0.id) }),
+              !item.bounds.isNull else { return nil }
+        return CGPoint(x: item.bounds.midX, y: item.bounds.midY)
+    }
     @State private var dismissedReceipt: String?
     private func showsReceipt(_ candidate: AgentProposalModel) -> Bool {
         guard candidate.hasAppliedCard, let record = candidate.record,
@@ -119,7 +124,14 @@ struct StudioTreatments: View {
         HStack(spacing: 0) {
             ZStack {
                 Color(white: 0.28)
-                if available {
+                if available, session.detail, let record = proposal.record {
+                    StudioProofDetail(engine: model.document.engine, page: page, record: record,
+                        owner: model.document.engine.documentLifecycleControl().incarnationId(),
+                        focus: focus(record),
+                        variant: Binding(get: { proposal.selectedVariant }, set: { proposal.selectedVariant = $0 }),
+                        original: $original)
+                        .id(record.operationID)
+                } else if available {
                     overview
                 } else if proposal.isBusy {
                     ProgressView("Preparing treatments…")
@@ -150,6 +162,11 @@ struct StudioTreatments: View {
                                 if let title = proposal.manualTitle { Text(title.name) }
                                 if available {
                                     choices
+                                    Toggle("Linked detail", isOn: $session.detail).toggleStyle(.switch)
+                                    if session.detail {
+                                        Text("Drag either page to pan both. Choose Original, A or B to flip at this position.")
+                                            .foregroundStyle(.secondary)
+                                    }
                                     if !original {
                                         Divider()
                                         Text("Changes from original").font(.subheadline.weight(.semibold))

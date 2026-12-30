@@ -1397,10 +1397,12 @@
       ],
       "bindings": {
         "session": [
-          "Session.preview_proposal"
+          "Session.preview_proposal",
+          "Session.capture_page_detail"
         ],
         "ffi": [
-          "Engine.invoke"
+          "Engine.invoke",
+          "Engine.proof_region"
         ],
         "cli": [
           "proposal"

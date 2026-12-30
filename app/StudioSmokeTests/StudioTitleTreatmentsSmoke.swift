@@ -7,7 +7,13 @@ import XCTest
 
 extension StudioSmokeTests {
     @MainActor
-    func testStudioTitleTreatments() async throws {
+    func testStudioTitleTreatments() async throws { try await exerciseTitleTreatments(detail: false) }
+
+    @MainActor
+    func testStudioTitleDetail() async throws { try await exerciseTitleTreatments(detail: true) }
+
+    @MainActor
+    private func exerciseTitleTreatments(detail: Bool) async throws {
         let output = URL(fileURLWithPath: try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String))
         let doc = MapDocument()
         defer { doc.close() }
@@ -36,6 +42,17 @@ extension StudioSmokeTests {
                 fill: .init(r: 198, g: 223, b: 214, a: 255), stroke: .init(r: 42, g: 119, b: 120, a: 255), strokeWidth: 1.5))
             return true
         })
+        if detail {
+            let channel = output.appending(path: "Channel.geojson")
+            try #"{"type":"FeatureCollection","crs":{"type":"name","properties":{"name":"EPSG:3857"}},"features":[{"type":"Feature","properties":{"name":"Marsh Creek"},"geometry":{"type":"LineString","coordinates":[[18,410],[95,396],[164,365],[220,378],[251,392],[296,386],[322,365],[355,360],[388,371],[469,364],[580,321]]}}]}"#
+                .write(to: channel, atomically: true, encoding: .utf8)
+            XCTAssertTrue(doc.performEngineEdit("Add channel", changesSchema: true) { engine in
+                let river = try engine.importVector(path: channel.path, name: "Marsh Creek")
+                _ = try engine.setSimpleStyle(layerId: river.id, style: .init(
+                    fill: nil, stroke: .init(r: 17, g: 98, b: 156, a: 255), strokeWidth: 1.25))
+                return true
+            })
+        }
         let page = try XCTUnwrap(model.addPage(.a4, landscape: false))
         let frame = try XCTUnwrap(model.addMapFrame())
         XCTAssertTrue(model.setFrameBox(frame, .init(origin: [36, 145], size: [520, 619]), actionName: "Move Frame"))
@@ -48,6 +65,9 @@ extension StudioSmokeTests {
                 return id != nil
             })
             return try XCTUnwrap(id)
+        }
+        if detail {
+            _ = try text(#"{"at_pt":[235,429],"name":"River label","content":"Marsh Creek","font":{"family":"Georgia","size_pt":11}}"#)
         }
         let title = try text(#"{"at_pt":[36,91],"name":"Heading","content":"Harbor Inlet","font":{"family":"Georgia","size_pt":18}}"#)
         let note = try text(#"{"at_pt":[36,44],"name":"Folio","content":"WATERSHED    /    FIELD SERIES     01","font":{"family":"Helvetica","size_pt":11}}"#)
@@ -77,6 +97,21 @@ extension StudioSmokeTests {
         XCTAssertTrue(preview.canApply, preview.message ?? "No comparison")
         preview.selectedVariant = "B"
         try await ui.settle()
+        if detail {
+            proof.detail = true
+            try await Task.sleep(for: .milliseconds(900))
+            try await ui.capture("detail-pair")
+            try await ui.resize(800, 500)
+            try await Task.sleep(for: .milliseconds(900))
+            try await ui.capture("detail-flip")
+            preview.selectedVariant = "A"
+            try await Task.sleep(for: .milliseconds(400))
+            try await ui.capture("detail-flip-a")
+            await preview.discard()
+            XCTAssertEqual(engine.revision(), revision)
+            XCTAssertEqual(try engine.artList(pageId: page.id), original)
+            return
+        }
         try await ui.capture("title-pair")
         host.cancelOperation(nil)
         XCTAssertFalse(proof.comparing)

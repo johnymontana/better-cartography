@@ -17,7 +17,8 @@ final class StudioProofSession {
     private(set) var pageID: String?
     var pageCamera = LayoutPasteboard.fit
     var mapCamera = ProofMapCamera()
-    var comparing = false
+    var comparing = false { didSet { if !comparing { detail = false } } }
+    var detail = false
     var size = CGSize.zero
     private var panStart: (LayoutPasteboard, ProofMapCamera)?
     private var panCancelled = false
