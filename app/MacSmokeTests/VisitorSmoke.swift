@@ -83,7 +83,7 @@ extension Journey {
         let relief = try XCTUnwrap(document.state.layers.first { $0.kind == "terrain" }).id
         let towns = try XCTUnwrap(document.state.layers.first { $0.name == "Towns" }).id
         let pin = try XCTUnwrap(engine.labelOverrides(layerId: towns).first { $0.labelOverride.position != nil })
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         try await rendered(document, "visitor-start", terrainIDs: [relief])
         let before = engine.revision()
         let proposal = document.proposalModel
@@ -185,7 +185,7 @@ extension Journey {
         XCTAssertEqual(engine.jobList().count, jobs)
         // A second request to the same destination must allow interruption
         // before approval and leave the verified bytes untouched.
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         chat.composer = "Export this whole page as a PDF"
         chat.submitComposer()
         try await wait("Interruptible page export") { chat.question != nil || !chat.busy }

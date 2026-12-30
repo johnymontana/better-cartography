@@ -44,7 +44,7 @@ extension Journey {
         XCTAssertEqual(try engine.projectJson(), snapshot)
         XCTAssertTrue(model.canApply, model.message ?? "No comparison")
         XCTAssertEqual(model.record?.targets, targets)
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         document.chatModel.reload(conversationID: try XCTUnwrap(chat.conversationID))
         try await wait("Open style review history") { !document.chatModel.loadingHistory }
         try await Task.sleep(for: .milliseconds(350))

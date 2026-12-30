@@ -45,7 +45,7 @@ extension Journey {
         XCTAssertEqual(proposal.targets, targets)
         model.selectedVariant = variant
         guard let captureName else { return }
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         document.chatModel.reload(conversationID: try XCTUnwrap(chat.conversationID))
         try await wait("Open layout review history") { !document.chatModel.loadingHistory }
         try await Task.sleep(for: .milliseconds(350))

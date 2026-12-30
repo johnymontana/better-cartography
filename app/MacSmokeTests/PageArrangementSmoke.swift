@@ -68,7 +68,7 @@ extension Journey {
                 }
             }
             layout.setSelection([main])
-            controller.showAssistant(nil)
+            controller.showInspector(tab: .assistant)
             var script: [FakeTurn] = []
             func call(_ name: String, _ json: String = "{}") {
                 script.append(.init(steps: [.toolCall(name: name, argumentsJSON: json)]))
