@@ -123,8 +123,9 @@ impl CensusZip<'_> {
 }
 
 impl Database {
-    /// Check each edited key against the original FIPS components and
-    /// qualified identifier. Sorting or counting alone misses swapped keys.
+    /// Validate each key against its FIPS components and qualified identifier.
+    /// Keep feature order for comparison with the imported GEOID sequence.
+    /// Absolute rowids may change when the clipped database is repacked.
     pub fn census_geoids(&self, table: &str, county: bool) -> Result<Vec<String>, DataError> {
         let fail = || {
             DataError::Other("Census GEOID must match text STATEFP, COUNTYFP where applicable, and GEOIDFQ on every boundary.".into())
@@ -147,7 +148,7 @@ impl Database {
         let sql = format!(
             "SELECT CASE WHEN regexp_full_match(GEOID,'[0-9]{{{width}}}') AND GEOID=({parts})
               AND length(STATEFP)=2 AND GEOIDFQ=('{level}0000US' || GEOID) THEN GEOID END
-             FROM {} ORDER BY GEOID LIMIT 4097",
+             FROM {} ORDER BY rowid LIMIT 4097",
             quote_ident(table)
         );
         let rows: Vec<Option<String>> = self.run(|conn| {
@@ -274,6 +275,13 @@ mod tests {
         db.run(|conn| conn.execute_batch("UPDATE counties SET COUNTYFP=right(GEOID,3)"))
             .unwrap();
         assert!(db.census_geoids("counties", true).is_err());
+        db.run(|conn| conn.execute_batch("UPDATE counties SET GEOIDFQ='0500000US' || GEOID"))
+            .unwrap();
+        // Restoring consistency must not conceal the swap from the ACS caller.
+        assert_eq!(
+            db.census_geoids("counties", true).unwrap(),
+            ["01003", "01001"]
+        );
     }
 
     #[test]
