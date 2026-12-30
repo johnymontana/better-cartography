@@ -34,7 +34,7 @@ struct SetMapping {
     table: String,
     link: DataLink,
     old: Option<String>,
-    new_value: String,
+    new_value: Option<String>,
 }
 impl Command for SetMapping {
     fn changes(&self) -> ChangeSet {
@@ -44,11 +44,15 @@ impl Command for SetMapping {
         true
     }
     fn label(&self) -> String {
-        "Save spreadsheet mapping".into()
+        if self.new_value.is_some() {
+            "Save spreadsheet mapping".into()
+        } else {
+            "Detach spreadsheet".into()
+        }
     }
     fn apply(&mut self, _: &mut Project) -> Result<(), CommandError> {
         self.link
-            .with(|db| db.set_sheet_policy(&self.table, Some(&self.new_value)))
+            .with(|db| db.set_sheet_policy(&self.table, self.new_value.as_deref()))
     }
     fn revert(&mut self, _: &mut Project) -> Result<(), CommandError> {
         self.link
@@ -423,11 +427,13 @@ impl SheetCapture {
             table: policy,
             link: prepared.link.clone(),
             old,
-            new_value: serde_json::to_string(&Saved {
-                snapshot,
-                review: report.clone(),
-            })
-            .map_err(error)?,
+            new_value: Some(
+                serde_json::to_string(&Saved {
+                    snapshot,
+                    review: report.clone(),
+                })
+                .map_err(error)?,
+            ),
         }));
         // These three command types only change the candidate database.
         let mut scratch = Project::new("Spreadsheet preparation");
@@ -449,5 +455,163 @@ impl SheetCapture {
             label,
             stop: stop.clone(),
         })
+    }
+}
+
+/// A detachable binding records how to refresh the snapshot. Its copied
+/// columns remain ordinary editable attributes after the mapping is removed.
+pub struct WorkbookLink {
+    id: String,
+    revision: u64,
+    incarnation: String,
+    version: DataVersion,
+    policy: String,
+    saved: String,
+    pub file_name: String,
+    pub targets: Vec<String>,
+}
+
+impl Session {
+    pub fn workbook_link(&self, id: &str) -> Result<Option<WorkbookLink>, SessionError> {
+        let layer = self.existing_layer(id)?;
+        let policy = format!("__carto_join_sheet_{layer}");
+        let db = self.database().ok_or(SessionError::NoDatabase)?;
+        let Some(saved) = db.sheet_policy(&policy)? else {
+            return Ok(None);
+        };
+        let binding: Saved = serde_json::from_str(&saved).map_err(error)?;
+        if binding.review.layer_id != id {
+            return Err(error("This workbook mapping belongs to a different layer."));
+        }
+        Ok(Some(WorkbookLink {
+            id: id.to_owned(),
+            revision: self.revision(),
+            incarnation: self.agent_document_control().incarnation_id().to_string(),
+            version: self
+                .vector_import_version()
+                .ok_or(SessionError::NoDatabase)?,
+            policy,
+            saved,
+            file_name: binding.review.file_name,
+            targets: binding.review.targets,
+        }))
+    }
+
+    pub fn detach_workbook(&mut self, link: &WorkbookLink) -> Result<(), SessionError> {
+        self.terrain_writable()?;
+        self.require_mutable_vector_data(&link.id)?;
+        let layer = Self::parse_id(&link.id)?;
+        self.check_unlocked(layer)?;
+        if self.history.is_open()
+            || self.vector_import_version() != Some(link.version)
+            || self.revision() != link.revision
+            || self.agent_document_control().incarnation_id().to_string() != link.incarnation
+            || self
+                .database()
+                .ok_or(SessionError::NoDatabase)?
+                .sheet_policy(&link.policy)?
+                .as_ref()
+                != Some(&link.saved)
+        {
+            return Err(error(
+                "The saved join changed. Review it again before detaching.",
+            ));
+        }
+        self.execute_data(Box::new(SetMapping {
+            layer,
+            link: self.data_link()?,
+            table: link.policy.clone(),
+            old: Some(link.saved.clone()),
+            new_value: None,
+        }))
+    }
+}
+
+/// Formats without refresh mapping support use a one-time column copy.
+/// Keep the exact imported source in the private candidate between review
+/// and commit. The live source file can change without changing this copy.
+pub struct ReviewedTableCopy {
+    prepared: PreparedDataPublication,
+    version: DataVersion,
+    incarnation: String,
+    revision: u64,
+    command: JoinColumns,
+    pub diagnostics: carto_data::join::sheet::SheetDiagnostics,
+    pub targets: Vec<String>,
+}
+
+impl SheetCapture {
+    pub fn review_copy(
+        self,
+        path: &Path,
+        key: &str,
+        other_key: &str,
+        columns: &[String],
+        prefix: Option<&str>,
+    ) -> Result<ReviewedTableCopy, SessionError> {
+        let prepared = Session::stage_database(&self.live, self.destination, false)?;
+        let db = &prepared.database;
+        let snapshot = next_snapshot_name(db)?;
+        db.import_join_snapshot(path, &snapshot)?;
+        let fields = db.describe(&snapshot)?;
+        let command = Session::build_join(
+            db,
+            prepared.link.clone(),
+            self.table,
+            self.layer,
+            path,
+            key,
+            other_key,
+            Some(columns),
+            prefix,
+            snapshot,
+            fields,
+            &[],
+        )?;
+        let diagnostics = db.sheet_diagnostics(
+            &command.table,
+            &command.key,
+            &command.other_table,
+            &command.other_key,
+            None,
+            &command.columns,
+        )?;
+        let targets = command.columns.iter().map(|c| c.1.clone()).collect();
+        Ok(ReviewedTableCopy {
+            prepared,
+            version: self.version,
+            incarnation: self.incarnation,
+            revision: self.revision,
+            command,
+            diagnostics,
+            targets,
+        })
+    }
+}
+
+impl Session {
+    pub fn publish_table_copy(&mut self, plan: ReviewedTableCopy) -> Result<(), SessionError> {
+        self.terrain_writable()?;
+        if self.history.is_open()
+            || self.revision() != plan.revision
+            || self.vector_import_version() != Some(plan.version)
+            || self.agent_document_control().incarnation_id().to_string() != plan.incarnation
+        {
+            return Err(error("The map changed. Review the table again."));
+        }
+        if plan.diagnostics.duplicate_sheet != 0 || plan.diagnostics.unconvertible != 0 {
+            return Err(error(
+                "Resolve duplicate file keys and conversion failures before joining.",
+            ));
+        }
+        let command = plan.command;
+        self.require_mutable_vector_data(&command.layer.to_string())?;
+        self.check_unlocked(command.layer)?;
+        self.commit_prepared_data(
+            plan.prepared,
+            command.label(),
+            None,
+            vec![Box::new(command)],
+        )
     }
 }
