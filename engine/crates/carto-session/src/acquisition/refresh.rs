@@ -1245,6 +1245,7 @@ impl RefreshSnapshot {
             &live,
             &delivered,
             &comparison,
+            basis.document_id,
             revision,
             &mut blockers,
         ) {
@@ -1352,11 +1353,12 @@ fn u64_of(v: &serde_json::Value) -> u64 {
         .unwrap_or(0)
 }
 
-/// `table`'s rows whose key occurs once, with the key as `__key`.
+/// Select rows whose key occurs once. Use the reserved namespace so a provider
+/// field such as `__key` cannot be shadowed by the normalized join key.
 fn unique_rows(table: &str, key: &str) -> String {
     let k = format!("CAST({} AS VARCHAR)", quote_ident(key));
     format!(
-        "SELECT {k} AS __key, * FROM {} WHERE {k} IS NOT NULL QUALIFY count(*) OVER (PARTITION \
+        "SELECT {k} AS __carto_refresh_key, * FROM {} WHERE {k} IS NOT NULL QUALIFY count(*) OVER (PARTITION \
          BY {k}) = 1",
         quote_ident(table)
     )
@@ -1394,6 +1396,19 @@ fn compare(
     let k = quote_ident(key);
     let live_columns = db.describe(l)?;
     let candidate_columns = db.describe(c)?;
+    // DuckDB resolves an explicit rowid column before its physical row ID.
+    // Repeated user values could collapse unrelated label overrides.
+    if live_columns
+        .iter()
+        .chain(&candidate_columns)
+        .any(|col| col.name.eq_ignore_ascii_case("rowid"))
+    {
+        return Err(problem(
+            "/layer_id",
+            "conflict",
+            "A rowid field hides the physical row IDs used for refresh. Keep the original layer and import the new version separately.",
+        ));
+    }
     if !candidate_columns.iter().any(|col| col.name == key) {
         return Err(super::AcquisitionFailure::Verify {
             reason: format!("the delivered data has no {key} column, its feature key"),
@@ -1563,7 +1578,7 @@ fn compare(
                 &format!(
                     "{with} SELECT count(*) AS n, count(*) FILTER (WHERE CAST(lu.{a} AS VARCHAR) \
                      IS NOT DISTINCT FROM CAST(cu.{b} AS VARCHAR)) AS same FROM lu JOIN cu ON \
-                     lu.__key = cu.__key",
+                     lu.__carto_refresh_key = cu.__carto_refresh_key",
                     a = quote_ident(&col.name),
                     b = quote_ident(&candidate.name)
                 ),
@@ -1621,7 +1636,7 @@ fn compare(
         .iter()
         .filter(|m| m.to.is_some() && m.from != key)
         .collect();
-    let mut select = vec!["lu.__key AS key".to_string()];
+    let mut select = vec!["lu.__carto_refresh_key AS key".to_string()];
     select.push(if geometry_comparable {
         format!(
             "(ST_AsWKB(lu.{g}) IS DISTINCT FROM ST_AsWKB(cu.{g})) AS g",
@@ -1651,7 +1666,7 @@ fn compare(
     let diffs = rows(
         db,
         &format!(
-            "{with}, delta AS (SELECT {} FROM lu JOIN cu ON lu.__key=cu.__key)
+            "{with}, delta AS (SELECT {} FROM lu JOIN cu ON lu.__carto_refresh_key=cu.__carto_refresh_key)
          SELECT *,count(*) OVER () AS changed_rows,
             count(*) FILTER (WHERE g) OVER () AS changed_shapes,
             count(*) FILTER (WHERE {columns}) OVER () AS changed_cells
@@ -1684,7 +1699,7 @@ fn compare(
     // The listed changes' values.
     let mut changed = Vec::new();
     if !differing.is_empty() {
-        let mut select = vec!["lu.__key AS key".to_string()];
+        let mut select = vec!["lu.__carto_refresh_key AS key".to_string()];
         for (i, m) in compared.iter().enumerate() {
             select.push(format!(
                 "lu.{a} AS l{i}, cu.{b} AS c{i}",
@@ -1696,7 +1711,7 @@ fn compare(
         let values = rows(
             db,
             &format!(
-                "{with} SELECT {} FROM lu JOIN cu ON lu.__key = cu.__key WHERE lu.__key IN ({})",
+                "{with} SELECT {} FROM lu JOIN cu ON lu.__carto_refresh_key = cu.__carto_refresh_key WHERE lu.__carto_refresh_key IN ({})",
                 select.join(", "),
                 keys.join(", ")
             ),
@@ -2008,7 +2023,7 @@ fn merge(
             });
         }
         sql.push_str(&format!(
-            "UPDATE {t} SET {} FROM ({}) AS l WHERE CAST({t}.{kq} AS VARCHAR) = l.__key AND \
+            "UPDATE {t} SET {} FROM ({}) AS l WHERE CAST({t}.{kq} AS VARCHAR) = l.__carto_refresh_key AND \
              CAST({t}.{kq} AS VARCHAR) IN (SELECT {k} FROM {t} WHERE {kq} IS NOT NULL GROUP BY 1 \
              HAVING count(*) = 1);\n",
             sets.join(", "),
