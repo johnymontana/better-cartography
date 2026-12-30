@@ -61,7 +61,10 @@ enum CatalogReplaySmoke {
         let chat = document.chatModel
         let before = try document.engine.projectJson()
         let deadline = ContinuousClock.now.advanced(by: .seconds(60))
-        controller.showAssistant(nil)
+        // Capture the conversation in the compact inspector. Studio's
+        // Show Assistant action opens the floating Ask editor instead.
+        controller.showInspector(tab: .assistant)
+        XCTAssertTrue(controller.inspector?.presentedTabs.contains(.assistant) == true)
         while chat.loadingHistory {
             guard ContinuousClock.now < deadline else { throw CancellationError() }
             try await Task.sleep(for: .milliseconds(100))
@@ -83,6 +86,7 @@ enum CatalogReplaySmoke {
         // In a compact window Assistant covers the card. Use its ordinary
         // close action before inspecting, as the user must do to see Open.
         if controller.overlay == .inspector { controller.dismissOverlay() }
+        XCTAssertFalse(controller.overlay == .inspector)
         try await Task.sleep(for: .milliseconds(300))
         try capture(window, root: root, name: "catalog-assistant-card")
         let button = try await CatalogReplayAccessibility.control(
