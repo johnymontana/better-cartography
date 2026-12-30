@@ -151,6 +151,10 @@ struct EffectsInspector: View {
     }
 
     private func submit(remove: Bool) {
+        if document.isLocked {
+            failure = "Unlock this map before editing effects."
+            return
+        }
         var fields: [String: Any] = ["enabled": enabled]
         if !remove && edgeKinds.contains(kind) {
             var numbers = [("size_pt", "Size", size), ("choke", "Choke", choke), ("opacity", "Opacity", opacity)]

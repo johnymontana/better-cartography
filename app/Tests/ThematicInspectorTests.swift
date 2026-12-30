@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import CartoAgent
 import CartoEngine
 import Foundation
 import Testing
@@ -30,6 +31,73 @@ struct ThematicInspectorTests {
         }
         document.state.selectedLayerIDs = [try #require(document.state.layers.first?.id)]
         return document
+    }
+
+    @Test func portablePreviewCanSupplyAKeyButOnlyStudioCanAuthorizeApply() async throws {
+        let document = try fixture(manualUndo: true)
+        defer { document.close() }
+        let model = ThematicInspectorModel(document: document)
+        model.draft.recipe.valueSql = "people"
+        model.draft.recipe.classes = 2
+        let spec = try JSONValue.parse(model.draft.payload())
+        let outcome = Outcome.decode(try document.engine.invoke(operationId: "style.thematic.preview",
+            argumentsJson: JSONValue.object(["layer_id": .string(model.layerID), "spec": spec]).jsonText,
+            expectedRevision: nil, idempotencyKey: nil))
+        guard case .success(_, let result, _) = outcome else {
+            Issue.record("Expected a portable classification preview")
+            return
+        }
+        let portable = try CatalogJSON.decode(ThematicReport.self, from: result.jsonText)
+        #expect(!portable.reconciles)
+        #expect(portable.members == nil)
+        #expect(!model.mayApply)
+        await model.preview()?.value
+        let studio = try #require(model.report)
+        #expect(studio.reconciles)
+        #expect(studio.legends.isEmpty)
+        #expect(studio.summary.counts == portable.summary.counts)
+        #expect(studio.classes.map(\.color) == portable.classes.map(\.color))
+        #expect(studio.zeroValues == 0 && portable.zeroValues == 0)
+        #expect(model.mayApply)
+    }
+
+    @Test func membersFollowTheReviewedBreaksAndARefusedDenominatorKeepsTheDraft() async throws {
+        let document = try fixture(manualUndo: true)
+        defer { document.close() }
+        let model = ThematicInspectorModel(document: document)
+        let before = try document.engine.projectJson()
+        model.draft.recipe.valueSql = "people"
+        model.draft.recipe.classes = 2
+        await model.preview()?.value
+        let quantile = try #require(model.report)
+        #expect(quantile.summary.histogram.count == 10)
+        #expect(quantile.summary.counts == [3, 1])
+        #expect(quantile.members?.map(\.count) == [3, 1])
+        #expect(quantile.members?.flatMap { $0 }.sorted() == [0, 1, 2, 3])
+        #expect(quantile.reconciles)
+        #expect(quantile.legends.isEmpty)
+        model.highlighted = quantile.classes.first?.id
+        model.draft.recipe.method = "manual"
+        #expect(model.highlighted == nil)
+        model.draft.cuts = "1"
+        await model.preview()?.value
+        let manual = try #require(model.report)
+        #expect(manual.members == [[0], [1, 2, 3]])
+        #expect(manual.summary.counts == [1, 3])
+        #expect(manual.classes.map(\.color) == quantile.classes.map(\.color))
+        model.draft.denominator = "missing_divisor"
+        await model.preview()?.value
+        #expect(model.report == nil)
+        #expect(model.message?.localizedCaseInsensitiveContains("denominator") == true)
+        #expect(model.draft.cuts == "1")
+        #expect(!model.commit())
+        model.draft.denominator = "CASE WHEN people = 2 THEN 0 ELSE 1 END"
+        await model.preview()?.value
+        let excluded = try #require(model.report)
+        #expect(excluded.summary.zeroDenominators == 2)
+        #expect(excluded.members == [[0], [3]])
+        #expect(excluded.reconciles)
+        #expect(try document.engine.projectJson() == before)
     }
 
     @Test func previewIsReadOnlyAndFixedClassesCanBeDetachedAndUndone() async throws {
