@@ -34,7 +34,7 @@ use carto_data::provider_connection::{ParquetFooter, ProviderConnection, bbox_pr
 use super::AcquisitionFailure;
 use super::checkpoint::require_space;
 use super::pinned_files::{Client, strong};
-use super::runner::{AcquisitionRunner, Delivered, StageContext, without_query};
+use super::runner::{AcquisitionRunner, Delivered, LocalBudget, StageContext, without_query};
 use super::transfer::failure;
 use crate::SessionError;
 
@@ -284,6 +284,14 @@ impl AcquisitionRunner for OvertureRunner {
         let client = Client {
             credential: &plan.credential,
         };
+        // The projected spans exclude redirect and retry bodies. Meter each
+        // HTTP hop even for a refresh or Add without a journal. Never reset an
+        // existing allowance or charge a checkpointed transfer twice.
+        if cx.checkpoint.is_none() && cx.local_budget.get().is_none() {
+            let cap = plan.transfer.as_ref().and_then(|t| t.max_download_bytes);
+            cx.local_budget
+                .set(Some(LocalBudget::new(cx.limits(), cap)));
+        }
 
         // resolve_release: the pinned parts that can hold the area.
         cx.enter(Stage::ResolveRelease)?;
@@ -691,12 +699,9 @@ impl Part {
             if_match: Some(&self.etag),
             ..client.request(cx, &self.url, len as usize)
         };
-        let response = client.send_same_origin(cx, request)?;
-        if metadata && let Some((cache, _)) = checkpoint {
-            cache
-                .borrow_mut()
-                .metadata_payload(response.bytes.len() as u64)
-                .map_err(failure)?;
+        let response = client.send_partial(cx, request)?;
+        if metadata {
+            cx.metadata_payload(response.bytes.len() as u64)?;
         }
         super::pinned_files::check_interval(&response, &self.url, &self.etag, self.bytes, at, len)?;
         if let Some((cache, key)) = checkpoint {

@@ -2,6 +2,33 @@
 import CartoEngine
 import SwiftUI
 
+/// One timer for the layer tree and Sources, including unselected layers.
+/// A clock adjustment restarts the schedule even after the last expiry.
+struct LayerFeedSchedule: Equatable {
+    let cutoffs: [Int64]
+    let clockRevision: Int
+
+    @MainActor
+    func observe(now: () -> TimeInterval = { Date.now.timeIntervalSince1970 },
+                 sleep: @MainActor (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
+                 update: (Int64) -> Void) async {
+        guard !cutoffs.isEmpty, !Task.isCancelled else { return }
+        var current = now()
+        update(Int64(current))
+        for end in cutoffs {
+            // A monotonic sleep can end before the wall-clock deadline.
+            while current < Double(end) {
+                do {
+                    try await sleep(Double(end) - current)
+                    try Task.checkCancellation()
+                } catch { return }
+                current = now()
+                update(Int64(current))
+            }
+        }
+    }
+}
+
 /// The Sources list under the layer tree (#57, CAT-06; board 06's sidebar
 /// "Sources"): every layer added from the catalog, with its provider and
 /// release, from the engine's layer rows (`LayerSummary.source`). Clicking
@@ -11,13 +38,12 @@ struct LayerSourcesList: View {
     @Bindable var state: DocumentState
     let document: MapDocument
     var visibleIDs: Set<String>?
+    let asOf: Int64
 
     @State private var expanded = true
-    @State private var asOf = Int64(Date.now.timeIntervalSince1970)
 
     var body: some View {
         let sources = state.layers.filter { $0.source != nil && visibleIDs?.contains($0.id) != false }
-        let cutoffs = Set(sources.compactMap { $0.source?.feedExpiresAt }).sorted()
         if !sources.isEmpty {
             DisclosureGroup(isExpanded: $expanded) {
                 ScrollView {
@@ -56,17 +82,6 @@ struct LayerSourcesList: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .task(id: cutoffs) {
-                // Repaint once per distinct expiry, even when no layer is selected.
-                asOf = Int64(Date.now.timeIntervalSince1970)
-                for end in cutoffs where end > asOf {
-                    do {
-                        try await Task.sleep(for: .seconds(max(0, Double(end) - Date.now.timeIntervalSince1970)))
-                        try Task.checkCancellation()
-                    } catch { return }
-                    asOf = Int64(Date.now.timeIntervalSince1970)
-                }
-            }
         }
     }
 

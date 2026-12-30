@@ -74,6 +74,7 @@ struct CatalogFirmsSection: View {
     var select: ((String) -> Void)?
     @State private var report: CatalogFirmsReport?
     @State private var failure: String?
+    @State private var clockRevision = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -103,7 +104,10 @@ struct CatalogFirmsSection: View {
         }
         .font(.callout)
         .fixedSize(horizontal: false, vertical: true)
-        .task(id: [dataset, layer ?? ""]) {
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange)) { _ in
+            clockRevision &+= 1
+        }
+        .task(id: [dataset, layer ?? "", String(clockRevision)]) {
             report = nil
             failure = nil
             // Re-read the engine at the cutoff, including after sleep. No

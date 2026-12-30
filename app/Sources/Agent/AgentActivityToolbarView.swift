@@ -60,7 +60,7 @@ struct AgentActivityToolbarView: View {
 
     @ViewBuilder
     private func assistantPill(_ activity: AgentActivityPresentation) -> some View {
-        let status = AgentChatModel.bounded(activity.title == activity.detail ? activity.title : "\(activity.title). \(activity.detail)")
+        let status = AgentChatModel.bounded(activity.spokenStatus)
         let stopAction: (() -> Void)? = activity.showsStop ? { stop() } : nil
         CartoActivityPill(title: activity.title, detail: status,
                          systemImage: activity.systemImage, progress: activity.progress, isBusy: activity.isBusy,
