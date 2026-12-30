@@ -64,6 +64,33 @@ struct LayoutFrameOverridesTests {
         try #require(model.frameOverrides(frame)?.layers.first { $0.name == name })
     }
 
+    @Test func deliveryChecksRespectFrameGroupsAndSiblings() throws {
+        func row(_ id: String, _ kind: String, _ depth: Int, shown: Bool = true) -> String {
+            #"{"layer_id":"\#(id)","name":"Layer","kind":"\#(kind)","depth":\#(depth),"labels_available":false,"shared_visible":true,"frame_visible":\#(shown),"frame_labels":false,"overridden":false}"#
+        }
+        func visible(_ rows: [String]) throws -> Set<String>? {
+            let json = #"{"name":"Map","layers":[\#(rows.joined(separator: ","))]}"#
+            let frame = try #require(LayoutFrameOverrides.decode(json))
+            return frame.visibleLayerIDs
+        }
+        let group = row("land", "group", 0)
+        let nested = row("relief", "group", 1)
+        let dem = row("dem", "terrain", 2)
+        let trails = row("trails", "vector", 0)
+        let hidden = row("land", "group", 0, shown: false)
+        let hiddenRelief = row("relief", "group", 1, shown: false)
+        let sites = row("sites", "vector", 1)
+        let ids = try visible([group, nested, dem, sites, trails])
+        #expect(ids == Set(["land", "relief", "dem", "sites", "trails"]))
+        let withoutLand = try visible([hidden, nested, dem, sites, trails])
+        #expect(withoutLand == Set(["trails"]))
+        let withoutRelief = try visible([group, hiddenRelief, dem, sites, trails])
+        #expect(withoutRelief == Set(["land", "sites", "trails"]))
+        #expect(try visible([group, dem]) == nil)
+        #expect(try visible([trails, sites]) == nil)
+        #expect(try visible([trails, trails]) == nil)
+    }
+
     @Test func patchesAndActionNamesAreTheEngines() {
         #expect(LayoutFrameOverridePatch(visible: false).jsonText == #"{"visible":false}"#)
         #expect(LayoutFrameOverridePatch(labels: true).jsonText == #"{"labels":true}"#)
