@@ -377,6 +377,14 @@ struct NativeAgentChatTests {
         doc.state.selectedLayerIDs = [rivers.id]
         let subject = StudioAskSubject(document: doc, layout: nil)
         #expect(subject.conflictingName(in: "Lakeside") == nil)
+        #expect(subject.conflictingName(in: "Lakes is selected, not Rivers.") == "Lakes")
+        let boundary = subject.boundary()
+        subject.track(doc.state, for: boundary)
+        #expect(boundary.allows(.object(["layer_id": .string(rivers.id)])))
+        #expect(!boundary.allows(.object(["layer_id": .string("foreign")])))
+        doc.state.selectedLayerIDs = []
+        #expect(!boundary.isCurrent)
+        doc.state.selectedLayerIDs = [rivers.id]
         let revision = doc.engine.revision()
         let chat = try await model(document: doc, root: root.appendingPathComponent("history"), script: [
             FakeTurn(steps: [.toolCall(name: "host_selection_get", argumentsJSON: "{}")]),
@@ -393,6 +401,27 @@ struct NativeAgentChatTests {
         #expect(doc.engine.revision() == revision && doc.state.selectedLayerIDs == [rivers.id])
         chat.acknowledgeTargetWarning()
         #expect(chat.targetWarning == nil)
+    }
+
+    @Test func attachedSelectionRefusesADirectEditToAnotherLayer() async throws {
+        let root = try directory()
+        let doc = MapDocument()
+        defer { doc.close() }
+        let river = try lineFixture(document: doc, root: root)
+        let lakes = try doc.engine.importVector(path: root.appendingPathComponent("river.geojson").path, name: "Lakes")
+        doc.state.refresh(from: doc.engine)
+        doc.state.selectedLayerIDs = [river]
+        let subject = StudioAskSubject(document: doc, layout: nil)
+        let before = try doc.engine.projectJson()
+        let chat = try await model(document: doc, root: root.appendingPathComponent("history"), script: [
+            FakeTurn(steps: [.toolCall(name: "style_simple_set", argumentsJSON: #"{"layer_id":"\#(lakes.id)","width":0.25}"#)]),
+            FakeTurn(steps: [.text("Attempted wrong target")])
+        ])
+        chat.composer = "Make this river's stroke thinner"
+        chat.send(subject: subject)
+        try await eventually { !chat.busy }
+        #expect(try doc.engine.projectJson() == before)
+        #expect(chat.rows.contains { $0.text.contains("different target") || $0.text.contains("selection_mismatch") })
     }
 
     @Test func firstNativeChatToolReadsTheFlushedActualSelection() async throws {

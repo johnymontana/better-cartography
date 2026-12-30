@@ -507,7 +507,11 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         guard let window, window.attachedSheet == nil, studio.mode != .proof,
               !isCatalogVisible, !isProcessingVisible, let document = inspector?.document,
               !document.engine.documentLifecycleControl().isClosed() else { return false }
-        if isLayoutVisible { return layoutWorkspace?.model.textDraft?.composing != true }
+        if isLayoutVisible {
+            guard let page = layoutWorkspace?.model else { return false }
+            return !page.hasPreflightGesture && page.guideDrag == nil &&
+                page.activeFrameAnchorEditor?.hasDrag != true && page.textDraft?.composing != true
+        }
         return canvas?.hasActiveCanvasGesture != true
     }
 
@@ -693,6 +697,9 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         prepareComposerFocusMove()
         let layout = isLayoutVisible ? layoutWorkspace?.model : nil
         layout?.publishActivePage()
+        if let layout, let item = layout.selection.items.first, let geometry = layout.pageGeometry {
+            composerPresentation.alignLeading = geometry.viewRect(item.bounds).midX > layout.canvasSize.width / 2
+        } else { composerPresentation.alignLeading = false }
         if refresh || document.chatModel.composer.isEmpty || composerPresentation.subject == nil {
             composerPresentation.subject = StudioAskSubject(document: document, layout: layout)
         }

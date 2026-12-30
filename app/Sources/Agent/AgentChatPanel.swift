@@ -6,6 +6,7 @@ import SwiftUI
 struct AgentChatPanel: View {
     @Bindable var model: AgentChatModel
     let document: MapDocument
+    var returnToAsk: (() -> Void)?
     @Environment(\.inspectorPresentationContext) private var presentation
 
     var body: some View {
@@ -130,7 +131,10 @@ struct AgentChatPanel: View {
                 Button("Stop") { model.stop() }.disabled(!model.canStop).accessibilityHint("Stops this map's run immediately; actual issued results remain visible.")
             }
             HStack {
-                Button(model.question == nil ? "Ask…" : "Answer…") { document.askInCurrentEditor() }
+                Button(model.question == nil ? "Ask…" : "Answer…") {
+                    if let returnToAsk { returnToAsk() }
+                    else { document.askInCurrentEditor() }
+                }
                     .help("Use the same request editor as Ask Assistant (⌘K)")
                 if model.question == nil {
                     if model.busy { Button("Revise Goal") { model.steer() }.disabled(!model.canSteer) }
@@ -143,7 +147,7 @@ struct AgentChatPanel: View {
                 Text("Local only").font(.caption).foregroundStyle(.secondary)
             }
         }.padding(12).frame(minWidth: 300, idealWidth: 360)
-            .task { if presentation?.claimInitialLoad() != false { model.reload() } }
+            .task { if returnToAsk == nil, presentation?.claimInitialLoad() != false { model.reload() } }
             .onChange(of: document.state.refreshGeneration) { _, _ in model.refreshBinding() }
     }
 }

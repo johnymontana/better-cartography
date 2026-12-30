@@ -51,7 +51,7 @@ protocol AgentChatBackend: AnyObject, Sendable {
     var capabilityScope: AgentCapabilityScope { get }
     var skillFocus: Set<SkillFocus> { get }
     func styleTargets(for goal: String, attachSelection: Bool) -> [String]?
-    func validateForAsk(_ subject: StudioAskSubject) throws
+    func validateForAsk(_ subject: StudioAskSubject, tracking: AgentRequestSelection?) throws
     func blockConflictingReply(run: UUID)
     func history(conversationID: UUID?) async throws -> AgentChatHistory
     /// `attachSelection: false` publishes the live view and revision with no
@@ -72,7 +72,7 @@ extension AgentChatBackend {
     var capabilityScope: AgentCapabilityScope { .interactivePreview }
     var skillFocus: Set<SkillFocus> { [] }
     func styleTargets(for goal: String, attachSelection: Bool) -> [String]? { nil }
-    func validateForAsk(_ subject: StudioAskSubject) throws { }
+    func validateForAsk(_ subject: StudioAskSubject, tracking: AgentRequestSelection?) throws { }
     func blockConflictingReply(run: UUID) { }
     func approvalDetails(approvalID: String) -> AgentApprovalDetails? { nil }
 }
@@ -82,9 +82,17 @@ final class AgentChatModel {
     static let rowLimit = 200
     static let textLimit = 16_384
     private(set) var rows: [AgentChatRow] = []
+    var latestAskReply: String? {
+        guard !busy, let currentRunID, let row = rows.last(where: {
+            $0.runID == currentRunID && ($0.kind == .generated || $0.kind == .verified)
+        }) else { return nil }
+        return row.kind.rawValue + " · " + String(row.text.prefix(480))
+    }
     private(set) var pageResult: AgentPageResult?
     private(set) var targetWarning: (run: UUID, message: String)?
     @ObservationIgnored private var requestSubject: StudioAskSubject?
+    @ObservationIgnored private var originalDraft: String?
+    @ObservationIgnored private var selectionBoundary: AgentRequestSelection?
 
     func acknowledgeTargetWarning() {
         guard !busy else { return }
@@ -97,6 +105,7 @@ final class AgentChatModel {
         let generated = rows.suffix(20).filter { $0.runID == run && $0.kind == .generated }
         for row in generated.reversed() {
             if let name = subject.conflictingName(in: row.text) {
+                selectionBoundary?.invalidate()
                 backend.blockConflictingReply(run: run)
                 targetWarning = (run, "The reply names \(String(name.prefix(80))). Your selection was \(subject.title).")
                 return
@@ -309,7 +318,10 @@ final class AgentChatModel {
             approvedExport = nil
         } else { clearWorkflow() }
         closeBrief()
+        selectionBoundary?.invalidate()
         requestSubject = subject
+        originalDraft = draft
+        selectionBoundary = subject?.boundary()
         targetWarning = nil
         pendingProposalRequest = proposalContext?.humanRequest ?? goal
         pendingProposalTargets = proposalContext?.targetLayerIDs ?? subject?.targets
@@ -330,7 +342,7 @@ final class AgentChatModel {
             guard let self, session == sessionID, !closed else { return }
             guard bindingIsCurrent else { refreshBinding(); return }
             do {
-                if let subject { try backend.validateForAsk(subject) }
+                if let subject { try backend.validateForAsk(subject, tracking: selectionBoundary) }
                 let (prepared, conversation, profile, history) = try await backend.prepare(conversationID: conversationID, title: goal, attachSelection: attachSelection)
                 // A late preparation cannot reset a newer session or reopen a closed one.
                 guard session == sessionID, !closed else {
@@ -348,7 +360,12 @@ final class AgentChatModel {
                     return
                 }
                 if let subject {
-                    do { try backend.validateForAsk(subject) }
+                    do {
+                        guard selectionBoundary?.isCurrent != false else {
+                            throw EngineError.Failed(message: "Selection changed during preparation. Review it before you send.")
+                        }
+                        try backend.validateForAsk(subject, tracking: nil)
+                    }
                     catch { prepared.stop(); throw error }
                 }
                 conversationID = conversation; modelName = profile.name
@@ -366,7 +383,8 @@ final class AgentChatModel {
                 if let recovery { _ = try await prepared.resume(interruptedRunID: recovery, profile: profile, explicitlyRequested: true) }
                 else {
                     _ = try await prepared.start(goal: goal, profile: profile, history: history,
-                                                 skillFocus: attachSelection ? backend.skillFocus : [], workflowStep: step)
+                                                 skillFocus: attachSelection ? backend.skillFocus : [], workflowStep: step,
+                                                 requestSelection: selectionBoundary)
                 }
             } catch {
                 guard session == sessionID else { return }
@@ -401,7 +419,8 @@ final class AgentChatModel {
     func steer() {
         guard canSteer, let runner else { return }
         let goal = composer.trimmingCharacters(in: .whitespacesAndNewlines); composer = ""
-        pendingProposalRequest = goal; pendingProposalTargets = nil
+        pendingProposalRequest = goal; pendingProposalTargets = requestSubject?.targets
+        originalDraft = goal
         append(.init(kind: .user, text: "Revise goal: \(goal)"))
         transitioning = true
         perform(transition: true) { try await runner.steer(goal: goal) }
@@ -414,6 +433,10 @@ final class AgentChatModel {
     }
     func allow() {
         guard !stopping, stage == .waitingForApproval, let approval, case .needsApproval(let id, _, _) = approval.outcome, let runner else { return }
+        guard selectionBoundary?.isCurrent != false, targetWarning == nil else {
+            stop()
+            return
+        }
         if case .png(_, let path) = workflowStep {
             guard approval.key.runID == workflow?.runID, approval.operationID == "export.raster.run",
                   approval.arguments["path"] == .string(path) else { return }
@@ -487,6 +510,7 @@ final class AgentChatModel {
         loadingHistory = false
         busy = false; stopping = false; transitioning = false; currentRunID = nil; question = nil; approval = nil; nativeInput = nil
         hasInFlightEffect = false; conversationID = nil; conversations = []; rows = []; recoveryRuns = []; stage = .idle
+        selectionBoundary?.invalidate(); selectionBoundary = nil; originalDraft = nil
         requestSubject = nil; targetWarning = nil
         pendingProposalRequest = ""; pendingProposalTargets = nil
         proposalRequests.removeAll(); proposalRequestOrder.removeAll()
@@ -596,6 +620,8 @@ final class AgentChatModel {
                 append(.init(kind: .generated, text: text, runID: event.runID))
             }
             checkReply(event.runID)
+            if summary.stage == .failed || summary.stage == .interrupted,
+               !transitioning, composer.isEmpty, let originalDraft { composer = originalDraft }
             runReadyForCorrections = false
             stage = summary.stage; activity = transitioning ? "Finishing the previous run for the revised goal" : Self.stageText(summary.stage)
             busy = transitioning; if !transitioning { stopping = false }

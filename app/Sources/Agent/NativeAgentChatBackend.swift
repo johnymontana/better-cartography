@@ -53,10 +53,14 @@ final class NativeAgentChatBackend: AgentChatBackend {
         document?.proposalModel.blockConflictingReply(run: run)
     }
 
-    func validateForAsk(_ subject: StudioAskSubject) throws {
+    func validateForAsk(_ subject: StudioAskSubject, tracking: AgentRequestSelection?) throws {
         guard let document, subject.matches(document), subject.payload.revision == document.engine.revision() else {
             throw EngineError.Failed(message: "The selection changed. Check the current selection and ask again.")
         }
+        guard !document.hasRegisteredDrafts else {
+            throw EngineError.Failed(message: "Finish or cancel the pending edit before asking. Your request is still here.")
+        }
+        if let tracking { subject.track(document.state, for: tracking) }
     }
 
     func styleTargets(for goal: String, attachSelection: Bool) -> [String]? {

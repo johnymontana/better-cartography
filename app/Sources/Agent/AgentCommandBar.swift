@@ -11,6 +11,7 @@ import SwiftUI
 final class AgentComposerPresentation {
     var isPresented = false
     var isPage = false
+    var alignLeading = false
     var subject: StudioAskSubject?
     @ObservationIgnored var onDismiss: (() -> Void)?
     @ObservationIgnored var onRefresh: (() -> Void)?
@@ -70,6 +71,7 @@ struct AgentCanvasOverlay: View {
     let document: MapDocument
     let presentation: AgentComposerPresentation
     @State private var focused = false
+    @State private var showsConversation = false
     private let suggestions = [
         "Inspect the selected layer",
         "Make the selected layer stand out",
@@ -87,11 +89,9 @@ struct AgentCanvasOverlay: View {
             let compact = geometry.size.height < 290 && !focused && !presentation.expandedInSmallCanvas
                 && document.chatModel.composer.isEmpty && document.chatModel.question == nil
                 && !document.chatModel.busy && !document.chatModel.hasInFlightEffect
-            let inset: CGFloat = presentation.isPresented ? (compact ? 48 : 94) : 0
+            let inset: CGFloat = presentation.isPresented ? (compact ? 48 : 148) : 0
             ZStack(alignment: .bottom) {
-                if !presentation.isPage {
-                    AgentProposalOverlay(model: document.proposalModel, bottomInset: inset)
-                }
+                AgentProposalOverlay(model: document.proposalModel, bottomInset: inset)
                 if !presentation.isPage, document.catalogPlanProposal.hasCard, !document.proposalModel.hasCard {
                     CatalogProposalCard(model: document.catalogPlanProposal) {
                         guard isCurrent(incarnation) else { return }
@@ -116,6 +116,7 @@ struct AgentCanvasOverlay: View {
                         .background(boundsReader)
                     }
                     if focused, document.chatModel.composer.isEmpty, !document.chatModel.busy,
+                       document.chatModel.rows.isEmpty, !document.proposalModel.hasCard,
                        !document.chatModel.hasInFlightEffect, presentation.isPresented {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack {
@@ -149,11 +150,17 @@ struct AgentCanvasOverlay: View {
                             .background(boundsReader)
                     }
                 }
-                .frame(maxWidth: min(600, max(0, geometry.size.width - 24)))
+                .frame(maxWidth: min(presentation.isPage ? 444 : 520, max(0, geometry.size.width - 24)))
                 .padding(12)
+                .padding(.bottom, presentation.isPage && geometry.size.height > 300 ? 38 : 0)
+                .frame(maxWidth: .infinity, maxHeight: .infinity,
+                       alignment: presentation.alignLeading ? .bottomLeading : .bottomTrailing)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .coordinateSpace(name: "assistantCanvas")
+            .onChange(of: presentation.isPresented) { _, visible in
+                if !visible { showsConversation = false }
+            }
             .onChange(of: focused) { _, editing in
                 if !editing { presentation.expandedInSmallCanvas = false }
             }
@@ -195,6 +202,39 @@ struct AgentCanvasOverlay: View {
         let conflict = proposalConflict || model.targetWarning != nil
         let canStart = model.question != nil || (!stale && !conflict)
         return VStack(alignment: .leading, spacing: 4) {
+            if presentation.isPresented {
+                HStack(spacing: 8) {
+                    Text("Ask on Mac").fontWeight(.medium).lineLimit(1)
+                    if let attached {
+                        Text("Revision " + String(attached.payload.revision)).monospacedDigit()
+                            .foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        guard isCurrent(incarnation) else { return }
+                        showsConversation = true
+                    } label: {
+                        Label(model.approval != nil || model.nativeInput != nil ? "Review Request" : "Conversation",
+                              systemImage: "text.bubble")
+                    }
+                    .controlSize(.small)
+                    .popover(isPresented: $showsConversation) {
+                        AgentChatPanel(model: model, document: document, returnToAsk: {
+                            showsConversation = false
+                            presentation.showAndFocus()
+                        })
+                        .frame(width: 412, height: 460)
+                    }
+                    Button { if isCurrent(incarnation) { presentation.onDismiss?() } } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.plain).accessibilityLabel("Dismiss Ask").help("Keep draft and return to the editor (Esc)")
+                }.font(.callout).padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                if let reply = model.latestAskReply, model.composer.isEmpty, !conflict, !stale {
+                    Text(reply).font(.callout).lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                }
+            }
             if stale || conflict {
                 HStack {
                     Label(model.targetWarning?.message ?? (conflict ? "The proposed targets differ from the request." : "Selection or document changed."),
@@ -207,18 +247,14 @@ struct AgentCanvasOverlay: View {
                             presentation.onRefresh?()
                         }
                     }
+                    if proposalConflict {
+                        Button("Discard") {
+                            guard isCurrent(incarnation), document.proposalModel.requiredTargetsMismatch else { return }
+                            Task { await document.proposalModel.discard() }
+                        }.disabled(document.proposalModel.isBusy)
+                    }
                     Button("Inspect") { if isCurrent(incarnation) { presentation.onInspect?() } }
                 }.font(.callout).padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-            } else if let attached {
-                HStack {
-                    Text("Ask on Mac").fontWeight(.medium)
-                    Text(presentation.isPage ? "Page selection" : "Map selection").foregroundStyle(.secondary).lineLimit(1)
-                    Spacer()
-                    Text("Revision " + String(attached.payload.revision)).monospacedDigit()
-                    Button { if isCurrent(incarnation) { presentation.onDismiss?() } } label: { Image(systemName: "xmark") }
-                        .buttonStyle(.plain).accessibilityLabel("Dismiss Ask").help("Keep draft and return to the editor (Esc)")
-                }.font(.callout).padding(.horizontal, 10).padding(.vertical, 4)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
             }
             if !model.includesSelection, !model.busy, model.canChangeIncludesSelection {
                 Button("Attach current selection") { if isCurrent(incarnation) { model.includesSelection = true; presentation.onRefresh?() } }
@@ -241,6 +277,7 @@ struct AgentCanvasOverlay: View {
                 onStop: model.busy ? { if isCurrent(incarnation), model.canStop { model.stop() } } : nil,
                 isInputEnabled: true, isFocusable: presentation.isPresented && !compact,
                 isStopEnabled: model.canStop)
+                .frame(maxHeight: 68)
             Text(activity)
                 .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
                 .accessibilityLabel("Assistant activity: \(activity)")
@@ -300,8 +337,7 @@ final class AgentCanvasOverlayHostingView: NSHostingView<AgentCanvasOverlay> {
         let local = superview.map { convert(point, from: $0) } ?? point
         let composer = rootView.presentation.isPresented && rootView.presentation.controlBounds.contains { $0.contains(local) }
         let plan = rootView.document.catalogPlanProposal
-        if rootView.presentation.isPage && !composer { return nil }
-        let planCard = plan.hasCard && !model.hasCard && rootView.presentation.catalogPlanBounds.contains(local)
+        let planCard = !rootView.presentation.isPage && plan.hasCard && !model.hasCard && rootView.presentation.catalogPlanBounds.contains(local)
         guard composer || planCard || model.hasComparison || (model.hasCard && model.interactionBounds.contains(local)) else { return nil }
         let hit = super.hitTest(point)
         if composer, NSApp.currentEvent?.type == .leftMouseDown,

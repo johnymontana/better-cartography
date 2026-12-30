@@ -1,5 +1,7 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import CartoAgent
+import Observation
 import CartoEngine
 import Foundation
 
@@ -18,13 +20,14 @@ struct StudioAskSubject: Equatable {
         incarnation = control.incarnationId()
         let snapshot = HostContextSync.payload(state: state, lifecycle: control)
         payload = snapshot
-        var resolved = !control.isClosed() && snapshot.revision == document.engine.revision()
+        var resolved = !control.isClosed()
         var parts: [String] = []
         if let layout {
             names = layout.pageItems.reduce(into: [:]) { $0[$1.id] = $1.name }
             if let page = layout.selectedPage {
                 parts.append(page.name)
-                if page.id != snapshot.activePageID || layout.gestureOrigin() == nil { resolved = false }
+                if page.id != snapshot.activePageID || layout.pageSnapshotOwner?.incarnationId() != incarnation ||
+                    layout.pageSnapshotRevision != snapshot.revision { resolved = false }
                 let items = layout.selection.items
                 if Set(items.map(\.id)) != Set(snapshot.selectedArtIDs) { resolved = false }
                 if items.count == 1, let item = items.first {
@@ -70,11 +73,12 @@ struct StudioAskSubject: Equatable {
     }
 
     /// Text can only raise a warning. Even a matching name gives no authority.
-    /// Flag a different named object in the absence of the selected name.
+    /// Conservatively flag competing identities in selection claims.
     /// Structured proposals always undergo a separate, exact ID comparison.
     func conflictingName(in text: String) -> String? {
         let selected = payload.activePageID == nil ? payload.selectedLayerIDs : payload.selectedArtIDs
-        guard selected.count == 1, let id = selected.first, let expected = names[id], !text.isEmpty else { return nil }
+        guard !selected.isEmpty, !text.isEmpty else { return nil }
+        let expected = Set(selected.compactMap { names[$0]?.lowercased() })
         let words = text.lowercased()
         func mentions(_ name: String) -> Bool {
             let term = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -83,13 +87,35 @@ struct StudioAskSubject: Equatable {
             return words.range(of: #"(?<![\p{L}\p{N}])"# + escaped + #"(?![\p{L}\p{N}])"#,
                                options: .regularExpression) != nil
         }
-        guard !mentions(expected) else { return nil }
-        return names.values.first { mentions($0) }
+        let looksLikeSelection = ["selected", "selection", "active layer", "target"].contains { words.contains($0) }
+        guard looksLikeSelection || !expected.contains(where: { mentions($0) }) else { return nil }
+        return names.values.first { !expected.contains($0.lowercased()) && mentions($0) }
+    }
+
+    func boundary() -> AgentRequestSelection {
+        let features = payload.selectedFeatureIDs + payload.selectedLabelIDs
+        let layers = payload.activePageID == nil ? Set(payload.selectedLayerIDs + features.map(\.layerID)) : []
+        return AgentRequestSelection(layers: layers, page: payload.activePageID,
+                                     artwork: Set(payload.selectedArtIDs), features: Set(features.map(\.featureID)))
+    }
+
+    /// Revoke synchronously at will-change, before HostContextSync can
+    /// republish a new selection. Never take the engine lock on this path.
+    @MainActor func track(_ state: DocumentState, for selection: AgentRequestSelection) {
+        withObservationTracking {
+            _ = state.activePageID
+            _ = state.selectedArtIDs
+            _ = state.selectedTextRange
+            _ = state.selectedLayerIDs
+            _ = state.selectedFeatureLayerID
+            _ = state.selectedFeatureIDs
+            _ = state.selectedLabel
+        } onChange: { [weak selection] in selection?.invalidate() }
     }
 
     var targets: [String]? {
-        if payload.activePageID != nil {
-            return payload.selectedArtIDs.isEmpty ? nil : payload.selectedArtIDs.map { "art:" + $0 }
+        if let page = payload.activePageID {
+            return payload.selectedArtIDs.isEmpty ? ["setup:" + page] : payload.selectedArtIDs.map { "art:" + $0 }
         }
         return payload.selectedLayerIDs.isEmpty ? nil : payload.selectedLayerIDs
     }
