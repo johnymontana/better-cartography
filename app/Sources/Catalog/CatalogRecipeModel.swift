@@ -110,7 +110,12 @@ final class CatalogRecipeModel {
     @discardableResult
     func add() -> String? {
         guard canAdd, let planJSON, let plan else { return nil }
-        do { addError = nil; return try launcher.runRecipe(planJson: planJSON, recipePlanId: plan.recipePlanId) }
+        do {
+            addError = nil
+            let id = try launcher.runRecipe(planJson: planJSON, recipePlanId: plan.recipePlanId)
+            document.studioActivity.remember(.recipe(plan.area.reviewArea, plan.keepCompleted), for: id)
+            return id
+        }
         catch { addError = CatalogText.message(error); return nil }
     }
 

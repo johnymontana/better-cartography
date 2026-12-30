@@ -267,6 +267,15 @@ impl From<carto_session::RasterInfo> for RasterInfoSpec {
     }
 }
 
+/// Inspector readout. The sampled envelope is in map coordinates. It
+/// cannot establish pixel coverage or the absence of NoData.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct RasterLayerInspection {
+    pub info: RasterInfoSpec,
+    pub display_crs: String,
+    pub sampled_extent: Option<crate::ViewExtent>,
+}
+
 /// Validated off-thread without mutating history. The app applies this
 /// once on its main actor, together with NSUndoManager registration.
 #[derive(uniffi::Object)]
@@ -419,6 +428,25 @@ impl Engine {
         }))
     }
 
+    /// Like prepare_raster_style, but refuse to submit an unverified band
+    /// when the inspector loses access to the source during editing.
+    pub fn prepare_inspected_raster_style(
+        &self,
+        layer_id: String,
+        style: RasterStyleSpec,
+    ) -> Result<std::sync::Arc<PreparedRasterStyle>, EngineError> {
+        let source = self.with(|s| s.raster_source_snapshot(&layer_id))?;
+        let prepared = source.prepare_inspected_style(style.into())?;
+        Ok(std::sync::Arc::new(PreparedRasterStyle {
+            prepared: std::sync::Mutex::new(Some(prepared)),
+        }))
+    }
+
+    /// Ask the next canvas frame to read restored pixels at the same view.
+    pub fn retry_raster_render(&self, layer_id: String) -> Result<(), EngineError> {
+        self.with(|s| s.retry_raster_render(&layer_id))
+    }
+
     /// Apply a preparation once, without file or network I/O. The app calls
     /// this on its main actor and registers undo before handling more input.
     pub fn apply_prepared_raster_style(
@@ -449,6 +477,23 @@ impl Engine {
     pub fn layer_raster_info(&self, layer_id: String) -> Result<RasterInfoSpec, EngineError> {
         let source = self.with(|s| s.raster_source_snapshot(&layer_id))?;
         source.read_info().map(Into::into).map_err(Into::into)
+    }
+
+    /// Snapshot source and display CRS together. Reuse the same sampled
+    /// footprint as Zoom to All. Neither GDAL nor PROJ holds the session.
+    pub fn layer_raster_inspection(
+        &self,
+        layer_id: String,
+    ) -> Result<RasterLayerInspection, EngineError> {
+        let (source, display_crs) =
+            self.with(|s| Ok((s.raster_source_snapshot(&layer_id)?, s.crs())))?;
+        let info = source.read_info()?;
+        let sampled_extent = info.extent_in(&display_crs).map(Into::into);
+        Ok(RasterLayerInspection {
+            info: info.into(),
+            display_crs,
+            sampled_extent,
+        })
     }
 
     /// Add a layer for any file: a raster (`carto_session::is_raster_file`)
@@ -746,7 +791,28 @@ mod tests {
         let engine = Engine::new();
         let layer = engine.import_file(path, None).unwrap();
         assert_eq!(layer.kind, "raster");
-        assert_eq!(engine.layer_raster_info(layer.id).unwrap().bands, 3);
+        let report = engine.layer_raster_inspection(layer.id.clone()).unwrap();
+        assert_eq!(report.display_crs, engine.crs());
+        let extent = report.sampled_extent.unwrap();
+        assert!(extent.min_x < extent.max_x && extent.min_y < extent.max_y);
+        assert_eq!(
+            report.info,
+            engine.layer_raster_info(layer.id.clone()).unwrap()
+        );
+        assert_eq!(report.info.bands, 3);
+        std::fs::remove_file(dir.path().join("rgb.tif")).unwrap();
+        let revision = engine.revision();
+        assert!(engine.layer_raster_inspection(layer.id.clone()).is_err());
+        let style = engine.raster_style(layer.id.clone()).unwrap();
+        assert!(
+            engine
+                .prepare_inspected_raster_style(layer.id.clone(), style.clone())
+                .is_err()
+        );
+        // Unchanged programmatic, offline preparation still works.
+        assert!(engine.prepare_raster_style(layer.id.clone(), style).is_ok());
+        engine.retry_raster_render(layer.id).unwrap();
+        assert_eq!(engine.revision(), revision);
         assert!(engine.layer_raster_info("nope".into()).is_err());
     }
 }
