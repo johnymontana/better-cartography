@@ -267,9 +267,8 @@ final class CatalogSearchModel {
         } catch { return CatalogText.message(error) }
         search() // Licence filters and the catalog snapshot may have changed.
         guard datasetId == selectedDatasetId else { return nil }
-        // Describe and plan again: the licence blocker is gone.
-        selectedDatasetId = nil
-        select(datasetId)
+        // Refresh this source without clearing the layer name or imagery choices.
+        reloadSource(datasetId)
         return nil
     }
 
@@ -546,7 +545,7 @@ final class CatalogSearchModel {
 
     /// The National Map stores the release and elevation metadata together.
     /// Keep editable inputs and the product list while refreshing both.
-    func productsStored(for id: String) {
+    func reloadSource(_ id: String) {
         guard id == selectedDatasetId else { return }
         selectSequence &+= 1
         planSequence &+= 1

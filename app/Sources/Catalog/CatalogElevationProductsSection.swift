@@ -159,7 +159,7 @@ struct CatalogElevationProductsSection: View {
             case .success(let s):
                 found = s
                 // The stored selection is the dataset's release: plan again.
-                if s.stored { model.productsStored(for: query.datasetId) }
+                if s.stored { model.reloadSource(query.datasetId) }
             case .failure(let e): error = CatalogText.message(e)
             }
         }
