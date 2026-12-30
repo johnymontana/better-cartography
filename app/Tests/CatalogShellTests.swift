@@ -203,11 +203,13 @@ struct CatalogShellTests {
         #expect(!controller.layoutState.inspectorDocked)
         #expect(defaults.dictionaryRepresentation()[MapShellPreferencesStore.key] as? Data == saved)
 
-        // Compact: the plan comes up as the inspector overlay and goes with the catalog.
+        // Compact: show results without an obstruction. Plan opens the temporary inspector.
         window.setFrame(NSRect(x: 0, y: 0, width: 800, height: 500), display: false)
         controller.applyShellLayout()
         #expect(controller.overlay == nil)
         controller.showCatalog()
+        #expect(controller.overlay == nil)
+        controller.presentCatalogInspector()
         #expect(controller.overlay == .inspector && inspector.presentedTabs.isEmpty)
         controller.showMap()
         #expect(controller.overlay == nil)
