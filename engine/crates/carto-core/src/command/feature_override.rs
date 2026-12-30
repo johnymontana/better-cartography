@@ -124,6 +124,9 @@ impl Command for SetFeatureOverride {
     /// [`MAX_FEATURE_OVERRIDES`], so no accepted edit leaves a document
     /// that cannot be saved.
     fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let extra = project
+            .layer(self.layer)
+            .map_or(0, crate::coverage::drawing_vertices);
         let overrides = overrides_mut(project, self.layer)?;
         let held = self
             .reconcile_geometry
@@ -143,7 +146,7 @@ impl Command for SetFeatureOverride {
                 overrides
                     .validate_geometry_capacity(
                         old_count + held_count,
-                        geometry.path.vertex_count(),
+                        geometry.path.vertex_count() + extra,
                     )
                     .map_err(CommandError::Other)?;
             }
@@ -194,6 +197,72 @@ impl Command for SetFeatureOverride {
             }
         }
         Ok(())
+    }
+}
+
+/// A manual drawing belongs to a particular reviewed coverage generation.
+/// Swap one key on apply/revert. A failed validation restores both sides.
+#[derive(Debug)]
+pub struct SwapCoverageDrawing {
+    pub layer: LayerId,
+    pub table: String,
+    pub key: String,
+    pub value: Option<crate::feature_override::GeometryOverride>,
+    pub resetting: bool,
+}
+impl SwapCoverageDrawing {
+    fn swap(&mut self, layer: &mut crate::Layer) -> Result<(), CommandError> {
+        let variant = layer
+            .coverage
+            .iter_mut()
+            .find(|v| v.table == self.table)
+            .ok_or_else(|| {
+                CommandError::Other("The selected scale representation was replaced.".into())
+            })?;
+        self.value = match self.value.take() {
+            Some(next) => variant.drawings.insert(self.key.clone(), next),
+            None => variant.drawings.remove(&self.key),
+        };
+        Ok(())
+    }
+}
+impl Command for SwapCoverageDrawing {
+    fn write_targets(&self) -> Vec<WriteTarget> {
+        vec![WriteTarget {
+            layer_id: Some(self.layer),
+            path: "/coverage".into(),
+        }]
+    }
+    fn changes(&self) -> ChangeSet {
+        let mut set = ChangeSet::layer(self.layer, ChangeFacet::Style);
+        set.document.insert(ChangeFacet::Page);
+        set
+    }
+    fn label(&self) -> String {
+        if self.resetting {
+            "Reset scale drawing"
+        } else {
+            "Move scale anchor"
+        }
+        .into()
+    }
+    fn apply(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        let layer = project
+            .layer_mut(self.layer)
+            .ok_or(CommandError::LayerNotFound(self.layer))?;
+        self.swap(layer)?;
+        if let Err(error) = crate::coverage::validate_layer(layer) {
+            self.swap(layer)?;
+            return Err(CommandError::Other(error));
+        }
+        Ok(())
+    }
+    fn revert(&mut self, project: &mut Project) -> Result<(), CommandError> {
+        self.swap(
+            project
+                .layer_mut(self.layer)
+                .ok_or(CommandError::LayerNotFound(self.layer))?,
+        )
     }
 }
 

@@ -11,7 +11,8 @@ struct AgentMapPlanView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Plan · \(output)").font(.headline)
             if let stop = plan.stop {
-                Label(stop.message, systemImage: "exclamationmark.triangle")
+                Label(stop.message.replacingOccurrences(of: "request a fresh brief", with: "use Check Map Again"),
+                      systemImage: "exclamationmark.triangle")
                     .fixedSize(horizontal: false, vertical: true)
             }
             ForEach(Array(plan.steps.enumerated()), id: \.element.id) { index, step in
@@ -19,6 +20,10 @@ struct AgentMapPlanView: View {
                     Text("\(index + 1)").monospacedDigit().foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(step.title).fixedSize(horizontal: false, vertical: true)
+                        if let skill = step.skill {
+                            Text("Planned skill · \(skill.id) v\(skill.version)")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         if let binding = step.binding {
                             DisclosureGroup("Show IDs") {
                                 Text(ids(binding)).textSelection(.enabled).font(.caption.monospaced())
@@ -27,7 +32,7 @@ struct AgentMapPlanView: View {
                         } else {
                             HStack {
                                 if step.mode == .review { Text("Review").foregroundStyle(.secondary) }
-                                Button(step.mode == .manual ? "By hand ✓" : "Do by hand") { changeManual(step) }
+                                Button(manualTitle(step)) { changeManual(step) }
                                     .help("Change who will do this step. The result must still be verified.")
                             }
                         }
@@ -38,6 +43,13 @@ struct AgentMapPlanView: View {
                 Text("Manual steps still need a verified result.").foregroundStyle(.secondary)
             }
         }.font(.callout)
+    }
+
+    private func manualTitle(_ step: MapWorkflowPlan.Step) -> String {
+        if step.id == .catalogProposal {
+            return step.mode == .manual ? "Reconsider Fetch" : "Decline Fetch"
+        }
+        return step.mode == .manual ? "By hand ✓" : "Do by hand"
     }
 
     private var output: String {
