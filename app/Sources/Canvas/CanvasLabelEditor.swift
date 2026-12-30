@@ -8,7 +8,14 @@ import CartoEngine
 final class CanvasLabelEditor: NSObject {
     private let document: MapDocument
     private let overlay: LabelOverlayView
+    var permitsInput: () -> Bool = { true }
     private var labels: [PlacedLabel] = []
+    /// Escape rolls back the preview, leaving settled hit targets available.
+    func cancelDrag() {
+        guard drag != nil else { return }
+        drag = nil
+        drawSelection()
+    }
     private var selectedID: LabelID?
     private var selectedOverride = LabelOverride(position: nil, rotationDeg: nil, hidden: false, text: nil)
     var hasActiveGesture: Bool { drag != nil }
@@ -118,7 +125,7 @@ final class CanvasLabelEditor: NSObject {
     }
 
     func contextMenu(at point: CGPoint) -> NSMenu? {
-        guard enabled, let hit = hit(at: point) else { return nil }
+        guard enabled, permitsInput(), let hit = hit(at: point) else { return nil }
         select(hit)
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -168,7 +175,7 @@ final class CanvasLabelEditor: NSObject {
     }
 
     private func change(_ action: String, _ update: (inout LabelOverride) -> Void) {
-        guard let selected, !locked else { return }
+        guard permitsInput(), let selected, !locked else { return }
         var override = selectedOverride
         update(&override)
         if document.performEngineEdit(action, { try $0.setLabelOverride(layerId: selected.layerId,
@@ -181,18 +188,19 @@ final class CanvasLabelEditor: NSObject {
     @objc private func hideLabel(_ sender: Any?) { change("Hide Label") { $0.hidden = true } }
     @objc private func rotateZero(_ sender: Any?) { change("Rotate Label") { $0.rotationDeg = 0 } }
     @objc private func resetLabel(_ sender: Any?) {
-        guard let selected, !locked else { return }
+        guard permitsInput(), let selected, !locked else { return }
         if document.performEngineEdit("Reset Label", { try $0.clearLabelOverride(layerId: selected.layerId,
                                                                                 featureId: selected.featureId) }) {
             suspend()
         }
     }
     @objc private func resetAll(_ sender: Any?) {
-        guard let selectedID else { return }
+        guard permitsInput(), !locked, let selectedID else { return }
         document.resetAllLabels(layerID: selectedID.layer)
     }
     @objc private func editText(_ sender: Any?) {
-        guard let selected, !locked, let window = document.windowForSheet else { return }
+        guard permitsInput(), let selected, !locked,
+              let window = overlay.window ?? document.windowForSheet else { return }
         let alert = NSAlert()
         alert.messageText = "Edit Label Text"
         alert.informativeText = "Leave the text empty to restore the style’s text. Hidden labels can be restored with Reset All Labels in the layer list."
@@ -204,8 +212,17 @@ final class CanvasLabelEditor: NSObject {
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = field
         let id = LabelID(selected)
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard response == .alertFirstButtonReturn, let self, self.selectedID == id else { return }
+        let owner = document.engine.documentLifecycleControl()
+        let revision = document.engine.revision()
+        let previous = window.firstResponder as? NSView
+        alert.beginSheetModal(for: window) { [weak self, weak previous, weak window] response in
+            guard let self, let window, self.overlay.window === window else { return }
+            if let previous, previous.window === window, !previous.isHiddenOrHasHiddenAncestor {
+                window.makeFirstResponder(previous)
+            }
+            guard response == .alertFirstButtonReturn, self.selectedID == id,
+                  self.document.engine.documentLifecycleControl().incarnationId() == owner.incarnationId(),
+                  self.document.engine.revision() == revision else { return }
             self.change("Edit Label Text") { $0.text = field.stringValue.isEmpty ? nil : field.stringValue }
         }
     }
