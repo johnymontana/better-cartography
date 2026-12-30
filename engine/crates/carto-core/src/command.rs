@@ -3761,7 +3761,7 @@ mod art_mask;
 pub use art_mask::SetGroupMask;
 // One feature's fill, stroke, hidden and offset override (#876).
 mod feature_override;
-pub use feature_override::SetFeatureOverride;
+pub use feature_override::{SetFeatureOverride, SwapCoverageDrawing};
 
 // Keep, relink or reset a feature override a refresh held back (#883).
 mod feature_override_conflict;

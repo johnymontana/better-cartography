@@ -108,35 +108,73 @@ struct TerrainAzimuthControl: View {
     let value: Double
     let changed: (Double) -> Void
     let editingChanged: (Bool) -> Void
+    let cancel: () -> Void
     @State private var dragging = false
+    @GestureState private var tracking = false
+    @State private var lastUpdate: ContinuousClock.Instant?
+
+    private func interrupted() {
+        guard dragging else { return }
+        dragging = false
+        lastUpdate = nil
+        cancel()
+    }
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var distinguish
 
     var body: some View {
         GeometryReader { geometry in
             let center = CGPoint(x: geometry.size.width / 2, y: geometry.size.height / 2)
-            let radius = min(center.x, center.y) - 16
+            let radius = min(center.x, center.y) - 19
             let radians = value * .pi / 180
+            let sun = CGPoint(x: center.x + sin(radians) * radius, y: center.y - cos(radians) * radius)
             ZStack {
-                Circle().stroke(.secondary, lineWidth: 1).padding(16)
-                Text("N").font(.caption).position(x: center.x, y: 7)
-                Path { path in
-                    path.move(to: center)
-                    path.addLine(to: CGPoint(x: center.x + sin(radians) * radius,
-                                            y: center.y - cos(radians) * radius))
-                }.stroke(Color.accentColor, lineWidth: 3)
-                Circle().fill(Color.accentColor).frame(width: 9, height: 9).position(center)
+                Circle().fill(.quaternary).padding(19)
+                ForEach(0..<24, id: \.self) { tick in
+                    Capsule().fill(.secondary).frame(width: tick % 6 == 0 ? 2 : 1, height: tick % 3 == 0 ? 7 : 3)
+                        .offset(y: -radius + 3.5).rotationEffect(.degrees(Double(tick) * 15))
+                }
+                ForEach(0..<4, id: \.self) { tick in
+                    let a = Double(tick) * .pi / 2
+                    Text(["N", "E", "S", "W"][tick]).font(.caption.weight(.semibold))
+                        .position(x: center.x + sin(a) * (radius + 12), y: center.y - cos(a) * (radius + 12))
+                }
+                Path { path in path.move(to: center); path.addLine(to: sun) }
+                    .stroke(.primary, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                Circle().fill(.primary).frame(width: 6, height: 6).position(center)
+                Image(systemName: "sun.max.fill").foregroundStyle(distinguish ? Color.primary : .orange)
+                    .font(.system(size: 15, weight: .medium)).padding(3).background(.regularMaterial, in: Circle())
+                    .position(sun)
             }
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+            .contentShape(Circle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .updating($tracking) { _, live, _ in live = true }
+                .onChanged { drag in
+                guard let degrees = LightBearing.degrees(at: drag.location, center: center) else { return }
                 if !dragging { dragging = true; editingChanged(true) }
-                let degrees = atan2(drag.location.x - center.x, center.y - drag.location.y) * 180 / .pi
-                changed(degrees < 0 ? degrees + 360 : degrees)
-            }.onEnded { _ in dragging = false; editingChanged(false) })
+                let now = ContinuousClock.now
+                if let lastUpdate, lastUpdate.duration(to: now) < .milliseconds(32) { return }
+                lastUpdate = now
+                changed(degrees)
+            }.onEnded { drag in
+                guard dragging else { return }
+                dragging = false
+                lastUpdate = nil
+                if let degrees = LightBearing.degrees(at: drag.location, center: center) { changed(degrees) }
+                editingChanged(false)
+            })
+            .onChange(of: tracking) { if !tracking { interrupted() } }
+            .onDisappear(perform: interrupted)
         }
-        .frame(width: 112, height: 112)
+        .frame(width: 132, height: 132)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Light azimuth, clockwise from processing-grid north")
         .accessibilityValue("\(value.formatted()) degrees")
         .accessibilityHint("Use the adjacent azimuth number field for keyboard entry.")
+        .accessibilityAdjustableAction { direction in
+            editingChanged(true)
+            changed(LightBearing.step(value, by: direction == .increment ? 1 : -1))
+            editingChanged(false)
+        }
     }
 }
 
