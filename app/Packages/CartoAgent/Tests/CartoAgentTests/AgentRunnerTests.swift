@@ -288,6 +288,10 @@ struct AgentRunnerTests {
         #expect(id == run.id)
         let (summary, _) = try await Self.ended(stream)
         #expect(summary.stage == .cancelled)
+        #expect(summary.message.contains("before inference; no map or file changes were made."))
+        #expect(fixture.store.recentEvents(conversationID: conversation).last(where: {
+            $0.runID == id && $0.kind == .runEnded
+        })?.text == summary.message)
         #expect(fixture.store.run(id)?.state == .cancelled)
         let prompts = fixture.store.recentEvents(conversationID: conversation).filter { $0.runID == id && $0.kind == .userPrompt }
         #expect(prompts.count == 1)
@@ -880,6 +884,24 @@ struct AgentRunnerTests {
         #expect(summary.stage == .completed, Comment(rawValue: summary.message))
         #expect(summary.jobs.isEmpty)
         #expect(events.allSatisfy { $0.runID == secondID && $0.documentID == second.host.documentID() })
+    }
+
+    @Test func interruptedProposalCannotResumeAsAnUnrestrictedGoal() async throws {
+        let fixture = try await Self.harness([])
+        let conversation = try fixture.store.createConversation(title: "Recovered review")
+        for restricted in [false, true] {
+            let id = try fixture.store.beginRun(conversationID: conversation, model: Fixtures.textIdentity,
+                goal: "Make this trail easier to read", baseRevision: 2, requiresFreshReview: restricted)
+            try fixture.store.endRun(id, state: .interrupted, finalRevision: 2, transcript: nil)
+            #expect(fixture.store.allowsGenericResume(id) == !restricted)
+            guard restricted else { continue }
+            let runner = AgentRunner(documentID: fixture.host.documentID(), host: fixture.host,
+                coordinator: fixture.coordinator, store: fixture.store, conversationID: conversation)
+            ConversationFixtureScope.current?.track(runner, coordinator: fixture.coordinator)
+            await #expect(throws: AgentRunnerError.recoveryRequiresInspection) {
+                _ = try await runner.resume(interruptedRunID: id, profile: Self.profile, explicitlyRequested: true)
+            }
+        }
     }
 
     @Test func explicitResumeRejectsRecoveredUnknownEffects() async throws {
