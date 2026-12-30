@@ -117,12 +117,19 @@ struct AgentChatPanel: View {
             }
             Divider()
             HStack {
-                if model.busy || model.loadingHistory { ProgressView().controlSize(.small) }
+                if model.busy || model.loadingHistory {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                } else {
+                    Image(systemName: model.stage == .failed ? "exclamationmark.triangle" : "bubble.left")
+                        .foregroundStyle(.secondary).accessibilityHidden(true)
+                }
                 Text(model.loadingHistory ? "Loading conversation history" : model.activity)
                     .font(.caption).accessibilityLabel("Run activity: \(model.loadingHistory ? "Loading conversation history" : model.activity)")
                 Spacer()
                 Button("Stop") { model.stop() }.disabled(!model.canStop).accessibilityHint("Stops this map's run immediately; actual issued results remain visible.")
             }
+            .padding(.horizontal, 9).padding(.vertical, 5)
+            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 7))
             HStack {
                 Button(model.question == nil ? "Ask…" : "Answer…") {
                     if let returnToAsk { returnToAsk() }

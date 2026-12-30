@@ -6,12 +6,15 @@ import SwiftUI
 struct ConversationExportReview: Equatable {
     enum Scope: Equatable { case selected(UUID), map, diagnostics }
     let scope: Scope
+    let unreadable: Bool
     let count: Int
     let runs: Int
     let matchingIDs: Set<UUID>
     private let versions: [UUID: Date]
 
-    init?(scope: Scope, rows: [ConversationHistoryRow]) {
+    init?(scope: Scope, rows: [ConversationHistoryRow], unreadable: Bool = false) {
+        guard !unreadable || (scope == .diagnostics && rows.isEmpty) else { return nil }
+        self.unreadable = unreadable
         self.scope = scope
         let included: [ConversationHistoryRow]
         if case .selected(let id) = scope {
@@ -37,10 +40,13 @@ struct ConversationExportReview: Equatable {
     }
 
     var includes: String {
-        if scope == .diagnostics {
-            return "JSON Lines · Event times and kinds, run and tool IDs, outcomes, durations, sizes, model names, app and system versions."
+        if unreadable {
+            return "JSON Lines · The history store is unavailable. Includes failure category, timestamp, app and system versions."
         }
-        return "JSON · Messages, model and run records, tool calls and effects, approvals, constraints, questions and attachments. Includes this map’s identifiers and session file paths, even for a single conversation. Review the file before sharing it."
+        if scope == .diagnostics {
+            return "JSON Lines · Event times and kinds, run and tool IDs, outcomes, durations, sizes, model identity (including revision, runtime, quantization and weight size), app and system versions."
+        }
+        return "JSON · Messages, model and run records, tool calls and effects, approvals, constraints, questions and attachment metadata only. Includes this map’s identifiers and redacted session paths, even for a single conversation. Review the file before sharing it."
     }
 
     var excludes: String {
@@ -58,7 +64,7 @@ struct ConversationExportSummary: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             StudioHeading(review.title, isTarget: true)
-            Text("\(review.count) \(review.count == 1 ? "conversation" : "conversations") · \(review.runs) \(review.runs == 1 ? "run" : "runs")")
+            Text(review.unreadable ? "Conversation count unavailable" : "\(review.count) \(review.count == 1 ? "conversation" : "conversations") · \(review.runs) \(review.runs == 1 ? "run" : "runs")")
                 .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
             Label(review.includes, systemImage: "doc.text").fixedSize(horizontal: false, vertical: true)
             Label(review.excludes, systemImage: "lock").fixedSize(horizontal: false, vertical: true)

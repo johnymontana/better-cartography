@@ -126,6 +126,32 @@ struct ConversationHistoryModelTests {
         #expect(backend.calls == ["remove", "retention:90", "removeAll", "export:all", "diagnostics"])
     }
 
+    @Test func diagnosticsReviewDistinguishesUnreadableFromEmpty() throws {
+        let backend = FakeBackend()
+        backend.failLoad = Unreadable()
+        let model = ConversationHistoryModel(backend: backend)
+        let item = try #require(model.reviewExport(.diagnostics))
+        #expect(item.unreadable && item.includes.contains("unavailable"))
+        #expect(model.reviewExport(.map) == nil)
+        let url = URL(fileURLWithPath: "/tmp/mock-diagnostic.jsonl")
+        model.saveReviewed(item, to: url)
+        #expect(backend.calls == ["diagnostics"])
+        backend.failLoad = nil
+        model.saveReviewed(item, to: url)
+        #expect(backend.calls == ["diagnostics"] && model.status?.contains("changed") == true)
+    }
+
+    @Test func anotherSheetMayHaveExtendedGlobalRetention() {
+        let backend = FakeBackend()
+        backend.retentionDays = 30
+        let stale = ConversationHistoryModel(backend: backend)
+        let other = ConversationHistoryModel(backend: backend)
+        other.setRetention(.forever)
+        #expect(stale.retention == .days30)
+        #expect(stale.reviewRetention(.days90) == .confirm)
+        #expect(stale.retention == .forever && backend.retentionDays == nil)
+    }
+
     @Test func unreadableHistoryIsReportedAndTheMapIsUnaffected() {
         let backend = FakeBackend(rows: [Self.row("A")])
         backend.failLoad = Unreadable()

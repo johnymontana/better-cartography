@@ -58,6 +58,8 @@ protocol AgentChatBackend: AnyObject, Sendable {
     /// `attachSelection: false` publishes the live view and revision with no
     /// selection for this request; the map's own selection never changes.
     func prepare(conversationID: UUID?, title: String, attachSelection: Bool) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?)
+    func prepare(conversationID: UUID?, title: String, attachSelection: Bool,
+                 opened: (UUID) -> Void) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?)
     func proposalStaged(_ completion: AgentToolCompletion)
     func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?)
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool
@@ -67,6 +69,10 @@ protocol AgentChatBackend: AnyObject, Sendable {
 }
 
 extension AgentChatBackend {
+    func prepare(conversationID: UUID?, title: String, attachSelection: Bool,
+                 opened: (UUID) -> Void) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
+        try await prepare(conversationID: conversationID, title: title, attachSelection: attachSelection)
+    }
     func proposalStaged(_ completion: AgentToolCompletion) {}
     func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?) { proposalStaged(completion) }
     var nativePreparationInFlight: Bool { false }
@@ -395,7 +401,12 @@ final class AgentChatModel {
             guard bindingIsCurrent else { refreshBinding(); return }
             do {
                 if let subject { try backend.validateForAsk(subject, tracking: selectionBoundary) }
-                let (prepared, conversation, profile, history) = try await backend.prepare(conversationID: conversationID, title: goal, attachSelection: attachSelection)
+                let (prepared, conversation, profile, history) = try await backend.prepare(
+                    conversationID: conversationID, title: goal, attachSelection: attachSelection
+                ) { id in
+                    guard session == sessionID, bindingIsCurrent, !closed, conversationID == nil else { return }
+                    conversationID = id
+                }
                 // A late preparation cannot reset a newer session or reopen a closed one.
                 guard session == sessionID, !closed else {
                     if runner !== prepared { prepared.stop() }
@@ -830,7 +841,7 @@ final class AgentChatModel {
     }
     static func errorText(_ error: Error) -> String {
         if let provider = error as? ProviderError, case .contextExceeded = provider {
-            return "The request exceeded the local model’s context limit. Shorten the draft or start a new conversation."
+            return ProviderError.contextRecovery
         }
         if let refusal = error as? ResourceRefusal {
             return refusal.localizedDescription + " Open Models to inspect or explicitly change the selected local profile."

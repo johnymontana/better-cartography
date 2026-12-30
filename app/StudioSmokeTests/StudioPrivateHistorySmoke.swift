@@ -96,6 +96,13 @@ extension StudioSmokeTests {
         XCTAssertEqual(model.rows.count, 1)
         let reviewed = try XCTUnwrap(ConversationExportReview(scope: .selected(conversation.id), rows: model.rows))
         XCTAssertFalse(reviewed.includes.contains(request))
+        XCTAssertEqual(chat.conversationID, conversation.id)
+        chat.composer = "A newer draft"
+        chat.reload()
+        try await wait { !chat.loadingHistory }
+        XCTAssertEqual(chat.failedDraft, request)
+        XCTAssertEqual(chat.composer, "A newer draft")
+        chat.composer = ""
         chat.restoreFailedDraft()
         XCTAssertEqual(chat.composer, request)
         let diagnostic = try XCTUnwrap(ConversationExportReview(scope: .diagnostics, rows: model.rows))
@@ -107,6 +114,9 @@ extension StudioSmokeTests {
         XCTAssertTrue(FileManager.default.fileExists(atPath: historyFile.path))
         model.delete(conversation)
         XCTAssertTrue(model.rows.isEmpty)
+        XCTAssertTrue(chat.rows.isEmpty)
+        XCTAssertNil(chat.conversationID)
+        XCTAssertEqual(chat.composer, request)
         XCTAssertEqual(try doc.engine.projectJson(), project)
         XCTAssertEqual(history.undoActionName, undo)
         history.undo()

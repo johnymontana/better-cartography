@@ -82,7 +82,7 @@ struct ConversationHistorySheet: View {
             HStack {
                 Button(model.selectedRow == nil ? "Export All…" : "Export Selected…") {
                     let scope = model.selectedRow.map { ConversationExportReview.Scope.selected($0.id) } ?? .map
-                    review = ConversationExportReview(scope: scope, rows: model.rows)
+                    review = model.reviewExport(scope)
                 }
                     .disabled(model.rows.isEmpty || model.importingHistory)
                     .help(ConversationHistoryModel.exportConsequence)
@@ -91,7 +91,7 @@ struct ConversationHistorySheet: View {
                 Button("Delete All…") { controller.confirmDeleteAll() }
                     .disabled(!model.canDeleteAll || model.importingHistory)
                 Button("Export Diagnostics…") {
-                    review = ConversationExportReview(scope: .diagnostics, rows: model.rows)
+                    review = model.reviewExport(.diagnostics)
                 }.disabled(model.importingHistory)
                     .help(ConversationHistoryModel.diagnosticsConsequence)
                 Spacer()
@@ -277,12 +277,13 @@ final class ConversationHistoryController: ConversationHistoryBackend {
     }
 
     func confirmRetention(_ choice: HistoryRetentionChoice) {
-        guard let model, choice != model.retention else { return }
-        if let days = choice.days, days < (model.retention.days ?? Int.max) {
+        guard let model else { return }
+        switch model.reviewRetention(choice) {
+        case .skip: return
+        case .confirm:
             confirm(title: "Shorten history for all maps?", message: ConversationHistoryModel.retentionConsequence(choice),
                     button: "Apply to All Maps") { [weak model] in model?.setRetention(choice) }
-        } else {
-            model.setRetention(choice)
+        case .apply: model.setRetention(choice)
         }
     }
 
