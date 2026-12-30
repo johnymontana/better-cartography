@@ -125,6 +125,30 @@ final class LayoutTitleTextView: NSTextView {
     private var compositionOriginal: String?
     override var undoManager: UndoManager? { typingUndo }
 
+    // NSWindow would otherwise resolve the Edit menu against document
+    // history. Keep these actions local even when there is nothing to undo.
+    @objc func undo(_ sender: Any?) {
+        guard !hasMarkedText(), typingUndo.canUndo else { return }
+        typingUndo.undo()
+    }
+
+    @objc func redo(_ sender: Any?) {
+        guard !hasMarkedText(), typingUndo.canRedo else { return }
+        typingUndo.redo()
+    }
+
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(undo(_:)):
+            item.title = typingUndo.undoMenuItemTitle
+            return !hasMarkedText() && typingUndo.canUndo
+        case #selector(redo(_:)):
+            item.title = typingUndo.redoMenuItemTitle
+            return !hasMarkedText() && typingUndo.canRedo
+        default: return super.validateMenuItem(item)
+        }
+    }
+
     /// The scroll viewport can clip a long title or a box at the edge of
     /// the canvas. It must never determine where the underlying text wraps.
     func configureWrapping(box: CGRect?, inset: CGFloat, zoom: CGFloat) {
