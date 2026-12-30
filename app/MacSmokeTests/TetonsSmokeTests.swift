@@ -1384,62 +1384,92 @@ struct Journey {
         try log("Added the reviewed Québec sample with its credit and refused the metadata page.")
     }
 
-    /// Build an isolated package from the delivery verified against the public
-    /// CSV by the Rust parser test. No credential, live request or simulated Add.
-    private func saveFirmsFixture(to package: URL) throws {
-        typealias Object = [String: Any]
-        func object(_ data: Data) throws -> Object {
-            try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? Object)
+    /// The smoke engine accepts only the recorded three-day request. The
+    /// normal Add worker parses the CSV, writes the points and records the job.
+    private func addRecordedFirms(to package: URL) async throws -> CatalogLayerSourceReport {
+        let manager = NSDocumentController.shared
+        let map = MapDocument()
+        map.fileType = "com.bettercartography.bcarto.project"
+        map.markDocumentNonUndoableChange()
+        manager.addDocument(map)
+        defer { if manager.documents.contains(map) { map.close() } }
+        let engine = map.engine
+        _ = try engine.setCrs(crs: "EPSG:4326")
+        try engine.setViewExtent(extent: .init(minX: 22.5, minY: -28.6, maxX: 22.6, maxY: -28.5))
+        try engine.installFirmsSmoke()
+        engine.setJobJournalDirectory(path: root.appending(path: "firms-jobs").path)
+        map.makeWindowControllers()
+        map.showWindows()
+        map.catalogJobs.attach()
+        let controller = try XCTUnwrap(map.windowControllers.first as? MapWindowController)
+        let window = try XCTUnwrap(controller.window)
+        window.setContentSize(NSSize(width: 1440, height: 960))
+        window.makeKeyAndOrderFront(nil)
+        let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
+        catalog.interpreter = nil
+        controller.showCatalog()
+        XCTAssertTrue(controller.isCatalogVisible)
+        let revision = engine.revision()
+        let area = CatalogAreaKind.typedBounds(bounds: .init(west: 22.5, south: -28.6, east: 22.6, north: -28.5))
+        catalog.chooseArea(area)
+        catalog.reviewSavedSource(CatalogFirmsReport.threeDays)
+        await catalog.settle()
+        catalog.layerName = "Recorded NOAA-20 thermal points"
+        await catalog.settle()
+        let plan = try XCTUnwrap(catalog.plan, catalog.planError ?? "No recorded FIRMS plan")
+        guard plan.datasetId == CatalogFirmsReport.threeDays, plan.area.kind == area,
+              plan.credential == .profile(profileId: "firms-smoke"),
+              plan.destination.destinationHost == CatalogFirmsReport.host,
+              plan.estimates.requests.value == 1, catalog.canAdd else {
+            throw Failure(catalog.addDisabledReason ?? "Unexpected FIRMS review")
         }
-        let delivery = try object(Data(contentsOf: root.appending(path: "firms-delivery.json")))
-        let rows = try XCTUnwrap(delivery["detections"] as? [Object])
-        let instrument = try XCTUnwrap(delivery["instrument"] as? String)
-        let points: [Object] = try rows.map { row in
-            let coordinates = try [XCTUnwrap(row["longitude"] as? Double), XCTUnwrap(row["latitude"] as? Double)]
-            let observed = try XCTUnwrap(row["observed_at"] as? Int64)
-            let properties = ["instrument": instrument, "observed_utc": CatalogFirmsReport.date(observed),
-                              "confidence": try XCTUnwrap(row["confidence"] as? String),
-                              "processing": try XCTUnwrap(row["processing"] as? String)]
-            let geometry: Object = ["type": "Point", "coordinates": coordinates]
-            return ["type": "Feature", "geometry": geometry, "properties": properties]
+        XCTAssertTrue(engine.listLayers().isEmpty)
+        XCTAssertEqual(engine.revision(), revision)
+        let job = try XCTUnwrap(catalog.add(), catalog.addError ?? "FIRMS Add did not start")
+        try await wait("FIRMS Add") { map.catalogJobs.last?.id == job }
+        XCTAssertEqual(map.catalogJobs.last?.state, .completed, map.catalogJobs.last?.diagnostic ?? "")
+        let status = try CatalogJSON.decode(CatalogTransferStatus.self, from: engine.catalogTransferStatus(planId: plan.planId))
+        let added = try XCTUnwrap(status.verifiedDelivery(plan: plan.planId, job: job, role: plan.datasetId,
+            revision: engine.revision(), acceptedJobs: [], reviewedTransfer: plan.transfer))
+        try await wait("FIRMS layer in the map") { map.state.layers.map(\.id) == [added.layerId] }
+        let source = try XCTUnwrap(engine.layerSource(layerId: added.layerId))
+        let saved = try CatalogJSON.decode(CatalogLayerSourceReport.self, from: source)
+        XCTAssertEqual(saved.snapshot.planId, plan.planId)
+        XCTAssertEqual(saved.snapshot.deliveredCount, 15)
+        XCTAssertEqual(saved.snapshot.completeness, .complete)
+        try await Task.sleep(for: .milliseconds(500))
+        try capture(window, "catalog-firms-add")
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            map.save(to: package, ofType: "com.bettercartography.bcarto.project", for: .saveOperation) { error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+            }
         }
-        let geoJSON = root.appending(path: "firms.geojson")
-        let collection: Object = ["type": "FeatureCollection", "features": points]
-        try JSONSerialization.data(withJSONObject: collection).write(to: geoJSON, options: .withoutOverwriting)
-        let seed = MapDocument()
-        defer { seed.close() }
-        let request = CatalogPlanRequest(datasetId: CatalogFirmsReport.threeDays,
-            area: .typedBounds(bounds: .init(west: 22.5, south: -28.6, east: 22.6, north: -28.5)))
-        let plan = try object(Data(seed.engine.catalogPlan(requestJson: CatalogJSON.encodeText(request)).utf8))
-        let fields = ["dataset_id", "provider_id", "release", "plan_id", "requested_detail",
-                      "licence", "attribution", "credential"]
-        var snapshot = plan.filter { fields.contains($0.key) }
-        snapshot["requested_area"] = plan["area"]
-        snapshot["delivered_count"] = points.count
-        snapshot["completeness"] = ["kind": "complete"]
-        snapshot["resolved_assets"] = []
-        snapshot["transformations"] = ["Offline fixture from the public NOAA-20 CSV excerpt."]
-        snapshot["retrieved_on"] = "2026-12-29"
-        snapshot["firms"] = delivery
-        _ = try seed.engine.importVector(path: geoJSON.path, name: "NOAA-20 thermal points (offline fixture)")
-        var project = try object(Data(seed.engine.projectJson().utf8))
-        var layers = try XCTUnwrap(project["layers"] as? [Object])
-        guard layers.count == 1 else { throw Failure("Expected one FIRMS fixture layer") }
-        layers[0]["provenance"] = ["kind": "catalog", "snapshot": snapshot] as Object
-        project["layers"] = layers
-        try seed.engine.loadProjectJson(json: String(decoding: JSONSerialization.data(withJSONObject: project), as: UTF8.self))
-        try seed.engine.savePackage(path: package.path)
+        map.close()
+        try await wait("Close FIRMS map") { !manager.documents.contains(map) }
+        return saved
     }
 
     private func inspectReopenedFirms() async throws {
         let package = root.appending(path: "FIRMS.bcarto", directoryHint: .isDirectory)
-        try saveFirmsFixture(to: package)
+        let saved = try await addRecordedFirms(to: package)
         let (opened, alreadyOpen) = try await NSDocumentController.shared.openDocument(withContentsOf: package, display: true)
         let cold = try XCTUnwrap(opened as? MapDocument)
         defer { cold.close() }
         XCTAssertFalse(alreadyOpen)
+        let accounts = try CatalogJSON.decode(CatalogConnectionList.self, from: cold.engine.catalogConnections())
+        XCTAssertFalse(accounts.profiles.contains { $0.providerProfile == CatalogFirmsReport.provider })
+        XCTAssertEqual(cold.state.layers.map(\.id), [saved.layerId])
         let layer = try XCTUnwrap(cold.state.layers.first)
         XCTAssertEqual(try cold.engine.describeLayer(layerId: layer.id).rowCount, 15)
+        let json = try XCTUnwrap(cold.engine.layerSource(layerId: layer.id))
+        let restored = try CatalogJSON.decode(CatalogLayerSourceReport.self, from: json)
+        XCTAssertEqual(restored.snapshot, saved.snapshot)
+        // Compare every timestamp, processing flag, confidence and coordinate.
+        let sourceObject = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        let snapshot = try XCTUnwrap(sourceObject["snapshot"] as? [String: Any])
+        let actual = try XCTUnwrap(snapshot["firms"] as? NSDictionary)
+        let expected = try Data(contentsOf: root.appending(path: "firms-delivery.json"))
+        XCTAssertEqual(actual, try XCTUnwrap(JSONSerialization.jsonObject(with: expected) as? NSDictionary))
         let dataset = CatalogFirmsReport.threeDays
         let report = try CatalogFirmsReport.read(cold.engine, dataset: dataset, layer: layer.id)
         XCTAssertEqual(report.count, 15)
@@ -1452,12 +1482,9 @@ struct Journey {
         XCTAssertEqual(source.feedExpiresAt, cutoff)
         XCTAssertTrue(LayerSourcesList.subtitle(source, at: cutoff - 1).hasPrefix("Expires"))
         XCTAssertTrue(LayerSourcesList.subtitle(source, at: cutoff).hasPrefix("Stale"))
-        if report.checkedAt >= cutoff {
-            XCTAssertEqual(report.freshness, "expired")
-            XCTAssertTrue(report.status.hasPrefix("Stale snapshot"))
-        } else {
-            XCTAssertEqual(report.freshness, report.checkedAt < 1_798_502_400 ? "clock_uncertain" : "fresh")
-        }
+        XCTAssertEqual(report.checkedAt, cutoff)
+        XCTAssertEqual(report.freshness, "expired")
+        XCTAssertTrue(report.status.hasPrefix("Stale snapshot"))
         XCTAssertTrue(report.citation.contains("10.5067/VIIRS/VJ114IMG.002"))
         XCTAssertThrowsError(try CatalogFirmsReport.read(cold.engine, dataset: CatalogFirmsReport.day, layer: layer.id))
         let window = try XCTUnwrap(cold.windowForSheet)
@@ -1473,7 +1500,19 @@ struct Journey {
         try await wait("Reopened FIRMS inspector did not appear") { sheet.isVisible }
         try await Task.sleep(for: .milliseconds(500))
         try capture(sheet, "catalog-firms-reopened")
-        try log("Reopened 15 recorded FIRMS points offline. Saved feed state was \(report.freshness).")
+        // A visible credit cannot make an expired snapshot publishable.
+        _ = try cold.engine.pageAdd(specJson: #"{"size_pt":[960,500]}"#)
+        let page = try XCTUnwrap(cold.engine.resolvePageRange(pages: "1").first)
+        _ = try cold.engine.artAddFrame(pageId: page,
+            specJson: #"{"at_pt":[24,24],"size_pt":[720,360],"center":[22.55,-28.55],"scale_denominator":120000}"#)
+        _ = try cold.engine.pageAttributionAdd(pageId: page,
+            specJson: #"{"at_pt":[24,440],"font":{"family":"Helvetica","size_pt":8}}"#)
+        XCTAssertThrowsError(try cold.engine.preparePageExport(pageId: page, svg: true, dpi: 72,
+                                                            includeBleed: false, svgUnit: .pt)) {
+            let reason = tableErrorMessage($0)
+            XCTAssertTrue(reason.contains("FIRMS snapshot stale") && reason.contains("2026-12-29T03:00:00Z"), reason)
+        }
+        try log("Added 15 recorded FIRMS points offline and reopened without a profile. Checked expiry and refused stale export.")
     }
 
     /// Exercise the signed app resources and native history through a scripted

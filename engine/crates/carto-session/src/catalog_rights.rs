@@ -17,6 +17,8 @@ pub(crate) enum CatalogUse<'a> {
 
 pub(crate) fn check_hazard(source: &SourceSnapshot, at: i64) -> Result<(), SessionError> {
     use carto_catalog::firms::{Freshness, freshness, utc};
+    #[cfg(feature = "mac-smoke")]
+    let at = Session::firms_smoke_time(source, at);
     if let Some(feed) = &source.firms
         && freshness(feed.retrieved_at, feed.expires_at, at) != Freshness::Fresh
     {

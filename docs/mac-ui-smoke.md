@@ -106,6 +106,14 @@ Run this separately from other Xcode builds in the same worktree.
   through the mounted Catalog and capture its completed job in `catalog-osm-add.png`.
   Check the resulting editable vector layer, both rows, the incomplete relation,
   the reviewed digest and the OpenStreetMap credit.
+- Inspect both FIRMS windows and check the missing-account refusal in
+  `catalog-firms.png`. On a separate map, review the three-day NOAA-20 window
+  for the recorded area and run **Add to Map**. The smoke engine can only replay
+  the [public CSV excerpt](../testdata/firms/README.md) from memory. It needs no
+  NASA key and cannot send a FIRMS request. Capture the completed job in
+  `catalog-firms-add.png`. Reopen without the fixture profile and check all 15
+  detections. At the simulated three-hour cutoff, capture the stale inspector
+  in `catalog-firms-reopened.png` and verify that even a credited page cannot print.
 - Compare all three unchecked outdoor listings in `catalog-outdoors.png`.
   The app verifies the synthetic USFS MapServer layer on loopback. A test-only
   comparison row shows this local service in `catalog-outdoors-review.png`.
@@ -126,6 +134,16 @@ Run this separately from other Xcode builds in the same worktree.
   unresolved choice prevents Apply. Keep the local name and check that the
   population changes from 80 to 92. Undo and redo the refresh, checking the
   resulting values and the saved decision.
+- Open **Catalog → Administrative Boundaries → United States → ADM1 → Compare**.
+  `catalog-boundaries.png` shows the bundled full and simplified gbOpen editions
+  alongside the GADM restriction. `catalog-gbopen.png` shows the simplified plan.
+  A separate disposable map compares GADM with a synthetic full gbOpen file.
+  Confirm GADM cannot start a job, choose **Review gbOpen Instead → Clip → Add to Map**,
+  and capture the completed transfer in `catalog-gbopen-add.png`. The smoke-only
+  loopback server supplies `testdata/boundary-examples/multipart.geojson`,
+  one fictional unit named Example Islands (`demo-01`). Check the clipped extent
+  of both parts, hierarchy, disputed claim, digest and credit. This exercises
+  the native Add path without downloading either publisher’s boundary data.
 - Compare Census county boundary editions in `catalog-census.png` and add the selected
   counties. Preview a simulated population join against the 2024 boundaries in
   `catalog-acs-join.png`. Check the joined estimate, margin, annotations and source,

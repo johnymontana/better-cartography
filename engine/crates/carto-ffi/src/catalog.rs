@@ -634,6 +634,80 @@ impl Engine {
         })
     }
 
+    /// A private catalog for a disposable map. The only eligible download
+    /// is the synthetic multipart file. GADM stays a blocked listing.
+    pub fn install_boundary_smoke(&self, port: u16) -> Result<(), EngineError> {
+        use carto_session::Catalog;
+        if port == 0 {
+            return Err(EngineError::Failed("Missing loopback fixture port.".into()));
+        }
+        self.with(|s| {
+            let mut full = s.catalog_describe("gbopen.usa-adm1-full")?;
+            let gadm = s.catalog_describe("gadm.usa-adm1")?;
+            let bundled = Catalog::bundled();
+            if bundled.describe(&full.id) != Some(&full)
+                || bundled.describe(&gadm.id) != Some(&gadm)
+                || gadm.unavailable.is_none()
+                || !gadm.pinned_assets.is_empty()
+            {
+                return Err(SessionError::Other(
+                    "Expected bundled USA ADM1 entries.".into(),
+                ));
+            }
+            let ([pin], Some(key)) = (full.pinned_assets.as_mut_slice(), &mut full.feature_key)
+            else {
+                return Err(SessionError::Other(
+                    "Expected one keyed gbOpen file.".into(),
+                ));
+            };
+            full.network.destination_host = format!("127.0.0.1:{port}");
+            full.network.sends =
+                "Loopback HEAD and GET of one synthetic GeoJSON. Clipping is local.".into();
+            full.source_location = format!("http://127.0.0.1:{port}/gbopen/multipart.geojson");
+            pin.location = full.source_location.clone();
+            pin.bytes = Some(418);
+            pin.sha256 =
+                Some("432c4928717940d15d2e705ff1b1c9dbbeadbca3957f9eb6024443a064383715".into());
+            full.title = "Synthetic gbOpen · Example Islands".into();
+            full.summary = "One fictional multipart unit for testing USA ADM1 clipping.".into();
+            full.sample_rows.clear();
+            full.feature_count = Some(1);
+            full.release.id = "synthetic-usa-adm1-v1".into();
+            full.release.note = Some(full.summary.clone());
+            key.scope = full.release.id.clone();
+            full.coverage = serde_json::from_value(serde_json::json!({
+                "bounds": {"west": -100, "south": 35, "east": -97, "north": 36}
+            }))?;
+            let bundle = serde_json::json!({
+                "schema_version": 1, "cached_on": bundled.cached_on(), "descriptors": [full, gadm]
+            });
+            let catalog = Catalog::from_json(&bundle.to_string())
+                .map_err(|e| SessionError::Other(e.to_string()))?;
+            s.set_acquisition_catalog(Arc::new(catalog));
+            Ok(())
+        })
+    }
+
+    /// Isolated profile for one recorded response. Never touches the process
+    /// credential store, Keychain or network. The smoke runner has no live URL.
+    pub fn install_firms_smoke(&self) -> Result<(), EngineError> {
+        let store = Arc::new(MemoryCredentialStore::default());
+        store
+            .set_scoped(
+                ConnectionProfile {
+                    profile_id: "firms-smoke".into(),
+                    provider_profile: "firms".into(),
+                },
+                carto_session::Secret::new("0".repeat(32)).map_err(credential_error)?,
+                Some("firms.modaps.eosdis.nasa.gov".into()),
+            )
+            .map_err(credential_error)?;
+        self.with(|s| {
+            s.set_credential_store(Some(store));
+            Ok(())
+        })
+    }
+
     /// Replace this smoke engine's catalog with the pinned HydroRIVERS fixture.
     /// Only the local listener port varies. Planning and Add remain separate.
     pub fn install_hydro_smoke_river(&self, port: u16) -> Result<(), EngineError> {
@@ -1609,6 +1683,69 @@ mod tests {
         assert_eq!(result["snapshot"]["feature_key"]["column"], "GEOID");
     }
 
+    #[cfg(feature = "mac-smoke")]
+    #[test]
+    fn firms_smoke_add_accepts_only_the_recorded_request_and_reopens_disconnected() {
+        use crate::jobs::JobState;
+        use carto_catalog::firms;
+        let engine = Engine::new();
+        engine.set_crs("EPSG:4326".into()).unwrap();
+        let plan = |e: &Engine, dataset: &str, west: f64| {
+            let request = json!({"dataset_id": dataset, "clip": true, "area": {
+                "kind": "typed_bounds", "bounds": {"west": west, "south": -28.6, "east": 22.6, "north": -28.5}
+            }});
+            e.catalog_plan(request.to_string()).unwrap()
+        };
+        let disconnected = |e: &Engine| {
+            let text = plan(e, firms::THREE_DAYS, 22.5);
+            assert!(
+                !serde_json::from_str::<AcquisitionPlan>(&text)
+                    .unwrap()
+                    .acquirable
+            );
+        };
+        disconnected(&engine);
+        engine.install_firms_smoke().unwrap();
+        let run = |dataset, west| {
+            let text = plan(&engine, dataset, west);
+            let id = engine.clone().catalog_acquisition_run(text, None).unwrap();
+            wait_for(&engine, &id)
+        };
+        for (dataset, west) in [(firms::TODAY, 22.5), (firms::THREE_DAYS, 22.4)] {
+            let refused = run(dataset, west);
+            assert_eq!(refused.state, JobState::Failed);
+            assert!(
+                refused
+                    .diagnostic
+                    .unwrap()
+                    .contains("No matching FIRMS recording")
+            );
+            assert!(engine.list_layers().is_empty());
+        }
+        let done = run(firms::THREE_DAYS, 22.5);
+        assert_eq!(done.state, JobState::Completed, "{done:?}");
+        let result: serde_json::Value =
+            serde_json::from_str(done.result_json.as_deref().unwrap()).unwrap();
+        let expected: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../testdata/firms/delivery.json")).unwrap();
+        assert_eq!(result["snapshot"]["firms"], expected);
+        assert!(!done.result_json.unwrap().contains(&"0".repeat(32)));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("FIRMS.bcarto").to_str().unwrap().to_owned();
+        engine.save_package(path.clone()).unwrap();
+        let cold = Engine::new();
+        cold.open_package(path).unwrap();
+        disconnected(&cold);
+        let id = cold.list_layers()[0].id.clone();
+        let text = cold
+            .catalog_firms(firms::THREE_DAYS.into(), Some(id))
+            .unwrap();
+        let report: firms::FirmsReport = serde_json::from_str(&text).unwrap();
+        assert_eq!(report.count, Some(15));
+        assert_eq!(Some(report.checked_at), report.expires_at);
+        assert_eq!(report.freshness, firms::Freshness::Expired);
+    }
+
     #[test]
     fn catalog_ffi_osm_requires_odbl_and_does_not_return_paths() {
         let engine = Engine::new();
@@ -2514,6 +2651,108 @@ mod tests {
         e.set_catalog_fixture_base_url(Some(base.into())).unwrap();
         assert_eq!(first, places());
         assert!(e.job_list().is_empty());
+    }
+
+    #[cfg(feature = "mac-smoke")]
+    #[test]
+    fn boundary_smoke_plans_offline_and_only_adds_the_pinned_loopback_multipart() {
+        use crate::jobs::JobState;
+        use carto_catalog::boundary::{FULL, GADM, SIMPLIFIED};
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+
+        let server = FaultServer::start();
+        let route = "/gbopen/multipart.geojson";
+        let port: u16 = server
+            .base_url()
+            .rsplit(':')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let file = include_bytes!("../../../../testdata/boundary-examples/multipart.geojson");
+        for damaged in [false, true] {
+            let mut bytes = file.to_vec();
+            if damaged {
+                // Valid JSON of the same size with a different unit ID.
+                let index = bytes.iter().position(|&b| b == b'1').unwrap();
+                bytes[index] = b'2';
+            }
+            server.set_resource(
+                route,
+                Resource::new(bytes, "\"v1\"", "application/geo+json"),
+            );
+            let engine = Engine::new();
+            engine.set_crs("EPSG:4326".into()).unwrap();
+            let revision = engine.revision();
+            let requests = server.requests().len();
+            let plan = {
+                let _offline = carto_data::http::NetworkDenied::enter();
+                assert!(engine.install_boundary_smoke(0).is_err());
+                engine.install_boundary_smoke(port).unwrap();
+                assert!(engine.install_boundary_smoke(port).is_err());
+                assert!(engine.catalog_describe(SIMPLIFIED.into()).is_err());
+                let review = |id| {
+                    engine
+                        .catalog_plan(
+                            json!({
+                                "dataset_id":id, "area_rule":"clip", "clip":true,
+                                "credential":{"kind":"profile","profile_id":"smoke"},
+                                "area":{"kind":"typed_bounds","bounds":{
+                                    "west":-99.5,"south":34.5,"east":-97.5,"north":35.5
+                                }}
+                            })
+                            .to_string(),
+                        )
+                        .unwrap()
+                };
+                let blocked: AcquisitionPlan = serde_json::from_str(&review(GADM)).unwrap();
+                assert!(!blocked.acquirable);
+                review(FULL)
+            };
+            let reviewed: AcquisitionPlan = serde_json::from_str(&plan).unwrap();
+            assert!(reviewed.acquirable && reviewed.connection_scope.is_none());
+            assert_eq!(reviewed.credential, carto_session::CredentialRef::None);
+            assert_eq!(
+                reviewed.destination.destination_host,
+                format!("127.0.0.1:{port}")
+            );
+            assert_eq!(server.requests().len(), requests);
+            assert!(engine.job_list().is_empty());
+            let job = engine.clone().catalog_acquisition_run(plan, None).unwrap();
+            let record = wait_for(&engine, &job);
+            let sent = server.requests();
+            assert!(sent.len() > requests);
+            assert!(
+                sent[requests..]
+                    .iter()
+                    .all(|r| r.route == route && !r.headers.contains_key("authorization"))
+            );
+            if damaged {
+                assert_eq!(record.state, JobState::Failed, "{record:?}");
+                assert!(engine.list_layers().is_empty());
+                assert_eq!(engine.revision(), revision);
+                continue;
+            }
+            assert_eq!(record.state, JobState::Completed, "{record:?}");
+            let layers = engine.list_layers();
+            assert_eq!(layers.len(), 1);
+            let source = engine.layer_source(layers[0].id.clone()).unwrap().unwrap();
+            let report: carto_session::LayerSourceReport = serde_json::from_str(&source).unwrap();
+            assert_eq!(report.snapshot.plan_id, reviewed.plan_id);
+            assert_eq!(report.snapshot.attribution, reviewed.attribution);
+            assert_eq!(report.snapshot.delivered_count, Some(1));
+            assert_eq!(
+                report.snapshot.resolved_assets[0].location,
+                server.url(route)
+            );
+            assert!(
+                report
+                    .snapshot
+                    .transformations
+                    .iter()
+                    .any(|t| t == carto_session::CUT_TO_AREA)
+            );
+        }
     }
 
     #[cfg(feature = "mac-smoke")]
