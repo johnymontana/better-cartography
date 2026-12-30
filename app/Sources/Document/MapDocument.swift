@@ -89,8 +89,9 @@ class MapDocument: DraftAwareDocument {
         agentChat = model; return true
     }
     #endif
-    @MainActor static func historyDeleted(documentID: String, conversation: UUID?) {
+    @MainActor static func historyDeleted(documentID: String, conversation: UUID?, excluding owner: MapDocument? = nil) {
         for case let document as MapDocument in NSDocumentController.shared.documents {
+            guard document !== owner else { continue }
             let accepted = document.engine.documentLifecycleControl()
             guard !accepted.isClosed(), accepted.documentId() == documentID else { continue }
             document.agentChat?.historyDeleted(conversation)
@@ -760,6 +761,7 @@ class MapDocument: DraftAwareDocument {
         let controller = ConversationHistoryController(session: conversationSession, engine: engine) { [weak self] in
             self?.fileURL?.path
         }
+        controller.document = self
         let model = ConversationHistoryModel(backend: controller)
         controller.model = model
         let sheet = NSHostingController(rootView: ConversationHistorySheet(model: model, controller: controller))
