@@ -22,6 +22,20 @@ struct LayoutLegendEntries: Decodable {
     struct Orphan: Decodable {
         let entry: LayoutLegendEntryID
         let label: String?
+        let hidden: Bool?
+        let order: UInt32?
+
+        var originalRule: String {
+            entry.rule_name.isEmpty ? "Rule \(entry.rule_index + 1)" : entry.rule_name
+        }
+
+        var retainedChanges: String {
+            var values = [String]()
+            if label != nil { values.append("Custom label") }
+            if hidden == true { values.append("Excluded") }
+            if let order { values.append("Position \(UInt64(order) + 1)") }
+            return values.joined(separator: " · ")
+        }
     }
     let revision: UInt64
     let entries: [Row]
@@ -109,8 +123,12 @@ struct LayoutLegendInspector: View {
                         ForEach(entries.orphans.keys.sorted(), id: \.self) { key in
                             if let edit = entries.orphans[key] {
                                 VStack(alignment: .leading) {
-                                    Text(edit.label ?? edit.entry.rule_name)
-                                    Text("Source rule “\(edit.entry.rule_name)” is unavailable.").font(.caption)
+                                    let layer = model.document.state.layers.first { $0.id == edit.entry.layer_id }
+                                    Text(edit.label ?? edit.originalRule)
+                                    Text("\(layer?.name ?? "Missing layer") · \(edit.originalRule)")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                    Text(edit.retainedChanges).font(.caption)
+                                    Text("Reassigning transfers these edits.").font(.caption).foregroundStyle(.secondary)
                                     Menu("Reconcile…") {
                                         ForEach(entries.entries.filter { $0.override_id == nil }) { row in
                                             Button("Assign to \(row.layer_name) · \(row.source_label)") {

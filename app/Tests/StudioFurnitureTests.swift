@@ -46,11 +46,33 @@ struct StudioFurnitureTests {
         #expect(!model.deleteSelection())
         #expect(step { model.commitFrameRotation(b, text: "24") })
         #expect(step { model.setFrame(b, .init(scaleDenominator: 25000), actionName: "Scale") })
-        let direction = try #require(model.readFurniture(arrow).data.drawn_deg)
+        let direction = try #require(model.readFurniture(arrow).data.pageNorth)
+        let rotate = #"{"art_ids":["\#(arrow)"],"op":{"type":"rotate","angle_deg":10}}"#
+        #expect(step {
+            doc.performEngineEdit("Turn Arrow Box") {
+                _ = try $0.artTransform(requestJson: rotate)
+                return true
+            }
+        })
+        let rotated = try #require(model.readFurniture(arrow).data.pageNorth)
+        #expect(abs(rotated - direction) < 0.001)
         #expect(abs(abs(direction) - 24) < 0.001)
         #expect(try model.readFurniture(bar).data.ground_length_m != changed.data.ground_length_m)
         #expect(model.addFurniture(.legend, to: frame) == nil)
         model.selectItems([bar])
+        let current = doc.engine.revision()
+        let admission = try doc.beginNativeEngineEdit()
+        #expect(throws: EngineError.self) {
+            _ = try doc.engine.pageScaleBarSetNative(admission: admission, expectedRevision: compass.revision,
+                artId: bar, patchJson: #"{"units":"metric"}"#)
+        }
+        let spec = #"{"frame":"\#(a)","at_pt":[20,30]}"#
+        #expect(throws: EngineError.self) {
+            _ = try doc.engine.pageNorthArrowAddNative(admission: admission, expectedRevision: compass.revision,
+                pageId: frame.page, specJson: spec)
+        }
+        admission.finish()
+        #expect(doc.engine.revision() == current)
         let fresh = try model.readFurniture(bar)
         #expect(step { model.patchFurniture(fresh, key: "frame", value: a) })
         #expect(try model.readFurniture(bar).data.frame_id == a)

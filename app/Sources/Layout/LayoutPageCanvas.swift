@@ -143,6 +143,11 @@ struct LayoutPageCanvas: View {
                     .help("Create an overview from the first map frame on this page")
                 Divider()
                 let targets = model.furnitureTargets
+                if targets.isEmpty {
+                    Text("Add a map frame to link a legend, scale or north arrow.")
+                } else {
+                    Text("Link to a map frame")
+                }
                 ForEach(PageFurniture.allCases, id: \.self) { type in
                     Menu("Add " + type.rawValue) {
                         ForEach(targets) { frame in
@@ -155,6 +160,7 @@ struct LayoutPageCanvas: View {
                 Label("Add Frame", systemImage: "map")
             }
             .fixedSize()
+            .help("Add a frame, or choose a named frame for a legend, scale bar or north arrow.")
             .controlSize(.small)
             .disabled(!model.canSwitchSheet)
             Toggle(isOn: $model.snapping) { Image(systemName: "dot.scope") }

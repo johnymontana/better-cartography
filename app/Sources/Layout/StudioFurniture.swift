@@ -38,7 +38,10 @@ struct FurnitureRecord: Decodable {
     let unit: String?
     let ground_length_m: Double?
     let note: String?
-    let drawn_deg: Double?
+    let grid_north_deg: Double?
+    let true_north_deg: Double?
+    // drawn_deg is local to the arrow box, which can itself be rotated.
+    var pageNorth: Double? { node.kind.mode == "grid" ? grid_north_deg : true_north_deg }
     let warning: String?
 }
 
@@ -50,16 +53,14 @@ struct FurnitureSnapshot {
 
 extension LayoutWorkspaceModel {
     var furnitureTargets: [FurnitureTarget] {
-        guard let page = selectedPage else { return [] }
-        let engine = document.engine
-        let owner = engine.documentLifecycleControl()
-        let revision = engine.revision()
+        guard let origin = gestureOrigin() else { return [] }
         let frames = pageItems.filter { $0.kind == .frame }
         let names = Dictionary(grouping: frames, by: \.name)
         return frames.enumerated().map { index, item in
             let title = LayoutItemsSection.title(item, scale: frameRecord(item.id)?.scaleDenominator)
             let qualifier = (names[item.name]?.count ?? 0) > 1 ? " · #\(index + 1)" : ""
-            return FurnitureTarget(id: item.id, title: title + qualifier, page: page.id, owner: owner, revision: revision)
+            return FurnitureTarget(id: item.id, title: title + qualifier, page: origin.pageID,
+                                   owner: origin.history, revision: origin.revision)
         }
     }
 
@@ -94,13 +95,16 @@ extension LayoutWorkspaceModel {
             let bottom = page.height - max(page.margin(.bottom), 12)
             switch type {
             case .legend:
-                json = try engine.pageLegendAddNative(admission: admission, pageId: page.id,
+                json = try engine.pageLegendAddNative(admission: admission, expectedRevision: target.revision,
+                    pageId: page.id,
                     specJson: spec([max(page.margin(.left), 18), page.height * 0.7], heading: "Legend"))
             case .scaleBar:
-                json = try engine.pageScaleBarAdd(pageId: page.id,
+                json = try engine.pageScaleBarAddNative(admission: admission, expectedRevision: target.revision,
+                    pageId: page.id,
                     specJson: spec([max(page.margin(.left), right - 190), max(0, bottom - 46)]))
             case .northArrow:
-                json = try engine.pageNorthArrowAdd(pageId: page.id,
+                json = try engine.pageNorthArrowAddNative(admission: admission, expectedRevision: target.revision,
+                    pageId: page.id,
                     specJson: spec([max(page.margin(.left), right - 54), max(page.margin(.top), 12)]))
             }
             added = (try? JSONDecoder().decode(LayoutArtItem.self, from: Data(json.utf8)))?.id
@@ -127,8 +131,11 @@ extension LayoutWorkspaceModel {
 
     func readFurniture(_ id: String) throws -> FurnitureSnapshot {
         let engine = document.engine
-        let owner = engine.documentLifecycleControl()
-        let revision = engine.revision()
+        guard let origin = gestureOrigin() else {
+            throw EngineError.Failed(message: "The page changed. Check the selected item again.")
+        }
+        let owner = origin.history
+        let revision = origin.revision
         let json: String
         switch pageItems.first(where: { $0.id == id })?.kind {
         case .scaleBar: json = try engine.pageScaleBarGet(artId: id)
@@ -147,12 +154,14 @@ extension LayoutWorkspaceModel {
             return false
         }
         let title = item.kind == .scaleBar ? "Edit Scale Bar" : "Edit North Arrow"
-        let changed = document.performScopedEngineEdit(title, expectedHistory: snapshot.owner, onError: { self.fail($0) }) { engine, _ in
+        let changed = document.performScopedEngineEdit(title, expectedHistory: snapshot.owner, onError: { self.fail($0) }) { engine, admission in
             try Self.validateFurnitureScope(engine, snapshot.owner, snapshot.revision)
             let patch = String(decoding: try JSONSerialization.data(withJSONObject: [key: value]), as: UTF8.self)
             return try item.kind == .scaleBar
-                ? engine.pageScaleBarSet(artId: item.id, patchJson: patch)
-                : engine.pageNorthArrowSet(artId: item.id, patchJson: patch)
+                ? engine.pageScaleBarSetNative(admission: admission, expectedRevision: snapshot.revision,
+                                            artId: item.id, patchJson: patch)
+                : engine.pageNorthArrowSetNative(admission: admission, expectedRevision: snapshot.revision,
+                                            artId: item.id, patchJson: patch)
         }
         if changed { clearError() }
         return changed
@@ -200,7 +209,7 @@ struct StudioFurnitureInspector: View {
                         Text("Arrow").tag("arrow")
                         Text("Split").tag("split")
                     }
-                    if let angle = data.drawn_deg {
+                    if let angle = data.pageNorth {
                         LabeledContent("From page up", value: angle.formatted(.number.precision(.fractionLength(0...2))) + "°")
                             .monospacedDigit().help("Clockwise, measured on the linked frame")
                     }

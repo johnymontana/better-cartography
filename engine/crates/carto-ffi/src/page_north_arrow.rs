@@ -31,6 +31,22 @@ impl Engine {
         serde_json::to_string(&record).map_err(failed)
     }
 
+    /// Check the native document and revision under the same lock as the edit.
+    pub fn page_north_arrow_add_native(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        expected_revision: u64,
+        page_id: String,
+        spec_json: String,
+    ) -> Result<String, EngineError> {
+        let spec: NorthArrowSpec = serde_json::from_str(&spec_json).map_err(failed)?;
+        let record = self.with_native_edit(&admission, |s| {
+            s.check_revision(Some(expected_revision))?;
+            s.add_north_arrow(&page_id, spec)
+        })?;
+        serde_json::to_string(&record).map_err(failed)
+    }
+
     /// One north arrow's `NorthArrowRecord` as JSON: its record and what it
     /// measures on its frame now (the frame CRS, the reference, the
     /// convergence and the grid, true and drawn angles), or a `warning`
@@ -52,6 +68,21 @@ impl Engine {
     ) -> Result<bool, EngineError> {
         let patch: NorthArrowPatch = serde_json::from_str(&patch_json).map_err(failed)?;
         self.with(|s| s.set_north_arrow(&art_id, patch))
+    }
+
+    /// Check the native document and revision under the same lock as the edit.
+    pub fn page_north_arrow_set_native(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        expected_revision: u64,
+        art_id: String,
+        patch_json: String,
+    ) -> Result<bool, EngineError> {
+        let patch: NorthArrowPatch = serde_json::from_str(&patch_json).map_err(failed)?;
+        self.with_native_edit(&admission, |s| {
+            s.check_revision(Some(expected_revision))?;
+            s.set_north_arrow(&art_id, patch)
+        })
     }
 }
 

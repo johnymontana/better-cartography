@@ -191,7 +191,7 @@ extension StudioSmokeTests {
         model.selectItems([arrow])
         try await ui.settle()
         XCTAssertEqual(try model.readFurniture(arrow).data.node.kind.style, "split")
-        XCTAssertNotEqual(try model.readFurniture(arrow).data.drawn_deg, 0)
+        XCTAssertNotEqual(try model.readFurniture(arrow).data.pageNorth, 0)
         try await ui.capture("north")
         model.selectItems([legend])
         rules.rules[0].name = "Marshes"

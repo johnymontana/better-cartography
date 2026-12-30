@@ -74,6 +74,17 @@ struct LayoutLegendInspectorTests {
         #expect(refreshed.entries.first?.hidden == true)
         #expect(refreshed.entries.first?.label == "Pending")
         #expect(refreshed.entries.last?.id == id)
+        rules.rules.removeLast()
+        step {
+            #expect(document.performEngineEdit("Remove class") { try $0.setStyleRules(layerId: source, rules: rules) })
+        }
+        let orphaned = try entries()
+        let pending = try #require(orphaned.orphans.values.first)
+        #expect(pending.label == "Pending")
+        #expect(pending.originalRule == "Unsurveyed")
+        #expect(pending.retainedChanges == "Custom label · Excluded · Position 1")
+        manager.undo()
+        #expect(try entries().entries.first?.hidden == true)
         manager.undo()
         manager.undo()
         #expect(try entries().entries.first?.hidden == false)

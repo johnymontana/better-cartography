@@ -135,7 +135,10 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.add_scale_bar"],
-            ffi: &["Engine.page_scale_bar_add"],
+            ffi: &[
+                "Engine.page_scale_bar_add",
+                "Engine.page_scale_bar_add_native",
+            ],
             cli: &["art add scale-bar"],
             native: &[],
         },
@@ -227,7 +230,10 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.set_scale_bar"],
-            ffi: &["Engine.page_scale_bar_set"],
+            ffi: &[
+                "Engine.page_scale_bar_set",
+                "Engine.page_scale_bar_set_native",
+            ],
             cli: &["art set"],
             native: &[],
         },
@@ -349,7 +355,10 @@ pub(super) const NORTH_ROWS: &[Capability] = &[
         tests: NORTH_TESTS,
         bindings: Bindings {
             session: &["Session.add_north_arrow"],
-            ffi: &["Engine.page_north_arrow_add"],
+            ffi: &[
+                "Engine.page_north_arrow_add",
+                "Engine.page_north_arrow_add_native",
+            ],
             cli: &["art add north-arrow"],
             native: &[],
         },
@@ -437,7 +446,10 @@ pub(super) const NORTH_ROWS: &[Capability] = &[
         tests: NORTH_TESTS,
         bindings: Bindings {
             session: &["Session.set_north_arrow"],
-            ffi: &["Engine.page_north_arrow_set"],
+            ffi: &[
+                "Engine.page_north_arrow_set",
+                "Engine.page_north_arrow_set_native",
+            ],
             cli: &["art set"],
             native: &[],
         },
