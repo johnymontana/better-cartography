@@ -80,6 +80,11 @@ final class MapCanvasViewController: NSViewController {
         map.translatesAutoresizingMaskIntoConstraints = false
         surface.view.addSubview(map)
         anchorEditor.tableSelection = { [weak self] in self?.selected }
+        board.drawOnPage = { [weak self] in
+            guard let owner = self?.studioWindow, owner.allowsCanvasTool, owner.canChangeStudioPresentation() else { return }
+            owner.showLayout()
+            if owner.isLayoutVisible { owner.layoutWorkspace?.model.chooseTool(.pen) }
+        }
         board.viewScale = { [weak self] scale in self?.zoomToDrawing(scale) }
         let header = NSHostingView(rootView: BoardContext(board: board, document: document, inspection: inspection, anchors: anchorEditor))
         header.sizingOptions = []
