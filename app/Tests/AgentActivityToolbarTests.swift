@@ -27,7 +27,7 @@ struct AgentActivityToolbarTests {
     @Test func actualModelStatesKeepStopAndUnsettledOutcomesTruthful() throws {
         let (document, _, model) = try fixture(); defer { document.close() }
         let run = UUID()
-        #expect(AgentActivityPresentation(document: document).title == "Ready")
+        #expect(AgentActivityPresentation(document: document).title == "Idle")
         send(.stage(.preparing), to: model, run: run)
         send(.loading(.loadingWeights), to: model, run: run)
         var value = AgentActivityPresentation(document: document)
@@ -118,7 +118,7 @@ struct AgentActivityToolbarTests {
     @Test func announcementGateCoalescesSemanticChangesAndCancelsRetiredPendingSpeech() throws {
         let (document, _, model) = try fixture(); defer { document.close() }
         let run = UUID(); var gate = AgentActivityAnnouncementGate()
-        #expect(gate.offer(.init(document: document), at: 0) == "Ready")
+        #expect(gate.offer(.init(document: document), at: 0) == "Idle")
         send(.stage(.preparing), to: model, run: run)
         #expect(gate.offer(.init(document: document), at: 0.1) == nil)
         send(.stage(.waitingForInput), to: model, run: run)

@@ -6,10 +6,10 @@ import XCTest
 
 extension StudioSmokeTests {
     @MainActor
-    func testStudioAsk() async throws {
+    func openRiversForAsk() async throws -> StudioSample {
         let output = URL(fileURLWithPath: try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String))
         let doc = MapDocument()
-        defer { doc.close() }
+        addTeardownBlock { @MainActor in doc.close() }
         NSDocumentController.shared.addDocument(doc)
         doc.makeWindowControllers()
         try await StudioSample.activateHost()
@@ -37,13 +37,20 @@ extension StudioSmokeTests {
             return true
         })
         let rivers = try XCTUnwrap(doc.state.layers.first { $0.name == "Rivers" })
-        let lakes = try XCTUnwrap(doc.state.layers.first { $0.name == "Lakes" })
         doc.state.selectedLayerIDs = [rivers.id]
         try doc.engine.savePackage(path: output.appending(path: "Rivers.bcarto").path)
         XCTAssertFalse(host.composerPresentation.isPresented)
         host.askAssistant(nil)
         try await ui.settle()
         XCTAssertEqual(host.composerPresentation.subject?.title, "Rivers")
+        return ui
+    }
+
+    @MainActor
+    func testStudioAsk() async throws {
+        let ui = try await openRiversForAsk()
+        let (doc, host, window, output) = (ui.document, ui.controller, ui.window, ui.output)
+        let lakes = try XCTUnwrap(doc.state.layers.first { $0.name == "Lakes" })
         doc.chatModel.composer = "What is selected?"
         try await ui.settle()
         try await ui.capture("rivers")

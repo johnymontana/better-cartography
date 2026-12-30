@@ -233,6 +233,15 @@ struct ModelManagerControllerMappingTests {
         }
         snapshot = try await fixture.controller.load()
         #expect(snapshot.profileChosen && snapshot.selectedProfileID == "synthetic-profile")
+        #expect(snapshot.readiness.available && snapshot.readiness.name == snapshot.profiles.first?.name)
+        let path = fixture.store.profileURL
+        let saved = try Data(contentsOf: path)
+        try Data("corrupt local choice".utf8).write(to: path, options: .atomic)
+        let failed = try await fixture.controller.load()
+        #expect(!failed.readiness.available && failed.readiness.detail.contains("cannot be read"))
+        #expect(failed.profiles.first?.selectable == true)
+        try saved.write(to: path, options: .atomic)
+        #expect(try await fixture.controller.load().readiness.available)
     }
 
     @Test func cancelBeforeHandleArrivesIsConsumedAndNextOfflineInstallMapsRealEvents() async throws {

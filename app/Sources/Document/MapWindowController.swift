@@ -704,6 +704,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
             composerPresentation.subject = StudioAskSubject(document: document, layout: layout)
         }
         composerPresentation.showAndFocus()
+        composerPresentation.checkProfile(for: document.chatModel)
     }
 
     /// Mouse-down reaches the overlay before Ask fires. The second call must
