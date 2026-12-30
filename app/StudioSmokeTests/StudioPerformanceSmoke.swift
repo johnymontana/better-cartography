@@ -17,14 +17,21 @@ extension StudioSmokeTests {
         let file = root.appending(path: "Performance.bcarto")
         let title = try await performanceSheet(file: file)
         var samples: [[String: Double]] = []
+        let visits = NSHashTable<AnyObject>.weakObjects()
         for cycle in 1...10 {
-            let row = try await exerciseStudioCycle(cycle, root: root, file: file, type: type, title: title)
+            var row = try await exerciseStudioCycle(cycle, root: root, file: file, type: type, title: title, visits: visits)
+            // Check live objects separately from the process allocator's
+            // high-water mark. Leave one run-loop turn for window teardown.
+            try await Task.sleep(for: .milliseconds(250))
+            row["liveAfterClose"] = Double(visits.allObjects.count)
             samples.append(row)
             let bytes = try JSONEncoder().encode(samples)
             try bytes.write(to: root.appending(path: "cycles.json"), options: .atomic)
             print("Studio cycle", cycle, row)
         }
         XCTAssertEqual(samples.count, 10)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertTrue(visits.allObjects.isEmpty, "Closed projects retained: \(visits.allObjects.map { String(describing: Swift.type(of: $0)) })")
     }
 
     @MainActor
@@ -41,7 +48,8 @@ extension StudioSmokeTests {
     }
 
     @MainActor
-    private func exerciseStudioCycle(_ cycle: Int, root: URL, file: URL, type: String, title: String) async throws -> [String: Double] {
+    private func exerciseStudioCycle(_ cycle: Int, root: URL, file: URL, type: String, title: String,
+                                     visits: NSHashTable<AnyObject>) async throws -> [String: Double] {
         let clock = ContinuousClock()
         func elapsed(_ date: ContinuousClock.Instant) -> Double {
             let interval = date.duration(to: clock.now).components
@@ -70,7 +78,7 @@ extension StudioSmokeTests {
                 try await Task.sleep(for: .milliseconds(5))
             }
         }
-        let open = clock.now
+        let open = CACurrentMediaTime()
         let terrain = try await BundledSampleLoader.makeDocument()
         defer { terrain.close() }
         NSDocumentController.shared.addDocument(terrain)
@@ -79,19 +87,28 @@ extension StudioSmokeTests {
         let primary = try XCTUnwrap(terrainHost.window)
         let canvas = try XCTUnwrap(terrainHost.canvas?.view as? MapCanvasView)
         let renderer = try XCTUnwrap(canvas.delegate as? MapCanvasRenderer)
-        var useful = false
+        var textureTime: CFTimeInterval?
+        var useful: CFTimeInterval?
+        var presentations: [(submitted: CFTimeInterval, visible: CFTimeInterval)] = []
         renderer.captureSettledTexture = { _, _ in
-            if !terrain.engine.lastFrameWasStale(), !terrain.engine.placedLabels().isEmpty { useful = true }
+            if textureTime == nil, !terrain.engine.lastFrameWasStale(), !terrain.engine.placedLabels().isEmpty {
+                textureTime = CACurrentMediaTime()
+            }
         }
-        defer { renderer.captureSettledTexture = nil }
+        renderer.capturePresentation = { submitted, visible in
+            presentations.append((submitted, visible))
+            if useful == nil, let textureTime, submitted >= textureTime { useful = visible }
+        }
+        defer { renderer.captureSettledTexture = nil; renderer.capturePresentation = nil }
         try await StudioSample.activateHost()
         terrain.showWindows()
         primary.makeKeyAndOrderFront(nil)
         primary.setFrame(NSRect(origin: primary.frame.origin, size: CGSize(width: 1100, height: 760)), display: true)
         canvas.needsDisplay = true
-        try await wait("first settled image") { useful }
-        result["imageMs"] = elapsed(open)
+        try await wait("first settled image") { useful != nil }
+        result["imageMs"] = (try XCTUnwrap(useful) - open) * 1000
         var frames: [Double] = []
+        let panStart = CACurrentMediaTime()
         for step in 0..<12 {
             if step == 4 || step == 8 {
                 let width: CGFloat = step == 4 ? 900 : 1100
@@ -103,6 +120,7 @@ extension StudioSmokeTests {
             frames.append(elapsed(start))
             try await Task.sleep(for: .milliseconds(16))
         }
+        let panEnd = CACurrentMediaTime()
         canvas.onGestureEnd?()
         for (i, ms) in frames.enumerated() { result["frameMs\(i)"] = ms }
         let settleStart = clock.now
@@ -111,6 +129,15 @@ extension StudioSmokeTests {
             return reports.contains { $0.stage == .ready && $0.displayedQuality == .final && !$0.compatibleFallback }
         }
         result["terrainMs"] = elapsed(settleStart)
+        let times = presentations.filter { (panStart...panEnd).contains($0.submitted) }.map { $0.visible }.sorted()
+        XCTAssertGreaterThan(times.count, 1)
+        result["inputMs"] = (try XCTUnwrap(times.first) - panStart) * 1000
+        // Include resize hitches. No trimming stalls or long frames.
+        for (index, pair) in zip(times, times.dropFirst()).enumerated() {
+            result["presentMs\(index)"] = (pair.1 - pair.0) * 1000
+        }
+        renderer.capturePresentation = nil
+        renderer.captureSettledTexture = nil
         let doc = MapDocument()
         defer { doc.close() }
         try doc.read(from: file, ofType: type)
@@ -122,6 +149,7 @@ extension StudioSmokeTests {
         let host = try XCTUnwrap(doc.windowControllers.first as? MapWindowController)
         let window = try XCTUnwrap(host.window)
         window.makeKeyAndOrderFront(nil)
+        for object in [terrain, terrain.engine, renderer, doc, doc.engine, host] as [AnyObject] { visits.add(object) }
         let ui = StudioSample(document: doc, window: window, controller: host, rivers: "", output: root)
         try await ui.resize(1100, 760)
         host.showLayout()
@@ -154,6 +182,11 @@ extension StudioSmokeTests {
         if cycle == 1 { try await ui.capture("performance-linked") }
         await preview.discard()
         proof.comparing = false
+        // Use the production inspection barrier to keep a real autosave
+        // pending until preflight starts, even on fast local storage.
+        doc.printInspections.begin()
+        var held = true
+        defer { if held { doc.printInspections.finish() } }
         var saved: Result<Void, Error>?
         doc.save(to: file, ofType: type, for: .autosaveInPlaceOperation) { error in
             saved = error.map { .failure($0) } ?? .success(())
@@ -161,6 +194,10 @@ extension StudioSmokeTests {
         let printStart = clock.now
         proof.printReview = true
         proof.showPreflight = true
+        try await wait("review active") { proof.check?.review.loading == true || proof.check?.report != nil }
+        XCTAssertNil(saved)
+        held = false
+        doc.printInspections.finish()
         try await wait("preflight and autosave") { saved != nil && proof.check?.report != nil }
         try XCTUnwrap(saved).get()
         result["printMs"] = elapsed(printStart)
@@ -176,7 +213,10 @@ extension StudioSmokeTests {
         try old.write(to: url)
         let admission = try XCTUnwrap(runner.destinationAdmission)
         await runner.destinationChosen(url, admission: admission)
-        XCTAssertTrue(runner.isRunning)
+        guard case .running(_, _, true) = runner.phase else {
+            XCTFail("Export did not enable Cancel")
+            throw CocoaError(.userCancelled)
+        }
         let stop = clock.now
         runner.cancel()
         try await wait("cancel") { !runner.isRunning }
@@ -211,16 +251,16 @@ extension StudioSmokeTests {
         func openAndClose(_ visit: Int) throws {
             let doc = MapDocument()
             NSDocumentController.shared.addDocument(doc)
-            defer { doc.close() }
+            defer { if visit != 4 { doc.close() } }
             doc.makeWindowControllers()
             doc.showWindows()
             let host = try XCTUnwrap(doc.windowControllers.first as? MapWindowController)
             let window = try XCTUnwrap(host.window)
             let canvas = try XCTUnwrap(host.canvas)
             let model = try XCTUnwrap(host.layoutWorkspace?.model)
-            _ = try XCTUnwrap(model.addPage(.a4, landscape: false))
+            if visit != 4 { _ = try XCTUnwrap(model.addPage(.a4, landscape: false)) }
             if visit == 3 { host.showProcessing() }
-            if visit.isMultiple(of: 2) {
+            if visit == 2 {
                 host.showLayout()
                 XCTAssertTrue(host.switchStudio(to: .proof))
             }
@@ -240,8 +280,12 @@ extension StudioSmokeTests {
             mark((canvas.view as? MapCanvasView)?.delegate, "renderer")
             mark(host.studio.review, "review")
             mark(doc.engine, "engine")
+            if visit == 4 {
+                XCTAssertFalse(doc.isDocumentEdited)
+                window.performClose(nil)
+            }
         }
-        for visit in 1...3 {
+        for visit in 1...4 {
             try autoreleasepool { try openAndClose(visit) }
             try await Task.sleep(for: .milliseconds(450))
         }

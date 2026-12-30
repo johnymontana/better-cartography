@@ -96,6 +96,28 @@ struct StudioProofDetailTests {
         session.endDetailDrag()
         #expect(session.candidateVisible(record.operationID, "B"))
         #expect(engine.revision() == target.revision && proposal.canApply)
+        // Deliberately let an obsolete native read finish after the new
+        // camera has published. It must receive Stop and lose publication.
+        var release: CheckedContinuation<Void, Never>?
+        var obsolete: TerrainOperationControl?
+        let delayed = StudioDetailCache { _, request, control in
+            if request.x == right.x {
+                obsolete = control
+                await withCheckedContinuation { release = $0 }
+            }
+            return b
+        }
+        let superseded = Task { await delayed.read(right, variants: ["A"], engine: engine) }
+        let timeout = ContinuousClock.now + .seconds(5)
+        while release == nil && ContinuousClock.now < timeout { await Task.yield() }
+        defer { release?.resume() }
+        try #require(release != nil)
+        await delayed.read(left, variants: ["B"], engine: engine)
+        #expect(obsolete?.isCancelled() == true)
+        release?.resume()
+        release = nil
+        await superseded.value
+        #expect(delayed.crop == left && delayed.images["B"] === b && delayed.images["A"] == nil)
         let wrong = try crop(68, page: page, owner: "retired")
         await cache.read(wrong, variants: ["B"], engine: engine)
         #expect(cache.images.isEmpty && cache.problem != nil)

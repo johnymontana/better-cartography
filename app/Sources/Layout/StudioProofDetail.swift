@@ -90,6 +90,13 @@ final class StudioDetailCache {
     private(set) var problem: String?
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var active: TerrainOperationControl?
+    private let render: @MainActor (Engine, ProofRegion, TerrainOperationControl) async throws -> CGImage
+
+    init(render: @escaping @MainActor (Engine, ProofRegion, TerrainOperationControl) async throws -> CGImage = {
+        try await StudioProofRaster.shared.render($0, $1, control: $2)
+    }) {
+        self.render = render
+    }
 
     private func supersede() {
         generation = UUID()
@@ -132,7 +139,7 @@ final class StudioDetailCache {
                 for name in variants where images[name] == nil {
                     try Task.checkCancellation()
                     guard ticket == generation else { return }
-                    let result = try await StudioProofRaster.shared.render(engine, requested.request(name), control: control)
+                    let result = try await render(engine, requested.request(name), control)
                     try Task.checkCancellation()
                     guard ticket == generation, engine.revision() == requested.revision,
                           engine.documentLifecycleControl().incarnationId() == requested.owner,

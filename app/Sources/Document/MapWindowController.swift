@@ -32,6 +32,20 @@ enum NativeViewReceipt {
 /// overlaid or parked; presentation never accepts a document edit.
 @MainActor
 final class MapWindowController: NSWindowController, NSMenuItemValidation {
+    @objc private func retireStudioWindow(_ notification: Notification) {
+        processingWorkspace?.surface.stop()
+        processingWorkspace?.retire()
+        guard let window = notification.object as? NSWindow, let shell else { return }
+        // File → Close can remove the controller from its document before
+        // NSDocument.close(). Release the hosts even if AppKit retains this
+        // closed window, after it finishes responder and frame teardown.
+        Task { @MainActor [weak window, weak shell] in
+            guard let window, let shell, !window.isVisible, window.contentViewController === shell else { return }
+            window.toolbar = nil
+            window.contentViewController = nil
+        }
+    }
+
     private(set) var canvas: MapCanvasViewController?
     let studio = StudioPresentation()
     private var toolControl: NSSegmentedControl?
@@ -184,7 +198,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         #if DEBUG
         NotificationCenter.default.addObserver(self, selector: #selector(measurementWindowBecameMain(_:)), name: NSWindow.didBecomeMainNotification, object: window)
         #endif
-        NotificationCenter.default.addObserver(self, selector: #selector(stopProcessingOnClose(_:)), name: NSWindow.willCloseNotification, object: window)
+        NotificationCenter.default.addObserver(self, selector: #selector(retireStudioWindow(_:)), name: NSWindow.willCloseNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(windowResized(_:)), name: NSWindow.didResizeNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(layoutPreferenceDidChange(_:)), name: LayoutWorkspacePreference.didChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(dividerMoved(_:)), name: NSSplitView.didResizeSubviewsNotification, object: shell.split.splitView)
