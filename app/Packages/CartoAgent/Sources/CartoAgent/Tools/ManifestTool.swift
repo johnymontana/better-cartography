@@ -73,7 +73,8 @@ public struct ManifestTool: Tool, Sendable {
         } else { switch ArgumentNormalizer.normalize(argumentsJSON, bridged: bridged) {
         case .invalid(let problems):
             outcome = .validationError(problems)
-        case .arguments(let json):
+        case .arguments(let input):
+            let json = turn.reviewArguments(for: row.id, json: input)
             normalizedJSON = json
             if let refusal = observer?.beforeInvocation(operationID: row.id, argumentsJSON: json,
                                                         expectedRevision: expectedRevision, key: key) {

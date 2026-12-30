@@ -229,7 +229,13 @@ public actor AgentRunner {
         let model = ModelIdentity(reference: reference, runtime: "awaiting local provider")
         let id: UUID
         let userEvent: Int64
-        do { id = try store.beginRun(conversationID: conversationID, model: model, goal: goal, baseRevision: revision) }
+        // Record the restriction with the run itself, even if interruption
+        // prevents the later workflowStep event from reaching the store.
+        let requiresFreshReview = workflowStep != nil
+        do {
+            id = try store.beginRun(conversationID: conversationID, model: model, goal: goal,
+                                    baseRevision: revision, requiresFreshReview: requiresFreshReview)
+        }
         catch {
             // Persistence can fail after the actual host control was minted.
             // Revoke that admission before dropping preparation bookkeeping.
@@ -327,12 +333,13 @@ public actor AgentRunner {
         }
         let snapshot = monitor.snapshot
         let stage = Self.haltedStage(snapshot)
-        let message = snapshot.reason ?? "Run preparation stopped."
+        let message = (snapshot.reason ?? "Run preparation stopped.")
+            + " The run ended before inference; no map or file changes were made."
         let storedState: RunState = stage == .cancelled ? .cancelled : stage == .interrupted ? .interrupted : .failed
         let summary: AgentRunSummary
         do {
             try store.endRun(id, state: storedState, finalRevision: revision, transcript: nil,
-                             terminalStatus: message + " The run ended before inference; no map or file changes were made.")
+                             terminalStatus: message)
             summary = AgentRunSummary(goal: goal, stage: stage, toolCompletions: [], message: message,
                                       finalRevision: revision, hasInFlightEffect: false, jobs: [], toolCalls: snapshot.calls)
         } catch {
@@ -695,7 +702,8 @@ public actor AgentRunner {
         guard explicitlyRequested else { throw AgentRunnerError.explicitResumeRequired }
         guard let record = store.run(interruptedRunID), record.conversationID == conversationID,
               record.state == .interrupted else { throw AgentRunnerError.noRun }
-        guard !store.isWorkflowStep(interruptedRunID), !store.effects(runID: interruptedRunID).contains(where: {
+        guard store.allowsGenericResume(interruptedRunID), !store.isWorkflowStep(interruptedRunID),
+              !store.effects(runID: interruptedRunID).contains(where: {
             $0.status == .unknown || $0.flags.contains(EffectFlag.requiresInspection)
         }) else { throw AgentRunnerError.recoveryRequiresInspection }
         return try await begin(goal: record.goal ?? store.goal(conversationID: conversationID) ?? "Resume the interrupted request.",
@@ -1144,13 +1152,13 @@ public actor AgentRunner {
             self.lifecycleStage = .failed
             send(.ended(AgentRunSummary(goal: current.goal, stage: .failed, toolCompletions: finalSnapshot.completions,
                                         message: "\(message) Conversation persistence failed: \(error)", finalRevision: revision,
-                                        hasInFlightEffect: !finalSnapshot.inFlight.isEmpty, jobs: finalSnapshot.jobs,
+                                        pendingEffectKeys: finalSnapshot.inFlight, jobs: finalSnapshot.jobs,
                                         toolCalls: finalSnapshot.calls,
                                         completion: current.bridge.controls.completion?.outcome, skillReads: finalSnapshot.skillReads)), runID: current.id)
             context = nil; activeMonitor.withLock { $0 = nil }; return
         }
         let summary = AgentRunSummary(goal: current.goal, stage: terminalStage, toolCompletions: finalSnapshot.completions,
-                                      message: terminalMessage, finalRevision: revision, hasInFlightEffect: !finalSnapshot.inFlight.isEmpty,
+                                      message: terminalMessage, finalRevision: revision, pendingEffectKeys: finalSnapshot.inFlight,
                                       jobs: finalSnapshot.jobs, toolCalls: finalSnapshot.calls,
                                       completion: completion?.outcome, finishSummary: finishSummary,
                                       presentationObservedKeys: finalSnapshot.presentationObservedKeys,
