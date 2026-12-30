@@ -55,7 +55,9 @@ struct AgentActivityPresentation: Equatable {
                 value = (.working, title, model.activity, "sparkles", true)
             }
         } else if proposal.hasProposal, let record = proposal.record {
-            if proposal.isBusy {
+            if proposal.applying {
+                value = (.working, "Applying", "Applying the reviewed proposal.", "hourglass", true)
+            } else if proposal.isBusy {
                 value = (.preparing, "Preparing preview", "Preparing the proposal's Before and After images.", "hourglass", true)
             } else if let message = proposal.message {
                 value = (.proposalNeedsReview, "Proposal needs review", message, "exclamationmark.circle", false)
@@ -69,6 +71,8 @@ struct AgentActivityPresentation: Equatable {
                         || proposal.status?.currentRevision != UInt64(clamping: document.state.revision) {
                 value = (.proposalNeedsReview, "Proposal needs review",
                          "The map changed. Inspect the proposal before applying it.", "exclamationmark.circle", false)
+            } else if proposal.hasPreparedComparison && !proposal.isCardVisible {
+                value = (.proposalReady, "Resume proposal", "Resume the parked comparison on the map.", "rectangle.on.rectangle", false)
             } else if !proposal.canApply {
                 value = (.proposalNeedsReview, "Proposal needs review",
                          "The comparison is unavailable. Inspect the proposal in Assistant.", "exclamationmark.circle", false)
