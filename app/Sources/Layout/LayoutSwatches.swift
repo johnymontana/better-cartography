@@ -9,6 +9,7 @@ struct LayoutSwatches: View {
     @State private var profiles = false
     @State private var removing = false
     @State private var replacingSpot = false
+    @State private var replacingSlot = false
     @State private var replacement = ""
 
     init(layout: LayoutWorkspaceModel) {
@@ -51,6 +52,12 @@ struct LayoutSwatches: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("\(model.name) will use process color in \(model.linked.count) linked slots. This removes its spot separation from those uses.")
+        }
+        .alert("Replace spot ink on this item?", isPresented: $replacingSlot) {
+            Button("Replace Ink") { model.apply(confirmSpot: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("\(model.targetName ?? "Selection") · \(model.slot?.kind.type ?? "paint") changes from \(model.slotInk?.label ?? "spot") to \(model.ink.mode) · \(model.ink.label). The original plate will no longer apply to this slot.")
         }
         .sheet(isPresented: $removing) { deletion }
     }
@@ -111,7 +118,7 @@ struct LayoutSwatches: View {
                             Text("\(index + 1) · \(name.isEmpty ? "Unnamed artwork" : name)")
                         }
                     }
-                    Text(model.global ? "Saving updates every linked slot." : "Saving a local color will unlink these slots.")
+                    Text(model.global ? "Saving updates every linked slot." : "Saving applies the new color to every linked slot, then unlinks them.")
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
                     Text("No linked paint slots.").font(.caption).foregroundStyle(.secondary)
@@ -165,7 +172,9 @@ struct LayoutSwatches: View {
     @ViewBuilder private var selection: some View {
         @Bindable var edit = model
         Section("Selected Artwork") {
-            if model.artID != nil {
+            if model.styleLinked {
+                Text("This object follows a graphic style. Detach it in Symbols before applying local paint.")
+            } else if model.artID != nil {
                 Label(model.targetName ?? "Selected artwork", systemImage: "cursorarrow.click")
                 Text(model.global ? "Apply a linked swatch to this slot." : "Apply an independent copy to this slot.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -184,7 +193,13 @@ struct LayoutSwatches: View {
                     }
                     Text("Gradient stops use sRGB colors.").font(.caption)
                 }
-                Button(model.slot == nil ? "Add Fill" : "Apply Swatch") { model.apply() }
+                if let current = model.slotInk {
+                    Text("\(current.mode) · \(current.label) → \(model.ink.mode) · \(model.ink.label)")
+                        .font(.caption).textSelection(.enabled)
+                }
+                Button(model.slot == nil ? "Add Fill" : "Apply Swatch") {
+                    if model.replacesSlotSpot { replacingSlot = true } else { model.apply() }
+                }
                     .disabled(model.changed || model.current == nil)
             } else { Text("Select a single object in Layout to apply a swatch.").foregroundStyle(.secondary) }
         }
@@ -194,23 +209,33 @@ struct LayoutSwatches: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Delete \(model.current?.name ?? "swatch")?").font(.headline)
             if !model.linked.isEmpty {
+                Text("\(model.ink.mode) · \(model.ink.label)")
                 Text("Choose a replacement for \(model.linked.count) linked slots. Local colors unlink the slots.")
+                ScrollView {
+                    VStack(alignment: .leading) {
+                        ForEach(Array(model.linked.enumerated()), id: \.offset) { _, label in
+                            Text(label).font(.caption)
+                        }
+                    }
+                }.frame(maxHeight: 86)
                 Picker("Replace with", selection: $replacement) {
                     Text("Choose a swatch").tag("")
                     ForEach(model.swatches.filter { $0.id != model.selected }) { swatch in
-                        Text(swatch.name).tag(swatch.id)
+                        let value = LayoutInk(swatch.value)
+                        Text("\(swatch.name) · \(value.mode) · \(value.label) · \(swatch.global ? "Linked" : "Local")").tag(swatch.id)
                     }
                 }
             }
             HStack {
                 Spacer()
                 Button("Cancel") { removing = false }.keyboardShortcut(.cancelAction)
-                Button("Delete", role: .destructive) {
-                    model.remove(replaceWith: replacement.isEmpty ? nil : replacement)
+                let changesPlate = model.removalReplacesSpot(with: replacement)
+                Button(changesPlate ? "Replace Spot Ink and Delete" : "Delete", role: .destructive) {
+                    model.remove(replaceWith: replacement.isEmpty ? nil : replacement, confirmSpot: changesPlate)
                     removing = false
                 }.disabled(!model.linked.isEmpty && replacement.isEmpty)
             }
-        }.padding(20).frame(width: 370)
+        }.padding(20).frame(width: 440)
     }
 
     private var settings: some View {

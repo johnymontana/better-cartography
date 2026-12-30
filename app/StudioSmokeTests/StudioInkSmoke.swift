@@ -1,6 +1,7 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
 import CartoEngine
+import SwiftUI
 import XCTest
 @testable import BetterCartography
 
@@ -52,6 +53,17 @@ extension StudioSmokeTests {
         try await ui.settle()
         try doc.engine.savePackage(path: output.appending(path: "Inks.bcarto").path)
         try await ui.capture("ink")
+        func captureSheet(_ sheet: NSWindow, _ name: String) async throws {
+            try await ui.settle()
+            let shot = try await StudioWindowCapture.capture(sheet)
+            let data = try XCTUnwrap(shot.representation(using: .png, properties: [:]))
+            try data.write(to: output.appending(path: "studio-\(name).png"), options: .withoutOverwriting)
+            window.endSheet(sheet)
+            try await ui.settle()
+        }
+        let sheet = NSWindow(contentViewController: NSHostingController(rootView: LayoutSwatches(layout: m)))
+        window.beginSheet(sheet)
+        try await captureSheet(sheet, "ink-uses")
         let owner = doc.engine.documentLifecycleControl()
         let colors = LayoutColorModel(layout: m)
         let slot = try XCTUnwrap(colors.slot)
@@ -68,6 +80,8 @@ extension StudioSmokeTests {
         })
         try await ui.settle()
         try await ui.capture("ink-effect")
+        host.editArtworkEffects(nil)
+        try await captureSheet(try XCTUnwrap(window.attachedSheet), "ink-glow")
         try doc.engine.savePackage(path: output.appending(path: "Overprint.bcarto").path)
     }
 }

@@ -203,7 +203,7 @@ struct LayoutSymbolLibrary: View {
             }
         }
         Section("Graphic Styles") {
-            Text("\(selected.count) selected · Link follows future definition edits. Apply Copy keeps the appearance independent.")
+            Text("\(selected.count) selected · Link follows future definition edits. Apply Copy removes the style link. Global swatches stay linked.")
                 .font(.caption).foregroundStyle(.secondary)
             ForEach(library.graphicStyles) { entry in
                 VStack(alignment: .leading) {

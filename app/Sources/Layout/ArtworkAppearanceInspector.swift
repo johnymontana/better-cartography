@@ -79,6 +79,12 @@ struct ArtworkSlotDraft: Equatable {
         return type != "solid" || (!color.isEmpty && color != initialColor)
     }
 
+    func supportsInkOverprint(in slot: ArtworkAppearanceRecord.Slot) -> Bool {
+        guard type == "solid", !replacesPaint(in: slot), let paint = slot.paint.color else { return false }
+        let model = LayoutInk(paint).mode
+        return model == "Spot" || model == "CMYK"
+    }
+
     func patch(stroke: Bool) throws -> [String: Any] {
         func number(_ text: String, _ name: String) throws -> Double {
             guard let value = Double(text), value.isFinite else {
@@ -138,7 +144,11 @@ struct ArtworkAppearanceInspector: View {
 
     var body: some View {
         Section("Appearance · " + item.name) {
-            if let record {
+            if item.graphicStyle != nil {
+                Label("Linked graphic style", systemImage: "link")
+                Text("Edit the definition in Symbols, or detach this item there to change its local fill and stroke.")
+                    .font(.callout)
+            } else if let record {
                 if !record.slots.isEmpty {
                     Picker("Slot · bottom first", selection: $selected) {
                         ForEach(Array(record.slots.enumerated()), id: \.element.id) { i, slot in
@@ -172,8 +182,15 @@ struct ArtworkAppearanceInspector: View {
                         }
                     }
                     Toggle("Slot enabled", isOn: $draft.enabled)
-                    Toggle("Overprint", isOn: $draft.overprint)
-                        .help("Retain underlying inks on other plates. Review in Separations.")
+                    Toggle("Request overprint", isOn: $draft.overprint)
+                        .disabled(!draft.overprint && !draft.supportsInkOverprint(in: slot))
+                    if draft.supportsInkOverprint(in: slot) {
+                        Text("Check Separations. Isolated blend groups can knock out underlying inks.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text("PDF knocks out this paint. Only solid CMYK and spot inks can overprint.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     TextField("Slot opacity (0–1)", text: $draft.opacity)
                     Picker("Slot blend", selection: $draft.blend) {
                         ForEach(BlendModes.all, id: \.self) { Text(BlendModes.title($0)).tag($0) }
@@ -268,13 +285,16 @@ struct ArtworkAppearanceInspector: View {
         HStack {
             TextField("Angle (°)", text: $angle)
             Button("Set Angle") {
-                guard let a = Double(angle), a.isFinite,
-                      let x = Double(draft.x1), let y = Double(draft.y1),
-                      let endX = Double(draft.x2), let endY = Double(draft.y2),
-                      x.isFinite, y.isFinite, endX.isFinite, endY.isFinite else {
-                    failure = "Enter a finite gradient angle and start and end coordinates."
-                    return
+                @MainActor func finite(_ text: String, _ name: String) -> Double? {
+                    guard let value = Double(text), value.isFinite else {
+                        failure = "Enter a finite number for \(name)."
+                        return nil
+                    }
+                    return value
                 }
+                guard let a = finite(angle, "Angle"), let x = finite(draft.x1, "Start X"),
+                      let y = finite(draft.y1, "Start Y"), let endX = finite(draft.x2, "End X"),
+                      let endY = finite(draft.y2, "End Y") else { return }
                 failure = nil
                 let length = hypot(endX - x, endY - y), radians = a * .pi / 180
                 draft.x2 = String(x + length * cos(radians))
