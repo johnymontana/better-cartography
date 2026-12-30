@@ -8,6 +8,7 @@ import SwiftUI
 /// `label`, which the style editor commits as one `setStyleRules` call (one
 /// undo step). Help texts follow `engine/README.md`'s "Labels" table.
 struct LabelLayerEditor: View {
+    @Environment(\.inspectorPresentationContext) private var presentation
     @Binding var label: LabelSpec
     /// The engine's new label layer for this layer, if it gave one.
     let defaults: LabelSpec?
@@ -80,7 +81,7 @@ struct LabelLayerEditor: View {
                     Button("Use first nonblank name") {
                         label.text = .sql(LabelNameFallback.sql([preferred, abbreviated, language]))
                     }
-                    .disabled(!names.contains(preferred) ||
+                    .disabled(presentation?.hasPendingFields == true || !names.contains(preferred) ||
                         ![abbreviated, language].allSatisfy { $0.isEmpty || names.contains($0) })
                     .help("Replace the text expression with SQL for these columns in order. Blank and NULL names fall through.")
                 }
@@ -126,7 +127,7 @@ struct LabelLayerEditor: View {
 
     private var halo: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Toggle("Halo", isOn: hasHalo)
+            Toggle("Halo", isOn: hasHalo).disabled(presentation?.hasPendingFields == true)
                 .help("An outline around the glyphs that lifts them off the map")
             if label.halo != nil {
                 VStack(alignment: .leading, spacing: 8) {
@@ -184,6 +185,7 @@ struct LabelLayerEditor: View {
                     Text(kind.title).tag(kind)
                 }
             }
+            .disabled(presentation?.hasPendingFields == true)
             .help("Where labels go: by geometry (next to points, along lines, inside polygons), "
                 + "or as points, along lines or inside polygons whatever the geometry")
             Group {
