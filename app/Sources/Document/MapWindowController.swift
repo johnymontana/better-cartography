@@ -758,11 +758,12 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         return true
     }
     @IBAction func applyAssistantProposal(_ sender: Any?) {
-        guard acceptsAssistantProposalShortcut, let model = inspector?.document.proposalModel, model.canApply else { return }
+        guard acceptsAssistantProposalShortcut, let model = inspector?.document.proposalModel,
+              let review = model.review else { return }
         Task { [weak self] in
             guard let self, self.acceptsAssistantProposalShortcut,
                   self.inspector?.document.proposalModel === model, model.canApply else { return }
-            await model.apply()
+            await model.apply(review: review)
         }
     }
     @IBAction func toggleAssistantComparison(_ sender: Any?) {
