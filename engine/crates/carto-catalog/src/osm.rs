@@ -11,6 +11,89 @@ pub const DIGEST: &str = "38c281920dcf599754a1e58f399b88c35d18b40dff932bd4dd926a
 pub const BYTES: u64 = 3_255_783;
 pub const LOCAL: &str = "osm-local";
 
+/// The local release identifies the ordered files and their header facts.
+pub fn local_digest(assets: &[ResolvedAsset]) -> Result<String, serde_json::Error> {
+    use sha2::{Digest, Sha256};
+    Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(assets)?)))
+}
+
+/// Import consent alone does not establish publication rights. Only one
+/// exact local copy can use the reviewed regional edition's print terms.
+fn reviewed_local(
+    id: &str,
+    release: &Release,
+    licence: &Licence,
+    assets: &[ResolvedAsset],
+) -> Option<&'static DatasetDescriptor> {
+    let preset = id.strip_prefix("osm-local.")?;
+    if !matches!(preset, "trails" | "streets" | "water") {
+        return None;
+    }
+    let d = Catalog::bundled().describe(&format!("osm.liechtenstein-{preset}"))?;
+    let [pin] = d.pinned_assets.as_slice() else {
+        return None;
+    };
+    let Coverage::Bounds(bounds) = d.coverage else {
+        return None;
+    };
+    if pin.location != SOURCE
+        || pin.sha256.as_deref() != Some(DIGEST)
+        || pin.bytes != Some(BYTES)
+        || licence != &d.licence
+        || licence.status != LicenceStatus::Known
+        || !d.release.pinned
+        || !release.pinned
+        || release.date != d.release.date
+        || release.verified_on.is_some()
+        || assets.len() != 1
+    {
+        return None;
+    }
+    let mut local = pin.clone();
+    local.location = format!("urn:sha256:{DIGEST}");
+    local.last_modified = Some("2026-01-01T21:21:30Z".into());
+    local.bbox = Some(bounds);
+    (assets[0] == local && release.id == format!("pbf-{}", local_digest(assets).ok()?)).then_some(d)
+}
+
+pub(crate) fn reviewed_selection(d: &DatasetDescriptor) -> bool {
+    reviewed_local(&d.id, &d.release, &d.licence, &d.pinned_assets).is_some_and(|pin| {
+        d.id == format!("{LOCAL}.{}", d.product)
+            && d.coverage == pin.coverage
+            && d.credential == CredentialNeed::None
+            && d.service.is_none()
+            && d.attribution_required
+            && d.feature_key == pin.feature_key
+            && d.release.id.strip_prefix("pbf-") == d.source_location.strip_prefix("urn:sha256:")
+    })
+}
+
+pub(crate) fn reviewed_snapshot(s: &SourceSnapshot, catalog: &Catalog) -> bool {
+    let Some(d) = reviewed_local(&s.dataset_id, &s.release, &s.licence, &s.resolved_assets) else {
+        return false;
+    };
+    let Some(preset) = d.product.strip_prefix("liechtenstein-") else {
+        return false;
+    };
+    catalog.describe(&d.id) == Some(d)
+        && s.attribution == d.licence.attribution
+        && s.feature_key == d.feature_key
+        && s.credential == CredentialRef::None
+        && s.completeness == Completeness::Complete
+        && s.requested_detail == d.detail
+        && s.delivered_detail
+            .as_deref()
+            .is_some_and(|t| t.starts_with(&format!("OSM {preset} · ")))
+        && s.delivered_count.is_some()
+        && s.requested_area.is_canonical()
+        && s.class_legend.is_none()
+        && s.overture.is_none()
+        && s.imagery.is_none()
+        && s.ogc_imagery.is_none()
+        && s.survey.is_none()
+        && s.lookout.is_none()
+}
+
 #[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum OsmPreset {
@@ -185,7 +268,10 @@ pub fn review(request: OsmRequest) -> Result<OsmReview, CatalogError> {
 }
 
 #[cfg(test)]
-mod tests {
+mod tests;
+
+#[cfg(test)]
+mod cache_tests {
     use super::*;
     #[test]
     fn osm_cache_excludes_links_and_reports_whole_file_budget_and_border_risk() {

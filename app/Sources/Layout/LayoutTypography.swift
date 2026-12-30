@@ -26,7 +26,10 @@ struct TypographyRecord: Decodable {
             let kind: [String: JSONValue]
         }
         struct StyleLink: Decodable { let id, name: String }
-        struct Layout: Decodable { let overset: Bool; let line_count, visible_line_count: Int }
+        struct Layout: Decodable {
+            let overset: Bool
+            let line_count, visible_line_count, glyph_count, visible_glyph_count: Int
+        }
         let node: Node
         let layout: Layout
         let selection: Selection
@@ -114,6 +117,7 @@ extension LayoutWorkspaceModel {
         // A host refresh invalidates the inspection cache. Only a changed revision, selection or
         // document invalidates the editor's target, including an open style library sheet.
         let target = TypographyTarget(key: "\(scope)#\(record.revision)", owner: owner, record: record, fromEditor: range != nil)
+        textDraft?.followFrame(target)
         cachedTypography = (cacheKey, target)
         return target
     }
