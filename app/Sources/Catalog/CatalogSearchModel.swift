@@ -313,7 +313,7 @@ final class CatalogSearchModel {
     }
 
     var canAdd: Bool {
-        guard let plan, planError == nil, !isPlanning, plan.acquirable, plan.blockers.isEmpty else { return false }
+        guard collection != .projectFolder, let plan, planError == nil, !isPlanning, plan.acquirable, plan.blockers.isEmpty else { return false }
         return launcher.availability == .available
     }
 
@@ -330,10 +330,28 @@ final class CatalogSearchModel {
 
     // MARK: Inspections
 
-    /// A sidebar collection: browse all of it (the search words are
-    /// cleared, so a collection is never emptied by an earlier query), then
-    /// select its first dataset as the engine ordered them.
+    /// Local inspection temporarily covers the current provider plan.
+    private var beforeProjectFolder: CatalogCollection?
+
+    func leaveProjectFolder() {
+        guard collection == .projectFolder else { return }
+        collection = beforeProjectFolder ?? .suggested
+        beforeProjectFolder = nil
+    }
+
+    /// Browse a new provider collection without earlier search filters.
+    /// Project Folder can restore the previous collection with its inputs.
     func browse(_ collection: CatalogCollection) {
+        if collection == .projectFolder {
+            if self.collection != .projectFolder { beforeProjectFolder = self.collection }
+            self.collection = collection
+            return
+        }
+        if self.collection == .projectFolder, collection == beforeProjectFolder {
+            leaveProjectFolder()
+            return
+        }
+        beforeProjectFolder = nil
         self.collection = collection
         manualCollection = collection != .suggested
         filters.datasetIds = []; filters.role = nil
@@ -368,6 +386,10 @@ final class CatalogSearchModel {
                   self.visibleHits.contains(where: { $0.datasetId == id }) else { return }
             self.select(id)
         }
+    }
+
+    func searchIfNeeded() {
+        if page == nil, !isSearching, !showingLibrary { search() }
     }
 
     func search() {
@@ -553,7 +575,7 @@ final class CatalogSearchModel {
     }
 
     func replan() {
-        guard selectedDatasetId != nil else { return }
+        guard !restoringInputs, selectedDatasetId != nil else { return }
         // A changed input invalidates Add and retry actions synchronously.
         // Ignore any older reply even before the replacement task starts.
         planSequence &+= 1
@@ -601,15 +623,54 @@ final class CatalogSearchModel {
         guard canAdd, let planJSON, let plan else { return nil }
         do {
             addError = nil
-            let jobID = try launcher.run(planJson: planJSON, planId: plan.planId)
+            let id = try launcher.run(planJson: planJSON, planId: plan.planId)
+            let inputs = Review(dataset: plan.datasetId, area: plan.area.reviewArea, name: layerName,
+                                clip: clip, rule: areaRule, imagery: imagery, ogc: ogcImagery,
+                                collection: collection, query: query, category: categoryWords)
+            document.studioActivity.remember(.dataset(inputs), for: id)
             if let source = workflowSource {
                 document.activeChat?.workflowAdded(source.id, proposalID: source.proposalID,
-                    plan: plan, jobID: jobID, document: document)
+                    plan: plan, jobID: id, document: document)
             }
-            return jobID
+            return id
         }
         catch { addError = CatalogText.message(error); return nil }
     }
+
+    struct Review {
+        let dataset: String
+        let area: CatalogAreaKind
+        let name: String?
+        let clip: Bool
+        let rule: CatalogAreaRule
+        let imagery: CatalogImageryRequest
+        let ogc: CatalogOgcImageryRequest
+        let collection: CatalogCollection
+        let query: String
+        let category: String
+    }
+
+    /// Return to the original inputs. A fresh inspection is mandatory, and
+    /// never sends a request to a provider or automatically presses Add.
+    func review(_ inputs: Review) {
+        cancelSceneSearch()
+        select(nil)
+        collection = inputs.collection
+        query = inputs.query
+        categoryWords = inputs.category
+        areaKind = inputs.area
+        clip = inputs.clip
+        areaRule = inputs.rule
+        search()
+        select(inputs.dataset)
+        restoringInputs = true
+        layerName = inputs.name
+        imagery = inputs.imagery
+        ogcImagery = inputs.ogc
+        restoringInputs = false
+    }
+
+    @ObservationIgnored private var restoringInputs = false
 
     /// Resume is a new user action bound to the displayed plan and paused
     /// job. A stale reply must never turn into an ordinary Add.
