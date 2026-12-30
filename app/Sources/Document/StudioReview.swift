@@ -101,7 +101,7 @@ struct StudioReview: View {
                                     .help("Switch between document and output preview")
                             }
                         }.padding(12)
-                        LayoutProofInspector(proof: document.proof, review: session)
+                        StudioPrintInspector(model: model, session: session)
                     }
                     .frame(width: 298).background(.bar)
                 }
@@ -156,7 +156,7 @@ struct StudioReview: View {
             Spacer(minLength: 6)
             ViewThatFits(in: .horizontal) {
                 Text(detail).fixedSize().foregroundStyle(.secondary)
-                Text("Read-only").fixedSize()
+                Text(session.printReview ? "Preview" : "Read-only").fixedSize()
             }
             if session.pageID == nil && pageError == nil {
                 Button("Create Page…") { creating = true }
@@ -213,7 +213,7 @@ struct StudioReview: View {
 
     private var detail: String {
         if let page {
-            return "\(model.unit.label(page.width)) × \(model.unit.label(page.height)) · \(model.unit.label(page.bleedPt)) bleed · Read-only"
+            return "\(model.unit.label(page.width)) × \(model.unit.label(page.height)) · \(model.unit.label(page.bleedPt)) bleed · \(session.printReview ? "Preview" : "Read-only")"
         }
         if pageError != nil { return "Pages unavailable · Reopen the document to retry" }
         if session.pageID != nil { return "Sheet unavailable · Choose a different sheet" }
