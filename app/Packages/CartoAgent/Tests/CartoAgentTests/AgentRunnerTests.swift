@@ -886,6 +886,24 @@ struct AgentRunnerTests {
         #expect(events.allSatisfy { $0.runID == secondID && $0.documentID == second.host.documentID() })
     }
 
+    @Test func interruptedProposalCannotResumeAsAnUnrestrictedGoal() async throws {
+        let fixture = try await Self.harness([])
+        let conversation = try fixture.store.createConversation(title: "Recovered review")
+        for restricted in [false, true] {
+            let id = try fixture.store.beginRun(conversationID: conversation, model: Fixtures.textIdentity,
+                goal: "Make this trail easier to read", baseRevision: 2, requiresFreshReview: restricted)
+            try fixture.store.endRun(id, state: .interrupted, finalRevision: 2, transcript: nil)
+            #expect(fixture.store.allowsGenericResume(id) == !restricted)
+            guard restricted else { continue }
+            let runner = AgentRunner(documentID: fixture.host.documentID(), host: fixture.host,
+                coordinator: fixture.coordinator, store: fixture.store, conversationID: conversation)
+            ConversationFixtureScope.current?.track(runner, coordinator: fixture.coordinator)
+            await #expect(throws: AgentRunnerError.recoveryRequiresInspection) {
+                _ = try await runner.resume(interruptedRunID: id, profile: Self.profile, explicitlyRequested: true)
+            }
+        }
+    }
+
     @Test func explicitResumeRejectsRecoveredUnknownEffects() async throws {
         let fixture = try await Self.harness([])
         let conversation = try fixture.store.createConversation(title: "Recovered")

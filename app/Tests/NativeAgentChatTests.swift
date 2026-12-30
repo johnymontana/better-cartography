@@ -263,6 +263,14 @@ struct NativeAgentChatTests {
     }
 
     @Test func reprepareRunsTheTrustedGoalAgainAndReadsTheActualManualWidth() async throws {
+        try await repeatWidth(sameProperty: true)
+    }
+
+    @Test func reprepareKeepsOtherInkAndManualLabelThroughApplyAndUndo() async throws {
+        try await repeatWidth(sameProperty: false)
+    }
+
+    private func repeatWidth(sameProperty: Bool) async throws {
         let root = try directory()
         let document = MapDocument(); defer { document.close() }
         let defaultsName = "ProposalReprepareScope-\(UUID())"
@@ -276,12 +284,13 @@ struct NativeAgentChatTests {
         document.state.refresh(from: document.engine)
         let originalRevision = document.engine.revision()
         func proposal(_ id: String, revision: UInt64) -> String {
-            JSONValue.object(["operation_id": .string(id), "title": .string("Readable trail"),
+            var fields: [String: JSONValue] = ["layer_id": .string(layer), "width": .number(2)]
+            if !sameProperty && id == "original-width" { fields["stroke"] = .string("#0050b4") }
+            return JSONValue.object(["operation_id": .string(id), "title": .string("Readable trail"),
                 "rationale": .string("Compare a stronger stroke before applying."), "base_revision": .integer(Int64(revision)),
                 // The real SDK schema represents this nested free-form value as JSON text;
                 // ArgumentNormalizer still decodes it before the engine validates the step.
-                "steps": .array([.object(["operation": .string("style.simple.set"), "arguments": .string(JSONValue.object([
-                    "layer_id": .string(layer), "width": .number(2)]).jsonText)])])]).jsonText
+                "steps": .array([.object(["operation": .string("style.simple.set"), "arguments": .string(JSONValue.object(fields).jsonText)])])]).jsonText
         }
         let chat = try await model(document: document, root: root.appendingPathComponent("history"), script: [
             FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
@@ -289,7 +298,7 @@ struct NativeAgentChatTests {
             FakeTurn(steps: [.toolCall(name: "agent_proposal_begin", argumentsJSON: proposal("original-width", revision: originalRevision))]),
             FakeTurn(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"style_labels","reason":"Read style.simple.get for the original trail before proposing"}"#)]),
             FakeTurn(steps: [.toolCall(name: "style_simple_get", argumentsJSON: JSONValue.object(["layer_id": .string(layer)]).jsonText)]),
-            FakeTurn(steps: [.toolCall(name: "agent_proposal_begin", argumentsJSON: proposal("current-width", revision: originalRevision + 1))]),
+            FakeTurn(steps: [.toolCall(name: "agent_proposal_begin", argumentsJSON: proposal("current-width", revision: originalRevision + (sameProperty ? 1 : 2)))]),
         ], settings: settings)
         #expect(document.installChatPresentationForTesting(chat))
         let goal = "Make this trail easier to read"
@@ -298,12 +307,22 @@ struct NativeAgentChatTests {
         let oldContext = try #require(document.proposalModel.requestContext)
         #expect(oldContext.humanRequest == goal && oldContext.targetLayerIDs == [layer])
         #expect(document.engine.revision() == originalRevision)
+        document.proposalModel.hideCard()
+        let ink = sameProperty ? UInt8(0) : 117
+        let width = sameProperty ? 1.4 : 1.0
         document.undoManager?.beginUndoGrouping()
-        #expect(document.performEngineEdit("Manual stroke width") {
+        #expect(document.performEngineEdit("Manual stroke") {
             try $0.setSimpleStyle(layerId: layer, style: .init(
-                fill: nil, stroke: .init(r: 0, g: 80, b: 180, a: 255), strokeWidth: 1.4))
+                fill: nil, stroke: .init(r: ink, g: 80, b: 180, a: 255), strokeWidth: width))
         })
+        if !sameProperty {
+            #expect(document.performEngineEdit("Place label") {
+                try $0.setLabelOverride(layerId: layer, featureId: 0, labelOverride:
+                    LabelOverride(position: MapPoint(x: 0.4, y: 0.7), rotationDeg: nil, hidden: false, text: "River"))
+            })
+        }
         document.undoManager?.endUndoGrouping()
+        document.proposalModel.showCard()
         document.proposalModel.refreshStatus()
         try await eventually { !document.proposalModel.isBusy && document.proposalModel.isOutOfDate }
         let manualProject = try document.engine.projectJson()
@@ -311,17 +330,41 @@ struct NativeAgentChatTests {
             argumentsJson: JSONValue.object(["layer_id": .string(layer)]).jsonText, expectedRevision: nil, idempotencyKey: nil))
         guard case .success(_, let actualStyle, _) = style else { Issue.record("Actual current style read failed"); return }
         chat.composer = "Unrelated latest composer text"
-        await document.proposalModel.reprepare()
+        let prior = try #require(document.proposalModel.refreshReview)
+        document.proposalModel.refreshStatus()
+        try await eventually { !document.proposalModel.isBusy }
+        await document.proposalModel.reprepare(confirming: prior)
+        #expect(!chat.busy && document.proposalModel.record?.operationID == "original-width")
+        let review = try #require(document.proposalModel.refreshReview)
+        #expect(review.requiresDecision == sameProperty, "\(review.summary)")
+        if sameProperty {
+            await document.proposalModel.reprepare()
+            #expect(document.proposalModel.record?.operationID == "original-width" && !chat.busy)
+        }
+        await document.proposalModel.reprepare(confirming: sameProperty ? review : nil)
         try await eventually(model: chat) { !chat.busy && document.proposalModel.record?.operationID == "current-width" && document.proposalModel.hasComparison }
         let current = try #require(document.proposalModel.record)
         let context = try #require(document.proposalModel.requestContext)
         #expect(context.humanRequest == goal && context.targetLayerIDs == [layer] && context.runID != oldContext.runID)
-        #expect(current.baseRevision == originalRevision + 1 && current.steps.first?.before == actualStyle)
+        #expect(current.baseRevision == review.revision && current.steps.first?.before == actualStyle)
         #expect(chat.rows.contains { $0.kind == .verified && $0.runID == context.runID && $0.text.contains("style.simple.get") })
-        #expect(try document.engine.simpleStyle(layerId: layer)?.strokeWidth == 1.4)
+        #expect(try document.engine.simpleStyle(layerId: layer)?.strokeWidth == width)
         #expect(try document.engine.projectJson() == manualProject, "both fresh runs stage without applying")
-        #expect(document.undoManager?.undoActionName == "Manual stroke width")
-        await document.proposalModel.discard()
+        if sameProperty {
+            #expect(document.undoManager?.undoActionName == "Manual stroke")
+            await document.proposalModel.discard()
+        } else {
+            let labels = try document.engine.labelOverrides(layerId: layer)
+            #expect(labels.count == 1)
+            await document.proposalModel.apply()
+            let applied = try #require(try document.engine.simpleStyle(layerId: layer))
+            #expect(applied.strokeWidth == 2 && applied.stroke?.r == ink)
+            #expect(try document.engine.labelOverrides(layerId: layer) == labels)
+            document.undoManager?.undo()
+            let restored = try #require(try document.engine.simpleStyle(layerId: layer))
+            #expect(restored.strokeWidth == 1 && restored.stroke?.r == ink)
+            #expect(try document.engine.labelOverrides(layerId: layer) == labels)
+        }
     }
 
     /// #504 must deliver the actual Agent-origin commit to dirty/Undo state;

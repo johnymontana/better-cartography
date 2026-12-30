@@ -226,7 +226,12 @@ public actor AgentRunner {
         let model = ModelIdentity(reference: reference, runtime: "awaiting local provider")
         let id: UUID
         let userEvent: Int64
-        do { id = try store.beginRun(conversationID: conversationID, model: model, goal: goal, baseRevision: revision) }
+        let requiresFreshReview: Bool
+        if case .design(_, .some) = workflowStep { requiresFreshReview = true } else { requiresFreshReview = false }
+        do {
+            id = try store.beginRun(conversationID: conversationID, model: model, goal: goal,
+                                    baseRevision: revision, requiresFreshReview: requiresFreshReview)
+        }
         catch {
             // Persistence can fail after the actual host control was minted.
             // Revoke that admission before dropping preparation bookkeeping.
@@ -693,7 +698,8 @@ public actor AgentRunner {
         guard explicitlyRequested else { throw AgentRunnerError.explicitResumeRequired }
         guard let record = store.run(interruptedRunID), record.conversationID == conversationID,
               record.state == .interrupted else { throw AgentRunnerError.noRun }
-        guard !store.effects(runID: interruptedRunID).contains(where: {
+        guard store.allowsGenericResume(interruptedRunID),
+              !store.effects(runID: interruptedRunID).contains(where: {
             $0.status == .unknown || $0.flags.contains(EffectFlag.requiresInspection)
         }) else { throw AgentRunnerError.recoveryRequiresInspection }
         return try await begin(goal: record.goal ?? store.goal(conversationID: conversationID) ?? "Resume the interrupted request.",

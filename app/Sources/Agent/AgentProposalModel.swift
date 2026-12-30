@@ -11,7 +11,8 @@ struct AgentProposalRecord: Decodable, Sendable, Equatable {
         let before: JSONValue
         let after: JSONValue?
         let layerID: String?
-        enum CodingKeys: String, CodingKey { case operation, path, before, after; case layerID = "layer_id" }
+        var arguments: JSONValue? = nil
+        enum CodingKeys: String, CodingKey { case operation, path, before, after, arguments; case layerID = "layer_id" }
     }
     let operationID: String
     let title: String
@@ -128,6 +129,7 @@ final class AgentProposalModel {
     private(set) var isBusy = false
     private(set) var message: String?
     private var lastApplyFailure: String?
+    private(set) var refreshReview: ProposalRefreshReview?
     private var lockObservation: NSKeyValueObservation?
     private(set) var locked = false
     var isCardVisible = false {
@@ -237,7 +239,7 @@ final class AgentProposalModel {
     func hideCard() { isCardVisible = false }
     func invalidate() {
         request = UUID(); control?.stop(); control = nil; task?.cancel(); task = nil
-        lastApplyFailure = nil
+        lastApplyFailure = nil; refreshReview = nil
         record = nil; status = nil; requestContext = nil; beforeImage = nil; afterImage = nil; alternativeImage = nil
         isCardVisible = false; isBusy = false; applying = false; message = nil; requiredTargetsMismatch = false; revertRequests = [:]
     }
@@ -255,7 +257,7 @@ final class AgentProposalModel {
         control?.stop(); control = nil; task?.cancel(); task = nil; request = UUID()
         // The retired task cannot clear busy after its request token changes.
         // Reset that presentation ownership before starting the accepted refresh.
-        isBusy = false; applying = false; lastApplyFailure = nil
+        isBusy = false; applying = false; lastApplyFailure = nil; refreshReview = nil
         selectedVariant = "A"
         record = next; status = nil; incarnation = lifecycle.incarnationId(); showingAfter = true; isCardVisible = true
         beforeImage = nil; afterImage = nil; alternativeImage = nil; message = nil; revertRequests = [:]
@@ -290,7 +292,11 @@ final class AgentProposalModel {
     private func adopt(_ next: AgentProposalStatus) {
         status = next; record = next.record
         if requiredTargetsMismatch { return }
-        message = next.reason ?? lastApplyFailure
+        refreshReview = nil
+        if next.validity == "out_of_date", hasProposal, let document, requestContext != nil {
+            refreshReview = ProposalRefreshReview(status: next, engine: document.engine)
+        }
+        message = refreshReview?.summary ?? next.reason ?? lastApplyFailure
         if next.validity != "current" || next.record.state != "previewing" { beforeImage = nil; afterImage = nil; alternativeImage = nil }
     }
     func refreshStatus() {
@@ -477,8 +483,18 @@ final class AgentProposalModel {
             } else { message = Self.description(outcome) }
         } catch { if isCurrent(token, id) { isBusy = false; message = error.localizedDescription } }
     }
-    func reprepare() async {
+    func reprepare(confirming confirmed: ProposalRefreshReview? = nil) async {
         guard !isBusy, hasProposal, let document, let context = requestContext else { message = "The original human request is unavailable. Discard and send a fresh request."; return }
+        guard isCardVisible, !requiredTargetsMismatch, let original = record, let status else { message = "Review the original request and targets in Chat."; return }
+        let revision = status.currentRevision
+        guard status.record.operationID == original.operationID,
+              revision == document.engine.revision(), !document.hasRegisteredDrafts else {
+            message = "Finish manual edits and review the current map first."
+            if !document.hasRegisteredDrafts { refreshStatus() }
+            return
+        }
+        guard confirmed == nil || confirmed == refreshReview else { return }
+        if let review = refreshReview, review.requiresDecision, confirmed != review { return }
         let token = request; let id = record?.operationID ?? ""
         guard isCurrent(token, id), context.documentID == record?.documentID, context.incarnation == incarnation,
               !context.humanRequest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { invalidate(); return }
@@ -493,12 +509,20 @@ final class AgentProposalModel {
               Set(context.targetLayerIDs).isSubset(of: ids) else {
             message = record?.isLayout == true ? "Original page objects are unavailable. Clarify the targets in Chat." : "Original target layers are deleted or ambiguous. Keep current and clarify the targets in Chat."; return
         }
+        guard let replay = status.validity == "out_of_date" ? refreshReview?.replay : original.replay else {
+            message = refreshReview?.summary ?? "Review the original request and targets in Chat."
+            return
+        }
         guard document.chatModel.canReprepareProposal else { message = "Finish or Stop the current Chat run before Re-prepare."; return }
         await discard() // This explicit button authorizes retiring the old candidate.
         guard record == nil, !document.engine.documentLifecycleControl().isClosed(),
               document.engine.documentLifecycleControl().documentId() == context.documentID,
               document.engine.documentLifecycleControl().incarnationId() == context.incarnation else { return }
-        document.chatModel.reprepareProposal(context)
+        guard document.engine.revision() == revision, !document.hasRegisteredDrafts else {
+            document.chatModel.reportReprepareChange()
+            return
+        }
+        document.chatModel.reprepareProposal(context, revision: revision, replay: replay)
     }
     private static func description(_ outcome: Outcome) -> String {
         switch outcome {

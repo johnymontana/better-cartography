@@ -670,6 +670,53 @@ extension AgentProposalTests {
         #expect(!model.requiredTargetsMismatch)
     }
 
+    @Test func refreshRequiresTheSameRuleAndOnlyTheReviewedWidth() throws {
+        func style(_ width: Double, filter: String = "kind = 1", ink: String = "#112233") throws -> JSONValue {
+            try JSONValue.parse("""
+                {"rules":[{"filter":"\(filter)","symbol":{"layers":[{"type":"stroke","width":\(width),"color":"\(ink)"}]}}]}
+                """)
+        }
+        let before = try style(1), after = try style(1.2)
+        let newInk = try style(1, ink: "#224466")
+        #expect(ProposalRefreshReview.widths(before: before, after: after, current: newInk)?.target == 1.2)
+        let changed = try style(1, filter: "kind = 2")
+        #expect(ProposalRefreshReview.widths(before: before, after: after, current: changed) == nil)
+        let missing = try JSONValue.parse(#"{"rules":[{"symbol":{"layers":[]}}]}"#)
+        #expect(ProposalRefreshReview.widths(before: before, after: after, current: missing) == nil)
+        let mixed = try style(1.2, ink: "#224466")
+        #expect(ProposalRefreshReview.widths(before: before, after: mixed, current: newInk) == nil)
+    }
+
+    @Test func removingTheOriginalLayerCannotReprepareAgainstItsReplacement() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let completion = try stageCompletion(document, layer: layer, id: "removed-target")
+        let incarnation = document.engine.documentLifecycleControl().incarnationId()
+        let request = ProposalRequestContext(humanRequest: "Make this trail lighter", runID: completion.key.runID,
+            documentID: document.engine.documentId(), incarnation: incarnation, targetLayerIDs: [layer])
+        let model = document.proposalModel
+        model.accept(completion, expectedIncarnation: incarnation, context: request)
+        try await settle(model)
+        model.hideCard()
+        let undo = try #require(document.undoManager)
+        undo.beginUndoGrouping()
+        defer { undo.endUndoGrouping() }
+        try document.engine.removeLayer(id: layer)
+        let other = try document.engine.importVector(path: directory.appendingPathComponent("trail.geojson").path,
+                                                      name: "trail")
+        #expect(other.id != layer)
+        document.state.refresh(from: document.engine)
+        document.state.selectedLayerIDs = [other.id]
+        let project = try document.engine.projectJson()
+        model.showCard()
+        try await settle(model)
+        await model.reprepare(confirming: model.refreshReview)
+        #expect(model.message?.contains("deleted") == true)
+        #expect(!model.canApply && model.record?.operationID == "removed-target")
+        #expect(try document.engine.projectJson() == project && !document.chatModel.busy)
+        await model.discard()
+    }
+
     @Test func capturedHumanContextKeepsStableTargetsAndRejectsForeignRunAndIncarnation() async throws {
         let (document, layer, directory) = try fixture()
         defer { document.close(); try? FileManager.default.removeItem(at: directory) }

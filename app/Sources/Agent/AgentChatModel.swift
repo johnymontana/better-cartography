@@ -320,18 +320,26 @@ final class AgentChatModel {
     }
 
     var canReprepareProposal: Bool { !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight }
-    func reprepareProposal(_ context: ProposalRequestContext) {
+    func reportReprepareChange() {
+        unavailable = "The map changed again. Check the current selection and request a fresh preview."
+    }
+
+    func reprepareProposal(_ context: ProposalRequestContext, revision: UInt64, replay: ProposalReplay) {
         guard canReprepareProposal, backend.documentID == context.documentID,
               backend.incarnation?.uuidString.lowercased() == context.incarnation else { return }
         let layout = context.targetLayerIDs.contains { $0.hasPrefix("art:") || $0.hasPrefix("setup:") }
         let kind = layout ? "artwork or page IDs (prefix before the colon identifies the type)" : "layer IDs"
-        let goal = "Re-prepare this original user request using current reads and ONLY these original \(kind): \(context.targetLayerIDs.joined(separator: ", ")). If any target is unavailable or ambiguous, ask the user. Stage a fresh unapplied proposal. Original user request: \(context.humanRequest)"
-        beginAction(goal: goal, recovery: nil, proposalContext: context)
+        let values = JSONValue.array(replay.steps).jsonText
+        let other = replay.alternative.map { " Alternative steps: " + JSONValue.array($0).jsonText } ?? ""
+        let goal = "Re-prepare this original user request using current reads and ONLY these original \(kind): \(context.targetLayerIDs.joined(separator: ", ")). If any target is unavailable or ambiguous, ask the user. Use a new operation_id distinct from \(replay.previousID) and base_revision \(revision). Stage a fresh unapplied proposal with exactly these operations, targets and values. Steps: \(values)\(other) Original user request: \(context.humanRequest)"
+        beginAction(goal: goal, recovery: nil, attachSelection: false, proposalContext: context,
+                    replay: .design(revision: revision, replay: replay))
     }
 
     private func beginAction(goal: String, recovery: UUID?, attachSelection: Bool = true,
                              proposalContext: ProposalRequestContext? = nil, step: WorkflowRunStep? = nil,
-                             subject: StudioAskSubject? = nil, draft: String? = nil) {
+                             subject: StudioAskSubject? = nil, draft: String? = nil,
+                             replay: WorkflowRunStep? = nil) {
         guard bindingIsCurrent else { refreshBinding(); return }
         if let step {
             workflow?.begin(step)
@@ -408,7 +416,7 @@ final class AgentChatModel {
                 if let recovery { _ = try await prepared.resume(interruptedRunID: recovery, profile: profile, explicitlyRequested: true) }
                 else {
                     _ = try await prepared.start(goal: goal, profile: profile, history: history,
-                                                 skillFocus: attachSelection ? backend.skillFocus : [], workflowStep: step,
+                                                 skillFocus: attachSelection ? backend.skillFocus : [], workflowStep: replay ?? step,
                                                  requestSelection: selectionBoundary)
                 }
             } catch {
@@ -801,7 +809,7 @@ final class AgentChatModel {
         }
         if let error = error as? AgentRunnerError {
             switch error {
-            case .recoveryRequiresInspection: return "Earlier work has an unknown or prepared effect. Inspect the map and Conversation History before resuming; nothing was replayed."
+            case .recoveryRequiresInspection: return "This run needs a fresh review and nothing was replayed. Inspect the map and Conversation History before continuing."
             case .wrongDocument: return "The map was replaced. Start a fresh run for the current map."
             case .busy: return "The previous run is still finishing. Wait for its actual result before starting another."
             default: return "The run cannot continue in its current state. Inspect its activity and try a fresh run."

@@ -7,6 +7,7 @@ import SwiftUI
 struct AgentProposalOverlay: View {
     @Bindable var model: AgentProposalModel
     var bottomInset: CGFloat = 0
+    @State private var confirming: ProposalRefreshReview?
     var body: some View {
         if model.hasCard {
             ZStack(alignment: .bottomTrailing) {
@@ -85,7 +86,24 @@ struct AgentProposalOverlay: View {
                             HStack {
                                 if model.hasProposal {
                                     Button("Discard") { Task { await model.discard() } }.disabled(model.isBusy)
-                                    Button("Re-prepare") { Task { await model.reprepare() } }.disabled(model.isBusy)
+                                    Button("Re-prepare") {
+                                        if let review = model.refreshReview, review.requiresDecision {
+                                            confirming = review
+                                        } else {
+                                            let review = model.refreshReview
+                                            Task { await model.reprepare(confirming: review) }
+                                        }
+                                    }
+                                    .disabled(model.isBusy || model.requiredTargetsMismatch ||
+                                              (model.isOutOfDate && model.refreshReview?.replay == nil))
+                                    .confirmationDialog("Review the changes", isPresented: Binding(
+                                        get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+                                        presenting: confirming) { review in
+                                            Button("Prepare Another Preview") {
+                                                Task { await model.reprepare(confirming: review) }
+                                            }
+                                            Button("Keep My Edit", role: .cancel) {}
+                                        } message: { review in Text(review.summary) }
                                     if !model.hasComparison && !model.isOutOfDate {
                                         Button("Retry preview") { model.refreshStatus() }.disabled(model.isBusy)
                                     }
