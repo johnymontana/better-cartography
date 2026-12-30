@@ -14,8 +14,12 @@ struct ModelManagerSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if model.isFirstRun { firstRun }
-            Text("Local Models").font(.headline)
-            Text("Models run on this Mac only. Every file is checked against the app’s catalog before a model can be used.")
+            HStack(spacing: 12) {
+                LocalProfileSummary(status: model.snapshot?.readiness ?? .checking)
+                Spacer()
+                Button("Check Again") { model.reload() }
+            }
+            Text("Models run on this Mac. Install asks for confirmation before downloading. Import Bundle uses local files.")
                 .font(.callout).foregroundStyle(.secondary)
             if let unavailable = model.unavailable {
                 Label(unavailable, systemImage: "exclamationmark.triangle")
@@ -48,11 +52,13 @@ struct ModelManagerSheet: View {
                 }
                 HStack {
                     Button("Use Apple’s On-Device Model") { model.chooseSystemModel() }
-                    ForEach(model.profiles.filter { $0.textEntryID != nil || $0.visionEntryID != nil }) { profile in
-                        Button(profile.blockingEntryIDs.isEmpty ? "Use \(profile.name)" : "Install \(profile.name)…") {
-                            controller.confirmProfile(profile)
+                    Menu("Other Local Profiles") {
+                        ForEach(model.profiles.filter { $0.textEntryID != nil || $0.visionEntryID != nil }) { profile in
+                            Button(profile.blockingEntryIDs.isEmpty ? "Use \(profile.name)" : "Install \(profile.name)…") {
+                                controller.confirmProfile(profile)
+                            }
                         }
-                    }
+                    }.fixedSize()
                     Spacer()
                     Button("Continue Without a Model") { model.continueWithoutModel() }
                 }.disabled(model.selectingSystemProfile)
@@ -67,16 +73,11 @@ struct ModelManagerSheet: View {
 
     private var table: some View {
         Table(model.rows, selection: $model.selection) {
-            TableColumn("Model", value: \.name)
+            TableColumn("Model", value: \.name).width(min: 215, ideal: 280)
             TableColumn("Role", value: \.role).width(50)
             TableColumn("Size") { Text(ModelManagerModel.sizeText($0.totalBytes)) }.width(70)
             TableColumn("Licence", value: \.licenceSPDX).width(80)
             TableColumn("State") { row in stateCell(row) }.width(min: 160, ideal: 200)
-            TableColumn("Download") { timing($0) { $0.downloadMs } }.width(80)
-            TableColumn("Verify") { timing($0) { $0.verificationMs } }.width(80)
-            TableColumn("Cold load") { timing($0) { $0.coldLoadMs } }.width(80)
-            TableColumn("Shaders") { timing($0, help: ModelManagerModel.shaderHelp) { $0.shaderCompileMs } }.width(80)
-            TableColumn("Warm reply") { timing($0) { $0.warmResponseMs } }.width(80)
         }
         .frame(minHeight: 130)
         .accessibilityLabel("Models in the catalog")
@@ -115,6 +116,22 @@ struct ModelManagerSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("\(row.repo) @ \(row.commit.prefix(12))").font(.caption.monospaced()).textSelection(.enabled)
                 Text(ModelManagerModel.licenceNotice(spdx: row.licenceSPDX, files: row.licenceFiles)).font(.caption)
+                if ModelManagerModel.timings(row.state) != nil {
+                    HStack(spacing: 12) {
+                        Group {
+                            Text("Download")
+                            timing(row) { $0.downloadMs }
+                            Text("Verify")
+                            timing(row) { $0.verificationMs }
+                            Text("Cold load")
+                            timing(row) { $0.coldLoadMs }
+                            Text("Shaders")
+                            timing(row, help: ModelManagerModel.shaderHelp) { $0.shaderCompileMs }
+                            Text("Warm reply")
+                            timing(row) { $0.warmResponseMs }
+                        }
+                    }.font(.caption).monospacedDigit()
+                }
                 if let measuredOn = ModelManagerModel.timings(row.state)?.measuredOn {
                     Text("Cold load, shaders and warm reply measured on \(measuredOn).").font(.caption).foregroundStyle(.secondary)
                 }
@@ -130,25 +147,30 @@ struct ModelManagerSheet: View {
     private var profilePicker: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Picker("Profile", selection: Binding(get: { model.snapshot?.selectedProfileID ?? "" },
+                Picker("Profile", selection: Binding(get: {
+                    guard let snapshot = model.snapshot, snapshot.profileChosen,
+                          snapshot.profileProblem == nil, model.selectedProfile != nil else { return "" }
+                    return snapshot.selectedProfileID ?? ""
+                },
                                                      set: { id in Task { await model.select(profile: id) } })) {
+                    Text("Choose a profile…").tag("").disabled(true)
                     ForEach(model.profiles) { profile in
                         Text(profile.name + (profile.recommended ? " (recommended)" : "")).tag(profile.id)
                             .disabled(!profile.selectable)
                     }
                 }.disabled(model.selectingSystemProfile)
                 .fixedSize()
-                if model.snapshot?.profileChosen == false {
-                    Text("Default candidate; not chosen yet.").font(.caption).foregroundStyle(.secondary)
+                if model.snapshot?.profileChosen == false, let candidate = model.selectedProfile {
+                    Text("Suggested · " + candidate.name).font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if !model.selectedProfileMissing.isEmpty {
+            if model.snapshot?.profileChosen == true && !model.selectedProfileMissing.isEmpty {
                 Label("The selected profile needs \(model.selectedProfileMissing.joined(separator: ", ")): install \(model.selectedProfileMissing.count == 1 ? "it" : "them") before the agent can use it.",
                       systemImage: "exclamationmark.circle")
                     .font(.caption)
             }
-            if let system = model.systemModel {
-                Text("Apple’s on-device model: \(ModelManagerModel.systemText(system))").font(.caption).foregroundStyle(.secondary)
+            if !model.isFirstRun, let system = model.systemModel {
+                Text(ModelManagerModel.systemText(system)).font(.caption).foregroundStyle(.secondary)
             }
             Text("Changing the profile or deleting a model stops active replies. Start a new reply after it finishes.")
                 .font(.caption).foregroundStyle(.secondary)
@@ -223,12 +245,35 @@ final class ModelManagerController: ModelManagerBackend {
         })
         let system = Self.system(await SystemModelProvider().availability())
         let profiles = Self.profileRows(catalog: catalog, verified: verified, system: system)
-        let chosen = (try? ProfileStore(url: store.profileURL).load()) != nil
+        let saved: ModelProfile?
+        var problem: String?
+        do {
+            saved = try ProfileStore(url: store.profileURL).load()
+            if let saved {
+                let current = catalog.profile(id: saved.id)
+                if current?.text != saved.text || current?.vision != saved.vision {
+                    problem = "The saved model versions differ from this catalog. Choose a current profile in Models."
+                }
+            }
+        } catch {
+            saved = nil
+            problem = "The saved profile cannot be read. Choose a profile again. " + error.localizedDescription
+        }
+        var providerProblem: String?
+        if let saved, problem == nil, profiles.first(where: { $0.id == saved.id })?.selectable == true {
+            do {
+                let checked = try await management.checkSelectedProfile()
+                if checked.id != saved.id || checked.text != saved.text || checked.vision != saved.vision {
+                    providerProblem = "The local profile changed. Check again before sending."
+                }
+            } catch { providerProblem = AgentChatModel.errorText(error) }
+        }
         // An unreadable setup record asks the first-run question again, visibly.
         let setup = (try? ModelSetupStore(url: store.setupURL).load())?.kind
         let choice = setup.map(Self.choice)
-        return ModelManagerSnapshot(rows: rows, profiles: profiles, selectedProfileID: profile.id, profileChosen: chosen,
-                                    systemModel: system, setupChoice: choice)
+        return ModelManagerSnapshot(rows: rows, profiles: profiles, selectedProfileID: saved?.id ?? profile.id,
+                                    profileChosen: saved != nil, systemModel: system, setupChoice: choice,
+                                    profileProblem: problem, providerProblem: providerProblem)
     }
 
     static func profileRows(catalog: ModelCatalog, verified: Set<String>, system: SystemModelStatus) -> [ProfileRow] {
@@ -250,7 +295,7 @@ final class ModelManagerController: ModelManagerBackend {
         switch status.state {
         case .missing: mapped = .missing
         case .installing(let progress):
-            return handles[status.entry.id] != nil
+            return status.installingNow || handles[status.entry.id] != nil
                 ? .installing(bytesDone: progress.bytesDone, bytesTotal: progress.bytesTotal, elapsedMs: nil)
                 : .staged(bytesDone: progress.bytesDone, bytesTotal: progress.bytesTotal)
         case .installedUnverified: mapped = .installedUnverified
@@ -415,9 +460,18 @@ final class ModelManagerController: ModelManagerBackend {
 
     // MARK: Alerts and panels
 
+    /// A snapshot only. The installer accounts for partial data, reserves
+    /// space and checks again immediately before writing.
+    private var installStorage: String {
+        guard let free = try? ModelInstaller.volumeAvailableCapacityForImportantUsage(store.rootDirectory), free > 0 else {
+            return "Free space unavailable. The installer checks storage before downloading."
+        }
+        return ModelManagerModel.sizeText(free) + " available on the model volume. The installer checks the remaining download plus a storage margin."
+    }
+
     func confirmInstall(_ row: ModelRow) {
         confirm(title: "Install \(row.name)?",
-                message: ModelManagerModel.installConsent(row) + "\n\n" + ModelManagerModel.licenceNotice(spdx: row.licenceSPDX, files: row.licenceFiles),
+                message: installStorage + "\n\n" + ModelManagerModel.installConsent(row) + "\n\n" + ModelManagerModel.licenceNotice(spdx: row.licenceSPDX, files: row.licenceFiles),
                 button: "Install") { [weak self] in self?.model?.install(row.id) }
     }
 
@@ -461,7 +515,7 @@ final class ModelManagerController: ModelManagerBackend {
         }
         let message = needed.map { ModelManagerModel.installConsent($0) + " " + ModelManagerModel.licenceNotice(spdx: $0.licenceSPDX, files: $0.licenceFiles) }
             .joined(separator: "\n\n")
-        confirm(title: "Install \(profile.name)?", message: message, button: "Install") { [weak self] in
+        confirm(title: "Install \(profile.name)?", message: installStorage + "\n\n" + message, button: "Install") { [weak self] in
             self?.model?.chooseProfile(profile.id)
         }
     }

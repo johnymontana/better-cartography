@@ -72,12 +72,16 @@ struct RepresentationGeometrySheet: View {
             Text("Edit Representation").font(.title2)
             Text(selection.layerName).font(.headline)
             Picker("Apply to", selection: $frameID) {
-                Text("Layer and inheriting frames").tag(nil as String?)
+                Text("All scales · Layer and inheriting frames").tag(nil as String?)
                 ForEach(frames, id: \.id) { frame in
                     Text("\(frame.name)\(frame.locked ? " (locked)" : "")").tag(Optional(frame.id))
                 }
             }
             .disabled(loading || dirty)
+            if frameID == nil {
+                Text("A layer path takes precedence over named scale drawings. Use Edit Anchors in Drawing Board for a single representation.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             if let info = inspection, info.scope == scope {
                 editor(info)
             } else if loading {

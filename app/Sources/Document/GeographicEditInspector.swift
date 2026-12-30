@@ -53,9 +53,23 @@ struct GeographicDraft: Equatable {
         set { sourceKeyBytes = Data(newValue.utf8) }
     }
     var choice = "keep_local"
-    var part = 0
-    var ring = 0
-    var vertex = 0
+    // Preserve invalid or incomplete input until the user changes it.
+    // Never publish the last parseable address under a new visible value.
+    var partText = "0"
+    var ringText = "0"
+    var vertexText = "0"
+    var part: Int {
+        get { Int(partText) ?? -1 }
+        set { partText = String(newValue) }
+    }
+    var ring: Int {
+        get { Int(ringText) ?? -1 }
+        set { ringText = String(newValue) }
+    }
+    var vertex: Int {
+        get { Int(vertexText) ?? -1 }
+        set { vertexText = String(newValue) }
+    }
     var x = ""
     var y = ""
     var shape = "Point"
@@ -75,12 +89,26 @@ struct GeographicDraft: Equatable {
     /// the session. A column name is always preserved exactly, including case.
     func payload(revision: UInt64, fork: Bool) throws -> String {
         var edit: [String: Any] = ["action": action.rawValue, "id": id]
+        if !fork && !(action == .adjust && drag != nil) {
+            let address = [.adjust, .move, .insert, .remove].contains(action)
+            func validate(_ index: Int, _ field: String) throws {
+                guard index >= 0 else {
+                    throw EngineError.Failed(message: "Enter a whole number starting at 0 for \(field).")
+                }
+            }
+            if address || [.removePart, .addRing, .removeRing].contains(action) { try validate(part, "Part") }
+            if address || action == .removeRing { try validate(ring, "Ring") }
+            if address || action == .split { try validate(vertex, "Vertex") }
+        }
         let at = ["part": part, "ring": ring, "index": vertex]
         var attributes: [String: Any] = values
         for field in nulls { attributes[field] = NSNull() }
         func position() throws -> [Double] {
-            guard let a = Double(x), a.isFinite, let b = Double(y), b.isFinite else {
-                throw EngineError.Failed(message: "Supply finite X and Y coordinates in the displayed source CRS.")
+            guard let a = Double(x), a.isFinite else {
+                throw EngineError.Failed(message: "Enter a finite X coordinate in the source CRS.")
+            }
+            guard let b = Double(y), b.isFinite else {
+                throw EngineError.Failed(message: "Enter a finite Y coordinate in the source CRS.")
             }
             return [a, b]
         }
@@ -141,6 +169,7 @@ struct GeographicInspection: Decodable, Sendable {
     struct Feature: Decodable, Identifiable, Sendable {
         let id: String
         let parents, sources: [String]
+        let geometry: RepresentationPath
         let attributes: [String: String?]
     }
     struct Conflict: Decodable, Sendable {
@@ -175,15 +204,75 @@ final class GeographicEditModel {
     private(set) var previewSummary = ""
     private(set) var warnings: [String] = []
     let request = MetadataRequest()
-    var draft = GeographicDraft() { didSet { if oldValue != draft { discard() } } }
+    var draft = GeographicDraft() {
+        didSet {
+            if oldValue != draft || !oldValue.key.utf8.elementsEqual(draft.key.utf8)
+                || !oldValue.name.utf8.elementsEqual(draft.name.utf8) {
+                discard()
+                message = nil
+            }
+        }
+    }
     var message: String?
+    private(set) var extensionSummary: String?
     var name: String { document.state.layers.first { $0.id == layerID }?.name ?? "Select a vector layer" }
     var isFork: Bool { inspection == nil }
+    var locked: Bool { document.isLocked || document.state.isLocked(layerID) }
+    var height: CGFloat { min(730, max(320, (document.windowForSheet?.contentLayoutRect.height ?? 800) - 42)) }
+    var selected: GeographicInspection.Feature? { inspection?.features.first { $0.id == draft.id } }
+    var status: String? {
+        if request.isLoading { return job == nil ? "Reading layer…" : "Checking the draft…" }
+        return message ?? reviewBlock
+    }
+
+    func stop() {
+        guard request.isLoading else { return }
+        let reading = job == nil
+        discard()
+        message = reading ? "Loading stopped. Choose Reload to read this layer."
+            : "Preview stopped. Your draft is unchanged."
+    }
+
+    var reviewBlock: String? {
+        if locked { return "Unlock the document and layer before editing geography." }
+        if crs.isEmpty { return "Choose a vector layer with a source CRS." }
+        if isFork {
+            if draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Name the local copy." }
+            if !fields.contains(where: { $0.utf8.elementsEqual(draft.key.utf8) }) {
+                return "Select a unique text or integer key to check the copy."
+            }
+        }
+        return nil
+    }
+
+    /// This is a shortcut to Add Vertex at the last node of a known part.
+    /// Rust still validates the address, type, values and topology.
+    var lastLineVertex: RepresentationPath.Vertex? {
+        guard let geometry = selected?.geometry,
+              geometry.kind == .lineString || geometry.kind == .multiLineString else { return nil }
+        return geometry.vertices.last { $0.id.part == draft.part }
+    }
+    @discardableResult func beginExtension() -> Bool {
+        guard !locked, let end = lastLineVertex else { return false }
+        draft.action = .insert
+        draft.ring = end.id.ring
+        draft.vertex = end.id.node
+        draft.x = ""
+        draft.y = ""
+        draft.drag = nil
+        discard()
+        return true
+    }
+
+    func cancel() {
+        discard()
+        host?.dismiss(nil)
+    }
 
     init(document: MapDocument) {
         self.document = document
         history = document.engine.documentLifecycleControl()
-        layerID = document.state.selectedLayerID ?? ""
+        layerID = document.state.selectedLayerIDs.count == 1 ? document.state.selectedLayerID ?? "" : ""
     }
 
     func discard() {
@@ -192,6 +281,9 @@ final class GeographicEditModel {
         job = nil
         review = nil
         adjustment = nil
+        previewSummary = ""
+        extensionSummary = nil
+        warnings = []
     }
 
     private func check() throws {
@@ -217,7 +309,8 @@ final class GeographicEditModel {
         let engine = document.engine
         let id = layerID
         revision = engine.revision()
-        guard !id.isEmpty, document.terrainRequests.register(request) else {
+        guard !id.isEmpty, document.state.layers.contains(where: { $0.id == id && $0.kind == "vector" }),
+              document.terrainRequests.register(request) else {
             message = "Select an imported vector layer or an editable copy."
             return nil
         }
@@ -250,6 +343,7 @@ final class GeographicEditModel {
     @discardableResult
     func preview() -> Task<Void, Never>? {
         discard()
+        guard reviewBlock == nil else { message = reviewBlock; return nil }
         do {
             try check()
             guard document.terrainRequests.register(request) else { return nil }
@@ -268,8 +362,14 @@ final class GeographicEditModel {
                     }
                     let result = try CatalogJSON.decode(Preview.self, from: text)
                     previewSummary = isFork
-                        ? "\(result.rows) features will be copied into \(draft.name)."
+                        ? "\(result.rows) \(result.rows == 1 ? "feature" : "features") will be copied into \(draft.name)."
                         : "\(draft.action.title) • \(result.before.count) affected before, \(result.after.count) after • \(result.rows) total"
+                    if draft.action == .insert, let start = lastLineVertex,
+                       start.id.node == draft.vertex,
+                       let end = result.after.first(where: { $0.id == draft.id })?
+                           .geometry.vertices.last(where: { $0.id.part == draft.part }) {
+                        extensionSummary = "Part \(draft.part) · (\(start.position.x), \(start.position.y)) → (\(end.position.x), \(end.position.y))"
+                    }
                     adjustment = result.adjustment
                     warnings = result.warnings
                     review = try Self.pretty(text)
@@ -282,7 +382,7 @@ final class GeographicEditModel {
 
     @discardableResult
     func apply() -> Bool {
-        guard review != nil, let job else { return false }
+        guard review != nil, let job, !locked else { return false }
         do { try check() } catch { discard(); message = tableErrorMessage(error); return false }
         var changedLayer = ""
         let changed = document.performScopedEngineEdit(isFork ? "Create Editable Copy" : "Edit Local Features",
@@ -307,13 +407,29 @@ struct GeographicEditInspector: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Geographic edit mode").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            Text("\(model.name) • \(model.crs) • Source X and Y (\(model.inspection?.units ?? "source units"))").font(.headline)
-            Text("Local geographic data only. Page artwork and symbol offsets use separate tools.").foregroundStyle(.secondary)
+            HStack(spacing: 9) {
+                Image(systemName: model.isFork ? "doc.on.doc" : "point.topleft.down.to.point.bottomright.curvepath")
+                    .font(.title2)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(model.isFork && !model.crs.isEmpty ? "Prepare Editable Copy" : "Edit Geography")
+                        .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    Text(model.name).font(.headline).lineLimit(1).truncationMode(.middle).help(model.name)
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(model.crs).monospacedDigit().lineLimit(1).help(model.crs)
+                    Text("Source X and Y · \(model.inspection?.units ?? "source units")")
+                        .foregroundStyle(.secondary)
+                }.frame(maxWidth: 240, alignment: .trailing)
+            }
+            Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if let info = model.inspection {
-                        Text("Editable local copy • \(info.family) • \(info.features.count) features")
+                        Label("Local \(info.family) data · \(info.features.count) \(info.features.count == 1 ? "feature" : "features")", systemImage: "internaldrive")
+                            .font(.headline)
+                        Text("Changes here affect geographic exports of this copy. The linked original stays intact.")
+                            .foregroundStyle(.secondary)
                         if let issue = info.incomingError { Text(issue).foregroundStyle(.orange) }
                         if !info.differences.isEmpty {
                             Button("Review source changes (\(info.differences.count))") {
@@ -325,7 +441,8 @@ struct GeographicEditInspector: View {
                         }
                         controls(info)
                     } else if !model.crs.isEmpty {
-                        Text("Choose a unique text or integer source key. Edits will affect only the local copy. Z and M data require separate conversion.")
+                        Label("Read-only source", systemImage: "lock").font(.headline)
+                        Text("Create a local layer before moving coordinates. The source file and its imported layer stay unchanged. Choose a unique text or integer key. Convert Z and M data separately.")
                         Form {
                             TextField("Local name", text: $model.draft.name)
                             Picker("Source key", selection: $model.draft.key) {
@@ -334,30 +451,52 @@ struct GeographicEditInspector: View {
                             }
                         }
                     }
+                    if model.isFork && !model.crs.isEmpty && model.review == nil {
+                        Divider()
+                        Text("For page-only paths, choose Draw on Page in Drawing Board’s Edit Geography menu.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                     if let review = model.review {
                         Text("Review the change").font(.headline)
-                        Text(model.previewSummary)
                         if let result = model.adjustment { GeographicMoveSummary(result: result) }
                         ForEach(model.warnings, id: \.self) { Text($0) }
                         DisclosureGroup("Before and after values") { report(review) }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
-            if let message = model.message { Text(message).foregroundStyle(.red).textSelection(.enabled) }
+            Divider()
+            if let message = model.status {
+                ScrollView { Text(message).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                    .frame(height: 42)
+            } else if model.review != nil {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label(model.previewSummary, systemImage: "checkmark.circle")
+                        .lineLimit(2).help(model.previewSummary)
+                    if let summary = model.extensionSummary {
+                        Text(summary).monospacedDigit().textSelection(.enabled)
+                    }
+                    if !model.warnings.isEmpty {
+                        Label("Review \(model.warnings.count) warnings above before committing.", systemImage: "exclamationmark.triangle")
+                    }
+                }.font(.callout)
+            }
             HStack {
                 Button("Reload") { model.load() }
                 Spacer()
                 if model.request.isLoading {
                     ProgressView().controlSize(.small)
-                    Button("Stop") { model.discard() }
+                    Button("Stop") { model.stop() }
                 } else {
-                    Button("Preview") { model.preview() }.disabled(model.crs.isEmpty)
+                    Button("Preview") { model.preview() }.disabled(model.reviewBlock != nil)
                 }
                 if model.review != nil { Button("Discard") { model.discard() } }
-                Button("Apply") { model.apply() }.disabled(model.review == nil)
-                Button("Done") { model.host?.dismiss(nil) }.keyboardShortcut(.cancelAction)
+                Button(model.review == nil ? "Close" : "Cancel") { model.cancel() }
+                    .keyboardShortcut(.cancelAction)
+                Button(model.isFork && !model.crs.isEmpty ? "Create Local Copy" : "Commit Edit") { model.apply() }
+                    .disabled(model.review == nil || model.locked || model.request.isLoading)
+                    .accessibilityHint("Apply only the last reviewed change")
             }
-        }.padding(20).frame(width: 640, height: 650)
+        }.padding(18).frame(width: 650, height: model.height)
             .onAppear { model.load() }.onDisappear { model.discard() }
     }
 
@@ -402,6 +541,23 @@ struct GeographicEditInspector: View {
                 if model.draft.drag == nil { addresses(action) }
                 else { Button("Use coordinates instead") { model.draft.drag = nil } }
             }
+            if action != .resolve && action != .create && action != .merge, let feature = model.selected {
+                let count = feature.geometry.vertices.count
+                Text("\(count) vertices · \(feature.sources.joined(separator: ", "))")
+                    .textSelection(.enabled).lineLimit(2)
+                if let end = model.lastLineVertex {
+                    HStack {
+                        Button("Extend Line") { model.beginExtension() }
+                            .disabled(model.locked || model.request.isLoading)
+                        Text("Part \(end.id.part) ends at \(String(end.position.x)), \(String(end.position.y))")
+                            .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                    if action == .insert, model.draft.vertex == end.id.node {
+                        Text("Enter the new endpoint in source X and Y, then Preview.")
+                            .font(.callout)
+                    }
+                }
+            }
             if action == .adjust {
                 if let surface = info.surface {
                     GeographicEditCanvas(model: model, surface: surface)
@@ -421,13 +577,13 @@ struct GeographicEditInspector: View {
     private func addresses(_ action: GeographicAction) -> some View {
         let point = model.draft.shape == "Point"
         if [.adjust, .move, .insert, .remove, .removePart, .addRing, .removeRing].contains(action) {
-            TextField("Part", value: $model.draft.part, format: .number)
+            TextField("Part", text: $model.draft.partText)
         }
         if [.adjust, .move, .insert, .remove, .removeRing].contains(action) {
-            TextField("Ring", value: $model.draft.ring, format: .number)
+            TextField("Ring", text: $model.draft.ringText)
         }
         if [.adjust, .move, .insert, .remove, .split].contains(action) {
-            TextField(action == .insert ? "After vertex" : "Vertex", value: $model.draft.vertex, format: .number)
+            TextField(action == .insert ? "After vertex" : "Vertex", text: $model.draft.vertexText)
         }
         if action == .adjust || action == .move || action == .insert || (action == .create || action == .addPart) && point {
             HStack {
@@ -489,7 +645,14 @@ private struct GeographicAttributeFields: View {
 
 extension MapDocument {
     @IBAction func showGeographicFeatures(_ sender: Any?) {
-        guard let presenter = windowForSheet?.contentViewController else { return }
+        guard let window = windowForSheet, window.attachedSheet == nil,
+              let presenter = window.contentViewController else { return }
+        if let owner = window.windowController as? MapWindowController {
+            guard owner.hasMapCommandTarget, !proposalModel.hasComparison,
+                  owner.canChangeStudioPresentation() else { return }
+            if owner.overlay != nil { owner.dismissOverlay() }
+            guard owner.allowsCanvasTool else { return }
+        }
         let model = GeographicEditModel(document: self)
         let sheet = NSHostingController(rootView: GeographicEditInspector(model: model))
         sheet.sizingOptions = .preferredContentSize

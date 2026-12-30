@@ -92,6 +92,7 @@ impl LabelPass {
         )?;
         let mut trace = DecisionTrace::start(&self.requests);
         let mut candidates = Vec::new();
+        let mut follows_path = Vec::new();
         // Per label id: the request it labels.
         let mut owners: Vec<usize> = Vec::new();
         // Labels fixed by hand: (request, where), drawn whatever is in the
@@ -129,26 +130,18 @@ impl LabelPass {
                 )?;
                 let id = owners.len() as u64;
                 let generated = !group.is_empty();
-                let inside: Vec<Position> = group
+                let inside: Vec<_> = group
                     .into_iter()
-                    .map(|p| match rotation {
-                        // Straight text turns about its anchor; text along
-                        // a line keeps to the line.
-                        Some(angle) if p.path.is_none() => Position {
-                            cost: p.cost,
-                            leader: p.leader,
-                            ..turned(extent, p.anchor, angle)
-                        },
-                        _ => p,
-                    })
-                    .filter(|p| p.boxes.iter().all(|b| within(b, &view)))
+                    .map(|p| orient_label(p, extent, rotation))
+                    .filter(|(p, _)| p.boxes.iter().all(|b| within(b, &view)))
                     .collect();
                 if inside.is_empty() {
                     trace[r].clipped |= generated;
                     continue;
                 }
                 owners.push(r);
-                for position in inside {
+                for (position, follows) in inside {
+                    follows_path.push(follows);
                     candidates.push(
                         Candidate::new(id, request.priority, position)
                             .in_layer(request.layer as u32),
@@ -192,7 +185,8 @@ impl LabelPass {
         let mut placed_per_layer = vec![0usize; self.layers.len()];
         let mut draw = |request: &LabelRequest,
                         position: &Position,
-                        leader: Option<[[f32; 2]; 2]>|
+                        leader: Option<[[f32; 2]; 2]>,
+                        follows_path: bool|
          -> Result<(), RenderError> {
             // Candidate alternatives retain geometry, not text/font
             // copies. Admit the unchanged output/shaping allowance for
@@ -213,11 +207,7 @@ impl LabelPass {
                 admission.charge(2048, "label shield paths")?;
             }
             shield::draw(&mut texts[request.layer], request, position);
-            texts[request.layer].push(Item::Text(TextItem {
-                origin: position.anchor,
-                path: position.path.as_deref().map(Path::polyline),
-                ..text_item(request)
-            }));
+            texts[request.layer].push(placed_text(request, position, follows_path));
             Ok(())
         };
         for (r, position) in &fixed {
@@ -231,13 +221,18 @@ impl LabelPass {
                 ),
                 _ => None,
             };
-            draw(request, position, leader)?;
+            draw(request, position, leader, false)?;
         }
         for p in &placed {
             let request = &self.requests[owners[p.label_id as usize]];
             placed_per_layer[request.layer] += 1;
             let position = &candidates[p.candidate_index].position;
-            draw(request, position, position.leader)?;
+            draw(
+                request,
+                position,
+                position.leader,
+                follows_path[p.candidate_index],
+            )?;
         }
         let mut group = Group::named("labels");
         for (mut layer_group, texts) in layer_groups.into_iter().zip(texts) {

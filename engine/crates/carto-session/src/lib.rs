@@ -459,6 +459,10 @@ pub fn style_sql_helpers() -> Vec<String> {
 pub struct PlacedLabel {
     pub layer_id: String,
     pub feature_id: i64,
+    /// Picking metadata only. The serialized diagnostics and preview
+    /// contracts remain unchanged.
+    #[serde(skip)]
+    pub source: Option<carto_core::display_list::LabelOrigin>,
     /// As drawn: the override's text when it has one.
     pub text: String,
     /// The box around the drawn glyphs, turned with the text, in canvas
@@ -497,6 +501,7 @@ struct CanvasLabels {
 #[derive(Debug, Clone)]
 struct SceneLabel {
     feature: DrawnFeature,
+    source: Option<carto_core::display_list::LabelOrigin>,
     text: String,
     quad: [[f32; 2]; 4],
     anchor: [f32; 2],
@@ -4773,6 +4778,7 @@ impl Session {
                     layer_id: l.feature.layer.to_string(),
                     feature_id: l.feature.feature_id,
                     text: l.text.clone(),
+                    source: l.source,
                     quad: l.quad.map(map),
                     anchor: map(l.anchor),
                     rotation_deg: l.rotation_deg,
@@ -5328,6 +5334,7 @@ fn scene_label_from_quads(t: &TextItem, quads: &[[[f32; 2]; 4]]) -> Option<Scene
     };
     Some(SceneLabel {
         feature,
+        source: t.label_origin,
         text: t.text.clone(),
         quad: [at(s0, n0), at(s1, n0), at(s1, n1), at(s0, n1)],
         anchor,
@@ -9326,6 +9333,11 @@ mod tests {
             (layer.as_str(), 0)
         );
         assert_eq!((label.text.as_str(), label.overridden), ("Square", false));
+        let source = label.source.expect("the exact class travels with the hit");
+        let report = s.canvas_label_diagnostics().unwrap();
+        let decision = &report.decisions[0];
+        assert_eq!(source.class, [decision.rule, decision.symbol]);
+        assert!(!source.follows_path);
         assert!(contains(&label.quad, label.anchor), "{label:?}");
         assert!(
             (label.anchor[0] - 200.0).abs() < 2.0 && (label.anchor[1] - 100.0).abs() < 8.0,

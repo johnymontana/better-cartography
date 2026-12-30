@@ -266,6 +266,7 @@ impl ExtractInput {
             result_vertices: nodes(&after),
         };
         let variant = CoverageVariant {
+            drawings: Default::default(),
             algorithm: CoverageAlgorithm::Duckdb156GeosInteriorV1,
             settings,
             table: table.clone(),
