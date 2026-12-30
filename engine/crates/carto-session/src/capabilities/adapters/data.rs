@@ -346,6 +346,19 @@ fn sheet_review(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionE
     ))
 }
 
+fn sheet_detach(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    s.check_revision(Some(args.get("expected_revision")?))?;
+    let id = args.layer_id("layer_id")?;
+    let link = s.workbook_link(&id)?.ok_or_else(|| {
+        SessionError::Other("This layer has no saved spreadsheet mapping.".into())
+    })?;
+    s.detach_workbook(&link)?;
+    Ok(Reply::value(
+        Value::Bool(true),
+        "Detached the spreadsheet and kept the copied values".to_owned(),
+    ))
+}
+
 fn sheet_apply(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let id = args.layer_id("layer_id")?;
     let path = args.local_path("path")?;
@@ -539,6 +552,7 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("data.local.import", import_local),
     ("data.sheet.preview", sheet_review),
     ("data.sheet.apply", sheet_apply),
+    ("data.sheet.remove_binding", sheet_detach),
     ("data.join.apply", join_apply),
     ("data.join_file.describe", join_file_describe),
     ("data.layer.describe", layer_describe),
@@ -1424,6 +1438,16 @@ pub(super) mod tests {
         );
         assert_reads_every_argument(&mut s, "data.sheet.apply", apply);
         assert_eq!(s.revision(), 2);
+        let detach = json!({"layer_id":id,"expected_revision":s.revision()});
+        assert_eq!(
+            success(call(&mut s, "data.sheet.remove_binding", detach)).1,
+            json!(true)
+        );
+        assert!(s.workbook_link(&id).unwrap().is_none());
+        s.undo().unwrap();
+        assert!(s.workbook_link(&id).unwrap().is_some());
+        let restored = json!({"layer_id":id,"expected_revision":s.revision()});
+        assert_reads_every_argument(&mut s, "data.sheet.remove_binding", restored);
     }
 
     #[test]
