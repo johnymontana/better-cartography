@@ -196,3 +196,114 @@ struct LayoutTypographyTests {
         #expect(draft.typographyBytes(NSRange(location: 1, length: 2)) == nil)
     }
 }
+
+extension LayoutTypographyTests {
+    @Test func multilingualBoxKeepsRangeAndCompositionWhileCorrectingOverset() async throws {
+        let doc = MapDocument()
+        defer { doc.close() }
+        let manager = try #require(doc.undoManager)
+        manager.groupsByEvent = false
+        func step<T>(_ block: () throws -> T) rethrows -> T {
+            manager.beginUndoGrouping()
+            defer { manager.endUndoGrouping() }
+            return try block()
+        }
+        let m = LayoutWorkspaceModel(document: doc)
+        let page = try #require(step { m.addPage(.a4, landscape: false) })
+        let spec = #"{"at_pt":[72,72],"content":"Vallée des Lacs · 山の道 · Δέλτα and the north fork","font":{"family":"Helvetica","size_pt":18},"frame":{"type":"area","w":140,"h":220,"inset":3}}"#
+        let item = try step {
+            let record = try doc.engine.artAddText(pageId: page.id, specJson: spec)
+            doc.consumeNativeHistory()
+            return try JSONDecoder().decode(LayoutArtItem.self, from: Data(record.utf8))
+        }
+        doc.state.refresh(from: doc.engine)
+        m.setSelection([item.id])
+        func current() throws -> LayoutTypographyInspector {
+            try LayoutTypographyInspector(model: m, target: #require(m.typographyTarget()), library: #require(m.typeLibrary()))
+        }
+        let content = try #require(try current().target.record.text.node.kind["content"]?.stringValue)
+        let range = (content as NSString).range(of: "山の道")
+        let draft = LayoutTextDraft(pageID: page.id, artID: item.id, owner: doc.engine.documentLifecycleControl(),
+                                    anchor: .zero, box: CGRect(x: 0, y: 0, width: 140, height: 220), content: content)
+        m.textDraft = draft
+        m.updateText(draft, content: content, composing: false, selected: range)
+        let before = try current()
+        #expect(!step { before.resizeBox("h", points: -1) })
+        #expect(step { before.set("tracking_pt", .number(2)) })
+        #expect(!step { before.resizeBox("h", points: 25) })
+        let active = try current()
+        #expect(step { active.resizeBox("h", points: 25) })
+        let overflow = try current()
+        #expect(overflow.target.record.text.layout.overset)
+        #expect(overflow.target.record.excerpt == "山の道")
+        #expect(overflow.target.framePoints("inset") == 3)
+        m.updateText(draft, content: content, composing: true, selected: range)
+        #expect(!step { overflow.fitBox() })
+        #expect(m.textDraft === draft && draft.composing)
+        m.updateText(draft, content: content, composing: false, selected: range)
+        let ready = try current()
+        #expect(step { ready.fitBox() })
+        let fitted = try current()
+        #expect(!fitted.target.record.text.layout.overset)
+        #expect(fitted.target.framePoints("w") == 140)
+        #expect(fitted.target.framePoints("inset") == 3)
+        #expect(fitted.value("tracking_pt")?.doubleValue == 2)
+        #expect(m.textDraft === draft && draft.selectedUTF16 == range)
+        #expect(fitted.target.record.excerpt == "山の道")
+        #expect(draft.box.map { Double($0.height) } == fitted.target.framePoints("h"))
+        m.dismissText()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let project = root.appendingPathComponent("Title.bcarto")
+        try doc.engine.savePackage(path: project.path)
+        let reopened = MapDocument()
+        defer { reopened.close() }
+        try reopened.read(from: project, ofType: "com.bettercartography.bcarto.project")
+        func export(_ engine: Engine, _ filename: String) async throws -> Data {
+            let url = root.appendingPathComponent(filename)
+            let runner = PageExportRunner(engine: engine, documentName: "Title", directory: nil, preflight: {})
+            runner.choices.format = .png
+            runner.choices.pages = "1"
+            runner.choices.dpi = 72
+            runner.run(to: url)
+            for _ in 0..<1000 where runner.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+            try #require(!runner.isRunning)
+            return try Data(contentsOf: url)
+        }
+        let beforeExport = try await export(doc.engine, "before.png")
+        let reopenedExport = try await export(reopened.engine, "reopened.png")
+        #expect(!beforeExport.isEmpty && beforeExport == reopenedExport)
+    }
+}
+
+extension LayoutTypographyTests {
+    @Test func pathTypographyDescribesMissingGlyphsAndNeverWidensTheRange() throws {
+        let doc = MapDocument()
+        defer { doc.close() }
+        let m = LayoutWorkspaceModel(document: doc)
+        let page = try #require(m.addPage(.a4, landscape: false))
+        let path = try doc.engine.artAddPath(pageId: page.id, specJson: ##"{"svg_d":"M40 32 L74 32","stroke":"#123456"}"##)
+        let curve = try JSONDecoder().decode(LayoutArtItem.self, from: Data(path.utf8))
+        let title = try doc.engine.artAddText(pageId: page.id, specJson: #"{"name":"Trail","at_pt":[40,60],"content":"Summit Trail","font":{"family":"Helvetica","size_pt":18}}"#)
+        let text = try JSONDecoder().decode(LayoutArtItem.self, from: Data(title.utf8))
+        #expect(try doc.engine.artTextSetFrame(artId: text.id, frameJson: #"{"type":"on_path","path":"\#(curve.id)"}"#))
+        doc.consumeNativeHistory()
+        doc.state.refresh(from: doc.engine)
+        m.selectItems([text.id])
+        let draft = LayoutTextDraft(pageID: page.id, artID: text.id, owner: doc.engine.documentLifecycleControl(),
+                                    anchor: .zero, box: nil, content: "Summit Trail")
+        m.textDraft = draft
+        m.updateText(draft, content: draft.content, composing: false, selected: NSRange(location: 0, length: 6))
+        let target = try #require(m.typographyTarget())
+        let layout = target.record.text.layout
+        #expect(layout.overset && layout.visible_glyph_count < layout.glyph_count)
+        let inspector = LayoutTypographyInspector(model: m, target: target, library: try #require(m.typeLibrary()))
+        let revision = doc.engine.revision()
+        #expect(inspector.pathSelection)
+        #expect(!inspector.set("weight", .integer(600)))
+        #expect(!inspector.set("italic", .bool(true)))
+        #expect(doc.engine.revision() == revision)
+        #expect(m.typographyTarget()?.record.excerpt == "Summit")
+    }
+}
