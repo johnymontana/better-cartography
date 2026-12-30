@@ -16,6 +16,15 @@ struct StudioProofSessionTests {
         #expect(session.mapCamera == ProofMapCamera())
     }
 
+    @Test func exactTargetCanReachInsideACornerAtFullZoom() {
+        let session = StudioProofSession(origin: .workbench, pageID: nil, frame: nil,
+                                         layoutAvailable: false, mapSize: CGSize(width: 800, height: 500))
+        session.mapCamera = ProofMapCamera(zoom: 16)
+        let point = CGPoint(x: 0.1, y: 0.1)
+        session.inspect(point, page: nil, preserveZoom: true)
+        #expect(session.mapCamera.zoom == 16 && session.mapCamera.center == point)
+    }
+
     @Test func mapRegionIsNorthUpAndCannotLeaveTheOriginalExtent() {
         let bounds = ViewExtent(minX: -30, minY: 40, maxX: 90, maxY: 100)
         let view = ProofMapCamera(zoom: 2, center: .zero).region(bounds)
