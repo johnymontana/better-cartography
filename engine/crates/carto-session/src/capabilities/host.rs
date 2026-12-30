@@ -575,7 +575,6 @@ pub(super) const ROWS: &[Capability] = &[
                 "Engine.page_proof_cube",
                 "Engine.page_separations",
                 "Engine.capture_print_page",
-                "TerrainOperationControl.for_print_preview",
                 "NativeProofPage.artwork",
                 "NativeProofPage.separations",
                 "NativeProofPage.plate_region",

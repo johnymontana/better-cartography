@@ -125,6 +125,18 @@ struct StudioTreatments: View {
     }
 
     var body: some View {
+        // Applying verifies the original inputs against Final pixels on a
+        // worker. Avoid asking the session for comparison state while it owns
+        // the edit, and keep a second Apply out of the accessibility tree.
+        if proposal.applying {
+            ProgressView("Checking the selected treatment…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            comparisonContent
+        }
+    }
+
+    private var comparisonContent: some View {
         HStack(spacing: 0) {
             ZStack {
                 Color(white: 0.28)
