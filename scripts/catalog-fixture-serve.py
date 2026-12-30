@@ -86,7 +86,7 @@ CENSUS_ROUTES = {
 }
 
 
-def handler(rate: int, key, census=None, water=None, refresh=False):
+def handler(rate: int, key, census=None, water=None, refresh=False, gbopen=False):
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -97,6 +97,13 @@ def handler(rate: int, key, census=None, water=None, refresh=False):
             if self.water:
                 return water[self.path]
             route = self.path.split("?", 1)[0]
+            if route == "/gbopen/multipart.geojson":
+                # The reviewed file is public and clipped locally. Reject
+                # any credentials or location parameters sent by mistake.
+                if not gbopen or self.path != route or "Authorization" in self.headers:
+                    self.send_error(404)
+                    return None
+                return (PACK.parent / "boundary-examples/multipart.geojson").read_bytes()
             if refresh and route == "/refresh/vector/places-v1.geojson":
                 # The original delivery, including Prepare Offline, always
                 # reads v1. Only the smoke refresh reads the competing edit.
@@ -209,6 +216,7 @@ def main():
     parser.add_argument("--require-key", metavar="TOKEN",
                         help="serve /keyed/ only with Authorization: Bearer TOKEN")
     parser.add_argument("--water", action="store_true", help="serve exact synthetic USGS and USFWS page requests")
+    parser.add_argument("--gbopen", action="store_true", help="serve one synthetic USA ADM1 GeoJSON")
     parser.add_argument("--refresh", action="store_true", help="also serve the pinned Places revision for refresh review")
     parser.add_argument("--census", action="store_true", help="also serve the pinned 2024 and 2025 county ZIPs")
     args = parser.parse_args()
@@ -230,7 +238,7 @@ def main():
     print("fixture-start: bind loopback", file=sys.stderr, flush=True)
     server = LoopbackServer(
         ("127.0.0.1", args.port),
-        handler(args.rate, args.require_key, census=census, water=water, refresh=args.refresh))
+        handler(args.rate, args.require_key, census=census, water=water, refresh=args.refresh, gbopen=args.gbopen))
     if args.port_file:
         print("fixture-start: publish port", file=sys.stderr, flush=True)
         with args.port_file.open("x", encoding="ascii") as out:
