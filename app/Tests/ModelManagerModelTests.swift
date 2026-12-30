@@ -7,6 +7,29 @@ import Testing
 /// measured" until measured, profiles and the first-run choice. No CartoAgent, no disk.
 @MainActor
 struct ModelManagerModelTests {
+    @Test func availabilityUsesOnlyTheExplicitVerifiedProfileAndNeverInstalls() async throws {
+        let entry = ProfileRow(id: "system-local", name: "On this Mac", textEntryID: nil, visionEntryID: nil,
+                               recommended: true, selectable: true, blockingEntryIDs: [])
+        let pair = ProfileRow(id: "pair", name: "Atlas", textEntryID: "reader", visionEntryID: nil,
+                              recommended: false, selectable: false, blockingEntryIDs: ["reader"])
+        let source = FakeBackend(rows: [], profiles: [entry, pair])
+        var snapshot = try await source.load()
+        #expect(!snapshot.readiness.available && snapshot.readiness.name == nil)
+        snapshot.profileChosen = true
+        #expect(!snapshot.readiness.available && snapshot.readiness.name == "Atlas")
+        #expect(snapshot.readiness.detail.contains("reader"))
+        snapshot.selectedProfileID = "system-local"
+        #expect(snapshot.readiness.available && snapshot.readiness.name == "On this Mac")
+        snapshot.providerProblem = "Verification in progress"
+        #expect(!snapshot.readiness.available && snapshot.readiness.detail == "Verification in progress")
+        snapshot.providerProblem = nil
+        snapshot.systemModel = .modelNotReady
+        #expect(!snapshot.readiness.available && snapshot.readiness.detail.contains("ready"))
+        snapshot.selectedProfileID = "removed"
+        #expect(!snapshot.readiness.available && snapshot.readiness.name == nil)
+        #expect(source.calls.isEmpty)
+    }
+
     static let commit = String(repeating: "a", count: 40)
 
     @MainActor
