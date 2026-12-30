@@ -142,6 +142,20 @@ impl SurfaceCoordinates {
         })
     }
 
+    pub(super) fn scale(&self, s: &Session) -> f64 {
+        match &self.placement {
+            Placement::Map(vp) => carto_render::map_scale_denominator(&s.project, vp),
+            Placement::Frame {
+                w,
+                h,
+                view,
+                degrees,
+                ..
+            } => carto_render::page::frame::frame_viewport(view, *w, *h, *degrees)
+                .scale_denominator(*degrees),
+        }
+    }
+
     pub(super) fn pick(
         &self,
         s: &Session,
