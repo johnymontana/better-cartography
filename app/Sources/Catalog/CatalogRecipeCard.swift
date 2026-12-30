@@ -29,39 +29,22 @@ struct CatalogRecipeCard: View {
                         .font(.caption).foregroundStyle(.secondary).lineLimit(3)
                 }
             }
-            ForEach(model.roleLines) { line in
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("\(line.title) · \(line.dataset)").font(.caption.weight(.medium))
-                    Text("\(line.licence) · \(line.download)")
-                        .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+            if let plan = model.plan {
+                Text(plan.roles.map(\.title).joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+                if !plan.missingRoles.isEmpty {
+                    Label("\(plan.missingRoles.count) unavailable roles", systemImage: "exclamationmark.triangle")
+                        .font(.caption)
                 }
-                .accessibilityElement(children: .combine)
-            }
-            if let plan = model.plan, !plan.missingRoles.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Missing").font(.caption.weight(.semibold)).foregroundStyle(.orange)
-                    ForEach(plan.missingRoles, id: \.role) { missing in
-                        Text("\(missing.role): \(missing.reason)")
-                            .font(.caption2).foregroundStyle(.secondary).lineLimit(3)
-                    }
+                let prior = plan.roles.filter { !model.inventory.matching($0.datasetId).isEmpty }.count
+                if prior > 0 {
+                    Text("\(prior) sources already appear in this map").font(.caption.weight(.medium))
                 }
-                .accessibilityElement(children: .combine)
             }
-            if let total = model.totalDownload {
-                Text("Download \(total)").font(.caption).foregroundStyle(.secondary)
-            }
-            Toggle("Keep completed layers", isOn: $model.keepCompleted)
-                .toggleStyle(.checkbox).font(.caption)
-                .help("If a layer fails or cannot be added, add the others as a partial group. Off: all or nothing.")
-            HStack {
-                if let reason = model.addDisabledReason ?? model.addError {
-                    Text(reason).font(.caption2).foregroundStyle(.orange).lineLimit(3)
-                }
-                Spacer()
-                Button("Add Basemap") { model.add() }
-                    .disabled(!model.canAdd)
-                    .accessibilityLabel("Add Basemap \(summary.title)")
-            }
+            if let error = model.error { StudioNotice(text: error, isError: true) }
+            Button("Review Basemap…") { model.reviewing = true }
+                .disabled(model.plan == nil || model.isPlanning)
+                .help("Inspect roles, existing coverage and transfers before adding")
             if let plan = model.plan {
                 CatalogJobCard(model: model.document.catalogJobs, stages: plan.stages,
                                operations: [NetworkJobPresentation.recipeOperationID])

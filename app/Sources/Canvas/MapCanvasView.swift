@@ -43,6 +43,7 @@ final class MapCanvasView: MTKView {
     var onAnchorEscape: (() -> Bool)?
     var onChooseAnchors: (() -> Void)?
     var onChoosePan: (() -> Void)?
+    var onLabelKey: ((UInt16, CGFloat) -> Bool)?
     var onLabelMouseDown: ((CGPoint, Int) -> Void)?
     var onLabelMouseDragged: ((CGPoint, Bool) -> Void)?
     var onLabelMouseUp: ((CGPoint, Bool) -> Void)?
@@ -164,6 +165,8 @@ final class MapCanvasView: MTKView {
     var onProposalEscape: (() -> Bool)?
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53, onCancelLabelGesture?() == true { return }
+        if labelsMode, event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+           onLabelKey?(event.keyCode, event.modifierFlags.contains(.shift) ? 10 : 1) == true { return }
         if event.keyCode == 53, anchorsMode, onAnchorEscape?() == true { return }
         if event.keyCode == 53, onProposalEscape?() == true { return }
         if event.modifierFlags.intersection([.command,.control,.option]).isEmpty,

@@ -28,9 +28,17 @@ struct LayoutImageInspector: View {
                 if let bookmark = image.linkedBookmark {
                     let inventory = model.document.linkedImages.inventory
                     let link = inventory?.links.first { $0.bookmark == bookmark }
-                    Text("Linked source · " + (link?.status.capitalized ?? "Checking"))
+                    Label("Linked file · " + (link?.status.capitalized ?? "Checking"), systemImage: "link")
                         .font(.callout)
                     if let link, let inventory {
+                        Text(link.portableSummary).font(.caption)
+                        DisclosureGroup("File access · \(link.placementCount)") {
+                            Text("Relink changes every item using this file grant. Cancel keeps the current reference.")
+                                .font(.callout)
+                            ForEach(Array(link.placements(on: model.pages).enumerated()), id: \.offset) { _, line in
+                                Text(line).font(.caption).textSelection(.enabled)
+                            }
+                        }
                         Button("Relink…") {
                             relinking = true
                             Task {
@@ -42,7 +50,10 @@ struct LayoutImageInspector: View {
                         .disabled(relinking || model.document.isLocked)
                         .help("Choose a replacement source for every artwork item that uses this link.")
                     }
-                } else if !image.assetPresent {
+                } else if image.assetPresent {
+                    Label("Embedded in this document", systemImage: "shippingbox")
+                        .font(.callout)
+                } else {
                     Label("The package has no asset “\(image.asset)”: the page shows the box without its pixels.",
                           systemImage: "exclamationmark.triangle")
                         .font(.callout).foregroundStyle(.orange)
@@ -53,6 +64,13 @@ struct LayoutImageInspector: View {
                 length("Y", image.y, action: "Move Image") { .y($0, of: image) }
                 length("W", image.sizePt.first ?? image.width, action: "Resize Image") { .width($0, of: image) }
                 length("H", image.sizePt.last ?? image.height, action: "Resize Image") { .height($0, of: image) }
+                if let origin = model.gestureOrigin() {
+                    Button("Fit to Page") {
+                        _ = model.fitImage(image, origin: origin)
+                    }
+                    .disabled(!image.isAxisAligned || model.crop != nil || image.locked || model.document.isLocked)
+                    .help("Centre the visible crop inside the trim box. Finish cropping and use an unrotated, unflipped image.")
+                }
             }
             Section {
                 ForEach(Array(["X", "Y", "W", "H"].enumerated()), id: \.offset) { index, title in
