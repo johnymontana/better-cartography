@@ -262,10 +262,14 @@ pub(super) const ROWS: &[Capability] = &[
             "data_raster_layer_describe_matches_session",
         ],
         bindings: Bindings {
-            session: &["Session.layer_raster_info"],
-            ffi: &["Engine.layer_raster_info"],
+            session: &["Session.layer_raster_info", "Session.retry_raster_render"],
+            ffi: &[
+                "Engine.layer_raster_info",
+                "Engine.layer_raster_inspection",
+                "Engine.retry_raster_render",
+            ],
             cli: &[],
-            native: &["RasterInspectorView"],
+            native: &["RasterInspectorView", "RasterDisplay"],
         },
     },
     Capability {
@@ -312,8 +316,17 @@ pub(super) const ROWS: &[Capability] = &[
             "column_add_and_join_steps_commit_revert_and_undo",
         ],
         bindings: Bindings {
-            session: &["Session.add_column"],
-            ffi: &["Engine.add_column"],
+            session: &[
+                "Session.add_column",
+                "Session.review_calculation",
+                "Session.capture_calculation",
+                "Session.apply_calculation",
+            ],
+            ffi: &[
+                "Engine.add_column",
+                "Engine.review_calculation",
+                "Engine.apply_calculation_native",
+            ],
             cli: &["column add"],
             native: &["FieldCalculatorSheet"],
         },
@@ -357,8 +370,17 @@ pub(super) const ROWS: &[Capability] = &[
             "data_edits_refuse_locked_layers",
         ],
         bindings: Bindings {
-            session: &["Session.set_column"],
-            ffi: &["Engine.set_column"],
+            session: &[
+                "Session.set_column",
+                "Session.review_calculation",
+                "Session.capture_calculation",
+                "Session.apply_calculation",
+            ],
+            ffi: &[
+                "Engine.set_column",
+                "Engine.review_calculation",
+                "Engine.apply_calculation_native",
+            ],
             cli: &["column set"],
             native: &["FieldCalculatorSheet"],
         },
@@ -516,8 +538,17 @@ pub(super) const ROWS: &[Capability] = &[
             "path_arguments_refuse_remote_locations",
         ],
         bindings: Bindings {
-            session: &["Session.join_table", "Session.join_table_job"],
-            ffi: &["Engine.join_table"],
+            session: &[
+                "Session.join_table",
+                "Session.join_table_job",
+                "Session.publish_table_copy",
+                "Session.capture_sheet_join",
+            ],
+            ffi: &[
+                "Engine.join_table",
+                "Engine.review_table_copy",
+                "Engine.publish_table_copy_native",
+            ],
             cli: &["join"],
             native: &["JoinTableSheet"],
         },
