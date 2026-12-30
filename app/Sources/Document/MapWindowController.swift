@@ -843,6 +843,12 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
               #selector(showAssistant(_:)), #selector(exportMap(_:)), #selector(exportPages(_:)) ].contains(action) {
             return false
         }
+        if item.action == #selector(MapDocument.copyAsSVG(_:)) {
+            guard let window, window.attachedSheet == nil, !(window.firstResponder is NSTextView) else { return false }
+            if isLayoutVisible { return clipboardModel?.canCopyArtwork == true }
+            guard allowsCanvasTool else { return false }
+            return (document as? MapDocument)?.validateMenuItem(item) ?? false
+        }
         if item.action == #selector(NSText.copy(_:)) { return clipboardModel?.canCopyArtwork == true }
         if item.action == #selector(NSText.cut(_:)) { return clipboardModel?.canCutArtwork == true }
         if item.action == #selector(NSText.paste(_:)) || item.action == #selector(pasteArtworkInPlace(_:)) {
