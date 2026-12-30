@@ -76,8 +76,9 @@ struct CatalogJobCard: View {
                         Text("Nothing is added to the map until every check passes.")
                             .font(.caption).foregroundStyle(.secondary)
                         Spacer()
-                        Button("Stop") { model.cancel() }
-                            .accessibilityLabel(job.source != .network ? "Stop Import" : "Stop Download")
+                        Button("Stop") { model.cancel(id: record.id) }
+                            .accessibilityLabel(job.source == .savedLayers ? "Stop Adding Group"
+                                                : (job.source == .network ? "Stop Download" : "Stop Import"))
                     }
                 } else {
                     Text(job.detail).font(.caption)

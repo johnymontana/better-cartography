@@ -7,11 +7,26 @@ import SwiftUI
 /// the highlighted CRS. `ProjectionPickerModel` does the work.
 struct ProjectionPicker: View {
     @Bindable var model: ProjectionPickerModel
+    var document: MapDocument? = nil
+    @State private var showCurrent = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Projection").font(.headline)
+                Text("Display Projection").font(.title2.weight(.semibold))
+                Button {
+                    showCurrent.toggle()
+                } label: {
+                    Label(model.currentCrs, systemImage: "info.circle")
+                        .lineLimit(1).truncationMode(.middle).frame(maxWidth: 245, alignment: .leading)
+                }.buttonStyle(.plain).help("Current map definition")
+                .popover(isPresented: $showCurrent) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Current display CRS").font(.headline)
+                        ScrollView { Text(model.currentCrs).font(.body.monospaced()).textSelection(.enabled) }
+                            .frame(maxHeight: 180)
+                    }.padding().frame(width: 365)
+                }
                 Spacer()
                 Picker("Mode", selection: $model.tab) {
                     Text("Browse").tag(ProjectionPickerModel.Tab.browse)
@@ -22,6 +37,9 @@ struct ProjectionPicker: View {
                 .fixedSize()
                 .accessibilityLabel("Browse the catalog or build a custom projection")
             }
+            Text("Changes the map view. Source coordinates and the measurement policy stay unchanged.")
+                .foregroundStyle(.secondary)
+            Divider()
             HStack(alignment: .top, spacing: 16) {
                 Group {
                     switch model.tab {
@@ -29,10 +47,12 @@ struct ProjectionPicker: View {
                     case .custom: CustomProjectionForm(model: model)
                     }
                 }
-                .frame(width: 380, height: 380, alignment: .top)
+                .frame(width: 362, height: 358, alignment: .top)
                 VStack(alignment: .leading, spacing: 10) {
                     ProjectionPreviewPane(model: model)
-                    Spacer(minLength: 0)
+                    if let explanation = model.applyExplanation {
+                        Text(explanation).foregroundStyle(.secondary).font(.callout)
+                    }
                     HStack {
                         Spacer()
                         Button("Cancel", role: .cancel) { model.cancel() }
@@ -44,10 +64,15 @@ struct ProjectionPicker: View {
                             .accessibilityLabel("Apply the highlighted projection to the map")
                     }
                 }
-                .frame(width: 320, height: 380)
+                .frame(width: 320, height: 358)
             }
         }
         .padding(20)
+        .background {
+            if let document {
+                Color.clear.onReceive(document.publisher(for: \.isLocked, options: [.initial, .new])) { model.locked = $0 }
+            }
+        }
     }
 }
 
@@ -67,25 +92,30 @@ private struct ProjectionBrowser: View {
                 .frame(height: 24)
                 .accessibilityLabel("Search projections")
             List(selection: $model.selection) {
-                Section {
-                    if model.loadingSuggestions {
-                        ProgressView().controlSize(.small)
-                            .accessibilityLabel("Finding projections for the data")
+                if !model.filtering {
+                    Section {
+                        if model.loadingSuggestions {
+                            ProgressView().controlSize(.small)
+                                .accessibilityLabel("Finding projections for the data")
+                        }
+                        ForEach(model.suggestions) { row in ProjectionRowView(model: model, row: row) }
+                    } header: {
+                        Text("Suggested")
+                            .help("For the data's extent: equal-area or compromise projections for the world, "
+                                  + "an azimuthal or conic one centred on a continent, the national grid "
+                                  + "or UTM zone for a country or a city, polar stereographic near a pole")
                     }
-                    ForEach(model.suggestions) { row in ProjectionRowView(model: model, row: row) }
-                } header: {
-                    Text("Suggested")
-                        .help("For the data's extent: equal-area or compromise projections for the world, "
-                              + "an azimuthal or conic one centred on a continent, the national grid "
-                              + "or UTM zone for a country or a city, polar stereographic near a pole")
-                }
-                if !model.favourites.crs.isEmpty {
-                    Section("Favourites") {
-                        ForEach(model.favouriteRows) { row in ProjectionRowView(model: model, row: row) }
+                    if !model.favourites.crs.isEmpty {
+                        Section("Favourites") {
+                            ForEach(model.favouriteRows) { row in ProjectionRowView(model: model, row: row) }
+                        }
                     }
-                }
-                if !model.query.trimmingCharacters(in: .whitespaces).isEmpty {
+                    Section("Map presets") {
+                        ForEach(model.presetRows) { row in ProjectionRowView(model: model, row: row) }
+                    }
+                } else {
                     Section("Results") {
+                        if model.searching { ProgressView("Searching…").controlSize(.small) }
                         if model.results.isEmpty, !model.searching {
                             Text("No projection matches “\(model.query)”.")
                                 .foregroundStyle(.secondary)
@@ -98,16 +128,17 @@ private struct ProjectionBrowser: View {
             .accessibilityLabel("Projections")
             .contextMenu(forSelectionType: String.self) { ids in
                 if let id = ids.first, let row = model.allRows.first(where: { $0.id == id }) {
-                    Button("Apply") {
-                        model.selection = id
-                        model.apply()
+                    if model.selection == id && model.canApply {
+                        Button("Apply") { model.apply() }
+                    } else {
+                        Button("Preview") { model.selection = id }
                     }
                     Button(model.isFavourite(row.crs) ? "Remove from Favourites" : "Add to Favourites") {
                         model.toggleFavourite(row)
                     }
                 }
             } primaryAction: { ids in
-                // Double-click applies.
+                // Double-click applies only a completed preview.
                 guard let id = ids.first else { return }
                 model.selection = id
                 model.apply()
@@ -242,6 +273,19 @@ private struct CustomProjectionForm: View {
     var body: some View {
         Form {
             Section {
+                TextField("Code or definition", text: model.customTextBinding,
+                          prompt: Text("EPSG:3035, ESRI:54009, +proj=… or WKT"), axis: .vertical)
+                    .lineLimit(1...4)
+                    .font(.body.monospaced())
+                    .accessibilityLabel("Any EPSG or ESRI code, PROJ string or WKT")
+            } footer: {
+                Text(model.customSource == .text
+                     ? "Preview and Apply use this definition. Edit a parameter below to switch."
+                     : "Using the parameters below. Enter a definition here to switch.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
                 Picker("Projection", selection: $model.customProjection) {
                     ForEach(CustomProjection.allCases) { projection in
                         Text(projection.title).tag(projection)
@@ -268,19 +312,6 @@ private struct CustomProjectionForm: View {
                 }
             } footer: {
                 Text("Prefilled from the data: centred on it, standard parallels at 1/6 and 5/6 of its latitudes.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Section {
-                TextField("Code or definition", text: model.customTextBinding,
-                          prompt: Text("EPSG:3035, ESRI:54009, +proj=… or WKT"), axis: .vertical)
-                    .lineLimit(1...4)
-                    .font(.body.monospaced())
-                    .accessibilityLabel("Any EPSG or ESRI code, PROJ string or WKT")
-            } footer: {
-                Text(model.customSource == .text
-                     ? "Apply uses this definition. Edit a field above to use the PROJ string instead."
-                     : "Type here to apply any code, PROJ string or WKT instead.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -337,22 +368,31 @@ private struct ProjectionPreviewPane: View {
                     // A selectable Label with an accessibility-label override
                     // recurses through AppKit's attribute bridge on macOS 27.
                     // Keep one ordinary text node with the full spoken error.
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle")
-                            .accessibilityHidden(true)
-                        Text("Preview unavailable: \(message)")
-                            .fixedSize(horizontal: false, vertical: true)
+                    ScrollView {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle")
+                                .accessibilityHidden(true)
+                            Text(model.needsHiddenTerrain
+                                 ? "This preview can’t prepare visible terrain. The current map is unchanged."
+                                 : "Preview unavailable: \(message)")
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .padding(10)
                     }
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .padding(10)
                 }
             }
             .frame(width: CGFloat(ProjectionPickerModel.previewSize.width),
                    height: CGFloat(ProjectionPickerModel.previewSize.height))
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
-            details
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    details
+                    if let state = model.state { MapTerrainReadiness(state: state) }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 6)
+            }
         }
     }
 
@@ -363,11 +403,12 @@ private struct ProjectionPreviewPane: View {
             if let row = model.selectedRow {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(row.name).font(.callout.weight(.medium))
+                    Text(row.crs).font(.caption.monospaced())
                     if row.section == .suggested, !row.detail.isEmpty {
                         Text(row.detail).font(.caption).foregroundStyle(.secondary)
                     }
                     if let area = row.area {
-                        Text("Area of use: \(area)").font(.caption)
+                        Text("Area of use · \(area)").font(.caption)
                     }
                     if let bounds = row.bounds {
                         Text(Self.describe(bounds)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -381,7 +422,6 @@ private struct ProjectionPreviewPane: View {
                 Text(crs)
                     .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
-                    .lineLimit(4)
                     .textSelection(.enabled)
             }
         }
