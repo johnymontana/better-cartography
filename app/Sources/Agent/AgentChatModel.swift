@@ -84,14 +84,15 @@ final class AgentChatModel {
     static let rowLimit = 200
     static let textLimit = 16_384
     private(set) var rows: [AgentChatRow] = []
-    /// The local runner assembles terminalStatus from its verified action
-    /// results after draining issued work. Preserve that evidence verbatim.
-    var stopReceipt: String? {
-        guard !busy, !hasInFlightEffect, stage == .cancelled, let currentRunID else { return nil }
-        return rows.last { $0.runID == currentRunID && $0.kind == .status }?.text
-    }
+    /// Only an actual terminal event supplies a receipt. Brief work has its
+    /// own cancellation path and must not reuse an earlier run's evidence.
+    private(set) var stopReceipt: String?
+    private var effects = AgentTerminalEffects()
+    var pendingResult: String? { effects.warning }
     var latestAskReply: String? {
+        if let pendingResult { return pendingResult }
         if let stopReceipt { return stopReceipt }
+        guard stage != .cancelled else { return nil }
         guard !busy, let currentRunID, let row = rows.last(where: {
             $0.runID == currentRunID && ($0.kind == .generated || $0.kind == .verified)
         }) else { return nil }
@@ -121,7 +122,9 @@ final class AgentChatModel {
             }
         }
     }
-    private(set) var stage: AgentRunStage = .idle
+    private(set) var stage: AgentRunStage = .idle {
+        didSet { if stage != .cancelled { stopReceipt = nil } }
+    }
     private(set) var activity = "Idle"
     private(set) var modelName = "Local assistant"
     private(set) var unavailable: String?
@@ -145,7 +148,7 @@ final class AgentChatModel {
     private(set) var nativeInput: AgentToolCompletion?
     private(set) var busy = false
     private(set) var stopping = false
-    private(set) var hasInFlightEffect = false
+    var hasInFlightEffect: Bool { pendingResult != nil }
     private(set) var loadingHistory = false
     private(set) var selectedCapabilityScopeName: String?
     private(set) var retainedConstraints = false
@@ -545,7 +548,7 @@ final class AgentChatModel {
         historyGeneration = UUID()
         loadingHistory = false
         busy = false; stopping = false; transitioning = false; currentRunID = nil; question = nil; approval = nil; nativeInput = nil
-        hasInFlightEffect = false; conversationID = nil; conversations = []; rows = []; recoveryRuns = []; stage = .idle
+        effects = AgentTerminalEffects(); conversationID = nil; conversations = []; rows = []; recoveryRuns = []; stage = .idle
         selectionBoundary?.invalidate(); selectionBoundary = nil; originalDraft = nil
         requestSubject = nil; targetWarning = nil
         pendingProposalRequest = ""; pendingProposalTargets = nil
@@ -630,6 +633,12 @@ final class AgentChatModel {
             append(.init(kind: .verified, text: Self.outcomeText(completion), runID: event.runID, operationKey: completion.key.description))
             if !stopping, case .needsInput = completion.outcome, backend.hasNativeRequest(completion) { nativeInput = completion }
         case .job(let job):
+            if endedRunIDs.contains(event.runID) {
+                guard let result = effects.receive(job, run: event.runID) else { return }
+                append(.init(kind: .verified, text: result, runID: event.runID, operationKey: job.idempotencyKey))
+                if stage == .cancelled && !hasInFlightEffect { stopReceipt = effects.receipt }
+                return
+            }
             activity = "\(job.label): \(job.state)"
             if let progress = job.progress { activity += " · \(progress.stage): \(progress.done)\(progress.total.map { " of \($0)" } ?? "")" }
         case .compacted: append(.init(kind: .status, text: "Earlier context summarized; recorded changes remain in history.", runID: event.runID))
@@ -661,8 +670,10 @@ final class AgentChatModel {
             runReadyForCorrections = false
             stage = summary.stage; activity = transitioning ? "Finishing the previous run for the revised goal" : Self.stageText(summary.stage)
             busy = transitioning; if !transitioning { stopping = false }
-            hasInFlightEffect = summary.hasInFlightEffect; question = nil; approval = nil; nativeInput = nil
-            append(.init(kind: .status, text: summary.message + (summary.hasInFlightEffect ? " An issued effect is still in flight; inspect its actual result before retrying." : ""), runID: event.runID))
+            effects = AgentTerminalEffects(summary)
+            question = nil; approval = nil; nativeInput = nil
+            stopReceipt = stage == .cancelled && !hasInFlightEffect ? summary.message : nil
+            append(.init(kind: .status, text: summary.message + (pendingResult.map { " " + $0 } ?? ""), runID: event.runID))
             refreshConversationList()
         }
     }

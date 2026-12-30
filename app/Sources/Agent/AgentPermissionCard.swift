@@ -6,7 +6,7 @@ import SwiftUI
 /// The focused question for an assistant request that would change a layer the
 /// user protected (#508; board 01 callout 2, COLLAB-002/006, D2). The engine
 /// staged the call with `policy.protected_layer`; Allow Once grants that one
-/// staged call through the #322 approval path and the protection stays on.
+/// staged call through the #322 approval path. History edits may change protection.
 /// Keep Protected declines it: nothing runs. Shown over the canvas and in the
 /// Assistant tab from the same `AgentChatModel` state.
 struct AgentPermissionQuestionContent: View {
@@ -22,11 +22,11 @@ struct AgentPermissionQuestionContent: View {
             HStack {
                 Spacer()
                 Button("Keep Protected", action: onKeepProtected)
-                    .accessibilityHint("Nothing changes; the layer stays protected")
+                    .accessibilityHint("Declines this request")
                 Button("Allow Once", action: onAllowOnce)
                     .buttonStyle(.borderedProminent)
                     .disabled(allowDisabled)
-                    .accessibilityHint("Allows only this request; the layer stays protected")
+                    .accessibilityHint("Allows only this request")
             }
         }
     }
@@ -51,6 +51,25 @@ struct StudioPermissionDecision: View {
     var floating = false
     @State private var showsDetails = false
 
+    /// One level of registry indirection is supported by the engine.
+    /// Unknown operations keep their exact name and full arguments in Details.
+    static func action(_ operation: String, _ arguments: JSONValue) -> String {
+        let registry = operation == "capability.registry.run"
+        let id = registry ? arguments["id"]?.stringValue ?? operation : operation
+        let fields = registry ? arguments["arguments"] ?? arguments : arguments
+        switch id {
+        case "style.simple.set":
+            var edits: [String] = []
+            if let fill = fields["fill"] { edits.append("Fill \(fill.jsonText)") }
+            if let stroke = fields["stroke"] { edits.append("Stroke \(stroke.jsonText)") }
+            if let width = fields["width"]?.doubleValue { edits.append("Stroke width \(width) pt") }
+            return edits.isEmpty ? "Edit layer style" : edits.joined(separator: " · ")
+        case "document.history.undo": return "Undo the last document step. This can change layer protection."
+        case "document.history.redo": return "Redo the next document step. This can change layer protection."
+        default: return id == operation ? "" : id
+        }
+    }
+
     private var changed: Bool {
         request.expectedRevision.map { $0 != UInt64(clamping: document.state.revision) } ?? false
     }
@@ -73,12 +92,16 @@ struct StudioPermissionDecision: View {
                     .controlSize(.small)
                     .popover(isPresented: $showsDetails) { details }
             }
+            let action = Self.action(request.operationID, request.arguments)
+            if !action.isEmpty {
+                Text(action).font(.callout.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+            }
             if changed {
                 Label("Map changed. Decline this request and check the current selection.",
                       systemImage: "exclamationmark.triangle").font(.callout)
             }
             if let text = model.protectionQuestionText(layers: document.state.layers.map { ($0.id, $0.name) }) {
-                Text("One request only · Protection stays on").font(.caption).foregroundStyle(.secondary)
+                Text("One request only").font(.caption).foregroundStyle(.secondary)
                 AgentPermissionQuestionContent(text: text, onAllowOnce: { answer(.allow) },
                     onKeepProtected: { answer(.keepProtected) }, allowDisabled: changed)
             } else {
@@ -113,7 +136,8 @@ struct StudioPermissionDecision: View {
                         Text(id).font(.caption.monospaced())
                     }
                 }
-                Text(AgentChatModel.bounded(request.arguments.jsonText)).font(.callout.monospaced())
+                Text(verbatim: request.arguments.jsonText).font(.callout.monospaced())
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(request.key.description).font(.caption2.monospaced())
             }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
         }.padding(14).frame(width: 340, height: 260)
