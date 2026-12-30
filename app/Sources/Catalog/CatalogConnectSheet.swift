@@ -53,65 +53,37 @@ struct CatalogConnectSheet: View {
     static let note = "The key is never shown in the acquisition plan, written to logs or project files, or given to the assistant. Quota and sign-in errors are reported separately."
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 12) {
-                Image(systemName: "key.fill")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(Color.orange.gradient, in: .rect(cornerRadius: 9))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(replacing == nil ? "Connect to \(providerProfile)" : "Replace key for \(providerProfile)").font(.title3.weight(.semibold))
-                    if let datasetTitle {
-                        Text(datasetTitle).font(.callout).foregroundStyle(.secondary)
-                    }
+        StudioProviderSheet(title: replacing == nil ? "Connect to \(providerProfile)" : "Replace key for \(providerProfile)", symbol: "key",
+                            provider: destinationHost, area: "None during setup",
+                            sends: paid ? "Nothing now. After approval, signs requests to \(Self.sentTo(destinationHost))."
+                                : "Nothing now. A later authorized request uses this key at \(Self.sentTo(destinationHost)).",
+                            estimate: paid ? "AWS Requester Pays charges the selected account for S3 requests and transfer after approval."
+                                : "No transfer now. Provider charges are unknown.",
+                            destination: profileID.isEmpty ? "Name a Keychain profile" : Self.savedAs(profileID), error: error) {
+            if let datasetTitle { StudioHeading(datasetTitle) }
+            Label("Access required", systemImage: "lock").font(.callout.weight(.medium))
+            if paid {
+                if replacing == nil {
+                    TextField("Payer profile", text: $account, prompt: Text("e.g. survey-team"))
+                    Text("Use 1–64 lowercase letters, digits, _ or -. Start with a letter or digit. This name appears in your project. Keep keys and account numbers out of it.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
+                SecureField("Access key ID", text: $accessId)
+                SecureField("Secret access key", text: $key)
+                SecureField("Session token", text: $sessionToken, prompt: Text("For temporary keys"))
+            } else {
+                SecureField("API key", text: $key)
+                    .accessibilityHint("Saved in your Keychain and sent only to \(destinationHost)")
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-            Form {
-                if paid {
-                    if replacing == nil {
-                        TextField("Payer profile", text: $account, prompt: Text("e.g. survey-team"))
-                        Text("Use a local name with lowercase letters, digits, _ or -. It appears in your project. Keep account numbers and keys out of it.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    SecureField("Access key ID", text: $accessId)
-                    SecureField("Secret access key", text: $key)
-                    SecureField("Session token", text: $sessionToken, prompt: Text("For temporary keys"))
-                    Text("AWS Requester Pays charges this account for S3 requests and transfer after you approve Add. Connecting sends no request.")
-                        .font(.callout).fixedSize(horizontal: false, vertical: true)
-                } else {
-                    SecureField("API key", text: $key)
-                        .accessibilityHint("Saved in your Keychain and sent only to \(destinationHost)")
-                }
-                LabeledContent("Saved as", value: Self.savedAs(profileID))
-                LabeledContent(paid ? "Signs requests to" : "Sent to", value: Self.sentTo(destinationHost))
-                LabeledContent("Purpose", value: paid ? "Acquire a snapshot · approval required" : "Acquire a snapshot · no charges")
-            }
-            .formStyle(.grouped)
-            .frame(height: paid ? 386 : 184)
-            Label(Self.note, systemImage: "lock.shield")
-                .font(.caption).foregroundStyle(.secondary)
+            Text(Self.note).font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack {
-                Spacer()
-                Button("Cancel") { close() }
-                    .keyboardShortcut(.cancelAction)
-                Button(replacing == nil ? "Connect" : "Replace Key") { connect() }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!ready || key.isEmpty || profileID.isEmpty || (paid && accessId.isEmpty))
-            }
+        } actions: {
+            Button("Cancel") { close() }.keyboardShortcut(.cancelAction)
+            Button(replacing == nil ? "Connect" : "Replace Key") { connect() }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canConnect)
         }
-        .padding(24)
-        .frame(width: 460)
         .task {
             await connections.primeOnce(engine: engine)
             ready = true
@@ -119,7 +91,14 @@ struct CatalogConnectSheet: View {
         .onDisappear { clearKeys() }
     }
 
+    private var canConnect: Bool {
+        ready && !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && profileID.wholeMatch(of: #/[a-z0-9][a-z0-9_-]{0,63}/#) != nil
+            && (!paid || !accessId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
     private func connect() {
+        guard canConnect else { return }
         do {
             let destination = replacing == nil ? destinationHost : replacing?.destinationHost
             let value = paid ? [accessId, key, sessionToken].filter { !$0.isEmpty }.joined(separator: ":") : key
@@ -133,8 +112,7 @@ struct CatalogConnectSheet: View {
             onConnected()
             dismiss()
         } catch {
-            // The engine's and the Keychain's errors never contain the key.
-            self.error = CatalogText.message(error)
+            self.error = "Could not connect. Check the profile name, key and Keychain access."
         }
     }
 
