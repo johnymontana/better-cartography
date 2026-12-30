@@ -12,6 +12,7 @@ final class DocumentState {
     /// The layer tree as the engine lists it: depth first in drawing order,
     /// each group followed by its children (`LayerSummary.parentId`).
     var layers: [LayerSummary] = []
+    var parkedWidth: StrokeWidthReview.Draft?
     var extent = ViewExtent(minX: -20_037_508, minY: -20_037_508, maxX: 20_037_508, maxY: 20_037_508)
     /// Map CRS as the engine reports it, e.g. `EPSG:3857`.
     var crs = "EPSG:3857"
@@ -128,10 +129,12 @@ final class DocumentState {
 
     func refresh(from engine: Engine) {
         let listed = engine.listLayers()
+        if let draft = parkedWidth, draft.incarnation != engine.documentLifecycleControl().incarnationId() { parkedWidth = nil }
         // Columns do not depend on the order, so reordering keeps them.
         if Set(listed.map(\.id)) != Set(layers.map(\.id)) { schemas.reset() }
         layers = listed
         let ids = Set(layers.map(\.id))
+        if let draft = parkedWidth, !ids.contains(draft.layer) { parkedWidth?.lostTarget = true }
         if !selectedLayerIDs.isSubset(of: ids) {
             selectedLayerIDs.formIntersection(ids)
         }
@@ -154,6 +157,7 @@ final class DocumentState {
         if Set(snapshot.layers.map(\.id)) != Set(layers.map(\.id)) { schemas.reset() }
         layers = snapshot.layers
         let ids = Set(layers.map(\.id))
+        if let draft = parkedWidth, !ids.contains(draft.layer) { parkedWidth?.lostTarget = true }
         selectedLayerIDs.formIntersection(ids)
         if let layer = selectedFeatureLayerID, !ids.contains(layer) { selectedFeatureLayerID = nil; selectedFeatureIDs = [] }
         if let label = selectedLabel, !ids.contains(label.layerID) { selectedLabel = nil }

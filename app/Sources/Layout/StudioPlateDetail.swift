@@ -10,7 +10,27 @@ struct StudioPrintScene: Equatable {
     let scene: String
 }
 
+/// Both Metal presentations and the plate sampler use the same scale.
+/// A retry replaces both views together, without recapturing the document.
+@MainActor @Observable
+final class StudioProofResolution {
+    private(set) var reduced = false
+
+    func retry() { reduced = false }
+
+    func recover(from message: String) -> Bool {
+        guard !reduced, message.contains("terrain memory budget exceeded") ||
+            message.contains("terrain canvas submission allowance exhausted") else { return false }
+        reduced = true
+        return true
+    }
+
+    func scale(_ backing: CGFloat) -> CGFloat { reduced ? backing / 2 : backing }
+}
+
+@MainActor
 struct StudioPrintCapture {
+    let resolution = StudioProofResolution()
     let key: StudioPrintScene
     let page: NativeProofPage
     let original: LayoutPlateDraw
@@ -61,7 +81,7 @@ struct StudioPlateDetail: View {
     var body: some View {
         ZStack {
             if let (shown, image) = rendered, shown == region {
-                StudioPagePreview(engine: engine, request: request.displaying(image))
+                StudioPagePreview(engine: engine, request: request.displaying(image), resolution: capture.resolution)
             } else if let (failed, message) = problem, failed == region {
                 ContentUnavailableView("Plate unavailable", systemImage: "printer", description: Text(message))
             } else {
@@ -85,7 +105,9 @@ struct StudioPlateDetail: View {
                       engine.revision() == region.scene.revision else { return }
                 rendered = (region, image)
             } catch {
-                if ticket == id && !Task.isCancelled { problem = (region, error.localizedDescription) }
+                if ticket == id && !Task.isCancelled && !capture.resolution.recover(from: error.localizedDescription) {
+                    problem = (region, error.localizedDescription)
+                }
             }
         }
     }

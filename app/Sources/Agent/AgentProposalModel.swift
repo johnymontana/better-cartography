@@ -144,6 +144,29 @@ final class AgentProposalModel {
     private var task: Task<Void, Never>?
     private var control: AgentRunControl?
     private var labelBaseline: JSONValue?
+    private var titlePreparation: AgentRunControl?
+    private(set) var stoppingTitle = false
+
+    // A manual comparison has its own read operation. Never stop the
+    // conversation, a discard, or an admitted Apply from this button.
+    var canStopTitle: Bool {
+        isBusy && !applying && !stoppingTitle && titlePreparation != nil && titlePreparation === control
+    }
+    func stopTitlePreview() {
+        guard canStopTitle, let titlePreparation else { return }
+        stoppingTitle = true
+        titlePreparation.stop()
+    }
+
+    private func finishTitleRead(_ owned: AgentRunControl) {
+        guard titlePreparation === owned else { return }
+        titlePreparation = nil
+        if stoppingTitle {
+            beforeImage = nil; afterImage = nil; alternativeImage = nil
+            message = "Preview stopped. Your title is unchanged. Retry or discard the comparison."
+            stoppingTitle = false
+        }
+    }
     private(set) var requiredTargetsMismatch = false
 
     func blockConflictingReply(run: UUID) {
@@ -245,7 +268,7 @@ final class AgentProposalModel {
     func invalidate() {
         request = UUID(); control?.stop(); control = nil; task?.cancel(); task = nil
         lastApplyFailure = nil; refreshReview = nil; originalNames.removeAll()
-        manualTitle = nil
+        manualTitle = nil; titlePreparation = nil; stoppingTitle = false
         labelBaseline = nil
         record = nil; status = nil; requestContext = nil; beforeImage = nil; afterImage = nil; alternativeImage = nil
         isCardVisible = false; isBusy = false; applying = false; message = nil; requiredTargetsMismatch = false; revertRequests = [:]
@@ -315,7 +338,7 @@ final class AgentProposalModel {
                               title: ProofTitleTarget?, baseline: JSONValue? = nil) {
         guard let document else { return }
         let lifecycle = document.engine.documentLifecycleControl()
-        manualTitle = title
+        manualTitle = title; titlePreparation = nil; stoppingTitle = false
         control?.stop(); control = nil; task?.cancel(); task = nil; request = UUID()
         // The retired task cannot clear busy after its request token changes.
         // Reset that presentation ownership before starting the accepted refresh.
@@ -412,8 +435,9 @@ final class AgentProposalModel {
         do {
             let owned = try newControl(scope); control = owned; isBusy = true
             if hasProposal { beforeImage = nil; afterImage = nil; alternativeImage = nil }
+            if manualTitle != nil && hasProposal { titlePreparation = owned }
             task = Task { [weak self] in
-                defer { owned.stop() }
+                defer { self?.finishTitleRead(owned); owned.stop() }
                 do {
                     let status = try Self.decodeStatus(await Self.invoke(engine, owned, "agent.proposal.check", .object(["operation_id": .string(id)])))
                     guard let self, isCurrent(token, id) else { return }
@@ -487,6 +511,12 @@ final class AgentProposalModel {
                 return
             }
             alternativeImage = image
+        }
+        if record?.isLayout == true {
+            var seen = Set<String>()
+            let notes = (payload["warnings"]?.arrayValue ?? []).compactMap { $0.stringValue }
+                .filter { seen.insert($0).inserted }
+            message = notes.isEmpty ? nil : notes.joined(separator: "\n")
         }
         self.beforeImage = beforeImage; self.afterImage = afterImage
     }
