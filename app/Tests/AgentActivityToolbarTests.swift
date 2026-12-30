@@ -116,7 +116,7 @@ struct AgentActivityToolbarTests {
     }
 
     @Test func stopReportsTheRunnerReceiptWithoutTreatingTheLastAnswerAsEvidence() throws {
-        for result in ["No map or file changes were verified.", "Verified action results: layer.opacity.set applied."] {
+        for result in ["Stopped. No map or file changes were verified.", "Verified action results: layer.opacity.set applied."] {
             let (document, _, model) = try fixture()
             defer { document.close() }
             let run = UUID()
@@ -127,7 +127,9 @@ struct AgentActivityToolbarTests {
             send(.ended(.init(goal: "Fade", stage: .cancelled, toolCompletions: [], message: result,
                               finalRevision: 3)), to: model, run: run)
             #expect(model.latestAskReply == result)
-            #expect(AgentActivityPresentation(document: document).detail == result)
+            let status = AgentActivityPresentation(document: document)
+            #expect(status.detail == result)
+            #expect(!status.spokenStatus.contains("Stopped. Stopped."))
             model.newConversation()
             #expect(model.stopReceipt == nil)
         }

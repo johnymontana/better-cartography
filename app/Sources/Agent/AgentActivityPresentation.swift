@@ -12,6 +12,9 @@ struct AgentActivityPresentation: Equatable {
     let kind: Kind
     let title: String
     let detail: String
+    var spokenStatus: String {
+        detail == title || detail.hasPrefix(title + ". ") ? detail : "\(title). \(detail)"
+    }
     let systemImage: String
     let progress: Double?
     let isBusy: Bool
