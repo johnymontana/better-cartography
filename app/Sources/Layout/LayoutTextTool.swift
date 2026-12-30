@@ -29,7 +29,17 @@ final class LayoutTextDraft: Identifiable {
         owner = current
     }
     let anchor: CGPoint
-    let box: CGRect?
+    private(set) var box: CGRect?
+    var frameScale = CGSize(width: 1, height: 1)
+
+    /// The editor keeps its view, range and private undo stack through frame
+    /// changes, including Undo. Never replace text storage to update wrapping.
+    func followFrame(_ target: TypographyTarget) {
+        guard target.fromEditor, target.record.text.node.id == artID, !composing, !changed,
+              box != nil, let width = target.framePoints("w"), let height = target.framePoints("h") else { return }
+        box = CGRect(origin: anchor, size: CGSize(width: width * frameScale.width, height: height * frameScale.height))
+    }
+
     let inset: Double
     let original: String
     let family: String
@@ -163,6 +173,7 @@ extension LayoutWorkspaceModel {
                                         anchor: anchor, box: box, content: kind.content,
                                         family: kind.font.family, sizePt: kind.font.size_pt * scaleY,
                                         inset: (kind.frame?.inset ?? 0) * scaleX, localSizePt: kind.font.size_pt)
+            textDraft?.frameScale = CGSize(width: scaleX, height: scaleY)
         } catch { fail(error) }
         return true
     }
