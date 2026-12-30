@@ -89,8 +89,11 @@ struct RasterPreparationTests {
         #expect(request.categorical && request.resampling == "nearest")
         #expect(request.bands == [1] && request.scaling == "preserve")
         #expect(request.datatype == "uint8" && request.nodata == 0)
+        draft.bands = "2"
+        #expect(draft.correction?.contains("class legend") == true && draft.request == nil)
+        draft.bands = "1"
         draft.categorical = false
-        #expect(draft.request == nil)
+        #expect(draft.correction?.contains("class legend") == true && draft.request == nil)
         draft.useRecipe(request, legend: info.classLegend)
         #expect(draft.classDatasetID == "worldcover.map-2021-v200" && draft.request == request)
         let ordinary = try CatalogJSON.decode(RasterGridInput.self, from: grid.replacingOccurrences(of: "class_legend", with: "other"))

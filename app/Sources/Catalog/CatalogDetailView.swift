@@ -10,11 +10,19 @@ import SwiftUI
 struct CatalogDetailView: View {
     @Bindable var model: CatalogSearchModel
     let preview: CatalogCoveragePreviewModel
+    let inventory: StudioProductInventory
+    let onEdit: () -> Void
 
     var body: some View {
         if let d = model.descriptor {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if let transfer = model.document.catalogJobs.transfer(for: d.id),
+                       let record = transfer.record {
+                        CatalogJobCard(model: model.document.catalogJobs,
+                                       stages: transfer.plan.stages.map(\.rawValue), datasetId: d.id, transferRecord: record)
+                            .background(.regularMaterial, in: .rect(cornerRadius: 10))
+                    }
                     if let plan = model.plan, plan.datasetId == d.id, let review = plan.water {
                         CatalogWaterSection(model: model, plan: plan, review: review).id(plan.planId)
                     }
@@ -49,8 +57,14 @@ struct CatalogDetailView: View {
                     } else if d.id == CatalogSeamlessTile.dataset {
                         CatalogSeamlessSection(model: model, descriptor: d)
                     }
-                    CatalogDescriptorFacts(descriptor: d, plan: model.plan, cachedOn: model.plan?.cachedOn ?? model.page?.cachedOn,
-                                           preview: preview, areaKind: model.areaKind)
+                    CatalogDescriptorFacts(descriptor: d, plan: model.isPlanning ? nil : model.plan,
+                                           cachedOn: model.plan?.cachedOn ?? model.page?.cachedOn,
+                                           preview: preview, areaKind: model.areaKind,
+                                           planError: model.isPlanning ? nil : model.planError)
+                    VStack(alignment: .leading, spacing: 6) {
+                        StudioHeading("Already in this map")
+                        StudioProductCoverage(inventory: inventory, dataset: d.id).font(.callout)
+                    }
                     if d.providerId != "osm-local" {
                         CatalogSaveSources(document: model.document, ids: [d.id], endpoint: d.service).id(d.id)
                     }
@@ -61,31 +75,24 @@ struct CatalogDetailView: View {
                         CatalogStacScenePicker(model: model)
                     }
                     if d.id == CatalogLookoutInventory.datasetID {
-                        CatalogLookoutInventorySection(engine: model.document.engine)
+                        CatalogLookoutInventorySection(engine: model.document.engine, onEdit: onEdit)
                     }
                     // #354: USGS 3DEP finds its files in The National Map.
-                    if d.providerId == "usgs", d.pinnedAssets.isEmpty, d.id != CatalogSurveyChoice.dataset,
-                       d.id != CatalogSeamlessTile.dataset {
+                    if d.providerId == "usgs", d.pinnedAssets.isEmpty || d.release.id.hasPrefix("tnm-"),
+                       d.id != CatalogSurveyChoice.dataset, d.id != CatalogSeamlessTile.dataset {
                         CatalogElevationProductsSection(model: model, descriptor: d, client: model.document.engine)
                     }
                 }
                 .padding(20)
             }
-            .safeAreaInset(edge: .bottom) {
-                VStack(alignment: .trailing, spacing: 0) {
-                    // Board 05: the running (or last) acquisition's stages
-                    // above the Area/Clip/Add bar; empty until a job exists.
-                    if d.unavailable == nil, let plan = model.plan {
-                        CatalogJobCard(model: model.document.catalogJobs, stages: plan.stages.map(\.rawValue), datasetId: d.id)
-                            .background(.regularMaterial, in: .rect(cornerRadius: 10))
-                            .padding(.horizontal, 20).padding(.bottom, 8)
-                    }
-                    CatalogActionBar(model: model)
-                }
-            }
+            .safeAreaInset(edge: .bottom) { CatalogActionBar(model: model) }
             .task { await CatalogConnections.shared.primeOnce(engine: model.document.engine) }
         } else if let error = model.describeError {
-            ContentUnavailableView("Dataset Unavailable", systemImage: "exclamationmark.triangle", description: Text(error))
+            ContentUnavailableView {
+                Label("Dataset Unavailable", systemImage: "exclamationmark.triangle")
+            } description: { Text(error) } actions: {
+                Button("Retry Details") { model.select(model.selectedDatasetId) }
+            }
         } else if model.selectedDatasetId != nil {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -104,6 +111,7 @@ struct CatalogDescriptorFacts: View {
     let cachedOn: String?
     let preview: CatalogCoveragePreviewModel?
     let areaKind: CatalogAreaKind
+    var planError: String? = nil
     @State private var copied = false
 
     var body: some View {
@@ -121,22 +129,14 @@ struct CatalogDescriptorFacts: View {
             .accessibilityLabel(Text("\(d.title), \(d.providerName), \(d.id)"))
             .accessibilityAddTraits(.isHeader)
 
-            if let preview {
-                CatalogCoveragePreview(model: preview, areaKind: areaKind,
-                                       outline: plan.flatMap { CatalogAreaChoices.outline(of: $0, for: areaKind) })
-            }
-
-            Text(d.summary).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-
-            let facts = Self.facts(d, plan: plan, cachedOn: cachedOn)
-            Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 8) {
-                ForEach(Array(stride(from: 0, to: facts.count, by: 2)), id: \.self) { i in
-                    GridRow {
-                        fact(facts[i].title, facts[i].value)
-                        if i + 1 < facts.count { fact(facts[i + 1].title, facts[i + 1].value) }
+            let source = Self.sourceFacts(d)
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Source specifications").font(.headline).accessibilityAddTraits(.isHeader)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 165), spacing: 14, alignment: .topLeading)],
+                          alignment: .leading, spacing: 10) {
+                    ForEach(source.indices, id: \.self) { index in
+                        fact(source[index].title, source[index].value)
                     }
-                }
-                GridRow {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Licence").font(.caption).foregroundStyle(.secondary)
                         CatalogLicenceBadge(d.licence)
@@ -144,19 +144,43 @@ struct CatalogDescriptorFacts: View {
                     fact("Checked", cachedOn.map { "Descriptor cached \(CatalogText.date($0))" } ?? "Descriptor cached · date unknown")
                 }
             }
-
-            GroupBox {
-                Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 5) {
-                    ForEach(Array(d.columns.enumerated()), id: \.offset) { _, c in
-                        GridRow {
-                            Text(c.name).font(.callout.monospaced()).textSelection(.enabled)
-                            Text(c.dataType).font(.caption.monospaced()).foregroundStyle(.secondary)
-                        }
-                        .help(c.doc ?? "")
+            Divider()
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Area and estimates").font(.headline).accessibilityAddTraits(.isHeader)
+                if let preview {
+                    CatalogCoveragePreview(model: preview, areaKind: areaKind,
+                                           outline: plan.flatMap { CatalogAreaChoices.outline(of: $0, for: areaKind) })
+                }
+                Text("The outline shows your request. Actual coverage depends on the source.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if let planError {
+                    Label(planError, systemImage: "exclamationmark.triangle")
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ForEach(Self.estimates(plan), id: \.title) { item in
+                        fact(item.title, item.value)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(4)
-            } label: { Label("Schema", systemImage: "tablecells") }
+                if !d.estimateBasis.isEmpty {
+                    Text(d.estimateBasis).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            }
+            Divider()
+            Text(d.summary).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+
+            if !d.columns.isEmpty {
+                DisclosureGroup("Schema · \(d.columns.count) fields") {
+                    Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 5) {
+                        ForEach(Array(d.columns.enumerated()), id: \.offset) { _, c in
+                            GridRow {
+                                Text(c.name).font(.callout.monospaced()).textSelection(.enabled)
+                                Text(c.dataType).font(.caption.monospaced()).foregroundStyle(.secondary)
+                            }
+                            .help(c.doc ?? "")
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(4)
+                }
+            }
 
             if !d.sampleRows.isEmpty {
                 let keys = Self.sampleKeys(d)
@@ -220,6 +244,11 @@ struct CatalogDescriptorFacts: View {
     /// The fact grid, in reading order (board 04 callout 6, board 14).
     static func facts(_ d: CatalogDatasetDescriptor, plan: CatalogAcquisitionPlan?, cachedOn: String?)
         -> [(title: String, value: String)] {
+        sourceFacts(d) + estimates(plan)
+    }
+
+    private static func sourceFacts(_ d: CatalogDatasetDescriptor)
+        -> [(title: String, value: String)] {
         var facts: [(title: String, value: String)] = [
             ("Geometry", d.geometry.title), ("Coverage", CatalogText.coverage(d.coverage)),
             ("Release", CatalogText.release(d.release)), ("Detail", d.detail ?? "Unknown · not in the descriptor"),
@@ -234,11 +263,14 @@ struct CatalogDescriptorFacts: View {
                 ("Nodata", e.nodata ?? "None declared"),
             ]
         }
-        facts += [
+        return facts
+    }
+
+    private static func estimates(_ plan: CatalogAcquisitionPlan?) -> [(title: String, value: String)] {
+        [
             ("In your area", plan.map { CatalogText.inArea($0.estimates) } ?? "Planning…"),
             ("Download", plan.map { CatalogText.estimate($0.estimates.downloadBytes, unit: CatalogText.bytes) } ?? "Planning…"),
         ]
-        return facts
     }
 
     static func sampleTitle(_ d: CatalogDatasetDescriptor) -> String {
@@ -311,7 +343,7 @@ struct CatalogActionBar: View {
             if let notice = model.visibleHits.first(where: { $0.datasetId == model.selectedDatasetId })?.retiredEditionNotice {
                 Label(notice, systemImage: "clock.arrow.circlepath").font(.caption)
             }
-            if let attempt = current?.attempt, attempt.state != "committed",
+            if !model.isPlanning, let attempt = current?.attempt, attempt.state != "committed",
                model.document.catalogJobs.live == nil || model.document.catalogJobs.live?.id == attempt.jobId {
                 let usage = attempt.usage
                 CatalogTransferMeasurements(usage: usage, providerId: model.plan?.providerId)
@@ -336,7 +368,11 @@ struct CatalogActionBar: View {
                 }
             }
             if let transferError { Text(transferError).font(.caption).foregroundStyle(.secondary) }
-            if let reason = model.addError ?? model.addDisabledReason {
+            if model.isPlanning {
+                Label("Updating plan…", systemImage: "clock").font(.caption).foregroundStyle(.secondary)
+            } else if model.planError != nil {
+                Button("Retry Plan") { model.replan() }
+            } else if let reason = model.addError ?? model.addDisabledReason {
                 Text(reason).font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -365,6 +401,7 @@ struct CatalogActionBar: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20).padding(.vertical, 12)
         .background(.bar)
+        .onChange(of: model.plan?.planId) { payerReview = nil; confirmingRestart = nil }
         .confirmationDialog("Approve AWS charges for this Add?", isPresented: Binding(
             get: { payerReview != nil }, set: { if !$0 { payerReview = nil } }
         ), presenting: payerReview) { reviewed in
@@ -374,7 +411,7 @@ struct CatalogActionBar: View {
             Button("Cancel", role: .cancel) {}
         } message: { reviewed in
             if let scope = reviewed.connectionScope {
-                let scenes = reviewed.serviceOptions?.imagery?.scenes.joined(separator: ", ") ?? ""
+                let scenes = reviewed.serviceOptions?.imagery?.scenes.joined(separator: ", ") ?? reviewed.requestedDetail ?? ""
                 Text("Payer profile · \(scope.profileId)\n\(scope.destinationHost)\n\(reviewed.title) · \(CatalogText.area(reviewed.area))\n\(scenes)\nAWS Requester Pays bills S3 requests and transfer at your account rates. Up to 4,096 requests and 256 MiB of payload. Stopping cannot undo charges already incurred.")
             }
         }
@@ -425,7 +462,7 @@ struct CatalogActionBar: View {
         })) {
             CatalogAreaPicker.items(model.areaKind, polygonHelp: model.areaFeatureHelp(polygon: true))
         }
-        .fixedSize()
+        .frame(minWidth: 122, idealWidth: 166, maxWidth: 208)
         .help("Map extent follows the document; Current view is a snapshot of what the map shows now; Choose local place names or submit a name to Apple Maps.")
         .popover(isPresented: $findingPlace, arrowEdge: .top) {
             PlaceSearchPopover { candidate in model.choosePlace(candidate); findingPlace = false }
@@ -438,7 +475,7 @@ struct CatalogActionBar: View {
             .fixedSize()
         if let id = model.selectedDatasetId, CatalogWater.isContext(id) {
             Text("Cut to study area").font(.caption)
-        } else {
+        } else if !CatalogAreaChoices.isRaster(model.descriptor) {
             CatalogAreaRulePicker(model: model)
         }
     }
@@ -487,13 +524,15 @@ struct CatalogActionBar: View {
             Button {
                 if let plan = model.plan, plan.connectionScope?.cost == "aws_requester_pays" {
                     payerReview = plan
-                } else if model.add() == nil { refresh &+= 1 }
-            } label: { Label("Add to Map", systemImage: "plus") }
+                } else {
+                    model.reviewingTransfer = model.offer()
+                }
+            } label: { Label("Review Add…", systemImage: "plus") }
                 .buttonStyle(.borderedProminent).controlSize(.large)
                 .disabled(!model.canAdd || model.document.catalogJobs.live != nil ||
                           (model.plan?.transfer?.checkpointBudget != nil && current == nil))
                 .keyboardShortcut(.return, modifiers: .command)
-                .accessibilityHint(model.addDisabledReason ?? "Adds a clipped, editable working copy")
+                .accessibilityHint(model.addDisabledReason ?? "Review provider access, cost and destination before adding")
         }
     }
 
