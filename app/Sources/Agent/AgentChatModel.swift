@@ -191,6 +191,9 @@ final class AgentChatModel {
         withMutation(keyPath: \.documentName) {}
     }
     var documentID: String { boundDocumentID }
+    private var bindingIsCurrent: Bool {
+        !closed && backend.documentID == boundDocumentID && backend.incarnation == boundIncarnation
+    }
     var preparationHoldMessage: String? {
         backend.nativePreparationInFlight ? AgentNativePreparationActivity.holdMessage : nil
     }
@@ -262,6 +265,7 @@ final class AgentChatModel {
 
     func send() {
         guard canSend else { return }
+        guard bindingIsCurrent else { refreshBinding(); return }
         let goal = composer.trimmingCharacters(in: .whitespacesAndNewlines)
         if mapBrief == nil, let request = WorkflowData.Request(goal), request.area == .clarify {
             areaQuestion = request
@@ -325,6 +329,7 @@ final class AgentChatModel {
 
     private func beginAction(goal: String, recovery: UUID?, attachSelection: Bool = true,
                              proposalContext: ProposalRequestContext? = nil, step: WorkflowRunStep? = nil) {
+        guard bindingIsCurrent else { refreshBinding(); return }
         if let step {
             workflow?.begin(step)
             workflowStep = step
@@ -336,7 +341,6 @@ final class AgentChatModel {
         pendingProposalTargets = proposalContext?.targetLayerIDs
             ?? backend.styleTargets(for: goal, attachSelection: attachSelection)
         if case .design = step { pendingProposalTargets = workflow?.layers }
-        refreshBinding()
         historyGeneration = UUID()
         loadingHistory = false
         currentRunID = nil; streamingRowID = nil
@@ -347,11 +351,27 @@ final class AgentChatModel {
         append(.init(kind: step == nil ? .user : .status, text: recovery == nil ? goal : "Resume interrupted run: \(goal)"))
         let session = sessionID
         actionTask = Task { [weak self] in
-            guard let self else { return }
+            // Preparation can flush drafts and open a history store. Verify
+            // the original session before its first side effect, too.
+            guard let self, session == sessionID, !closed else { return }
+            guard bindingIsCurrent else { refreshBinding(); return }
             do {
                 let (prepared, conversation, profile, history) = try await backend.prepare(conversationID: conversationID, title: goal, attachSelection: attachSelection)
-                guard session == sessionID, !closed, backend.incarnation == boundIncarnation else { prepared.stop(); invalidate(); return }
-                if step != nil, conversation != workflow?.origin.conversationID { invalidate(); return }
+                // A late preparation cannot reset a newer session or reopen a closed one.
+                guard session == sessionID, !closed else {
+                    if runner !== prepared { prepared.stop() }
+                    return
+                }
+                guard bindingIsCurrent else {
+                    prepared.stop()
+                    invalidate()
+                    return
+                }
+                if step != nil, conversation != workflow?.origin.conversationID {
+                    prepared.stop()
+                    invalidate()
+                    return
+                }
                 conversationID = conversation; modelName = profile.name
                 if let request = WorkflowData.Request(goal), let host = backend.workflowHost {
                     let scope = backend.capabilityScope
@@ -359,7 +379,11 @@ final class AgentChatModel {
                     let data = try await Task.detached {
                         try WorkflowData.inspect(request, engine: host.engine, documentID: documentID, scope: scope)
                     }.value
-                    guard session == sessionID, !closed, backend.incarnation == boundIncarnation else { prepared.stop(); invalidate(); return }
+                    guard session == sessionID, !closed else {
+                        if runner !== prepared { prepared.stop() }
+                        return
+                    }
+                    guard bindingIsCurrent else { prepared.stop(); invalidate(); return }
                     if let sourceBrief, data.revision != sourceBrief.context.revision { throw AgentMapBrief.BriefError.changed }
                     pendingData = data
                 }
@@ -489,20 +513,28 @@ final class AgentChatModel {
     /// Called on close/replacement, even when the replacement preserves the UUID.
     /// Stop remains core-owned; this prevents stale UI callbacks adopting a new map.
     func invalidate(closing: Bool = false) {
-        closeBrief(); clearWorkflow()
+        let hadConversation = busy || conversationID != nil || !rows.isEmpty
+        closeBrief()
+        clearWorkflow()
         runner?.stop(); detachRunner(); sessionID = UUID(); closed = closing
         historyGeneration = UUID()
         loadingHistory = false
         busy = false; stopping = false; transitioning = false; currentRunID = nil; question = nil; approval = nil; nativeInput = nil
-        hasInFlightEffect = false; conversationID = nil; rows = []; recoveryRuns = []; stage = .idle
+        hasInFlightEffect = false; conversationID = nil; conversations = []; rows = []; recoveryRuns = []; stage = .idle
+        pendingProposalRequest = ""; pendingProposalTargets = nil
+        proposalRequests.removeAll(); proposalRequestOrder.removeAll()
+        streamingRowID = nil; endedRunIDs.removeAll()
         runReadyForCorrections = false
         selectedCapabilityScopeName = nil; retainedConstraints = false
         modelName = "Selected local profile"; unavailable = nil
-        activity = closing ? "Map closed" : "Map replaced; start a fresh run for the current map"
+        activity = closing ? "Map closed" : hadConversation ? "Map changed. Start a new request." : "Ready"
         boundDocumentID = backend.documentID; boundIncarnation = backend.incarnation
         if !closing { reload() }
     }
-    func refreshBinding() { if backend.documentID != boundDocumentID || backend.incarnation != boundIncarnation { invalidate() } }
+    func refreshBinding() {
+        guard !closed else { return }
+        if !bindingIsCurrent { invalidate() }
+    }
     private func detachRunner() { eventsTask?.cancel(); eventsTask = nil; runner = nil }
 
     func consume(_ event: AgentRunEvent) {
@@ -805,6 +837,8 @@ final class AgentChatModel {
 // MARK: - Read-only map brief (#1093)
 
 extension AgentChatModel {
+    var supportsMapBrief: Bool { backend is any MapBriefProviding }
+
     func requestBrief(revisiting: AgentMapBrief? = nil) {
         guard canSend, let provider = backend as? any MapBriefProviding else { return }
         guard backend.documentID == boundDocumentID, backend.incarnation == boundIncarnation else { invalidate(); return }

@@ -378,6 +378,7 @@ final class LayerOfflineModel {
             }
             refusal = nil
             started.insert(id)
+            document.studioActivity.remember(.source(layerID), for: id)
             for record in document.engine.jobList() { observe(record) }
         } catch {
             refusal = CatalogText.message(error)
