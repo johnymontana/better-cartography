@@ -1756,6 +1756,10 @@ pub struct FeatureLabelOverride {
 /// A label the last canvas frame drew, in that frame's canvas points.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct PlacedLabel {
+    /// Exact zero-based style indices for this rendered copy.
+    pub rule: Option<u64>,
+    pub symbol: Option<u64>,
+    pub follows_path: bool,
     pub layer_id: String,
     pub feature_id: i64,
     pub text: String,
@@ -1771,6 +1775,9 @@ pub struct PlacedLabel {
 impl From<carto_session::PlacedLabel> for PlacedLabel {
     fn from(l: carto_session::PlacedLabel) -> Self {
         PlacedLabel {
+            rule: l.source.map(|s| s.class[0] as u64),
+            symbol: l.source.map(|s| s.class[1] as u64),
+            follows_path: l.source.is_some_and(|s| s.follows_path),
             layer_id: l.layer_id,
             feature_id: l.feature_id,
             text: l.text,
@@ -3678,6 +3685,7 @@ mod fonts;
 
 // Compound paths and path booleans, as JSON text (#873).
 mod art_boolean;
+mod art_path_action;
 // Node editing of page paths (#861).
 mod art_path_edit;
 // Offset path and outline stroke, as JSON text (#889).

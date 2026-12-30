@@ -16,6 +16,7 @@ final class NativeAgentChatBackend: AgentChatBackend {
     private let settings: AgentChatSettings
     private let skillLibrary: BundledSkillLibrary?
     private var requiresBundledSkills = false
+    var checksProfileBeforeSend: Bool { prepareProfile == nil }
     private let prepareProfile: (@Sendable (ResourceCoordinator) async throws -> ModelProfile)?
     private var current: (conversationID: UUID, incarnation: UUID, scope: AgentCapabilityScope, runner: AgentRunner)?
 
@@ -53,6 +54,20 @@ final class NativeAgentChatBackend: AgentChatBackend {
         return WorkflowHost(engine: document.engine, session: session, packagePath: document.fileURL?.path)
     }
     var capabilityScope: AgentCapabilityScope { settings.capabilityScope }
+    func blockConflictingReply(run: UUID) {
+        document?.proposalModel.blockConflictingReply(run: run)
+    }
+
+    func validateForAsk(_ subject: StudioAskSubject, tracking: AgentRequestSelection?) throws {
+        guard let document, subject.matches(document), subject.payload.revision == document.engine.revision() else {
+            throw EngineError.Failed(message: "The selection changed. Check the current selection and ask again.")
+        }
+        guard !document.hasRegisteredDrafts else {
+            throw EngineError.Failed(message: "Finish or cancel the pending edit before asking. Your request is still here.")
+        }
+        if let tracking { subject.track(document.state, for: tracking) }
+    }
+
     func styleTargets(for goal: String, attachSelection: Bool) -> [String]? {
         guard let state = document?.state else { return nil }
         let request = StyleRequest(goal)
@@ -238,8 +253,21 @@ extension NativeAgentChatBackend: MapBriefProviding {
         return suggestion
     }
 
-    func prepareBrief(_ request: MapBriefRequest, conversationID: UUID?, attachSelection: Bool)
-        async throws -> (AgentMapBrief, ConversationStore) {
+    /// Refresh never records another user event, starts a model or replays an operation.
+    func refreshBrief(_ brief: AgentMapBrief, attachSelection: Bool) async throws -> AgentMapBrief {
+        guard brief.incarnation == incarnation, brief.context.documentId == documentID else {
+            throw AgentRunnerError.wrongDocument
+        }
+        let (context, labels, evidence) = try await briefSnapshot(attachSelection: attachSelection)
+        guard brief.pins.allSatisfy(labels.contains) else { throw AgentMapBrief.BriefError.missingPin }
+        return AgentMapBrief(incarnation: brief.incarnation, conversationID: brief.conversationID,
+                             originalEventID: brief.originalEventID, context: context, labels: labels,
+                             evidence: evidence, request: brief.request, manualSteps: brief.manualSteps,
+                             pins: brief.pins, corrections: brief.corrections)
+    }
+
+    private func briefSnapshot(attachSelection: Bool) async throws
+        -> (AgentMapBrief.Context, [AgentMapBrief.Label], AgentMapBrief.PlanEvidence) {
         guard let document, let owner = acceptedIdentity,
               capabilityScope.allows("agent.context.get"), capabilityScope.allows("agent.context.list") else {
             throw AgentRunnerError.wrongDocument
@@ -248,15 +276,42 @@ extension NativeAgentChatBackend: MapBriefProviding {
         try Task.checkCancellation()
         guard acceptedIdentity?.incarnation == owner.incarnation else { throw AgentRunnerError.wrongDocument }
         let engine = document.engine
-        let session = session
-        let path = document.fileURL?.path
         let scope = capabilityScope
+        let canvas = (document.windowForSheet?.windowController as? MapWindowController)?.canvas
+        let settled = canvas?.settledLabelFrame
         let result = try await Self.offMain {
             let (context, labels) = try AgentMapBrief.read(engine, documentID: owner.id)
             let evidence = try AgentMapBrief.PlanEvidence.read(context, from: engine, scope: scope)
             let info = engine.documentInfo()
             let current = engine.documentLifecycleControl()
             guard !current.isClosed(), current.incarnationId() == owner.incarnation.uuidString.lowercased(),
+                  info.documentId == owner.id, info.revision == context.revision else { throw AgentMapBrief.BriefError.changed }
+            return (context, labels, evidence)
+        }
+        guard acceptedIdentity?.incarnation == owner.incarnation,
+              UInt64(clamping: document.state.revision) == result.0.revision else { throw AgentMapBrief.BriefError.changed }
+        // placedLabels is the last drawing, which can lag a hide, pan or
+        // resize. Never carry those identities into a refreshed brief.
+        guard let settled, settled == canvas?.settledLabelFrame,
+              settled.incarnation == owner.incarnation.uuidString.lowercased(),
+              UInt64(clamping: settled.revision) == result.0.revision else {
+            return (result.0, [], result.2)
+        }
+        let visible = Set(result.0.layers.filter(\.visible).map(\.id))
+        return (result.0, result.1.filter { visible.contains($0.layerID) }, result.2)
+    }
+
+    func prepareBrief(_ request: MapBriefRequest, conversationID: UUID?, attachSelection: Bool)
+        async throws -> (AgentMapBrief, ConversationStore) {
+        guard let document, let owner = acceptedIdentity else { throw AgentRunnerError.wrongDocument }
+        let (context, labels, evidence) = try await briefSnapshot(attachSelection: attachSelection)
+        let engine = document.engine
+        let session = session
+        let path = document.fileURL?.path
+        let result = try await Self.offMain {
+            let info = engine.documentInfo()
+            let lifecycle = engine.documentLifecycleControl()
+            guard !lifecycle.isClosed(), lifecycle.incarnationId() == owner.incarnation.uuidString.lowercased(),
                   info.documentId == owner.id, info.revision == context.revision else { throw AgentMapBrief.BriefError.changed }
             guard let store = try session.store(documentID: owner.id, parentDocumentID: info.parentDocumentId,
                                                 currentRevision: context.revision, packagePath: path, create: true)

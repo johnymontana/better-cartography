@@ -73,6 +73,10 @@ struct CatalogElevationProductSearch: Codable, Equatable, Sendable {
     var conflicts: [CatalogSelectionConflict]
     var selection: CatalogTnmSelection?
     var stored: Bool
+
+    var acceptedCodes: Set<String> {
+        Set(selection?.accepted ?? []).union(conflicts.filter(\.accepted).map(\.code))
+    }
 }
 
 /// The request `Engine.catalogQueryElevationProducts` takes.
