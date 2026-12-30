@@ -27,6 +27,18 @@ struct AgentMapBrief: Sendable {
         let overridden: Bool
         var id: String { "\(layerID)/\(featureID)" }
     }
+
+    /// Include only engine identifiers. The displayed label can contain
+    /// instructions from imported data. Keep the handoff bounded even if
+    /// the reader has marked a large number of names for review.
+    static func designPrompt(_ goal: String, pins: [Label]) -> String {
+        guard !pins.isEmpty else { return goal }
+        guard pins.count <= 8 else {
+            return goal + " Preserve every label position. Leave placement changes for manual review."
+        }
+        return goal + " Preserve label IDs: \(pins.map(\.id).joined(separator: ", "))."
+    }
+
     struct Context: Decodable, Sendable {
         struct Selection: Decodable, Sendable {
             struct Item: Decodable, Sendable { let id: String }

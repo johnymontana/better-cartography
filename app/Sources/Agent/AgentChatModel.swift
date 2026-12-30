@@ -581,7 +581,8 @@ final class AgentChatModel {
                 if continuingVisitor {
                     guard let chain = visitor, chain.phase == .working, backend.capabilityScope.isFull,
                           conversation == chain.origin.conversationID, backend.incarnation == chain.origin.incarnation,
-                          backend.workflowHost?.engine.revision() == chain.revision else {
+                          backend.workflowHost?.engine.revision() == chain.revision,
+                          chain.pageID.map({ backend.pageIsCurrent($0, revision: chain.revision) }) ?? true else {
                         prepared.stop()
                         busy = false
                         stage = .cancelled
@@ -1456,8 +1457,16 @@ extension AgentChatModel {
             visitor?.hold("Select the original page in Layout and check the brief again.")
             return
         }
+        if chain.step == .pdf {
+            guard let frame = chain.frameID, let page = chain.pageID,
+                  (try? LayoutFrameOverrides.deliveryFrame(frame, pageID: page, engine: document.engine,
+                                                          requiring: chain.layers, labels: Set(chain.pins.map(\.layerID)))) != nil else {
+                visitor?.hold("Check the frame CRS, layer visibility and pinned names in Layout. Then review a new proof.")
+                return
+            }
+        }
         visitor?.begin(project: chain.step == .proof ? try? document.engine.projectJson() : nil)
-        beginAction(goal: chain.step.prompt, recovery: nil, attachSelection: false, continuingVisitor: true)
+        beginAction(goal: chain.prompt, recovery: nil, attachSelection: false, continuingVisitor: true)
     }
 
     func recheckVisitorTitle(_ id: UUID, document: MapDocument) {
@@ -1620,8 +1629,8 @@ extension AgentChatModel {
         guard canResume, displayedWorkflow == nil, let brief = mapBrief, brief.plan == plan, let review = MapWorkflowReview(plan: plan) else { return }
         workflow = review
         let purpose = String(brief.request.purpose.prefix(120))
-        let pins = brief.pins.prefix(8).map { "\($0.layerID)/\($0.featureID)" }
-        designWorkflow(review.id, document: document, context: "Purpose: \(purpose). Preserve label IDs: \(pins.joined(separator: ", ")).")
+        let context = AgentMapBrief.designPrompt("Purpose: \(purpose).", pins: brief.pins)
+        designWorkflow(review.id, document: document, context: context)
     }
 
     func designWorkflow(_ id: UUID, document: MapDocument, context: String = "") {

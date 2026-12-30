@@ -107,7 +107,7 @@ struct LayoutFrameOverrides: Decodable, Equatable, Sendable {
 
     /// The engine lists groups before their descendants. A checked child
     /// toggle cannot make a layer appear inside a hidden frame group.
-    var visibleLayerIDs: Set<String>? {
+    func visibleLayerIDs(inRange: Set<String>) -> Set<String>? {
         var groupVisibility: [Bool] = []
         var visible = Set<String>()
         var seen = Set<String>()
@@ -115,7 +115,7 @@ struct LayoutFrameOverrides: Decodable, Equatable, Sendable {
             guard (0...groupVisibility.count).contains(row.depth),
                   seen.insert(row.id).inserted else { return nil }
             groupVisibility.removeLast(groupVisibility.count - row.depth)
-            let shown = row.frameVisible && (groupVisibility.last ?? true)
+            let shown = row.frameVisible && inRange.contains(row.id) && (groupVisibility.last ?? true)
             if row.kind == "group" { groupVisibility.append(shown) }
             if shown { visible.insert(row.id) }
         }
