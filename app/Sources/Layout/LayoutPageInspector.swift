@@ -60,6 +60,10 @@ struct LayoutPageInspector: View {
                             LayoutStrokeInspector(model: model, item: item).id(item.id)
                         }
                     }
+                    // #874: one selected image shows its box, crop and resolution.
+                    if let item = model.selectedImageItem, let image = model.imageRecord(item.id) {
+                        LayoutImageInspector(model: model, image: image)
+                    }
                     pageSection(page)
                     marginsSection(page)
                     Section {
@@ -78,10 +82,6 @@ struct LayoutPageInspector: View {
                     // #847: one selected map frame shows its box and contents.
                     if let item = model.selectedFrameItem, let frame = model.frameRecord(item.id) {
                         LayoutFrameInspector(model: model, frame: frame)
-                    }
-                    // #874: one selected image shows its box, crop and resolution.
-                    if let item = model.selectedImageItem, let image = model.imageRecord(item.id) {
-                        LayoutImageInspector(model: model, image: image)
                     }
                     if model.selectedFrameItem == nil, model.selectedImageItem == nil, model.selectedLegend == nil,
                        model.selectedFurniture == nil {
