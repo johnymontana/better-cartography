@@ -56,6 +56,132 @@ struct RedactionTests {
         #expect(DiagnosticsRedactor.redactCredentials("plain words stay") == "plain words stay")
     }
 
+    @Test func firmsPathsAndAssignmentsPreserveSurroundingTextAndJSON() throws {
+        let cases = [
+            ("https://firms.modaps.eosdis.nasa.gov/api/area/csv/test-only/VIIRS/world/1",
+             "https://firms.modaps.eosdis.nasa.gov/api/area/csv/<redacted>/VIIRS/world/1"),
+            (#"{"note":"API\/country\/GeoJSON\/test-only\/NOAA","MAP_KEY":"test-only"}"#,
+             #"{"note":"API\/country\/GeoJSON\/<redacted>\/NOAA","MAP_KEY":"<redacted>"}"#),
+            (#"{"args":"{\"MAP_KEY\":\"test-only\"}","MAP-KEY":1234}"#,
+             #"{"args":"{\"MAP_KEY\":\"<redacted>\"}","MAP-KEY":null}"#),
+            (#"{"url":"api\u002farea\u002fkml\u002ftest-only\u002fdata"}"#,
+             #"{"url":"api\u002farea\u002fkml\u002f<redacted>\u002fdata"}"#),
+            ("Été 🌎 20% a%70i%252Farea%2Fshp%2F%74est-only%2FVIIRS?name=A%20B",
+             "Été 🌎 20% a%70i%252Farea%2Fshp%2F<redacted>%2FVIIRS?name=A%20B"),
+            ("map%255Fkey%253Dtest-only&name=A%20B", "map%255Fkey%253D<redacted>&name=A%20B"),
+            ("MAP_KEY%C2%A0=%E2%80%89test-only", "MAP_KEY%C2%A0=%E2%80%89<redacted>"),
+            ("MAP_KEY%25C2%25A0=test-only", "MAP_KEY%25C2%25A0=<redacted>"),
+            (#"{"text":"MAP_KEY\u00a0=\u2009test-only"}"#, #"{"text":"MAP_KEY\u00a0=\u2009<redacted>"}"#),
+            ("MAP_KEY = test-only\nNext line", "MAP_KEY = <redacted>\nNext line"),
+            ("MAP_KEY=\nNext line", "MAP_KEY=\nNext line"),
+            ("MAP_KEY=\n\t0123456789abcdef0123456789abcdef", "MAP_KEY=\n\t<redacted>"),
+            ("MAP_KEY: \t'  test-only '", "MAP_KEY: \t'  <redacted> '"),
+            ("{\"MAP_KEY\":\n  \"synthetic-key-123\"}", "{\"MAP_KEY\":\n  \"<redacted>\"}"),
+            (#"{"MAP_KEY":" synthetic-key-123 "}"#, #"{"MAP_KEY":" <redacted> "}"#),
+            (#"{"text":"line\nMAP_KEY=\n\t0123456789abcdef0123456789abcdef\nok"}"#,
+             #"{"text":"line\nMAP_KEY=\n\t<redacted>\nok"}"#),
+            (#"{"args":"{\"MAP_KEY\":\n \" synthetic-key-123 \"}"}"#,
+             #"{"args":"{\"MAP_KEY\":\n \" <redacted> \"}"}"#),
+            (#"{"label":"A\\/B","url":"api/area/csv/test-only/VIIRS"}"#,
+             #"{"label":"A\\/B","url":"api/area/csv/<redacted>/VIIRS"}"#),
+        ]
+        for (input, expected) in cases {
+            #expect(DiagnosticsRedactor.containsFirmsCredential(input))
+            let output = DiagnosticsRedactor.redactCredentials(input)
+            #expect(output == expected)
+            #expect(ConversationStore.redactedText(input) == expected)
+            #expect(DiagnosticsRedactor.containsFirmsCredential(output))
+            #expect(DiagnosticsRedactor.redactCredentials(output) == output)
+            if output.hasPrefix("{") { _ = try JSONSerialization.jsonObject(with: Data(output.utf8)) }
+        }
+        let detail = String(repeating: #"{"map_revision":1,"detail":"map\nlayer \"A\""}"#, count: 10_000)
+        let spaced = "MAP_KEY" + String(repeating: " ", count: 900_000)
+        #expect(!DiagnosticsRedactor.containsFirmsCredential(spaced))
+        #expect(DiagnosticsRedactor.redactFirms(spaced + "=test-only") == spaced + "=<redacted>")
+        #expect(!DiagnosticsRedactor.containsFirmsCredential(detail))
+        #expect(DiagnosticsRedactor.redactFirms(detail) == detail)
+        for text in ["Enter the MAP_KEY only in Connections.", "Use FIRMS for 3 days",
+                     "https://firms.modaps.eosdis.nasa.gov/api/area/", "Map key: trails, roads and rivers"] {
+            #expect(!DiagnosticsRedactor.containsFirmsCredential(text))
+            #expect(DiagnosticsRedactor.redactCredentials(text) == text)
+        }
+    }
+
+    @Test func firmsCredentialsAreMaskedOnWriteAndWhenReadingExportingOrCopyingOldStores() throws {
+        let directory = try TemporaryDirectory()
+        let service = ConversationFixtures.service(directory)
+        let document = ConversationFixtures.documentID()
+        let (store, _) = try ConversationFixtures.open(service, document)
+        let secret = "synthetic-key-123"
+        let goal = "Check api/area/csv/\(secret)/VIIRS"
+        let title = "MAP_KEY=\(secret)"
+        let id = try store.createConversation(title: title)
+        let run = try store.beginRun(conversationID: id, model: ConversationFixtures.model, goal: goal, baseRevision: 1)
+        let payload = BoundedJSON.bounded(#"{"url":"api\/area\/csv\/\#(secret)\/VIIRS"}"#, limit: BoundedJSON.resultLimit)
+        let event = try store.record(ConversationEvent(conversationID: id, runID: run, kind: .toolResult,
+                                                        text: goal, payload: payload))
+        _ = try store.setConstraint(conversationID: id, text: goal, sourceEventID: event)
+        _ = try store.openQuestion(conversationID: id, text: title, sourceEventID: event)
+        let transcript = Transcript(entries: [
+            .prompt(Transcript.Prompt(id: "p1", segments: [Fixtures.text("s1", goal)]))
+        ])
+        try store.endRun(run, state: .interrupted, finalRevision: 1, transcript: transcript)
+
+        func rawHistory(_ source: ConversationStore) throws -> String {
+            try source.withConnection { (db) throws(ConversationStoreError) -> String in
+                let rows = try db.query("""
+                    SELECT title AS value FROM conversations UNION ALL SELECT goal FROM conversations
+                    UNION ALL SELECT goal FROM runs UNION ALL SELECT transcript_json FROM runs
+                    UNION ALL SELECT text FROM events UNION ALL SELECT payload_json FROM events
+                    UNION ALL SELECT text FROM questions UNION ALL SELECT text FROM constraints
+                    """)
+                return rows.compactMap { $0.string("value") }.joined(separator: "\n")
+            }
+        }
+        let raw = try rawHistory(store)
+        #expect(!raw.contains(secret) && raw.contains("<redacted>"))
+        let recorded = try #require(store.allEvents().first { $0.id == event }?.payload)
+        #expect(recorded.sha256 == payload.sha256 && recorded.bytes == payload.bytes)
+        _ = try JSONSerialization.jsonObject(with: Data(recorded.json.utf8))
+
+        // An older app wrote the original values directly. Reads and export
+        // must protect them without editing the source database.
+        let original = String(decoding: try JSONEncoder().encode(transcript), as: UTF8.self)
+        let blob = try #require(ConversationCoding.string(payload))
+        try store.withConnection { (db) throws(ConversationStoreError) in
+            try db.run("UPDATE conversations SET title = ?, goal = ?", [.text(title), .text(goal)])
+            try db.run("UPDATE runs SET goal = ?, transcript_json = ?", [.text(goal), .text(original)])
+            try db.run("UPDATE events SET text = ?, payload_json = ? WHERE seq = ?",
+                       [.text(goal), .text(blob), .integer(event)])
+            try db.run("UPDATE questions SET text = ?", [.text(title)])
+            try db.run("UPDATE constraints SET text = ?", [.text(goal)])
+        }
+        let masked = "Check api/area/csv/<redacted>/VIIRS"
+        #expect(store.conversations().first?.title == "MAP_KEY=<redacted>")
+        #expect(store.goal(conversationID: id) == masked)
+        #expect(store.run(run)?.goal == masked)
+        let stored = try #require(store.run(run)?.transcript)
+        guard case .prompt(let prompt) = stored.first, case .text(let segment) = prompt.segments.first else {
+            Issue.record("Missing saved prompt")
+            return
+        }
+        #expect(segment.content == masked)
+        let saved = try #require(store.allEvents().first { $0.id == event })
+        #expect(saved.text == masked && saved.payload?.json.contains(secret) == false)
+        #expect(store.openQuestions(conversationID: id).first?.text == "MAP_KEY=<redacted>")
+        #expect(store.activeConstraints(conversationID: id).first?.text == masked)
+        let url = directory.url.appending(path: "review.json")
+        try service.exportHistory(documentID: document, conversationID: id, to: url)
+        let data = try Data(contentsOf: url)
+        _ = try JSONSerialization.jsonObject(with: data)
+        #expect(!String(decoding: data, as: UTF8.self).contains(secret))
+        let child = ConversationFixtures.documentID()
+        #expect(try service.importHistory(from: document, into: child) == 1)
+        let (copy, _) = try ConversationFixtures.open(service, child, parent: document)
+        #expect(!(try rawHistory(copy)).contains(secret))
+        #expect(try rawHistory(store).contains(secret))
+    }
+
     /// A long run of scheme characters used to cost a scan per position (minutes for
     /// 100 KB); redaction runs on every recorded payload, so it must stay linear.
     @Test func redactingALongRunOfLettersIsFast() {

@@ -1,4 +1,5 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import CartoAgent
 import CartoEngine
 import SwiftUI
 
@@ -28,15 +29,7 @@ struct CatalogFirmsReport: Decodable, Sendable {
     /// A FIRMS Area or Country URL can carry a MAP_KEY in the path.
     /// Reject it before a source draft or local query interpreter sees it.
     static func containsKeyPath(_ draft: String) -> Bool {
-        guard draft.contains(where: { "/%:=".contains($0) }) else { return false }
-        var text = draft
-        for _ in 0..<2 where text.contains("%") {
-            guard let decoded = text.removingPercentEncoding else { break }
-            text = decoded
-        }
-        let lower = text.lowercased()
-        return lower.range(of: #"\bmap[_-]key\s*[:=]|api/(area|country)/(csv|json|geojson|kml|shp)/[^/\s]"#,
-                           options: .regularExpression) != nil
+        DiagnosticsRedactor.containsFirmsCredential(draft)
     }
 
     static func date(_ timestamp: Int64) -> String {
