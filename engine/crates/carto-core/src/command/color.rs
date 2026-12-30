@@ -494,6 +494,11 @@ mod tests {
     fn set_swatch_rewrites_every_linked_paint_in_one_step() {
         let blue = swatch("Reflex Blue", reflex_blue(), true);
         let (mut p, filled, stroked, plain) = sample(&blue);
+        let usage = p.swatch_usage();
+        let labels = &usage[&blue.id.to_string()];
+        assert_eq!(labels.len(), 2);
+        assert!(labels[0].contains("Page 1") && labels[0].contains("Fill"));
+        assert!(labels[1].contains("Page 1") && labels[1].contains("Stroke"));
         let darker = ColorValue::spot("Reflex Blue", 80.0, ColorValue::cmyk(100.0, 72.0, 0.0, 6.0));
         let before = content(&p);
         let after = round_trip(

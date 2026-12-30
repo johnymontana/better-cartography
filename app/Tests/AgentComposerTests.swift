@@ -8,12 +8,103 @@ import Testing
 
 @MainActor @Suite(.serialized)
 struct AgentComposerTests {
+    @Test func catalogHandoffsRespectTheEditorAndPreserveRefusedDrafts() {
+        let document = MapDocument()
+        defer { document.close() }
+        let chat = document.chatModel
+        let rows = chat.rows
+        let ask = AgentComposerPresentation()
+        var openings: [String] = []
+        ask.onAddSource = { openings.append($0); return false }
+        let address = "https://example.org/ogc"
+        chat.composer = "Add source: " + address
+        #expect(ask.profile == nil && ask.allowsRequest(chat) && ask.canOpenCatalog(chat))
+        #expect(ask.submitCatalogRoute(chat))
+        #expect(openings == [address] && chat.composer == "Add source: " + address)
+        ask.isPage = true
+        chat.composer = address + "?token=example"
+        #expect(ask.needsMapForCatalog(chat) && !ask.allowsRequest(chat))
+        #expect(!ask.submitCatalogRoute(chat) && !ask.canOpenCatalog(chat))
+        #expect(openings == [address] && chat.composer == address + "?token=example")
+        ask.isPage = false
+        #expect(ask.submitCatalogRoute(chat))
+        #expect(openings == [address, ""])
+        ask.onAddSource = { openings.append($0); return true }
+        chat.composer = "Connect a folder"
+        #expect(ask.allowsRequest(chat) && ask.submitCatalogRoute(chat))
+        #expect(openings == [address, "", ""] && chat.composer.isEmpty)
+        #expect(chat.rows == rows && !chat.busy)
+    }
+
+    @Test func askFollowsTheActiveEditorAndKeepsEachDocumentsDraft() async throws {
+        _ = NSApplication.shared
+        let a = MapDocument(), b = MapDocument()
+        defer { a.close(); b.close() }
+        let suite = "studio-ask-\(UUID())"
+        let prefs = try #require(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let one = MapWindowController(document: a, preferences: prefs)
+        let two = MapWindowController(document: b, preferences: prefs)
+        a.addWindowController(one)
+        b.addWindowController(two)
+        let original = one.inspector?.selectedTab
+        #expect(!one.composerPresentation.isPresented)
+        one.showAssistant(nil)
+        #expect(one.composerPresentation.isPresented && one.inspector?.selectedTab == original)
+        a.chatModel.composer = "Inspect Rivers"
+        let layout = try #require(two.layoutWorkspace?.model)
+        two.showLayout()
+        if two.overlay != nil { two.dismissOverlay() }
+        let manager = try #require(b.undoManager)
+        manager.beginUndoGrouping()
+        let added = layout.addPage(.a4, landscape: true)
+        let frame = layout.addMapFrame()
+        manager.endUndoGrouping()
+        _ = try #require(added)
+        let target = try #require(frame)
+        #expect(two.switchStudio(to: .drawing))
+        let revision = b.engine.revision()
+        let command = NSMenuItem(title: "Ask", action: #selector(MapWindowController.askAssistant(_:)), keyEquivalent: "k")
+        #expect(two.validateMenuItem(command))
+        two.askAssistant(nil)
+        let host = try #require(two.canvas?.assistantOverlay)
+        for _ in 0..<5 { host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(30)) }
+        #expect(!host.isHiddenOrHasHiddenAncestor)
+        let center = try #require(two.catalogWorkspace?.mapCenter)
+        #expect(host.superview === center.view && host.frame == center.view.bounds)
+        #expect(center.view.subviews.last === host)
+        let field = try #require(composerFields(host).first)
+        #expect(two.window?.firstResponder === field && field.string.isEmpty)
+        #expect(layout.selection.ids == [target] && two.studio.mode == .drawing)
+        let subject = try #require(two.composerPresentation.subject)
+        let item = try #require(layout.selectedFrameItem)
+        #expect(subject.title.contains(item.name) && subject.payload.selectedArtIDs == [target])
+        #expect(subject.matches(b))
+        b.chatModel.composer = "Inspect the frame"
+        field.cancelOperation(nil)
+        #expect(!two.composerPresentation.isPresented && two.isLayoutVisible)
+        #expect(b.chatModel.composer == "Inspect the frame" && a.chatModel.composer == "Inspect Rivers")
+        #expect(b.engine.revision() == revision && layout.selection.ids == [target])
+        layout.setSelection([])
+        #expect(!subject.matches(b))
+        two.askAssistant(nil)
+        #expect(two.composerPresentation.subject == subject)
+        two.composerPresentation.onRefresh?()
+        #expect(two.composerPresentation.subject?.payload.selectedArtIDs == [])
+        let page = try #require(layout.selectedPage)
+        #expect(two.composerPresentation.subject?.targets == ["setup:" + page.id])
+        #expect(two.composerPresentation.subject?.boundary().allows(.object(["page_id": .string("other")])) == false)
+        #expect(b.chatModel.composer == "Inspect the frame")
+        #expect(two.switchStudio(to: .proof))
+        #expect(!two.validateMenuItem(command))
+    }
+
     @Test func presentationFocusAndHideDoNotChangeDocumentOrHostSelection() throws {
         let engine = Engine()
         let state = DocumentState(); state.refresh(from: engine)
         let before = try engine.projectJson()
         let presentation = AgentComposerPresentation()
-        #expect(presentation.isPresented && presentation.focusRequest == 0)
+        #expect(!presentation.isPresented && presentation.focusRequest == 0)
         presentation.showAndFocus()
         #expect(presentation.isPresented && presentation.focusRequest == 1)
         presentation.hide()
@@ -222,6 +313,8 @@ extension AgentComposerTests {
         for _ in 0..<4 { window.contentView?.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(25)) }
         #expect(!canvas.isFlipped && overlay.isFlipped)
         #expect(!document.proposalModel.hasComparison && !document.proposalModel.hasCard)
+        controller.askAssistant(nil)
+        for _ in 0..<4 { overlay.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(25)) }
         let composer = try #require(controller.composerPresentation.controlBounds.max { $0.maxY < $1.maxY })
         #expect(composer.maxY > overlay.bounds.midY, "the composer sits at the bottom of the canvas")
         let inOverlay = NSPoint(x: composer.midX, y: composer.midY)
