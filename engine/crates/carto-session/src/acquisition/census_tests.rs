@@ -244,16 +244,17 @@ fn census_state_cancel_retry_clip_empty_and_missing_vintage_are_distinct() {
     );
 }
 
-#[test]
-fn acs_review_applies_one_undoable_join_and_preserves_uncertainty_offline() {
-    use crate::acs::{AcsRequest, Source};
-    const BOUNDARY: &str = "census.county-2024-20m";
-    let server = FaultServer::start();
-    let Some(()) = fixture(&server, BOUNDARY, false) else {
-        return;
+fn acs_counties() -> Option<(Session, String, crate::acs::AcsRequest)> {
+    let request = crate::acs::AcsRequest {
+        boundary_id: "census.county-2024-20m".into(),
+        estimate: "B01003_001E".into(),
+        denominator: None,
+        comparison_end_year: Some(2022),
     };
+    let server = FaultServer::start();
+    fixture(&server, &request.boundary_id, false)?;
     let mut s = setup(&server);
-    let p = plan(&s, BOUNDARY, [-88.6, 30., -84.7, 35.2], false);
+    let p = plan(&s, &request.boundary_id, [-88.6, 30., -84.7, 35.2], false);
     let id = s
         .run_acquisition(p, Default::default(), Default::default())
         .unwrap()
@@ -261,14 +262,73 @@ fn acs_review_applies_one_undoable_join_and_preserves_uncertainty_offline() {
         .unwrap()
         .layer
         .id;
-    drop(server);
-    let _offline = carto_data::http::NetworkDenied::enter();
-    let request = AcsRequest {
-        boundary_id: BOUNDARY.into(),
-        estimate: "B01003_001E".into(),
-        denominator: None,
-        comparison_end_year: Some(2022),
+    Some((s, id, request))
+}
+
+#[test]
+fn acs_checks_boundary_identity_and_destination_columns_before_fetch() {
+    use crate::acs::Source;
+    let Some((mut s, id, request)) = acs_counties() else {
+        return;
     };
+    let _offline = carto_data::http::NetworkDenied::enter();
+    // Unrelated edits and repacking the clipped source must keep the join usable.
+    s.add_column(&id, "DEMO24_LOCAL", Some("INTEGER"), "1")
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Counties.bcarto");
+    s.save_package(&path).unwrap();
+    drop(s);
+    let mut s = Session::open_package(&path).unwrap();
+    let prepare = |s: &mut Session, source| s.prepare_acs_fetch(request.clone(), &id, source, true);
+    s.add_column(&id, "acs24_b01003_001ma", Some("VARCHAR"), "'local'")
+        .unwrap();
+    let err = prepare(&mut s, Source::Api).err().unwrap().to_string();
+    assert!(err.contains("ACS24_B01003_001MA"), "{err}");
+    assert!(prepare(&mut s, Source::Example).is_ok());
+
+    // The sorted GEOIDs and all live FIPS fields still agree after this swap.
+    s.set_column(
+        &id,
+        "GEOID",
+        "CASE GEOID WHEN '01001' THEN '01003' WHEN '01003' THEN '01001' ELSE GEOID END",
+    )
+    .unwrap();
+    s.set_column(&id, "COUNTYFP", "right(GEOID,3)").unwrap();
+    s.set_column(&id, "GEOIDFQ", "'0500000US' || GEOID")
+        .unwrap();
+    let before = s.revision();
+    let err = prepare(&mut s, Source::Example).err().unwrap().to_string();
+    assert!(err.contains("GEOID") && err.contains("fresh"), "{err}");
+    assert_eq!(s.revision(), before);
+    for _ in 0..3 {
+        s.undo().unwrap();
+    }
+    assert!(prepare(&mut s, Source::Example).is_ok());
+
+    // A legacy receipt must not silently trust the current attributes.
+    let mut legacy = s.project().clone();
+    let layer = legacy.layer_mut(id.parse().unwrap()).unwrap();
+    let Some(carto_core::LayerSource::Catalog { snapshot }) = &mut layer.source else {
+        panic!("expected a Census source")
+    };
+    snapshot["transformations"] = serde_json::json!([]);
+    s.load_project_json(&serde_json::to_string(&legacy).unwrap())
+        .unwrap();
+    let err = prepare(&mut s, Source::Example).err().unwrap().to_string();
+    assert!(
+        err.contains("no saved Census GEOID") && err.contains("fresh"),
+        "{err}"
+    );
+}
+
+#[test]
+fn acs_review_applies_one_undoable_join_and_preserves_uncertainty_offline() {
+    use crate::acs::Source;
+    let Some((mut s, id, request)) = acs_counties() else {
+        return;
+    };
+    let _offline = carto_data::http::NetworkDenied::enter();
     let status = s.catalog_acs_describe(request.clone()).unwrap();
     assert!(status.plan.overlaps && !status.connected && status.join.is_none());
     assert_eq!(status.boundaries[0].layer_id, id);
@@ -370,6 +430,17 @@ fn acs_review_applies_one_undoable_join_and_preserves_uncertainty_offline() {
     s.apply_acs(&review.id).unwrap();
     check_map(&s);
     assert!(s.apply_acs(&review.id).is_err());
+    let applied = s.revision();
+    let err = s
+        .prepare_acs_fetch(request.clone(), &id, Source::Example, false)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        err.contains("DEMO24_B01003_001E") && err.contains("Undo"),
+        "{err}"
+    );
+    assert_eq!(s.revision(), applied);
     let expected = values(&s).unwrap();
     let rows: Vec<serde_json::Value> = expected
         .iter()
