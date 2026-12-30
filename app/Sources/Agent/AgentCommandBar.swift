@@ -231,6 +231,10 @@ struct AgentCanvasOverlay: View {
         let stale = attached?.matches(document) == false
         let proposalConflict = document.proposalModel.requiredTargetsMismatch
         let conflict = proposalConflict || model.targetWarning != nil
+        let planDetail = model.workflow.map {
+            model.hasInFlightEffect ? "Results pending · Check History" : $0.checkpoint(at: document.state.revision)
+        } ?? model.mapBrief?.nextStep(at: document.state.revision)
+        let review = model.approval != nil || model.nativeInput != nil
         let canStart = model.question != nil || (!stale && !conflict && presentation.allowsRequest(model))
         return VStack(alignment: .leading, spacing: 4) {
             if presentation.isPresented {
@@ -245,22 +249,34 @@ struct AgentCanvasOverlay: View {
                         guard isCurrent(incarnation) else { return }
                         showsConversation = true
                     } label: {
-                        Label(model.approval != nil || model.nativeInput != nil ? "Review Request" : "Conversation",
-                              systemImage: "text.bubble")
+                        Label(review ? "Review Request" : (planDetail == nil ? "Conversation" : "Review Plan"),
+                              systemImage: planDetail == nil || review ? "text.bubble" : "checklist")
                     }
                     .controlSize(.small)
                     .popover(isPresented: $showsConversation) {
-                        AgentChatPanel(model: model, document: document, returnToAsk: {
+                        StudioPlanPanel(model: model, document: document, returnToAsk: {
                             showsConversation = false
                             presentation.showAndFocus()
                         })
-                        .frame(width: 412, height: 460)
                     }
                     Button { if isCurrent(incarnation) { presentation.onDismiss?() } } label: { Image(systemName: "xmark") }
                         .buttonStyle(.plain).accessibilityLabel("Dismiss Ask").help("Keep draft and return to the editor (Esc)")
                 }.font(.callout).padding(.horizontal, 10).padding(.vertical, 5)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-                if let profile = presentation.profile, !model.busy, !conflict, !stale, !document.proposalModel.hasProposal {
+                if let planDetail, !model.busy, !conflict, !document.proposalModel.hasProposal, model.composer.isEmpty {
+                    Button {
+                        if isCurrent(incarnation) { showsConversation = true }
+                    } label: {
+                        HStack {
+                            Label(planDetail, systemImage: "list.number")
+                                .lineLimit(2).multilineTextAlignment(.leading)
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                        }
+                        .font(.callout).padding(8)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                    }.buttonStyle(.plain).help(planDetail)
+                } else if let profile = presentation.profile, !model.busy, !conflict, !stale, !document.proposalModel.hasProposal {
                     HStack(spacing: 8) {
                         LocalProfileSummary(status: profile, compact: true)
                         Spacer(minLength: 0)
@@ -282,7 +298,7 @@ struct AgentCanvasOverlay: View {
                     }
                     .padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                 }
-                if let reply = model.latestAskReply, model.composer.isEmpty, !conflict, !stale {
+                if let reply = model.latestAskReply, planDetail == nil, model.composer.isEmpty, !conflict, !stale {
                     Text(reply).font(.callout).lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))

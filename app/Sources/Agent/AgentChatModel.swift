@@ -282,6 +282,10 @@ final class AgentChatModel {
         if backend is any MapBriefProviding, MapBriefRequest.recognizes(goal) {
             requestBrief()
         } else if let brief = mapBrief {
+            guard workflow == nil else {
+                unavailable = "Finish or close the current workflow before correcting the brief."
+                return
+            }
             // A correction in planning mode must never start an editing run.
             if brief.request.concernsPopulation, let answer = MapBriefRequest.Measure.answer(goal) {
                 chooseBriefMeasure(answer)
@@ -323,8 +327,12 @@ final class AgentChatModel {
             workflow?.begin(step)
             workflowStep = step
             approvedExport = nil
-        } else { clearWorkflow() }
-        closeBrief()
+        } else {
+            clearWorkflow()
+            closeBrief()
+        }
+        // A design or export is a continuation. Even if the model cannot
+        // start, closing that workflow must reveal the same corrected brief.
         selectionBoundary?.invalidate()
         requestSubject = subject
         originalDraft = draft
@@ -386,7 +394,7 @@ final class AgentChatModel {
                         }
                     }
                 }
-                guard !stopping else { prepared.stop(); busy = false; stage = .cancelled; activity = "Stopped before inference"; return }
+                guard !stopping else { prepared.stop(); throw CancellationError() }
                 if let recovery { _ = try await prepared.resume(interruptedRunID: recovery, profile: profile, explicitlyRequested: true) }
                 else {
                     _ = try await prepared.start(goal: goal, profile: profile, history: history,
@@ -858,6 +866,43 @@ extension AgentChatModel {
         }
     }
 
+    func refreshBrief(_ origin: MapWorkflowPlan.Origin) {
+        guard canResume, bindingIsCurrent, workflow == nil, let brief = mapBrief, brief.origin == origin,
+              conversationID == origin.conversationID, let provider = backend as? any MapBriefProviding else { return }
+        let session = sessionID
+        let selection = includesSelection
+        busy = true
+        stopping = false
+        unavailable = nil
+        stage = .inspecting
+        activity = "Checking map sources"
+        actionTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if session == sessionID {
+                    busy = false
+                    stopping = false
+                }
+            }
+            do {
+                let updated = try await provider.refreshBrief(brief, attachSelection: selection)
+                guard !closed, sessionID == session else { return }
+                guard !stopping, !Task.isCancelled else { throw CancellationError() }
+                guard bindingIsCurrent, mapBrief?.origin == origin, conversationID == updated.conversationID,
+                      updated.originalEventID == origin.originalEventID, updated.incarnation == boundIncarnation,
+                      updated.context.documentId == boundDocumentID else { throw AgentMapBrief.BriefError.changed }
+                mapBrief = updated
+                stage = .idle
+                activity = "Review map brief"
+            } catch {
+                guard !closed, session == sessionID else { return }
+                stage = stopping ? .cancelled : .failed
+                activity = stopping ? "Stopped checking the map" : "Could not refresh the brief"
+                if !stopping { unavailable = Self.errorText(error) }
+            }
+        }
+    }
+
     func closeBrief() {
         guard mapBrief != nil else { return }
         formatTask?.cancel(); formatTask = nil
@@ -947,7 +992,7 @@ extension AgentChatModel {
     }
 
     private func saveBrief(_ draft: AgentMapBrief, correction: String) {
-        guard !closed, !busy, !loadingHistory, let store = briefStore,
+        guard !closed, !busy, !loadingHistory, workflow == nil, let store = briefStore,
               conversationID == draft.conversationID, backend.incarnation == draft.incarnation,
               backend.documentID == draft.context.documentId else { return }
         var brief = draft
@@ -1049,7 +1094,7 @@ extension AgentChatModel {
     }
 
     func startBriefDesign(_ plan: MapWorkflowPlan, document: MapDocument) {
-        guard canResume, let brief = mapBrief, brief.plan == plan, let review = MapWorkflowReview(plan: plan) else { return }
+        guard canResume, workflow == nil, let brief = mapBrief, brief.plan == plan, let review = MapWorkflowReview(plan: plan) else { return }
         workflow = review
         let purpose = String(brief.request.purpose.prefix(120))
         let pins = brief.pins.prefix(8).map { "\($0.layerID)/\($0.featureID)" }

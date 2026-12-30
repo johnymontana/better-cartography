@@ -239,8 +239,7 @@ final class MapCanvasViewController: NSViewController {
         renderer.onResourceStatus = { [weak resourceStatus] in resourceStatus?.update($0) }
         let editor = CanvasLabelEditor(document: document, overlay: overlay, panel: board.labels)
         editor.registration = { [weak self] in
-            guard let self, let frame = inspection.frame, frame == registration else { return nil }
-            return frame
+            self?.settledLabelFrame
         }
         let palette = LabelPaletteHost(rootView: LabelActions(panel: board.labels))
         palette.sizingOptions = []
@@ -408,6 +407,12 @@ final class MapCanvasViewController: NSViewController {
         let size = canvas.bounds.size
         return abs(pixels.width - size.width * window.backingScaleFactor) <= 1 &&
             abs(pixels.height - size.height * window.backingScaleFactor) <= 1
+    }
+
+    /// Match the same settled frame that the Labels tool is allowed to pick.
+    var settledLabelFrame: CanvasRegistration? {
+        guard let frame = inspection.frame, frame == registration else { return nil }
+        return frame
     }
 
     private var registration: CanvasRegistration? {

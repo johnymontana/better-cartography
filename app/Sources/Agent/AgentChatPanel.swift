@@ -39,7 +39,9 @@ struct AgentChatPanel: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
-                        if let brief = model.mapBrief {
+                        // The Ask popover gives the plan its own tab. Keep
+                        // conversation history accessible above the fold.
+                        if returnToAsk == nil, let brief = model.mapBrief {
                             AgentMapBriefView(model: model, brief: brief, revision: document.state.revision, document: document)
                                 .id(brief.originalEventID)
                             Divider()
@@ -65,10 +67,10 @@ struct AgentChatPanel: View {
                         if let id { proxy.scrollTo(id, anchor: .top) }
                     }
                     .onChange(of: model.rows) { _, rows in
-                        if model.mapBrief == nil, let last = rows.last { proxy.scrollTo(last.id, anchor: .bottom) }
+                        if returnToAsk != nil || model.mapBrief == nil, let last = rows.last { proxy.scrollTo(last.id, anchor: .bottom) }
                     }
             }
-            if let review = model.workflow, !model.busy {
+            if returnToAsk == nil, let review = model.workflow, !model.busy {
                 MapWorkflowReviewView(review: review, model: model, document: document)
             }
             if let result = model.pageResult, result.runID == model.rows.last?.runID,
