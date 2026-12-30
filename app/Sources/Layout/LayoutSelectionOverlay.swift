@@ -18,6 +18,7 @@ struct LayoutSelectionDrawing: Equatable {
     /// Contents mode (#852): the frame's heavier edge, drawn without
     /// handles while a drag pans its map.
     var contentsEdge: CGRect?
+    var contentsTurn: CGAffineTransform = .identity
 
     /// The side of a handle's square, in view points.
     static let handleSize = 7.0
@@ -114,7 +115,8 @@ final class LayoutSelectionOverlayView: NSView {
         handles.fillColor = NSColor.white.cgColor
         items.path = Self.path(drawing.items)
         outline.path = drawing.bounds.map { CGPath(rect: $0, transform: nil) }
-        preview.path = drawing.preview.map { CGPath(rect: $0, transform: nil) }
+        var turn = drawing.contentsTurn
+        preview.path = drawing.preview.map { CGPath(rect: $0, transform: &turn) }
         marquee.path = drawing.marquee.map { CGPath(rect: $0, transform: nil) }
         handles.path = Self.path(drawing.handles)
         // Crop mode: the source outside the crop is veiled, the crop clear.
@@ -128,7 +130,7 @@ final class LayoutSelectionOverlayView: NSView {
             return path
         }
         contents.strokeColor = accent
-        contents.path = drawing.contentsEdge.map { CGPath(rect: $0, transform: nil) }
+        contents.path = drawing.contentsEdge.map { CGPath(rect: $0, transform: &turn) }
         CATransaction.commit()
     }
 
