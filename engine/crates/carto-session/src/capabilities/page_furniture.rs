@@ -135,9 +135,15 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.add_scale_bar"],
-            ffi: &["Engine.page_scale_bar_add"],
+            ffi: &[
+                "Engine.page_scale_bar_add",
+                "Engine.page_scale_bar_add_native",
+            ],
             cli: &["art add scale-bar"],
-            native: &[],
+            native: &[
+                "MapWindowController.addScaleBar",
+                "LayoutWorkspaceModel.addFurniture",
+            ],
         },
     },
     Capability {
@@ -166,7 +172,7 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.scale_bar_get"],
             ffi: &["Engine.page_scale_bar_get"],
             cli: &["art get"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.readFurniture"],
         },
     },
     Capability {
@@ -227,9 +233,12 @@ pub(super) const ROWS: &[Capability] = &[
         tests: TESTS,
         bindings: Bindings {
             session: &["Session.set_scale_bar"],
-            ffi: &["Engine.page_scale_bar_set"],
+            ffi: &[
+                "Engine.page_scale_bar_set",
+                "Engine.page_scale_bar_set_native",
+            ],
             cli: &["art set"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.patchFurniture"],
         },
     },
 ];
@@ -349,9 +358,15 @@ pub(super) const NORTH_ROWS: &[Capability] = &[
         tests: NORTH_TESTS,
         bindings: Bindings {
             session: &["Session.add_north_arrow"],
-            ffi: &["Engine.page_north_arrow_add"],
+            ffi: &[
+                "Engine.page_north_arrow_add",
+                "Engine.page_north_arrow_add_native",
+            ],
             cli: &["art add north-arrow"],
-            native: &[],
+            native: &[
+                "MapWindowController.addNorthArrow",
+                "LayoutWorkspaceModel.addFurniture",
+            ],
         },
     },
     Capability {
@@ -380,7 +395,7 @@ pub(super) const NORTH_ROWS: &[Capability] = &[
             session: &["Session.north_arrow_get"],
             ffi: &["Engine.page_north_arrow_get"],
             cli: &["art get"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.readFurniture"],
         },
     },
     Capability {
@@ -437,9 +452,12 @@ pub(super) const NORTH_ROWS: &[Capability] = &[
         tests: NORTH_TESTS,
         bindings: Bindings {
             session: &["Session.set_north_arrow"],
-            ffi: &["Engine.page_north_arrow_set"],
+            ffi: &[
+                "Engine.page_north_arrow_set",
+                "Engine.page_north_arrow_set_native",
+            ],
             cli: &["art set"],
-            native: &[],
+            native: &["LayoutWorkspaceModel.patchFurniture"],
         },
     },
 ];

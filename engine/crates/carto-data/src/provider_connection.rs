@@ -441,8 +441,11 @@ impl ProviderConnection {
             |row| row.get(0),
         )?;
         if duplicates {
+            // Parallel DISTINCT has no stable output order. Refresh binds row
+            // order to the review, so identical seam copies must collapse to
+            // the same sequence on the next read of the same parts.
             self.conn.execute_batch(&format!(
-                "CREATE OR REPLACE TABLE {t} AS SELECT DISTINCT * FROM {t}"
+                "CREATE OR REPLACE TABLE {t} AS SELECT DISTINCT * FROM {t} ORDER BY id"
             ))?;
             let conflict: bool = self.conn.query_row(
                 &format!("SELECT EXISTS (SELECT 1 FROM {t} GROUP BY id HAVING id IS NULL OR count(*) > 1)"),
@@ -601,6 +604,32 @@ mod tests {
     /// ([`for_test`]: a failure with `CARTO_REQUIRE_HTTPFS=1`).
     fn open() -> Option<ProviderConnection> {
         for_test("provider_connection", Arc::new(AtomicBool::new(false)))
+    }
+
+    #[test]
+    fn seam_deduplication_stabilizes_refresh_order_and_rejects_conflicting_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let provider =
+            ProviderConnection::open(Arc::new(AtomicBool::new(false)), dir.path()).unwrap();
+        provider
+            .conn
+            .execute_batch(
+                "CREATE TABLE parts AS SELECT i % 4096 AS id, 'road' AS kind FROM range(4097) t(i)",
+            )
+            .unwrap();
+        assert_eq!(provider.deduplicate_seams("parts").unwrap(), 4096);
+        let displaced: i64 = provider
+            .conn
+            .query_row("SELECT count(*) FROM parts WHERE rowid <> id", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(displaced, 0);
+        provider
+            .conn
+            .execute_batch("INSERT INTO parts VALUES (1, 'trail')")
+            .unwrap();
+        assert!(provider.deduplicate_seams("parts").is_err());
     }
 
     #[test]
