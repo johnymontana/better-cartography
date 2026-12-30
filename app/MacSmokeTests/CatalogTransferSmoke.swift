@@ -73,15 +73,39 @@ final class CatalogTransferSmoke: XCTestCase {
         }
         await catalog.settle()
         let plan = try XCTUnwrap(catalog.plan)
-        try CatalogReplaySmoke.capture(XCTUnwrap(document.windowForSheet), root: root, name: "catalog-add")
+        let window = try XCTUnwrap(document.windowForSheet)
+        try CatalogReplaySmoke.capture(window, root: root, name: "catalog-add")
         let original = document.engine.revision()
-        let first = try XCTUnwrap(catalog.add(), catalog.addError ?? "Add did not start")
+        // Follow Review Add and the one-use confirmation in Studio. Presenting
+        // the terms must never start the transfer.
+        XCTAssertNil(window.attachedSheet)
+        let offer = try XCTUnwrap(catalog.offer(), catalog.addDisabledReason ?? "No transfer offer")
+        catalog.reviewingTransfer = offer
+        try await wait("Review Transfer did not appear") {
+            catalog.reviewingTransfer?.id == offer.id && window.attachedSheet?.isVisible == true
+        }
+        let consentSheet = try XCTUnwrap(window.attachedSheet)
+        try CatalogReplaySmoke.capture(consentSheet, root: root, name: "catalog-add-review")
+        XCTAssertTrue(catalog.isCurrent(offer))
+        XCTAssertEqual(offer.plan, plan)
+        XCTAssertEqual(offer.plan.datasetId, "fixture.places")
+        XCTAssertEqual(offer.plan.destination.destinationHost, "127.0.0.1:\(port)")
+        XCTAssertFalse(offer.plan.destination.canRevealArea)
+        XCTAssertEqual(offer.plan.licence.name, "CC0-1.0")
+        XCTAssertEqual(offer.consent, "Add authorizes this transfer only.")
+        XCTAssertEqual(document.engine.revision(), original)
+        XCTAssertTrue(document.engine.jobList().isEmpty)
+        let first = try XCTUnwrap(catalog.confirm(offer), catalog.addError ?? "Add did not start")
+        XCTAssertNil(catalog.confirm(offer), "A transfer offer cannot be accepted twice")
+        XCTAssertEqual(document.engine.jobList().map(\.id), [first])
+        catalog.reviewingTransfer = nil
         try await wait("No durable first interval") {
             let current = try status(document, plan.planId)
             return document.catalogJobs.live?.id == first && (current.attempt?.usage.checkpointBytes ?? 0) >= 512
         }
         document.catalogJobs.cancel(id: first)
         try await wait("Stop did not finish") { document.catalogJobs.last?.id == first }
+        try await wait("Review Transfer did not close") { window.attachedSheet == nil }
         XCTAssertEqual(document.catalogJobs.last?.state, .cancelled)
         XCTAssertEqual(document.engine.revision(), original)
         let paused = try status(document, plan.planId)
