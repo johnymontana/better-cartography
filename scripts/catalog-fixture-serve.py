@@ -86,7 +86,7 @@ CENSUS_ROUTES = {
 }
 
 
-def handler(rate: int, key, census=None, water=None):
+def handler(rate: int, key, census=None, water=None, refresh=False):
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -97,6 +97,12 @@ def handler(rate: int, key, census=None, water=None):
             if self.water:
                 return water[self.path]
             route = self.path.split("?", 1)[0]
+            if refresh and route == "/refresh/vector/places-v1.geojson":
+                # The original delivery, including Prepare Offline, always
+                # reads v1. Only the smoke refresh reads the competing edit.
+                return (PACK / "vector/places-v1.geojson").read_bytes().replace(
+                    b'"name":"Dunmore","population":80',
+                    b'"name":"Dunmore Hill","population":92')
             self.archive = route == "/rivers-na.zip" or (census is not None and route in census)
             if self.archive:
                 if route != "/rivers-na.zip":
@@ -203,6 +209,7 @@ def main():
     parser.add_argument("--require-key", metavar="TOKEN",
                         help="serve /keyed/ only with Authorization: Bearer TOKEN")
     parser.add_argument("--water", action="store_true", help="serve exact synthetic USGS and USFWS page requests")
+    parser.add_argument("--refresh", action="store_true", help="also serve the pinned Places revision for refresh review")
     parser.add_argument("--census", action="store_true", help="also serve the pinned 2024 and 2025 county ZIPs")
     args = parser.parse_args()
     water = {}
@@ -222,7 +229,8 @@ def main():
                 parser.error("unexpected Census ZIP contents")
     print("fixture-start: bind loopback", file=sys.stderr, flush=True)
     server = LoopbackServer(
-        ("127.0.0.1", args.port), handler(args.rate, args.require_key, census=census, water=water))
+        ("127.0.0.1", args.port),
+        handler(args.rate, args.require_key, census=census, water=water, refresh=args.refresh))
     if args.port_file:
         print("fixture-start: publish port", file=sys.stderr, flush=True)
         with args.port_file.open("x", encoding="ascii") as out:
