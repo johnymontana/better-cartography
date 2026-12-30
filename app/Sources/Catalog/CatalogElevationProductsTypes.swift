@@ -89,6 +89,10 @@ struct CatalogElevationProductSearch: Codable, Equatable, Sendable {
         let old = tiles(previous)
         return old.count == choice.sourceIds.count && old == tiles(self)
     }
+
+    var acceptedCodes: Set<String> {
+        Set(selection?.accepted ?? []).union(conflicts.filter(\.accepted).map(\.code))
+    }
 }
 
 /// The request `Engine.catalogQueryElevationProducts` takes.
