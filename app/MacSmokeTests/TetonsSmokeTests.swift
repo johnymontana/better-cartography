@@ -133,7 +133,12 @@ final class TetonsSmokeTests: XCTestCase {
 
     @MainActor
     func testHikingDelivery() async throws {
-        try await exercise("Hiking PDF") { try await $0.hikingPage() }
+        try await exercise("Hiking PDF") { try await $0.hikingPage(.fictional) }
+    }
+
+    @MainActor
+    func testJennyLakeDelivery() async throws {
+        try await exercise("Jenny Lake PDF") { try await $0.hikingPage(.westShore) }
     }
 
     @MainActor
@@ -1163,7 +1168,10 @@ struct Journey {
             XCTAssertNotNil(bytes.range(of: Data(key.utf8)), key)
         }
         let content = try XCTUnwrap(sheet.string).filter { !$0.isWhitespace }.lowercased()
-        if continuation != nil { XCTAssertTrue(content.contains("visitor")) }
+        if continuation != nil {
+            XCTAssertTrue(content.contains("visitor"))
+            XCTAssertTrue(content.contains("colterbayvillage"), "Missing pinned town in visitor PDF")
+        }
         let expectedTitle = continuation == nil ? "grandtetonnationalpark" : "grandteton"
         for line in [expectedTitle, "km", "3delevationprogram", "gnis", "nhd"] {
             XCTAssertTrue(content.contains(line), line)

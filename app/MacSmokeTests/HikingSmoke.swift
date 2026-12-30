@@ -7,16 +7,69 @@ import XCTest
 @testable import BetterCartography
 
 extension Journey {
+    enum HikingSample: String {
+        case fictional = "hiking"
+        case westShore = "jenny"
+
+        var area: String { self == .westShore ? "Jenny Lake west shore" : "Fictional Valley" }
+        var projection: String { self == .westShore ? "EPSG:26912" : "EPSG:26914" }
+        var segments: Int64 { self == .westShore ? 11 : 2 }
+        var vectorPrefix: String { self == .westShore ? "testdata/hiking/" : "evals/skills/data/hiking-" }
+        var elevation: String {
+            self == .westShore ? "testdata/hiking/elevation.tif" : "testdata/catalog-fixtures/raster/dem-4269-1as.tif"
+        }
+        var indexMetres: Int { self == .westShore ? 2200 : 1600 }
+        var scale: Double { self == .westShore ? 9000 : 2800 }
+
+        // Label positions use the original layer CRS. Move the Hidden Falls
+        // name below the point, well away from the separate overlook trail.
+        var pin: (filter: String, x: Double, y: Double) {
+            switch self {
+            case .fictional: ("site_id = 'P1'", -99.99932, 40.49596)
+            case .westShore: ("gnis_id = '1597141'", -110.7563242, 43.76608)
+            }
+        }
+
+        var furniture: [(Int, String, Int)] {
+            switch self {
+            case .fictional:
+                [(46, area, 24), (68, "Practice walk   /   1:2,800   /   Contours 20 m", 11),
+                 (776, "Trails, landmarks and sample DEM by Better Cartography, CC0", 10),
+                 (797, "Synthetic exercise only. Do not use for navigation.", 10)]
+            case .westShore:
+                [(46, area, 24), (68, "Grand Teton National Park, Wyoming   /   1:9,000   /   Contours 20 m", 11),
+                 (761, "Trails from the National Park Service via USGS The National Map, March 2026.", 10),
+                 (777, "Names from USGS GNIS. Elevation from USGS 3DEP, NAVD88 metres.", 10),
+                 (797, "Access and conditions unverified. Do not use for navigation.", 10)]
+            }
+        }
+
+        var requiredText: [String] {
+            switch self {
+            case .fictional: ["fictionalvalley", "trailhead", "lookout", "fork", "cc0", "1:2,800"]
+            case .westShore: ["jennylakewestshore", "hiddenfalls", "inspirationpoint", "cascadecanyon",
+                              "nationalparkservice", "usgsthenationalmap", "usgsgnis", "usgs3dep", "navd88",
+                              "1:9,000", "accessandconditionsunverified"]
+            }
+        }
+    }
+
     /// The scripted SDK chooses tools. Native imports, terrain jobs, map and
     /// print artwork, file approval, PDF readback and reopening are real.
-    func hikingPage() async throws {
+    func hikingPage(_ sample: HikingSample) async throws {
+        let slug = sample.rawValue
         let document = MapDocument()
         let manager = NSDocumentController.shared
         defer { if manager.documents.contains(document) { document.close() } }
         let engine = document.engine
         try nativeEdit(document) {
             _ = try engine.setCrs(crs: "EPSG:4326")
-            try engine.setViewExtent(extent: .init(minX: -100, minY: 40.49555, maxX: -99.99555, maxY: 40.5))
+            switch sample {
+            case .fictional:
+                try engine.setViewExtent(extent: .init(minX: -100, minY: 40.49555, maxX: -99.99555, maxY: 40.5))
+            case .westShore:
+                try engine.setViewExtent(extent: .init(minX: -110.76333, minY: 43.75667, maxX: -110.73667, maxY: 43.77667))
+            }
             document.registerEngineUndo(actionName: "Set hiking map view")
         }
         document.state.refresh(from: engine)
@@ -83,13 +136,13 @@ extension Journey {
         XCTAssertEqual(request.purpose, "Trail map")
         XCTAssertFalse(try XCTUnwrap(chat.mapBrief).hikingReady)
         request.audience = "Cartography students"
-        request.area = "Fictional Valley • current view"
+        request.area = sample.area + " • current view"
         request.medium = "A4 · PDF"
         request.orientation = "Portrait"
         chat.updateBrief(request)
         try await wait("Audience and area correction") { !chat.busy }
         try await Task.sleep(for: .milliseconds(300))
-        try capture(window, "hiking-brief")
+        try capture(window, "\(slug)-brief")
         chat.startHike(try XCTUnwrap(chat.mapBrief), document: document)
         let guide = try XCTUnwrap(chat.hike)
         func run(_ action: AgentHikingGuide.Action) async throws {
@@ -110,7 +163,7 @@ extension Journey {
         XCTAssertEqual(review.data?.missing, [.trails, .elevation])
         let card = document.catalogPlanProposal
         try await wait("Overture source terms") { card.descriptions["overture.transportation"] != nil }
-        try capture(window, "hiking-sources")
+        try capture(window, "\(slug)-sources")
         XCTAssertTrue(controller.openCatalogPlan(card))
         await catalog.settleInterpretation()
         await catalog.settle()
@@ -121,7 +174,7 @@ extension Journey {
         XCTAssertTrue(chat.hike === guide)
         XCTAssertNil(chat.workflow)
         XCTAssertTrue(engine.listLayers().isEmpty)
-        let destination = evidence.appending(path: "hiking.pdf")
+        let destination = evidence.appending(path: "\(slug).pdf")
         XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
 
         let repo = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../..").standardized
@@ -140,7 +193,7 @@ extension Journey {
                 refused.host?.dismiss(nil)
                 try await wait("Close failed intake") { window.attachedSheet == nil }
             }
-            let source = repo.appending(path: "evals/skills/data/hiking-\(file).geojson")
+            let source = repo.appending(path: "\(sample.vectorPrefix)\(file).geojson")
             let model = try XCTUnwrap(card.present(source, document: document, chat: chat))
             try await wait("Inspect \(file)") { model.report != nil && !model.request.isLoading }
             let draft = try XCTUnwrap(model.drafts.first)
@@ -157,22 +210,32 @@ extension Journey {
             XCTAssertEqual(try engine.describeLayer(layerId: id).rowCount, count)
             return id
         }
-        let trail = try await local("trails", count: 2)
+        let trail = try await local("trails", count: sample.segments)
         let sites = try await local("landmarks", count: 3)
         try await run(.projection)
         let projection = try XCTUnwrap(chat.projectionReview)
         await projection.check(document: document, chat: chat, analysis: true)
         XCTAssertTrue(projection.message?.contains("scale error") == true, projection.message ?? "No measurement check")
         try nativeEdit(document) {
-            XCTAssertTrue(document.performEngineEdit("Choose UTM 14N") { try $0.setCrs(crs: "EPSG:26914") })
+            XCTAssertTrue(document.performEngineEdit("Choose UTM") { try $0.setCrs(crs: sample.projection) })
         }
 
         try await run(.terrain)
-        let source = repo.appending(path: "testdata/catalog-fixtures/raster/dem-4269-1as.tif")
+        let source = repo.appending(path: sample.elevation)
         let intake = try XCTUnwrap(chat.importReview)
         let dem = try XCTUnwrap(intake.presentTerrain(source, document: document, chat: chat))
         try await wait("DEM ready") { dem.inspection != nil || dem.problem != nil }
-        dem.processingCRS = "EPSG:26914"
+        if sample == .westShore {
+            // The TIFF has no height unit tag. Use the checked 3DEP metadata.
+            dem.unit = "metres"
+            await dem.inspect()?.value
+            let grid = try XCTUnwrap(dem.inspection?.info, dem.problem ?? "Missing 3DEP inspection")
+            XCTAssertEqual(grid.width, 96)
+            XCTAssertEqual(grid.height, 72)
+            XCTAssertEqual(grid.verticalUnit, .metres)
+            XCTAssertTrue(grid.horizontalCrs?.contains("4269") == true)
+        }
+        dem.processingCRS = sample.projection
         dem.resolution = "30"
         dem.confirmed = true
         await dem.prepare()?.value
@@ -202,24 +265,33 @@ extension Journey {
         }
         let lines = try XCTUnwrap(contour.resultID)
         let index = try engine.queryTable(layerId: lines, query: .init(offset: 0, limit: 1, sort: nil,
-            filter: "is_index AND elevation_m = 1600"))
+            filter: "is_index AND elevation_m = \(sample.indexMetres)"))
         XCTAssertGreaterThan(index.total, 0)
+        // Give the intermediate lines at least one pixel at the 144 dpi
+        // proof resolution. Preserve the index filter and both key entries.
         try nativeEdit(document) {
+            XCTAssertTrue(document.performEngineEdit("Set print contour weights") { engine in
+                try engine.setStyle(layerId: lines, json: ##"""
+                {"rules":[
+                  {"name":"Index contours","filter":"is_index","symbol":{"layers":[{"type":"stroke","color":"#795d45","width":0.9}]}},
+                  {"name":"Intermediate contours","filter":"NOT is_index","symbol":{"layers":[{"type":"stroke","color":"#94765c","width":0.5}]}}
+                ]}
+                """##)
+            })
             for id in [trail, sites] {
                 let end = engine.listLayers().filter { $0.parentId == nil }.count
                 _ = document.performEngineEdit("Place above contours") { try $0.moveLayer(id: id, parentId: nil, index: UInt32(end - 1)) }
             }
         }
-        // The trail leaves P1 to the north-east, crossing the default point
-        // label. Pin its baseline about 18 m south in the source GeoJSON CRS.
         // The design proposal must keep both the pin and the original point.
-        let p1 = try engine.queryTable(layerId: sites, query: .init(offset: 0, limit: 2, sort: nil, filter: "site_id = 'P1'"))
-        XCTAssertEqual(p1.total, 1)
-        let trailhead = try XCTUnwrap(p1.rows.first).featureId
+        let anchor = sample.pin
+        let point = try engine.queryTable(layerId: sites, query: .init(offset: 0, limit: 2, sort: nil, filter: anchor.filter))
+        XCTAssertEqual(point.total, 1)
+        let pinnedID = try XCTUnwrap(point.rows.first).featureId
         try nativeEdit(document) {
-            XCTAssertTrue(document.performEngineEdit("Place Trailhead below the trail") { engine in
-                try engine.setLabelOverride(layerId: sites, featureId: trailhead, labelOverride:
-                    .init(position: .init(x: -99.99932, y: 40.49596), rotationDeg: nil, hidden: false, text: nil))
+            XCTAssertTrue(document.performEngineEdit("Move landmark label below its point") { engine in
+                try engine.setLabelOverride(layerId: sites, featureId: pinnedID, labelOverride:
+                    .init(position: .init(x: anchor.x, y: anchor.y), rotationDeg: nil, hidden: false, text: nil))
             })
         }
         try await confirm(.elevation, elevation)
@@ -233,7 +305,7 @@ extension Journey {
         XCTAssertEqual(proposal.record?.targets, [trail, sites])
         XCTAssertTrue(chat.hike === guide)
         XCTAssertNil(chat.workflow, "The hiking design must not also offer a separate PNG workflow")
-        try capture(window, "hiking-design")
+        try capture(window, "\(slug)-design")
         try await nativeAsyncEdit(document) { await proposal.apply() }
         XCTAssertTrue(chat.hike === guide)
         XCTAssertNil(chat.workflow)
@@ -242,7 +314,13 @@ extension Journey {
         let independent = guide.inputs[.contours]
         try nativeEdit(document) {
             XCTAssertTrue(document.performEngineEdit("Edit the trail") { engine in
-                try engine.setColumn(layerId: trail, name: "name", expr: "CASE WHEN trail_id = 'T1' THEN 'High path' ELSE name END")
+                switch sample {
+                case .fictional:
+                    try engine.setColumn(layerId: trail, name: "name", expr: "CASE WHEN trail_id = 'T1' THEN 'High path' ELSE name END")
+                case .westShore:
+                    // Invalidate the presentation without altering NPS geometry or names.
+                    _ = try engine.setLayerOpacity(id: trail, opacity: 0.95)
+                }
                 return true
             })
         }
@@ -261,7 +339,7 @@ extension Journey {
         chat.includesSelection = false
         try document.flushPendingDocumentEdits()
         try await document.synchronizeAgentContext(attachSelection: false)
-        try await rendered(document, "hiking-map", terrainIDs: [elevation])
+        try await rendered(document, "\(slug)-map", terrainIDs: [elevation])
 
         // The engine refuses agent page commits during a native Undo group.
         // The synthetic clicks above can otherwise share one AppKit event.
@@ -289,7 +367,7 @@ extension Journey {
         let layout = try XCTUnwrap(controller.layoutWorkspace?.model)
         try await wait("Selected hiking frame") { layout.selectedFrameItem?.id == frame.frameID }
         let delivered = try await hikingProof(document, guide: guide, chat: chat, frame: frame, controller: controller,
-                                              window: window, destination: destination)
+                                              window: window, destination: destination, sample: sample)
         // A fresh composer request in the same conversation is independent,
         // even when it asks for precisely the same advice as a guide button.
         XCTAssertTrue(chat.hike === guide)
@@ -304,7 +382,7 @@ extension Journey {
         XCTAssertFalse(chat.busy)
         XCTAssertEqual(engine.revision(), revision)
         XCTAssertEqual(pageExportIDs(document), delivered.jobIDs)
-        let file = root.appending(path: "Hiking.bcarto", directoryHint: .isDirectory)
+        let file = root.appending(path: "\(slug).bcarto", directoryHint: .isDirectory)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             document.save(to: file, ofType: "com.bettercartography.bcarto.project", for: .saveOperation) { error in
                 if let error { continuation.resume(throwing: error) } else { continuation.resume() }
@@ -315,10 +393,10 @@ extension Journey {
         let copy = try XCTUnwrap(opened as? MapDocument)
         defer { copy.close() }
         XCTAssertFalse(existing)
-        XCTAssertEqual(try copy.engine.describeLayer(layerId: trail).rowCount, 2)
-        let pin = try XCTUnwrap(copy.engine.labelOverrides(layerId: sites).first { $0.featureId == trailhead }?.labelOverride.position)
-        XCTAssertEqual(pin.x, -99.99932, accuracy: 1e-8)
-        XCTAssertEqual(pin.y, 40.49596, accuracy: 1e-8)
+        XCTAssertEqual(try copy.engine.describeLayer(layerId: trail).rowCount, sample.segments)
+        let pin = try XCTUnwrap(copy.engine.labelOverrides(layerId: sites).first { $0.featureId == pinnedID }?.labelOverride.position)
+        XCTAssertEqual(pin.x, anchor.x, accuracy: 1e-8)
+        XCTAssertEqual(pin.y, anchor.y, accuracy: 1e-8)
         XCTAssertEqual(try copy.engine.terrainVectorLineage(layerId: lines)?.sourceLayerId, elevation)
         let items = try XCTUnwrap(JSONValue.parse(copy.engine.artList(pageId: frame.pageID)).arrayValue)
         XCTAssertTrue(items.contains { $0["node"]?["kind"]?["type"] == .string("legend") })
@@ -328,17 +406,15 @@ extension Journey {
 
     private func hikingProof(_ document: MapDocument, guide: AgentHikingGuide, chat: AgentChatModel,
                              frame: AgentPageResult, controller: MapWindowController,
-                             window: NSWindow, destination: URL) async throws -> DeliveredPage {
+                             window: NSWindow, destination: URL, sample: HikingSample) async throws -> DeliveredPage {
+        let slug = sample.rawValue
         let engine = document.engine
         let layout = try XCTUnwrap(controller.layoutWorkspace?.model)
-        // Manual page edits. This very short walk calls for metres. The
-        // kilometre furniture preset would give an inappropriate scale bar.
+        // Manual page edits reserve space for the linked key and source lines.
         try nativeEdit(document) {
             XCTAssertTrue(layout.setFrameBox(frame.frameID, .init(origin: [62, 84], size: [470, 565]), actionName: "Make room for key"))
-            XCTAssertTrue(layout.setFrame(frame.frameID, .scale(2800), actionName: "Review print scale"))
-            for (y, title, size) in [(46, "Fictional Valley", 24), (68, "Practice walk   /   1:2,800   /   Contours 20 m", 11),
-                                     (776, "Trails, landmarks and sample DEM: Better Cartography, CC0", 10),
-                                     (797, "Synthetic exercise only. Do not use for navigation.", 10)] {
+            XCTAssertTrue(layout.setFrame(frame.frameID, .scale(sample.scale), actionName: "Review print scale"))
+            for (y, title, size) in sample.furniture {
                 XCTAssertTrue(document.performEngineEdit("Add map text") { engine in
                     _ = try engine.artAddText(pageId: frame.pageID,
                         specJson: #"{"at_pt":[62,\#(y)],"content":"\#(title)","font":{"family":"Helvetica","size_pt":\#(size)}}"#)
@@ -366,11 +442,11 @@ extension Journey {
         XCTAssertEqual(legend["overflow"], .array([]))
         layout.selectItems([frame.frameID])
         let beforeProof = pageExportIDs(document)
-        try await pageProof(document, pageID: frame.pageID, name: "hiking-proof")
+        try await pageProof(document, pageID: frame.pageID, name: "\(slug)-proof")
         let proofs = pageExportIDs(document)
         XCTAssertEqual(proofs.subtracting(beforeProof).count, 1, "The proof PNG is itself a page export")
         try await Task.sleep(for: .milliseconds(350))
-        try capture(window, "hiking-layout")
+        try capture(window, "\(slug)-layout")
         controller.showInspector(tab: .assistant)
         for cancel in [true, false] {
             try await wait("Ready for proof") { !guide.reading && chat.canResume }
@@ -409,13 +485,15 @@ extension Journey {
         XCTAssertEqual(pdf.pageCount, 1)
         let page = try XCTUnwrap(pdf.page(at: 0))
         XCTAssertEqual(page.bounds(for: .mediaBox).width, 595.276, accuracy: 0.02)
+        XCTAssertEqual(page.bounds(for: .mediaBox).height, 841.890, accuracy: 0.02)
         let text = try XCTUnwrap(page.string).lowercased().filter { !$0.isWhitespace }
-        for phrase in ["fictionalvalley", "walkingmapkey", "trailhead", "lookout", "fork", "cc0", "donotusefornavigation"] {
+        for phrase in sample.requiredText + ["walkingmapkey", "trail", "landmark", "indexcontours",
+                                             "intermediatecontours", "contours20m", "donotusefornavigation"] {
             XCTAssertTrue(text.contains(phrase), phrase)
         }
         let image = page.thumbnail(of: NSSize(width: 1191, height: 1684), for: .mediaBox)
         let bitmap = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))
-        try write(bitmap, "hiking-pdf-readback")
+        try write(bitmap, "\(slug)-pdf-readback")
         return try DeliveredPage(document, file: destination, after: proofs)
     }
 }

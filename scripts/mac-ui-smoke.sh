@@ -96,9 +96,9 @@ for mode in ("before", "before-metal", "workbench", "drawing-board", "map-review
         sys.exit(f"Missing or invalid capture: {image.name}")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 25
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 26
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly 25 passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly 26 passed Mac smoke tests, with no failures or skips")
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
              "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-connections",
              "iceland-advice", "compose-page", "compose-layout",
@@ -109,7 +109,9 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "district-binding", "visitor-circles", "visitor-size-check", "vacancy-classes", "vacancy-grayscale",
              "vacancy-map-review", "vacancy-map", "vacancy-raw-count-control", "hiking-brief", "hiking-sources",
              "hiking-design", "hiking-map", "hiking-map-metal", "hiking-proof", "hiking-layout",
-             "hiking-pdf-readback", "visitor-first-proof", "visitor-delivery", "visitor-delivery-proof", "design-sample",
+             "hiking-pdf-readback", "jenny-brief", "jenny-sources", "jenny-design", "jenny-map",
+             "jenny-map-metal", "jenny-proof", "jenny-layout", "jenny-pdf-readback",
+             "visitor-first-proof", "visitor-delivery", "visitor-delivery-proof", "design-sample",
              "design-sample-metal", "relief-review", "softened", "softened-metal", "geometry-coverage",
              "geometry-repair", "geometry-preview", "overlay-clip", "overlay-intersect", "overlay-preview",
              "regions-merge", "regions-dissolve", "regions-preview", "buffer-trail", "buffer-trail-preview",
