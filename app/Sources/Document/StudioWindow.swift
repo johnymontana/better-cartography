@@ -90,7 +90,7 @@ extension MapWindowController {
 
     /// Dismissing a task must not submit a draft, finish a pointer edit or
     /// accept a partial IME composition as a side effect of resigning focus.
-    func canChangeStudioPresentation() -> Bool {
+    func canChangeStudioPresentation(revealingTextInspector: Bool = false) -> Bool {
         guard let window, window.attachedSheet == nil, let document = inspector?.document,
               !document.engine.documentLifecycleControl().isClosed() else { return false }
         if (window.firstResponder as? NSTextView)?.hasMarkedText() == true { refuse("text"); return false }
@@ -100,7 +100,8 @@ extension MapWindowController {
         if document.terrainEdits.hasPendingEdits { refuse("terrain"); return false }
         if canvas?.hasActiveCanvasGesture == true { refuse("canvas"); return false }
         if isLayoutVisible, let page = layoutWorkspace?.model,
-           page.hasPreflightGesture || page.textDraft != nil || page.typographyDraftPending ||
+           page.hasPreflightGesture || page.textDraft?.composing == true ||
+           (!revealingTextInspector && (page.textDraft != nil || page.typographyDraftPending)) ||
            page.guideDrag != nil || page.activeFrameAnchorEditor?.hasDrag == true {
             refuse("Layout"); return false
         }
@@ -150,6 +151,7 @@ extension MapWindowController {
             if !isLayoutVisible { composerPresentation.isPresented = studio.restoreComposer }
         }
         if destination == .proof {
+            model.cancelArtworkExchange()
             let proof = StudioReview(model: model, pageID: isLayoutVisible ? model.selectedPage?.id : nil,
                                      canvasSize: model.document.state.canvasSize, renderer: studio.renderer)
             center.showReview(NSHostingController(rootView: proof))
