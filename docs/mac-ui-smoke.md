@@ -91,6 +91,15 @@ Run this separately from other Xcode builds in the same worktree.
   Check the preview in `catalog-display-plan.png`. The server returns an image
   only for the reviewed style, date, size and latitude-first extent. Add the
   image and use **Prepare Offline** to verify its local checksum.
+- Save the loopback station collection in **My Sources** and capture
+  `catalog-saved-service.png`. Choose **Review Plan** on that saved row.
+  Verify the collection and edition in `catalog-saved-feature-plan.png`.
+  Leave the licence unconfirmed and check that no import starts.
+- Open **Public Catalogs** and capture the cached results in `catalog-directory.png`.
+  Send a search to the isolated loopback service with the area option off, then
+  repeat it with the Tetons view included. Check the bounds in the second request
+  and capture the result in `catalog-directory-online.png`. Neither request
+  contacts a public portal.
 - Review **OpenStreetMap → Liechtenstein · Trails** and verify that Add requires
   confirmation of the entire file in `catalog-osm.png`. No regional download starts.
   Decline and then confirm ODbL for the synthetic border fixture. Run **Add to Map**
@@ -100,9 +109,12 @@ Run this separately from other Xcode builds in the same worktree.
 - Start a transfer from the local Catalog fixture. Stop after the first verified range,
   close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
   Resume the exact job, verify range reuse and measured storage, then prepare the layer
-  offline and reopen the saved copy. Edit a name, compare against the pinned fixture
-  and capture the running Preview Refresh sheet in `catalog-refresh.png`. Verify
-  unreviewed replacement is refused, then apply, undo and redo the refresh.
+  offline and reopen the saved copy. Edit Dunmore’s name locally, then compare
+  with a second pinned delivery that changes both the name and population.
+  Capture the competing names in `catalog-refresh.png` and verify that an
+  unresolved choice prevents Apply. Keep the local name and check that the
+  population changes from 80 to 92. Undo and redo the refresh, checking the
+  resulting values and the saved decision.
 - Compare Census county boundary editions in `catalog-census.png` and add the selected
   counties. Preview a simulated population join against the 2024 boundaries in
   `catalog-acs-join.png`. Check the joined estimate, margin, annotations and source,

@@ -2,11 +2,37 @@
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
+import re
 import socketserver
 import sys
 from urllib.parse import parse_qs, urlsplit
 
 FIXTURES = Path(__file__).resolve().parents[2] / "testdata/catalog-fixtures/ogc"
+CKAN = "/data/api/3/action/package_search"
+PLACES = CKAN + "?q=Tetons+places&rows=12&start=0"
+
+
+def places(request, log, headers):
+    # Only record the exact synthetic query and optional whole-degree bounds.
+    # Never retain arbitrary query parameters, headers or precise locations.
+    area = re.fullmatch(re.escape(PLACES) + r"&ext_bbox=(?:-?[0-9]{1,3}%2C){3}-?[0-9]{1,3}", request)
+    valid = (request == PLACES or area is not None) and not any(
+        name in headers for name in ("Authorization", "Proxy-Authorization", "Cookie")
+    )
+    with log.open("a", encoding="utf-8") as stream:
+        stream.write((request if valid else "rejected") + "\n")
+    if not valid:
+        return None
+    record = {
+        "id": "tetons-places-area" if area else "tetons-places-all",
+        "title": "Tetons places in view" if area else "Tetons places",
+        "organization": {"title": "Loopback fixture"},
+        "metadata_modified": "2026-12-28",
+        "license_title": "Synthetic CC0",
+        "resources": [{"id": "places", "format": "GeoJSON",
+                       "url": "https://files.example.invalid/places.geojson"}],
+    }
+    return {"success": True, "result": {"count": 1, "results": [record]}}
 
 
 def documents(base):
@@ -42,7 +68,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlsplit(self.path)
         query = parse_qs(parsed.query)
-        if self.path in self.server.documents:
+        if parsed.path == CKAN:
+            record = places(self.path, self.server.directory_log, self.headers)
+            if record is None:
+                self.send_error(400)
+                return
+            data = json.dumps(record).encode()
+            content_type = "application/json"
+        elif self.path in self.server.documents:
             data = json.dumps(self.server.documents[self.path]).encode()
             content_type = "application/json"
         elif parsed.path == "/routes" and query == {
@@ -81,5 +114,7 @@ if __name__ == "__main__":
     with LoopbackServer(("127.0.0.1", 0), Handler) as server:
         address = f"http://127.0.0.1:{server.server_port}/ogc"
         server.documents = documents(address)
+        server.directory_log = Path(sys.argv[1]).with_name("directory-requests")
+        server.directory_log.write_text("", encoding="utf-8")
         Path(sys.argv[1]).write_text(address)
         server.serve_forever()
