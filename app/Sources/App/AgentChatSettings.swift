@@ -48,7 +48,7 @@ final class AgentChatSettings {
 @MainActor
 final class AgentChatSettingsWindowController: NSWindowController {
     init(settings: AgentChatSettings = .shared) {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 380),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 498),
                               styleMask: [.titled, .closable], backing: .buffered, defer: true)
         window.title = "Settings"
         window.identifier = NSUserInterfaceItemIdentifier("AgentChatSettings")
@@ -67,9 +67,18 @@ final class AgentChatSettingsWindowController: NSWindowController {
 
 private struct AgentChatSettingsView: View {
     @Bindable var settings: AgentChatSettings
+    @State private var status = LocalProfileStatus.checking
+    @State private var reload = UUID()
 
     var body: some View {
         Form {
+            Section("Local models") {
+                LocalProfileSummary(status: status)
+                HStack {
+                    Button("Models…") { NSApp.sendAction(#selector(AppDelegate.showModels(_:)), to: nil, from: nil) }
+                    Button("Check Again") { reload = UUID() }
+                }
+            }
             Section("Chat") {
                 Picker("Chat mode", selection: $settings.mode) {
                     ForEach(AgentChatSettings.Mode.allCases) { mode in
@@ -88,6 +97,11 @@ private struct AgentChatSettingsView: View {
             LayoutWorkspaceSettingsSection()
         }
         .formStyle(.grouped)
-        .frame(width: 480, height: 380)
+        .frame(width: 480, height: 498)
+        .onReceive(NotificationCenter.default.publisher(for: .localProfilesUpdated)) { _ in reload = UUID() }
+        .task(id: reload) {
+            let result = await LocalProfileStatus.read()
+            if !Task.isCancelled { status = result }
+        }
     }
 }
