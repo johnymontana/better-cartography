@@ -30,6 +30,22 @@ impl Engine {
         serde_json::to_string(&record).map_err(failed)
     }
 
+    /// Check the native document and revision under the same lock as the edit.
+    pub fn page_scale_bar_add_native(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        expected_revision: u64,
+        page_id: String,
+        spec_json: String,
+    ) -> Result<String, EngineError> {
+        let spec: ScaleBarSpec = serde_json::from_str(&spec_json).map_err(failed)?;
+        let record = self.with_native_edit(&admission, |s| {
+            s.check_revision(Some(expected_revision))?;
+            s.add_scale_bar(&page_id, spec)
+        })?;
+        serde_json::to_string(&record).map_err(failed)
+    }
+
     /// One scale bar's `ScaleBarRecord` as JSON: its record and what it
     /// measures on its frame now (method, k, whether the scale varies, its
     /// ground and page lengths, labels and note), or a `warning` saying why
@@ -51,6 +67,21 @@ impl Engine {
     ) -> Result<bool, EngineError> {
         let patch: ScaleBarPatch = serde_json::from_str(&patch_json).map_err(failed)?;
         self.with(|s| s.set_scale_bar(&art_id, patch))
+    }
+
+    /// Check the native document and revision under the same lock as the edit.
+    pub fn page_scale_bar_set_native(
+        &self,
+        admission: std::sync::Arc<crate::NativeEditAdmission>,
+        expected_revision: u64,
+        art_id: String,
+        patch_json: String,
+    ) -> Result<bool, EngineError> {
+        let patch: ScaleBarPatch = serde_json::from_str(&patch_json).map_err(failed)?;
+        self.with_native_edit(&admission, |s| {
+            s.check_revision(Some(expected_revision))?;
+            s.set_scale_bar(&art_id, patch)
+        })
     }
 
     /// `art_remove` that says what to do with scale bars linked to a map

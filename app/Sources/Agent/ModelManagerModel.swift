@@ -89,6 +89,9 @@ struct ModelManagerSnapshot: Equatable, Sendable {
     var systemModel: SystemModelStatus
     /// nil until the first-run question is answered.
     var setupChoice: SetupChoice?
+    /// Keep the manager usable when a saved choice needs repair.
+    var profileProblem: String? = nil
+    var providerProblem: String? = nil
 }
 
 /// One to one with CartoAgent's `InstallEvent`; `message` is `InstallError.errorDescription`.
@@ -207,8 +210,10 @@ final class ModelManagerModel {
         do {
             let result = try await backend.load()
             guard refreshGeneration == request, profileChoiceGeneration == choice else { return }
+            let changed = result != snapshot
             snapshot = result
             unavailable = nil
+            if changed { NotificationCenter.default.post(name: .localProfilesUpdated, object: self) }
             if let selection, !rows.contains(where: { $0.id == selection }) { self.selection = nil }
         } catch {
             guard refreshGeneration == request, profileChoiceGeneration == choice else { return }

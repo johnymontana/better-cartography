@@ -62,7 +62,7 @@ struct LayerRefreshTextTests {
         #expect(rows[2].1 == "name: Dunmore Edited → Dunmore")
         let note = LayerRefreshText.editsNote(p)
         #expect(note.hasPrefix("Matched by id only, never by name."))
-        #expect(note.contains("every changed feature is listed"))
+        #expect(note.contains("Hand edits and provider updates appear together"))
         #expect(note.contains("Label edits of C are dropped"))
     }
 
