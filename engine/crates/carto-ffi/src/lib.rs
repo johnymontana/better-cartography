@@ -3688,6 +3688,7 @@ mod fonts;
 
 // Compound paths and path booleans, as JSON text (#873).
 mod art_boolean;
+mod art_path_action;
 // Node editing of page paths (#861).
 mod art_path_edit;
 // Offset path and outline stroke, as JSON text (#889).

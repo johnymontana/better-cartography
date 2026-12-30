@@ -99,7 +99,7 @@ impl Session {
                 item: None,
             });
         }
-        let digest = crate::catalog_service::sha256_hex(&serde_json::to_vec(&assets)?);
+        let digest = carto_catalog::osm::local_digest(&assets)?;
         let edition = facts
             .iter()
             .map(|f| f.header.date.as_deref().unwrap_or("unknown date"))

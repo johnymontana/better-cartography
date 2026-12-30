@@ -20,10 +20,19 @@ extension MapWindowController {
     }
 
     @IBAction func showTextStyles(_ sender: Any?) {
+        showLayoutLibrary(symbols: false)
+    }
+
+    func showLayoutLibrary(symbols: Bool) {
         showLayout()
-        guard isLayoutVisible, let layoutWorkspace else { return }
-        presentLayoutInspector()
-        layoutWorkspace.model.openLayoutLibrary(symbols: false)
+        guard studio.mode != .proof, isLayoutVisible, let layoutWorkspace else { return }
+        if studio.mode == .drawing || overlay == .layers {
+            if overlay != .inspector { toggleInspector(nil) }
+            guard overlay == .inspector || layoutState.inspectorDocked else { return }
+        } else {
+            presentLayoutInspector()
+        }
+        layoutWorkspace.model.openLayoutLibrary(symbols: symbols)
     }
 
     func showLayout() {
