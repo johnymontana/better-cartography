@@ -8,11 +8,17 @@ import XCTest
 /// The local file route uses test-owned class codes, never a provider download.
 final class LocalCoverSmoke: XCTestCase {
     @MainActor
-    func testSyntheticWorldCoverPage() async throws {
-        guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
-              NSApp.delegate is AppDelegate else { return XCTFail("Expected isolated smoke host") }
+    private func smokeJourney() throws -> Journey {
+        let isolated = Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true
+            && NSApp.delegate is AppDelegate
+        _ = try XCTUnwrap(isolated ? Bundle.main : nil, "Expected isolated smoke host")
         let path = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String)
-        let journey = Journey(root: URL(fileURLWithPath: path, isDirectory: true))
+        return Journey(root: URL(fileURLWithPath: path, isDirectory: true))
+    }
+
+    @MainActor
+    func testSyntheticWorldCoverPage() async throws {
+        let journey = try smokeJourney()
         let manager = NSDocumentController.shared
         let document = MapDocument()
         document.fileType = "com.bettercartography.bcarto.project"
@@ -64,21 +70,42 @@ final class LocalCoverSmoke: XCTestCase {
         XCTAssertEqual(report.attributionText, legend.credit)
         XCTAssertEqual(report.rights?.printing, .conditional)
         try await exportPage(cold, journey: journey)
+    }
 
-        // Separate native engines keep each regional source's rights, legend and
-        // package independent of the open WorldCover document and of each other.
-        for grid in RegionalGrid.allCases {
-            do {
-                try journey.log("Reviewing synthetic \(grid.rawValue)")
-                let failures = testRun?.failureCount
-                try await reviewRegionalGrid(grid, root: journey.root)
-                if failures == testRun?.failureCount {
-                    try journey.log("Reopened \(grid.rawValue) without its source and exported its credited SVG")
-                }
-            } catch {
-                XCTFail("\(grid.rawValue) failed: \(tableErrorMessage(error))")
-            }
-        }
+    // Report each pilot separately. A failed provider should leave the
+    // independent imports and their offline export checks runnable.
+    @MainActor
+    func testRegionalQuebecBasin() async throws {
+        try await reviewRegionalVector(journey: smokeJourney(), term: "hydrographie Québec", id: "qc.bassins",
+            credit: "Ville de Québec", filter: "NOM = 'Étang du Moulin' AND NIVEAU = 2")
+    }
+
+    @MainActor
+    func testRegionalSwissTerrain() async throws {
+        try await reviewSwissSurvey(journey: smokeJourney())
+    }
+
+    @MainActor
+    func testRegionalLinzRiver() async throws {
+        try await reviewRegionalVector(journey: smokeJourney(), term: "awa", id: "linz.rivers-50327",
+            credit: "Adapted to WGS84 GeoJSON.", filter: "t50_fid = 1")
+    }
+
+    @MainActor
+    func testRegionalAustralianShoreline() async throws {
+        try await reviewRegionalVector(journey: smokeJourney(), term: "Australian shorelines", id: "dea.shorelines",
+            credit: "Geoscience Australia, doi:10.26186/116268",
+            filter: #""year" = 1999 AND certainty = 'unstable data' AND tide_datum = '0.0 m AMSL'"#)
+    }
+
+    @MainActor
+    func testRegionalAfricaObservations() async throws {
+        try await reviewRegionalGrid(.africa, journey: smokeJourney())
+    }
+
+    @MainActor
+    func testRegionalBrasilCover() async throws {
+        try await reviewRegionalGrid(.brasil, journey: smokeJourney())
     }
 
     private enum RegionalGrid: String, CaseIterable {
@@ -131,7 +158,10 @@ final class LocalCoverSmoke: XCTestCase {
     }
 
     @MainActor
-    private func reviewRegionalGrid(_ grid: RegionalGrid, root: URL) async throws {
+    private func reviewRegionalGrid(_ grid: RegionalGrid, journey: Journey) async throws {
+        let failures = testRun?.failureCount
+        let root = journey.root
+        try journey.log("Reviewing synthetic \(grid.rawValue)")
         let package = root.appending(path: "\(grid.rawValue).bcarto", directoryHint: .isDirectory)
         let (layer, item, legend) = try await saveRegionalGrid(grid, file: root.appending(path: grid.file), package: package)
         let engine = Engine()
@@ -181,12 +211,15 @@ final class LocalCoverSmoke: XCTestCase {
             XCTAssertTrue(snapshot.transformations.contains("Preserved 3 raw cells including 1 zero values. 1 NoData cells."))
         }
         try await exportRegionalGrid(engine, item: item, bounds: bounds, url: root.appending(path: "\(grid.rawValue).svg"))
+        if failures == testRun?.failureCount {
+            try journey.log("Reopened \(grid.rawValue) without its source, refused uncredited printing and exported its credited SVG.")
+        }
     }
 
     @MainActor
     private func exportRegionalGrid(_ engine: Engine, item: CatalogRegionSource,
                                     bounds: CatalogGeographicBounds, url: URL) async throws {
-        let page = try engine.pageAdd(specJson: #"{"size_pt":[840,1008]}"#)
+        let page = try engine.pageAdd(specJson: #"{"size_pt":[960,1008]}"#)
         let pageID = try JSONDecoder().decode(LayoutPageSummary.self, from: Data(page.utf8)).id
         let frame = try engine.artAddFrame(pageId: pageID, specJson: #"{"at_pt":[24,24],"size_pt":[260,260]}"#)
         let frameID = try JSONDecoder().decode(LayoutArtItem.self, from: Data(frame.utf8)).id
@@ -194,24 +227,46 @@ final class LocalCoverSmoke: XCTestCase {
         _ = try engine.artFrameSet(artId: frameID, patchJson: #"{"fit_extent":\#(fit)}"#)
         _ = try engine.pageLegendAdd(pageId: pageID,
             specJson: #"{"at_pt":[308,28],"frame":"\#(frameID)","font":{"family":"Helvetica","size_pt":10}}"#)
-        XCTAssertThrowsError(try engine.preparePageExport(pageId: pageID, svg: true, dpi: 72,
+        let labels = item.datasetId == RegionalGrid.brasil.rawValue
+            ? ["3 · Formação Florestal", "33 · Rio, Lago e Oceano"] : ["Water Observations from Space · count_clear"]
+        try await checkRegionalSVG(engine, page: pageID, id: item.datasetId, credit: item.credit, labels: labels, url: url)
+    }
+
+    /// Each pilot must fail preflight before attribution, then draw its
+    /// own map content and the exact installed credit on the exported page.
+    @MainActor
+    func checkRegionalSVG(_ engine: Engine, page: String, id: String, credit: String,
+                          labels: [String] = [], url: URL) async throws {
+        XCTAssertThrowsError(try engine.preparePageExport(pageId: page, svg: true, dpi: 72,
                                                          includeBleed: false, svgUnit: .pt)) {
             let message = tableErrorMessage($0)
-            XCTAssertTrue(message.contains(item.datasetId) && message.contains("printing is conditional"), message)
+            XCTAssertTrue(message.contains(id) && message.contains("printing is conditional")
+                          && message.contains("visible attribution block"), message)
         }
-        _ = try engine.pageAttributionAdd(pageId: pageID,
+        _ = try engine.pageAttributionAdd(pageId: page,
             specJson: #"{"at_pt":[24,970],"font":{"family":"Helvetica","size_pt":8}}"#)
         let svg = try await Task.detached {
-            let job = try engine.preparePageExport(pageId: pageID, svg: true, dpi: 72, includeBleed: false, svgUnit: .pt)
+            let job = try engine.preparePageExport(pageId: page, svg: true, dpi: 72, includeBleed: false, svgUnit: .pt)
             _ = try job.run(path: url.path, listener: nil)
             return try String(contentsOf: url, encoding: .utf8)
         }.value
-        XCTAssertTrue(svg.contains("<image") && svg.contains("data:image/png;base64,iVBORw0KGgo"), item.datasetId)
-        let labels = item.datasetId == RegionalGrid.brasil.rawValue
-            ? ["3 · Formação Florestal", "33 · Rio, Lago e Oceano"] : ["Water Observations from Space · count_clear"]
-        for label in labels + [item.credit] {
-            XCTAssertTrue(svg.contains(">\(label)</text>"), "Missing \(item.datasetId) text: \(label)")
+        let xml = try XMLDocument(xmlString: svg, options: [])
+        let art = "//*[not(ancestor-or-self::*[local-name()='defs' or local-name()='clipPath' or local-name()='mask'"
+            + " or local-name()='pattern' or @display='none' or @visibility='hidden' or @opacity='0'])]"
+        let printed = Set(try xml.nodes(forXPath: art + "[local-name()='text']").compactMap(\.stringValue))
+        for label in labels + [credit] {
+            XCTAssertTrue(printed.contains(label), "Missing \(id) text: \(label)")
         }
+        let mark: String
+        switch id {
+        case "qc.bassins", "dea.shorelines", "linz.rivers-50327":
+            let paint = id == "qc.bassins" ? "@fill!='none'" : "@stroke!='none'"
+            mark = "local-name()='path' and @data-id and contains(@d, 'L') and \(paint)"
+        default:
+            mark = "local-name()='image' and @*[starts-with(., 'data:image/png;base64,iVBORw0KGgo')]"
+        }
+        let marks = try xml.nodes(forXPath: art + "[\(mark)]")
+        XCTAssertFalse(marks.isEmpty, "Missing printed map content for \(id)")
     }
 
     @MainActor

@@ -599,6 +599,11 @@ impl Engine {
 #[cfg(feature = "mac-smoke")]
 #[uniffi::export]
 impl Engine {
+    /// The isolated app has one loopback fixture server for every test and worker.
+    pub fn install_swiss_smoke(&self, port: u16) -> Result<(), EngineError> {
+        carto_session::Session::install_swiss_smoke(port).map_err(Into::into)
+    }
+
     /// Serve the second, independently pinned Places delivery only to this
     /// smoke engine. The first delivery and offline copy keep their v1 pin.
     pub fn install_refresh_smoke_places(&self, port: u16) -> Result<(), EngineError> {

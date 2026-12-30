@@ -5,6 +5,7 @@ from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import runpy
+import struct
 import sys
 import tempfile
 import unittest
@@ -16,7 +17,7 @@ class CatalogFixtureAddress(unittest.TestCase):
         path = Path(__file__).resolve().parents[1] / "catalog-fixture-serve.py"
         main = runpy.run_path(str(path))["main"]
         with tempfile.TemporaryDirectory() as temp:
-            for i, flags in enumerate((None, [], ["--water"], ["--refresh"])):
+            for i, flags in enumerate((None, [], ["--water"], ["--refresh"], ["--swiss"])):
                 port = Path(temp) / f"fixture-port-{i}"
                 args = [] if flags is None else [*flags, "--port-file", str(port)]
                 stdout, stderr = StringIO(), StringIO()
@@ -32,6 +33,40 @@ class CatalogFixtureAddress(unittest.TestCase):
                     if args:
                         self.assertEqual(port.read_text().strip(), "45678")
                     server.serve_forever.assert_called_once_with()
+
+    def test_swiss_pages_pin_the_two_synthetic_seam_windows(self):
+        path = Path(__file__).resolve().parents[1] / "catalog-fixture-serve.py"
+        fixture = runpy.run_path(str(path))
+        data = fixture["swiss_fixture"]()
+        kind = fixture["handler"](180, None, swiss=data)
+        request = kind.__new__(kind)
+        request.send_error = Mock()
+        search = "/api/stac/v1/search"
+        request.path = search + "?collections=ch.swisstopo.swissalti3d&bbox=7.6579,45.9765,7.6581,45.9767&limit=100"
+        first = json.loads(request.resolve())
+        request.path = search + first["links"][0]["href"]
+        second = json.loads(request.resolve())
+        self.assertEqual(len(first["features"]) + len(second["features"]), first["numberMatched"])
+        self.assertEqual(second["links"], [])
+        for page, east, col, height in [(first, 2616, 499, 4470.1973), (second, 2617, 0, 4469.394)]:
+            key = f"swissalti3d_2024_{east}-1091"
+            row = next(i for i in page["features"] if i["id"] == key)
+            for spacing in ("0.5", "2"):
+                asset = row["assets"][f"{key}_{spacing}_2056_5728.tif"]
+                request.path = asset["href"].removeprefix("https://data.geo.admin.ch")
+                if spacing == "0.5":
+                    self.assertIsNone(request.resolve())
+                    request.send_error.assert_called_with(404)
+                    continue
+                tile = request.resolve()
+                self.assertEqual(asset["file:checksum"], "1220" + hashlib.sha256(tile).hexdigest())
+                offset = len(tile) - 500 * 500 * 4 + 4 * (152 * 500 + col)
+                self.assertAlmostEqual(struct.unpack_from("<f", tile, offset)[0], height, delta=0.001)
+        for query in ("", "?cursor=3", "?collections=other", "?bbox=-1,-1,1,1"):
+            request.path = search + query
+            request.send_error.reset_mock()
+            self.assertIsNone(request.resolve())
+            request.send_error.assert_called_once_with(404)
 
     def test_refresh_places_is_opt_in_and_keeps_the_original_pin(self):
         path = Path(__file__).resolve().parents[1] / "catalog-fixture-serve.py"

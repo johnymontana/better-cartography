@@ -28,6 +28,7 @@ import hmac
 import http.server
 import json
 import re
+import runpy
 import socketserver
 import sys
 import time
@@ -86,7 +87,40 @@ CENSUS_ROUTES = {
 }
 
 
-def handler(rate: int, key, census=None, water=None, refresh=False):
+def swiss_fixture():
+    """Two pages of the pinned Matterhorn index with synthetic 2 m seam tiles."""
+    tiff = runpy.run_path(str(Path(__file__).with_name("catalog-fixtures.py")))["tiff"]
+    items = json.loads((PACK.parents[1] / "engine/crates/carto-catalog/assets/swissalti3d-alps.json")
+                       .read_text(encoding="utf-8"))
+    responses = {}
+    for east in (2616, 2617):
+        item_id = f"swissalti3d_2024_{east}-1091"
+        item = next(i for i in items if i["id"] == item_id)
+        asset = item["assets"][f"{item_id}_2_2056_5728.tif"]
+        # Same synthetic LV95 samples as the Rust acquisition replay. Only the
+        # two surveyed heights at the tile seam come from production.
+        west = east == 2616
+        heights = [4400.0 if west else 4410.0] * (500 * 500)
+        heights[152 * 500 + (499 if west else 0)] = 4470.1973 if west else 4469.394
+        tile = tiff(500, 500, heights, [2, 2, 0], [0, 0, 0, east * 1000, 1092000, 0],
+                    [1, 1, 0, 3, 1024, 0, 1, 1, 1025, 0, 1, 1, 3072, 0, 1, 2056],
+                    "m", nodata=-9999)
+        asset["file:checksum"] = "1220" + hashlib.sha256(tile).hexdigest()
+        responses[asset["href"].removeprefix("https://data.geo.admin.ch")] = tile
+    root = "/api/stac/v1"
+    collection = "ch.swisstopo.swissalti3d"
+    pages = {
+        "/": {"stac_version": "1.0.0", "conformsTo": ["https://api.stacspec.org/v1.0.0/item-search"]},
+        "/collections/" + collection: {"stac_version": "1.0.0", "id": collection, "license": "proprietary"},
+        "/search": {"features": items[:3], "numberMatched": len(items),
+                    "links": [{"rel": "next", "href": "?cursor=2"}]},
+        "/search?cursor=2": {"features": items[3:], "links": []},
+    }
+    responses.update({root + path: json.dumps(page).encode() for path, page in pages.items()})
+    return responses
+
+
+def handler(rate: int, key, census=None, water=None, refresh=False, swiss=None):
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -97,6 +131,18 @@ def handler(rate: int, key, census=None, water=None, refresh=False):
             if self.water:
                 return water[self.path]
             route = self.path.split("?", 1)[0]
+            if swiss and route in swiss:
+                self.survey = True
+                if route == "/api/stac/v1/search" and self.path != route + "?cursor=2":
+                    if not re.fullmatch(r"/api/stac/v1/search\?collections=ch\.swisstopo\.swissalti3d"
+                                        r"&bbox=7\.65\d+,45\.97\d+,7\.65\d+,45\.97\d+&limit=100", self.path):
+                        self.send_error(404)
+                        return None
+                    return swiss[route]
+                if self.path not in swiss:
+                    self.send_error(404)
+                    return None
+                return swiss[self.path]
             if refresh and route == "/refresh/vector/places-v1.geojson":
                 # The original delivery, including Prepare Offline, always
                 # reads v1. Only the smoke refresh reads the competing edit.
@@ -150,6 +196,8 @@ def handler(rate: int, key, census=None, water=None, refresh=False):
             mime = "application/vnd.apache.parquet" if self.path.endswith(".parquet") else "application/geo+json"
             if self.archive:
                 mime = "application/zip"
+            if swiss and self.path.split("?", 1)[0] in swiss:
+                mime = "image/tiff" if self.path.endswith(".tif") else "application/json"
             self.send_header("Content-Type", mime)
             self.send_header("ETag", etag)
             self.send_header("Accept-Ranges", "bytes")
@@ -210,6 +258,7 @@ def main():
                         help="serve /keyed/ only with Authorization: Bearer TOKEN")
     parser.add_argument("--water", action="store_true", help="serve exact synthetic USGS and USFWS page requests")
     parser.add_argument("--refresh", action="store_true", help="also serve the pinned Places revision for refresh review")
+    parser.add_argument("--swiss", action="store_true", help="serve the two synthetic Matterhorn windows")
     parser.add_argument("--census", action="store_true", help="also serve the pinned 2024 and 2025 county ZIPs")
     args = parser.parse_args()
     water = {}
@@ -230,7 +279,8 @@ def main():
     print("fixture-start: bind loopback", file=sys.stderr, flush=True)
     server = LoopbackServer(
         ("127.0.0.1", args.port),
-        handler(args.rate, args.require_key, census=census, water=water, refresh=args.refresh))
+        handler(args.rate, args.require_key, census=census, water=water, refresh=args.refresh,
+                swiss=swiss_fixture() if args.swiss else None))
     if args.port_file:
         print("fixture-start: publish port", file=sys.stderr, flush=True)
         with args.port_file.open("x", encoding="ascii") as out:

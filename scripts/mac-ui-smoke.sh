@@ -59,7 +59,7 @@ source_server_pid=$!
 python3 ../scripts/catalog/connected_stac_smoke.py "$root" >"$root/stac.log" 2>&1 &
 stac_pid=$!
 # Serve only the pinned fixture pack, slowly enough to stop between ranges.
-python3 ../scripts/catalog-fixture-serve.py --census --water --refresh --port 0 --port-file "$root/fixture-port" --rate 180 >"$root/fixture.log" 2>&1 &
+python3 ../scripts/catalog-fixture-serve.py --census --water --refresh --swiss --port 0 --port-file "$root/fixture-port" --rate 180 >"$root/fixture.log" 2>&1 &
 fixture_pid=$!
 stop_catalog_fixtures() {
   if [[ -n "${stac_pid:-}" ]]; then
@@ -183,9 +183,9 @@ for mode in ("before", "before-metal", "workbench", "drawing-board", "map-review
         sys.exit(f"Missing or invalid capture: {image.name}")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 18
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 24
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly eighteen passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly twenty-four passed Mac smoke tests, with no failures or skips")
 def require_capture(filename):
     if not (evidence / filename).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {filename}")
@@ -216,7 +216,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "catalog-layer-200", "catalog-display-plan",
              "natural-earth-scales", "natural-earth-inset", "natural-earth-offline", "natural-earth-rivers",
              "catalog-opentopography",
-             "catalog-swissalti3d",
+             "catalog-swissalti3d", "catalog-swissalti3d-delivery",
              "catalog-worldcover", "catalog-worldcover-local", "catalog-worldcover-local-page",
              "catalog-osm", "catalog-osm-add"):
     require_capture(f"{name}.png")

@@ -51,19 +51,70 @@ pub fn sample(id: &str) -> Option<&'static [u8]> {
 }
 
 fn words(s: &str) -> Vec<String> {
-    crate::catalog::tokens(s)
-        .into_iter()
-        .map(|s| {
-            s.replace(['é', 'è', 'ê'], "e")
-                .replace(['á', 'ã'], "a")
-                .replace('ç', "c")
-        })
+    // These six pilots use Latin names. Fold both NFC and decomposed
+    // keyboard input before splitting, and keep dotted versions intact.
+    let folded: String = icu_normalizer::DecomposingNormalizer::new_nfd()
+        .normalize_iter(s.chars())
+        .filter(|c| !('\u{0300}'..='\u{036f}').contains(c))
+        .collect();
+    folded
+        .split(|c: char| !c.is_alphanumeric() && c != '.')
+        .map(|s| s.trim_matches('.'))
+        .filter(|s| !s.is_empty())
+        .map(str::to_lowercase)
         .collect()
+}
+
+/// Only a name can identify a pilot. Every remaining word must describe
+/// that same distribution, including any requested layer, band or edition.
+fn matches_request(row: &RegionalSource, tokens: &[String]) -> bool {
+    let labels = words(&format!("{} {} {}", row.title, row.aliases, row.publisher));
+    let qualifiers = match row.dataset_id.as_str() {
+        QC => "canadian basins watershed ckan geojson 2026",
+        crate::swiss::ID => "swiss production stac survey surveys",
+        NZ => "geojson layer export 50327 448226 2026",
+        AU => "australian digital earth shoreline coastline geojson nt02 1999 3.1.0",
+        AFRICA => "african summary annual counts observation geotiff 2023",
+        BRASIL => "brazilian cover classes class annual geotiff 11 2024",
+        _ => return false,
+    };
+    let mut named = false;
+    let mut it = tokens.iter().map(String::as_str);
+    while let Some(word) = it.next() {
+        match word {
+            "find" | "get" | "show" | "me" | "the" | "please" | "in" | "from" | "for" | "of"
+            | "data" | "dataset" | "a" | "de" | "du" | "au" | "en" | "pour" | "do" | "no"
+            | "em" => {}
+            "collection" | "colecao" if row.dataset_id == BRASIL && it.next() == Some("11") => {}
+            "version" if row.dataset_id == NZ && it.next() == Some("448226") => {}
+            "version" if row.dataset_id == AU && it.next() == Some("3.1.0") => {}
+            "epsg" => {
+                let Some((_, crs)) = row.delivery.split_once("EPSG:") else {
+                    return false;
+                };
+                if it.next() != crs.split(|c: char| !c.is_ascii_digit()).next() {
+                    return false;
+                }
+            }
+            _ if !word.bytes().all(|b| b.is_ascii_digit()) && labels.iter().any(|s| s == word) => {
+                named |= word.len() > 2
+                    && !matches!(word, "new" | "digital" | "earth" | "use" | "annual");
+            }
+            _ if qualifiers.split_whitespace().any(|s| s == word) => {}
+            _ => return false,
+        }
+    }
+    named
 }
 
 /// A unique regional result is required. Never guess an edition or accept a
 /// URL supplied in place of a distribution. The host asks separately for Add.
 pub fn lookup(terms: &str) -> Result<&'static RegionalSource, &'static str> {
+    // The installed LINZ title includes the map scale "1:50k". Only an
+    // exact trusted title can bypass the punctuation check for free text.
+    if let Some(row) = sources().iter().find(|row| row.title == terms) {
+        return Ok(row);
+    }
     if terms.len() > 200
         || terms.contains(['?', ':', '/', '\\', '@', '=', '&', '%'])
         || terms.chars().any(char::is_control)
@@ -74,50 +125,12 @@ pub fn lookup(terms: &str) -> Result<&'static RegionalSource, &'static str> {
         return Ok(row);
     }
     let tokens = words(terms);
-    let mut found = sources().iter().filter(|r| {
-        let labels = words(&format!("{} {} {}", r.title, r.aliases, r.publisher));
-        tokens.iter().any(|s| {
-            s.len() > 2
-                && !matches!(
-                    s.as_str(),
-                    "from" | "new" | "digital" | "earth" | "use" | "annual"
-                )
-                && labels.contains(s)
-        })
-    });
+    let mut found = sources().iter().filter(|r| matches_request(r, &tokens));
     let first = found
         .next()
         .ok_or("No verified regional distribution matches this request.")?;
     if found.next().is_some() {
         return Err("Choose one region before reviewing a distribution.");
-    }
-    // The regional chips each have one reviewed band and edition. A
-    // name match alone cannot substitute them for a different request.
-    let other_year = |year: &str| {
-        tokens
-            .iter()
-            .any(|s| s.parse::<u16>().is_ok_and(|v| (1900..2100).contains(&v)) && s != year)
-    };
-    match first.dataset_id.as_str() {
-        AFRICA
-            if other_year("2023")
-                || tokens.iter().any(|s| {
-                    matches!(s.as_str(), "wet" | "frequency" | "frequencies" | "countwet")
-                }) =>
-        {
-            return Err("Only the 2023 WOfS count_clear band has been reviewed.");
-        }
-        BRASIL
-            if other_year("2024")
-                || tokens.windows(2).any(|pair| {
-                    matches!(pair[0].as_str(), "collection" | "colecao")
-                        && pair[1].bytes().all(|c| c.is_ascii_digit())
-                        && pair[1] != "11"
-                }) =>
-        {
-            return Err("Only MapBiomas Brasil Collection 11 for 2024 has been reviewed.");
-        }
-        _ => {}
     }
     Ok(first)
 }
@@ -179,6 +192,60 @@ fn regional_discovery_checks_each_distribution_and_edge() {
         assert!(lookup(terms).is_err(), "{terms}");
     }
     assert!(lookup("Quebec Brasil").is_err());
+}
+
+#[test]
+fn regional_names_keep_the_requested_place_band_and_edition() {
+    for row in sources() {
+        assert_eq!(lookup(&row.title), Ok(row));
+        assert_eq!(lookup(&row.dataset_id), Ok(row));
+    }
+    for (phrase, id) in [
+        ("Hydrographie à Que\u{301}bec", QC),
+        ("Find Ho\u{308}henmodell", crate::swiss::ID),
+        ("Modèle numérique de terrain Suisse", crate::swiss::ID),
+        ("Get LINZ layer 50327 version 448226", NZ),
+        ("Toitu Te Whenua awa", NZ),
+        ("Digital Earth Australia Coastlines 1999", AU),
+        ("DEA shorelines version 3.1.0", AU),
+        ("Água África 2023", AFRICA),
+        ("WOfS annual summary count_clear 2023", AFRICA),
+        ("MapBiomas Collection 11 2024", BRASIL),
+        (
+            "Cobertura e Uso da Terra do Brasil Colec\u{327}a\u{303}o 11",
+            BRASIL,
+        ),
+    ] {
+        assert_eq!(
+            lookup(phrase).map(|r| r.dataset_id.as_str()),
+            Ok(id),
+            "{phrase}"
+        );
+    }
+    for phrase in [
+        "Get hydrographie in Ontario",
+        "Get roads in Québec",
+        "Hydrographie Québec 2024",
+        "Hydrographie Québec HTML",
+        "Get OSM shorelines",
+        "Get Swiss rivers",
+        "LINZ 50328",
+        "LINZ version 50327",
+        "LINZ 50327 version 448225",
+        "NZ River Centrelines (Topo, 1:50k) https://example.invalid",
+        "DEA Coastlines 2023",
+        "DEA shorelines version 3.0.1",
+        "WOfS count_total",
+        "WOfS EPSG 4326",
+        "WOfS EPSG 693",
+        "MapBiomas Coleção v10",
+        "MapBiomas Collection 11.1",
+        "MapBiomas Collection 2024",
+        "MapBiomas Collection 11 2022",
+        "2024",
+    ] {
+        assert!(lookup(phrase).is_err(), "{phrase}");
+    }
 }
 
 impl RegionalSource {
