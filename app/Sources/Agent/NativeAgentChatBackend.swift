@@ -107,6 +107,11 @@ final class NativeAgentChatBackend: AgentChatBackend {
     }
 
     func prepare(conversationID: UUID?, title: String, attachSelection: Bool) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
+        try await prepare(conversationID: conversationID, title: title, attachSelection: attachSelection) { _ in }
+    }
+
+    func prepare(conversationID: UUID?, title: String, attachSelection: Bool,
+                 opened: (UUID) -> Void) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
         // Snapshot the host preference before suspending. Settings changes affect
         // the next request, never the authority of an already preparing/running one.
         let scope = capabilityScope
@@ -129,6 +134,12 @@ final class NativeAgentChatBackend: AgentChatBackend {
             else { conversation = try store.createConversation(title: String(title.prefix(160))) }
             return (store, conversation)
         }
+        // An empty conversation is already durable if subsequent model
+        // preparation fails. Keep that exact identity for recovery and deletion.
+        guard acceptedIdentity?.id == id, acceptedIdentity?.incarnation == incarnation else {
+            throw AgentRunnerError.wrongDocument
+        }
+        opened(conversation)
         // Resolve signed resources before any provider preparation. Nil remains
         // source-compatible trusted injection; the actual product factory requires them.
         let library: BundledSkillLibrary?
