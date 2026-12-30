@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "sk1107a-guide",
-  "title": "Stage upright region names and retain a multilingual pin",
+  "title": "Review the multilingual Fiji pin before staging upright region names",
   "domain": "style",
   "fixture": "countries",
   "inputs": [
@@ -43,7 +43,10 @@
       {"assert": "engine", "operation_id": "label.override.list", "arguments": {"layer_id": "$layer:Countries"}, "pointer": "/0/override/text", "expect": {"equals": {"value": "Fíji · São Tomé · Niue · Αθήνα"}}},
       {"assert": "engine", "operation_id": "layer.style.get", "arguments": {"layer_id": "$layer:Countries"}, "pointer": "/rules", "expect": {"equals": {"value": [{"name": "Region", "symbol": {"layers": [{"type": "fill", "color": "#e8eeee"}, {"type": "label", "text": {"sql": "NAME"}, "size": 9.0, "font": {"weight": 500, "italic": false}, "color": "#202733", "priority": 0.0}]}}]}}},
       {"assert": "engine", "operation_id": "layer.tree.list", "arguments": {}, "pointer": "/0/locked", "expect": {"equals": {"value": false}}},
-      {"assert": "verified_tool", "operation_id": "label.preview.render", "require_delivery": true, "pointer": "/preview/revision", "expect": {"equals": {"value": 3}}, "arguments_subset": {"width": 640, "height": 480}, "turn_index": 2},
+      {"assert": "verified_tool", "operation_id": "label.preview.render", "require_delivery": true, "pointer": "/preview/revision", "expect": {"equals": {"value": 3}}, "arguments_subset": {"width": 640, "height": 480, "extent": {"min_x": 19751000, "min_y": -2085500, "max_x": 19879000, "max_y": -1989500}}, "turn_index": 2},
+      {"assert": "verified_tool", "operation_id": "label.preview.render", "require_delivery": true, "pointer": "/preview/placed_count", "expect": {"equals": {"value": 1}}, "arguments_subset": {"width": 640, "height": 480, "extent": {"min_x": 19751000, "min_y": -2085500, "max_x": 19879000, "max_y": -1989500}}, "turn_index": 2},
+      {"assert": "verified_tool", "operation_id": "label.preview.render", "require_delivery": true, "pointer": "/preview/width", "expect": {"equals": {"value": 640}}, "arguments_subset": {"width": 640, "height": 480, "extent": {"min_x": 19751000, "min_y": -2085500, "max_x": 19879000, "max_y": -1989500}}, "turn_index": 2},
+      {"assert": "verified_tool", "operation_id": "label.preview.render", "require_delivery": true, "pointer": "/preview/height", "expect": {"equals": {"value": 480}}, "arguments_subset": {"width": 640, "height": 480, "extent": {"min_x": 19751000, "min_y": -2085500, "max_x": 19879000, "max_y": -1989500}}, "turn_index": 2},
       {"assert": "verified_tool", "operation_id": "agent.proposal.begin", "require_delivery": true, "pointer": "/state", "expect": {"equals": {"value": "previewing"}}, "arguments_subset": {"steps": [{"operation": "layer.style.set_patch", "arguments": {"layer_id": "$layer:Countries", "patch": [{"op": "replace", "path": "/rules/0/symbol/layers/1/size", "value": 11}, {"op": "replace", "path": "/rules/0/symbol/layers/1/font", "value": {"weight": 600, "italic": false}}]}}]}, "turn_index": 2},
       {"assert": "verified_tool", "operation_id": "agent.proposal.begin", "require_delivery": true, "pointer": "/steps/0/arguments/patch", "expect": {"equals": {"value": [{"op": "replace", "path": "/rules/0/symbol/layers/1/size", "value": 11}, {"op": "replace", "path": "/rules/0/symbol/layers/1/font", "value": {"weight": 600, "italic": false}}]}}, "turn_index": 2}
     ]
