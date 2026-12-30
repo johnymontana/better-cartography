@@ -13,6 +13,7 @@ struct StudioReview: View {
     let create: (LayoutPagePreset, Bool) -> Void
     @GestureState private var dragging = false
     @State private var creating = false
+    @State private var positioning = false
     @State private var paper = LayoutPagePreset.a4
     @State private var landscape = false
 
@@ -46,54 +47,147 @@ struct StudioReview: View {
                         .help("Frame " + frame)
                 }
                 Spacer(minLength: 6)
+                if page != nil {
+                    if session.printReview {
+                        Button("Close Print Review") {
+                            if !session.cancelPan() { session.endPrintReview() }
+                        }.keyboardShortcut(.cancelAction)
+                    } else if session.comparing {
+                        // NSWindow can remain first responder while the editor
+                        // is parked. Give this visible action the cancel key.
+                        Button("Close Comparison") {
+                            if !session.cancelPan() { session.comparing = false }
+                        }
+                            .keyboardShortcut(.cancelAction)
+                            .help("Return to page review. Keep the treatments for later.")
+                    } else {
+                        Button("Print Review") { session.printReview = true }
+                            .help("Compare document colors with an output profile and inspect plates")
+                        Button("Compare…") { session.comparing = true }
+                            .help("Compare manual title treatments or review a staged page proposal")
+                    }
+                } else if model.titlePreview.hasProposal {
+                    Button("Discard Title Comparison") {
+                        Task { await model.titlePreview.discard() }
+                    }.disabled(model.titlePreview.isBusy)
+                        .help(model.titlePreview.message ?? "Discard the parked comparison without editing this map")
+                }
                 Text("Rev. \(document.state.revision)").monospacedDigit().foregroundStyle(.secondary)
                     .fixedSize()
             }
             .padding(.horizontal, 14).padding(.vertical, 9).background(.bar)
-            ZStack {
-                Color(white: 0.28)
-                preview
-            }
-            .environment(\.colorScheme, .dark)
-            .contentShape(Rectangle())
-            .clipped()
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { session.size = $0 }
-            .simultaneousGesture(pan)
-            .onChange(of: dragging) {
-                if !dragging { session.cancelPan(); session.endPan() }
-            }
-            HStack(spacing: 10) {
-                Button { session.zoom(false, page: page) } label: { Label("Zoom Out", systemImage: "minus.magnifyingglass") }
-                    .labelStyle(.iconOnly).disabled(!session.canNavigate(-1, model: model))
-                Button { session.fit() } label: { Text("Fit").frame(minWidth: 22) }
-                    .disabled(!session.canNavigate(0, model: model))
-                Text(percent).monospacedDigit().frame(minWidth: 44)
-                Button { session.zoom(true, page: page) } label: { Label("Zoom In", systemImage: "plus.magnifyingglass") }
-                    .labelStyle(.iconOnly).disabled(!session.canNavigate(1, model: model))
-                Menu("Region") {
-                    Button("Top Left") { inspect(0.25, 0.25) }
-                    Button("Top Right") { inspect(0.75, 0.25) }
-                    Button("Center") { inspect(0.5, 0.5) }
-                    Button("Bottom Left") { inspect(0.25, 0.75) }
-                    Button("Bottom Right") { inspect(0.75, 0.75) }
+            if session.comparing, let page {
+                StudioTreatments(model: model, page: page, session: session)
+                    .id(page.id)
+            } else if session.printReview, let page {
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        StudioSheetProof(model: model, page: page, session: session)
+                            .background(Color(white: 0.28))
+                            .environment(\.colorScheme, .dark)
+                            .contentShape(Rectangle())
+                            .simultaneousGesture(pan)
+                            .onChange(of: dragging) {
+                                if !dragging { session.cancelPan(); session.endPan() }
+                            }
+                        controls
+                    }
+                    Divider()
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack {
+                            Label("Print review", systemImage: "printer").font(.headline)
+                            Spacer()
+                            if !session.proofPair {
+                                Button("Flip") { session.inspectDocument.toggle() }
+                                    .help("Switch between document and output preview")
+                            }
+                        }.padding(12)
+                        StudioPrintInspector(model: model, session: session)
+                    }
+                    .frame(width: 298).background(.bar)
                 }
-                .fixedSize().disabled(!hasArtwork)
-                Spacer(minLength: 6)
-                ViewThatFits(in: .horizontal) {
-                    Text(detail).fixedSize().foregroundStyle(.secondary)
-                    Text("Read-only").fixedSize()
-                }
-                if session.pageID == nil && pageError == nil {
-                    Button("Create Page…") { creating = true }
-                        .disabled(!session.layoutAvailable)
-                        .help(session.layoutAvailable ? "Choose a paper size and enter Layout" : "Enable Show Layout workspace in Settings.")
-                        .popover(isPresented: $creating) { createPage }
-                }
+            } else {
+                artwork
             }
-            .font(.callout).padding(.horizontal, 14).padding(.vertical, 9).background(.bar)
         }
         .controlSize(.small)
         .onChange(of: session.layoutAvailable) { if !session.layoutAvailable { creating = false } }
+    }
+
+    @ViewBuilder private var artwork: some View {
+        ZStack {
+            Color(white: 0.28)
+            preview
+            if page != nil, let problem = document.proof.problem {
+                VStack {
+                    Label(problem, systemImage: "exclamationmark.triangle")
+                    Button("Choose a Profile…") { session.printReview = true }
+                }
+                .padding(12).frame(maxWidth: 360).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+            }
+        }
+        .environment(\.colorScheme, .dark)
+        .contentShape(Rectangle())
+        .clipped()
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { session.size = $0 }
+        .simultaneousGesture(pan)
+        .onChange(of: dragging) {
+            if !dragging { session.cancelPan(); session.endPan() }
+        }
+        controls
+    }
+
+    private var controls: some View {
+        HStack(spacing: 10) {
+            Button { session.zoom(false, page: page) } label: { Label("Zoom Out", systemImage: "minus.magnifyingglass") }
+                .labelStyle(.iconOnly).disabled(!session.canNavigate(-1, model: model))
+            Button { session.fit() } label: { Text("Fit").frame(minWidth: 22) }
+                .disabled(!session.canNavigate(0, model: model))
+            Text(percent).monospacedDigit().frame(minWidth: 44)
+            Button { session.zoom(true, page: page) } label: { Label("Zoom In", systemImage: "plus.magnifyingglass") }
+                .labelStyle(.iconOnly).disabled(!session.canNavigate(1, model: model))
+            Menu("Region") {
+                Button(page == nil ? "Inspect a Map Position…" : "Inspect a Page Point…") { positioning = true }
+                Divider()
+                Button("Top Left") { inspect(0.25, 0.25) }
+                Button("Top Right") { inspect(0.75, 0.25) }
+                Button("Center") { inspect(0.5, 0.5) }
+                Button("Bottom Left") { inspect(0.25, 0.75) }
+                Button("Bottom Right") { inspect(0.75, 0.75) }
+            }
+            .fixedSize().disabled(!hasArtwork)
+            .sheet(isPresented: $positioning) {
+                if let page {
+                    let zoom = session.pageCamera.zoom ?? 1
+                    let pan = session.pageCamera.pan
+                    let size = CGSize(width: page.width, height: page.height)
+                    let focus = CGPoint(x: min(page.width, max(0, page.width / 2 - pan.width / zoom)),
+                                        y: min(page.height, max(0, page.height / 2 - pan.height / zoom)))
+                    DetailPosition(page: size, target: focus) { point in
+                        session.inspect(CGPoint(x: point.x / page.width, y: point.y / page.height),
+                                        page: page, preserveZoom: true)
+                    }
+                } else {
+                    let focus = session.mapCamera.center
+                    DetailPosition(page: CGSize(width: 100, height: 100),
+                                   target: CGPoint(x: focus.x * 100, y: focus.y * 100), map: true) { point in
+                        session.inspect(CGPoint(x: point.x / 100, y: point.y / 100), page: nil, preserveZoom: true)
+                    }
+                }
+            }
+            Spacer(minLength: 6)
+            ViewThatFits(in: .horizontal) {
+                Text(detail).fixedSize().foregroundStyle(.secondary)
+                Text(session.printReview ? "Preview" : "Read-only").fixedSize()
+            }
+            if session.pageID == nil && pageError == nil {
+                Button("Create Page…") { creating = true }
+                    .disabled(!session.layoutAvailable)
+                    .help(session.layoutAvailable ? "Choose a paper size and enter Layout" : "Enable Show Layout workspace in Settings.")
+                    .popover(isPresented: $creating) { createPage }
+            }
+        }
+        .font(.callout).padding(.horizontal, 14).padding(.vertical, 9).background(.bar)
     }
 
     private var navigator: some View {
@@ -141,7 +235,7 @@ struct StudioReview: View {
 
     private var detail: String {
         if let page {
-            return "\(model.unit.label(page.width)) × \(model.unit.label(page.height)) · \(model.unit.label(page.bleedPt)) bleed · Read-only"
+            return "\(model.unit.label(page.width)) × \(model.unit.label(page.height)) · \(model.unit.label(page.bleedPt)) bleed · \(session.printReview ? "Preview" : "Read-only")"
         }
         if pageError != nil { return "Pages unavailable · Reopen the document to retry" }
         if session.pageID != nil { return "Sheet unavailable · Choose a different sheet" }
@@ -286,6 +380,8 @@ private struct StudioMapImage: NSViewRepresentable {
 struct StudioPagePreview: View {
     let engine: Engine
     let request: LayoutPageDrawRequest
+    var resolution: StudioProofResolution? = nil
+    @Environment(\.displayScale) private var backing
     @State private var problem: String?
 
     var body: some View {
@@ -295,7 +391,10 @@ struct StudioPagePreview: View {
             } description: {
                 Text(problem)
             } actions: {
-                Button("Try Again") { self.problem = nil }
+                Button("Try Again") {
+                    resolution?.retry()
+                    self.problem = nil
+                }
             }
         } else {
             Canvas { context, size in
@@ -303,8 +402,15 @@ struct StudioPagePreview: View {
                     LayoutPageCanvas.drawPaper(&context, geometry: geometry)
                 }
             }
-            StudioPageArtwork(engine: engine, request: request) { problem = $0 }
+            GeometryReader { bounds in
+                let factor = resolution?.scale(backing) ?? backing
+                let size = CGSize(width: max(1, (bounds.size.width * factor).rounded()),
+                                  height: max(1, (bounds.size.height * factor).rounded()))
+                StudioPageArtwork(engine: engine, request: request, pixels: resolution == nil ? nil : size) { message in
+                    if resolution?.recover(from: message) != true { problem = message }
+                }
                 .accessibilityLabel("Page preview, \(request.page.name)")
+            }
         }
     }
 }
@@ -315,6 +421,7 @@ private struct StudioPageArtwork: NSViewRepresentable {
     let engine: Engine
     let request: LayoutPageDrawRequest
 
+    let pixels: CGSize?
     let onFailure: (String) -> Void
 
     func makeCoordinator() -> LayoutPageRenderer {
@@ -337,7 +444,20 @@ private struct StudioPageArtwork: NSViewRepresentable {
         return view
     }
 
+    static func dismantleNSView(_ view: MTKView, coordinator: LayoutPageRenderer) {
+        view.delegate = nil
+        coordinator.requestDisplay = nil
+        coordinator.onRenderFailure = nil
+    }
+
     func updateNSView(_ view: MTKView, context: Context) {
+        if let pixels {
+            view.autoResizeDrawable = false
+            if view.drawableSize != pixels {
+                view.drawableSize = pixels
+                view.needsDisplay = true
+            }
+        }
         context.coordinator.request = request
     }
 }
