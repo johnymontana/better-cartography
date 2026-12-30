@@ -26,6 +26,7 @@ final class LayoutWorkspaceModel {
             if shapeDrag?.origin.pageID != selectedPage?.id { shapeDrag = nil }
             if let draft = penDraft, draft.pageID != selectedPage?.id { penDraft = nil }
             publishActivePage()
+            if isShown { rememberPage() }
         }
     }
     /// The window shows the Layout workspace (`LayoutWorkspaceController`):
@@ -33,6 +34,12 @@ final class LayoutWorkspaceModel {
     @ObservationIgnored var isShown = false {
         didSet {
             if !isShown { shapeDrag = nil; exitFrameContents() }
+            if isShown, selectedPageID == nil {
+                let key = document.engine.documentId()
+                let recent = defaults.array(forKey: Self.selectionKey) as? [[String: String]]
+                if let id = recent?.first(where: { $0["document"] == key })?["page"],
+                   pages.contains(where: { $0.id == id }) { selectedPageID = id }
+            }
             publishActivePage()
         }
     }
@@ -76,6 +83,15 @@ final class LayoutWorkspaceModel {
     var frameAnchorEditor: RepresentationAnchorEditor?
     /// Presentation-only targeting controls. Guides themselves are owned by the engine page.
     var snapping = true { didSet { if !snapping { snapFeedback = nil } } }
+    var renamingPageID: String?
+    var guidesVisible = true {
+        didSet {
+            if !guidesVisible { guideDrag = nil; snapFeedback = nil }
+        }
+    }
+    var canSwitchSheet: Bool {
+        preflightCanChangeSelection && !typographyDraftPending && guideDrag == nil && activeFrameAnchorEditor?.hasDrag != true
+    }
     var gridEnabled = false
     var gridSpacingPt = LayoutUnits.pointsPerMillimetre * 10
     var snapFeedback: LayoutSnapFeedback?
@@ -137,6 +153,19 @@ final class LayoutWorkspaceModel {
     @ObservationIgnored private(set) var pageSnapshotOwner: DocumentLifecycleControl?
     @ObservationIgnored private(set) var pageSnapshotRevision: UInt64 = 0
     static let unitKey = "LayoutWorkspace.displayUnit"
+    private static let selectionKey = "LayoutWorkspace.recentPages"
+
+    /// Keep only opaque IDs on this Mac. Presentation never dirties a map.
+    private func rememberPage() {
+        guard let id = selectedPageID, selectedPage?.id == id,
+              let owner = pageSnapshotOwner, !owner.isClosed(),
+              owner.incarnationId() == document.engine.documentLifecycleControl().incarnationId() else { return }
+        let key = owner.documentId()
+        var recent = defaults.array(forKey: Self.selectionKey) as? [[String: String]] ?? []
+        recent.removeAll { $0["document"] == key }
+        recent.insert(["document": key, "page": id], at: 0)
+        defaults.set(Array(recent.prefix(64)), forKey: Self.selectionKey)
+    }
 
     init(document: MapDocument, defaults: UserDefaults = .standard) {
         self.document = document
