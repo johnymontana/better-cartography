@@ -13639,10 +13639,15 @@
       ],
       "bindings": {
         "session": [
-          "Session.add_column"
+          "Session.add_column",
+          "Session.review_calculation",
+          "Session.capture_calculation",
+          "Session.apply_calculation"
         ],
         "ffi": [
-          "Engine.add_column"
+          "Engine.add_column",
+          "Engine.review_calculation",
+          "Engine.apply_calculation_native"
         ],
         "cli": [
           "column add"
@@ -13821,10 +13826,15 @@
       ],
       "bindings": {
         "session": [
-          "Session.set_column"
+          "Session.set_column",
+          "Session.review_calculation",
+          "Session.capture_calculation",
+          "Session.apply_calculation"
         ],
         "ffi": [
-          "Engine.set_column"
+          "Engine.set_column",
+          "Engine.review_calculation",
+          "Engine.apply_calculation_native"
         ],
         "cli": [
           "column set"
@@ -14920,10 +14930,14 @@
       "bindings": {
         "session": [
           "Session.join_table",
-          "Session.join_table_job"
+          "Session.join_table_job",
+          "Session.publish_table_copy",
+          "Session.capture_sheet_join"
         ],
         "ffi": [
-          "Engine.join_table"
+          "Engine.join_table",
+          "Engine.review_table_copy",
+          "Engine.publish_table_copy_native"
         ],
         "cli": [
           "join"
@@ -15727,14 +15741,18 @@
       ],
       "bindings": {
         "session": [
-          "Session.layer_raster_info"
+          "Session.layer_raster_info",
+          "Session.retry_raster_render"
         ],
         "ffi": [
-          "Engine.layer_raster_info"
+          "Engine.layer_raster_info",
+          "Engine.layer_raster_inspection",
+          "Engine.retry_raster_render"
         ],
         "cli": [],
         "native": [
-          "RasterInspectorView"
+          "RasterInspectorView",
+          "RasterDisplay"
         ]
       }
     },
@@ -15920,16 +15938,74 @@
       ],
       "bindings": {
         "session": [
-          "Session.review_sheet_join"
+          "Session.review_sheet_join",
+          "Session.workbook_link"
         ],
         "ffi": [
-          "Engine.review_sheet_join"
+          "Engine.review_sheet_join",
+          "Engine.workbook_link"
         ],
         "cli": [
           "capability invoke"
         ],
         "native": [
           "LocalIntakeModel.reviewJoin"
+        ]
+      }
+    },
+    {
+      "id": "data.sheet.remove_binding",
+      "version": 1,
+      "domain": "data",
+      "kind": "action",
+      "summary": "Detach the saved spreadsheet refresh mapping and keep the copied values as ordinary editable columns.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "Layer with a saved mapping."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "none",
+          "required": true,
+          "doc": "Current document revision reviewed before detaching."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "vector_layer",
+        "terrain_writable",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1234",
+      "tests": [
+        "sheet_review_through_registry"
+      ],
+      "bindings": {
+        "session": [
+          "Session.detach_workbook"
+        ],
+        "ffi": [
+          "Engine.detach_workbook_native"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "AttributeTableView"
         ]
       }
     },
@@ -19144,6 +19220,8 @@
           "Session.render_into_texture_with_report",
           "Session.set_scene_observer",
           "Session.last_frame_was_stale",
+          "Session.canvas_feature_at",
+          "Session.canvas_selection_bounds",
           "Session.capture_terrain_render",
           "Session.capture_terrain_render_with_policy",
           "Session.terrain_render_publication",
@@ -19154,12 +19232,15 @@
           "Engine.render_into_texture",
           "Engine.render_into_texture_with_report",
           "Engine.set_scene_observer",
-          "Engine.last_frame_was_stale"
+          "Engine.last_frame_was_stale",
+          "Engine.canvas_feature_at",
+          "Engine.canvas_selection_bounds"
         ],
         "cli": [],
         "native": [
           "MapCanvasRenderer",
           "MapCanvasViewController",
+          "CanvasInspection",
           "MapWindowController.chooseStudioMode"
         ]
       }
@@ -19498,6 +19579,7 @@
           "DocumentNativeHostAdapter",
           "NativeHostRouter",
           "NSDocument.saveAs",
+          "NSDocument.duplicate",
           "DocumentIdentitySaves",
           "MapDocument"
         ]
@@ -21366,18 +21448,21 @@
       "bindings": {
         "session": [
           "Session.style",
-          "Session.style_json"
+          "Session.style_json",
+          "Session.symbol_sample_png"
         ],
         "ffi": [
           "Engine.get_style",
-          "Engine.style_rules"
+          "Engine.style_rules",
+          "Engine.symbol_sample_png"
         ],
         "cli": [
           "style get"
         ],
         "native": [
           "StyleEditor",
-          "StyleInspectorView"
+          "StyleInspectorView",
+          "StudioSymbolSample"
         ]
       }
     },
@@ -21431,12 +21516,16 @@
         "session": [
           "Session.set_style",
           "Session.set_style_if_current",
+          "Session.plan_stroke_width",
+          "Session.apply_stroke_width",
           "Session.set_style_json"
         ],
         "ffi": [
           "Engine.set_style",
           "Engine.set_style_rules",
-          "Engine.set_style_rules_native"
+          "Engine.set_style_rules_native",
+          "Engine.plan_stroke_width",
+          "Engine.apply_stroke_width_native"
         ],
         "cli": [
           "style set"
@@ -21446,6 +21535,7 @@
           "RuleList",
           "SymbolLayerStack",
           "SymbolLayerControls",
+          "StrokeWidthEditor",
           "LabelLayerEditor"
         ]
       }
@@ -24455,16 +24545,19 @@
       ],
       "bindings": {
         "session": [
-          "search_crs"
+          "search_crs",
+          "horizontal_unit"
         ],
         "ffi": [
-          "Engine.search_crs"
+          "Engine.search_crs",
+          "Engine.horizontal_unit"
         ],
         "cli": [
           "crs search"
         ],
         "native": [
-          "ProjectionPickerModel"
+          "ProjectionPickerModel",
+          "CanvasStatusBar"
         ]
       }
     },
@@ -25345,6 +25438,7 @@
         "ffi": [
           "Engine.set_raster_style",
           "Engine.prepare_raster_style",
+          "Engine.prepare_inspected_raster_style",
           "Engine.apply_prepared_raster_style"
         ],
         "cli": [
@@ -31370,6 +31464,7 @@
           "MapCanvasViewController",
           "MapCanvasViewController.zoomIn",
           "MapCanvasViewController.zoomOut",
+          "MapWindowController.zoomToSelection",
           "MapWindowController.goToPlace"
         ]
       }
