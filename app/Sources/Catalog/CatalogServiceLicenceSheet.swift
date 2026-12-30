@@ -39,24 +39,17 @@ struct CatalogServiceLicenceSheet: View {
     static let note = "Record the licence as the service's terms state it. It is kept with this window's catalog, shown on the plan as entered by you, and the attribution is credited on the map. The assistant cannot record a licence."
 
     static func trimmed(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-    var canRecord: Bool { !Self.trimmed(name).isEmpty && !Self.trimmed(attribution).isEmpty && !recording }
+    private var terms: StudioEndpoint { StudioEndpoint(url, route: .terms) }
+    var canRecord: Bool {
+        !Self.trimmed(name).isEmpty && !Self.trimmed(attribution).isEmpty && terms.allowed && !recording
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 12) {
-                Image(systemName: "checkmark.seal")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(Color.accentColor.gradient, in: .rect(cornerRadius: 9))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Record Licence").font(.title3.weight(.semibold))
-                    Text("\(datasetTitle) · \(destinationHost)").font(.callout).foregroundStyle(.secondary)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
+        StudioProviderSheet(title: "Record Licence", symbol: "checkmark.seal", provider: destinationHost,
+                            area: "None for this record", sends: "Nothing. The terms link is stored without opening it.",
+                            estimate: "No transfer. Check usage fees in the provider’s terms.",
+                            destination: "This catalog entry and the credit on added layers", error: error ?? terms.problem) {
+            StudioHeading(datasetTitle)
             if let advertised {
                 Text("Terms advertised: \(advertised)")
                     .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
@@ -68,7 +61,7 @@ struct CatalogServiceLicenceSheet: View {
                     .accessibilityHint("The licence's name, as the service's terms give it")
                 TextField("Attribution", text: $attribution, prompt: Text("© Example Agency"))
                     .accessibilityHint("The credit a map must show")
-                TextField("Terms URL", text: $url, prompt: Text("Optional, https://…"))
+                StudioAddressField(title: "Terms URL", address: $url, prompt: "Optional, https://…", route: .terms)
                     .accessibilityHint("Where the terms are published; optional")
                 if offersRangeStorage {
                     Toggle("Terms permit saving ranges for Resume", isOn: $permitsStorage)
@@ -83,29 +76,16 @@ struct CatalogServiceLicenceSheet: View {
                 Text("Record only after verifying viewing and processing for this working copy. Unknown uses stay unavailable for export.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            .formStyle(.grouped)
-            .frame(height: offersStorage || offersRangeStorage ? 390 : 350)
-            Label(Self.note, systemImage: "info.circle")
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack {
-                if recording { ProgressView().controlSize(.small) }
-                Spacer()
-                Button("Cancel") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Record") { submit() }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!canRecord)
-            }
+            .formStyle(.columns)
+            .disabled(recording)
+            Text(Self.note).font(.callout).foregroundStyle(.secondary)
+        } actions: {
+            if recording { ProgressView().controlSize(.small) }
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(recording)
+            Button("Record") { submit() }.buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction).disabled(!canRecord)
         }
-        .padding(24)
-        .frame(width: 480)
+        .interactiveDismissDisabled(recording)
     }
 
     private func permission(_ label: String, _ selection: Binding<Bool?>) -> some View {
