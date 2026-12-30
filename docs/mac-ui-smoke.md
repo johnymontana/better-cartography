@@ -99,7 +99,7 @@ Run this separately from other Xcode builds in the same worktree.
   Verify the two saved Overture references in the project folder and capture
   `catalog-library.png` before returning to the map.
 - Export from the settled reopened canvas before resizing it for the brief.
-  Open **File → Export…** and use the sheet's runner for an 800 × 1,000 px PNG and a
+  Open **File → Export Map…** and use the sheet's runner for an 800 × 1,000 px PNG and a
   physical SVG at the default canvas size and 144 dpi. Log the SVG sample dimensions.
   Verify the PNG signature and dimensions and the presence of raster and vector
   content in the SVG. Both relief surfaces remain visible. The SVG writer reserves
@@ -156,7 +156,7 @@ test mouse hit targets, keyboard shortcuts, sandbox file grants or perceived dis
 quality. It requires a graphical session and Metal. Missing prerequisites, failed
 exports, missing captures, skipped tests and zero tests fail the run.
 
-The app runs 24 XCTest cases serially on one display. Color, typography, layout,
+The app runs 25 XCTest cases serially on one display. Color, typography, layout,
 district classification, proportional circles, visitor and hiking PDFs and spatial operations have
 separate cases so a failed review does not prevent later checks. The test step
 allows two hours including Xcode compilation. Each test retains its 1,500-second
@@ -174,6 +174,69 @@ read directly from this app's settled drawables before presentation. The artifac
 includes the test's progress log and Xcode result summary when available. Inspect
 the job log for build or launch failures. No desktop, document package, conversation
 store, model or full result bundle is uploaded.
+
+## A hiking map from a new document
+
+Choose **File → New**, then **View → Show Assistant** in Full Agent and ask
+“Make a hiking map for this valley with trails, landmarks, contour lines and
+a key. I want a printable page.” Select PDF and enter the area and audience.
+Use **Review Plan** to open the brief. Choose **Guide me through the hiking
+map**. Return to **Conversation → Hiking map** after each review. Closing
+the guide clears its choices and leaves your edits in place.
+
+Frame the area before choosing **Compare sources for this view**. Catalog uses
+the visible extent. Check coverage, licence, release, size and credits before
+Add. A transportation dataset may contain roads without usable paths. Decline
+the download for the two local exercises below. Inspect each vector separately.
+Place paths and points above contours. Confirm each layer. Check the line,
+markers and names before accepting the proposed styles. Editing a trail should
+invalidate only that choice. Replacing elevation also invalidates the contours.
+
+Each scripted Mac test refuses a malformed file, checks the index contours,
+makes a manual edit and rechecks it, stops before publication and approves
+one PDF. Each uses a 470 × 565 pt frame on A4 portrait with a linked key and
+a navigation warning. Inspect the proof at trim size. Verify the names, credits
+and key in the PDF and check the pin after reopening the editable package.
+
+### Fictional Valley
+
+Use [two trails](../evals/skills/data/hiking-trails.geojson) and
+[three landmarks](../evals/skills/data/hiking-landmarks.geojson) for cartography
+students. All markers coincide with stored trail vertices. These synthetic
+CC0 inputs cover approximately 380 × 495 m near 100° W, 40.5° N. The
+[CC0 DEM](../testdata/catalog-fixtures/raster/dem-4269-1as.tif) is a 16 × 16
+artificial ramp in NAD83 with heights from 1,500 to 1,665 m. Use EPSG 26914,
+a 30 m grid and 20 m contours with every fifth line emphasized. Check the
+1,600 m index and the Trailhead label below the trail. Review the page at
+1∶2,800 in the `hiking-*` captures. This exercise contains no real geography.
+
+### West shore of Jenny Lake
+
+Use the [pinned public-domain inputs](../testdata/hiking/sources.json) for
+cartography students in Grand Teton National Park, Wyoming. The manifest
+records the query, archives, derivations, coordinate systems and checksums.
+The November 2026 GNIS extract is independent of the Tetons sample.
+
+1. Center the view near 110.75° W, 43.76667° N. Compare the Catalog coverage
+   with the view. For live acceptance, also test failed acquisition and confirm
+   that neither refusal nor failure creates a layer or publishes a file.
+2. Inspect the trail and landmark files under `testdata/hiking/`. Expect 11
+   original National Park Service segments (1,716 vertices) and three GNIS
+   points. Check `sourcefeatureid` and `gnis_id`. Use the name field. Keep
+   Hidden Falls separate from the overlook trail. Nine segments form a circuit.
+   The sample covers only part of the network. All opening seasons are unknown.
+3. Choose EPSG 26912 for the map and terrain processing. Inspect band 1 of
+   `elevation.tif`. Expect 96 × 72 cells at one arc-second in NAD83. Choose
+   **Metres** from the 3DEP metadata and reinspect. Prepare a 30 m grid and
+   review 20 m contours including the heavier 2,200 m index.
+4. Check the `jenny-*` captures at 1∶9,000. Verify the credit lines for the
+   National Park Service via USGS The National Map (March 2026), USGS GNIS
+   and USGS 3DEP. Confirm the page warns that access and conditions are
+   unverified. This exercise does not establish trail safety or access.
+5. Repeat with a supported local model and have a cartographer inspect the
+   actual file at trim size against the source geometry. Record the model,
+   revisions, warnings, corrections and permitted captures in the PR.
+   A scripted local replay cannot establish those results.
 
 ## Replay on a development Mac
 

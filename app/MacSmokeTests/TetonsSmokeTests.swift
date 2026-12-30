@@ -128,7 +128,12 @@ final class TetonsSmokeTests: XCTestCase {
 
     @MainActor
     func testHikingDelivery() async throws {
-        try await exercise("Hiking PDF") { try await $0.hikingPage() }
+        try await exercise("Hiking PDF") { try await $0.hikingPage(.fictional) }
+    }
+
+    @MainActor
+    func testJennyLakeDelivery() async throws {
+        try await exercise("Jenny Lake PDF") { try await $0.hikingPage(.westShore) }
     }
 
     @MainActor
