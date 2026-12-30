@@ -4,7 +4,7 @@
   "capability_scope": "full",
   "script": [
     [{"tool": "read_skill", "arguments": {"id": "thematic-fill"}}],
-    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "data.layer.describe"}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
     [{"tool": "data_layer_describe", "arguments": {"layer_id": "$layer:Districts"}}],
     [{"tool": "finish", "arguments": {"summary": "Only the boundary identifiers and geometry are available. Join the vacancy counts and total units first.", "outcome": "done"}}]
   ]

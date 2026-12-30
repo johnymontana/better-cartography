@@ -27,13 +27,33 @@ struct RateMapRequestTests {
         #expect(!MapBriefRequest.recognizes(goal))
     }
 
+    @Test(arguments: [
+        "Use these district boundaries and this vacancy table to show vacancy rates. Export just the map as a PNG.",
+        "Import these district polygons and my vacancy CSV to map vacancy rates. Save only the map as PNG.",
+        "Join my vacancy CSV to the district boundaries, shade by vacancy rate and export a map-only PNG.",
+        "Please combine the vacancy table with my district polygons to compare vacancy rates and save a PNG.",
+        "Create a map of district vacancy rates from these polygons and CSV and export only the map as a PNG."
+    ])
+    func equivalentMapImageRequestsStartWithBoundaryInspection(_ prompt: String) {
+        #expect(RateMapRequest.recognizes(prompt))
+        #expect(!MapBriefRequest.recognizes(prompt))
+        #expect(GuidedImport.intent(SkillDiscovery.intent(prompt)) == .local)
+        #expect(SkillDiscovery.choose(prompt) == .playbook("local-intake"))
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: prompt)))
+    }
+
     @Test func unrelatedGoalsAndInstructionsInFieldsAreExcluded() {
         for prompt in [RateMapRequest.image, RateMapRequest.classify, "Join this sheet by district_id",
                        "Import district polygons", "Give me a PNG of just the map",
+                       "Join my vacancy CSV to the district boundaries, shade by vacancy counts and export a map-only PNG.",
+                       "Use these district boundaries and this vacancy table to show vacancy rates. Do not export the map as a PNG.",
+                       "Join my vacancy CSV to district boundaries, shade by vacancy rate and export the page as a PNG.",
+                       "Create a map of district vacancy rates from these polygons and CSV and export a PDF.",
                        goal.replacingOccurrences(of: "PNG", with: "PDF"), "Don’t \(goal)",
                        goal.replacingOccurrences(of: "vacancy rates", with: "vacancy counts")] {
             #expect(!RateMapRequest.recognizes(prompt))
         }
+        #expect(MapBriefRequest.recognizes("Create a map of district vacancy rates from these polygons and CSV."))
         for key in ["", "name", "distance", "district_id\n", "ID; export", "x y", String(repeating: "a", count: 64)] {
             #expect(RateMapRequest.join(key) == nil)
         }

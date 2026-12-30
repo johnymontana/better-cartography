@@ -116,6 +116,9 @@ public struct ToolBridge: Sendable {
         if let analysis = turn.spatialAnalysis {
             return router.controlTools + router.ranking.analysisTools(analysis, request: request).map { $0 as any Tool }
         }
+        if let inspections = turn.schemaReviewTools(router.ranking, after: skillState?.deliveredID) {
+            return router.controlTools + inspections.map { $0 as any Tool }
+        }
         guard turn.requiresProposal else { return router.tools(for: phase, request: request) }
         return router.controlTools + router.ranking.proposalTools(for: phase, request: request,
             limit: PhaseRouter.maximumTools - router.controlTools.count, labelOverlap: turn.requiresLabelOverlap).map { $0 as any Tool }

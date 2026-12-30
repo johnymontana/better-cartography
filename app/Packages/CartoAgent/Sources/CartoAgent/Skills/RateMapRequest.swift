@@ -9,11 +9,19 @@ public enum RateMapRequest {
     }
 
     static func matches(_ intent: String) -> Bool {
-        let boundaries = #"^(?:use|import|join|combine) (?:these |the |my )?district (?:boundaries|polygons) "#
-        let table = #"(?:and|with) (?:this |the |my )?vacancy (?:table|csv|data) "#
-        let measure = #"to (?:show|map|compare) vacancy rates?[.,]? (?:and )?"#
-        let image = #"(?:give me|save|export|make) (?:a )?(?:map-only )?png(?: of (?:(?:just |only )?the map|the map only))?[.!?]?$"#
-        return intent.range(of: boundaries + table + measure + image, options: .regularExpression) != nil
+        // Require both inputs, the fraction and a map image in one complete
+        // request. A standalone import, join, map brief or export stays separate.
+        guard intent.contains("vacancy"), intent.contains("png") else { return false }
+        let boundaries = #"(?:these |the |my )?district (?:boundaries|polygons)"#
+        let table = #"(?:this |the |my )?vacancy (?:table|csv|data)"#
+        let inputs = "(?:\(boundaries) (?:and|with) \(table)|\(table) (?:and|with|to) \(boundaries))"
+        let use = "(?:use|import|join|combine) \(inputs) to (?:show|map|compare) vacancy rates?"
+        let join = "join \(table) (?:to|with) \(boundaries),? (?:and )?(?:shade|color|colour) by vacancy rates?"
+        let create = #"(?:create|make) a map of district vacancy rates? from (?:these |the |my )?(?:district )?(?:polygons|boundaries) and (?:this |the |my )?(?:vacancy )?csv"#
+        let png = #"(?:give me|save|export|make) (?:a )?(?:map[- ]only )?png(?: of (?:(?:just |only )?the map|the map only))?"#
+        let map = #"(?:save|export) (?:just |only )?the map(?: only)? as (?:a )?png"#
+        let request = "^(?:\(use)|\(join)|\(create))[.,]? (?:and )?(?:\(png)|\(map))[.!?]?$"
+        return intent.range(of: request, options: .regularExpression) != nil
     }
 
     public static func join(_ key: String) -> String? {
