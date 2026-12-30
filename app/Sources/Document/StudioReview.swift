@@ -46,54 +46,80 @@ struct StudioReview: View {
                         .help("Frame " + frame)
                 }
                 Spacer(minLength: 6)
+                if page != nil {
+                    if session.comparing {
+                        // NSWindow can remain first responder while the editor
+                        // is parked. Give this visible action the cancel key.
+                        Button("Close Comparison") { session.comparing = false }
+                            .keyboardShortcut(.cancelAction)
+                            .help("Return to page review. Keep the treatments for later.")
+                    } else {
+                        Button("Compare…") { session.comparing = true }
+                            .help("Compare manual title treatments or review a staged page proposal")
+                    }
+                } else if model.titlePreview.hasProposal {
+                    Button("Discard Title Comparison") {
+                        Task { await model.titlePreview.discard() }
+                    }.disabled(model.titlePreview.isBusy)
+                        .help(model.titlePreview.message ?? "Discard the parked comparison without editing this map")
+                }
                 Text("Rev. \(document.state.revision)").monospacedDigit().foregroundStyle(.secondary)
                     .fixedSize()
             }
             .padding(.horizontal, 14).padding(.vertical, 9).background(.bar)
-            ZStack {
-                Color(white: 0.28)
-                preview
+            if session.comparing, let page {
+                StudioTreatments(model: model, page: page, session: session)
+                    .id(page.id)
+            } else {
+                artwork
             }
-            .environment(\.colorScheme, .dark)
-            .contentShape(Rectangle())
-            .clipped()
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { session.size = $0 }
-            .simultaneousGesture(pan)
-            .onChange(of: dragging) {
-                if !dragging { session.cancelPan(); session.endPan() }
-            }
-            HStack(spacing: 10) {
-                Button { session.zoom(false, page: page) } label: { Label("Zoom Out", systemImage: "minus.magnifyingglass") }
-                    .labelStyle(.iconOnly).disabled(!session.canNavigate(-1, model: model))
-                Button { session.fit() } label: { Text("Fit").frame(minWidth: 22) }
-                    .disabled(!session.canNavigate(0, model: model))
-                Text(percent).monospacedDigit().frame(minWidth: 44)
-                Button { session.zoom(true, page: page) } label: { Label("Zoom In", systemImage: "plus.magnifyingglass") }
-                    .labelStyle(.iconOnly).disabled(!session.canNavigate(1, model: model))
-                Menu("Region") {
-                    Button("Top Left") { inspect(0.25, 0.25) }
-                    Button("Top Right") { inspect(0.75, 0.25) }
-                    Button("Center") { inspect(0.5, 0.5) }
-                    Button("Bottom Left") { inspect(0.25, 0.75) }
-                    Button("Bottom Right") { inspect(0.75, 0.75) }
-                }
-                .fixedSize().disabled(!hasArtwork)
-                Spacer(minLength: 6)
-                ViewThatFits(in: .horizontal) {
-                    Text(detail).fixedSize().foregroundStyle(.secondary)
-                    Text("Read-only").fixedSize()
-                }
-                if session.pageID == nil && pageError == nil {
-                    Button("Create Page…") { creating = true }
-                        .disabled(!session.layoutAvailable)
-                        .help(session.layoutAvailable ? "Choose a paper size and enter Layout" : "Enable Show Layout workspace in Settings.")
-                        .popover(isPresented: $creating) { createPage }
-                }
-            }
-            .font(.callout).padding(.horizontal, 14).padding(.vertical, 9).background(.bar)
         }
         .controlSize(.small)
         .onChange(of: session.layoutAvailable) { if !session.layoutAvailable { creating = false } }
+    }
+
+    @ViewBuilder private var artwork: some View {
+        ZStack {
+            Color(white: 0.28)
+            preview
+        }
+        .environment(\.colorScheme, .dark)
+        .contentShape(Rectangle())
+        .clipped()
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { session.size = $0 }
+        .simultaneousGesture(pan)
+        .onChange(of: dragging) {
+            if !dragging { session.cancelPan(); session.endPan() }
+        }
+        HStack(spacing: 10) {
+            Button { session.zoom(false, page: page) } label: { Label("Zoom Out", systemImage: "minus.magnifyingglass") }
+                .labelStyle(.iconOnly).disabled(!session.canNavigate(-1, model: model))
+            Button { session.fit() } label: { Text("Fit").frame(minWidth: 22) }
+                .disabled(!session.canNavigate(0, model: model))
+            Text(percent).monospacedDigit().frame(minWidth: 44)
+            Button { session.zoom(true, page: page) } label: { Label("Zoom In", systemImage: "plus.magnifyingglass") }
+                .labelStyle(.iconOnly).disabled(!session.canNavigate(1, model: model))
+            Menu("Region") {
+                Button("Top Left") { inspect(0.25, 0.25) }
+                Button("Top Right") { inspect(0.75, 0.25) }
+                Button("Center") { inspect(0.5, 0.5) }
+                Button("Bottom Left") { inspect(0.25, 0.75) }
+                Button("Bottom Right") { inspect(0.75, 0.75) }
+            }
+            .fixedSize().disabled(!hasArtwork)
+            Spacer(minLength: 6)
+            ViewThatFits(in: .horizontal) {
+                Text(detail).fixedSize().foregroundStyle(.secondary)
+                Text("Read-only").fixedSize()
+            }
+            if session.pageID == nil && pageError == nil {
+                Button("Create Page…") { creating = true }
+                    .disabled(!session.layoutAvailable)
+                    .help(session.layoutAvailable ? "Choose a paper size and enter Layout" : "Enable Show Layout workspace in Settings.")
+                    .popover(isPresented: $creating) { createPage }
+            }
+        }
+        .font(.callout).padding(.horizontal, 14).padding(.vertical, 9).background(.bar)
     }
 
     private var navigator: some View {

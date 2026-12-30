@@ -1018,11 +1018,13 @@
       "bindings": {
         "session": [
           "Session.apply_proposal",
-          "Session.apply_proposal_variant"
+          "Session.apply_proposal_variant",
+          "Session.apply_manual_title_variant"
         ],
         "ffi": [
           "Engine.apply_proposal",
-          "Engine.apply_proposal_variant"
+          "Engine.apply_proposal_variant",
+          "Engine.apply_manual_title_variant"
         ],
         "cli": [
           "proposal"

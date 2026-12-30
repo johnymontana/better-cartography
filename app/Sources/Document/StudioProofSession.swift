@@ -17,12 +17,13 @@ final class StudioProofSession {
     private(set) var pageID: String?
     var pageCamera = LayoutPasteboard.fit
     var mapCamera = ProofMapCamera()
+    var comparing = false
     var size = CGSize.zero
     private var panStart: (LayoutPasteboard, ProofMapCamera)?
     private var panCancelled = false
 
     func canNavigate(_ step: Int, model: LayoutWorkspaceModel) -> Bool {
-        guard panStart == nil else { return false }
+        guard panStart == nil, !comparing else { return false }
         if let pageID {
             guard layoutAvailable, let page = model.pages.first(where: { $0.id == pageID }),
                   let scale = pageCamera.effectiveZoom(page, in: size) else { return false }
@@ -76,6 +77,7 @@ final class StudioProofSession {
     func choose(_ id: String?) {
         guard id != pageID, id == nil || layoutAvailable else { return }
         endPan()
+        comparing = false
         pageID = id
         fit()
     }
