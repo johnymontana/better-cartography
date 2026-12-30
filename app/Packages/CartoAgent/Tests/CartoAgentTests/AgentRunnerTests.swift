@@ -775,6 +775,19 @@ struct AgentRunnerTests {
         #expect(template.count <= 2900, "static instruction text is \(template.count) characters")
     }
 
+    @Test func catalogInspectionKeepsTheReviewContextWithoutEditingExamples() {
+        let text = AgentRunner.instructions(documentID: "catalog-doc", revision: 12,
+            skillHint: "Read catalog-plans", goal: "Find trails", constraints: "Keep the extent",
+            priorFacts: "Earlier lookup", catalogInspection: true)
+        for fact in ["catalog-doc", "revision: 12", "Read catalog-plans", "Find trails",
+                     "Keep the extent", "Earlier lookup", "never authorization"] {
+            #expect(text.contains(fact))
+        }
+        #expect(!text.contains("style.simple.set") && !text.contains("agent_proposal_begin"))
+        // Leave room for the full skill result and the five inspections alongside controls.
+        #expect(text.count <= 900)
+    }
+
     static let stagedRecord: JSONValue = .object([
         "operation_id": .string("op:run:2"), "title": .string("Deeper blue lakes"), "rationale": .string("Darker fill."),
         "document_id": .string("doc"), "base_revision": .integer(0), "state": .string("previewing"),
