@@ -42,7 +42,7 @@ struct StudioReview: View {
                 } else {
                     Label("Map review", systemImage: "map")
                     Divider().frame(height: 12)
-                    Text("\(document.state.layers.count) layers").foregroundStyle(.secondary)
+                    Text(document.state.layers.count == 1 ? "1 layer" : "\(document.state.layers.count) layers").foregroundStyle(.secondary)
                 }
                 Spacer()
                 Label("Read-only preview", systemImage: "eye").foregroundStyle(.secondary)
@@ -129,7 +129,7 @@ private struct StudioMapImage: NSViewRepresentable {
     func updateNSView(_ view: NSImageView, context: Context) { view.image = image }
 }
 
-private struct StudioPagePreview: View {
+struct StudioPagePreview: View {
     let engine: Engine
     let request: LayoutPageDrawRequest
     @State private var problem: String?

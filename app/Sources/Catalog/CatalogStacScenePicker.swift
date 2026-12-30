@@ -32,6 +32,15 @@ struct CatalogStacScenePicker: View {
                         Button("Clear") { model.setScenes([]) }.controlSize(.small)
                     }
                 }
+                if let source = model.descriptor {
+                    Label("Find Scenes sends the search area and filters to \(source.providerName) using the STAC API.",
+                          systemImage: "network")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let message = model.sceneNotice {
+                    Label(message, systemImage: "viewfinder").font(.callout)
+                }
                 if let error = model.sceneSearchError {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(.orange)
@@ -44,7 +53,9 @@ struct CatalogStacScenePicker: View {
                                         toggle: { model.toggleScene(candidate.itemId) })
                     }
                 } else {
-                    Text("Without chosen scenes, Add to Map searches with the filters in the plan inspector and keeps the \(model.imagery.priority.title.lowercased()) scene.")
+                    Text(model.plan?.blockers.contains(.scenesNotChosen) == true
+                         ? "Find scenes and choose at least one before adding this product."
+                         : "Inspect scene coverage and band assignments before adding.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -63,12 +74,14 @@ struct CatalogSceneRow: View {
     /// Its index in the chosen scenes, when chosen.
     let position: Int?
     let toggle: () -> Void
+    @State private var requestedPreview: String?
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Toggle(isOn: Binding(get: { position != nil }, set: { _ in toggle() })) { EmptyView() }
                 .toggleStyle(.checkbox)
                 .disabled(candidate.problem != nil)
+                .accessibilityLabel(Self.accessibilityText(candidate, position: position))
                 .labelsHidden()
             thumbnail
             VStack(alignment: .leading, spacing: 2) {
@@ -77,27 +90,38 @@ struct CatalogSceneRow: View {
                     if let position { Text("#\(position + 1)").font(.caption.weight(.semibold)).foregroundStyle(.tint) }
                 }
                 Text(candidate.summary).font(.caption).foregroundStyle(.secondary)
+                ForEach(Array(candidate.assets.enumerated()), id: \.offset) { _, asset in
+                    Text("\(asset.role.capitalized) · \(asset.key)")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
                 if let problem = candidate.problem {
                     Text(problem).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(Self.accessibilityText(candidate, position: position))
     }
 
-    /// The thumbnail, loaded by AsyncImage only after the search ran (the
-    /// href has no query; it is the API's own host or the band host).
+    /// Browsing or restoring results never fetches thumbnail imagery.
     @ViewBuilder private var thumbnail: some View {
-        if let href = candidate.thumbnail, let url = URL(string: href), url.scheme == "https" {
-            AsyncImage(url: url) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                Color.secondary.opacity(0.15)
+        if let href = candidate.thumbnail, let url = URL(string: href),
+           url.scheme == "https", let host = url.host, url.query == nil,
+           url.user == nil, url.password == nil, url.fragment == nil {
+            if requestedPreview == href {
+                AsyncImage(url: url) { phase in
+                    switch phase {
+                    case .success(let image): image.resizable().scaledToFill()
+                    case .failure: Image(systemName: "exclamationmark.triangle")
+                    default: ProgressView().controlSize(.small)
+                    }
+                }.frame(width: 44, height: 44).clipShape(.rect(cornerRadius: 4))
+            } else {
+                Button { requestedPreview = href } label: {
+                    Label("Load preview from \(host)", systemImage: "photo")
+                        .font(.caption).fixedSize(horizontal: false, vertical: true)
+                }.buttonStyle(.link).frame(maxWidth: 118)
             }
-            .frame(width: 44, height: 44).clipShape(.rect(cornerRadius: 4))
-        } else {
-            Image(systemName: "photo").frame(width: 44, height: 44).foregroundStyle(.tertiary)
         }
     }
 
@@ -128,7 +152,8 @@ struct CatalogImagerySection: View {
                 }
                 .labelsHidden().fixedSize()
             }
-            LabeledContent("Scenes", value: Self.scenesText(model.imagery))
+            LabeledContent("Scenes", value: model.imagery.scenes.isEmpty && model.plan?.blockers.contains(.scenesNotChosen) == true
+                           ? "Choose scenes in Details" : Self.scenesText(model.imagery))
             Picker("Stretch", selection: Binding(get: { Self.stretchKind(model.imagery.stretch) },
                                                  set: { model.setStretch(Self.stretch($0)) })) {
                 Text("Percentile 2–98").tag("percentile")
