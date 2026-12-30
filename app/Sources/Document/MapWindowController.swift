@@ -224,6 +224,8 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     func refuse(_ panel: String) {
         refusedComposition = panel == "text"
         transitionRefusal = switch panel {
+        case "stalePrint": "Reopen Preflight and recheck linked sources before exporting."
+        case "checkingPrint": "Checking print settings. Open Export Pages when the check finishes."
         case "text": "Finish or cancel text composition before changing panels."
         case "table": "Finish the table filter first. Press Return to apply or Escape in the filter to revert."
         case "Layout" where layoutWorkspace?.model.textDraft != nil:

@@ -9,6 +9,7 @@ import SwiftUI
 final class StudioPreflight {
     let review: PagePrintReview
     var choices = PageExportChoices()
+    var delivering = false
     private(set) var index = 0
     private var anchor: (code: String, target: PrintFindingTarget)?
     private(set) var acting = false
@@ -22,13 +23,13 @@ final class StudioPreflight {
     init(document: MapDocument) {
         review = PagePrintReview(engine: document.engine)
         review.document = document
-        review.selected = review.names.first { $0.name == "Multipage PDF" }?.name ?? review.names.first?.name
+        review.selected = "Multipage PDF"
     }
 
     var key: PagePrintKey { review.current(choices) }
     var report: PagePrintReport? {
         guard !observing, observationFailure == nil, review.key == key, !review.owner.isClosed(),
-              review.engine.revision() == key.documentRevision else { return nil }
+              review.report?.preflight.revision == key.documentRevision else { return nil }
         return review.report
     }
     var finding: PrintFinding? {
@@ -59,10 +60,8 @@ final class StudioPreflight {
         }
         guard id == request, !Task.isCancelled, !review.owner.isClosed() else { return }
         observing = false
-        guard force || report == nil else { return }
         let wanted = key
-        review.reloadNames()
-        await review.read(wanted)
+        if force || report == nil { await review.read(wanted) }
         guard id == request, !Task.isCancelled, wanted == key, let rows = report?.preflight.findings else { return }
         notice = nil
         guard !rows.isEmpty else { index = 0; return }
@@ -185,6 +184,13 @@ private struct StudioPreflightPanel: View {
                     Label("Recheck", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
                 }.disabled(check.observing || review.loading || check.acting)
             }.padding(.horizontal, 12)
+            HStack {
+                Spacer()
+                Button("Export Pages…") { model.studioPrintWindow?.exportPages(nil) }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(check.observing || review.loading || check.acting || check.observationFailure != nil)
+                    .help("Inspect these settings and choose an output file. Resolve blockers before writing.")
+            }.padding(.horizontal, 12)
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
@@ -206,7 +212,10 @@ private struct StudioPreflightPanel: View {
                 .frame(maxWidth: .infinity, alignment: .leading).padding(12)
             }
         }
-        .task(id: check.key) { await check.refresh() }
+        .task(id: check.delivering ? nil : check.key) {
+            guard !check.delivering else { return }
+            await check.refresh()
+        }
     }
 
     @ViewBuilder private func summary(_ report: PagePrintReport) -> some View {
@@ -218,7 +227,7 @@ private struct StudioPreflightPanel: View {
             Text("\(report.page_ids.count) pages · Rev. \(report.preflight.revision)").font(.headline)
             Text(scope).foregroundStyle(.secondary).textSelection(.enabled)
             if let profile = report.settings.preset.profile {
-                Text("Output intent · " + (profile.reference ?? profile.type.replacingOccurrences(of: "_", with: " ")))
+                Text("Requested profile · " + (profile.reference ?? profile.type.replacingOccurrences(of: "_", with: " ")))
             }
             HStack {
                 Label("\(errors) blocking", systemImage: "xmark.octagon")
