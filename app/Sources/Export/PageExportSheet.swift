@@ -13,11 +13,16 @@ struct PageExportSheet: View {
             header
             switch runner.phase {
             case let .editing(message):
-                PrintDeliveryPanel(runner: runner)
-                if let message {
-                    TerrainDiagnosticsView(messages: [message], maximumHeight: 140)
+                if runner.checkingDestination {
+                    running(status: runner.cancellingCheck ? "Finishing source check…" : "Checking linked sources…",
+                            fraction: nil, cancellable: !runner.cancellingCheck)
+                } else {
+                    ScrollView {
+                        if let message { TerrainDiagnosticsView(messages: [message], maximumHeight: 140) }
+                        PrintDeliveryPanel(runner: runner).padding(.trailing, 8)
+                    }.frame(height: runner.formHeight)
+                    editingButtons
                 }
-                editingButtons
             case let .running(status, fraction, cancellable):
                 running(status: status, fraction: fraction, cancellable: cancellable)
             case let .finished(files, warnings):
@@ -30,6 +35,8 @@ struct PageExportSheet: View {
         }
         .padding(24)
         .frame(width: 520)
+        .background(PageExportFirstFrame(runner: runner))
+        .task { await runner.loadGeometry() }
         .onDisappear { runner.dismissed() }
     }
 
@@ -43,7 +50,7 @@ struct PageExportSheet: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Export Pages").font(.title3.weight(.semibold))
-                Text("\(runner.documentName) · \(runner.pageCount == 1 ? "1 page" : "\(runner.pageCount) pages")")
+                Text(runner.documentName + (runner.pageCount.map { $0 == 1 ? " · 1 page" : " · \($0) pages" } ?? ""))
                     .font(.callout).foregroundStyle(.secondary)
             }
         }

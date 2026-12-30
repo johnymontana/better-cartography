@@ -13,6 +13,7 @@ struct StudioReview: View {
     let create: (LayoutPagePreset, Bool) -> Void
     @GestureState private var dragging = false
     @State private var creating = false
+    @State private var positioning = false
     @State private var paper = LayoutPagePreset.a4
     @State private var landscape = false
 
@@ -101,7 +102,7 @@ struct StudioReview: View {
                                     .help("Switch between document and output preview")
                             }
                         }.padding(12)
-                        LayoutProofInspector(proof: document.proof, review: session)
+                        StudioPrintInspector(model: model, session: session)
                     }
                     .frame(width: 298).background(.bar)
                 }
@@ -146,6 +147,8 @@ struct StudioReview: View {
             Button { session.zoom(true, page: page) } label: { Label("Zoom In", systemImage: "plus.magnifyingglass") }
                 .labelStyle(.iconOnly).disabled(!session.canNavigate(1, model: model))
             Menu("Region") {
+                Button(page == nil ? "Inspect a Map Position…" : "Inspect a Page Point…") { positioning = true }
+                Divider()
                 Button("Top Left") { inspect(0.25, 0.25) }
                 Button("Top Right") { inspect(0.75, 0.25) }
                 Button("Center") { inspect(0.5, 0.5) }
@@ -153,10 +156,29 @@ struct StudioReview: View {
                 Button("Bottom Right") { inspect(0.75, 0.75) }
             }
             .fixedSize().disabled(!hasArtwork)
+            .sheet(isPresented: $positioning) {
+                if let page {
+                    let zoom = session.pageCamera.zoom ?? 1
+                    let pan = session.pageCamera.pan
+                    let size = CGSize(width: page.width, height: page.height)
+                    let focus = CGPoint(x: min(page.width, max(0, page.width / 2 - pan.width / zoom)),
+                                        y: min(page.height, max(0, page.height / 2 - pan.height / zoom)))
+                    DetailPosition(page: size, target: focus) { point in
+                        session.inspect(CGPoint(x: point.x / page.width, y: point.y / page.height),
+                                        page: page, preserveZoom: true)
+                    }
+                } else {
+                    let focus = session.mapCamera.center
+                    DetailPosition(page: CGSize(width: 100, height: 100),
+                                   target: CGPoint(x: focus.x * 100, y: focus.y * 100), map: true) { point in
+                        session.inspect(CGPoint(x: point.x / 100, y: point.y / 100), page: nil, preserveZoom: true)
+                    }
+                }
+            }
             Spacer(minLength: 6)
             ViewThatFits(in: .horizontal) {
                 Text(detail).fixedSize().foregroundStyle(.secondary)
-                Text("Read-only").fixedSize()
+                Text(session.printReview ? "Preview" : "Read-only").fixedSize()
             }
             if session.pageID == nil && pageError == nil {
                 Button("Create Page…") { creating = true }
@@ -213,7 +235,7 @@ struct StudioReview: View {
 
     private var detail: String {
         if let page {
-            return "\(model.unit.label(page.width)) × \(model.unit.label(page.height)) · \(model.unit.label(page.bleedPt)) bleed · Read-only"
+            return "\(model.unit.label(page.width)) × \(model.unit.label(page.height)) · \(model.unit.label(page.bleedPt)) bleed · \(session.printReview ? "Preview" : "Read-only")"
         }
         if pageError != nil { return "Pages unavailable · Reopen the document to retry" }
         if session.pageID != nil { return "Sheet unavailable · Choose a different sheet" }
