@@ -22,6 +22,7 @@ struct ArtworkAppearanceRecord: Decodable {
         var opacity: Double?
         var blend: String?
         var enabled: Bool?
+        var overprint: Bool?
     }
     struct Handles: Decodable {
         var slot_id: String
@@ -39,6 +40,7 @@ struct ArtworkSlotDraft: Equatable {
         var swatch: String?
     }
     var enabled = true
+    var overprint = false
     var opacity = "1"
     var blend = "normal"
     var width = "2"
@@ -55,6 +57,7 @@ struct ArtworkSlotDraft: Equatable {
     init(slot: ArtworkAppearanceRecord.Slot) {
         self.init()
         enabled = slot.enabled ?? true
+        overprint = slot.overprint ?? false
         opacity = String(slot.opacity ?? 1)
         blend = slot.blend ?? "normal"
         width = String(slot.kind.width_pt ?? 2)
@@ -71,6 +74,11 @@ struct ArtworkSlotDraft: Equatable {
         if let xy = paint.origin_pt, xy.count == 2 { originX = String(xy[0]); originY = String(xy[1]) }
     }
 
+    func replacesPaint(in slot: ArtworkAppearanceRecord.Slot) -> Bool {
+        guard slot.paint.type == "solid" else { return false }
+        return type != "solid" || (!color.isEmpty && color != initialColor)
+    }
+
     func patch(stroke: Bool) throws -> [String: Any] {
         func number(_ text: String, _ name: String) throws -> Double {
             guard let value = Double(text), value.isFinite else {
@@ -78,7 +86,7 @@ struct ArtworkSlotDraft: Equatable {
             }
             return value
         }
-        var patch: [String: Any] = ["enabled": enabled, "opacity": try number(opacity, "opacity"), "blend": blend]
+        var patch: [String: Any] = ["enabled": enabled, "overprint": overprint, "opacity": try number(opacity, "opacity"), "blend": blend]
         if stroke { patch["width_pt"] = try number(width, "stroke width") }
         switch type {
         case "linear", "radial":
@@ -152,7 +160,20 @@ struct ArtworkAppearanceInspector: View {
                         Button("Move Up") { reorder(1) }.disabled(record.slots.last?.id == selected)
                     }
                     .disabled(draft != savedDraft)
+                    Label("Local \(slot.kind.type) · \(item.name)", systemImage: "square.on.square")
+                        .font(.callout).foregroundStyle(.secondary)
+                    if let paint = slot.paint.color {
+                        let ink = LayoutInk(paint)
+                        Text((slot.paint.swatch == nil ? "Direct " : "Linked ") + ink.mode + " · " + ink.label)
+                            .font(.caption).textSelection(.enabled)
+                        if draft.replacesPaint(in: slot) {
+                            Label("Replaces this paint locally. The shared definition stays unchanged.", systemImage: "exclamationmark.triangle")
+                                .font(.caption).foregroundStyle(.orange)
+                        }
+                    }
                     Toggle("Slot enabled", isOn: $draft.enabled)
+                    Toggle("Overprint", isOn: $draft.overprint)
+                        .help("Retain underlying inks on other plates. Review in Separations.")
                     TextField("Slot opacity (0–1)", text: $draft.opacity)
                     Picker("Slot blend", selection: $draft.blend) {
                         ForEach(BlendModes.all, id: \.self) { Text(BlendModes.title($0)).tag($0) }
@@ -166,13 +187,13 @@ struct ArtworkAppearanceInspector: View {
                         if kind == "solid", slot.paint.type != "solid", draft.color.isEmpty { draft.color = "#364854" }
                     }
                     if draft.type == "solid" {
-                        TextField("Color (hex)", text: $draft.color, prompt: Text("Keep current ink"))
+                        TextField("Local RGB (hex)", text: $draft.color, prompt: Text("Keep current ink"))
                     } else if draft.type == "pattern" {
                         patternFields
                     } else {
                         gradientFields
                     }
-                    Button("Apply Slot") {
+                    Button("Apply to Slot") {
                         do { send(["action": "set", "slot_id": selected, "patch": try draft.patch(stroke: slot.kind.type == "stroke")], "Edit Appearance Slot") }
                         catch { failure = error.localizedDescription }
                     }
@@ -236,6 +257,9 @@ struct ArtworkAppearanceInspector: View {
     }
 
     @ViewBuilder private var gradientFields: some View {
+        Text("\(draft.stops.count) stops · \(draft.stops.filter { $0.swatch != nil }.count) linked")
+            .font(.caption).foregroundStyle(.secondary)
+        Text("Editing a stop color replaces its link with local RGB.").font(.caption)
         Picker("Gradient coordinates", selection: $draft.units) {
             Text("Object fractions").tag("object"); Text("Page points").tag("page")
         }
@@ -246,7 +270,12 @@ struct ArtworkAppearanceInspector: View {
             Button("Set Angle") {
                 guard let a = Double(angle), a.isFinite,
                       let x = Double(draft.x1), let y = Double(draft.y1),
-                      let endX = Double(draft.x2), let endY = Double(draft.y2) else { return }
+                      let endX = Double(draft.x2), let endY = Double(draft.y2),
+                      x.isFinite, y.isFinite, endX.isFinite, endY.isFinite else {
+                    failure = "Enter a finite gradient angle and start and end coordinates."
+                    return
+                }
+                failure = nil
                 let length = hypot(endX - x, endY - y), radians = a * .pi / 180
                 draft.x2 = String(x + length * cos(radians))
                 draft.y2 = String(y + length * sin(radians))

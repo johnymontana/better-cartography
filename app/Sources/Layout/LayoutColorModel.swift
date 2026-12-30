@@ -119,6 +119,11 @@ final class LayoutColorModel {
     private(set) var profiles: Profiles?
     private(set) var slots = [ArtworkAppearanceRecord.Slot]()
     private(set) var artID: String?
+    private(set) var targetName: String?
+    var replacesSpot: Bool {
+        guard let current else { return false }
+        return LayoutInk(current.value).mode == "Spot" && ink.mode != "Spot"
+    }
     private(set) var review: Review?
     var selected = ""
     var slotID = ""
@@ -172,6 +177,7 @@ final class LayoutColorModel {
             target = profiles?.working_cmyk?.profile ?? "none"
             let ids = document.state.selectedArtIDs
             artID = ids.count == 1 ? ids.first : nil
+            targetName = artID.flatMap { id in layout.pageItems.first { $0.id == id }.map(StudioArtworkScope.name) }
             slots = []
             if let artID, let json = try? engine.artAppearanceGet(artId: artID) {
                 slots = try decoder.decode(ArtworkAppearanceRecord.self, from: Data(json.utf8)).slots
@@ -211,7 +217,11 @@ final class LayoutColorModel {
             else if error == nil { error = "The document already has these settings." }
         } catch { fail(error) }
     }
-    func save() {
+    func save(confirmProcess: Bool = false) {
+        guard !replacesSpot || confirmProcess else {
+            error = "Review replacing the spot plate with a process color."
+            return
+        }
         let add = current == nil
         var next = ink
         if next.mode == "Spot", next.ink.isEmpty { next.ink = name }
@@ -225,6 +235,10 @@ final class LayoutColorModel {
 
     func apply() {
         guard let artID, let current, !changed else { return }
+        guard layout.document.state.selectedArtIDs == [artID] else {
+            error = "The artwork selection changed. Reopen Swatches to choose the destination."
+            return
+        }
         do {
             try check()
             let ref = ["swatch": current.id]

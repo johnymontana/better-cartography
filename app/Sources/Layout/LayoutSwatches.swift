@@ -8,6 +8,7 @@ struct LayoutSwatches: View {
     @State private var model: LayoutColorModel
     @State private var profiles = false
     @State private var removing = false
+    @State private var replacingSpot = false
     @State private var replacement = ""
 
     init(layout: LayoutWorkspaceModel) {
@@ -43,7 +44,14 @@ struct LayoutSwatches: View {
                 Button(model.changed ? "Cancel" : "Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
         }
-        .padding(16).frame(width: 700, height: 610)
+        .padding(16)
+        .frame(minWidth: 640, idealWidth: 700, minHeight: 335, idealHeight: 575)
+        .alert("Replace spot ink with \(model.ink.mode)?", isPresented: $replacingSpot) {
+            Button("Replace Spot Ink") { model.save(confirmProcess: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("\(model.name) will use process color in \(model.linked.count) linked slots. This removes its spot separation from those uses.")
+        }
         .sheet(isPresented: $removing) { deletion }
     }
 
@@ -93,7 +101,22 @@ struct LayoutSwatches: View {
     }
     @ViewBuilder private var editor: some View {
         @Bindable var edit = model
-        Section(model.current == nil ? "New Swatch" : "Edit Swatch") {
+        Section(model.current == nil ? "New Swatch" : "Document definition") {
+            if let current = model.current {
+                let existing = LayoutInk(current.value)
+                LabeledContent(current.name, value: existing.mode + " · " + existing.label)
+                if !model.linked.isEmpty {
+                    DisclosureGroup("\(model.linked.count) linked paint slots") {
+                        ForEach(Array(model.linked.enumerated()), id: \.offset) { index, name in
+                            Text("\(index + 1) · \(name.isEmpty ? "Unnamed artwork" : name)")
+                        }
+                    }
+                    Text(model.global ? "Saving updates every linked slot." : "Saving a local color will unlink these slots.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("No linked paint slots.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
             TextField("Name", text: $edit.name)
             Picker("Model", selection: $edit.ink.mode) {
                 Text("RGB").tag("RGB")
@@ -131,13 +154,10 @@ struct LayoutSwatches: View {
                 chip(model.ink)
                 Text("Approximate").font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button(model.current == nil ? "Add Swatch" : "Save Edit") { model.save() }
+                Button(model.current == nil ? "Add Swatch" : "Save Definition") {
+                    if model.replacesSpot { replacingSpot = true } else { model.save() }
+                }
                     .disabled(!model.changed || model.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            if !model.linked.isEmpty {
-                Text("\(model.linked.count) linked slots · " + model.linked.prefix(6).joined(separator: ", "))
-                    .font(.caption).foregroundStyle(.secondary)
-                if !model.global { Text("Saving a local color will unlink these slots.") }
             }
         }
     }
@@ -146,6 +166,9 @@ struct LayoutSwatches: View {
         @Bindable var edit = model
         Section("Selected Artwork") {
             if model.artID != nil {
+                Label(model.targetName ?? "Selected artwork", systemImage: "cursorarrow.click")
+                Text(model.global ? "Apply a linked swatch to this slot." : "Apply an independent copy to this slot.")
+                    .font(.caption).foregroundStyle(.secondary)
                 if !model.slots.isEmpty {
                     Picker("Paint", selection: $edit.slotID) {
                         ForEach(Array(model.slots.enumerated()), id: \.element.id) { index, slot in

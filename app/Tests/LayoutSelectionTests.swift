@@ -739,3 +739,71 @@ struct LayoutSelectionTests {
     }
 
 }
+
+extension LayoutSelectionTests {
+    @Test func twoLinkedFillsPreserveThePlateWhenEditingOneSlot() throws {
+        let f = try fixture("marine-ink")
+        defer { f.document.close() }
+        let a = try rect(f, "Bay", at: [45, 100], size: [80, 70])
+        let b = try rect(f, "Shoal", at: [185, 100], size: [80, 70])
+        let engine = f.document.engine
+        f.model.selectItems([a])
+        let first = LayoutColorModel(layout: f.model)
+        first.select(nil)
+        first.name = "Soundings"
+        first.ink.mode = "Spot"
+        first.ink.ink = "Marine"
+        first.ink.hex = "#46829B"
+        first.ink.tint = 70
+        step(f) { first.save() }
+        let inkID = try #require(first.current?.id)
+        step(f) { first.apply() }
+        f.model.selectItems([b])
+        let colors = LayoutColorModel(layout: f.model)
+        #expect(colors.targetName == "Shoal")
+        step(f) { colors.apply() }
+        #expect(colors.linked == ["Bay", "Shoal"])
+        let slot = try #require(colors.slot)
+        var edit = ArtworkSlotDraft(slot: slot)
+        edit.overprint = true
+        edit.opacity = "0.75"
+        let patch = try edit.patch(stroke: false)
+        #expect(patch["paint"] == nil)
+        #expect(patch["overprint"] as? Bool == true)
+        #expect(step(f) {
+            f.document.applyArtworkAppearanceEdit(["action": "set", "slot_id": slot.id, "patch": patch],
+                label: "Edit Appearance Slot", artID: b, revision: engine.revision(),
+                owner: engine.documentLifecycleControl(), onError: { Issue.record($0) })
+        })
+        let shared = LayoutColorModel(layout: f.model)
+        #expect(shared.slot?.overprint == true)
+        #expect(shared.slot?.paint.swatch == inkID)
+        #expect(shared.ink.mode == "Spot")
+        shared.ink.mode = "RGB"
+        #expect(shared.replacesSpot)
+        let revision = engine.revision()
+        shared.save()
+        #expect(engine.revision() == revision)
+        shared.ink.mode = "Spot"
+        shared.ink.tint = 55
+        step(f) { shared.save() }
+        #expect(shared.error == nil)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("Marine.bcarto")
+        try engine.savePackage(path: url.path)
+        let reopened = MapDocument()
+        defer { reopened.close() }
+        try reopened.read(from: url, ofType: "com.bettercartography.bcarto.project")
+        for id in [a, b] {
+            let json = try reopened.engine.artAppearanceGet(artId: id)
+            let item = try JSONDecoder().decode(ArtworkAppearanceRecord.self, from: Data(json.utf8))
+            let fill = try #require(item.slots.first)
+            #expect(fill.paint.swatch == inkID)
+            #expect((fill.overprint ?? false) == (id == b))
+            let color = LayoutInk(try #require(fill.paint.color))
+            #expect(color.mode == "Spot" && color.ink == "Marine" && color.tint == 55)
+        }
+    }
+}
