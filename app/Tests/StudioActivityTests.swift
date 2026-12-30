@@ -36,6 +36,52 @@ struct StudioActivityTests {
         #expect(jobs.recent.first?.canStop == false)
     }
 
+    @Test func coalescedSnapshotRetiresOnlyTheEvictedJob() throws {
+        let map = MapDocument()
+        defer { map.close() }
+        let jobs = map.studioActivity
+        let request = CatalogPlanRequest(datasetId: CatalogLookoutInventory.datasetID, area: .mapExtent)
+        let json = try map.engine.catalogPlan(requestJson: CatalogJSON.encodeText(request))
+        let plan = try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: json)
+        map.catalogJobs.remember(id: "lost", offer: .init(plan: plan, raster: false, attributionRequired: nil, fees: nil))
+        jobs.remember(.source("a"), for: "lost")
+        jobs.remember(.source("b"), for: "other")
+        func snapshot(_ sequence: UInt64, _ records: [JobRecord]) -> JobAdmissionSnapshot {
+            .init(registryId: "first", sequence: sequence, closed: false,
+                  jobs: records.map { .init(job: $0, held: false) })
+        }
+        let other = record("other", .running)
+        let first = snapshot(4, [other, record("lost", .cancelling, network: true)])
+        jobs.reconcile(first)
+        jobs.reconcile(snapshot(3, []))
+        #expect(map.catalogJobs.live?.id == "lost")
+
+        // Same retention class as the missed import, all completed between reads.
+        let newer = (0..<64).map { record("done-\($0)", .completed, network: true) }
+        jobs.reconcile(snapshot(200, [other] + newer))
+        jobs.reconcile(first)
+        #expect(jobs.active.map(\.id) == ["other"])
+        #expect(jobs.review(for: "lost") == nil)
+        #expect(jobs.review(for: "other") != nil)
+        #expect(map.catalogJobs.live == nil)
+        #expect(map.catalogJobs.last?.id == "done-63")
+        #expect(map.catalogJobs.terminalStates["lost"] == .unknownEffect)
+        #expect(map.catalogJobs.transfers["lost"] == nil)
+        #expect(map.catalogJobs.notice(for: plan)?.contains("Unknown transfer outcome") == true)
+    }
+
+    @Test func replacementRegistryCannotDetermineThePriorOutcome() {
+        let map = MapDocument()
+        defer { map.close() }
+        let jobs = map.studioActivity
+        let entry = JobAdmissionEntry(job: record("old", .running, network: true), held: false)
+        jobs.reconcile(.init(registryId: "first", sequence: 1, closed: false, jobs: [entry]))
+        jobs.reconcile(.init(registryId: "second", sequence: 99, closed: false, jobs: []))
+        #expect(jobs.active.isEmpty && jobs.recent.isEmpty)
+        #expect(map.catalogJobs.terminalStates["old"] == nil)
+        #expect(map.catalogJobs.live == nil && map.catalogJobs.last == nil)
+    }
+
     @Test func lateStopPartialRolesAndPublishedOutputRemainVisible() {
         var transfer = record("transfer", .completed, network: true)
         let owner = UUID()
