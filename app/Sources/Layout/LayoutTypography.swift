@@ -26,7 +26,10 @@ struct TypographyRecord: Decodable {
             let kind: [String: JSONValue]
         }
         struct StyleLink: Decodable { let id, name: String }
-        struct Layout: Decodable { let overset: Bool; let line_count, visible_line_count: Int }
+        struct Layout: Decodable {
+            let overset: Bool
+            let line_count, visible_line_count, glyph_count, visible_glyph_count: Int
+        }
         let node: Node
         let layout: Layout
         let selection: Selection

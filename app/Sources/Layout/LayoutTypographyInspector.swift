@@ -13,6 +13,11 @@ struct LayoutTypographyInspector: View {
         composition
         Section("Character") {
             Text(target.scope).font(.callout).foregroundStyle(.secondary).lineLimit(3)
+            if pathSelection {
+                Text("Path text uses one character style. Finish editing and select the whole object to change its type.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let sample = typeSample { sample.lineLimit(1).accessibilityLabel("Character sample") }
             ForEach(target.record.text.selection.substitutions) { font in
                 Label("“\(font.requested.family)” unavailable. Drawn in \(font.resolved_family ?? "an unresolved family"). Choose a font for this range to replace it.", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange)
@@ -54,6 +59,7 @@ struct LayoutTypographyInspector: View {
                     (library.styles.first { $0.id == selection.char_style }?.style.name ?? "None"))
             }.disabled(!library.styles.contains { $0.style.kind == "character" } || isPath)
         }
+        .disabled(pathSelection)
         Section("Paragraph · entire text block") {
             Menu {
                 ForEach(library.styles.filter { $0.style.kind == "paragraph" }) { entry in
@@ -77,6 +83,16 @@ struct LayoutTypographyInspector: View {
             numeric("indent_pt", "Indent", paragraph: true)
             Button("Graphic & Text Styles…") { model.showTypeLibrary = true }
         }
+    }
+
+    var pathSelection: Bool { isPath && target.fromEditor }
+
+    private var typeSample: Text? {
+        guard let family = value("font")?.stringValue, let weight = value("weight")?.doubleValue,
+              let italic = value("italic")?.boolValue, !target.record.excerpt.isEmpty,
+              target.record.text.selection.substitutions.isEmpty else { return nil }
+        let face = LayoutTitleTextView.editorFont(family, size: 17, weight: weight, italic: italic)
+        return Text(String(target.record.excerpt.prefix(48))).font(Font(face))
     }
 
     private var isPath: Bool { target.record.text.node.kind["frame"]?.objectValue?["type"]?.stringValue == "on_path" }
@@ -120,6 +136,10 @@ struct LayoutTypographyInspector: View {
     }
 
     @discardableResult func set(_ key: String, _ value: JSONValue, paragraph: Bool = false) -> Bool {
+        if !paragraph && pathSelection {
+            model.refuse("Select the entire path text object to change character formatting.")
+            return false
+        }
         var edit: [String: JSONValue] = ["action": .string("set_range"), "props": .object([key:value])]
         if !paragraph && !(isPath && !target.fromEditor) { edit["range"] = target.bytes }
         return send(edit, label: "Format Page Text")
@@ -165,7 +185,11 @@ extension LayoutTypographyInspector {
             HStack(alignment: .firstTextBaseline) {
                 Label(target.frameDescription, systemImage: target.frame == nil ? "textformat" : "text.below.photo")
                 Spacer()
-                Text("\(layout.visible_line_count) of \(layout.line_count) lines").monospacedDigit()
+                if isPath {
+                    Text("\(layout.visible_glyph_count) of \(layout.glyph_count) glyphs").monospacedDigit()
+                } else {
+                    Text("\(layout.visible_line_count) of \(layout.line_count) lines").monospacedDigit()
+                }
             }.font(.callout).foregroundStyle(.secondary)
             if layout.overset {
                 Label("Overset text", systemImage: "plus.square.fill")
@@ -174,6 +198,8 @@ extension LayoutTypographyInspector {
                     Button("Expand Box to \(height.formatted(.number.precision(.fractionLength(0...2)))) pt") {
                         _ = fitBox()
                     }.help("Use the height measured by the layout engine. Keep width, inset and selection.")
+                } else if isPath {
+                    Text("Check the source path, lengthen it or reduce the type size to fit the glyphs.").font(.caption)
                 } else {
                     Text("Enlarge the frame or reduce the type size to show the hidden lines.").font(.caption)
                 }
@@ -194,7 +220,7 @@ extension LayoutTypographyInspector {
                     .grouping(.never).precision(.fractionLength(0...6))), accessibilityName: "Text box " + name.lowercased() + " in points",
                     commit: { draft in
                         guard let value = Double(draft.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-                            model.refuse("Enter a text box dimension in points.")
+                            model.refuse("Enter text box " + name.lowercased() + " in points.")
                             return false
                         }
                         return resizeBox(key, points: value)
@@ -206,7 +232,7 @@ extension LayoutTypographyInspector {
 
     func resizeBox(_ key: String, points: Double) -> Bool {
         guard var frame = target.frame, ["w", "h"].contains(key), points.isFinite, points > 0 else {
-            model.refuse("Enter a positive text box dimension in points.")
+            model.refuse("Enter a positive text box " + (key == "w" ? "width" : "height") + " in points.")
             return false
         }
         frame[key] = .number(points)

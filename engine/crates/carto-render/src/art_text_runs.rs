@@ -248,10 +248,9 @@ pub(crate) fn drawn(node: &ArtNode, color: Color) -> Option<Drawn> {
                 .iter()
                 .take_while(|l| bottom(l) <= room + 1e-6)
                 .count();
-            let free = match visible {
-                0 => 0.0,
-                n => room - bottom(&lines[n - 1]),
-            };
+            // With tight leading a large early line can descend below the
+            // final baseline. Keep all visible descents inside the inset.
+            let free = room - lines[..visible].iter().map(bottom).fold(0.0, f64::max);
             let shift = match valign {
                 VAlign::Top => 0.0,
                 VAlign::Center => free / 2.0,
@@ -309,8 +308,9 @@ pub(crate) fn drawn(node: &ArtNode, color: Color) -> Option<Drawn> {
         visible_line_count: visible,
         required_box_height_pt: area.and_then(|(_, _, inset, _)| {
             lines
-                .last()
+                .iter()
                 .map(|l| ascent + l.baseline + l.descent + 2.0 * inset)
+                .reduce(f64::max)
         }),
         glyph_count,
         visible_glyph_count,

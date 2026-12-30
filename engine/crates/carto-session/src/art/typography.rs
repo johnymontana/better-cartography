@@ -3,7 +3,7 @@ use crate::fonts::RequestedFont;
 use carto_core::art::text_style::{CharBase, check_range, grapheme_boundaries};
 use carto_core::art::{ArtKind, CharProps, MAX_ART_EXTENT_PT, TextFrame, TextProp, TextStyleId};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use super::text::problem;
 use super::{TextRecord, TextStyleProps, TextStyleSpec, TextStyleUpdate};
@@ -218,22 +218,29 @@ impl Session {
             }
             mixed_style |= style != run.and_then(|r| r.char_style);
         }
-        let placed = self.at_page(node.id, node);
-        let items = self.items_of_page(record.record.page_id);
-        let substitutions = carto_render::font_report::node_font_uses(&placed, items)
+        // The editor can select hidden runs. Resolve the requested faces
+        // directly, leaving the output font report restricted to drawn ink.
+        let substitutions = selected_fonts
             .into_iter()
-            .filter(|font| font.substituted)
-            .filter_map(|font| {
-                let requested = RequestedFont::from_use(&font)?;
-                selected_fonts
-                    .contains(&requested)
-                    .then_some((requested, font.resolved_family))
-            })
-            .collect::<BTreeMap<_, _>>()
-            .into_iter()
-            .map(|(requested, resolved_family)| TypographyFontSubstitution {
-                requested,
-                resolved_family,
+            .filter_map(|requested| {
+                let probe = carto_core::art::text::text_item(
+                    "",
+                    &carto_core::art::text::FontSpec {
+                        family: requested.family.clone(),
+                        weight: requested.weight,
+                        italic: requested.italic,
+                        size_pt: 12.0,
+                    },
+                    carto_core::art::TextAlign::Left,
+                    0.0,
+                    [0.0, 0.0],
+                    carto_core::style::Color::BLACK,
+                );
+                let face = carto_render::font_report::item_fonts(&probe);
+                face.substituted.then_some(TypographyFontSubstitution {
+                    requested,
+                    resolved_family: face.resolved_family,
+                })
             })
             .collect();
         let expanded_frame = match (frame, record.layout.required_box_height_pt) {

@@ -231,6 +231,68 @@ mod tests {
     }
 
     #[test]
+    fn typography_includes_hidden_faces_and_fits_the_deepest_line() {
+        let engine = Engine::new();
+        let page: Value = serde_json::from_str(
+            &engine
+                .page_add(json!({"size_pt":[595,842]}).to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        let spec = json!({"at_pt":[40,40],"content":"g\nx",
+            "font":{"family":"Helvetica","size_pt":10},"frame":{"type":"area","w":430,"h":8,"inset":1}});
+        let record: Value = serde_json::from_str(
+            &engine
+                .art_add_text(page["id"].as_str().unwrap().into(), spec.to_string())
+                .unwrap(),
+        )
+        .unwrap();
+        let id = record["node"]["id"].as_str().unwrap().to_string();
+        assert!(
+            engine
+                .art_text_set_range(id.clone(), None, json!({"leading_pt":1}).to_string())
+                .unwrap()
+        );
+        for (range, props) in [
+            ("[0,1]", json!({"size_pt":120})),
+            ("[2,3]", json!({"font":"Carto Missing Overset Family"})),
+        ] {
+            assert!(
+                engine
+                    .art_text_set_range(id.clone(), Some(range.into()), props.to_string())
+                    .unwrap()
+            );
+        }
+        let inspect = |range: &str| -> Value {
+            serde_json::from_str(
+                &engine
+                    .typography_inspect(id.clone(), Some(range.into()))
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+        let hidden = inspect("[2,3]");
+        assert_eq!(hidden["text"]["layout"]["visible_line_count"], 0);
+        let missing = &hidden["text"]["selection"]["substitutions"];
+        assert!(
+            inspect("[0,1]")["text"]["selection"]["substitutions"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        let frame = &hidden["text"]["selection"]["expanded_frame"];
+        assert!(
+            engine
+                .art_text_set_frame(id.clone(), frame.to_string())
+                .unwrap()
+        );
+        assert_eq!(inspect("[2,3]")["text"]["layout"]["overset"], false);
+        assert_eq!(
+            missing[0]["requested"]["family"],
+            "Carto Missing Overset Family"
+        );
+    }
+    #[test]
     fn typography_native_expands_exact_shaped_box_and_refuses_stale_locked_and_closed_edits() {
         let engine = Engine::new();
         let library: Value = serde_json::from_str(&engine.typography_library().unwrap()).unwrap();

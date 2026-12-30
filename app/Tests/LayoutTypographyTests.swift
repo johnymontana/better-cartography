@@ -276,3 +276,34 @@ extension LayoutTypographyTests {
         #expect(!beforeExport.isEmpty && beforeExport == reopenedExport)
     }
 }
+
+extension LayoutTypographyTests {
+    @Test func pathTypographyDescribesMissingGlyphsAndNeverWidensTheRange() throws {
+        let doc = MapDocument()
+        defer { doc.close() }
+        let m = LayoutWorkspaceModel(document: doc)
+        let page = try #require(m.addPage(.a4, landscape: false))
+        let path = try doc.engine.artAddPath(pageId: page.id, specJson: ##"{"svg_d":"M40 32 L74 32","stroke":"#123456"}"##)
+        let curve = try JSONDecoder().decode(LayoutArtItem.self, from: Data(path.utf8))
+        let title = try doc.engine.artAddText(pageId: page.id, specJson: #"{"name":"Trail","at_pt":[40,60],"content":"Summit Trail","font":{"family":"Helvetica","size_pt":18}}"#)
+        let text = try JSONDecoder().decode(LayoutArtItem.self, from: Data(title.utf8))
+        #expect(try doc.engine.artTextSetFrame(artId: text.id, frameJson: #"{"type":"on_path","path":"\#(curve.id)"}"#))
+        doc.consumeNativeHistory()
+        doc.state.refresh(from: doc.engine)
+        m.selectItems([text.id])
+        let draft = LayoutTextDraft(pageID: page.id, artID: text.id, owner: doc.engine.documentLifecycleControl(),
+                                    anchor: .zero, box: nil, content: "Summit Trail")
+        m.textDraft = draft
+        m.updateText(draft, content: draft.content, composing: false, selected: NSRange(location: 0, length: 6))
+        let target = try #require(m.typographyTarget())
+        let layout = target.record.text.layout
+        #expect(layout.overset && layout.visible_glyph_count < layout.glyph_count)
+        let inspector = LayoutTypographyInspector(model: m, target: target, library: try #require(m.typeLibrary()))
+        let revision = doc.engine.revision()
+        #expect(inspector.pathSelection)
+        #expect(!inspector.set("weight", .integer(600)))
+        #expect(!inspector.set("italic", .bool(true)))
+        #expect(doc.engine.revision() == revision)
+        #expect(m.typographyTarget()?.record.excerpt == "Summit")
+    }
+}
