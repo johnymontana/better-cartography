@@ -47,8 +47,16 @@ struct StudioReview: View {
                 }
                 Spacer(minLength: 6)
                 if page != nil {
-                    Button(session.comparing ? "Close Comparison" : "Compare…") { session.comparing.toggle() }
-                        .help("Compare manual title treatments or review a staged page proposal")
+                    if session.comparing {
+                        // NSWindow can remain first responder while the editor
+                        // is parked. Give this visible action the cancel key.
+                        Button("Close Comparison") { session.comparing = false }
+                            .keyboardShortcut(.cancelAction)
+                            .help("Return to page review. Keep the treatments for later.")
+                    } else {
+                        Button("Compare…") { session.comparing = true }
+                            .help("Compare manual title treatments or review a staged page proposal")
+                    }
                 } else if model.titlePreview.hasProposal {
                     Button("Discard Title Comparison") {
                         Task { await model.titlePreview.discard() }
