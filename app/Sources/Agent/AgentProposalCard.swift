@@ -11,8 +11,9 @@ struct AgentProposalOverlay: View {
         if model.hasCard {
             ZStack(alignment: .bottomTrailing) {
                 if let image = model.image {
-                    Image(nsImage: image).resizable().aspectRatio(contentMode: model.record?.isLayout == true ? .fit : .fill).clipped()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Color.clear.overlay {
+                        Image(nsImage: image).resizable().aspectRatio(contentMode: model.record?.isLayout == true ? .fit : .fill)
+                    }.clipped()
                         .contentShape(Rectangle()).onTapGesture { model.showCard() }
                         .accessibilityLabel(model.record?.isLayout == true
                             ? (model.showingAfter ? "Proposed page " + model.selectedVariant : "Original page")
@@ -27,8 +28,8 @@ struct AgentProposalOverlay: View {
                     }
                     if model.isCardVisible, let record = model.record {
                         CartoFloatingCard(title: record.title, subtitle: model.badge) {
-                            let count = record.targets.count
-                            let steps = model.selectedVariant == "B" ? record.alternativeSteps ?? record.steps : record.steps
+                            let steps = record.displayedSteps(model.selectedVariant)
+                            let count = AgentProposalRecord.targets(of: steps).count
                             Text("\(count) \(count == 1 ? "target" : "targets") · \(steps.count) \(steps.count == 1 ? "step" : "steps")")
                                 .font(.caption.weight(.medium)).foregroundStyle(.secondary)
                             HStack {
@@ -58,7 +59,8 @@ struct AgentProposalOverlay: View {
                                                 VStack(alignment: .leading, spacing: 4) {
                                                     CartoProposalChangeTable(changes: [CartoProposalChange(id: String(row.rowID), label: AgentProposalRecord.layoutLabel(row.path) ?? row.path,
                                                         before: row.before.stringValue ?? row.before.jsonText,
-                                                        after: row.after?.stringValue ?? row.after?.jsonText ?? "Unchanged")])
+                                                        after: row.after?.stringValue ?? row.after?.jsonText ??
+                                                            (row.operation == "label.override.remove" && row.before != .null ? "Removed" : "Unchanged"))])
                                                     HStack {
                                                         Text(row.revertState == "conflict" ? "Keep current — later edit conflicts" : row.revertState.capitalized).font(.caption)
                                                         Spacer()
@@ -76,6 +78,9 @@ struct AgentProposalOverlay: View {
                                 }
                             }.frame(minHeight: 44, maxHeight: 190)
                             if model.isBusy { ProgressView(model.applying ? "Applying proposal…" : "Updating preview and change status…").controlSize(.small) }
+                            if model.locked && model.hasProposal {
+                                Label("Unlock the document to apply.", systemImage: "lock").font(.callout)
+                            }
                             if let message = model.message { Text(message).font(.callout).lineLimit(3).foregroundStyle(.secondary).accessibilityLabel(message).help(message) }
                             HStack {
                                 if model.hasProposal {
@@ -94,11 +99,13 @@ struct AgentProposalOverlay: View {
                             }
                         }.onExitCommand { model.hideCard() }
                     }
-                }.padding(12).padding(.bottom, bottomInset)
-                    .background(GeometryReader { proxy in Color.clear.preference(key: ProposalInteractionBounds.self, value: proxy.frame(in: .named("proposalOverlay"))) })
+                }
+                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("proposalOverlay")) }) { bounds in
+                    model.interactionBounds = bounds
+                }
+                .padding(12).padding(.bottom, bottomInset)
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                 .coordinateSpace(name: "proposalOverlay")
-                .onPreferenceChange(ProposalInteractionBounds.self) { model.interactionBounds = $0 }
         }
     }
 
@@ -121,9 +128,4 @@ struct AgentProposalOverlay: View {
         .accessibilityLabel("Review treatment " + id)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
-}
-
-private struct ProposalInteractionBounds: PreferenceKey {
-    static let defaultValue = CGRect.zero
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
 }

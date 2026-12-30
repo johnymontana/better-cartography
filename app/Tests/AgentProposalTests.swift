@@ -35,6 +35,39 @@ struct AgentProposalTests {
         #expect(document.proposalModel.message == nil)
         #expect(document.proposalModel.beforeImage != nil && document.proposalModel.afterImage != nil)
     }
+    @Test func proposalRowsShowTheSelectedTargetsAndRemovedOverride() throws {
+        let removal = try JSONDecoder().decode(AgentProposalRecord.Step.self, from: Data(
+            #"{"operation":"label.override.remove","path":"/labels/1","before":{"text":"North"},"after":null,"layer_id":"one"}"#.utf8))
+        let other = AgentProposalRecord.Step(operation: "layer.opacity.set", path: "/opacity",
+            before: .number(1), after: .number(0.8), layerID: "two")
+        let record = AgentProposalRecord(operationID: "targets", title: "Targets", rationale: "",
+            documentID: "map", baseRevision: 4, state: "previewing", steps: [removal],
+            alternativeSteps: [removal, other], chosenVariant: nil)
+        #expect(AgentProposalRecord.targets(of: record.displayedSteps("A")) == ["one"])
+        #expect(AgentProposalRecord.targets(of: record.displayedSteps("B")) == ["one", "two"])
+        #expect(record.targets == ["one", "two"])
+        #expect(record.displayChanges.first?.after == "Removed")
+    }
+
+    @Test func refusedApplyKeepsTheDraftAndExplainsTheFailureAfterStatusRefresh() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        try await stage(document, layer: layer, id: "invalid-draft")
+        let draft = PendingTerrainEdit()
+        let original = try document.engine.projectJson()
+        let error = PendingTerrainEditError.changedDuringFlush
+        draft.set(in: document.inspectorEdits, validate: { throw error },
+                  commit: { Issue.record("Invalid draft committed") }, discard: {})
+        let proposal = document.proposalModel
+        await proposal.apply()
+        try await settle(proposal)
+        #expect(proposal.message == error.localizedDescription)
+        #expect(proposal.hasProposal && document.inspectorEdits.hasPendingEdits)
+        #expect(try document.engine.projectJson() == original)
+        document.inspectorEdits.cancelAll()
+        await proposal.discard()
+    }
+
     @Test func changeDetailReportsActualOmissionsForEachTreatment() {
         func step(_ count: Int) -> AgentProposalRecord.Step {
             .init(operation: "layer.style.set", path: "/style",
@@ -103,7 +136,7 @@ struct AgentProposalTests {
         #expect(try document.engine.projectJson() == project)
         #expect(document.engine.revision() == revision && document.undoManager?.undoActionName == undo)
         let ready = AgentActivityPresentation(document: document)
-        #expect(ready.kind == .proposalReady && ready.title == "Resume proposal" && !ready.canStop && !ready.showsStop)
+        #expect(ready.kind == .proposalReady && ready.title == "Proposal parked" && !ready.canStop && !ready.showsStop)
         let manager = try #require(document.undoManager); manager.beginUndoGrouping()
         document.performEngineEdit("Manual opacity") { try $0.setLayerOpacity(id: layer, opacity: 0.7) }
         manager.endUndoGrouping()

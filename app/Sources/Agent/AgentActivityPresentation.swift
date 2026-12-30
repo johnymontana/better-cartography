@@ -72,7 +72,9 @@ struct AgentActivityPresentation: Equatable {
                 value = (.proposalNeedsReview, "Proposal needs review",
                          "The map changed. Inspect the proposal before applying it.", "exclamationmark.circle", false)
             } else if proposal.hasPreparedComparison && !proposal.isCardVisible {
-                value = (.proposalReady, "Resume proposal", "Resume the parked comparison on the map.", "rectangle.on.rectangle", false)
+                value = (.proposalReady, "Proposal parked", "Choose Resume proposal on the map.", "rectangle.on.rectangle", false)
+            } else if proposal.locked {
+                value = (.proposalNeedsReview, "Document locked", "Unlock the document to apply this proposal.", "lock", false)
             } else if !proposal.canApply {
                 value = (.proposalNeedsReview, "Proposal needs review",
                          "The comparison is unavailable. Inspect the proposal in Assistant.", "exclamationmark.circle", false)

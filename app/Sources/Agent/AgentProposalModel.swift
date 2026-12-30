@@ -24,9 +24,14 @@ struct AgentProposalRecord: Decodable, Sendable, Equatable {
     let chosenVariant: String?
     var allSteps: [Step] { steps + (alternativeSteps ?? []) }
     var isLayout: Bool { steps.first?.path.hasPrefix("/pages/") == true }
-    var targets: Set<String> {
-        Set(allSteps.compactMap { step -> String? in
+    var targets: Set<String> { Self.targets(of: allSteps) }
+    func displayedSteps(_ variant: String) -> [Step] {
+        (chosenVariant ?? variant) == "B" ? alternativeSteps ?? steps : steps
+    }
+    static func targets(of steps: [Step]) -> Set<String> {
+        Set(steps.compactMap { step -> String? in
             if let layer = step.layerID { return layer }
+            if step.path == "/view/extent" { return step.path }
             let parts = step.path.split(separator: "/")
             guard parts.count == 4, parts[0] == "pages" else { return nil }
             return String(parts[1]) + ":" + String(parts[2])
@@ -122,6 +127,9 @@ final class AgentProposalModel {
     }
     private(set) var isBusy = false
     private(set) var message: String?
+    private var lastApplyFailure: String?
+    private var lockObservation: NSKeyValueObservation?
+    private(set) var locked = false
     var isCardVisible = false {
         didSet { if oldValue != isCardVisible { visibility = UUID() } }
     }
@@ -140,7 +148,16 @@ final class AgentProposalModel {
     }
     private var revertRequests: [UInt32: String] = [:]
 
-    init(document: MapDocument) { self.document = document }
+    init(document: MapDocument) {
+        self.document = document
+        locked = document.isLocked
+        lockObservation = document.observe(\.isLocked, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in
+                guard let self, let document = self.document else { return }
+                self.locked = document.isLocked
+            }
+        }
+    }
     #if DEBUG
     /// Read-only completion of the actual owned task; tests cannot cancel it or
     /// replace its engine result through this snapshot.
@@ -195,7 +212,7 @@ final class AgentProposalModel {
         return comparesVariants && selectedVariant == "B" ? alternativeImage : afterImage
     }
     var canApply: Bool {
-        hasComparison && !isBusy && document?.isLocked == false
+        hasComparison && !isBusy && !locked && document?.isLocked == false
     }
     var isOutOfDate: Bool { requiredTargetsMismatch || status?.validity == "out_of_date" }
     var badge: String {
@@ -220,6 +237,7 @@ final class AgentProposalModel {
     func hideCard() { isCardVisible = false }
     func invalidate() {
         request = UUID(); control?.stop(); control = nil; task?.cancel(); task = nil
+        lastApplyFailure = nil
         record = nil; status = nil; requestContext = nil; beforeImage = nil; afterImage = nil; alternativeImage = nil
         isCardVisible = false; isBusy = false; applying = false; message = nil; requiredTargetsMismatch = false; revertRequests = [:]
     }
@@ -237,7 +255,7 @@ final class AgentProposalModel {
         control?.stop(); control = nil; task?.cancel(); task = nil; request = UUID()
         // The retired task cannot clear busy after its request token changes.
         // Reset that presentation ownership before starting the accepted refresh.
-        isBusy = false; applying = false
+        isBusy = false; applying = false; lastApplyFailure = nil
         selectedVariant = "A"
         record = next; status = nil; incarnation = lifecycle.incarnationId(); showingAfter = true; isCardVisible = true
         beforeImage = nil; afterImage = nil; alternativeImage = nil; message = nil; revertRequests = [:]
@@ -272,7 +290,7 @@ final class AgentProposalModel {
     private func adopt(_ next: AgentProposalStatus) {
         status = next; record = next.record
         if requiredTargetsMismatch { return }
-        message = next.reason
+        message = next.reason ?? lastApplyFailure
         if next.validity != "current" || next.record.state != "previewing" { beforeImage = nil; afterImage = nil; alternativeImage = nil }
     }
     func refreshStatus() {
@@ -363,6 +381,7 @@ final class AgentProposalModel {
         let token = request; let id = record.operationID
         guard isCurrent(token, id) else { invalidate(); return }
         let lifecycle = document.engine.documentLifecycleControl()
+        lastApplyFailure = nil
         do {
             try document.flushPendingDocumentEdits()
             guard isCurrent(token, id) else { invalidate(); return }
@@ -387,7 +406,10 @@ final class AgentProposalModel {
             document.consumeNativeHistory()
             let outcome = Outcome.decode(text)
             isBusy = false
-            if outcome.tag != "success" && outcome.tag != "unchanged" { message = Self.description(outcome) }
+            if outcome.tag != "success" && outcome.tag != "unchanged" {
+                lastApplyFailure = Self.description(outcome)
+                message = lastApplyFailure
+            }
             refreshStatus()
             await task?.value
             if case .success(let revision, _, _) = outcome,
@@ -395,7 +417,14 @@ final class AgentProposalModel {
                let run = requestContext?.runID {
                 document.activeChat?.workflowApplied(id, run: run, revision: revision)
             }
-        } catch { if isCurrent(token, id) { isBusy = false; message = error.localizedDescription; refreshStatus() } }
+        } catch {
+            if isCurrent(token, id) {
+                isBusy = false
+                lastApplyFailure = error.localizedDescription
+                message = lastApplyFailure
+                refreshStatus()
+            }
+        }
     }
     func revert(rowID: UInt32) async {
         guard !isBusy, hasAppliedCard, status?.rows.contains(where: { $0.rowID == rowID && $0.revertState == "available" }) == true,
@@ -501,7 +530,7 @@ extension AgentProposalRecord {
     /// Presentation of actual JSON differences; no proposed values are inferred.
     var displayChanges: [AgentProposalDisplayChange] { displayChanges(variant: "A") }
     func displayChanges(variant: String) -> [AgentProposalDisplayChange] {
-        let steps = variant == "B" ? (alternativeSteps ?? self.steps) : self.steps
+        let steps = displayedSteps(variant)
         var rows: [AgentProposalDisplayChange] = []
         var omitted = 0
         func walk(_ before: JSONValue, _ after: JSONValue, path: String, depth: Int) {
@@ -514,13 +543,26 @@ extension AgentProposalRecord {
                 for index in a.indices { walk(a[index], b[index], path: path + "/\(index + 1)", depth: depth + 1) }
             } else {
                 guard rows.count < 64 else { omitted += 1; return }
-                func value(_ v: JSONValue) -> String { v.stringValue ?? v.jsonText }
+                let strokeWidth = path.hasPrefix("/style/rules/") && path.contains("/symbol/layers/") &&
+                    (path.hasSuffix("/width") || path.hasSuffix("/width/constant") || path.hasSuffix("/width/constant/value"))
+                func value(_ v: JSONValue) -> String {
+                    if strokeWidth && v.doubleValue != nil { return v.jsonText + " pt" }
+                    return v.stringValue ?? v.jsonText
+                }
                 let label = path.split(separator: "/").filter { !["constant", "value"].contains(String($0)) }
                     .joined(separator: " · ").replacingOccurrences(of: "_", with: " ").capitalized
-                rows.append(.init(id: "\(rows.count):\(path)", label: Self.layoutLabel(path) ?? label, before: value(before), after: value(after)))
+                rows.append(.init(id: "\(rows.count):\(path)", label: strokeWidth ? "Stroke width" : Self.layoutLabel(path) ?? label, before: value(before), after: value(after)))
             }
         }
-        for step in steps { walk(step.before, step.after ?? step.before, path: step.path, depth: 0) }
+        for step in steps {
+            if step.after == nil, step.operation == "label.override.remove", step.before != .null {
+                guard rows.count < 64 else { omitted += 1; continue }
+                rows.append(.init(id: "\(rows.count):\(step.path)", label: "Label override",
+                                  before: step.before.jsonText, after: "Removed"))
+            } else {
+                walk(step.before, step.after ?? step.before, path: step.path, depth: 0)
+            }
+        }
         if omitted > 0 {
             rows.append(.init(id: "more", label: "Change detail", before: "64 values shown",
                               after: "\(omitted) omitted"))

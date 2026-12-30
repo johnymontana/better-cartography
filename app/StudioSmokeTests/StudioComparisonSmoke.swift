@@ -55,6 +55,8 @@ extension StudioSmokeTests {
         XCTAssertEqual(proposal.presentation, .comparing)
         XCTAssertTrue(proposal.canApply)
         let visible = try XCTUnwrap(proposal.review)
+        let width = try XCTUnwrap(proposal.shownChanges.first)
+        XCTAssertEqual(width.after, "1.2 pt", width.id)
         proposal.showingAfter = false
         try await ui.settle()
         try await ui.capture("comparison-before")
@@ -64,6 +66,8 @@ extension StudioSmokeTests {
         proposal.hideCard()
         try await ui.settle()
         XCTAssertNil(proposal.image)
+        XCTAssertFalse(proposal.interactionBounds.isEmpty)
+        XCTAssertLessThan(proposal.interactionBounds.height, 80)
         XCTAssertFalse(host.acceptsAssistantProposalShortcut)
         host.applyAssistantProposal(nil)
         try await ui.settle()
@@ -75,6 +79,13 @@ extension StudioSmokeTests {
         XCTAssertTrue(proposal.canApply)
         XCTAssertEqual(try doc.engine.projectJson(), original)
         try await ui.resize(800, 550)
+        try await ui.settle()
+        let surface = try XCTUnwrap(host.canvas?.assistantOverlay)
+        let bounds = proposal.interactionBounds
+        XCTAssertTrue(proposal.isCardVisible && !bounds.isEmpty,
+                      "Card \(proposal.presentation) in \(bounds), host \(surface.frame), canvas \(String(describing: surface.superview?.bounds)), hidden \(surface.isHiddenOrHasHiddenAncestor)")
+        XCTAssertTrue(surface.bounds.insetBy(dx: -1, dy: -1).contains(bounds),
+                      "Review must fit the canvas after resize. \(bounds) in \(surface.bounds)")
         try await ui.capture("comparison-resume")
         await proposal.discard()
         XCTAssertEqual(try doc.engine.projectJson(), original)
