@@ -299,7 +299,7 @@ struct AgentCanvasOverlay: View {
                     .padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                 }
                 if let reply = model.latestAskReply, planDetail == nil, model.composer.isEmpty, !conflict, !stale {
-                    Text(reply).font(.callout).lineLimit(2)
+                    Text(reply).font(.callout).lineLimit(2).help(reply)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                 }

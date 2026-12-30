@@ -84,7 +84,14 @@ final class AgentChatModel {
     static let rowLimit = 200
     static let textLimit = 16_384
     private(set) var rows: [AgentChatRow] = []
+    /// The local runner assembles terminalStatus from its verified action
+    /// results after draining issued work. Preserve that evidence verbatim.
+    var stopReceipt: String? {
+        guard !busy, !hasInFlightEffect, stage == .cancelled, let currentRunID else { return nil }
+        return rows.last { $0.runID == currentRunID && $0.kind == .status }?.text
+    }
     var latestAskReply: String? {
+        if let stopReceipt { return stopReceipt }
         guard !busy, let currentRunID, let row = rows.last(where: {
             $0.runID == currentRunID && ($0.kind == .generated || $0.kind == .verified)
         }) else { return nil }
@@ -446,8 +453,22 @@ final class AgentChatModel {
         composer = ""; question = nil; append(.init(kind: .user, text: answer))
         perform { try await runner.answer(answer) }
     }
+    enum RequestDecision { case allow, deny, keepProtected }
+
+    /// Never apply a retained button's decision to the next outstanding
+    /// request, even when that request names exactly the same operation.
+    func respond(to displayed: AgentToolCompletion, decision: RequestDecision) {
+        guard bindingIsCurrent, approval == displayed, currentRunID == displayed.key.runID,
+              case .needsApproval = displayed.outcome, !stopping, stage == .waitingForApproval else { return }
+        switch decision {
+        case .allow: allow()
+        case .deny: deny()
+        case .keepProtected: keepProtected()
+        }
+    }
+
     func allow() {
-        guard !stopping, stage == .waitingForApproval, let approval, case .needsApproval(let id, _, _) = approval.outcome, let runner else { return }
+        guard bindingIsCurrent, !stopping, stage == .waitingForApproval, let approval, case .needsApproval(let id, _, _) = approval.outcome, let runner else { return }
         guard selectionBoundary?.isCurrent != false, targetWarning == nil else {
             stop()
             return

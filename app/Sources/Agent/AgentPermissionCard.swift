@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import CartoAgent
 import SwiftUI
 
 /// The focused question for an assistant request that would change a layer the
@@ -12,6 +13,7 @@ struct AgentPermissionQuestionContent: View {
     let text: String
     let onAllowOnce: () -> Void
     let onKeepProtected: () -> Void
+    var allowDisabled = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -23,7 +25,7 @@ struct AgentPermissionQuestionContent: View {
                     .accessibilityHint("Nothing changes; the layer stays protected")
                 Button("Allow Once", action: onAllowOnce)
                     .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
+                    .disabled(allowDisabled)
                     .accessibilityHint("Allows only this request; the layer stays protected")
             }
         }
@@ -40,6 +42,84 @@ extension AgentChatModel {
     }
 }
 
+/// Both the floating card and Conversation retain the exact displayed
+/// completion. Only the runner can authorize the engine's staged operation.
+struct StudioPermissionDecision: View {
+    let document: MapDocument
+    let model: AgentChatModel
+    let request: AgentToolCompletion
+    var floating = false
+    @State private var showsDetails = false
+
+    private var changed: Bool {
+        request.expectedRevision.map { $0 != UInt64(clamping: document.state.revision) } ?? false
+    }
+
+    private func answer(_ decision: AgentChatModel.RequestDecision) {
+        guard !floating || model.isPermissionQuestionVisible else { return }
+        guard decision != .allow || !changed else { return }
+        model.respond(to: request, decision: decision)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !floating {
+                Label("Needs your permission", systemImage: "lock.shield").font(.headline)
+            }
+            HStack {
+                Text(request.operationID).font(.callout.monospaced()).textSelection(.enabled)
+                Spacer(minLength: 4)
+                Button("Details") { showsDetails = true }
+                    .controlSize(.small)
+                    .popover(isPresented: $showsDetails) { details }
+            }
+            if changed {
+                Label("Map changed. Decline this request and check the current selection.",
+                      systemImage: "exclamationmark.triangle").font(.callout)
+            }
+            if let text = model.protectionQuestionText(layers: document.state.layers.map { ($0.id, $0.name) }) {
+                Text("One request only · Protection stays on").font(.caption).foregroundStyle(.secondary)
+                AgentPermissionQuestionContent(text: text, onAllowOnce: { answer(.allow) },
+                    onKeepProtected: { answer(.keepProtected) }, allowDisabled: changed)
+            } else {
+                Text(AgentChatModel.outcomeText(request)).font(.callout).textSelection(.enabled)
+                if let summary = model.approvalDetails?.summary, !summary.isEmpty {
+                    Text(summary).font(.callout).lineLimit(3).help(summary)
+                }
+                Text("Only this request and its displayed arguments").font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Button("Deny") { answer(.deny) }
+                    Button("Allow This Request") { answer(.allow) }.disabled(changed)
+                }
+            }
+        }
+        .disabled(model.stopping || model.approval != request || model.stage != .waitingForApproval)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var details: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Exact request details").font(.headline)
+                Text(AgentChatModel.outcomeText(request))
+                if let revision = request.expectedRevision {
+                    Text("Review revision \(revision) · Current \(document.state.revision)")
+                }
+                if let info = model.approvalDetails {
+                    Text(info.summary)
+                    ForEach(Array(info.targets.enumerated()), id: \.offset) { _, id in
+                        let layer = document.state.layers.first { $0.id == id }
+                        if let layer { Text(layer.name).bold() }
+                        Text(id).font(.caption.monospaced())
+                    }
+                }
+                Text(AgentChatModel.bounded(request.arguments.jsonText)).font(.callout.monospaced())
+                Text(request.key.description).font(.caption2.monospaced())
+            }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+        }.padding(14).frame(width: 340, height: 260)
+    }
+}
+
 /// The floating "Needs your permission" card at the top right of the map: it
 /// never collides with the bottom-trailing proposal card. Escape and Hide only
 /// hide it; the approval stays pending and the toolbar pill shows it again.
@@ -48,20 +128,19 @@ struct AgentPermissionOverlay: View {
     @Bindable var chat: AgentChatModel
 
     var body: some View {
-        if chat.isPermissionQuestionVisible,
-           let text = chat.protectionQuestionText(layers: document.state.layers.map { ($0.id, $0.name) }) {
+        if chat.isPermissionQuestionVisible, chat.protectionQuestion != nil, let request = chat.approval {
             ZStack(alignment: .topTrailing) {
                 Color.clear
                 CartoFloatingCard(title: "Needs your permission") {
-                    AgentPermissionQuestionContent(text: text, onAllowOnce: chat.allow,
-                                                   onKeepProtected: chat.keepProtected)
+                    StudioPermissionDecision(document: document, model: chat, request: request, floating: true)
+                        .id(request.key)
                     HStack {
-                        Text("The map is unchanged until you allow it.")
+                        Text("Hide keeps this decision pending.")
                             .font(.caption).foregroundStyle(.secondary)
                         Spacer()
                         Button("Hide", systemImage: "xmark") { chat.hidePermissionQuestion() }
                             .labelStyle(.iconOnly)
-                            .help("Hide; the question stays in the Assistant tab")
+                            .help("Hide without answering. Reopen from the toolbar.")
                     }
                 }
                 .onExitCommand { chat.hidePermissionQuestion() }

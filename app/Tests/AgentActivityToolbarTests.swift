@@ -115,6 +115,24 @@ struct AgentActivityToolbarTests {
         #expect(ended.kind == .idle && ended.title == "Stopped" && !ended.showsStop)
     }
 
+    @Test func stopReportsTheRunnerReceiptWithoutTreatingTheLastAnswerAsEvidence() throws {
+        for result in ["No map or file changes were verified.", "Verified action results: layer.opacity.set applied."] {
+            let (document, _, model) = try fixture()
+            defer { document.close() }
+            let run = UUID()
+            send(.stage(.committing), to: model, run: run)
+            send(.modelText("This is a generated claim."), to: model, run: run)
+            model.stop()
+            #expect(model.stopReceipt == nil)
+            send(.ended(.init(goal: "Fade", stage: .cancelled, toolCompletions: [], message: result,
+                              finalRevision: 3)), to: model, run: run)
+            #expect(model.latestAskReply == result)
+            #expect(AgentActivityPresentation(document: document).detail == result)
+            model.newConversation()
+            #expect(model.stopReceipt == nil)
+        }
+    }
+
     @Test func announcementGateCoalescesSemanticChangesAndCancelsRetiredPendingSpeech() throws {
         let (document, _, model) = try fixture(); defer { document.close() }
         let run = UUID(); var gate = AgentActivityAnnouncementGate()

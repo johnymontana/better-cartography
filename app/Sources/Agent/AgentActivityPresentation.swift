@@ -78,7 +78,7 @@ struct AgentActivityPresentation: Equatable {
         } else if model.loadingHistory {
             value = (.history, "Loading history", "Loading this map's recorded conversation.", "clock", true)
         } else {
-            value = (.idle, model.activity, model.activity, "sparkles", false)
+            value = (.idle, model.activity, model.stopReceipt ?? model.activity, "sparkles", false)
         }
         kind = value.0; title = value.1; systemImage = value.3; isBusy = value.4
         detail = AgentChatModel.bounded(value.2)
