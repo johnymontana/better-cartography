@@ -17,6 +17,12 @@ struct MapWorkflowReviewView: View {
                 Button("Close") { model.dismissWorkflow(review.id) }
                     .help("Close this workflow. Existing jobs and proposals are unchanged.")
             }
+            Text(review.checkpoint).font(.caption).foregroundStyle(.secondary)
+            if !review.layers.isEmpty {
+                DisclosureGroup("Layer IDs (\(review.layers.count))") {
+                    Text(review.layers.joined(separator: "\n")).textSelection(.enabled).font(.caption.monospaced())
+                }
+            }
             action
         }
         .font(.callout).controlSize(.small)

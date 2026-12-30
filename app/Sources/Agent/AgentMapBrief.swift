@@ -103,8 +103,14 @@ struct AgentMapBrief: Sendable {
     }
 
     enum BriefError: LocalizedError {
+        case missingPin
         case changed
-        var errorDescription: String? { "The map changed while reading it. Review your request and try again." }
+        var errorDescription: String? {
+            switch self {
+            case .changed: "The map changed while reading it. Review your request and try again."
+            case .missingPin: "A pinned label changed or is out of view. Restore it or unpin it before checking again."
+            }
+        }
     }
 }
 
@@ -112,6 +118,7 @@ struct AgentMapBrief: Sendable {
 /// transaction, flush pending inspector edits or create an engine constraint.
 @MainActor
 protocol MapBriefProviding: AnyObject, Sendable {
+    func refreshBrief(_ brief: AgentMapBrief, attachSelection: Bool) async throws -> AgentMapBrief
     func suggestFormat(for brief: AgentMapBrief) async throws -> MapBriefRequest.Format
     func prepareBrief(_ request: MapBriefRequest, conversationID: UUID?, attachSelection: Bool)
         async throws -> (AgentMapBrief, ConversationStore)

@@ -26,6 +26,52 @@ struct AgentMapBriefTests {
         try #require(chat.unavailable == nil, "\(chat.unavailable ?? "")")
     }
 
+    @Test func rereadKeepsCorrectionsAndManualWorkWithoutDuplicatingThePrompt() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Brief-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try #require(ConversationFixtureScope.current).own(root)
+        let document = MapDocument()
+        defer { document.close() }
+        let source = root.appendingPathComponent("river.geojson")
+        try #"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[0,0],[1,1]]}}]}"#
+            .write(to: source, atomically: true, encoding: .utf8)
+        let service = try backend(document, root: root)
+        let chat = AgentChatModel(backend: service)
+        defer { chat.invalidate(closing: true) }
+        chat.composer = "Make an A4 visitor PDF for families"
+        chat.submitComposer()
+        try await settle(chat)
+        let original = try #require(chat.mapBrief)
+        chat.chooseBriefFormat(.png)
+        let corrected = try #require(chat.mapBrief)
+        #expect(corrected.request != original.request)
+        let layer = try document.engine.importVector(path: source.path, name: "Rivers")
+        document.state.refresh(from: document.engine)
+        let manual = try document.engine.projectJson()
+        chat.composer = "Unsent"
+        chat.refreshBrief(original.origin)
+        chat.refreshBrief(original.origin)
+        try await settle(chat)
+        let current = try #require(chat.mapBrief)
+        #expect(current.request == corrected.request)
+        #expect(current.corrections == corrected.corrections)
+        #expect(current.context.revision == document.engine.revision())
+        #expect(current.context.layers.map(\.id) == [layer.id])
+        #expect(current.plan?.origin == current.origin)
+        #expect(current.originalEventID == original.originalEventID)
+        #expect(chat.composer == "Unsent")
+        #expect(try document.engine.projectJson() == manual)
+        let history = try await service.history(conversationID: original.conversationID)
+        #expect(history.runs.isEmpty)
+        #expect(history.events.filter { $0.kind == .userPrompt }.count == 1)
+        #expect(history.events.filter { $0.kind == .briefCorrection }.count == 1)
+        chat.refreshBrief(original.origin)
+        #expect(!chat.busy)
+        chat.newConversation()
+        chat.refreshBrief(current.origin)
+        #expect(!chat.busy && chat.mapBrief == nil)
+    }
+
     @Test func groundedCorrectionsDoNotEditTheMapOrBecomeASecondDocumentsAssumptions() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("Brief-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

@@ -246,8 +246,21 @@ extension NativeAgentChatBackend: MapBriefProviding {
         return suggestion
     }
 
-    func prepareBrief(_ request: MapBriefRequest, conversationID: UUID?, attachSelection: Bool)
-        async throws -> (AgentMapBrief, ConversationStore) {
+    /// Refresh never records another user event, starts a model or replays an operation.
+    func refreshBrief(_ brief: AgentMapBrief, attachSelection: Bool) async throws -> AgentMapBrief {
+        guard brief.incarnation == incarnation, brief.context.documentId == documentID else {
+            throw AgentRunnerError.wrongDocument
+        }
+        let (context, labels, evidence) = try await briefSnapshot(attachSelection: attachSelection)
+        guard brief.pins.allSatisfy(labels.contains) else { throw AgentMapBrief.BriefError.missingPin }
+        return AgentMapBrief(incarnation: brief.incarnation, conversationID: brief.conversationID,
+                             originalEventID: brief.originalEventID, context: context, labels: labels,
+                             evidence: evidence, request: brief.request, manualSteps: brief.manualSteps,
+                             pins: brief.pins, corrections: brief.corrections)
+    }
+
+    private func briefSnapshot(attachSelection: Bool) async throws
+        -> (AgentMapBrief.Context, [AgentMapBrief.Label], AgentMapBrief.PlanEvidence) {
         guard let document, let owner = acceptedIdentity,
               capabilityScope.allows("agent.context.get"), capabilityScope.allows("agent.context.list") else {
             throw AgentRunnerError.wrongDocument
@@ -256,8 +269,6 @@ extension NativeAgentChatBackend: MapBriefProviding {
         try Task.checkCancellation()
         guard acceptedIdentity?.incarnation == owner.incarnation else { throw AgentRunnerError.wrongDocument }
         let engine = document.engine
-        let session = session
-        let path = document.fileURL?.path
         let scope = capabilityScope
         let result = try await Self.offMain {
             let (context, labels) = try AgentMapBrief.read(engine, documentID: owner.id)
@@ -265,6 +276,25 @@ extension NativeAgentChatBackend: MapBriefProviding {
             let info = engine.documentInfo()
             let current = engine.documentLifecycleControl()
             guard !current.isClosed(), current.incarnationId() == owner.incarnation.uuidString.lowercased(),
+                  info.documentId == owner.id, info.revision == context.revision else { throw AgentMapBrief.BriefError.changed }
+            return (context, labels, evidence)
+        }
+        guard acceptedIdentity?.incarnation == owner.incarnation,
+              UInt64(clamping: document.state.revision) == result.0.revision else { throw AgentMapBrief.BriefError.changed }
+        return result
+    }
+
+    func prepareBrief(_ request: MapBriefRequest, conversationID: UUID?, attachSelection: Bool)
+        async throws -> (AgentMapBrief, ConversationStore) {
+        guard let document, let owner = acceptedIdentity else { throw AgentRunnerError.wrongDocument }
+        let (context, labels, evidence) = try await briefSnapshot(attachSelection: attachSelection)
+        let engine = document.engine
+        let session = session
+        let path = document.fileURL?.path
+        let result = try await Self.offMain {
+            let info = engine.documentInfo()
+            let lifecycle = engine.documentLifecycleControl()
+            guard !lifecycle.isClosed(), lifecycle.incarnationId() == owner.incarnation.uuidString.lowercased(),
                   info.documentId == owner.id, info.revision == context.revision else { throw AgentMapBrief.BriefError.changed }
             guard let store = try session.store(documentID: owner.id, parentDocumentID: info.parentDocumentId,
                                                 currentRevision: context.revision, packagePath: path, create: true)
