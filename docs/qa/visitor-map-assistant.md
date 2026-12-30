@@ -14,4 +14,8 @@ It does not qualify a local model or establish that the map is ready for visitor
 
 ## Scripted evidence
 
-The application-hosted test saves the first proof, revised PDF, PDFKit thumbnail and delivery inspector in the Mac smoke artifact. It exercises Discard, Apply, keeping existing label treatment, title-only reproof, duplicate prevention and Stop before overwrite. Separate native typography tests exercise changed label styles. The real model run and independent trim-size inspection remain open until evidence is attached.
+The application-hosted test saves the first proof, revised PDF, PDFKit thumbnail and delivery inspector in the Mac smoke artifact. It exercises Discard, Apply, keeping existing label treatment and title-only reproof. It denies one request to replace the delivered PDF and stops a separate request before approval. Both must leave the bytes and export jobs unchanged.
+
+On the temporary sample, the test then changes only the frame CRS. Proof preflight must identify the omitted terrain and affected frame. Native Undo must restore the original frame exactly, and a fresh preflight must check the terrain settings again. Reopening the saved map and delivery history must leave the original PDF untouched.
+
+Separate native typography tests exercise changed label styles. The real model run and independent trim-size inspection remain open until evidence is attached.

@@ -420,8 +420,8 @@ final class AgentChatModel {
             try await document.synchronizeAgentContext(attachSelection: includesSelection)
             guard ownsHike(guide, document: document), !Task.isCancelled else { return }
             let goal = try guide.goal(action, document: document, chat: self)
-            if action == .pdf, let result = pageResult,
-               !backend.pageIsCurrent(result.pageID, revision: result.revision) {
+            if let proof = guide.deliveryProof,
+               !currentPageDelivery(proof.pageID, revision: proof.revision, format: "pdf") {
                 throw AgentMapBrief.BriefError.changed
             }
             guide.message = nil
@@ -436,6 +436,18 @@ final class AgentChatModel {
     func endHike(_ guide: AgentHikingGuide) {
         guard canResume, hike === guide else { return }
         hike = nil
+    }
+
+    private func currentPageDelivery(_ id: String, revision: UInt64, format: String?) -> Bool {
+        let current = backend.pageIsCurrent(id, revision: revision)
+        guard let hike else { return current }
+        guard current, let proof = hike.deliveryProof,
+              proof.matches(confirmation: hike.proofRun, page: id, revision: revision, format: format) else {
+            hike.proofRun = nil
+            hike.message = "The page changed. Check the hiking proof again before exporting."
+            return false
+        }
+        return true
     }
 
     func requestBriefData(_ brief: AgentMapBrief) {
@@ -578,11 +590,17 @@ final class AgentChatModel {
                 if let hikingGuide {
                     guard hike === hikingGuide, conversation == hikingGuide.origin.conversationID,
                           backend.capabilityScope.isFull else { prepared.stop(); invalidate(); return }
+                    if let proof = hikingGuide.deliveryProof,
+                       !currentPageDelivery(proof.pageID, revision: proof.revision, format: "pdf") {
+                        prepared.stop()
+                        throw AgentMapBrief.BriefError.changed
+                    }
                 }
                 if continuingVisitor {
                     guard let chain = visitor, chain.phase == .working, backend.capabilityScope.isFull,
                           conversation == chain.origin.conversationID, backend.incarnation == chain.origin.incarnation,
-                          backend.workflowHost?.engine.revision() == chain.revision else {
+                          backend.workflowHost?.engine.revision() == chain.revision,
+                          chain.pageID.map({ backend.pageIsCurrent($0, revision: chain.revision) }) ?? true else {
                         prepared.stop()
                         busy = false
                         stage = .cancelled
@@ -694,7 +712,7 @@ final class AgentChatModel {
         guard question?.pageDestination == request, stage == .waitingForInput, !stopping,
               currentRunID == request.runID, let runner else { return }
         guard let url else { answer("Cancel"); return }
-        guard backend.pageIsCurrent(request.pageID, revision: request.revision) else {
+        guard currentPageDelivery(request.pageID, revision: request.revision, format: request.format) else {
             unavailable = "The selected page changed. Request a new export."
             answer("Cancel")
             return
@@ -727,7 +745,7 @@ final class AgentChatModel {
         }
         if approval.operationID == "export.page.run" {
             guard let revision = approval.expectedRevision, let id = approval.arguments["page_id"]?.stringValue,
-                  backend.pageIsCurrent(id, revision: revision) else {
+                  currentPageDelivery(id, revision: revision, format: approval.arguments["format"]?.stringValue) else {
                 self.approval = nil
                 perform { try await runner.denyApproval(message: "The page changed. Review it again before exporting.") }
                 return
@@ -919,7 +937,16 @@ final class AgentChatModel {
             activity = "\(job.label): \(job.state)"
             if let progress = job.progress { activity += " · \(progress.stage): \(progress.done)\(progress.total.map { " of \($0)" } ?? "")" }
         case .compacted: append(.init(kind: .status, text: "Earlier context summarized; recorded changes remain in history.", runID: event.runID))
-        case .question(let pending): if !stopping, nativeInput == nil { questionGeneration = UUID(); question = pending }
+        case .question(let pending):
+            if !stopping, nativeInput == nil {
+                if hike != nil, let request = pending.pageDestination,
+                   !currentPageDelivery(request.pageID, revision: request.revision, format: request.format) {
+                    stop()
+                    return
+                }
+                questionGeneration = UUID()
+                question = pending
+            }
         case .approval(let completion):
             workflow?.trackExport(completion)
             if !stopping {
@@ -1451,8 +1478,16 @@ extension AgentChatModel {
             visitor?.hold("Select the original page in Layout and check the brief again.")
             return
         }
+        if chain.step == .pdf {
+            guard let frame = chain.frameID, let page = chain.pageID,
+                  (try? LayoutFrameOverrides.deliveryFrame(frame, pageID: page, engine: document.engine,
+                                                          requiring: chain.layers, labels: Set(chain.pins.map(\.layerID)))) != nil else {
+                visitor?.hold("Check the frame CRS, layer visibility and pinned names in Layout. Then review a new proof.")
+                return
+            }
+        }
         visitor?.begin(project: chain.step == .proof ? try? document.engine.projectJson() : nil)
-        beginAction(goal: chain.step.prompt, recovery: nil, attachSelection: false, continuingVisitor: true)
+        beginAction(goal: chain.prompt, recovery: nil, attachSelection: false, continuingVisitor: true)
     }
 
     func recheckVisitorTitle(_ id: UUID, document: MapDocument) {
@@ -1631,8 +1666,8 @@ extension AgentChatModel {
         guard canResume, displayedWorkflow == nil, let brief = mapBrief, brief.plan == plan, let review = MapWorkflowReview(plan: plan) else { return }
         workflow = review
         let purpose = String(brief.request.purpose.prefix(120))
-        let pins = brief.pins.prefix(8).map { "\($0.layerID)/\($0.featureID)" }
-        designWorkflow(review.id, document: document, context: "Purpose: \(purpose). Preserve label IDs: \(pins.joined(separator: ", ")).")
+        let context = AgentMapBrief.designPrompt("Purpose: \(purpose).", pins: brief.pins)
+        designWorkflow(review.id, document: document, context: context)
     }
 
     func designWorkflow(_ id: UUID, document: MapDocument, context: String = "") {

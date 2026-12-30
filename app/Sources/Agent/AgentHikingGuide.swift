@@ -6,9 +6,14 @@ import SwiftUI
 extension AgentMapBrief {
     var offersHikingGuide: Bool {
         let text = request.original.lowercased()
-        return (request.planTarget == nil || request.planTarget == .pagePDF) &&
+        let medium = Set(request.medium.uppercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
+        // The guide's frame setup supports A4 only. Keep an explicit size
+        // conflict in the editable brief instead of substituting another size.
+        return medium.isDisjoint(with: ["A0", "A1", "A2", "A3", "A5", "A6"]) &&
+            (request.planTarget == nil || request.planTarget == .pagePDF) &&
             (request.purpose == "Trail map" || text.contains("hiking map")) && text.contains("landmark") && text.contains("contour")
-            && (text.contains("key") || text.contains("legend")) && (text.contains("page") || text.contains("print"))
+            && (text.contains("key") || text.contains("legend"))
+            && (text.contains("page") || text.contains("print") || request.planTarget == .pagePDF)
     }
 
     var hikingReady: Bool {
@@ -44,18 +49,33 @@ final class AgentHikingGuide {
         let detail: String
     }
 
+    /// Starting a new run clears the chat's previous page result. Keep the
+    /// exact proof the user checked through provider preparation and approval.
+    struct PDFProof {
+        let runID: UUID
+        let pageID: String
+        let revision: UInt64
+
+        func matches(confirmation: UUID?, page: String, revision: UInt64, format: String?) -> Bool {
+            confirmation == runID && page == pageID && revision == self.revision && format == "pdf"
+        }
+    }
+
     let origin: MapWorkflowPlan.Origin
     let request: MapBriefRequest
+    let pins: [AgentMapBrief.Label]
     private(set) var inputs: [Role: Input] = [:]
     private(set) var reading = false
     var message: String?
     var interval = ""
     var proofRun: UUID?
+    private(set) var deliveryProof: PDFProof?
     private(set) var checkedRevision: UInt64?
 
     init(_ brief: AgentMapBrief) {
         origin = brief.origin
         request = brief.request
+        pins = brief.pins
     }
 
     var complete: Bool { Role.allCases.allSatisfy { inputs[$0] != nil } }
@@ -142,6 +162,7 @@ final class AgentHikingGuide {
 
     func goal(_ action: Action, document: MapDocument, chat: AgentChatModel) throws -> String {
         guard !reading else { throw AgentMapBrief.BriefError.changed }
+        deliveryProof = nil
         let engine = document.engine
         let context = try AgentMapBrief.read(engine, documentID: origin.documentID).0
         reconcile(context)
@@ -166,7 +187,8 @@ final class AgentHikingGuide {
         switch action {
         case .design:
             guard let line = inputs[.trails], let sites = inputs[.sites] else { throw AgentMapBrief.BriefError.changed }
-            return "Improve the style and labels for trail lines \(line.id) and landmark points \(sites.id). Propose readable trail strokes and sourced landmark names. Do not infer access or invent routes."
+            let goal = "Improve the style and labels for trail lines \(line.id) and landmark points \(sites.id). Propose readable trail strokes and sourced landmark names. Do not infer access or invent routes."
+            return AgentMapBrief.designPrompt(goal, pins: pins)
         case .layout: return "Fit this map on an A4 \(request.orientation == "Landscape" ? "landscape" : "portrait") page"
         case .credits: return "Which sources should I credit?"
         case .proof: return "Check this page proof"
@@ -177,10 +199,9 @@ final class AgentHikingGuide {
             }
             let items = try JSONDecoder().decode([LayoutArtItem].self, from: Data(engine.artList(pageId: result.pageID).utf8))
             let frames = items.filter { $0.kind == .frame && $0.visible && $0.parentID == nil }
-            guard frames.count == 1, let frame = frames.first,
-                  let rows = LayoutFrameOverrides.decode(try engine.artFrameOverrides(artId: frame.id)),
-                  inputs.values.allSatisfy({ input in rows.layers.contains { $0.id == input.id && $0.frameVisible } }),
-                  rows.layers.contains(where: { $0.id == inputs[.sites]?.id && $0.frameLabels && $0.labelsAvailable }),
+            guard frames.count == 1, let frame = frames.first, let sites = inputs[.sites],
+                  try LayoutFrameOverrides.deliveryFrame(frame.id, pageID: result.pageID, engine: engine,
+                      requiring: Set(inputs.values.map(\.id)), labels: Set(pins.map(\.layerID)).union([sites.id])) != nil,
                   items.contains(where: { item in
                       guard item.kind == .legend, item.visible, item.parentID == nil,
                             let data = try? JSONValue.parse(engine.pageLegendGet(artId: item.id)) else { return false }
@@ -189,6 +210,7 @@ final class AgentHikingGuide {
                       return data["frame_id"] == .string(frame.id) && data["overflow"] == .array([]) &&
                           expected.allSatisfy(layers.contains)
                   }) else { throw EngineError.Failed(message: "Check the visible map frame, landmark labels and a linked key for trails, landmarks and contours.") }
+            deliveryProof = PDFProof(runID: result.runID, pageID: result.pageID, revision: result.revision)
             return "Export this whole page as a PDF"
         default: throw AgentMapBrief.BriefError.changed
         }
@@ -213,6 +235,7 @@ struct AgentHikingGuideView: View {
                                 Button("End guide") { chat.endHike(guide) }
                             }
                             Text(guide.request.area + " · " + guide.request.audience).bold()
+                            if !guide.pins.isEmpty { BriefPinReminder(pins: guide.pins) }
                             Text("Compare the current view with the intended valley. Check source terms, coverage and trail access separately. This map cannot establish safe passage.")
                             action(.catalog)
                             Text("Declined a download? Inspect your files instead. Check projection before adding terrain.")
