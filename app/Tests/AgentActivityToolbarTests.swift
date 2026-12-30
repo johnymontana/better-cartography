@@ -115,6 +115,64 @@ struct AgentActivityToolbarTests {
         #expect(ended.kind == .idle && ended.title == "Stopped" && !ended.showsStop)
     }
 
+    @Test func stopReportsTheRunnerReceiptWithoutTreatingTheLastAnswerAsEvidence() throws {
+        for result in ["Stopped. No map or file changes were verified.", "Verified action results: layer.opacity.set applied."] {
+            let (document, _, model) = try fixture()
+            defer { document.close() }
+            let run = UUID()
+            send(.stage(.committing), to: model, run: run)
+            send(.modelText("This is a generated claim."), to: model, run: run)
+            model.stop()
+            #expect(model.stopReceipt == nil)
+            send(.ended(.init(goal: "Fade", stage: .cancelled, toolCompletions: [], message: result,
+                              finalRevision: 3)), to: model, run: run)
+            #expect(model.latestAskReply == result)
+            let status = AgentActivityPresentation(document: document)
+            #expect(status.detail == result)
+            #expect(!status.spokenStatus.contains("Stopped. Stopped."))
+            model.newConversation()
+            #expect(model.stopReceipt == nil)
+        }
+    }
+
+    @Test func unknownJobRequiresMatchingTerminalEvidenceAfterStop() throws {
+        let (document, _, model) = try fixture()
+        defer { document.close() }
+        let run = UUID(), key = OperationKey(runID: run, index: 2)
+        var job = JobRecord(id: "export", kind: .export, operationId: "export.raster.run",
+                            idempotencyKey: key.description, label: "Atlas", state: .unknownEffect,
+                            cancelRequested: true, progress: nil, outputs: [], resultJson: nil,
+                            diagnostic: nil, recoveryDirectory: nil)
+        send(.ended(.init(goal: "Export", stage: .cancelled, toolCompletions: [],
+                          message: "Stopped. No map or file changes were verified.", finalRevision: 1,
+                          jobs: [job])), to: model, run: run)
+        #expect(model.hasInFlightEffect && !model.canResume && model.stopReceipt == nil)
+        #expect(model.latestAskReply?.contains("Outcome unknown") == true)
+        #expect(AgentActivityPresentation(document: document).kind == .unresolved)
+        job.state = .completed
+        var different = job
+        different.idempotencyKey = OperationKey(runID: run, index: 3).description
+        send(.job(different), to: model, run: run)
+        #expect(model.hasInFlightEffect)
+        send(.job(job), to: model, run: run)
+        #expect(!model.hasInFlightEffect)
+        #expect(model.latestAskReply?.contains("Atlas") == true)
+        #expect(model.latestAskReply?.contains("completed") == true)
+        let receipt = model.stopReceipt
+        job.state = .cancelled
+        send(.job(job), to: model, run: run)
+        #expect(model.stopReceipt == receipt)
+    }
+
+    @Test func permissionNamesTheSpecificEditAndWarnsAboutUndoThroughRegistry() {
+        let width = StudioPermissionDecision.action("style.simple.set", .object(["width": .number(0.25)]))
+        #expect(width.contains("0.25 pt"))
+        let undo = StudioPermissionDecision.action("capability.registry.run", .object([
+            "id": .string("document.history.undo"), "arguments": .object([:])
+        ]))
+        #expect(undo.contains("Undo") && undo.contains("protection"))
+    }
+
     @Test func announcementGateCoalescesSemanticChangesAndCancelsRetiredPendingSpeech() throws {
         let (document, _, model) = try fixture(); defer { document.close() }
         let run = UUID(); var gate = AgentActivityAnnouncementGate()
