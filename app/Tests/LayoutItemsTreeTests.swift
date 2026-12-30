@@ -244,3 +244,44 @@ extension LayoutItemsTreeTests {
         #expect(m.errorMessage?.contains(group.name) == true)
     }
 }
+
+extension LayoutItemsTreeTests {
+    @Test func lockedMemberOrTextOnPathDoesNotMoveOtherItems() throws {
+        let (f, ids) = try fixture("bound-art")
+        defer { f.document.close() }
+        let m = f.model
+        var path = ""
+        var text = ""
+        step(f) {
+            #expect(f.document.performEngineEdit("Path and title") { engine in
+                let record = try engine.artAddPath(pageId: f.page.id,
+                    specJson: ##"{"svg_d":"M40 32 C120 10 200 10 260 32","stroke":"#123456"}"##)
+                path = try JSONDecoder().decode(LayoutArtItem.self, from: Data(record.utf8)).id
+                let title = try engine.artAddText(pageId: f.page.id,
+                    specJson: #"{"name":"Summit","at_pt":[40,60],"content":"Summit","font":{"family":"Helvetica","size_pt":16}}"#)
+                text = try JSONDecoder().decode(LayoutArtItem.self, from: Data(title.utf8)).id
+                return try engine.artTextSetFrame(artId: text, frameJson: #"{"type":"on_path","path":"\#(path)"}"#)
+            })
+        }
+        m.selectItems([text, ids[0], ids[1]])
+        let before = try pagesJSON(f)
+        m.presentArtworkDialog(forSelection: true)
+        #expect(m.artworkDialog == nil)
+        #expect(m.errorMessage?.contains("Summit") == true)
+        #expect(!m.nudge(dx: 4, dy: 0))
+        #expect(try pagesJSON(f) == before)
+        m.selectItems([ids[0], ids[1]])
+        #expect(step(f) { m.groupSelection() })
+        let group = try #require(m.selection.items.first)
+        let child = try #require(m.pageItems.first { $0.id == ids[0] })
+        #expect(step(f) { m.setLocked(child, true) })
+        m.selectItems([group.id, ids[2]])
+        let locked = try pagesJSON(f)
+        m.presentArtworkDialog(forSelection: true)
+        #expect(m.artworkDialog == nil)
+        #expect(m.errorMessage?.contains("R1") == true)
+        #expect(!m.nudge(dx: 10, dy: 0))
+        #expect(try pagesJSON(f) == locked)
+        #expect(f.manager.undoActionName == "Lock Item")
+    }
+}

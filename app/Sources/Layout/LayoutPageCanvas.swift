@@ -304,6 +304,16 @@ struct LayoutPageCanvas: View {
                         }
                     }
                 }.padding(6).cartoFloatingSurface(in: RoundedRectangle(cornerRadius: 8)).padding(12)
+            } else if let error = model.errorMessage, model.penReview == nil,
+                      model.artworkDialog == nil, model.activeFrameContents == nil {
+                HStack(spacing: 8) {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Button { model.clearError() } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.borderless).accessibilityLabel("Dismiss layout error")
+                }
+                .padding(10).frame(maxWidth: 380, alignment: .leading)
+                .cartoFloatingSurface(in: RoundedRectangle(cornerRadius: 10)).padding(12)
             }
         }
         .task(id: model.plateRequest) {

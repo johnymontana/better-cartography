@@ -26,9 +26,31 @@ struct StudioArtworkScope {
         "X \(unit.format(bounds.minX))  Y \(unit.format(bounds.minY)) \(unit.symbol)"
     }
 
+    /// The engine skips motion-only patches for text following a path.
+    /// Never present that partial result as a complete selection move.
+    static func indirectRefusal(for items: [LayoutArtItem], on page: [LayoutArtItem]) -> String? {
+        if let text = items.first(where: \.textFollowsPath) {
+            return "\(name(text)) follows a path. Select the path instead of its text."
+        }
+        let groups = Set(items.filter { $0.kind == .group }.map(\.id))
+        guard !groups.isEmpty else { return nil }
+        let children = Dictionary(grouping: page, by: \.parentID)
+        var queue = Array(groups)
+        var visited = Set<String>()
+        while let id = queue.popLast() {
+            guard visited.insert(id).inserted else { continue }
+            for member in children[id] ?? [] {
+                if member.locked { return "Unlock \(name(member)) before moving its group." }
+                if member.kind == .group { queue.append(member.id) }
+            }
+        }
+        return nil
+    }
+
     /// A direct selection of a child is fine, as is moving a group by itself.
     /// Do not describe a parent and child as two independently movable objects.
     static func refusal(for items: [LayoutArtItem], on page: [LayoutArtItem]) -> String? {
+        if let reason = indirectRefusal(for: items, on: page) { return reason }
         let byID = Dictionary(page.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let selected = Set(items.map(\.id))
         for item in items {
@@ -87,6 +109,7 @@ struct StudioSelectionBar: View {
         .disabled(!model.canOpenPrecision)
         .accessibilityLabel("Transform and Align Selection")
         .accessibilityValue([scope.title, scope.position, scope.dimensions].joined(separator: ", "))
-        .help("Transform and Align Selection · \(scope.names.joined(separator: ", ")) · \(scope.position) · \(scope.dimensions)")
+        .help(model.canOpenPrecision ? "Transform and Align Selection · \(scope.names.joined(separator: ", ")) · \(scope.position) · \(scope.dimensions)"
+              : "Finish the active edit and unlock the document to transform artwork.")
     }
 }
