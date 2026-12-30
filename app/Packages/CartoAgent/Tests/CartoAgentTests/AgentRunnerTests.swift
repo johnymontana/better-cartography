@@ -498,6 +498,20 @@ struct AgentRunnerTests {
         #expect(summary.toolCompletions.isEmpty)
     }
 
+    @Test func exhaustedHistoryOffersRecoveryAtTheRunnerBoundary() async throws {
+        let fixture = try await Self.harness([])
+        let stream = fixture.runner.subscribe()
+        let history = Transcript(entries: [
+            .prompt(.init(id: "previous", segments: [.text(.init(id: "text", content: "Keep the rivers."))]))
+        ])
+        _ = try await fixture.runner.start(goal: "Keep the label", profile: Self.profile,
+            limits: AgentRunLimits(contextTokens: 2, reservedOutputTokens: 1), history: history)
+        let (summary, _) = try await Self.ended(stream)
+        #expect(summary.stage == .failed)
+        #expect(summary.message.contains(ProviderError.contextRecovery))
+        #expect(summary.toolCompletions.isEmpty)
+    }
+
     @Test func invalidAndLegacyProfileLimitsAreHandledExplicitly() async throws {
         let fixture = try await Self.harness([])
         await #expect(throws: AgentRunnerError.invalidLimits) {
