@@ -35,7 +35,8 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     private(set) var canvas: MapCanvasViewController?
     let studio = StudioPresentation()
     private var toolControl: NSSegmentedControl?
-    private var activityHost: AgentActivityToolbarHost?
+    var activityHost: AgentActivityToolbarHost?
+    let activityPopover = NSPopover()
     let composerPresentation = AgentComposerPresentation()
     private weak var composerPreviousResponder: NSView?
     private var composerSelection: [NSValue]?
@@ -94,6 +95,12 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         let processing = TerrainWorkspaceController(document: document)
         processingWorkspace = processing
         processing.onChoose = { [weak self] recipe, id in self?.showProcessing(recipe, sourceID: id) }
+        processing.onReview = { [weak self] in
+            guard let self, self.isProcessingVisible, self.canPresentInspector() else { return }
+            if self.overlay == .layers { self.dismissOverlay() }
+            self.presentCatalogInspector()
+            self.processingWorkspace?.reviewFocus &+= 1
+        }
         processing.onClose = { [weak self] in
             guard let self, isProcessingVisible else { return }
             returnFromStudioTask()
@@ -124,10 +131,12 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         composerPresentation.onOpenCatalog = { [weak self] query in self?.showCatalog(query: query) ?? false }
         composerPresentation.onOpenCatalogPlan = { [weak self] plan in self?.openCatalogPlan(plan) ?? false }
         let center = NSSplitViewController(); center.splitView.isVertical = false; self.center = center
-        let canvasItem = NSSplitViewItem(viewController: canvas); canvasItem.minimumThickness = 160
+        let canvasItem = NSSplitViewItem(viewController: canvas.makeSurface())
+        canvasItem.minimumThickness = 160 + CanvasStatusBar.height
         center.addSplitViewItem(canvasItem)
         let model = AttributeTableModel(reader: .init(engine: document.engine))
         tableModel = model
+        canvas.table = model
         let table = NSSplitViewItem(viewController: NSHostingController(rootView: AttributeTableView(document: document, model: model)))
         table.minimumThickness = 160; table.canCollapse = true; table.isCollapsed = true
         center.addSplitViewItem(table); attributeTable = table
@@ -185,6 +194,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     private func observePendingPanels() {
         withObservationTracking {
             _ = hasPendingTableFilter
+            _ = inspector?.document.proposalModel.hasComparison
             _ = inspector?.hasPendingEdits
             _ = layersContext?.hasPendingFields
             _ = layersContext?.document?.state.refreshGeneration
@@ -256,10 +266,15 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         // catalog is, without touching the saved request (#52).
         studio.updateToolbar(width: window.frame.width, task: isCatalogVisible || isProcessingVisible)
         let showsDocks = studio.mode == .workbench
+        // A completed control action can have a debounced style write.
+        // Its visible overlay already protects that edit. Forcing it into
+        // the dock mid-click removes the button and then hides the panel
+        // when the command settles. Raw text still needs the retained dock.
+        let needsDock = overlay == .inspector ? inspector.hasPendingFields : inspector.hasPendingEdits
         var state = MapShellLayout.resolve(windowWidth: window.frame.width,
             inspectorRequested: showsDocks && (catalogInspectorRequest ?? layoutInspectorRequest ?? shellPreferences.inspectorRequested),
             sidebarRequested: showsDocks && shellPreferences.sidebarRequested,
-            pendingInspectorEdit: inspector.hasPendingEdits, pendingSidebarEdit: layersContext?.hasPendingFields == true)
+            pendingInspectorEdit: needsDock, pendingSidebarEdit: layersContext?.hasPendingFields == true)
         let size = shell.split.view.bounds.size
         let tableVisible = attributeTable?.isCollapsed == false
         let field = composingField
@@ -344,6 +359,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
                     - center.splitView.dividerThickness), ofDividerAt: 0)
             }
         }
+        toolControl?.isEnabled = allowsCanvasTool
         // A window without an active field needs a responder for Escape.
         if overlay != nil, window.firstResponder === window, let canvas = canvas?.view,
            canvas.window === window, !canvas.isHiddenOrHasHiddenAncestor {
@@ -413,7 +429,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
 
     func updateStudioTools() {
         updateAddDataItem()
-        toolControl?.isEnabled = studio.mode != .proof && !isLayoutVisible && !isCatalogVisible && !isProcessingVisible
+        toolControl?.isEnabled = allowsCanvasTool
         studio.updateToolbar(width: window?.frame.width ?? 0, task: isCatalogVisible || isProcessingVisible)
     }
 
@@ -443,13 +459,13 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     /// While the catalog is shown, the inspector request it overrides.
     var catalogInspectorRequest: Bool? { (isCatalogVisible || isProcessingVisible) ? catalogWorkspace?.inspectorRequest : nil }
     /// The catalog's acquisition plan is the inspector, so showing the
-    /// catalog reveals it: docked when the window is wide enough, otherwise
-    /// as the compact overlay. Nothing is saved in MapShellPreferences.
-    func presentCatalogInspector() {
+    /// catalog reveals it when docked. In a narrow window the explicit
+    /// Plan action presents the overlay without obscuring search on entry.
+    func presentCatalogInspector(openOverlay: Bool = true) {
         guard let catalogWorkspace else { return }
         catalogWorkspace.inspectorRequest = true
         catalogWorkspace.openedInspectorOverlay = false
-        if overlay == nil, window?.frame.width ?? 0 < MapShellLayout.inspectorCollapseWidth,
+        if openOverlay, overlay == nil, window?.frame.width ?? 0 < MapShellLayout.inspectorCollapseWidth,
            inspector?.hasPendingEdits != true {
             overlay = .inspector; catalogWorkspace.openedInspectorOverlay = true
         }
@@ -518,7 +534,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         // chain. This handler only hides presentation; it owns no cancellation.
         guard let window, window.attachedSheet == nil else { return }
         if composingField != nil { return }
-        if canvas?.cancelLabelGesture() == true { return }
+        if canvas?.cancelCanvasGesture() == true { return }
         // Initial visibility does not own Escape. Only this window's focused
         // composer can dismiss itself ahead of a compact shell overlay.
         if composerPresentation.isPresented,
@@ -550,8 +566,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     }
 
     @IBAction func askAssistant(_ sender: Any?) {
-        guard studio.mode != .proof, let document = inspector?.document, window?.attachedSheet == nil,
-              !document.engine.documentLifecycleControl().isClosed() else { return }
+        guard hasMapCommandTarget else { return }
         guard canMovePanel() else { return }
         prepareComposerFocusMove()
         composerPresentation.showAndFocus()
@@ -571,7 +586,13 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         composerSelection = text?.selectedRanges
         preparePanelFocusMove()
     }
+    private var runningRecipe: TerrainWorkspaceController? {
+        guard isProcessingVisible, let workspace = processingWorkspace, workspace.running else { return nil }
+        return workspace
+    }
+
     @IBAction func stopAssistant(_ sender: Any?) {
+        if sender is NSMenuItem, let runningRecipe { runningRecipe.stopRecipe(); return }
         guard let model = inspector?.document.chatModel, model.canStop else { return }
         model.stop()
     }
@@ -580,15 +601,20 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     var acceptsAssistantProposalShortcut: Bool {
         // The catalog hides the Assistant tab and its proposal card: ⌘↩ there
         // must never commit a proposal the user cannot see (#52).
-        guard studio.mode != .proof, let window, window.attachedSheet == nil, !isCatalogVisible, !isLayoutVisible, !isProcessingVisible,
+        guard hasMapCommandTarget, let window, overlay == nil, !hasPendingTableFilter,
+              inspector?.document.proposalModel.isCardVisible == true,
               inspector?.hasPendingEdits != true, layersContext?.hasPendingFields != true,
-              canvas?.hasActiveLabelGesture != true else { return false }
+              canvas?.hasActiveCanvasGesture != true else { return false }
         if window.firstResponder is NSText { return false }
         return true
     }
     @IBAction func applyAssistantProposal(_ sender: Any?) {
         guard acceptsAssistantProposalShortcut, let model = inspector?.document.proposalModel, model.canApply else { return }
-        Task { await model.apply() }
+        Task { [weak self] in
+            guard let self, self.acceptsAssistantProposalShortcut,
+                  self.inspector?.document.proposalModel === model, model.canApply else { return }
+            await model.apply()
+        }
     }
     @IBAction func toggleAssistantComparison(_ sender: Any?) {
         guard acceptsAssistantProposalShortcut, let model = inspector?.document.proposalModel,
@@ -598,9 +624,14 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     @IBAction func showStyle(_ sender: Any?) { showInspector(tab: .style) }
     @IBAction func showData(_ sender: Any?) { showInspector(tab: .data) }
     @IBAction func showHistory(_ sender: Any?) { showInspector(tab: .history) }
-    @IBAction func toggleLabels(_ sender: Any?) { canvas?.toggleLabels(sender) }
+    @IBAction func toggleLabels(_ sender: Any?) {
+        guard allowsCanvasTool else { return }
+        canvas?.toggleLabels(sender)
+    }
     @objc private func chooseCanvasTool(_ sender: NSSegmentedControl) {
-        if sender.selectedSegment == 2 { canvas?.setAnchorsMode() } else { canvas?.setLabelsMode(sender.selectedSegment == 1) }
+        defer { sender.selectedSegment = canvas?.anchorsMode == true ? 2 : canvas?.labelsMode == true ? 1 : 0 }
+        guard allowsCanvasTool else { return }
+        if sender.selectedSegment == 2 { chooseAnchors(sender) } else { canvas?.setLabelsMode(sender.selectedSegment == 1) }
     }
     @IBAction func toggleAttributeTable(_ sender: Any?) {
         guard canMovePanel() else { return }
@@ -700,7 +731,9 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         guard studio.mode != .proof else { return nil }
         switch operationID {
         case "host.view.toggle_labels_tool":
-            guard let canvas else { return nil }; canvas.toggleLabels(nil); return .labelsTool(active: canvas.labelsMode)
+            guard allowsCanvasTool, let canvas else { return nil }
+            toggleLabels(nil)
+            return .labelsTool(active: canvas.labelsMode)
         case "host.view.toggle_layers_sidebar":
             guard layersSidebar != nil else { return nil }; toggleLayersSidebar(nil); return .layersSidebar(visible: isLayersVisible)
         case "host.view.toggle_attribute_table":
@@ -711,12 +744,15 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     // While the layout is shown, ⌘0, ⌘+ and ⌘− fit and zoom the page on the
     // pasteboard (#843): presentation only, no undo step.
     @IBAction func zoomToFit(_ sender: Any?) {
+        guard allowsViewportCommand else { return }
         if isLayoutVisible { layoutWorkspace?.model.fitPage() } else { canvas?.zoomToFit(sender) }
     }
     @IBAction func zoomIn(_ sender: Any?) {
+        guard allowsViewportCommand else { return }
         if isLayoutVisible { layoutWorkspace?.model.zoom(in: true) } else { canvas?.zoomIn(sender) }
     }
     @IBAction func zoomOut(_ sender: Any?) {
+        guard allowsViewportCommand else { return }
         if isLayoutVisible { layoutWorkspace?.model.zoom(in: false) } else { canvas?.zoomOut(sender) }
     }
     /// View › Go to Place… (⇧⌘G) and the composer's Go to Place… button
@@ -729,6 +765,8 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         canvas?.presentPlaceSearch()
     }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(showActivity(_:)) { return window?.attachedSheet == nil }
+        if let enabled = validateCanvasCommand(item) { return enabled }
         if item.action == #selector(chooseStudioMode(_:)), let choice = StudioMode(rawValue: item.tag) {
             item.state = !isCatalogVisible && !isProcessingVisible && choice == studio.mode ? .on : .off
             return window?.attachedSheet == nil
@@ -746,8 +784,11 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         }
         if item.action == #selector(exportPages(_:)) { return canExportPages }
         if item.action == #selector(exportMap(_:)) { return canExportMapOrPages }
-        if item.action == #selector(askAssistant(_:)) { return !isCatalogVisible && !isLayoutVisible && !isProcessingVisible && window?.attachedSheet == nil && inspector?.document.engine.documentLifecycleControl().isClosed() == false }
-        if item.action == #selector(stopAssistant(_:)) { return inspector?.document.chatModel.canStop == true }
+        if item.action == #selector(askAssistant(_:)) { return hasMapCommandTarget }
+        if item.action == #selector(stopAssistant(_:)) {
+            item.title = runningRecipe == nil ? "Stop Assistant" : "Stop Recipe"
+            return runningRecipe != nil || inspector?.document.chatModel.canStop == true
+        }
         if item.action == #selector(applyAssistantProposal(_:)) { return acceptsAssistantProposalShortcut && inspector?.document.proposalModel.canApply == true }
         if item.action == #selector(toggleAssistantComparison(_:)) { return acceptsAssistantProposalShortcut && inspector?.document.proposalModel.hasComparison == true && inspector?.document.proposalModel.isBusy == false }
         if item.action == #selector(showSymbols(_:)) || item.action == #selector(showTextStyles(_:)) { return isLayoutAvailable && window?.attachedSheet == nil }
@@ -806,7 +847,7 @@ extension MapWindowController: NSToolbarDelegate {
             }, trackingMode: .selectOne,
                 target: self, action: #selector(chooseCanvasTool(_:)))
             control.selectedSegment = canvas?.anchorsMode == true ? 2 : (canvas?.labelsMode == true ? 1 : 0)
-            control.setToolTip("Pan the map. Press L on the canvas to switch tools.", forSegment: 0)
+            control.setToolTip("Pan the map. Press H on the canvas.", forSegment: 0)
             control.setToolTip("Select, move, rotate and edit labels. Press L on the canvas to switch tools.", forSegment: 1)
             control.setToolTip("Inspect a feature and edit its drawn geometry. Press A on the canvas.", forSegment: 2)
             control.setAccessibilityLabel("Canvas tool"); item.view = control; toolControl = control; updateStudioTools()
@@ -820,7 +861,7 @@ extension MapWindowController: NSToolbarDelegate {
                     document?.chatModel.showPermissionQuestion()
                     self?.preparePanelFocusMove()
                     self?.showAssistant(nil)
-                }))
+                }, onActivity: { [weak self] in self?.showActivity(nil) }))
                 host.bind(to: document)
                 activityHost = host
             }
