@@ -42,6 +42,31 @@ struct LayoutTextToolTests {
         return try Fixture(document: doc, model: model, manager: manager, geometry: #require(model.pageGeometry))
     }
 
+    @Test func askSeesCommittedTextRangeAndCannotFlushPendingPageText() throws {
+        let f = try fixture()
+        defer { f.document.close() }
+        f.model.isShown = true
+        let draft = try f.start()
+        let range = NSRange(location: 0, length: 4)
+        f.model.updateText(draft, content: "West Fork", composing: false, selected: range)
+        #expect(f.step { f.model.finishTextEditing() })
+        let item = try #require(f.model.selection.items.first)
+        let point = f.geometry.viewPoint(CGPoint(x: item.bounds.midX, y: item.bounds.midY))
+        #expect(f.model.editText(at: point))
+        let edit = try #require(f.model.textDraft)
+        f.model.updateText(edit, content: "West Fork", composing: false, selected: range)
+        let selection = StudioAskSubject(document: f.document, layout: f.model)
+        #expect(selection.payload.selectedTextRange?.end == 4 && selection.title.contains("4 selected"))
+        let before = f.document.engine.revision()
+        f.model.updateText(edit, content: "East Fork", composing: false, selected: range)
+        let subject = StudioAskSubject(document: f.document, layout: f.model)
+        #expect(subject.matches(f.document))
+        let backend = NativeAgentChatBackend.product(document: f.document)
+        #expect(throws: (any Error).self) { try backend.validateForAsk(subject, tracking: subject.boundary()) }
+        #expect(f.document.engine.revision() == before && f.model.textDraft === edit)
+        #expect(edit.content == "East Fork" && edit.selectedUTF16 == range && f.document.hasRegisteredDrafts)
+    }
+
     @Test func replacingDocumentBetweenPressAndReleaseCancelsTextGesture() throws {
         let f = try fixture()
         defer { f.document.close() }
