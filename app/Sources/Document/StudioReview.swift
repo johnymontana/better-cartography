@@ -49,6 +49,11 @@ struct StudioReview: View {
                 if page != nil {
                     Button(session.comparing ? "Close Comparison" : "Compare…") { session.comparing.toggle() }
                         .help("Compare manual title treatments or review a staged page proposal")
+                } else if model.titlePreview.hasProposal {
+                    Button("Discard Title Comparison") {
+                        Task { await model.titlePreview.discard() }
+                    }.disabled(model.titlePreview.isBusy)
+                        .help(model.titlePreview.message ?? "Discard the parked comparison without editing this map")
                 }
                 Text("Rev. \(document.state.revision)").monospacedDigit().foregroundStyle(.secondary)
                     .fixedSize()

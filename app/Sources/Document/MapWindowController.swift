@@ -673,6 +673,10 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
             chat.hidePermissionQuestion(); return
         }
         if overlay != nil { dismissOverlay(); return }
+        if let review = studio.review, review.comparing {
+            review.comparing = false
+            return
+        }
         if inspector?.document.proposalModel.isCardVisible == true {
             inspector?.document.proposalModel.hideCard(); return
         }

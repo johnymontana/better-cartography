@@ -265,8 +265,11 @@ final class AgentProposalModel {
     /// This is a user-authored preview on the local engine, with no runner,
     /// model, transcript or synthetic assistant turn.
     func compareTitle(_ target: ProofTitleTarget, pair: ProofTitlePair) async {
-        guard !hasProposal, !isBusy, let document, !document.isLocked,
-              !document.hasRegisteredDrafts, !document.proposalModel.hasProposal else { return }
+        guard !hasProposal, !isBusy, let document, !document.proposalModel.hasProposal else { return }
+        guard !document.isLocked, !document.hasRegisteredDrafts else {
+            message = document.isLocked ? "Unlock the document to compare titles." : "Finish the current edit before comparing titles."
+            return
+        }
         let engine = document.engine
         let lifecycle = engine.documentLifecycleControl()
         guard !lifecycle.isClosed(), lifecycle.incarnationId() == target.owner,
@@ -469,13 +472,18 @@ final class AgentProposalModel {
             guard !document.isLocked else { throw EngineError.Failed(message: "Unlock the document before applying the proposal.") }
             let variant = comparesVariants ? selectedVariant : nil
             let manual = manualTitle
-            if manual != nil { document.titleTreatmentAction[id] = "Apply Title Treatment " + (variant ?? "") }
-            defer { if manual != nil { document.titleTreatmentAction[id] = nil } }
+            if let manual {
+                guard manual.owner == lifecycle.incarnationId(), record.targets == ["art:" + manual.id] else {
+                    throw EngineError.Failed(message: "Select the original title and compare again.")
+                }
+            }
+            if manual != nil { document.pendingTitleOperation = id }
+            defer { if manual != nil { document.pendingTitleOperation = nil } }
             let text = try await Task.detached {
                 if let manual {
                     guard let variant else { throw EngineError.Failed(message: "Choose a title treatment.") }
                     return try engine.applyManualTitleVariant(admission: admission, operationId: id,
-                        variant: variant, titleId: manual.id, revision: manual.revision)
+                        variant: variant, titleId: manual.id, revision: record.baseRevision)
                 }
                 return try engine.applyProposalVariant(admission: admission, operationId: id, variant: variant)
             }.value
@@ -483,7 +491,7 @@ final class AgentProposalModel {
             applying = false
             let outcome = Outcome.decode(text)
             if manual != nil, case .success = outcome {
-                document.registerEngineUndo(actionName: "Apply Title Treatment " + (variant ?? ""))
+                document.consumeNativeHistory()
                 document.changed()
             } else {
                 document.consumeNativeHistory()
@@ -707,9 +715,13 @@ struct AgentProposalDisplayChange: Identifiable {
     let after: String
 }
 extension AgentProposalRecord {
-    static func layoutLabel(_ path: String) -> String? {
+    static func layoutLabel(_ path: String, names: [String: String]) -> String? {
         let parts = path.split(separator: "/")
         guard parts.count >= 4, parts[0] == "pages" else { return nil }
+        if parts[1] == "art", let name = names[String(parts[2])], !name.isEmpty {
+            if path.hasSuffix("/font/size_pt") { return name + " · Type size" }
+            if path.hasSuffix("/fill") { return name + " · Ink" }
+        }
         let object = parts[1] == "art" ? "Artwork" : "Page"
         let field = parts.dropFirst(3).joined(separator: " · ").replacingOccurrences(of: "_", with: " ").capitalized
         return "\(object) \(parts[2].prefix(8)) · \(field)"
@@ -720,7 +732,7 @@ extension AgentProposalRecord {
     func displayChanges(variant: String) -> [AgentProposalDisplayChange] {
         Self.differences(in: displayedSteps(variant))
     }
-    static func differences(in steps: [Step]) -> [AgentProposalDisplayChange] {
+    static func differences(in steps: [Step], names: [String: String] = [:]) -> [AgentProposalDisplayChange] {
         var rows: [AgentProposalDisplayChange] = []
         var omitted = 0
         func walk(_ before: JSONValue, _ after: JSONValue, path: String, depth: Int) {
@@ -748,7 +760,7 @@ extension AgentProposalRecord {
                 }
                 let label = path.split(separator: "/").filter { !["constant", "value"].contains(String($0)) }
                     .joined(separator: " · ").replacingOccurrences(of: "_", with: " ").capitalized
-                rows.append(.init(id: "\(rows.count):\(path)", label: strokeWidth ? "Stroke width" : Self.layoutLabel(path) ?? label, before: value(before), after: value(after)))
+                rows.append(.init(id: "\(rows.count):\(path)", label: strokeWidth ? "Stroke width" : Self.layoutLabel(path, names: names) ?? label, before: value(before), after: value(after)))
             }
         }
         for step in steps {
@@ -758,7 +770,7 @@ extension AgentProposalRecord {
                 guard rows.count < 64 else { omitted += 1; continue }
                 rows.append(.init(id: "\(rows.count):\(step.path)", label: removedLabel
                     ? "Label override · Feature \(step.path.split(separator: "/").last ?? "unknown")"
-                    : Self.layoutLabel(step.path) ?? "Fill",
+                    : Self.layoutLabel(step.path, names: names) ?? "Fill",
                     before: step.before.stringValue ?? step.before.jsonText, after: "Removed"))
             } else {
                 walk(step.before, step.after ?? step.before, path: step.path, depth: 0)

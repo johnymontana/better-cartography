@@ -45,36 +45,10 @@ impl Engine {
         revision: u64,
     ) -> Result<String, EngineError> {
         self.with(|s| {
-            let mismatch = || {
-                carto_session::SessionError::Other(
-                    "The title comparison changed. Review the current page.".into(),
-                )
-            };
-            let record = s.proposal(&operation_id).ok_or_else(mismatch)?;
-            let alternative = record.alternative_steps.as_ref().ok_or_else(mismatch)?;
-            let matches = |step: &carto_session::StepRecord| {
-                step.arguments
-                    .get("art_id")
-                    .and_then(serde_json::Value::as_str)
-                    == Some(title_id.as_str())
-                    && matches!(step.operation.as_str(), "art.text.set" | "art.node.set")
-            };
-            if record.base_revision != revision
-                || revision != s.revision()
-                || !matches!(variant.as_str(), "A" | "B")
-                || !record.steps.iter().chain(alternative).all(matches)
-            {
-                return Err(mismatch());
-            }
             let prior = s.change_origin();
             s.set_change_origin(carto_session::ChangeOrigin::Manual);
             let result = s.with_native_edit(&admission.document, &admission.commit, |s| {
-                Ok(
-                    match s.apply_proposal_variant(&operation_id, Some(&variant)) {
-                        Ok(result) => result.into_outcome(),
-                        Err(error) => error.into_outcome(),
-                    },
-                )
+                s.apply_manual_title_variant(&operation_id, &variant, &title_id, revision)
             });
             self.queue_events(s);
             s.set_change_origin(prior);
@@ -198,6 +172,8 @@ mod tests {
         let receipts = control.take_history_receipts();
         assert_eq!(receipts.len(), 1);
         assert_eq!(receipts[0].origin, crate::ChangeOrigin::Manual);
+        assert_eq!(receipts[0].label, "Apply Title Treatment B");
+        assert_eq!(receipts[0].operation_id.as_deref(), Some(id));
     }
     #[test]
     fn native_proposal_apply_publishes_one_agent_history_receipt() {

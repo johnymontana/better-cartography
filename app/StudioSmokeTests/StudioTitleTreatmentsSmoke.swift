@@ -51,7 +51,7 @@ extension StudioSmokeTests {
         }
         let title = try text(#"{"at_pt":[36,91],"name":"Heading","content":"Harbor Inlet","font":{"family":"Georgia","size_pt":18}}"#)
         let note = try text(#"{"at_pt":[36,44],"name":"Folio","content":"WATERSHED    /    FIELD SERIES     01","font":{"family":"Helvetica","size_pt":11}}"#)
-        _ = try text(#"{"at_pt":[36,121],"name":"Subtitle","content":"A study of the tidal channels and coastal marsh.","font":{"family":"Georgia","size_pt":14}}"#)
+        let subtitle = try text(#"{"at_pt":[36,121],"name":"Subtitle","content":"A study of the tidal channels and coastal marsh.","font":{"family":"Georgia","size_pt":14}}"#)
         XCTAssertTrue(doc.performEngineEdit("Lock Folio") { try $0.artSetLocked(artId: note, locked: true) })
         groups.endUndoGrouping()
         groups.groupsByEvent = true
@@ -78,6 +78,11 @@ extension StudioSmokeTests {
         preview.selectedVariant = "B"
         try await ui.settle()
         try await ui.capture("title-pair")
+        host.cancelOperation(nil)
+        XCTAssertFalse(proof.comparing)
+        XCTAssertTrue(preview.hasProposal)
+        XCTAssertEqual(engine.revision(), revision)
+        proof.comparing = true
         try await ui.resize(800, 500)
         try await ui.capture("title-single")
         try await ui.resize(1280, 780)
@@ -100,11 +105,53 @@ extension StudioSmokeTests {
         // Deterministic local tool invocation on the same document. No
         // access to a user's profile and no remote provider.
         model.selectItems([title])
+        groups.groupsByEvent = false
+        groups.beginUndoGrouping()
+        let request: JSONValue = .object([
+            "operation_id": .string("agent.constraint.add"),
+            "arguments": .object(["record": .object([
+                "id": .string(""), "kind": .string("pin_artwork"), "text": .string("Keep the subtitle"),
+                "value": .array([.string(subtitle)]), "scope": .object([
+                    "document_id": .string(engine.documentId()), "layer_ids": .array([]),
+                    "region": .null, "stale_layer_ids": .array([]),
+                ]),
+                "provenance": .object([
+                    "source": .string("user_explicit"), "event_id": .integer(9),
+                    "stated_at_revision": .integer(Int64(engine.revision())),
+                ]),
+                "lifetime": .object(["kind": .string("document"), "expires_at_revision": .null]), "active": .bool(true),
+            ])]),
+            "expected_revision": .integer(Int64(engine.revision())), "idempotency_key": .string("fixture-user-event-9"),
+        ])
+        let receipt = try JSONValue.parse(engine.authorizeUserConstraintRequest(requestJson: request.jsonText, userEventId: 9))
+        var authorized = try XCTUnwrap(request.objectValue)
+        authorized["approval_id"] = try XCTUnwrap(receipt["approval_id"])
+        XCTAssertEqual(Outcome.decode(try engine.invokeRequest(requestJson: JSONValue.object(authorized).jsonText)).tag, "success")
+        doc.consumeNativeHistory()
+        doc.changed()
+        groups.endUndoGrouping()
+        groups.groupsByEvent = true
+        try await ui.settle()
+        func constraints() throws -> JSONValue {
+            let raw = try engine.invoke(operationId: "agent.constraint.list", argumentsJson: "{}",
+                                        expectedRevision: nil, idempotencyKey: nil)
+            guard case .success(_, let active, _) = Outcome.decode(raw) else {
+                XCTFail(raw)
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            return active
+        }
+        let pins = try constraints()
+        XCTAssertTrue(pins.arrayValue?.contains {
+            $0["active"] == .bool(true) && $0["kind"] == .string("pin_artwork")
+                && $0["value"] == .array([.string(subtitle)])
+        } == true)
+        var protected = try XCTUnwrap(JSONValue.parse(engine.projectJson()).objectValue)
         let current = try XCTUnwrap(ProofTitleTarget(model: model, pageID: page.id))
         let args = pair.request(for: current, operation: UUID().uuidString.lowercased())
         let control = try engine.beginAgentRunScoped(documentId: engine.documentId(),
             allowedOperationIds: ["agent.proposal.begin", "art.text.set", "art.node.set"],
-            refuseConstrainedMutations: true)
+            refuseConstrainedMutations: false)
         defer { _ = control.stop() }
         let result = try engine.invokeAgentControlled(control: control, operationId: "agent.proposal.begin",
             argumentsJson: args.jsonText, expectedRevision: current.revision, idempotencyKey: nil)
@@ -120,7 +167,18 @@ extension StudioSmokeTests {
         agent.selectedVariant = "B"
         try await ui.settle()
         try await ui.capture("title-authorized")
-        await agent.discard()
+        await agent.apply(review: agent.review)
+        XCTAssertEqual(agent.record?.chosenVariant, "B")
+        XCTAssertEqual(engine.revision(), current.revision + 1)
+        XCTAssertEqual(groups.groupingLevel, 0)
+        groups.undo()
+        try await ui.settle()
+        // Apply and Undo are separate revisions. Everything else must
+        // exactly match the document before the agent's Apply.
+        XCTAssertEqual(engine.revision(), current.revision + 2)
+        protected["revision"] = .integer(Int64(current.revision + 2))
+        XCTAssertEqual(try JSONValue.parse(engine.projectJson()), .object(protected))
+        XCTAssertEqual(try constraints(), pins)
         XCTAssertEqual(try engine.artList(pageId: page.id), original)
     }
 }

@@ -31,6 +31,12 @@ enum ProofTitleInk: String, CaseIterable {
     case pine = "#28513E"
     case clay = "#97472C"
 
+    var sample: Color {
+        let rgb = UInt32(rawValue.dropFirst(), radix: 16) ?? 0
+        return Color(.sRGB, red: Double(rgb >> 16) / 255,
+                     green: Double(rgb >> 8 & 255) / 255, blue: Double(rgb & 255) / 255)
+    }
+
     var name: String {
         switch self {
         case .charcoal: "Charcoal"
@@ -147,7 +153,7 @@ struct StudioTreatments: View {
                                     if !original {
                                         Divider()
                                         Text("Changes from original").font(.subheadline.weight(.semibold))
-                                        ForEach(proposal.shownChanges) { change in
+                                        ForEach(changes) { change in
                                             Text(change.label).foregroundStyle(.secondary)
                                             Text("\(change.before) → \(change.after)").textSelection(.enabled)
                                         }
@@ -156,7 +162,14 @@ struct StudioTreatments: View {
                             }
                         } else if showsReceipt(proposal) {
                             Label("Applied \(proposal.record?.chosenVariant ?? "")", systemImage: "checkmark.circle")
-                            Text("Return to the editor to undo this edit.")
+                            if let title = proposal.manualTitle {
+                                Text(title.name)
+                                Text("Return to the editor and choose Undo Apply Title Treatment " + (proposal.record?.chosenVariant ?? "") + ".")
+                            } else if let record = proposal.record {
+                                Text(record.title)
+                                ForEach(changes) { change in Text(change.label) }
+                                Text("Return to the editor and choose Undo Assistant: " + record.title + ".")
+                            }
                         } else if assistant.hasProposal {
                             Text("Finish or discard the current assistant proposal before comparing another title.")
                         } else if let target {
@@ -164,8 +177,16 @@ struct StudioTreatments: View {
                             Text("Original · \(target.points.formatted()) pt").foregroundStyle(.secondary)
                             treatment("A", $pair.a)
                             treatment("B", $pair.b)
-                            Text("Only this text object changes. Locked or pinned targets cannot be applied.")
-                                .foregroundStyle(.secondary)
+                            if model.document.isLocked {
+                                Text("Unlock the document to compare titles.")
+                            } else if model.document.hasRegisteredDrafts {
+                                Text("Finish the current edit before comparing titles.")
+                            } else if pair.a == pair.b {
+                                Text("Choose a different size or ink for B.")
+                            } else {
+                                Text("Only this text object changes. Locked or pinned targets cannot be applied.")
+                                    .foregroundStyle(.secondary)
+                            }
                         } else {
                             Text("Select one visible, unlocked text object on this page in Layout, then return to compare.")
                         }
@@ -194,10 +215,31 @@ struct StudioTreatments: View {
             Stepper(value: value.points, in: 4...288) {
                 Text("\(value.wrappedValue.points.formatted()) pt").monospacedDigit()
             }.accessibilityLabel("Treatment \(label) size in points")
-            Picker("Ink", selection: value.ink) {
-                ForEach(ProofTitleInk.allCases, id: \.self) { ink in Text(ink.name).tag(ink) }
-            }.accessibilityLabel("Treatment \(label) ink")
+            HStack {
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(value.wrappedValue.ink.sample).frame(width: 14, height: 14)
+                    .accessibilityHidden(true)
+                Picker("Ink", selection: value.ink) {
+                    ForEach(ProofTitleInk.allCases, id: \.self) { ink in Text(ink.name).tag(ink) }
+                }.accessibilityLabel("Treatment \(label) ink")
+            }
         }.padding(10).background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private var changes: [AgentProposalDisplayChange] {
+        guard let record = proposal.record else { return [] }
+        let names = Dictionary(model.pageItems.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        return AgentProposalRecord.differences(in: record.displayedSteps(proposal.selectedVariant), names: names)
+    }
+
+    private func caption(_ variant: String) -> String {
+        guard variant != "Original", let record = proposal.record, record.targets.count == 1 else { return variant }
+        let steps = record.displayedSteps(variant)
+        guard steps.count == 2, steps[0].operation == "art.text.set", steps[1].operation == "art.node.set",
+              let size = steps[0].arguments?["font"]?["size_pt"]?.doubleValue,
+              let ink = steps[1].arguments?["fill"]?.stringValue else { return variant }
+        let color = ProofTitleInk(rawValue: ink.uppercased())?.name ?? ink
+        return variant + "    " + size.formatted() + " pt · " + color
     }
 
     private var choices: some View {
@@ -225,8 +267,10 @@ struct StudioTreatments: View {
                     Button("Keep Original") { Task { await shown.discard() } }
                 } else if attached {
                     Button(shown.applyTitle) {
-                        guard available, !original, session.comparing, session.pageID == page.id else { return }
-                        Task { await shown.apply(review: review) }
+                        Task {
+                            guard available, !original, session.comparing, session.pageID == page.id else { return }
+                            await shown.apply(review: review)
+                        }
                     }.buttonStyle(.borderedProminent).disabled(!available || review == nil)
                 }
             }.disabled(shown.isBusy)
@@ -237,7 +281,7 @@ struct StudioTreatments: View {
                 let treatments = pair
                 Task { await manual.compareTitle(title, pair: treatments) }
             }.buttonStyle(.borderedProminent)
-                .disabled(shown.isBusy || pair.a == pair.b || model.document.isLocked)
+                .disabled(shown.isBusy || pair.a == pair.b || model.document.isLocked || model.document.hasRegisteredDrafts)
         }
     }
 
@@ -254,7 +298,7 @@ struct StudioTreatments: View {
                         pane(proposal.selectedVariant, proposal.selectedVariant == "B" ? proposal.alternativeImage : proposal.afterImage)
                     }
                 }
-                Text("Page overview · Preview only").font(.caption).foregroundStyle(.secondary)
+                Text("Page overview · Composite RGB · Preview only").font(.caption).foregroundStyle(.secondary)
             }.padding(20)
         }
     }
@@ -265,7 +309,7 @@ struct StudioTreatments: View {
             if !original { proposal.selectedVariant = title }
         } label: {
             VStack(alignment: .leading, spacing: 8) {
-                Label(title, systemImage: selected ? "checkmark.circle.fill" : "circle")
+                Label(caption(title), systemImage: selected ? "checkmark.circle.fill" : "circle")
                     .font(.callout.weight(.medium))
                 if let image {
                     Image(nsImage: image).resizable().scaledToFit()

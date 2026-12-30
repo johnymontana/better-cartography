@@ -51,18 +51,70 @@ struct StudioTitleTests {
         #expect(list.arrayValue?.first?["node"]?["kind"]?["font"]?["size_pt"]?.doubleValue == 44)
         #expect(proposal.shownChanges.contains { $0.after.lowercased() == ProofTitleInk.lake.rawValue.lowercased() })
         #expect(groups.groupingLevel == 0)
+        #expect(groups.undoActionName == "Apply Title Treatment B")
         groups.undo()
         #expect(try engine.artList(pageId: page.id) == original)
         #expect(doc.activeChat?.busy != true)
         model.selectItems([title])
+        let beforeRename = try #require(ProofTitleTarget(model: model, pageID: page.id))
+        await proposal.compareTitle(beforeRename, pair: pair)
+        proposal.selectedVariant = "B"
+        let old = try #require(proposal.review)
+        groups.groupsByEvent = false
+        groups.beginUndoGrouping()
+        let renamed = model.apply(.init(name: "Survey"), to: page.id, actionName: "Rename Sheet")
+        groups.endUndoGrouping()
+        groups.groupsByEvent = true
+        try #require(renamed)
+        let changed = engine.revision()
+        proposal.refreshStatus()
+        let deadline = ContinuousClock.now + .seconds(30)
+        while proposal.isBusy, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        let refreshed = try #require(proposal.review)
+        #expect(refreshed != old)
+        #expect(refreshed.variant == "B")
+        await proposal.apply(review: old)
+        #expect(engine.revision() == changed)
+        await proposal.apply(review: refreshed)
+        #expect(engine.revision() == changed + 1)
+        #expect(proposal.record?.chosenVariant == "B")
+        groups.undo()
+        #expect(try engine.artList(pageId: page.id) == original)
+        #expect(model.pages.first?.name == "Survey")
+
+        model.selectItems([title])
         let fresh = try #require(ProofTitleTarget(model: model, pageID: page.id))
         await proposal.compareTitle(fresh, pair: pair)
         let offered = try #require(proposal.review)
-        try #require(model.addRectangle())
+        groups.groupsByEvent = false
+        groups.beginUndoGrouping()
+        let rectangle = model.addRectangle()
+        groups.endUndoGrouping()
+        groups.groupsByEvent = true
+        try #require(rectangle)
         let intervening = try engine.projectJson()
         await proposal.apply(review: offered)
         #expect(try engine.projectJson() == intervening)
         await proposal.discard()
+
+        // Returning through map review without a page must still let
+        // the user release the single proposal slot.
+        model.selectItems([title])
+        let parked = try #require(ProofTitleTarget(model: model, pageID: page.id))
+        await proposal.compareTitle(parked, pair: pair)
+        try #require(proposal.hasProposal)
+        groups.groupsByEvent = false
+        groups.beginUndoGrouping()
+        let removed = model.removePage(page.id)
+        groups.endUndoGrouping()
+        groups.groupsByEvent = true
+        try #require(removed && model.pages.isEmpty)
+        let reopened = LayoutWorkspaceModel(document: doc)
+        #expect(reopened.titlePreview === proposal)
+        await reopened.titlePreview.discard()
+        #expect(!proposal.hasProposal)
+        groups.undo()
+        try #require(!model.pages.isEmpty)
 
         // New pin from this isolated fixture’s explicit host event. The
         // displayed proposal cannot grant itself permission to change it.
