@@ -35,6 +35,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     private(set) var canvas: MapCanvasViewController?
     let studio = StudioPresentation()
     private var toolControl: NSSegmentedControl?
+    private var hidingMapTools = false
     var activityHost: AgentActivityToolbarHost?
     let activityPopover = NSPopover()
     let composerPresentation = AgentComposerPresentation()
@@ -286,7 +287,11 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         // Its visible overlay already protects that edit. Forcing it into
         // the dock mid-click removes the button and then hides the panel
         // when the command settles. Raw text still needs the retained dock.
-        let needsDock = overlay == .inspector ? inspector.hasPendingFields : inspector.hasPendingEdits
+        // A page name is a document draft registered by the sidebar.
+        // It must never move to another container or force Inspector open.
+        let pageField = focusedPageField
+        let pageRename = pageField?.isDescendant(of: layersHost.view) == true
+        let needsDock = overlay == .inspector || pageRename ? inspector.hasPendingFields : inspector.hasPendingEdits
         var state = MapShellLayout.resolve(windowWidth: window.frame.width,
             inspectorRequested: showsDocks && (catalogInspectorRequest ?? layoutInspectorRequest ?? shellPreferences.inspectorRequested),
             sidebarRequested: showsDocks && shellPreferences.sidebarRequested,
@@ -294,8 +299,9 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         let size = shell.split.view.bounds.size
         let tableVisible = attributeTable?.isCollapsed == false
         let field = composingField
-        let composingInspector = field?.isDescendant(of: inspector.view) == true
-        let composingSidebar = field?.isDescendant(of: layersHost.view) == true
+        let composingInspector = field?.isDescendant(of: inspector.view) == true ||
+            pageField?.isDescendant(of: inspector.view) == true
+        let composingSidebar = field?.isDescendant(of: layersHost.view) == true || pageRename
         // Losing first responder finalizes IME text. Leave that panel in its
         // current container until the composition ends, even at a threshold.
         if composingInspector || composingSidebar {
@@ -311,11 +317,11 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         let reposition = state != layoutState || previousSize != size || previousTableVisible != tableVisible
         previousTableVisible = tableVisible
         if overlay == .layers && !composingSidebar
-            && (inspector.hasPendingEdits || state.sidebarDocked || window.frame.width >= MapShellLayout.sidebarCollapseWidth) {
+            && (inspector.hasPendingEdits || state.sidebarDocked || (!drawingPage && window.frame.width >= MapShellLayout.sidebarCollapseWidth)) {
             overlay = nil
         }
         if overlay == .inspector && !composingInspector
-            && (state.inspectorDocked || window.frame.width >= MapShellLayout.inspectorCollapseWidth) {
+            && (state.inspectorDocked || (!drawingPage && window.frame.width >= MapShellLayout.inspectorCollapseWidth)) {
             overlay = nil
         }
         // Undoing the last character releases the forced dock. Keep the
@@ -357,7 +363,17 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         // The catalog hides the layer list in place: hidden, it is not presented.
         layersContext?.isPresented = (state.sidebarDocked || overlay == .layers) && !isCatalogVisible && !isLayoutVisible && !isProcessingVisible
         inspector.setPresented(state.inspectorDocked || overlay == .inspector)
-        shell.showOverlay(overlay, width: overlay == .layers ? shellPreferences.sidebarWidth : shellPreferences.inspectorWidth)
+        shell.showOverlay(overlay, width: overlay == .layers ? shellPreferences.sidebarWidth : shellPreferences.inspectorWidth,
+                          pages: isLayoutVisible)
+        if let item = window.toolbar?.items.first(where: { $0.itemIdentifier == Self.layersToolbar }) {
+            let title = isLayoutVisible ? "Pages and Items" : "Layers"
+            if item.label != title {
+                item.label = title
+                item.toolTip = title
+                item.view?.setAccessibilityLabel(title)
+                item.view?.toolTip = title
+            }
+        }
         if reposition {
             shell.split.view.layoutSubtreeIfNeeded()
             let total = shell.split.splitView.bounds.width
@@ -445,10 +461,14 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
 
     private func synchronizeBoard() {
         let active = studio.mode == .drawing && !isLayoutVisible && !isProcessingVisible && !isCatalogVisible
-        guard let canvas, active != canvas.board.active else { return }
-        canvas.showBoard(active)
+        guard let canvas else { return }
+        canvas.board.layoutAvailable = isLayoutAvailable
+        if active != canvas.board.active { canvas.showBoard(active) }
         guard let toolbar = window?.toolbar else { return }
-        if active {
+        let hide = active || isLayoutVisible
+        guard hide != hidingMapTools else { return }
+        hidingMapTools = hide
+        if hide {
             if let index = toolbar.items.firstIndex(where: { $0.itemIdentifier == Self.canvasTools }) {
                 toolbar.removeItem(at: index)
             }
@@ -512,8 +532,27 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         applyShellLayout()
     }
     @IBAction func toggleAgentChat(_ sender: Any?) { showAssistant(sender) }
+    private var focusedPageField: NSView? {
+        guard isLayoutVisible, let field = window?.firstResponder as? NSTextView,
+              field.isFieldEditor else { return nil }
+        return (field.delegate as? NSView) ?? field
+    }
+
+    private var drawingPage: Bool { studio.mode == .drawing && isLayoutVisible }
+
+    /// The two panels in Drawing Board float over the page at every width.
+    /// Neither should rewrite the saved Workbench dock requests.
+    private func togglePagePanel(_ panel: MapShellOverlay) {
+        if overlay == panel { dismissOverlay(); return }
+        guard canChangeStudioPresentation() else { return }
+        preparePanelFocusMove()
+        overlay = panel
+        applyShellLayout()
+    }
+
     @IBAction func toggleInspector(_ sender: Any?) {
         guard canPresentInspector() else { return }
+        if drawingPage { togglePagePanel(.inspector); return }
         if studio.mode != .workbench {
             guard switchStudio(to: .workbench) else { return }
             if layoutState.inspectorDocked || overlay == .inspector { return }
@@ -533,6 +572,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     }
     @IBAction func toggleLayersSidebar(_ sender: Any?) {
         guard canMovePanel() else { return }
+        if drawingPage { togglePagePanel(.layers); return }
         if studio.mode != .workbench {
             guard switchStudio(to: .workbench) else { return }
             if isLayersVisible { return }
@@ -553,12 +593,18 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         guard canMovePanel() else { return }
         if overlay == .inspector, inspector?.hasPendingEdits == true { refuse("inspector"); return }
         if overlay == .layers, layersContext?.hasPendingFields == true { refuse("Layers"); return }
+        if overlay == .layers, isLayoutVisible, inspector?.document.pendingEdits.hasPendingEdits == true {
+            refuse("Layout"); return
+        }
         let ownsFocus = (window?.firstResponder as? NSView).map { responder in
             shell.map { responder.isDescendant(of: $0.overlayBody) } ?? false
         } ?? false
         if ownsFocus { preparePanelFocusMove() }
         overlay = nil; clearRefusal(); applyShellLayout()
-        if ownsFocus { window?.makeFirstResponder(canvas?.view) }
+        if ownsFocus || (isLayoutVisible && window?.firstResponder === window) {
+            if isLayoutVisible { layoutWorkspace?.model.focusPageCanvas?() }
+            else { window?.makeFirstResponder(canvas?.view) }
+        }
     }
     override func cancelOperation(_ sender: Any?) {
         // Field composition/menu/drag gets first refusal via the responder
@@ -823,7 +869,8 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         if item.action == #selector(applyAssistantProposal(_:)) { return acceptsAssistantProposalShortcut && inspector?.document.proposalModel.canApply == true }
         if item.action == #selector(toggleAssistantComparison(_:)) { return acceptsAssistantProposalShortcut && inspector?.document.proposalModel.hasComparison == true && inspector?.document.proposalModel.isBusy == false }
         if item.action == #selector(showSymbols(_:)) || item.action == #selector(showTextStyles(_:)) { return isLayoutAvailable && window?.attachedSheet == nil }
-        if item.action == #selector(addLegend(_:)) { return canAddLegend }
+        if item.action == #selector(addLegend(_:)) || item.action == #selector(addScaleBar(_:))
+            || item.action == #selector(addNorthArrow(_:)) { return canAddLegend }
         if item.action == #selector(addMapFrame(_:)) { return canAddMapFrame }
         if item.action == #selector(toggleLayoutSnapping(_:)) {
             item.state = layoutWorkspace?.model.snapping == true ? .on : .off
@@ -834,7 +881,8 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         if item.action == #selector(goToPlace(_:)) { return !isLayoutVisible && !isProcessingVisible }
         if item.action == #selector(insertFireFinder(_:)) { return canAddMapFrame }
         if item.action == #selector(transformAndAlignArtwork(_:)) {
-            return canAddMapFrame && layoutWorkspace?.model.selection.isEmpty == false
+            return canAddMapFrame && layoutWorkspace?.model.canOpenPrecision == true
+                && layoutWorkspace?.model.selection.isEmpty == false
         }
         if item.action == #selector(addLocatorFrame(_:)) { return canAddLocatorFrame }
         if item.action == #selector(editMapContents(_:)) { return canEditMapContents }
@@ -847,7 +895,10 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
             #selector(showHistory(_:)): .history, #selector(showAssistant(_:)): .assistant]
         if let tab = item.action.flatMap({ tabs[$0] }) { item.state = inspector?.selectedTab == tab ? .on : .off }
         else if item.action == #selector(toggleInspector(_:)) { item.state = layoutState.inspectorDocked || overlay == .inspector ? .on : .off }
-        else if item.action == #selector(toggleLayersSidebar(_:)) { item.state = isLayersVisible ? .on : .off }
+        else if item.action == #selector(toggleLayersSidebar(_:)) {
+            item.title = isLayoutVisible ? "Toggle Pages and Items" : "Toggle Layers Sidebar"
+            item.state = isLayersVisible ? .on : .off
+        }
         else if item.action == #selector(toggleAttributeTable(_:)) { item.state = attributeTable?.isCollapsed == false ? .on : .off }
         else if item.action == #selector(toggleProcessing(_:)) { item.state = isProcessingVisible ? .on : .off }
         else if item.action == #selector(toggleCatalog(_:)) { item.state = isCatalogVisible ? .on : .off }

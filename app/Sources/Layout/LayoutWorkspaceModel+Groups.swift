@@ -30,6 +30,7 @@ extension LayoutWorkspaceModel {
         guard pageItems.contains(where: { $0.id == id && $0.kind == .group }) else { return }
         drag = nil
         isolatedGroupID = id
+        expandedItemGroups.insert(id)
         selectItems([])
     }
 
@@ -59,14 +60,14 @@ extension LayoutWorkspaceModel {
     /// Group can run: one or more selected items that share a parent.
     var canGroup: Bool {
         let items = selection.items
-        guard let first = items.first, drag == nil else { return false }
+        guard let first = items.first, canOpenPrecision else { return false }
         return items.allSatisfy { $0.parentID == first.parentID }
     }
 
     /// Ungroup can run: one selected group (one engine step, so one undo
     /// step that is never half done).
     var canUngroup: Bool {
-        drag == nil && selection.items.count { $0.kind == .group } == 1
+        canOpenPrecision && selection.items.count == 1 && selection.items.first?.kind == .group
     }
 
     /// ⌘G: the selected items into a new group, one undo step; the group
@@ -79,7 +80,7 @@ extension LayoutWorkspaceModel {
     /// `ids` into a new group, one undo step "Group".
     @discardableResult
     func group(_ ids: [String]) -> Bool {
-        guard !ids.isEmpty else { return false }
+        guard !ids.isEmpty, canOpenPrecision else { return false }
         var groupID: String?
         let changed = engineEdit("Group") { engine in
             let record = try engine.artGroup(artIds: ids, name: nil)
