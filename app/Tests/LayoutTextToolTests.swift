@@ -87,6 +87,25 @@ struct LayoutTextToolTests {
         #expect(try f.kind(item.id)["content"] as? String == "Larkspur Peaks")
     }
 
+    @Test func unchangedTitleContinuesEditingOnlyAcrossASharedHistoryFork() throws {
+        let f = try fixture()
+        defer { f.document.close() }
+        let title = try f.start()
+        let caret = NSRange(location: 0, length: 0)
+        f.model.updateText(title, content: "Before", composing: false, selected: caret)
+        #expect(f.step { f.model.canvasEscape() })
+        let item = try #require(f.model.selection.items.first)
+        #expect(f.model.chooseTool(.select))
+        #expect(f.model.canvasDoubleClick(at: f.geometry.viewPoint(CGPoint(x: item.bounds.midX, y: item.bounds.midY))))
+        let edit = try #require(f.model.textDraft)
+        #expect(!edit.changed && !f.document.hasRegisteredDrafts)
+        let copy = try f.document.engine.preparePackageWrite().withNewDocumentIdentity()
+        #expect(f.document.engine.adoptDocumentIdentity(contents: copy))
+        f.model.updateText(edit, content: "After", composing: false, selected: caret)
+        try f.step { try f.document.flushPendingDocumentEdits() }
+        #expect(try f.kind(item.id)["content"] as? String == "After")
+    }
+
     @Test func areaCompositionRefusesSaveUntilAcceptedAndOneCommandRetainsFrame() async throws {
         let f = try fixture()
         defer { f.document.close() }
