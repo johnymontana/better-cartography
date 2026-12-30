@@ -41,6 +41,89 @@ struct NativeDocumentHistoryTests {
         manager.endUndoGrouping()
     }
 
+    @Test func studioHistorySeparatesWhoChangedWhichLayerFromTheTranscript() throws {
+        let (document, layer, directory) = try fixture()
+        let other = MapDocument()
+        defer { document.close(); other.close(); try? FileManager.default.removeItem(at: directory) }
+        let manager = try #require(document.undoManager)
+        try manualOpacity(document, layer: layer.id, opacity: 0.9)
+        #expect(try agentOpacity(document, layer: layer.id, opacity: 0.4, key: "studio-opacity").tag == "success")
+        document.consumeNativeHistory()
+        let history = document.inspectorHistory
+        let applied = try #require(history.rows.last)
+        #expect(applied.actor == "Assistant" && applied.action == "Applied")
+        // A direct controlled capability is not a tagged transaction.
+        // The operation must be the receipt label, never an inferred ID.
+        #expect(applied.operationID == nil && applied.label == "Change opacity")
+        #expect(applied.targets.map(\.name) == [layer.name])
+        #expect(applied.targets.first?.id == layer.id)
+        #expect(history.rows.dropLast().last?.actor == "You")
+        #expect(other.inspectorHistory.rows.isEmpty)
+        manager.undo()
+        document.consumeNativeHistory()
+        #expect(history.rows.last?.action == "Undid")
+        #expect(history.rows.last?.actor == "You")
+        #expect(history.rows.last?.targets.map(\.id) == applied.targets.map(\.id))
+        manager.redo()
+        document.consumeNativeHistory()
+        #expect(history.rows.last?.action == "Redid")
+        #expect(history.rows.last?.revision == document.engine.revision())
+        history.reset()
+        #expect(history.rows.isEmpty && manager.canUndo)
+    }
+
+    @Test func studioHistoryFreezesOnlyTheMatchingReleaseAndName() throws {
+        let (doc, layer, directory) = try fixture()
+        defer { doc.close(); try? FileManager.default.removeItem(at: directory) }
+        func snapshot(_ name: String, _ release: String) -> LayerSummary {
+            var row = layer
+            row.name = name
+            row.source = LayerSourceSummary(providerId: "usgs", providerName: "USGS", datasetId: "hydro",
+                releaseId: release, retrievedOn: "2026-01-01", attribution: nil, completeness: "complete")
+            return row
+        }
+        let before = snapshot("River", "A")
+        let after = snapshot("Rivers", "B")
+        let receipt = NativeHistoryReceipt(documentId: "map", incarnationId: "session", sequence: 1,
+            revision: 7, origin: .manual, kind: .apply, label: "Refresh layer", operationId: nil,
+            document: [], layers: [.init(id: layer.id, revision: 7, facets: [.data])],
+            stackChange: .added, stepId: nil, undoDepth: 1, redoDepth: 0, integrityFailure: false)
+        let history = MapHistoryPresentation()
+        history.append(receipt, layers: [before])
+        history.resolve(revision: 6, layers: [before])
+        #expect(history.rows.first?.targets.first?.source == nil)
+        history.resolve(revision: 7, layers: [after])
+        history.resolve(revision: 8, layers: [before])
+        let retained = try #require(history.rows.first?.targets.first)
+        #expect(retained.name == "Rivers" && retained.source == "USGS · B")
+        history.reset()
+        history.append(receipt, layers: [])
+        history.resolve(revision: 7, layers: [after])
+        history.resolve(revision: 8, layers: [before])
+        #expect(history.rows.first?.targets.first == retained)
+        history.reset()
+        history.append(receipt, layers: [before])
+        history.resolve(revision: 8, layers: [after])
+        #expect(history.rows.first?.targets.first?.source == nil)
+    }
+
+    @Test func studioHistoryBoundsSessionAndNeverMislabelsMissingTargets() throws {
+        let history = MapHistoryPresentation()
+        for sequence in 1...201 {
+            let receipt = NativeHistoryReceipt(documentId: "first", incarnationId: "session",
+                sequence: UInt64(sequence), revision: UInt64(sequence), origin: .cli, kind: .apply,
+                label: "Change style", operationId: nil, document: [],
+                layers: [.init(id: "gone", revision: 7, facets: [.style])], stackChange: .added,
+                stepId: nil, undoDepth: 0, redoDepth: 0, integrityFailure: false)
+            history.append(receipt, layers: [])
+            history.append(receipt, layers: [])
+        }
+        #expect(history.rows.count == 200 && history.rows.first?.revision == 2)
+        #expect(history.rows.last?.actor == "CLI")
+        #expect(history.rows.last?.targets.first?.name == "Unavailable layer")
+        #expect(history.rows.last?.operationID == nil)
+    }
+
     @Test func nativeAgentNativeEditsHaveThreeChronologicalUndoUnitsAndActualDirtyState() throws {
         let (document, layer, directory) = try fixture()
         let other = MapDocument()
