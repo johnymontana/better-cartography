@@ -27,6 +27,11 @@ final class TetonsSmokeTests: XCTestCase {
     // Each group owns its documents. Run serially, in any order, with a
     // separate XCTest time allowance and the same private evidence folder.
     @MainActor
+    func testCatalogCoverage() async throws {
+        try await exercise("Catalog coverage") { try await $0.reviewCatalogCoverage() }
+    }
+
+    @MainActor
     func testWorkflowReliefAndLayout() async throws {
         try await exercise("Relief and layout") { try await $0.reviewReliefAndLayout() }
     }
@@ -379,6 +384,100 @@ struct Journey {
         try await wait("Connections sheet did not close") { window.attachedSheet == nil }
     }
 
+    func reviewCatalogCoverage() async throws {
+        // Open the sample in Catalog before displaying its window. Keep the
+        // workspace mounted and finish each area's read-only preview before
+        // changing the area. Concurrent map and proof renders share a budget.
+        let sample = try await BundledSampleLoader.makeDocument()
+        defer { sample.close() }
+        NSDocumentController.shared.addDocument(sample)
+        sample.makeWindowControllers()
+        let window = try XCTUnwrap(sample.windowForSheet)
+        let controller = try XCTUnwrap(window.windowController as? MapWindowController)
+        let preview = try XCTUnwrap(controller.catalogWorkspace?.preview)
+        controller.showCatalog()
+        XCTAssertTrue(controller.isCatalogVisible)
+        window.setContentSize(NSSize(width: 1440, height: 960))
+        sample.showWindows()
+        window.makeKeyAndOrderFront(nil)
+        do {
+            // Inspect a real bundled product with no live provider contact.
+            let beforeRegistry = sample.engine.revision()
+            let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
+            let product = "overture.buildings"
+            catalog.select(product)
+            try await wait("Catalog source details") { catalog.descriptor?.id == product && catalog.plan != nil }
+            let health = try CatalogRegistryReview.decode(sample.engine.catalogRegistryStatus(datasetId: product))
+            XCTAssertEqual(health.active.identity.product, product)
+            XCTAssertEqual(sample.engine.revision(), beforeRegistry)
+            let details = try XCTUnwrap(controller.catalogWorkspace?.center.view)
+            do {
+                try await wait("Source Health did not expose Check for Updates", timeout: .seconds(30)) {
+                    details.layoutSubtreeIfNeeded()
+                    return hasHealthButton(in: details, window: window)
+                }
+            } catch {
+                try capture(window, "catalog-health-failure")
+                throw error
+            }
+            await preview.settle()
+            try capture(window, "catalog-health")
+        }
+
+        do {
+            // Catalog reads bundled metadata only. Review an old Buildings request
+            // without starting a network job or changing the sample document.
+            let prior = sample.engine.revision()
+            let candidate = try CatalogJSON.decode(CatalogProposalValue.self, from: sample.engine.catalogPropose(
+                requestJson: #"{"text":"Get buildings from 2026-09-23.1 here","area":{"kind":"typed_bounds","bounds":{"west":13.39,"south":52.51,"east":13.40,"north":52.52}}}"#))
+            let buildings = try XCTUnwrap(candidate.candidates.first)
+            let review = try XCTUnwrap(buildings.releaseReview)
+            let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
+            CatalogPlanProposal.apply(candidate, to: catalog)
+            try await wait("Overture replacement plan") {
+                catalog.plan?.planId == buildings.planId && catalog.plan?.release.id == review.replacement
+            }
+            guard catalog.plan?.acquirable == true, sample.engine.revision() == prior else {
+                throw Failure("The replacement plan was unavailable or changed the map")
+            }
+            try await Task.sleep(for: .milliseconds(500))
+            await preview.settle()
+            try capture(window, "catalog-overture")
+            // Restore the Tetons extent before searching for independent DEM coverage.
+            catalog.select(nil)
+            catalog.chooseArea(.mapExtent)
+            await catalog.settle()
+            await preview.settle()
+        }
+
+        do {
+            // #1140, board 04. The mounted workspace interprets without a model.
+            let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
+            catalog.interpreter = nil
+            let beforeSearch = sample.engine.revision()
+            XCTAssertTrue(controller.showCatalog(query: "1 m DEM"))
+            await catalog.settleInterpretation()
+            let first = try XCTUnwrap(catalog.visibleHits.first)
+            XCTAssertEqual(first.datasetId, "usgs.3dep-1m")
+            XCTAssertEqual(first.listing, "blocked")
+            catalog.select(first.datasetId)
+            await catalog.settle()
+            XCTAssertEqual(catalog.plan?.datasetId, first.datasetId)
+            XCTAssertEqual(catalog.plan?.area.kind, .mapExtent)
+            XCTAssertEqual(catalog.plan?.acquirable, false)
+            XCTAssertEqual(sample.engine.revision(), beforeSearch)
+            try await wait("Catalog coverage map", timeout: .seconds(300)) { preview.image != nil || preview.error != nil }
+            XCTAssertNil(preview.error)
+            _ = try XCTUnwrap(preview.image)
+            try await Task.sleep(for: .milliseconds(250))
+            try capture(window, "catalog-search")
+            try await verifyOfflineCatalogPaging(sample)
+            try await compareElevation(sample, controller: controller, window: window)
+        }
+
+        try await inspectConnections(sample, window)
+    }
+
     func run() async throws {
         guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
               NSApp.delegate is AppDelegate, NSDocumentController.shared.documents.isEmpty else {
@@ -416,100 +515,9 @@ struct Journey {
         try await studioRoundTrip(sample, controller: controller, window: window)
         try await rendered(sample, "sample", terrainIDs: [relief.id])
 
-        do {
-            // Inspect a real bundled product with no live provider contact.
-            let beforeRegistry = sample.engine.revision()
-            // Leave room for the sidebar, detail and plan in the capture.
-            let healthFrame = window.frame
-            window.setContentSize(NSSize(width: 1440, height: 960))
-            controller.showCatalog()
-            let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
-            let product = "overture.buildings"
-            catalog.select(product)
-            try await wait("Catalog source details") { catalog.descriptor?.id == product && catalog.plan != nil }
-            let health = try CatalogRegistryReview.decode(sample.engine.catalogRegistryStatus(datasetId: product))
-            XCTAssertEqual(health.active.identity.product, product)
-            XCTAssertEqual(sample.engine.revision(), beforeRegistry)
-            let details = try XCTUnwrap(controller.catalogWorkspace?.center.view)
-            do {
-                try await wait("Source Health did not expose Check for Updates", timeout: .seconds(30)) {
-                    details.layoutSubtreeIfNeeded()
-                    return hasHealthButton(in: details, window: window)
-                }
-            } catch {
-                try capture(window, "catalog-health-failure")
-                throw error
-            }
-            try capture(window, "catalog-health")
-            controller.showMap()
-            window.setFrame(healthFrame, display: true)
-        }
-
-        do {
-            // Catalog reads bundled metadata only. Review an old Buildings request
-            // without starting a network job or changing the sample document.
-            let prior = sample.engine.revision()
-            let candidate = try CatalogJSON.decode(CatalogProposalValue.self, from: sample.engine.catalogPropose(
-                requestJson: #"{"text":"Get buildings from 2026-09-23.1 here","area":{"kind":"typed_bounds","bounds":{"west":13.39,"south":52.51,"east":13.40,"north":52.52}}}"#))
-            let buildings = try XCTUnwrap(candidate.candidates.first)
-            let review = try XCTUnwrap(buildings.releaseReview)
-            // Leave room for the sidebar, detail and plan in the capture.
-            let overtureFrame = window.frame
-            window.setContentSize(NSSize(width: 1440, height: 960))
-            controller.showCatalog()
-            let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
-            CatalogPlanProposal.apply(candidate, to: catalog)
-            try await wait("Overture replacement plan") {
-                catalog.plan?.planId == buildings.planId && catalog.plan?.release.id == review.replacement
-            }
-            guard catalog.plan?.acquirable == true, sample.engine.revision() == prior else {
-                throw Failure("The replacement plan was unavailable or changed the map")
-            }
-            try await Task.sleep(for: .milliseconds(500))
-            try capture(window, "catalog-overture")
-            // Restore the Tetons extent before searching for independent DEM coverage.
-            catalog.select(nil)
-            catalog.chooseArea(.mapExtent)
-            await catalog.settle()
-            controller.showMap()
-            window.setFrame(overtureFrame, display: true)
-        }
-
-        do {
-            // #1140, board 04. The mounted workspace interprets without a model.
-            let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
-            catalog.interpreter = nil
-            let beforeSearch = sample.engine.revision()
-            // Leave room for the sidebar, detail and plan in the capture.
-            let searchFrame = window.frame
-            window.setContentSize(NSSize(width: 1440, height: 960))
-            XCTAssertTrue(controller.showCatalog(query: "1 m DEM"))
-            await catalog.settleInterpretation()
-            let first = try XCTUnwrap(catalog.visibleHits.first)
-            XCTAssertEqual(first.datasetId, "usgs.3dep-1m")
-            XCTAssertEqual(first.listing, "blocked")
-            catalog.select(first.datasetId)
-            await catalog.settle()
-            XCTAssertEqual(catalog.plan?.datasetId, first.datasetId)
-            XCTAssertEqual(catalog.plan?.area.kind, .mapExtent)
-            XCTAssertEqual(catalog.plan?.acquirable, false)
-            XCTAssertEqual(sample.engine.revision(), beforeSearch)
-            let coverage = try XCTUnwrap(controller.catalogWorkspace?.preview)
-            try await wait("Catalog coverage map") { coverage.image != nil || coverage.error != nil }
-            XCTAssertNil(coverage.error)
-            _ = try XCTUnwrap(coverage.image)
-            try await Task.sleep(for: .milliseconds(250))
-            try capture(window, "catalog-search")
-            try await verifyOfflineCatalogPaging(sample)
-            try await compareElevation(sample, controller: controller, window: window)
-            controller.showMap()
-            window.setFrame(searchFrame, display: true)
-        }
-
-        try await inspectConnections(sample, window)
-
         // Run and Add are the bound actions of the visible surface recipe.
         sample.state.selectedLayerIDs = [relief.id]
+        try await focusForMenu(window)
         try menu("View", "Geoprocessing")
         let workspace = try XCTUnwrap(controller.processingWorkspace)
         let model = workspace.surface
@@ -2591,6 +2599,11 @@ private extension Journey {
         try await Task.sleep(for: .milliseconds(250))
         let before = engine.revision()
         let extent = engine.viewExtent()
+        // Studio leaves the layer filter focused when the inspector appears.
+        // Use a real canvas responder so the text editor cannot consume zoom.
+        guard window.makeFirstResponder(canvas.view), controller.allowsViewportCommand else {
+            throw Failure("The map canvas did not accept focus for the river zoom")
+        }
         try nativeEdit(document) { canvas.zoomOut(nil) }
         try await wait("Zoom beyond the visible river scale") { UInt64(document.state.revision) == before + 1 }
         XCTAssertNotEqual(engine.viewExtent(), extent)
