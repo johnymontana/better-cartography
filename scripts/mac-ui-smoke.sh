@@ -113,12 +113,6 @@ done
 [[ -s "$root/ogc-address" ]] || { echo "Add Source fixture failed to start."; exit 1; }
 [[ -s "$root/stac-port" ]] || { echo "Connected STAC fixture failed to start."; exit 1; }
 result="$root/Smoke.xcresult"
-xcodebuild test -project BetterCartographySmoke.xcodeproj -scheme MacSmoke \
-  -configuration Debug -destination 'platform=macOS' -derivedDataPath build \
-  -resultBundlePath "$result" -parallel-testing-enabled NO \
-  -test-timeouts-enabled YES -default-test-execution-time-allowance 1500 \
-  CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES \
-  CARTO_SMOKE_ROOT="$root" CARTO_SMOKE_ID="$(uuidgen)" || status=$?
 
 # Score complete samples even if a different test, the result tool or a
 # capture check failed. The diagnostic report must not mask that failure.
@@ -130,6 +124,43 @@ fail_smoke() {
   fi
   exit "$code"
 }
+
+# XCTest lives inside the app. Complete Stop in a separate host, keeping
+# the same signed build, private journal and loopback server for Resume.
+smoke_id=$(uuidgen)
+settings=(
+  -project BetterCartographySmoke.xcodeproj -scheme MacSmoke
+  -configuration Debug -destination 'platform=macOS' -derivedDataPath build
+  -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 1500
+  CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES
+  CARTO_SMOKE_ROOT="$root" CARTO_SMOKE_ID="$smoke_id"
+)
+stop_result="$root/Stop.xcresult"
+printf 'stop\n' > "$root/transfer-phase"
+xcodebuild test -only-testing:MacSmokeTests/CatalogTransferSmoke/testStopReopenResumeAndPrepareOffline \
+  -resultBundlePath "$stop_result" "${settings[@]}" || fail_smoke "$?"
+[[ -d "$stop_result" ]] || { echo "Missing Stop result bundle."; fail_smoke 1; }
+xcrun xcresulttool get test-results summary --path "$stop_result" > "$root/stop-summary.json" ||
+  fail_smoke "$?"
+python3 - "$root" <<'PY' || fail_smoke "$?"
+import json
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+stop = json.loads((root / "stop-summary.json").read_text())
+if (stop.get("result") != "Passed" or stop.get("passedTests") != 1
+        or stop.get("failedTests") != 0 or stop.get("skippedTests") != 0
+        or stop.get("totalTestCount") != 1 or stop.get("expectedFailures") != 0):
+    sys.exit("Expected exactly one passed Stop test with no failures or skips")
+paused = root / "transfer-paused.json"
+if paused.is_symlink() or not paused.is_file() or not paused.stat().st_size or (root / "transfer-resumed").exists():
+    sys.exit("Expected a fresh paused transfer before relaunch")
+PY
+
+unset status
+printf 'resume\n' > "$root/transfer-phase"
+xcodebuild test-without-building -resultBundlePath "$result" "${settings[@]}" || status=$?
 
 # A build error, crash before launch, skipped test, empty test plan, or missing
 # capture must not look green. Do not publish the bundle, package or QA stores.
@@ -150,6 +181,9 @@ import sys
 import xml.etree.ElementTree as ET
 
 evidence = Path(sys.argv[1])
+resumed = evidence.parent / "transfer-resumed"
+if resumed.is_symlink() or not resumed.is_file() or resumed.read_bytes() != b"ok":
+    sys.exit("Missing transfer verification after relaunch")
 # Terrain tiles also have clipping paths. Verify actual vector geometry
 # inside a named sample layer, separately from an embedded relief raster.
 def visible_art(node, layer=None):
@@ -224,3 +258,4 @@ if (evidence.parent / "liechtenstein-260101.osm.pbf").exists():
     require_capture("catalog-osm-pinned-add.png")
 PY
 python3 ../scripts/catalog/replay.py --native "$evidence" --output "$evidence/catalog-report"
+echo "Verified Catalog transfer recovery across two app launches." | tee -a "$evidence/smoke.log"

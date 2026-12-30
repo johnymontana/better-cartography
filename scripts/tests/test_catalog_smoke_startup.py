@@ -1,5 +1,6 @@
 """Exercise the actual startup failure path without Xcode or a network."""
 
+import json
 import runpy
 import socket
 import socketserver
@@ -95,3 +96,98 @@ sleep 20 &
                                     capture_output=True, text=True, timeout=5)
             self.assertEqual(result.returncode, 1)
             self.assertIn("Add Source fixture exited before launch (status 21)", result.stderr)
+
+    def run_transfer(self, fault="", stop=None, full=None):
+        script = (Path(__file__).resolve().parents[1] / "mac-ui-smoke.sh").read_text()
+        # Run both real result gates. Omit unrelated SVG and PNG checks.
+        launch = (script[script.index('result="$root/Smoke.xcresult"'):script.index("# Terrain tiles")]
+                  + script[script.index("summary = json.loads("):script.index("def require_capture")]
+                  + script[script.rindex("\nPY\n"):])
+        command = r'''set -euo pipefail
+root=$1
+evidence=$root/evidence
+fault=$2
+status=0
+uuidgen() { echo "smoke-id"; }
+xcodebuild() {
+  local phase
+  phase=$(cat "$root/transfer-phase")
+  [[ ! -e "$root/$phase.args" ]] || return 20
+  printf '%s\n' "$@" > "$root/$phase.args"
+  if [[ $phase == stop ]]; then
+    [[ $fault != stop-build ]] || return 21
+    mkdir "$root/Stop.xcresult"
+    [[ $fault != missing ]] || return 0
+    printf '{}' > "$root/transfer-paused.json"
+    if [[ $fault == empty ]]; then : > "$root/transfer-paused.json"; fi
+    if [[ $fault == early ]]; then printf ok > "$root/transfer-resumed"; fi
+  else
+    [[ $fault != no-bundle ]] || return 0
+    mkdir "$root/Smoke.xcresult"
+    [[ $fault != resume-build ]] || return 22
+    [[ $fault != absent ]] || return 0
+    if [[ $fault == wrong ]]; then printf no; else printf ok; fi > "$root/transfer-resumed"
+  fi
+}
+xcrun() {
+  [[ "$1 $2 $3 $4 $5" == "xcresulttool get test-results summary --path" ]] || return 23
+  [[ $fault != stop-tool && ! ($fault == resume-tool && $6 == */Smoke.xcresult) ]] || return 24
+  cat "${6%.xcresult}.json"
+}
+python3() {
+  if [[ $1 == ../scripts/catalog/replay.py ]]; then
+    [[ $fault != report ]] || return 25
+  else
+    command python3 "$@"
+  fi
+}
+''' + launch
+        with tempfile.TemporaryDirectory(prefix="smoke launch ") as directory:
+            root = Path(directory)
+            (root / "evidence").mkdir()
+            for name, count, overrides in [("Stop", 1, stop), ("Smoke", 26, full)]:
+                data = dict(result="Passed", totalTestCount=count, expectedFailures=0,
+                            passedTests=count, failedTests=0, skippedTests=0)
+                data.update(overrides or {})
+                (root / f"{name}.json").write_text(json.dumps(data))
+            run = subprocess.run(["bash", "-c", command, "smoke", directory, fault],
+                                 capture_output=True, text=True, timeout=5)
+            calls = {p.stem: p.read_text().splitlines() for p in root.glob("*.args")}
+            log = root / "evidence/smoke.log"
+            return run, calls, log.read_text() if log.exists() else "", directory
+
+    def test_transfer_relaunches_same_build_and_runs_unfiltered_suite(self):
+        run, calls, log, root = self.run_transfer()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        settings = calls["stop"][4:]
+        self.assertIn(f"CARTO_SMOKE_ROOT={root}", settings)
+        self.assertIn("CARTO_SMOKE_ID=smoke-id", settings)
+        self.assertFalse(any("only-testing" in arg or "skip-testing" in arg for arg in settings))
+        self.assertEqual(calls["stop"][:4], [
+            "test", "-only-testing:MacSmokeTests/CatalogTransferSmoke/testStopReopenResumeAndPrepareOffline",
+            "-resultBundlePath", f"{root}/Stop.xcresult"])
+        self.assertEqual(calls["resume"], ["test-without-building", "-resultBundlePath",
+                                           f"{root}/Smoke.xcresult", *settings])
+        self.assertIn("two app launches", log)
+
+    def test_relaunch_requires_one_stop_and_a_fresh_handoff(self):
+        for fault in ["stop-build", "stop-tool", "missing", "empty", "early",
+                      {"passedTests": 0}, {"passedTests": 2}, {"failedTests": 1},
+                      {"expectedFailures": 1}, {"totalTestCount": 2},
+                      {"skippedTests": 1}, {"result": "Failed"}]:
+            with self.subTest(fault=fault):
+                args = {"stop": fault} if isinstance(fault, dict) else {"fault": fault}
+                run, calls, log, _ = self.run_transfer(**args)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertEqual(set(calls), {"stop"})
+                self.assertNotIn("two app launches", log)
+
+    def test_relaunch_requires_completed_resume_and_full_results(self):
+        for fault in ["resume-build", "resume-tool", "no-bundle", "absent", "wrong", "report",
+                      {"passedTests": 25}, {"skippedTests": 1}]:
+            with self.subTest(fault=fault):
+                args = {"full": fault} if isinstance(fault, dict) else {"fault": fault}
+                run, calls, log, _ = self.run_transfer(**args)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertEqual(set(calls), {"stop", "resume"})
+                self.assertNotIn("two app launches", log)
