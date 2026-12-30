@@ -407,9 +407,47 @@ impl<'a> StacClient<'a> {
         let max_items = q.max_items.clamp(1, MAX_SEARCH_ITEMS) as usize;
         let max_pages = q.max_pages.clamp(1, MAX_SEARCH_PAGES) as usize;
         match self.mode {
-            StacMode::Api => self.search_api(q, limit, max_items, max_pages, keep_earlier),
+            StacMode::Api => {
+                let mut result = self.search_api(q, limit, max_items, max_pages, keep_earlier)?;
+                // Servers can ignore datetime, including on a continuation.
+                // Count raw pages and features against the caps before filtering.
+                if let Some(filter) = &q.datetime {
+                    result.items.retain(|item| {
+                        let when = item
+                            .get("properties")
+                            .and_then(|p| p.get("datetime"))
+                            .and_then(Value::as_str);
+                        carto_catalog::datetime_matches(filter, when)
+                    });
+                }
+                Ok(result)
+            }
             StacMode::Static => self.search_static(q, max_items),
         }
+    }
+
+    /// Reject the whole page before appending any of its scenes. A picker
+    /// may retain earlier pages for review, never a partial malformed page.
+    fn search_page(
+        &mut self,
+        at: &str,
+    ) -> Result<(Object, Vec<Value>, HttpResponse), ServiceFault> {
+        let (mut page, response) = self.get(at)?;
+        let malformed = || ServiceFault::Malformed {
+            location: without_query(at),
+            what: "a search page with missing or invalid features".into(),
+        };
+        let Some(Value::Array(features)) = page.remove("features") else {
+            return Err(malformed());
+        };
+        if features.iter().any(|v| !v.is_object())
+            || page
+                .get("numberReturned")
+                .is_some_and(|n| n.as_u64() != Some(features.len() as u64))
+        {
+            return Err(malformed());
+        }
+        Ok((page, features, response))
     }
 
     fn search_api(
@@ -457,7 +495,7 @@ impl<'a> StacClient<'a> {
                 ));
                 break;
             }
-            let (page, response) = match self.get(&at) {
+            let (page, features, response) = match self.search_page(&at) {
                 Ok(v) => v,
                 Err(ServiceFault::Session(SessionError::Cancelled)) => {
                     return Err(ServiceFault::Session(SessionError::Cancelled));
@@ -478,25 +516,34 @@ impl<'a> StacClient<'a> {
                     .and_then(Value::as_u64)
                     .or_else(|| page.get("context")?.get("matched")?.as_u64());
             }
-            let features = page
-                .get("features")
-                .and_then(Value::as_array)
-                .ok_or_else(|| ServiceFault::Malformed {
-                    location: without_query(&at),
-                    what: "a search page without features".into(),
-                })?;
-            for item in features.iter().filter_map(Value::as_object) {
+            for feature in features {
                 if out.items.len() >= max_items {
                     out.truncated = Some(format!(
                         "stopped at {max_items} items, the most this build reads"
                     ));
                     return Ok(out);
                 }
-                out.items.push(item.clone());
+                if let Value::Object(item) = feature {
+                    out.items.push(item);
+                }
             }
             let Some(link) = links(&page, "next").into_iter().next() else {
+                if let Some(total) = out.matched
+                    && total > out.items.len() as u64
+                {
+                    out.truncated = Some(format!(
+                        "The service returned {} of {total} scenes without a next link. Retry Find Scenes or narrow the dates.",
+                        out.items.len()
+                    ));
+                }
                 break;
             };
+            if out.items.len() >= max_items {
+                out.truncated = Some(format!(
+                    "stopped at {max_items} items, the most this build reads"
+                ));
+                break;
+            }
             let method = link.get("method").and_then(Value::as_str).unwrap_or("GET");
             if !method.eq_ignore_ascii_case("GET") || link.contains_key("body") {
                 out.truncated = Some(format!(
@@ -2124,7 +2171,12 @@ impl crate::Session {
     /// Keep `search` as the dataset's latest (a later plan naming its
     /// scenes pins their identity from it). Short, under the lock; nothing
     /// reaches the document.
-    pub fn catalog_add_scene_search(&mut self, search: SceneSearch) {
+    pub fn catalog_add_scene_search(&mut self, mut search: SceneSearch) {
+        // A serializable metadata result cannot attest to a local mask read.
+        // Only finish_scene_read can establish coverage for this generation.
+        for candidate in &mut search.candidates {
+            candidate.coverage = None;
+        }
         self.scene_searches.insert(
             search.dataset_id.clone(),
             CachedSceneSearch {
@@ -2281,9 +2333,9 @@ impl crate::Session {
         })
     }
 
-    /// A saved plan can claim a preview, but cannot establish one. A matching
-    /// fresh read restores the same identities for Resume. Reject a removed
-    /// key too, including a mosaic that mixes reviewed and unknown items.
+    /// A saved plan can claim a preview or mask read, but cannot establish one.
+    /// A matching fresh read restores the same identities for Resume. Reject a
+    /// removed RGB key too, including a mosaic with some unreviewed scenes.
     pub(crate) fn check_scene_previews(
         &self,
         plan: &carto_catalog::AcquisitionPlan,
@@ -2299,6 +2351,10 @@ impl crate::Session {
             .selection
             .as_ref()
             .is_some_and(|s| !s.preview_keys.is_empty());
+        let mask_claimed = imagery
+            .selection
+            .as_ref()
+            .is_some_and(|s| s.scenes.iter().any(|scene| scene.coverage.is_some()));
         let reviewed = self
             .scene_searches
             .get(&plan.dataset_id)
@@ -2309,18 +2365,21 @@ impl crate::Session {
                     .any(|id| cache.previews.contains_key(id))
                     && cache.search.area_key == area_key(&plan.area)
             });
-        if !claimed && !reviewed {
+        if !claimed && !reviewed && !mask_claimed {
             return Ok(());
         }
-        if !reviewed
-            || !claimed
+        if reviewed != claimed
             || self.scene_selection(&plan.dataset_id, &imagery.scenes, &plan.area)
                 != imagery.selection
         {
             return Err(invalid(
                 "/service_options/imagery/selection",
                 "stale",
-                "The RGB preview changed or expired. Find scenes, preview the chosen bands and review the plan again.",
+                if mask_claimed {
+                    "The scene evidence changed or expired. Find scenes, use Check Mask and review the plan again."
+                } else {
+                    "The RGB preview changed or expired. Find scenes, preview the chosen bands and review the plan again."
+                },
             ));
         }
         Ok(())
