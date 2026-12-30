@@ -286,6 +286,23 @@ extension LayoutWorkspaceModel {
         return changed
     }
 
+    /// Use the same admitted, revision-checked transform as a pointer gesture.
+    /// Set is in page space. The engine converts it back through parent groups.
+    func fitImage(_ image: LayoutImageRecord, origin: LayoutGestureOrigin) -> Bool {
+        guard let current = gestureOrigin(), current.pageID == origin.pageID,
+              current.revision == origin.revision, !origin.history.isClosed(),
+              current.history.incarnationId() == origin.history.incarnationId(),
+              document.state.selectedArtIDs == [image.id], imageRecord(image.id) == image,
+              !image.locked, !document.isLocked, canSwitchSheet, crop == nil,
+              activeFrameContents == nil, let page = selectedPage,
+              let matrix = LayoutImageBoxPatch.fitTransform(image, on: page.sizePt) else {
+            refuse("Select the current image and finish any active edits before fitting it.")
+            return false
+        }
+        return transform(["type": "set", "transform": matrix], origin: nil,
+                         actionName: "Fit Image to Page", gesture: origin)
+    }
+
     /// One `art_transform` of the selection; one undo step named
     /// `actionName`, none when the engine changed nothing.
     private func transform(_ op: [String: Any], origin: CGPoint?, actionName: String, gesture: LayoutGestureOrigin? = nil) -> Bool {

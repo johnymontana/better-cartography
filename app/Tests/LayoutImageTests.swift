@@ -98,7 +98,7 @@ struct LayoutImageTests {
         try await doc.linkedImages.refresh(force: true)
         let inventory = try #require(doc.linkedImages.inventory)
         let link = try #require(inventory.links.first)
-        #expect(link.canEmbed)
+        #expect(link.hasReadableCopyPermission)
         #expect(link.placements(on: [f.page]).first?.contains(f.page.name) == true)
         #expect(!link.placements(on: [f.page]).joined().contains(token))
         let review = doc.printReview
@@ -145,7 +145,7 @@ struct LayoutImageTests {
         let cropped = try #require(f.model.imageRecord(id))
         let missing = try await doc.linkedImages.refresh(force: true)
         let old = try #require(missing.links.first)
-        #expect(!old.canEmbed)
+        #expect(!old.hasReadableCopyPermission)
         let moved = f.directory.appendingPathComponent("Moved.png")
         let replacement = try LinkedImageGrant(url: moved, portability: "permitted", documentID: missing.documentId)
         let next = try store.register(replacement)
@@ -159,7 +159,7 @@ struct LayoutImageTests {
         }
         #expect(linked)
         let updated = try await doc.linkedImages.refresh(force: true)
-        #expect(updated.links.first?.canEmbed == true)
+        #expect(updated.links.first?.hasReadableCopyPermission == true)
         let fixed = try #require(f.model.imageRecord(id))
         #expect(fixed.transform == cropped.transform && fixed.cropPx == cropped.cropPx)
         let portable = f.directory.appendingPathComponent("Portable.bcarto")
@@ -206,10 +206,9 @@ struct LayoutImageTests {
         """#
         let image = try #require(LayoutImageRecord.decode(json))
         #expect(image.ppiText == "300 ppi" && image.pixelsText == "945 × 630 px" && !image.isLowResolution)
-        let fitted = try #require(LayoutImageBoxPatch.fit(image, on: [300, 300]))
-        #expect(fitted.size == [150, 100])
-        #expect(fitted.transform == [2, 0, 0, 2, 0, 50])
-        #expect(LayoutImageBoxPatch.fit(image, on: [300, 0]) == nil)
+        let fitted = try #require(LayoutImageBoxPatch.fitTransform(image, on: [300, 300]))
+        #expect(fitted == [300 / image.width, 0, 0, 200 / image.height, 0, 50])
+        #expect(LayoutImageBoxPatch.fitTransform(image, on: [300, 0]) == nil)
         #expect(LayoutImageBoxPatch.x(5, of: image).jsonText == #"{"transform":[2,0,0,2,5,20]}"#)
         // 189 pt wide on the page is 94.5 in the node's space at × 2, and
         // the crop's 3 : 2 aspect makes it 126 × 84 pt on the page.
@@ -283,6 +282,35 @@ struct LayoutImageTests {
         let image = try #require(target.model.imageRecord(item.id))
         #expect(image.assetPresent && image.sha256 == original.sha256)
         #expect(image.px == original.px && image.cropPx == original.cropPx)
+    }
+
+    @Test func fitIsScopedToTheDisplayedCropAndHistory() throws {
+        let f = try fixture("fit")
+        defer { close(f) }
+        let file = try png("Estuary.png", in: f.directory)
+        let ids = step(f) { f.model.placeImages([file], at: CGPoint(x: 40, y: 20)) }
+        let id = try #require(ids.first)
+        #expect(step(f) { f.model.setCrop(id, [4, 2, 26, 9]) })
+        let cropped = try #require(f.model.imageRecord(id))
+        let origin = try #require(f.model.gestureOrigin())
+        f.model.setSelection([])
+        #expect(!f.model.fitImage(cropped, origin: origin))
+        f.model.setSelection([id])
+        #expect(step(f) { f.model.fitImage(cropped, origin: origin) })
+        let fit = try #require(f.model.imageRecord(id))
+        #expect(fit.cropPx == cropped.cropPx)
+        #expect(abs(fit.sizePt[0] - f.page.width) < 0.0001)
+        #expect(abs(fit.y * 2 + fit.sizePt[1] - f.page.height) < 0.0001)
+        #expect(!f.model.fitImage(cropped, origin: origin))
+        f.manager.undo()
+        f.document.consumeNativeHistory()
+        #expect(f.model.imageRecord(id) == cropped)
+        let before = try #require(f.model.gestureOrigin())
+        let snapshot = try f.document.engine.projectJson()
+        try f.document.engine.loadProjectJson(json: snapshot)
+        let reopened = try f.document.engine.projectJson()
+        #expect(!f.model.fitImage(cropped, origin: before))
+        #expect(try f.document.engine.projectJson() == reopened)
     }
 
     @Test func placingIsOneUndoStepAndTheSameBytesShareOneAsset() throws {

@@ -64,11 +64,9 @@ struct LayoutImageInspector: View {
                 length("Y", image.y, action: "Move Image") { .y($0, of: image) }
                 length("W", image.sizePt.first ?? image.width, action: "Resize Image") { .width($0, of: image) }
                 length("H", image.sizePt.last ?? image.height, action: "Resize Image") { .height($0, of: image) }
-                if let page = model.selectedPage {
+                if let origin = model.gestureOrigin() {
                     Button("Fit to Page") {
-                        guard let patch = LayoutImageBoxPatch.fit(image, on: page.sizePt),
-                              model.imageRecord(image.id) == image, model.selectedPage == page, model.crop == nil, !image.locked, !model.document.isLocked else { return }
-                        _ = model.setImageBox(image.id, patch, actionName: "Fit Image to Page")
+                        _ = model.fitImage(image, origin: origin)
                     }
                     .disabled(!image.isAxisAligned || model.crop != nil || image.locked || model.document.isLocked)
                     .help("Centre the visible crop inside the trim box. Finish cropping and use an unrotated, unflipped image.")

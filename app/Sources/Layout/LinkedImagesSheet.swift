@@ -40,12 +40,18 @@ extension MapWindowController {
 
     @IBAction func manageLinkedImages(_ sender: Any?) {
         guard let doc = document as? MapDocument, let window, window.attachedSheet == nil else { return }
-        let host = NSHostingController(rootView: LinkedImagesSheet(document: doc, coordinator: doc.linkedImages, layout: layoutWorkspace?.model) { [weak window] in
+        let host = NSHostingController(rootView: LinkedImagesSheet(document: doc, coordinator: doc.linkedImages, layout: layoutWorkspace?.model,
+            locate: { [weak self] target in
+                guard let self, self.studio.mode != .proof else { return }
+                self.showLayout()
+                guard self.isLayoutVisible else { return }
+                self.layoutWorkspace?.model.locatePreflight(target)
+            }) { [weak window] in
             if let window, let sheet = window.attachedSheet { window.endSheet(sheet) }
         })
         let sheet = NSWindow(contentViewController: host)
         sheet.title = "Linked Images"
-        sheet.styleMask = [.titled, .closable]
+        sheet.styleMask = [.titled]
         window.beginSheet(sheet)
     }
 }
@@ -86,11 +92,12 @@ private struct LinkedSourcePanel: Sendable {
 
 extension LinkedImageInventory.Link {
     var placementCount: String { users.count == 1 ? "1 placement" : "\(users.count) placements" }
-    var canEmbed: Bool { status == "available" && portability == "permitted" }
+    var hasReadableCopyPermission: Bool { status == "available" && portability == "permitted" }
     var portableSummary: String {
-        if status != "available" { return "Check or relink the source before copying." }
-        if portability != "permitted" { return "Portable copy rights · " + portability.capitalized }
-        return "Available for portable copy"
+        let rights = "Copy rights · " + portability.capitalized
+        if status != "available" { return rights + ". Check or relink the source." }
+        if portability != "permitted" { return rights }
+        return rights + ". Package limits checked on copy."
     }
     func placements(on pages: [LayoutPageSummary]) -> [String] {
         users.map { user in
@@ -108,6 +115,7 @@ private struct LinkedImagesSheet: View {
     let document: MapDocument
     @Bindable var coordinator: LinkedImageCoordinator
     let layout: LayoutWorkspaceModel?
+    let locate: (PrintFindingTarget) -> Void
     let close: () -> Void
     @State private var busy = false
     @State private var failure: String?
@@ -118,26 +126,49 @@ private struct LinkedImagesSheet: View {
             if let inventory = coordinator.inventory {
                 if inventory.links.isEmpty { Text("This document has no linked images.").foregroundStyle(.secondary) }
                 else {
-                    let blocked = inventory.links.filter { !$0.canEmbed }.count
+                    let blocked = inventory.links.filter { !$0.hasReadableCopyPermission }.count
                     let count = inventory.links.count == 1 ? "1 source" : "\(inventory.links.count) sources"
-                    Text("\(count) · \(blocked) unavailable for portable copy").font(.headline)
-                    Text("Relink changes all placements listed for that file. Embed copies its pixels into the document. Undo restores the link.")
+                    Text("\(count) · \(blocked) blocked by status or rights").font(.headline)
+                    Text("Relink and Embed affect every placement listed for that file. Embed copies pixels into the document. Undo restores the link.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(inventory.links) { link in
                             VStack(alignment: .leading, spacing: 5) {
-                                Text(link.sourceName).font(.headline)
+                                HStack {
+                                    Text(link.sourceName).font(.headline).lineLimit(1).truncationMode(.middle)
+                                    Spacer()
+                                    Text(link.placementCount).foregroundStyle(.secondary)
+                                }
                                 Label(link.status.capitalized + " · " + link.portableSummary,
-                                      systemImage: link.canEmbed ? "link" : "exclamationmark.triangle")
-                                ForEach(Array(link.placements(on: layout?.pages ?? []).enumerated()), id: \.offset) { _, line in
-                                    Text(line).font(.callout).textSelection(.enabled)
+                                      systemImage: link.hasReadableCopyPermission ? "link" : "exclamationmark.triangle")
+                                ForEach(Array(link.placements(on: layout?.pages ?? []).enumerated()), id: \.offset) { index, line in
+                                    let user = link.users[index]
+                                    HStack {
+                                        Text(line).font(.callout).textSelection(.enabled)
+                                        if document.state.selectedArtIDs.contains(user.artId) {
+                                            Label("Selected", systemImage: "checkmark").font(.caption)
+                                        }
+                                        Spacer()
+                                        Button("Locate") {
+                                            guard coordinator.inventory == inventory,
+                                                  (try? LinkedImageInventory.read(document.engine)) == inventory else {
+                                                failure = "The document changed. Check Sources and try again."
+                                                return
+                                            }
+                                            close()
+                                            locate(PrintFindingTarget(type: "art", documentID: inventory.documentId,
+                                                pageID: user.pageId, artID: user.artId))
+                                        }
+                                        .disabled(busy || layout?.preflightCanChangeSelection != true)
+                                        .accessibilityLabel("Locate " + line)
+                                    }
                                 }
                                 HStack {
                                     Button("Relink…") { run { try await document.relinkImage(link, in: inventory) } }
                                     Button("Embed") { embed(link, in: inventory) }
-                                        .disabled(!link.canEmbed)
+                                        .disabled(!link.hasReadableCopyPermission)
                                 }.disabled(busy || document.isLocked)
                             }.padding(.vertical, 3)
                         }
@@ -151,7 +182,7 @@ private struct LinkedImagesSheet: View {
                 Button("Done", action: close).keyboardShortcut(.cancelAction).disabled(busy)
             }
         }
-        .padding(18).frame(minWidth: 500, minHeight: 340)
+        .padding(18).frame(width: 520, height: 384)
         .task { check() }
     }
 
