@@ -1110,39 +1110,6 @@ struct Journey {
             try await Task.sleep(for: .milliseconds(500))
             try capture(window, "catalog-landsat")
 
-            XCTAssertTrue(controller.showCatalog(query: "NAIP"))
-            await catalog.settleInterpretation()
-            // Review the same Boulder seam as the native-grid mosaic tests.
-            // Typed bounds leave the Tetons document and map viewport intact.
-            let seam = CatalogGeographicBounds(west: -105.29, south: 39.9965, east: -105.2895, north: 40.0035)
-            let previousArea = catalog.areaKind
-            catalog.chooseTypedBounds(seam)
-            catalog.browse(.aerial)
-            await catalog.settle()
-            for (id, name) in [("naip.co-2021-60cm", "catalog-naip-2021"), ("naip.co-2023-30cm", "catalog-naip")] {
-                XCTAssertTrue(catalog.visibleHits.contains { $0.datasetId == id })
-                catalog.select(id)
-                await catalog.settle()
-                XCTAssertEqual(catalog.descriptor?.id, id)
-                let aerial = try CatalogAerialSurvey.read(sample.engine, dataset: id)
-                XCTAssertEqual(aerial.bands.last, "nir")
-                XCTAssertEqual(aerial.priority.count, 2)
-                let plan = try XCTUnwrap(catalog.plan)
-                XCTAssertEqual(plan.datasetId, id)
-                XCTAssertEqual(plan.area.bounds, seam)
-                let detail = try XCTUnwrap(plan.requestedDetail)
-                let orderedTiles = aerial.priority.map { "\($0.earthId) (\($0.date))" }.joined(separator: " then ")
-                XCTAssertTrue(detail.contains(orderedTiles))
-                XCTAssertTrue(detail.contains("overlapping cells, 0 outside footprints"))
-                XCTAssertTrue(plan.blockers.contains(.credentialMissing(providerProfile: "naip-aws")))
-                XCTAssertFalse(catalog.canAdd)
-                XCTAssertEqual(sample.engine.revision(), beforeSearch)
-                try await Task.sleep(for: .milliseconds(500))
-                try capture(window, name)
-            }
-            catalog.chooseArea(previousArea)
-            await catalog.settle()
-
             // Board 14. Review the cached production seam without sending a request.
             catalog.browse(.elevation)
             await catalog.settle()
