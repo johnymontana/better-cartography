@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Better Cartography · Three design studies</title><style>*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden}body{font:13px -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;letter-spacing:-.09px;background:#e9e9e6;color:#202124;user-select:none;--blue:#0674e7;--muted:#66696e;--rule:#0000001b;--ink:#202124;--fill:#fff;--cloud:#f6f6f7;--s:1}
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Better Cartography · Studio studies</title><style>*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden}body{font:13px -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;letter-spacing:-.09px;background:#e9e9e6;color:#202124;user-select:none;--blue:#0674e7;--muted:#66696e;--rule:#0000001b;--ink:#202124;--fill:#fff;--cloud:#f6f6f7;--s:1}
 button,input{font:inherit;color:inherit;border:none;background:none;padding:0;margin:0;letter-spacing:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible{outline:3px solid #1383ff;outline-offset:2px}button:hover{filter:brightness(.94);background-color:#8080881b}button:active{transform:translateY(1px)}button:disabled{opacity:.46;cursor:default}b,strong{font-weight:600}svg.i{width:var(--size,16px);height:var(--size,16px);flex:none;vertical-align:middle;stroke-width:1.8}svg{display:block}#viewer{position:relative;display:grid;place-items:center;height:calc(100% - 70px)}#viewer>section{width:1440px;height:900px;transform:scale(var(--s));position:absolute;transform-origin:center;display:flex;flex-direction:column;border-radius:20px;box-shadow:0 18px 50px -10px #2027333a,0 1px 5px #1017252b;overflow:hidden;isolation:isolate;background:#f6f6f7}#viewer>section:after{content:'';position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px #0001;pointer-events:none;z-index:20}
 .row,.tool,.btn,header,footer,.segment,.cluster,.field,.tag,.tools,.chip,.lights,nav{display:flex;align-items:center;gap:8px;white-space:nowrap}button,.btn,.chip{display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;border-radius:6px}button.sq,.sq{width:28px;height:28px;justify-content:center;display:inline-flex;align-items:center;border-radius:50%}.grow{flex:1;min-width:0}.dim,small{color:var(--muted)}small,.s{font-size:11.5px}.m{font-size:12px}.mono{font-family:"SF Mono",Menlo,monospace;font-size:11.5px;letter-spacing:-.1px}.nums,.field{font-variant-numeric:tabular-nums}header{height:62px;background:linear-gradient(#fbfbfc,#efeff1);border-bottom:1px solid var(--rule);padding:0 16px;gap:12px;z-index:5;flex:none}
 .lights{gap:8px;padding:0 11px 0 3px}.lights i{display:block;width:13px;height:13px;background:#ff6059;border-radius:20px;box-shadow:inset 0 0 0 .65px #0002}.lights i+i{background:#ffbf2f}.lights i+i+i{background:#2ac942}
@@ -12,6 +12,10 @@ nav{height:70px;gap:0;background:#1e2425;color:#fff;justify-content:center;posit
 svg.i{display:inline-block}.A .cluster span.blue{display:flex;align-items:center}.doc small{margin-top:2px}.A .cluster span.blue svg{margin-right:0}.A .info .row+.row{margin-top:6px}
 [data-dir=a] :is(.p447,.t665,.t142,.t187,.t477),[data-dir=b] :is(.t665,.t142,.t187,.t698,.t539){display:none}
 
+#scene-study{position:fixed;inset:0;width:100%;height:100%;border:0;z-index:50;background:#f2f3f4}
+nav button.scene-entry{color:white;background:#2775c4;border-radius:8px;margin-left:8px}
+nav button.scene-entry:hover{background:#1e69af}
+@media(max-width:930px){nav{padding:0 6px}nav button{padding-inline:6px}nav small{display:none}}
 nav button.grid{gap:6px}nav .desc{flex:1;max-width:415px}nav button{padding-inline:9px}
 .hints #viewer [data-go],.hints #viewer input{outline:2px solid #007ce7;outline-offset:1px;box-shadow:0 0 0 2px #fff7;border-radius:6px}
 .hints #viewer .B #editable text{fill:#0a64cc}.hints #viewer .B #knob{stroke:#007ce7;stroke-width:1px}
@@ -122,10 +126,11 @@ viewer.className=fits?'fit':''
 if(flags.park){let pending=state;state=dir=="c"?"c-done":dir;let keep=chosen;if(dir=="c")chosen="Original";html=dir=='a'?A():dir=='b'?B():C();chosen=keep;state=pending;html=html.replace('</header>',button('Resume preview','resume','btn primary')+'</header>')} viewer.innerHTML='<section class="'+dir.toUpperCase()+(small?" compact":"")+'">'+html+'</section>'
 let style=document.querySelector('#dynamic'),moved=state=='b-done'||state=='b-preview'&&!before
 document.body.dataset.dir=dir;document.querySelector('.terrain').style.filter='';style.textContent=({a:".p447,.t665,.t142,.t187,.t477,.t733{display:none}.t261{transform:translate(250px,510px) rotate(-76deg)}",b:".t665,.t142,.t187,.t698,.t539{display:none}",c:".t142,.t665,.t733,.t826,.t187,.t477{display:none}"}[dir])+'.snake{stroke-width:'+((!flags.park&&state=='a-preview'&&!before||state=='a-done')?refined*2.4:1.55)+'px}'+(small?'.t791,.t738,.p381,.t698,.towns{display:none}.t261{transform:translate(267px,450px) rotate(-76deg)}':'')+(ink?'.rivers{stroke:#007783}':'')+(['Rivers','Lakes','Relief','Place names','Summits','Contours','Paper'].map((t,i)=>flags[t]?['.rivers{opacity:0}','.lakes{opacity:0}','.terrain{opacity:0}','.towns,.hydrolabels{opacity:0}','.peaks{opacity:0}','.contours{opacity:0}','.cart{background:white}'][i]:'').join(''))+(dir=='b'?'.jenny{opacity:0}.terrain{filter:contrast('+light+')}':'')
-document.querySelector('nav').innerHTML=button(I('grid-2x2',15)+' <span>Screens</span>','guide','grid','Browse 19 screens')+sep+['A　Workbench','B　Drawing Board','C　Proof Room'].map((label,i)=>button(label,'abc'[i],dir=='abc'[i]?'on':'')).join('')+sep+'<div class="desc m" aria-live="polite">'+(flags.park?"Preview parked. Resume for review.":captions[state])+'</div>'+gap+button(I('mouse-pointer-2',15)+' <span>Hints</span>','hints',document.body.classList.contains('hints')?'on grid':'grid','Highlight active controls')+button(I('rotate-ccw',15),'reset','','Reset study')+button(I('chevron-left',16),'prev','','Previous state')+'<b style="font-size:12px">'+(ix+1)+' / '+stageset.length+'</b>'+button(I('chevron-right',16),'next','','Next state')
+document.querySelector('nav').innerHTML=button(I('grid-2x2',15)+' <span>Screens</span>','guide','grid','Browse 19 screens')+sep+['A　Workbench','B　Drawing Board','C　Proof Room'].map((label,i)=>button(label,'abc'[i],dir=='abc'[i]?'on':'')).join('')+button(I('mountain',16)+' 3D Scene','scenes','scene-entry')+sep+'<div class="desc m" aria-live="polite">'+(flags.park?"Preview parked. Resume for review.":captions[state])+'</div>'+gap+button(I('mouse-pointer-2',15)+' <span>Hints</span>','hints',document.body.classList.contains('hints')?'on grid':'grid','Highlight active controls')+button(I('rotate-ccw',15),'reset','','Reset study')+button(I('chevron-left',16),'prev','','Previous state')+'<b style="font-size:12px">'+(ix+1)+' / '+stageset.length+'</b>'+button(I('chevron-right',16),'next','','Next state')
 resize();placeContext()
 }
 function go(g){
+if(g=='scenes'){history.replaceState(null,'','#scenes');showScene();return}
 if(g=='guide'){showGuide();return}if(g=='hints'){document.body.classList.toggle('hints');draw();return}if(g.startsWith('screen:')){g=g.slice(7);flags={};refined=1.2;chosen='B';light=1;angle=-6;zoom=1;ink=false;selRows=true}if(g=='c-print'&&state=='c'||g=='c-print'&&state=='c-detail'){flags.draft=chosen;chosen=flags.committed||'Original'}if(g=='c-done') flags.committed=chosen;if(g=='c'&&flags.draft){chosen=flags.draft;delete flags.draft}
 if(g=='manual'){flags.manual=true;g='a-preview'}if(g=='a-ask'||g=='a')flags.manual=false;if(g=="discardC"){chosen="Original";g="c-done"}if(g=="undoC"){chosen='Original';g='c-done'};let list=stages[dir]||[],index=list.indexOf(state)
 if(g=='next'||g=='prev')g=list[(index+(g=='next'?1:-1)+list.length)%list.length]
@@ -151,9 +156,8 @@ else if(g=='locate')flags.locate=!flags.locate
 draw()
 }
 document.addEventListener('click',e=>{const b=e.target.closest('[data-go]');if(!b)return;let keep=document.activeElement===b&&b.matches(':focus-visible'),g=b.dataset.go;go(g);if(keep)document.querySelector('button[data-go="'+g+'"]')?.focus()})
-document.addEventListener('keydown',e=>{if(document.querySelector('dialog[open]'))return;if(e.key=='?'){go('guide');return}if(e.key=='ArrowRight'||e.key=='ArrowLeft'){if(e.target.matches('input'))return;e.preventDefault();go(e.key=='ArrowRight'?'next':'prev')}else if(e.key=='Escape'){if(!flags.park&&(state.endsWith("preview")||state=="c"||state=="c-detail")){flags.park=state;go("park")}else if(flags.park){let l=flags.park;flags.park=null;go(l)}else go(dir)}else if(['1','2','3'].includes(e.key))go('abc'[+e.key-1]);else if(e.metaKey&&e.key=='Enter'&&!flags.park){e.preventDefault();if(state.endsWith('preview')||state=='c-detail'||state=='c')go(dir+'-done')}else if(e.metaKey&&e.key=='z'&&state.endsWith('done')){e.preventDefault();go(dir=='c'?'undoC':dir)}else if(e.metaKey&&e.key=='k'){e.preventDefault();go(dir=='c'?'c':dir+'-ask')}else if(e.key=="'"&&state.endsWith('preview'))go(before?'after':'before')})
+document.addEventListener('keydown',e=>{if(sceneFrame&&!sceneFrame.hidden||document.querySelector('dialog[open]'))return;if(e.key=='?'){go('guide');return}if(e.key=='ArrowRight'||e.key=='ArrowLeft'){if(e.target.matches('input'))return;e.preventDefault();go(e.key=='ArrowRight'?'next':'prev')}else if(e.key=='Escape'){if(!flags.park&&(state.endsWith("preview")||state=="c"||state=="c-detail")){flags.park=state;go("park")}else if(flags.park){let l=flags.park;flags.park=null;go(l)}else go(dir)}else if(['1','2','3'].includes(e.key))go('abc'[+e.key-1]);else if(e.metaKey&&e.key=='Enter'&&!flags.park){e.preventDefault();if(state.endsWith('preview')||state=='c-detail'||state=='c')go(dir+'-done')}else if(e.metaKey&&e.key=='z'&&state.endsWith('done')){e.preventDefault();go(dir=='c'?'undoC':dir)}else if(e.metaKey&&e.key=='k'){e.preventDefault();go(dir=='c'?'c':dir+'-ask')}else if(e.key=="'"&&state.endsWith('preview'))go(before?'after':'before')})
 window.addEventListener('resize',resize)
-let initial=location.hash.slice(1);go(Object.values(stages).flat().includes(initial)?initial:'a')
 let drag;
 function project(e,el){return new DOMPoint(e.clientX,e.clientY).matrixTransform(el.ownerSVGElement.getScreenCTM().inverse())}
 window.addEventListener('pointerdown',e=>{let el=e.target.closest('#editable');if(flags.park||!el||!['b','b-done'].includes(state))return;
@@ -179,6 +183,50 @@ if(y+tools.offsetHeight>stage.offsetHeight-40)y=(r.top-s.top)/scale-22-tools.off
 tools.style.left=Math.min(1440-tools.offsetWidth-26,Math.max(94,x-tools.offsetWidth/2))+'px'
 tools.style.top=y+'px'
 }
+</script>
+<template id="scene-template" data-start="a">
+  <iframe id="scene-study" title="Studio 3D Scene" src="Studio/Sources/Studio/Resources/scenes.html"></iframe>
+</template>
+<script>
+const sceneTemplate = document.getElementById('scene-template');
+const studyNav = document.querySelector('nav');
+let sceneFrame;
+
+function showScene() {
+  // Keep both subjects mounted so draft edits and the exact screen survive a round trip.
+  if (!sceneFrame) {
+    sceneFrame = sceneTemplate.content.firstElementChild.cloneNode(true);
+    document.body.append(sceneFrame);
+  }
+  viewer.inert = studyNav.inert = true;
+  sceneFrame.hidden = false;
+  sceneFrame.focus();
+}
+
+function showMap(screen) {
+  if (sceneFrame) sceneFrame.hidden = true;
+  viewer.inert = studyNav.inert = false;
+  if (screen !== state) go(screen);
+  else history.replaceState(null, '', '#' + screen);
+  studyNav.querySelector('[data-go="scenes"]')?.focus();
+}
+
+window.addEventListener('message', event => {
+  if (sceneFrame && !sceneFrame.hidden && event.source === sceneFrame.contentWindow &&
+      event.data === 'studio-map') showMap(state || 'a');
+});
+
+function openStudy() {
+  const target = location.hash.slice(1) || (fits ? 'a' : sceneTemplate.dataset.start);
+  if (target === 'scenes') showScene();
+  else {
+    const screen = Object.values(stages).flat().includes(target) ? target : 'a';
+    if (sceneFrame) showMap(screen);
+    else go(screen);
+  }
+}
+window.addEventListener('hashchange', openStudy);
+openStudy();
 </script><!--
 Lucide icons
 ISC License

@@ -1,0 +1,1 @@
+- Extend the Studio design study with a local 3D Tetons scene, saved views, linked Terrain Frames and simulated publishing across all three modes (#1229).

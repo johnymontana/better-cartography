@@ -11,6 +11,10 @@
 
 ## Open the study
 
+**3D scenes and publishing.** Open [the browser study in 3D](studies.html#scenes) locally, or choose **Studio → 3D Scene** in the Mac prototype. Follow [One terrain model, two guide proofs](SCENES.md) to compare bearings, place a Terrain Frame and repair a print proof without changing a model. The sample renders the Tetons locally. Scene edits and delivery receipts last for the session. Publishing is simulated.
+
+To pass around a single offline HTML file, run `python3 design/studio-v1/bundle-study.py Studio-3D.html` from the repository root. The bundle opens in 3D. Choose **Map** to return to the 19 original studies.
+
 On Apple silicon with macOS 27 and Xcode 27 selected, run this from the checkout root.
 
 ```sh
@@ -25,7 +29,9 @@ The script builds and signs a local app in `Studio/.build/`. For a build without
 
 ## Verify the handoff
 
-From the repository root, `python3 design/studio-v1/verify.py` checks the dependency order, final cutover coverage, route owners, board sequence and local references. It is offline and does not test the production app or query GitHub.
+From the repository root, `python3 design/studio-v1/verify.py` checks the dependency order, final cutover coverage, route owners, board sequence and local references. It separately checks the [3D backlog](../../docs/design/studio-scenes.md), scene routes and offline bundle. It runs locally without testing the production app or querying GitHub.
+
+With Python Playwright and Chromium installed, run `python3 design/studio-v1/test-scenes.py` to exercise the 3D workflow at desktop and compact sizes. The test serves the bundle in memory and checks for unexpected requests.
 
 ## Board index
 
