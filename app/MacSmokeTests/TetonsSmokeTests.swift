@@ -2589,14 +2589,16 @@ private extension Journey {
         try await Task.sleep(for: .milliseconds(250))
         let before = engine.revision()
         let extent = engine.viewExtent()
-        // Studio leaves the layer filter focused when the inspector appears.
-        // Use a real canvas responder so the text editor cannot consume zoom.
+        // Compact windows cover the canvas with the inspector. Dismiss it
+        // before focusing the real viewport, then restore it for diagnosis.
+        if controller.overlay != nil { controller.dismissOverlay() }
         guard window.makeFirstResponder(canvas.view), controller.allowsViewportCommand else {
             throw Failure("The map canvas did not accept focus for the river zoom")
         }
         try nativeEdit(document) { canvas.zoomOut(nil) }
         try await wait("Zoom beyond the visible river scale") { UInt64(document.state.revision) == before + 1 }
         XCTAssertNotEqual(engine.viewExtent(), extent)
+        controller.showInspector(tab: .assistant)
         let original = try engine.projectJson()
         let chat = try checkChat(document, skill: "map-diagnostics")
         defer { chat.invalidate(closing: true) }
