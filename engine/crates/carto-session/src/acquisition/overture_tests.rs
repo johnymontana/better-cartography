@@ -682,6 +682,105 @@ fn overture_size_cap_refuses_before_download() {
 }
 
 #[test]
+fn overture_district_charges_retry_body_once_before_resending_a_range() {
+    let required = footer_bytes(PART0) + 12 + manifest_groups(PART0)[0]["bytes"].as_u64().unwrap();
+    for (journal, extra) in [(false, 0), (false, 1), (true, 1)] {
+        let server = FaultServer::start();
+        let (mut s, dir) = session(&server);
+        if journal {
+            s.set_job_journal_directory(Some(dir.path().join("jobs")));
+        }
+        let ok = Fault::Ok(Resource::new(
+            fixtures::read(PART0),
+            ETAG0,
+            "application/vnd.apache.parquet",
+        ));
+        // Trailer, signature and footer succeed. The row group would fit
+        // exactly, except for one response byte on the retryable failure.
+        let busy = Fault::Status {
+            code: 429,
+            body: vec![1],
+            headers: vec![("Retry-After".into(), "0".into())],
+        };
+        server.script(
+            &route(0),
+            vec![ok.clone(), ok.clone(), ok.clone(), busy, ok],
+        );
+        let before = s.project_json().unwrap();
+        let plan = plan_for(&s, VIEW);
+        let options = AcquisitionOptions {
+            limits: AcquisitionLimits {
+                max_download_bytes: required + extra,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let result = s.run_acquisition(plan.clone(), JobRequest::default(), options);
+        let log = server.requests_for(&route(0));
+        if extra == 0 {
+            assert!(matches!(
+                result,
+                Err(SessionError::Acquisition(AcquisitionFailure::SizeCap { bytes, cap }))
+                    if bytes == required + 1 && cap == required
+            ));
+            assert_eq!(log.len(), 5, "retry must not be dispatched");
+            assert_eq!(s.project_json().unwrap(), before);
+        } else {
+            result.unwrap();
+            assert_eq!(log.len(), 6);
+            assert_eq!(range(&log[4]), range(&log[5]));
+            if journal {
+                let attempt = s
+                    .catalog_transfer_status(&plan.plan_id)
+                    .unwrap()
+                    .attempt
+                    .unwrap();
+                assert_eq!(attempt.usage.requests, 6);
+                assert_eq!(attempt.usage.observed_body_bytes, required + 1);
+                assert_eq!(attempt.usage.reserved_body_bytes, required + 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn overture_district_rejects_ignored_range_before_accepting_its_body() {
+    let server = FaultServer::start();
+    let (mut s, dir) = session(&server);
+    s.set_job_journal_directory(Some(dir.path().join("jobs")));
+    let plan = plan_for(&s, VIEW);
+    // HEAD peeks at the trailer GET. Ignore Range on the four-byte signature.
+    let trailer = Fault::Ok(Resource::new(
+        fixtures::read(PART0),
+        ETAG0,
+        "application/vnd.apache.parquet",
+    ));
+    let ignored = Fault::Status {
+        code: 200,
+        body: b"PAR1".to_vec(),
+        headers: vec![],
+    };
+    server.script(&route(0), vec![trailer, ignored]);
+    let before = s.project_json().unwrap();
+    let result = s.run_acquisition(plan.clone(), JobRequest::default(), Default::default());
+    assert!(matches!(
+        result,
+        Err(SessionError::Acquisition(AcquisitionFailure::Transport {
+            status: Some(200),
+            ..
+        }))
+    ));
+    let attempt = s
+        .catalog_transfer_status(&plan.plan_id)
+        .unwrap()
+        .attempt
+        .unwrap();
+    assert_eq!(attempt.usage.requests, 3);
+    assert_eq!(attempt.usage.observed_body_bytes, 8);
+    assert_eq!(s.project_json().unwrap(), before);
+}
+
+#[test]
 fn overture_requires_strong_pinned_validators_for_probes_and_ranges() {
     let server = FaultServer::start();
     let (mut s, _dir) = session(&server);
