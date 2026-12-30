@@ -1771,6 +1771,15 @@ fn write_working_copy(
     if hydro {
         transformations.extend(hydrosheds::annotate(&prepared, descriptor)?);
     }
+    if descriptor.provider_id == "census" {
+        let (table, _) = prepared.table().ok_or(AcquisitionFailure::NoFeatures)?;
+        let edition =
+            carto_catalog::census::archive(&descriptor.id).ok_or(AcquisitionFailure::NoFeatures)?;
+        let keys = prepared
+            .candidate()
+            .census_geoids(table, edition.level == "county")?;
+        transformations.push(crate::acs::boundary_identity(&keys));
+    }
     let mut duplicate_ids = delivered.duplicate_ids;
     if let Some(key) = &descriptor.feature_key {
         for id in duplicate_keys(&prepared, &key.column)? {

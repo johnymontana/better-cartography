@@ -6,13 +6,14 @@ import Synchronization
 /// A host-only restriction on one ordinary run. This grants no permissions.
 /// Approval still happens via the original keyed request and engine policy.
 public enum WorkflowRunStep: Sendable, Equatable {
-    case design(revision: UInt64)
+    case design(revision: UInt64, replay: ProposalReplay? = nil)
     case png(revision: UInt64, path: String)
 
     func admits(_ operation: String, arguments: String, revision: UInt64) -> Bool {
         switch self {
-        case .design(let expected):
-            return expected == revision && operation == "agent.proposal.begin"
+        case .design(let expected, let replay):
+            guard expected == revision, operation == "agent.proposal.begin" else { return false }
+            return replay?.matches(arguments, revision: revision) ?? true
         case .png(let expected, let path):
             guard expected == revision, operation == "export.raster.run",
                   let args = try? JSONValue.parse(arguments), let file = args["path"]?.stringValue,
@@ -225,6 +226,12 @@ public final class TurnContext: Sendable {
             $0.workflowStep = step
             if case .design = step { $0.proposalRequired = true }
         }
+    }
+
+    func reviewArguments(for operation: String, json: String) -> String {
+        guard operation == "agent.proposal.begin",
+              case .design(_, .some) = state.withLock({ $0.workflowStep }) else { return json }
+        return ProposalReplay.canonicalArguments(json)
     }
 
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String,
