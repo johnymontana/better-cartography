@@ -731,9 +731,14 @@ struct CommitTextField: View {
     let text: String
     var prompt: String?
     var validate: (String) -> Bool = { _ in true }
+    var onDismiss: (() -> Void)?
     let commit: (String) -> Bool
 
-    @State private var draft = ""
+    /// SwiftUI can replay a previous row value while reconciling a List.
+    /// Bind to one live buffer so that replay cannot reset a native selection.
+    @MainActor @Observable fileprivate final class Draft { var value = "" }
+
+    @State private var draft = Draft()
     @State private var appeared = false
     @State private var error: String?
     @Environment(\.pendingDocumentEdits) private var pendingEdits
@@ -746,23 +751,23 @@ struct CommitTextField: View {
         VStack(alignment: .leading, spacing: 2) {
             SQLTextView(text: editedDraft, prompt: prompt ?? "", accessibilityName: title,
                         columns: [], helpers: [], onCommit: send, onCancel: cancel,
-                        singleLine: true)
+                        singleLine: true, selectOnMount: onDismiss != nil)
             if let error { StudioNotice(text: error, isError: true) }
         }
-        .onAppear { if !appeared { appeared = true; draft = text } }
-        .onChange(of: text) { _, new in pendingSave.cancel(); rawDraft.clear(); presentation?.setPending(fieldID, false); draft = new; error = nil }
+        .onAppear { if !appeared { appeared = true; draft.value = text } }
+        .onChange(of: text) { _, new in pendingSave.cancel(); rawDraft.clear(); presentation?.setPending(fieldID, false); draft.value = new; error = nil }
         .onDisappear { if presentation?.suppressesImplicitCommit != true { pendingSave.cancel(); rawDraft.clear(); presentation?.setPending(fieldID, false) } }
     }
     private var editedDraft: Binding<String> {
-        Binding(get: { draft }, set: { value in
-            draft = value; error = nil; pendingSave.cancel(); rawDraft.clear()
+        Binding(get: { draft.value }, set: { value in
+            draft.value = value; error = nil; pendingSave.cancel(); rawDraft.clear()
             presentation?.setPending(fieldID, value != text)
             guard value != text else { return }
             if let document = presentation?.document {
                 rawDraft.set(in: document.inspectorEdits, validate: {
-                    guard validate(draft) else { throw InspectorDraftError(title: title) }
+                    guard validate(draft.value) else { throw InspectorDraftError(title: title) }
                 }, commit: {
-                    guard commit(draft) else { throw InspectorDraftError(title: title) }
+                    guard commit(draft.value) else { throw InspectorDraftError(title: title) }
                     presentation?.setPending(fieldID, false)
                 }, discard: { presentation?.setPending(fieldID, false) })
             } else { pendingSave.set(in: pendingEdits, phase: .text, action: send) }
@@ -770,16 +775,24 @@ struct CommitTextField: View {
     }
     private func send() {
         guard presentation?.suppressesImplicitCommit != true else { return }
+        if draft.value == text, let onDismiss { onDismiss(); return }
         if presentation != nil {
             do { try rawDraft.flush(); error = nil }
             catch { self.error = error.localizedDescription }
         } else {
             pendingSave.cancel()
-            if draft != text, !commit(draft) { draft = text }
+            if draft.value != text, !commit(draft.value) { draft.value = text }
         }
     }
     private func cancel() {
+        if let onDismiss {
+            pendingSave.cancel()
+            rawDraft.clear()
+            presentation?.setPending(fieldID, false)
+            onDismiss()
+            return
+        }
         if let presentation { presentation.withoutImplicitCommit { presentation.dismissFocus?() } }
-        else { pendingSave.cancel(); draft = text }
+        else { pendingSave.cancel(); draft.value = text }
     }
 }

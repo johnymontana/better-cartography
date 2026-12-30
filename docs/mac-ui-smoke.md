@@ -135,3 +135,8 @@ server on a dynamically assigned IPv4 loopback port. It stops the first
 request, retries the exact plan, and checks one layer after completion.
 No provider credentials or public network are used. The app and activity
 popover are captured as separate current-process windows.
+
+The Layers check moves Rivers in drawing order, protects it from the
+assistant, verifies a manual rename, captures both sizes, and undoes all
+three edits. Also try filtering to Rivers and using Option–Up and
+Option–Down with the list focused in the regular app.

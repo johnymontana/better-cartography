@@ -1368,7 +1368,9 @@ extension MapShellTests {
         doc.state.refresh(from: doc.engine)
         try await settle(view)
         #expect(texts(view).contains { $0 === rename } && rename.string == "After capture")
-        #expect(rename.selectedRange() == range && host.layersContext?.hasPendingFields == true)
+        let observedSelection = rename.selectedRange()
+        #expect(observedSelection == range)
+        #expect(host.layersContext?.hasPendingFields == true)
         #expect(texts(style.view).contains { $0 === raw } && raw.string == "-")
         #expect(doc.hasRegisteredDrafts && doc.isDocumentEdited)
         #expect(throws: (any Error).self) { try doc.flushPendingDocumentEdits() }
