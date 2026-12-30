@@ -51,6 +51,17 @@ struct ManifestFixtureTests {
         #expect(Set(ControlToolName.all).isDisjoint(with: catalog.names))
     }
 
+    /// Reviewed RGB keys are indexed by scene ID. Only that dictionary
+    /// needs JSON text, including inside a recipe role's acquisition plan.
+    private static let catalogPreviewKeys: [(operation: String, field: String)] = [
+        ("catalog.acquisition.run", "plan"),
+        ("catalog.acquisition.run_paid", "plan"),
+        ("catalog.recipe.run", "plan"),
+        ("catalog.swiss.query", "request"),
+        ("catalog.terrain.preview", "request"),
+        ("catalog.transfer.retry", "plan"),
+    ]
+
     /// Arguments containing JSON-text fallbacks that are not free-form `object` arguments (those,
     /// `x-shape` with no properties, always are, and a row adding one needs no change
     /// here). Each is a shape `SchemaBridge` or the SDK cannot type, recorded from the
@@ -83,7 +94,7 @@ struct ManifestFixtureTests {
     /// Typed surrounding fields remain available when one nested field falls back.
     /// Every other `$defs` tree, the terrain pipeline, node and input unions, the vector
     /// style and `project.Bbox` included, is accepted by `GenerationSchema(root:dependencies:)`.
-    static let pinnedRefusals: [String] = [
+    static let pinnedRefusals: [String] = ([
         "agent.changeset.begin steps",
         "agent.constraint.add record",
         "agent.constraint.set patch",
@@ -107,7 +118,7 @@ struct ManifestFixtureTests {
         "terrain.layer.import sources",
         "terrain.source.set sources",
         "terrain.source_conflict.list sources",
-    ]
+    ] + catalogPreviewKeys.map { $0.operation + " " + $0.field }).sorted()
 
     @Test func theFallbackListIsPinned() throws {
         let engine = Engine()
@@ -135,6 +146,7 @@ struct ManifestFixtureTests {
         let reviewedExport = try #require(catalog.tool(named: "export_preset_run"))
         #expect(!reviewedExport.bridged.jsonTextProperties.contains("review"))
         #expect(reviewedExport.bridged.nestedJSONTextSchemas["review"]?.isEmpty == false)
+        try checkCatalogPreviewKeys(catalog)
         try checkEditableDictionaries(catalog)
         try checkInferredSheetColumns(catalog)
         // The SDK can still type the disposition and its action. Only the dictionary
@@ -156,6 +168,36 @@ struct ManifestFixtureTests {
             let tool = try #require(catalog.tool(named: CapabilityManifest.toolName(for: fallback.operationID)))
             #expect(tool.bridged.jsonTextProperties.contains(fallback.argument)
                 || tool.bridged.nestedJSONTextSchemas[fallback.argument]?.isEmpty == false)
+        }
+    }
+
+    private func checkCatalogPreviewKeys(_ catalog: ToolCatalog) throws {
+        let keys = JSONValue.object(["scene-1": .array([.string("red"), .string("green"), .string("blue")])])
+        for (operation, field) in Self.catalogPreviewKeys {
+            let tool = try #require(catalog.tool(named: CapabilityManifest.toolName(for: operation)))
+            #expect(!tool.bridged.jsonTextProperties.contains(field))
+            #expect(tool.bridged.nestedJSONTextSchemas[field]?.count == 1)
+            let recipe = operation == "catalog.recipe.run"
+            func input(_ value: JSONValue) -> String {
+                let selection = JSONValue.object(["scenes": .array([]), "preview_keys": value])
+                let options = JSONValue.object(["imagery": .object(["selection": selection])])
+                let plan = JSONValue.object(["service_options": options])
+                let role = JSONValue.object(["plan": plan])
+                let payload: JSONValue = recipe ? .object(["roles": .array([role])]) : plan
+                return JSONValue.object([field: payload]).jsonText
+            }
+            let expected = input(keys)
+            for text in [expected, input(.string(keys.jsonText))] {
+                #expect(ArgumentNormalizer.normalize(text, bridged: tool.bridged) == .arguments(expected))
+            }
+            let invalid = ArgumentNormalizer.normalize(input(.string("{")), bridged: tool.bridged)
+            guard case .invalid(let problems) = invalid else {
+                Issue.record("Malformed preview keys accepted by \(operation)")
+                continue
+            }
+            let prefix = recipe ? "/plan/roles/0/plan" : "/\(field)"
+            #expect(problems.first?.path == prefix + "/service_options/imagery/selection/preview_keys")
+            #expect(problems.first?.code == "invalid_json")
         }
     }
 
