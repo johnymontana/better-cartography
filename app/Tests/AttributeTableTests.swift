@@ -36,12 +36,12 @@ struct AttributeTableTests {
         try engine.setViewExtent(extent: ViewExtent(minX: -1, minY: -1, maxX: 1, maxY: 1))
         let revision = engine.revision()
         for _ in 0..<2 {
-            model.refresh(afterViewportRevision: revision)
+            model.refresh(rowPreservingRevision: revision)
             #expect(model.selection == [7])
             #expect(model.rows.first?.readScope?.revision == revision)
         }
         _ = try engine.setCrs(crs: "EPSG:32612")
-        model.refresh(afterViewportRevision: revision)
+        model.refresh(rowPreservingRevision: revision)
         #expect(model.selection.isEmpty)
         try await settle { !model.loading }
     }
@@ -148,7 +148,7 @@ struct AttributeTableTests {
         model.reload(keepingSelection: true)
         #expect(model.loading)
         try engine.setViewExtent(extent: ViewExtent(minX: 0, minY: 0, maxX: 7, maxY: 7))
-        model.refresh(afterViewportRevision: engine.revision())
+        model.refresh(rowPreservingRevision: engine.revision())
         try await settle { !model.loading }
         #expect(model.selection == [0] && model.offPageCount == 1)
         #expect(model.selectionNotice == nil)
@@ -162,7 +162,7 @@ struct AttributeTableTests {
         try await settle { !model.loading }
         #expect(model.hostSelection == [0] && model.offPageCount == 1)
         try engine.setViewExtent(extent: ViewExtent(minX: 1, minY: 1, maxX: 10, maxY: 10))
-        model.refresh(afterViewportRevision: engine.revision())
+        model.refresh(rowPreservingRevision: engine.revision())
         #expect(model.hostSelection == [0])
         _ = try engine.setCrs(crs: "EPSG:4326")
         #expect(model.hostSelection.isEmpty)
@@ -200,6 +200,20 @@ struct AttributeTableTests {
         try await settle { !model.loading }
         #expect(queries.withLock { $0.last?.sort } == SortSpec(column: "population", descending: true))
         #expect(queries.withLock { $0.last?.offset } == 0)
+    }
+
+    @Test func delayedChangeValidationCannotCancelReturnOnTheSameFilter() async throws {
+        let model = AttributeTableModel(reader: AttributeTableReader(page: { _, query in
+            TablePage(columns: Self.columns, rows: [], total: query.filter == nil ? 24 : 2)
+        }, schema: Self.schema, checkFilter: { _, _ in nil }))
+        model.show(layerID: "rivers")
+        try await settle { !model.loading }
+        model.filterText = "name = 'Snake River'"
+        model.validateFilter(apply: true)
+        model.validateFilter()
+        try await settle { model.appliedFilter != nil && !model.loading }
+        #expect(model.total == 2)
+        #expect(model.appliedFilter == model.filterText)
     }
 
     @Test func rejectedFilterKeepsTheAppliedQueryAndClearingRestoresAllRows() async throws {

@@ -11906,6 +11906,7 @@ pub use credentials::{
     CatalogConnections, ConnectionCheck, ConnectionProfile, CredentialError, CredentialStore,
     FileCredentialStore, MemoryCredentialStore, Secret,
 };
+pub mod stroke_width;
 pub mod style_patch;
 
 mod jobs;

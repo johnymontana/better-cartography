@@ -45,6 +45,7 @@ struct StyleEditor: View {
     @State private var selectedSymbolLayer: Int?
     /// A rule to start renaming in place (one just added).
     @State private var renamingRule: Int?
+    @State private var widthReview: StrokeWidthReview?
     @State private var pendingSave = PendingDocumentEdit()
     @State private var defaults = SymbolDefaults()
     @State private var swatches: [Swatch] = []
@@ -80,6 +81,21 @@ struct StyleEditor: View {
                             newLayer: newSymbolLayer)
                             .disabled(presentation?.hasPendingFields == true)
                         if let layer = selectedSymbolLayer, rules.rules[index].layers.indices.contains(layer) {
+                            if case let .stroke(stroke) = rules.rules[index].layers[layer] {
+                                HStack {
+                                    let current = rules.rules[index]
+                                    Text(current.filter != nil || current.minScale != nil || current.maxScale != nil
+                                         ? "Rule limits" : stroke.width.constantValue == nil ? "Width by SQL" : "All features")
+                                        .font(.callout).foregroundStyle(.secondary)
+                                    Spacer()
+                                    Button("Scope Width…", systemImage: "scope") {
+                                        widthReview = StrokeWidthReview(document: document, layerID: layerID,
+                                            layerName: layerName, style: rules, rule: index, pass: layer, width: stroke.width)
+                                    }
+                                    .disabled(rules != committed || presentation?.hasPendingFields == true || !ownsCurrentDocument)
+                                    .help("Review all features, an exact name or selected rows before changing this stroke.")
+                                }
+                            }
                             SymbolLayerControls(
                                 layer: rule.layers.element(layer, fallback: rules.rules[index].layers[layer]),
                                 defaults: defaults, swatches: swatches)
@@ -99,6 +115,9 @@ struct StyleEditor: View {
         .environment(\.styleSQLContext,
                      StyleSQLContext(layerID: layerID, engine: document.engine, schemas: schemas, finishField: flush))
         .environment(\.pendingDocumentEdits, document.pendingEdits)
+        .sheet(item: $widthReview) { review in
+            StrokeWidthEditor(review: review) { widthReview = nil }
+        }
         .onChange(of: revision, initial: true) { load() }
         .onDisappear { if presentation?.suppressesImplicitCommit != true { flush() } }
     }

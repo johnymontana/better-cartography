@@ -70,6 +70,10 @@ final class DocumentState {
         var counts: String
         var filtered: Bool
         var offPage: Int
+        var sharedName: String?
+        var confirmedIDs: Set<Int64> = []
+        var revision: Int?
+        var incarnation: String?
     }
     var tableSummary: TableSummary?
     /// The label the Labels tool holds, if any.

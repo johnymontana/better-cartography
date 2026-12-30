@@ -48,6 +48,7 @@ pub use tiles::{
 mod capability_tests;
 #[cfg(test)]
 mod import_tests;
+mod stroke_width;
 mod style;
 mod table;
 pub use raster::*;

@@ -20,6 +20,10 @@ recovery and reopening a copied sample package through the isolated recent-docum
 It saves a fresh Tetons map in Workbench, forks it in Drawing Board, reverts the child
 and saves again in Proof Room. Duplicate and both reopened files must preserve distinct
 identities and layer names. The original project bytes must stay unchanged.
+The width check opens the scope sheet on filtered Rivers, counts all 24,
+applies By Name to both Snake River reaches and undoes it. It refuses a stale
+selection and saves one selected reach. Reopening must show one width of
+1.2 pt and 23 of 0.8 pt, with the other style properties unchanged.
 The symbol check applies Roads to the disposable Rivers geometry. It edits
 the casing dash and offset, refuses invalid SQL, corrects the filter and undoes
 just that edit. It checks the saved style, engine preview and SVG paint order.

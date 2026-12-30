@@ -89,6 +89,7 @@ final class AttributeTableModel {
     @ObservationIgnored private let reader: AttributeTableReader
     @ObservationIgnored private var pageTask: Task<Void, Never>?
     @ObservationIgnored private var filterTask: Task<Void, Never>?
+    @ObservationIgnored private var applyingFilter: String?
     @ObservationIgnored private var generation = 0
     /// The layer's schema says it is a tile cache; known after its first
     /// describe, so a tile layer never reaches the imported-table reads.
@@ -190,7 +191,7 @@ final class AttributeTableModel {
         return pending.isEmpty
     }
 
-    func refresh(afterViewportRevision revision: UInt64?) {
+    func refresh(rowPreservingRevision revision: UInt64?) {
         guard let revision, !isTileLayer, error == nil,
               let scope = reader.readScope?(), scope.revision == revision, !scope.history.isClosed(),
               let first = rows.first?.readScope ?? retainedScope, !first.history.isClosed(),
@@ -203,7 +204,7 @@ final class AttributeTableModel {
             return
         }
         // Manual edits publish both an immediate refresh and a later
-        // reconciled snapshot at the same revision. Both are view-only.
+        // reconciled snapshot at the same revision. Both preserve table rows.
         if first.revision != revision {
             if let held = retainedScope, held.revision == first.revision,
                held.history.incarnationId() == scope.history.incarnationId() { retainedScope = scope }
@@ -421,14 +422,20 @@ final class AttributeTableModel {
     /// Return applies only the text that this check validated. Editing or
     /// switching layers while it runs cancels that application.
     func validateFilter(apply: Bool = false) {
+        let sql = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A paste and Return may precede SwiftUI's onChange. Its delayed
+        // validation cannot cancel an explicit submission of the same text.
+        if !apply, applyingFilter?.utf8.elementsEqual(sql.utf8) == true, filterTask?.isCancelled == false { return }
         filterTask?.cancel()
+        applyingFilter = nil
         filterError = nil
         guard let layerID else { return }
-        let sql = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
         let reader = reader
         let tileSnapshot = isTileLayer ? tileScope?.snapshotId : nil
         if isTileLayer && tileSnapshot == nil { return }
+        applyingFilter = apply ? sql : nil
         filterTask = Task {
+            defer { if !Task.isCancelled { applyingFilter = nil } }
             if !apply {
                 try? await Task.sleep(for: .milliseconds(300))
                 guard !Task.isCancelled else { return }
@@ -445,7 +452,7 @@ final class AttributeTableModel {
             let message = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
             guard !Task.isCancelled, self.layerID == layerID,
                   self.tileScope?.snapshotId == tileSnapshot,
-                  sql == self.filterText.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+                  self.filterText.trimmingCharacters(in: .whitespacesAndNewlines).utf8.elementsEqual(sql.utf8) else { return }
             filterError = message
             if apply, message == nil {
                 appliedFilter = sql.isEmpty ? nil : sql

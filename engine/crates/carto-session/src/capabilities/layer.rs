@@ -527,12 +527,16 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[
                 "Session.set_style",
                 "Session.set_style_if_current",
+                "Session.plan_stroke_width",
+                "Session.apply_stroke_width",
                 "Session.set_style_json",
             ],
             ffi: &[
                 "Engine.set_style",
                 "Engine.set_style_rules",
                 "Engine.set_style_rules_native",
+                "Engine.plan_stroke_width",
+                "Engine.apply_stroke_width_native",
             ],
             cli: &["style set"],
             native: &[
@@ -540,6 +544,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "RuleList",
                 "SymbolLayerStack",
                 "SymbolLayerControls",
+                "StrokeWidthEditor",
                 "LabelLayerEditor",
             ],
         },
