@@ -97,7 +97,7 @@ struct EffectsInspector: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             if case .artwork = target {
-                Label("Page artwork · \(record.effects.count) effects", systemImage: "square.stack.3d.up")
+                Label("Page artwork · Effects (\(record.effects.count))", systemImage: "square.stack.3d.up")
                     .font(.callout).foregroundStyle(.secondary)
             }
             Picker("Effect stack", selection: $selected) {
@@ -105,7 +105,14 @@ struct EffectsInspector: View {
                 ForEach(Array(record.effects.enumerated()), id: \.element.id) { i, row in
                     Text("\(i + 1). " + title(row.kind.type) + (row.enabled ? "" : " (off)")).tag(row.id)
                 }
-            }.onChange(of: selected) { _, id in load(id) }
+            }
+            .onAppear {
+                if case .artwork = target, let first = record.effects.first, selected.isEmpty {
+                    selected = first.id
+                    load(first.id)
+                }
+            }
+            .onChange(of: selected) { _, id in load(id) }
             Form {
                 if selected.isEmpty {
                     Picker("Effect", selection: $kind) {

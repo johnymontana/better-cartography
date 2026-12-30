@@ -772,13 +772,13 @@ impl Project {
         let pages = self.pages.iter().map(|p| ("Page", &p.name, &p.items));
         let symbols = self.symbols.iter().map(|s| ("Symbol", &s.name, &s.items));
         for (index, (scope, name, items)) in pages.enumerate().chain(symbols.enumerate()) {
+            let mut context = format!("{scope} {}", index + 1);
+            if !name.is_empty() && name != &context {
+                context.push_str(" · ");
+                context.push_str(name);
+            }
             for (item, node) in group::all_nodes(items).into_iter().enumerate() {
-                let owner = format!(
-                    "{scope} {} · {name} · {}. {}",
-                    index + 1,
-                    item + 1,
-                    node.name
-                );
+                let owner = format!("{context} · {}. {}", item + 1, node.name);
                 record(&owner, &node.appearance);
             }
         }

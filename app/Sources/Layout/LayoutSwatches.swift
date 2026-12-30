@@ -10,6 +10,7 @@ struct LayoutSwatches: View {
     @State private var removing = false
     @State private var replacingSpot = false
     @State private var replacingSlot = false
+    @State private var showingUses = false
     @State private var replacement = ""
 
     init(layout: LayoutWorkspaceModel) {
@@ -113,9 +114,19 @@ struct LayoutSwatches: View {
                 let existing = LayoutInk(current.value)
                 LabeledContent(current.name, value: existing.mode + " · " + existing.label)
                 if !model.linked.isEmpty {
-                    DisclosureGroup("\(model.linked.count) linked paint slots") {
-                        ForEach(Array(model.linked.enumerated()), id: \.offset) { index, name in
-                            Text("\(index + 1) · \(name.isEmpty ? "Unnamed artwork" : name)")
+                    let count = model.linked.count
+                    Button {
+                        showingUses.toggle()
+                    } label: {
+                        Label(count == 1 ? "1 linked paint slot" : "\(count) linked paint slots",
+                              systemImage: showingUses ? "chevron.down" : "chevron.right")
+                            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(showingUses ? "Expanded" : "Collapsed")
+                    if showingUses {
+                        ForEach(Array(model.linked.enumerated()), id: \.offset) { _, name in
+                            Text(name).font(.callout).textSelection(.enabled)
                         }
                     }
                     Text(model.global ? "Saving updates every linked slot." : "Saving applies the new color to every linked slot, then unlinks them.")

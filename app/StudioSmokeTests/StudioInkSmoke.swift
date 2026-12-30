@@ -62,7 +62,7 @@ extension StudioSmokeTests {
             try await ui.settle()
         }
         let sheet = NSWindow(contentViewController: NSHostingController(rootView: LayoutSwatches(layout: m)))
-        window.beginSheet(sheet)
+        window.beginSheet(sheet, completionHandler: nil)
         try await captureSheet(sheet, "ink-uses")
         let owner = doc.engine.documentLifecycleControl()
         let colors = LayoutColorModel(layout: m)
