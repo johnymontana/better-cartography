@@ -16,12 +16,14 @@ final class StudioProofSession {
     let mapSize: CGSize
     private(set) var pageID: String?
     var pageCamera = LayoutPasteboard.fit
-    var printReview = false { didSet {
-        if printReview {
-            previousMask = plates.hidden
-            previousOverprint = plates.overprint
+    var printReview = false {
+        didSet {
+            if printReview && !oldValue {
+                previousMask = plates.hidden
+                previousOverprint = plates.overprint
+            }
         }
-    } }
+    }
     private var previousMask = Set<String>()
     private var previousOverprint = false
     var proofPair = false
@@ -29,6 +31,7 @@ final class StudioProofSession {
     var vision = StudioVision.normal
 
     func endPrintReview() {
+        guard printReview else { return }
         endPan()
         printReview = false
         inspectDocument = false
@@ -37,6 +40,7 @@ final class StudioProofSession {
         plates.hidden = previousMask
         plates.overprint = previousOverprint
     }
+
     var mapCamera = ProofMapCamera()
     var comparing = false { didSet { if !comparing { detail = false } } }
     // Several page changes can coalesce into a single SwiftUI update.

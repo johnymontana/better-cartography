@@ -132,6 +132,26 @@ extension StudioSmokeTests {
         XCTAssertEqual(proof.cube, try engine.pageProofCube(profile: profile.bytes, intent: "perceptual", paper: true, black: true))
         try await ui.settle()
         try await ui.capture("print-pair")
+        // Compare the composited CAMetalDrawable, not just the offscreen texture.
+        // An inverted proof can still have the correct ICC values and ink totals.
+        let pair = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: output.appending(path: "studio-print-pair.png"))))
+        func keyRow(_ interval: Range<Int>) throws -> Int {
+            var rows: [Int] = []
+            for y in stride(from: pair.pixelsHigh / 6, to: pair.pixelsHigh * 94 / 100, by: 3) {
+                for x in stride(from: interval.lowerBound, to: interval.upperBound, by: 4) {
+                    guard let pixel = pair.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                          pixel.redComponent - pixel.greenComponent > 0.18,
+                          pixel.redComponent - pixel.blueComponent > 0.25 else { continue }
+                    rows.append(y)
+                    break
+                }
+            }
+            return try XCTUnwrap(rows.dropFirst(rows.count / 2).first, "Expected the orange overprint key")
+        }
+        let width = pair.pixelsWide
+        let originalKey = try keyRow(0..<(width * 38 / 100))
+        XCTAssertGreaterThan(originalKey, pair.pixelsHigh * 3 / 4)
+        XCTAssertEqual(try keyRow((width * 40 / 100)..<(width * 76 / 100)), originalKey, accuracy: 4)
         proof.change(\.profile, to: "missing")
         XCTAssertNotNil(proof.problem)
         XCTAssertNil(proof.cube)
@@ -145,7 +165,7 @@ extension StudioSmokeTests {
         try await wait { !session.plates.loading && session.plates.info.contains(where: { $0.id == spot.id }) }
         try await ui.settle()
         XCTAssertEqual(session.plates.info, try engine.pageSeparations(pageId: page.id, overprint: true).plates())
-        XCTAssertNotNil(model.proofRequest(page: page, camera: session.pageCamera, plates: session.plates).plates)
+        XCTAssertNil(model.proofRequest(page: page, camera: session.pageCamera, plates: session.plates).plates)
         try await ui.capture("print-marine")
         try await ui.resize(800, 500)
         try await wait { !session.proofPair }

@@ -117,6 +117,13 @@ struct StudioReview: View {
         ZStack {
             Color(white: 0.28)
             preview
+            if page != nil, let problem = document.proof.problem {
+                VStack {
+                    Label(problem, systemImage: "exclamationmark.triangle")
+                    Button("Choose a Profile…") { session.printReview = true }
+                }
+                .padding(12).frame(maxWidth: 360).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+            }
         }
         .environment(\.colorScheme, .dark)
         .contentShape(Rectangle())

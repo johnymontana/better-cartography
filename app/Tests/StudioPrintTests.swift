@@ -32,10 +32,24 @@ struct StudioPrintTests {
         func request() -> LayoutPageDrawRequest {
             model.proofRequest(page: page, camera: session.pageCamera, plates: session.plates)
         }
+        let pageProof = try engine.capturePrintPage(pageId: page.id, revision: revision)
+        #expect(throws: (any Error).self) { try engine.capturePrintPage(pageId: page.id, revision: revision + 1) }
+        let snapshot = StudioPrintScene(owner: engine.documentLifecycleControl().incarnationId(),
+                                        revision: revision, scene: request().sceneKey)
+        let inspect = try #require(StudioPlateRegion(request: request(), key: snapshot,
+            view: CGSize(width: 400, height: 300), backing: 2, hidden: ["process:Cyan"], overprint: true))
+        #expect(inspect.area.width <= 800 && inspect.area.height <= 600)
+        let control = try TerrainOperationControl()
+        _ = try pageProof.plateRegion(area: inspect.area, overprint: true, hidden: inspect.hidden, control: control)
+        control.cancel()
+        #expect(throws: (any Error).self) {
+            try pageProof.plateRegion(area: inspect.area, overprint: true, hidden: [], control: control)
+        }
         let plates = session.plates
         await plates.refresh(plates.request(request()), engine: engine)
         let inks = try engine.pageSeparations(pageId: page.id, overprint: false).plates()
         #expect(plates.info == inks)
+        #expect(try pageProof.separations(overprint: false).plates() == inks)
         let black = try #require(inks.first { $0.name == "Black" })
         plates.isolate(black.id)
         #expect(plates.hidden == Set(inks.map(\.id)).subtracting([black.id]))

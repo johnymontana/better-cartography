@@ -157,7 +157,12 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
             guard cube.count == 33 * 33 * 33 * 16 else { throw ProofFailure.composition }
             preview = preview.applyingFilter("CIColorCube", parameters: ["inputCubeDimension": 33, "inputCubeData": cube])
         }
-        context.render(vision.apply(to: preview), to: destination, commandBuffer: commands, bounds: image.extent, colorSpace: sRGB)
+        // Core Image can choose different defaults for a drawable and
+        // a readback texture. The first row here is always page top.
+        let output = CIRenderDestination(mtlTexture: destination, commandBuffer: commands)
+        output.isFlipped = false
+        output.colorSpace = sRGB
+        _ = try context.startTask(toRender: vision.apply(to: preview), to: output)
         commands.commit()
     }
 

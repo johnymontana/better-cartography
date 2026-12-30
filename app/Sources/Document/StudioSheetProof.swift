@@ -9,6 +9,11 @@ struct StudioSheetProof: View {
     let page: LayoutPageSummary
     @Bindable var session: StudioProofSession
 
+    @Environment(\.displayScale) private var backing
+    @State private var capture: StudioPrintCapture?
+    @State private var failure: (StudioPrintScene, String)?
+    @State private var attempt = 0
+
     private var engine: Engine { model.document.engine }
     private var proof: LayoutProof { model.document.proof }
 
@@ -18,38 +23,82 @@ struct StudioSheetProof: View {
             let size = CGSize(width: pair ? (proxy.size.width - 12) / 2 : proxy.size.width,
                               height: max(1, proxy.size.height - 34))
             let request = reviewRequest
-            let target = session.plates.request(request)
-            HStack(spacing: 12) {
-                if pair || session.inspectDocument {
-                    pane("Document colors", size: size) {
-                        StudioPagePreview(engine: engine, request: request.documentColors)
-                            .id(request.sceneKey)
-                    }
-                }
-                if pair || !session.inspectDocument {
-                    pane(outputName, size: size) {
-                        if let message = proof.problem {
-                            ContentUnavailableView("Proof unavailable", systemImage: "printer", description: Text(message))
-                        } else if session.plates.enabled && request.plates == nil {
-                            if let failure = session.plates.failure {
-                                ContentUnavailableView("Separations unavailable", systemImage: "printer", description: Text(failure))
-                            } else {
-                                ProgressView("Preparing separations…")
-                            }
-                        } else {
-                            StudioPagePreview(engine: engine, request: request)
-                                .id(request.sceneKey)
-                        }
-                    }
+            let key = StudioPrintScene(owner: engine.documentLifecycleControl().incarnationId(),
+                revision: UInt64(clamping: model.document.state.revision), scene: request.sceneKey)
+            Group {
+                if let capture, capture.key == key {
+                    views(capture, request: request, pair: pair, size: size)
+                        .id(key.scene)
+                } else if let (failed, message) = failure, failed == key {
+                    ContentUnavailableView {
+                        Label("Proof unavailable", systemImage: "printer")
+                    } description: {
+                        Text(message)
+                    } actions: { Button("Try Again") { attempt += 1 } }
+                } else {
+                    ProgressView("Capturing sheet…")
                 }
             }
-            .task(id: target) { await session.plates.refresh(target, engine: engine) }
+            .task(id: Load(key: key, attempt: attempt)) { await open(key) }
             .onChange(of: size, initial: true) { session.size = size }
             .onChange(of: pair, initial: true) {
                 session.proofPair = pair
                 if pair { session.inspectDocument = false }
             }
         }
+    }
+
+    private struct Load: Equatable {
+        let key: StudioPrintScene
+        let attempt: Int
+    }
+
+    private func open(_ key: StudioPrintScene) async {
+        guard !Task.isCancelled else { return }
+        capture = nil
+        failure = nil
+        let source = engine, pageID = page.id
+        do {
+            let scene = try await Task.detached(priority: .userInitiated) {
+                try source.capturePrintPage(pageId: pageID, revision: key.revision)
+            }.value
+            try Task.checkCancellation()
+            guard source.documentLifecycleControl().incarnationId() == key.owner,
+                  !source.documentLifecycleControl().isClosed(), source.revision() == key.revision else { return }
+            capture = StudioPrintCapture(key: key, page: scene, original: LayoutPlateDraw(canvas: scene.artwork()))
+        } catch {
+            if !Task.isCancelled { failure = (key, error.localizedDescription) }
+        }
+    }
+
+    private func views(_ capture: StudioPrintCapture, request: LayoutPageDrawRequest,
+                       pair: Bool, size: CGSize) -> some View {
+        let target = session.plates.request(request)
+        return HStack(spacing: 12) {
+            if pair || session.inspectDocument {
+                pane("Document colors", size: size) {
+                    StudioPagePreview(engine: engine, request: request.documentColors.displaying(capture.original))
+                }
+            }
+            if pair || !session.inspectDocument {
+                pane(outputName, size: size) {
+                    if let message = proof.problem {
+                        ContentUnavailableView("Proof unavailable", systemImage: "printer", description: Text(message))
+                    } else if session.plates.enabled {
+                        if let region = StudioPlateRegion(request: request, key: capture.key, view: size, backing: backing,
+                            hidden: session.plates.hidden, overprint: session.plates.overprint) {
+                            StudioPlateDetail(engine: engine, capture: capture, request: request, region: region)
+                        } else {
+                            Text("Fit the sheet or reduce the window to see the plates. Each side supports up to 4,096 pixels.")
+                                .padding()
+                        }
+                    } else {
+                        StudioPagePreview(engine: engine, request: request.displaying(capture.original))
+                    }
+                }
+            }
+        }
+        .task(id: target) { await session.plates.refresh(target, engine: engine, capture: capture.page) }
     }
 
     private var reviewRequest: LayoutPageDrawRequest {
