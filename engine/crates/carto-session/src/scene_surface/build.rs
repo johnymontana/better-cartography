@@ -5,7 +5,11 @@ use super::{
     JobHandle, JobRequest, PreparedSceneSurface, SceneSurface, SceneSurfaceSnapshot, Session,
     SessionError, SurfaceTask, TerrainReadControl,
 };
-use crate::{publication::PublicationStage, scene_glb::GlbMetrics, scene_profile::ResolvedProfile};
+use crate::{
+    publication::PublicationStage,
+    scene_glb::{GlbComponents, GlbMetrics, MaterialSelection},
+    scene_profile::ResolvedProfile,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
@@ -22,10 +26,11 @@ pub(crate) use recovery::recover_on_open;
 const TEST_WRITER: &str = "scene-private-trial/1";
 const PROBE_WRITER: &str = "scene-development-probe/1";
 const GLB_WRITER: &str = "scene-terrain-glb/1";
+const MATERIAL_WRITER: &str = "scene-terrain-material/1";
 pub(crate) const MAX_ARTIFACT_BYTES: u64 = 128 << 20;
 const MAX_RECEIPT_BYTES: u64 = 1 << 20;
 type Files = Vec<(&'static str, Vec<u8>)>;
-type Products = (Files, Option<GlbMetrics>);
+type Products = (Files, Option<GlbMetrics>, Option<GlbComponents>);
 
 fn problem(message: &str) -> SessionError {
     SessionError::Other(message.into())
@@ -60,6 +65,8 @@ pub struct BuildReceipt {
     pub water_fingerprint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glb: Option<GlbMetrics>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub components: Option<GlbComponents>,
     pub profile: serde_json::Value,
     pub registration: serde_json::Value,
     pub decisions: serde_json::Value,
@@ -170,6 +177,7 @@ impl Session {
         expected_revision: u64,
         control: TerrainReadControl,
         resolved: ResolvedProfile,
+        selection: Option<MaterialSelection>,
     ) -> Result<SceneBuild, SessionError> {
         let clip = resolved.profile.settings.clip;
         self.capture_surface_build(
@@ -177,7 +185,7 @@ impl Session {
             expected_revision,
             control,
             resolved,
-            SurfaceTask::Glb { clip },
+            SurfaceTask::Glb { clip, selection },
         )
     }
 
@@ -244,7 +252,21 @@ impl Session {
             if data != self.mask_version() {
                 return Err(problem("The profile inputs changed. Review and retry."));
             }
-            if matches!(receipt.writer.as_str(), PROBE_WRITER | GLB_WRITER) {
+            if let Some(parts) = &receipt.components {
+                let approval = serde_json::from_value(receipt.decisions["approvals"].clone())?;
+                let checked = self.authorize_scene_material(
+                    &receipt.scene_id,
+                    &receipt.profile_id,
+                    proof.revision,
+                    parts.material,
+                    &approval,
+                )?;
+                if checked.resolved.fingerprint != receipt.fingerprint {
+                    return Err(problem(
+                        "The reviewed material inputs changed. Review again.",
+                    ));
+                }
+            } else if matches!(receipt.writer.as_str(), PROBE_WRITER | GLB_WRITER) {
                 let approval = serde_json::from_value(receipt.decisions["approvals"].clone())?;
                 let checked = self.authorize_scene_transfer(
                     &receipt.scene_id,
@@ -295,6 +317,7 @@ impl SceneBuild {
             TEST_WRITER,
             0,
             serde_json::json!([]),
+            None,
             |s, _, control, _| {
                 control.check_cancelled()?;
                 let range = s.heights_m.iter().flatten().copied().fold(
@@ -308,7 +331,7 @@ impl SceneBuild {
                     "width":s.width,"height":s.height,"height_range_m":range,
                     "spacing_m":s.resolution_m*f64::from(s.stride)
                 }))?;
-                Ok((vec![("measurement.json", report)], None))
+                Ok((vec![("measurement.json", report)], None, None))
             },
         )
     }
@@ -331,7 +354,10 @@ impl SceneBuild {
             PROBE_WRITER,
             working_bytes,
             approvals,
-            |s, profile, control, job| writer(s, profile, control, job).map(|files| (files, None)),
+            None,
+            |s, profile, control, job| {
+                writer(s, profile, control, job).map(|files| (files, None, None))
+            },
         )
     }
 
@@ -340,20 +366,27 @@ impl SceneBuild {
         path: &Path,
         working_bytes: u64,
         approvals: serde_json::Value,
+        selection: Option<&MaterialSelection>,
         writer: impl FnOnce(
             &SceneSurface,
             &ResolvedProfile,
             &TerrainReadControl,
             &JobHandle,
-        ) -> Result<(Files, GlbMetrics), SessionError>,
+        ) -> Result<(Files, GlbMetrics, Option<GlbComponents>), SessionError>,
     ) -> Result<PreparedSceneBuild, SessionError> {
         self.run(
             path,
-            GLB_WRITER,
+            if selection.is_some() {
+                MATERIAL_WRITER
+            } else {
+                GLB_WRITER
+            },
             working_bytes,
             approvals,
+            selection,
             |s, profile, control, job| {
-                writer(s, profile, control, job).map(|(files, metrics)| (files, Some(metrics)))
+                writer(s, profile, control, job)
+                    .map(|(files, metrics, parts)| (files, Some(metrics), parts))
             },
         )
     }
@@ -364,6 +397,7 @@ impl SceneBuild {
         version: &str,
         working_bytes: u64,
         approvals: serde_json::Value,
+        selection: Option<&MaterialSelection>,
         writer: impl FnOnce(
             &SceneSurface,
             &ResolvedProfile,
@@ -396,7 +430,7 @@ impl SceneBuild {
             let _scratch = control.reserve_bytes(required)?;
             let folder = folder::PrivateOutput::new(path, self.journal.as_deref())?;
             stage("generate", 2)?;
-            let (products, glb) = writer(terrain, &resolved, control, job)?;
+            let (products, glb, components) = writer(terrain, &resolved, control, job)?;
             stage("stage", 3)?;
             let artifacts = folder.store(version, products, limit, control)?;
             let artifact_bytes = artifacts.iter().map(|a| a.bytes).sum();
@@ -405,7 +439,7 @@ impl SceneBuild {
                 .as_ref()
                 .map(|t| t.warnings.clone())
                 .unwrap_or_default();
-            let decisions = if glb.is_some() {
+            let mut decisions = if glb.is_some() {
                 warnings.push("Share terrain.glb with credits.json only. The private receipt contains geographic coordinates.".into());
                 json!({
                     "private_only":true,"authorized_fields":[],"approvals":approvals,
@@ -423,6 +457,9 @@ impl SceneBuild {
                 json!({"private_only":true,"authorized_fields":[],"approvals":approvals,"production_products":"omitted",
                     "artifact_limit_bytes":limit,"warning_codes":["development_only"]})
             };
+            if let (Some(bindings), Some(geometry), Some(parts)) = (selection, &glb, &components) {
+                parts.record(&mut decisions, &mut warnings, bindings, geometry)?;
+            }
             if terrain.datum.is_none() {
                 warnings.push("Vertical reference unverified.".into());
             }
@@ -437,6 +474,7 @@ impl SceneBuild {
                 fingerprint: resolved.fingerprint.clone(),
                 terrain_generation: terrain.generation.clone(),
                 glb,
+                components,
                 water_fingerprint: terrain
                     .textures
                     .as_ref()

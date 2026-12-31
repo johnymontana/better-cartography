@@ -1,9 +1,9 @@
 //! A private new folder, promoted with the existing exclusive, pinned publisher.
 //! Never follow artifact names from a receipt without the closed name check.
 use super::{
-    BuildArtifact, BuildReceipt, Files, GLB_WRITER, MAX_ARTIFACT_BYTES, MAX_RECEIPT_BYTES,
-    PROBE_WRITER, PublicationStage, SessionError, TEST_WRITER, TerrainReadControl, problem,
-    recovery,
+    BuildArtifact, BuildReceipt, Files, GLB_WRITER, MATERIAL_WRITER, MAX_ARTIFACT_BYTES,
+    MAX_RECEIPT_BYTES, PROBE_WRITER, PublicationStage, SessionError, TEST_WRITER,
+    TerrainReadControl, problem, recovery,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -23,7 +23,7 @@ fn products(writer: &str) -> Result<&'static [&'static str], SessionError> {
     match writer {
         TEST_WRITER => Ok(&["measurement.json"]),
         PROBE_WRITER => Ok(&ALLOWED),
-        GLB_WRITER => Ok(&GLB_FILES),
+        GLB_WRITER | MATERIAL_WRITER => Ok(&GLB_FILES),
         _ => Err(problem("Unrecognized scene writer.")),
     }
 }
@@ -202,7 +202,8 @@ pub(super) fn inspect(
     let allowed = products(&receipt.writer)?;
     if receipt.version != 1
         || receipt.artifacts.len() != allowed.len()
-        || receipt.glb.is_some() != (receipt.writer == GLB_WRITER)
+        || receipt.glb.is_some() != matches!(receipt.writer.as_str(), GLB_WRITER | MATERIAL_WRITER)
+        || receipt.components.is_some() != (receipt.writer == MATERIAL_WRITER)
         || receipt.artifact_bytes > MAX_ARTIFACT_BYTES
         || receipt.decisions["private_only"] != true
     {

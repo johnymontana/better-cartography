@@ -47,7 +47,7 @@ pub(crate) enum SceneAction {
         #[arg(long)]
         output: PathBuf,
     },
-    /// Validate model geometry, or export with both --approval and --output.
+    /// Validate a portable model, or export with both --approval and --output.
     ExportGlb {
         package: PathBuf,
         #[arg(long)]
@@ -56,6 +56,9 @@ pub(crate) enum SceneAction {
         profile_id: String,
         #[arg(long)]
         expected_revision: u64,
+        /// Choose baked or relightable. Omit for geometry only.
+        #[arg(long)]
+        material: Option<carto_session::scene_glb::GlbMaterial>,
         /// Inline JSON from the transfer plan with the author's confirmations.
         #[arg(long, requires = "output")]
         approval: Option<String>,
@@ -256,27 +259,48 @@ pub(crate) fn run(action: SceneAction, events: bool) -> Result<()> {
             scene_id,
             profile_id,
             expected_revision,
+            material,
             approval,
             output,
         } => {
             let session = open_cli_session(&package)?;
             match (approval, output) {
                 (Some(approval), Some(path)) => {
-                    let capture = session.capture_scene_glb(
-                        &scene_id,
-                        &profile_id,
-                        expected_revision,
-                        &serde_json::from_str(&approval)?,
-                        carto_session::terrain::TerrainReadControl::new(128 << 20)?,
-                    )?;
+                    let approval = serde_json::from_str(&approval)?;
+                    let capture = match material {
+                        Some(mode) => session.capture_scene_material(
+                            &scene_id,
+                            &profile_id,
+                            expected_revision,
+                            mode,
+                            &approval,
+                            carto_session::terrain::TerrainReadControl::new(256 << 20)?,
+                        )?,
+                        None => session.capture_scene_glb(
+                            &scene_id,
+                            &profile_id,
+                            expected_revision,
+                            &approval,
+                            carto_session::terrain::TerrainReadControl::new(128 << 20)?,
+                        )?,
+                    };
                     let receipt = session
                         .finish_scene_build(capture.prepare(&path)?)?
                         .publish()?;
                     println!("{}", serde_json::to_string_pretty(&receipt)?);
                 }
                 (None, None) => {
-                    let validation =
-                        session.validate_scene_glb(&scene_id, &profile_id, expected_revision)?;
+                    let validation = match material {
+                        Some(mode) => session.validate_scene_material(
+                            &scene_id,
+                            &profile_id,
+                            expected_revision,
+                            mode,
+                        )?,
+                        None => {
+                            session.validate_scene_glb(&scene_id, &profile_id, expected_revision)?
+                        }
+                    };
                     println!("{}", serde_json::to_string_pretty(&validation)?);
                 }
                 _ => anyhow::bail!("Export requires both --approval and --output."),

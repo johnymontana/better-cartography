@@ -19,6 +19,7 @@ use serde::Serialize;
 mod tests;
 mod textures;
 pub(crate) use textures::pass as resolve_profile_style;
+pub(crate) const LAKE_SRGB: [f64; 4] = [0.205, 0.517, 0.684, 1.];
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SceneMaskSource {

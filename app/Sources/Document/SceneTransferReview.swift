@@ -10,6 +10,7 @@ struct SceneTransferReview: View {
     let scene: TerrainSceneSummary
     let profile: PublishedSceneProfile
     @Binding var approval: SceneTransferApproval?
+    var material: SceneGlbMaterial?
     @State private var showing = false
 
     var body: some View {
@@ -25,12 +26,13 @@ struct SceneTransferReview: View {
         .sheet(isPresented: $showing) {
             if let revision = model.catalog?.revision {
                 TransferSheet(engine: model.document.engine, sceneID: scene.sceneId,
-                              profile: profile, revision: revision, approval: $approval)
+                              profile: profile, revision: revision, material: material, approval: $approval)
                     .id(profile.profileId)
             }
         }
         .onChange(of: profile.profileId) { reset() }
         .onChange(of: profile.fingerprint) { reset() }
+        .onChange(of: material) { reset() }
         .onChange(of: model.catalog?.revision) { reset() }
         .onDisappear { reset() }
     }
@@ -47,6 +49,7 @@ private struct TransferSheet: View {
     let sceneID: String
     let profile: PublishedSceneProfile
     let revision: UInt64
+    let material: SceneGlbMaterial?
     @Binding var approval: SceneTransferApproval?
     @Environment(\.dismiss) private var dismiss
     @State private var plan: SceneTransferPlan?
@@ -62,7 +65,8 @@ private struct TransferSheet: View {
             Text(profile.name).font(.headline)
             if let plan {
                 if profile.settings.target == "model" {
-                    Text("The GLB includes all slopes inside the clip at \(profile.settings.heightFactor.formatted())× height. Review the terrain rights and each omission. Share credits.json with the model and keep receipt.json private.")
+                    Text("\(material?.title ?? "Geometry only") · All slopes inside the clip at \(profile.settings.heightFactor.formatted())× height. Review rights, losses and omissions. Share credits.json with the model and keep receipt.json private.")
+                        .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text("Only reviewed terrain samples, colors and water coverage can leave this project. Public credits travel with the output.")
                 }
@@ -105,8 +109,12 @@ private struct TransferSheet: View {
         owner = live
         let id = profile.profileId
         do {
-            let result = try await Task.detached(priority: .userInitiated) { [engine, sceneID, revision] in
-                try engine.sceneTransferPlan(sceneId: sceneID, profileId: id, expectedRevision: revision)
+            let result = try await Task.detached(priority: .userInitiated) { [engine, sceneID, revision, material] in
+                if let material {
+                    return try engine.sceneMaterialPlan(sceneId: sceneID, profileId: id,
+                                                        expectedRevision: revision, material: material)
+                }
+                return try engine.sceneTransferPlan(sceneId: sceneID, profileId: id, expectedRevision: revision)
             }.value
             guard !Task.isCancelled else { return }
             guard current(live) else {
@@ -131,9 +139,13 @@ private struct TransferSheet: View {
         task = Task {
             defer { checking = false }
             do {
-                _ = try await Task.detached(priority: .userInitiated) { [engine, sceneID, revision] in
-                    try engine.checkSceneTransfer(sceneId: sceneID, profileId: id,
-                                                  expectedRevision: revision, approval: candidate)
+                _ = try await Task.detached(priority: .userInitiated) { [engine, sceneID, revision, material] in
+                    if let material {
+                        return try engine.checkSceneMaterialTransfer(sceneId: sceneID, profileId: id,
+                            expectedRevision: revision, material: material, approval: candidate)
+                    }
+                    return try engine.checkSceneTransfer(sceneId: sceneID, profileId: id,
+                                                         expectedRevision: revision, approval: candidate)
                 }.value
                 guard !Task.isCancelled, current(owner) else {
                     error = "Reload the profile and review its current inputs."
@@ -166,7 +178,7 @@ private struct TransferLayerRow: View {
                         if let credit = item.credit {
                             Text(credit).textSelection(.enabled)
                         } else {
-                            TextField("Public credit for your local polygons", text: $draft.attribution)
+                            TextField("Public credit for this layer", text: $draft.attribution)
                         }
                         Toggle("I have rights to process, print, embed and redistribute this content.",
                                isOn: $draft.rightsConfirmed)

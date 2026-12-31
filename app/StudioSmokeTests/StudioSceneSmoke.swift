@@ -330,6 +330,9 @@ extension StudioSmokeTests {
         if FileManager.default.fileExists(atPath: sample.output.appending(path: "RunSceneGeometry").path) {
             try await checkSceneGeometry(sample, model: model, scene: id, view: savedID)
         }
+        if FileManager.default.fileExists(atPath: sample.output.appending(path: "RunSceneMaterial").path) {
+            try await checkSceneMaterial(sample, model: model, scene: id)
+        }
     }
 
     @MainActor

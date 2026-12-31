@@ -10,6 +10,9 @@ pub(crate) struct Selection {
     edit: Edit,
     #[arg(long)]
     profile_id: String,
+    /// Select baked or relightable for a material-specific GLB review.
+    #[arg(long)]
+    material: Option<carto_session::scene_glb::GlbMaterial>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -27,7 +30,14 @@ pub(crate) enum TransferAction {
 }
 
 pub(crate) fn run(action: TransferAction) -> Result<()> {
-    let (Selection { edit, profile_id }, review) = match action {
+    let (
+        Selection {
+            edit,
+            profile_id,
+            material,
+        },
+        review,
+    ) = match action {
         TransferAction::Plan(s) => (s, None),
         TransferAction::Check {
             selection,
@@ -41,8 +51,20 @@ pub(crate) fn run(action: TransferAction) -> Result<()> {
     let id = &edit.scene.scene_id;
     let revision = edit.expected_revision;
     let json = if let Some(approval) = review {
-        let checked = session.authorize_scene_transfer(id, &profile_id, revision, &approval)?;
+        let checked = match material {
+            Some(mode) => {
+                session.authorize_scene_material(id, &profile_id, revision, mode, &approval)?
+            }
+            None => session.authorize_scene_transfer(id, &profile_id, revision, &approval)?,
+        };
         serde_json::to_string_pretty(&checked.manifest)?
+    } else if let Some(mode) = material {
+        serde_json::to_string_pretty(&session.scene_material_plan(
+            id,
+            &profile_id,
+            revision,
+            mode,
+        )?)?
     } else {
         serde_json::to_string_pretty(&session.scene_transfer_plan(id, &profile_id, revision)?)?
     };

@@ -1,7 +1,23 @@
 use crate::capabilities::registry::{Arguments, Handler, Reply, result_json};
 use crate::{Session, SessionError};
 
-pub(super) const HANDLERS: &[(&str, Handler)] = &[("terrain.scene_transfer.list", list)];
+pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("terrain.scene_transfer.list", list),
+    ("terrain.scene_transfer.list_material", list_material),
+];
+
+fn list_material(session: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let plan = session.scene_material_plan(
+        &args.str("scene_id")?,
+        &args.str("profile_id")?,
+        args.u64("expected_revision")?,
+        super::scene_build::material(args)?,
+    )?;
+    Ok(Reply::value(
+        result_json(&plan)?,
+        "Private GLB material review",
+    ))
+}
 
 fn list(session: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let plan = session.scene_transfer_plan(
