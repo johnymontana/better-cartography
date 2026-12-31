@@ -348,6 +348,9 @@ extension StudioSmokeTests {
         if FileManager.default.fileExists(atPath: sample.output.appending(path: "RunSceneLabel").path) {
             try await checkSceneLabel(sample, scene: id, view: savedID, camera: camera)
         }
+        if FileManager.default.fileExists(atPath: sample.output.appending(path: "RunScenePreflight").path) {
+            try await checkScenePreflight(sample, scene: id, view: savedID, camera: camera)
+        }
     }
 
     @MainActor

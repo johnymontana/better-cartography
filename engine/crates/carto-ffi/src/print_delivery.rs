@@ -93,14 +93,21 @@ impl Engine {
         name: String,
         draft_json: Option<String>,
     ) -> Result<String, EngineError> {
-        self.with(|s| {
+        let draft = draft_json
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(SessionError::from)?;
+        let captured = self.with(|s| {
             verify_owner(s, &owner)?;
-            let review = match draft_json.as_deref() {
-                Some(raw) => s.review_draft_export(serde_json::from_str(raw)?)?,
-                None => s.review_export_preset(&name)?,
-            };
-            Ok(serde_json::to_string(&review)?)
-        })
+            s.capture_print_inspection(&name, draft)
+        })?;
+        let checked = captured.inspect()?;
+        let review = self.with(|s| {
+            verify_owner(s, &owner)?;
+            s.finish_print_inspection(checked)
+        })?;
+        serde_json::to_string(&review).map_err(|e| EngineError::from(SessionError::from(e)))
     }
     pub fn accept_print_warning(
         &self,

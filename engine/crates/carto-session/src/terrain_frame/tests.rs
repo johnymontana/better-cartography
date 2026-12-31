@@ -101,8 +101,11 @@ pub(crate) fn context_args(s: &mut Session, page: &str, dir: &std::path::Path, r
         let feature = crate::scene_routes::tests::add_route(s, &frame.scene_id);
         return json!({"art_id":frame.art_id, "feature_ids":[feature], "expected_revision":s.revision()});
     }
-    if row == "art.terrain_frame.preview_cameras" {
-        let feature = crate::scene_surface::scene_compare::tests::add_target(s, &frame.scene_id);
+    if matches!(
+        row,
+        "art.terrain_frame.preview_cameras" | "art.terrain_frame.set_requirements"
+    ) {
+        let feature = crate::scene_compare::tests::add_target(s, &frame.scene_id);
         return json!({"art_id":frame.art_id, "feature_ids":[feature], "expected_revision":s.revision()});
     }
     if row == "art.terrain_frame.get" {
@@ -389,4 +392,45 @@ fn terrain_frame_copies_retain_scene_links_in_the_source_document_only() {
     let before = other.revision();
     assert!(other.art_clipboard_paste(&dest, &payload, true).is_err());
     assert_eq!(other.revision(), before);
+}
+
+#[test]
+fn mixed_terrain_sheets_only_register_an_independent_plan_frame() {
+    let (_dir, mut s, layer) = terrain_session();
+    s.project.crs = carto_core::Crs::Epsg { code: 2056 };
+    let sheet = page(&mut s);
+    let spec = scene_frame(&mut s, &layer);
+    let frame = s.add_terrain_frame(&sheet, spec, s.revision()).unwrap();
+    let plan = serde_json::from_value(json!({
+        "at_pt":[300.,400.],"size_pt":[120.,80.],
+        "center":[2_600_050.,1_199_910.],"scale_denominator":2000.
+    }))
+    .unwrap();
+    let plan = s.add_frame(&sheet, plan).unwrap().node.id;
+    let rev = s.revision();
+    let furniture = json!({"frame":frame.art_id,"at_pt":[60.,70.]});
+    assert!(
+        s.add_scale_bar(&sheet, serde_json::from_value(furniture.clone()).unwrap())
+            .is_err()
+    );
+    assert!(
+        s.add_north_arrow(&sheet, serde_json::from_value(furniture).unwrap())
+            .is_err()
+    );
+    assert!(s.frame_grids(&frame.art_id).is_err());
+    let mut opts = crate::FrameRasterOptions {
+        basis: None,
+        page_id: Some(serde_json::from_value(json!(sheet)).unwrap()),
+        frame_id: Some(serde_json::from_value(json!(frame.art_id)).unwrap()),
+        format: crate::FrameRasterFormat::Tiff,
+        dpi: 144.,
+        world_file: true,
+        include_bleed: false,
+    };
+    assert!(s.prepare_frame_raster(&opts).is_err());
+    opts.frame_id = None;
+    assert!(s.prepare_frame_raster(&opts).is_err());
+    opts.frame_id = Some(plan);
+    s.prepare_frame_raster(&opts).unwrap();
+    assert_eq!(s.revision(), rev);
 }

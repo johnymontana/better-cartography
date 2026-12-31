@@ -1,5 +1,6 @@
 //! Compare provisional cameras on the same lattice and raster as the page.
 //! Only a separate, revision-checked terrain-frame edit can apply a camera.
+pub(crate) mod preflight;
 pub use super::visibility::{Visibility, VisibilityCounts};
 use super::{
     PreparedSceneSurface, PreviewPose, SceneSurfaceSnapshot, SurfaceTask,
@@ -11,8 +12,8 @@ use crate::{
 };
 use carto_core::{
     ArtKind,
+    art::terrain_frame::{MAX_REQUIRED_FEATURES, TerrainRequirement},
     feature_override::SourcePath,
-    scene_feature::{SceneHeight, SceneRole},
     scene_mesh::{SceneCamera, features::FeatureOverlay},
     scene_view::ScenePose,
 };
@@ -160,7 +161,7 @@ impl Session {
             )
         })?;
         self.check_comparison_clip(art_id, frame.width, frame.height)?;
-        if !(1..=8).contains(&feature_ids.len()) {
+        if !(1..=MAX_REQUIRED_FEATURES).contains(&feature_ids.len()) {
             return Err(invalid_target());
         }
         let scene = crate::scene_view::target(&self.project, &frame.scene_id)?;
@@ -168,13 +169,10 @@ impl Session {
         for name in feature_ids {
             let id = Uuid::parse_str(name).map_err(|_| invalid_target())?;
             if targets.contains(&id)
-                || !scene.features.iter().any(|f| {
-                    f.id == id
-                        && f.visible
-                        && !f.suppressed
-                        && f.height == SceneHeight::Ground
-                        && matches!(f.role, SceneRole::Marker | SceneRole::Area)
-                })
+                || !scene
+                    .features
+                    .iter()
+                    .any(|f| f.id == id && TerrainRequirement::eligible(f))
             {
                 return Err(invalid_target());
             }

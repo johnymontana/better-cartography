@@ -52,6 +52,9 @@ struct PrintFinding: Decodable, Sendable {
     let remedies: [Remedy]
 
     var message: String {
+        if terrain {
+            return evidence["message"]?.stringValue ?? "Review the terrain frame on the page before delivery."
+        }
         switch code {
         case "TXT-01":
             return "\(count("visible_lines")) of \(count("line_count")) text lines fit in the frame."
@@ -118,7 +121,7 @@ struct PrintPreflightReport: Decodable, Sendable {
         case documentID = "document_id", revision, findings, accepted = "accepted_warnings"
     }
     func isAccepted(_ finding: PrintFinding) -> Bool {
-        accepted.contains { $0.code == finding.code && $0.target == finding.target }
+        finding.severity == "warning" && accepted.contains { $0.code == finding.code && $0.target == finding.target }
     }
 }
 

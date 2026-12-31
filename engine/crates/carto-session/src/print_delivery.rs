@@ -145,6 +145,40 @@ fn invalid(code: &str, message: impl Into<String>) -> SessionError {
     }])
 }
 
+/// Inspect page sources and terrain on the worker. A result can only be
+/// joined back to the exact session whose artwork was captured.
+pub struct PrintInspection {
+    settings: NamedExportPreset,
+    snapshot: PreflightSnapshot,
+    ids: Vec<PageId>,
+    request: PreflightRequest,
+}
+
+pub struct CheckedPrintInspection {
+    settings: NamedExportPreset,
+    basis: crate::PreflightBasis,
+    ids: Vec<PageId>,
+    preflight: PreflightReport,
+}
+
+impl PrintInspection {
+    pub fn inspect(self) -> Result<CheckedPrintInspection, SessionError> {
+        let basis = self.snapshot.basis();
+        let bleed = self
+            .settings
+            .preset
+            .pdfx
+            .map(|_| self.settings.preset.bleed);
+        let preflight = self.snapshot.run_delivery(&self.request, bleed)?;
+        Ok(CheckedPrintInspection {
+            settings: self.settings,
+            basis,
+            ids: self.ids,
+            preflight,
+        })
+    }
+}
+
 impl Session {
     pub fn export_preset_list(&self) -> Vec<NamedExportPreset> {
         let mut values: BTreeMap<_, _> = ExportPreset::templates();
@@ -223,10 +257,38 @@ impl Session {
             })
     }
 
-    fn inspect_print_delivery(
+    pub fn capture_print_inspection(
         &self,
-        settings: NamedExportPreset,
-    ) -> Result<(PrintReview, Option<PreparedPrintExport>), SessionError> {
+        name: &str,
+        draft: Option<ExportPreset>,
+    ) -> Result<PrintInspection, SessionError> {
+        let settings = match draft {
+            Some(preset) => Self::draft_print_preset(preset)?,
+            None => self.named_print_preset(name)?,
+        };
+        let (ids, request) = self.print_request(&settings)?;
+        Ok(PrintInspection {
+            settings,
+            snapshot: self.preflight_snapshot(),
+            ids,
+            request,
+        })
+    }
+
+    pub fn finish_print_inspection(
+        &self,
+        inspected: CheckedPrintInspection,
+    ) -> Result<PrintReview, SessionError> {
+        inspected.basis.verify(self)?;
+        Ok(self
+            .finish_print_review(inspected.settings, inspected.ids, inspected.preflight)?
+            .0)
+    }
+
+    fn print_request(
+        &self,
+        settings: &NamedExportPreset,
+    ) -> Result<(Vec<PageId>, PreflightRequest), SessionError> {
         let preset = &settings.preset;
         let ids: Vec<PageId> = match &preset.pages {
             PresetPages::All => self.project.pages.iter().map(|p| p.id).collect(),
@@ -269,7 +331,28 @@ impl Session {
             effect_dpi,
             include_bleed: preset.bleed,
         };
-        let mut preflight = self.preflight_delivery(&request, preset.pdfx.map(|_| preset.bleed))?;
+        Ok((ids, request))
+    }
+
+    fn inspect_print_delivery(
+        &self,
+        settings: NamedExportPreset,
+    ) -> Result<(PrintReview, Option<PreparedPrintExport>), SessionError> {
+        let (ids, request) = self.print_request(&settings)?;
+        let preset = &settings.preset;
+        let preflight = self.preflight_delivery(&request, preset.pdfx.map(|_| preset.bleed))?;
+        self.finish_print_review(settings, ids, preflight)
+    }
+
+    fn finish_print_review(
+        &self,
+        settings: NamedExportPreset,
+        ids: Vec<PageId>,
+        mut preflight: PreflightReport,
+    ) -> Result<(PrintReview, Option<PreparedPrintExport>), SessionError> {
+        let preset = &settings.preset;
+        let output_intent = preflight.request.output_intent.clone();
+        let effect_dpi = preflight.request.effect_dpi;
         let pdfx = preset.pdfx.map(|standard| PdfxRequest {
             standard,
             output_intent,

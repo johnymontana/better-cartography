@@ -7,6 +7,7 @@ use crate::{
     terrain::test_support::{read_control, terrain_session},
     terrain_frame::{TerrainFrameInfo, TerrainFrameSpec},
 };
+use carto_core::scene_feature::SceneHeight;
 use carto_core::{Crs, Layer, LayerKind, VectorSource, VectorStyle, scene_view::ViewEdit};
 use carto_data::Database;
 use serde_json::json;

@@ -191,6 +191,29 @@ pub fn compile_page_with(
     compile_page_observing(project, db, page, opts, scene, Inputs::default())
 }
 
+/// Inspect label placement and effect bounds even on a draft terrain page.
+/// Placeholder images cover the frame rectangles in the requested media box.
+/// This list is for diagnostics only. Export still requires printable artwork.
+pub fn compile_page_for_preflight(
+    project: &Project,
+    db: Option<&carto_data::Database>,
+    page: PageId,
+    opts: &PageCompileOptions,
+    scene: &SceneOptions,
+) -> Result<DisplayList, PageCompileError> {
+    compile_page_observing(
+        project,
+        db,
+        page,
+        opts,
+        scene,
+        Inputs {
+            terrain: Some(&TerrainImages::new()),
+            ..Inputs::default()
+        },
+    )
+}
+
 /// Draw selected roots alone, resolving path text and frame links against
 /// the whole source page. The roots already have page-space transforms.
 pub fn compile_selection_with(

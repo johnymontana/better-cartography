@@ -20,7 +20,8 @@ extension LayoutWorkspaceModel {
     /// selected page. Its map dependencies are conservatively invalidated.
     func proofRequest(page: LayoutPageSummary, camera: LayoutPasteboard, plates: LayoutSeparations) -> LayoutPageDrawRequest {
         var request = LayoutPageDrawRequest(page: page, pasteboard: camera, generation: document.state.pageGeneration,
-            mapGeneration: document.state.refreshGeneration, proof: document.proof.cube)
+            mapGeneration: document.state.refreshGeneration, proof: document.proof.cube,
+            terrainGeneration: terrainKey?.page == page.id ? pageTerrain.generation : 0)
         request.plates = plates.display(plates.request(request))
         return request
     }

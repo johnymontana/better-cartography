@@ -46,6 +46,8 @@ pub struct TerrainFrameInfo {
     pub problem: Option<String>,
     pub view_locked: bool,
     pub local_camera: bool,
+    /// Persisted print requirements, in the order chosen by the author.
+    pub required_feature_ids: Vec<String>,
 }
 
 /// Derive every consumer in page order, including nested and hidden frames.
@@ -227,6 +229,7 @@ impl Session {
             view_id,
             camera_override,
             labels: Vec::new(),
+            required_features: Vec::new(),
         };
         let mut node = ArtNode::new("Terrain Frame", kind);
         node.transform[4] = frame.x;
@@ -250,6 +253,7 @@ impl Session {
             w,
             h,
             camera_override,
+            ref required_features,
             ..
         } = record.node.kind
         else {
@@ -285,7 +289,41 @@ impl Session {
             problem: issue,
             view_locked,
             local_camera: camera_override.is_some(),
+            required_feature_ids: required_features
+                .iter()
+                .map(|item| item.feature_id.to_string())
+                .collect(),
         })
+    }
+
+    /// Replace the frame's required landmarks. Empty selection explicitly
+    /// clears the brief. This edit never changes the view or reads source data.
+    pub fn set_terrain_requirements(
+        &mut self,
+        art_id: &str,
+        feature_ids: &[String],
+        expected_revision: u64,
+    ) -> Result<TerrainFrameInfo, SessionError> {
+        self.check_revision(Some(expected_revision))?;
+        self.terrain_writable()?;
+        let id = self.existing_art(art_id)?;
+        self.check_art_unlocked(id)?;
+        let invalid = |message: String| problem("/feature_ids", "invalid", message);
+        if feature_ids.len() > carto_core::art::terrain_frame::MAX_REQUIRED_FEATURES {
+            return Err(invalid(
+                "Require at most eight landmarks in one terrain frame.".into(),
+            ));
+        }
+        let ids = feature_ids
+            .iter()
+            .map(|value| {
+                uuid::Uuid::parse_str(value).map_err(|_| invalid("Use scene feature UUIDs.".into()))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if let Some(command) = SetTerrainFrame::require(&self.project, id, &ids).map_err(invalid)? {
+            self.commit_scene_edit(Box::new(command))?;
+        }
+        self.terrain_frame(art_id)
     }
 
     /// A complete gesture, reset or deliberate relink is one history step.

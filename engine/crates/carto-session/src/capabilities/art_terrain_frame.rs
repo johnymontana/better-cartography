@@ -218,6 +218,48 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
+        id: "art.terrain_frame.set_requirements",
+        version: 1,
+        domain: Domain::Art,
+        kind: Kind::Action,
+        summary: "Set the required landmarks for Final on this frame. Comparing views alone leaves these requirements unchanged.",
+        arguments: &[
+            ART,
+            REV,
+            arg(
+                "feature_ids",
+                ValueType::Array {
+                    of: &ValueType::String,
+                },
+                Unit::None,
+                "One to eight distinct visible ground point or area feature IDs, or an empty list to clear.",
+            ),
+        ],
+        result: ValueType::Object {
+            doc: "Current frame information, required feature IDs and resulting document revision.",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::TerrainWritable,
+            Prerequisite::Unlocked,
+        ],
+        cancellable: false,
+        undoable: true,
+        owner: "#1315",
+        tests: &[
+            "required_features_block_behind_a_ridge_and_recover_on_a_local_camera_edit",
+            "requirements_are_revision_checked_and_clear_without_a_live_target",
+        ],
+        bindings: Bindings {
+            session: &["Session.set_terrain_requirements"],
+            ffi: &["Engine.art_terrain_frame_set_requirements"],
+            cli: &["art terrain-frame set-requirements"],
+            native: &["TerrainFrameReview"],
+        },
+    },
+    Capability {
         id: "art.terrain_frame.set_label",
         version: 1,
         domain: Domain::Art,

@@ -259,6 +259,7 @@ struct PrintDeliveryPanel: View {
                 if let error = review.error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
                 if let report = review.report, review.key == key {
                     Text("\(report.page_ids.count) page(s) · revision \(report.preflight.revision)").foregroundStyle(.secondary)
+                    if report.preflight.hasTerrain { TerrainPreflightSummary() }
                     if report.preflight.findings.isEmpty { Text("No preflight findings.") }
                     Group {
                         VStack(alignment: .leading, spacing: 6) {

@@ -277,7 +277,10 @@ struct LayoutPageCanvas: View {
                         }
                     }
                     .overlay(alignment: .topTrailing) {
-                        VStack(alignment: .trailing) { LayoutProofBadge(proof: model.document.proof) }
+                        VStack(alignment: .trailing) {
+                            if model.terrainKey != nil { TerrainDraftBadge() }
+                            LayoutProofBadge(proof: model.document.proof)
+                        }
                             .padding(.trailing, 16).padding(.top, 76).allowsHitTesting(false)
                     }
                     .overlay(alignment: .bottomLeading) {

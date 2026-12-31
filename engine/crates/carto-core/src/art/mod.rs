@@ -496,6 +496,11 @@ pub enum ArtKind {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[schemars(length(max = 64))]
         labels: Vec<terrain_frame::TerrainLabel>,
+        /// Persistent publication requirements, independent of the
+        /// temporary feature selection used to compare cameras.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[schemars(length(max = 8))]
+        required_features: Vec<terrain_frame::TerrainRequirement>,
     },
     /// A group ([`group`], #855): child nodes, bottom first, each placed in
     /// the group's own space by its transform. It has no fill or stroke of
@@ -730,6 +735,7 @@ pub enum ArtField {
     ViewId,
     CameraOverride,
     TerrainLabels,
+    RequiredFeatures,
     /// A scale bar's units (#853).
     Units,
     /// A scale bar's segments (#853).
@@ -882,6 +888,7 @@ impl ArtField {
             ArtField::ViewId => "view_id",
             ArtField::CameraOverride => "camera_override",
             ArtField::TerrainLabels => "labels",
+            ArtField::RequiredFeatures => "required_features",
             ArtField::Units => "units",
             ArtField::Segments => "segments",
             ArtField::LengthHintPt => "length_hint_pt",
@@ -1111,11 +1118,18 @@ impl ArtNode {
     }
 
     pub(crate) fn required_reader(&self) -> u32 {
-        if let ArtKind::TerrainFrame { labels, .. } = &self.kind {
-            return if labels.is_empty() {
-                crate::project::TERRAIN_FRAME_SCHEMA_VERSION
-            } else {
+        if let ArtKind::TerrainFrame {
+            labels,
+            required_features,
+            ..
+        } = &self.kind
+        {
+            return if !required_features.is_empty() {
+                crate::project::TERRAIN_REQUIREMENTS_SCHEMA_VERSION
+            } else if !labels.is_empty() {
                 crate::project::TERRAIN_LABEL_SCHEMA_VERSION
+            } else {
+                crate::project::TERRAIN_FRAME_SCHEMA_VERSION
             };
         }
         if self.route_profile.is_some() {
@@ -1459,7 +1473,16 @@ impl ArtKind {
                 view_id,
                 camera_override,
                 labels,
-            } => terrain_frame::validate(*w, *h, *scene_id, *view_id, *camera_override, labels),
+                required_features,
+            } => terrain_frame::validate(
+                *w,
+                *h,
+                *scene_id,
+                *view_id,
+                *camera_override,
+                labels,
+                required_features,
+            ),
             ArtKind::Attribution {
                 text_style,
                 anchor,

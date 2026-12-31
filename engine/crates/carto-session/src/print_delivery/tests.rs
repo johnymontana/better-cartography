@@ -423,3 +423,27 @@ fn two_saved_branches_at_one_revision_require_the_actual_compiled_page_ink() {
             .is_err()
     );
 }
+
+#[test]
+fn detached_print_inspection_matches_live_review_and_rejects_a_stale_page() {
+    let mut s = pages();
+    let name = "Multipage PDF";
+    let live = s.review_export_preset(name).unwrap();
+    let inspect = || {
+        s.capture_print_inspection(name, None)
+            .unwrap()
+            .inspect()
+            .unwrap()
+    };
+    assert_eq!(s.finish_print_inspection(inspect()).unwrap(), live);
+    let stale = inspect();
+    s.add_page(PageSpec {
+        name: None,
+        size_pt: [120., 160.],
+        margins_pt: None,
+        bleed_pt: None,
+        index: None,
+    })
+    .unwrap();
+    assert!(s.finish_print_inspection(stale).is_err());
+}

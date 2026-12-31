@@ -9,7 +9,7 @@ struct TerrainRouteReviewTests {
         sceneName: "Range", viewName: "Valley", width: 200, height: 100, revision: 1,
         pose: SavedViewPose(camera: SceneCamera(targetEM: 100, targetNM: 200, targetHM: 20, headingDeg: 270,
             depressionDeg: 25, widthM: 5000, pivotM: 20, exaggeration: 2), crop: nil, showColors: true),
-        problem: nil, viewLocked: false, localCamera: false)
+        problem: nil, viewLocked: false, localCamera: false, requiredFeatureIds: [])
 
     @Test func intervalsUseOriginalGroundOffsetsAndKeepAllGapCauses() {
         let sections = [

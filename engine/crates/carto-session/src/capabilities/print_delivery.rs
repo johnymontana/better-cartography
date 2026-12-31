@@ -95,6 +95,8 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[
                 "Session.review_export_preset",
                 "Session.review_draft_export",
+                "Session.capture_print_inspection",
+                "Session.finish_print_inspection",
             ],
             ffi: &[
                 "Engine.inspect_print_preset",

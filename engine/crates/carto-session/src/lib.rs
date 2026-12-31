@@ -12275,8 +12275,8 @@ pub use page_export::{
 // PDF/X-4 export options (#899).
 mod print_delivery;
 pub use print_delivery::{
-    NamedExportPreset, PageCredits, PreparedPrintExport, PrintResource, PrintReview,
-    ReviewedPrintResult, manifest_path,
+    CheckedPrintInspection, NamedExportPreset, PageCredits, PreparedPrintExport, PrintInspection,
+    PrintResource, PrintReview, ReviewedPrintResult, manifest_path,
 };
 mod export_presets;
 pub use export_presets::{PdfxReport, PdfxRequest, PdfxStandard};

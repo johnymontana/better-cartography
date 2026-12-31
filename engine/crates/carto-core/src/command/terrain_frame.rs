@@ -16,6 +16,7 @@ pub struct SetTerrainFrame {
     before: ArtKind,
     after: ArtKind,
     view_revision: u64,
+    requirements_revision: Option<(SceneId, u64)>,
     label: &'static str,
 }
 
@@ -35,6 +36,7 @@ impl SetTerrainFrame {
             scene_id: old_scene,
             view_id: old_view,
             ref labels,
+            ref required_features,
             ..
         } = node.kind
         else {
@@ -47,6 +49,7 @@ impl SetTerrainFrame {
             view_id,
             camera_override,
             labels: labels.clone(),
+            required_features: required_features.clone(),
         };
         after.validate()?;
         let view_revision = terrain_frame::editable(project, &after)?;
@@ -65,7 +68,69 @@ impl SetTerrainFrame {
             before: node.kind.clone(),
             after,
             view_revision,
+            requirements_revision: None,
             label,
+        }))
+    }
+
+    /// Replace a frame's complete print brief in one undoable edit. A
+    /// comparison by itself never calls this command. Clearing a broken
+    /// requirement must not need the old vector layer or a terrain read.
+    pub fn require(
+        project: &Project,
+        id: ArtId,
+        ids: &[uuid::Uuid],
+    ) -> Result<Option<Self>, String> {
+        check_lock(project, id)?;
+        let before = &project.art(id).ok_or("Terrain frame not found.")?.kind;
+        let view_revision = terrain_frame::editable(project, before)?;
+        let mut after = before.clone();
+        let ArtKind::TerrainFrame {
+            scene_id,
+            required_features,
+            ..
+        } = &mut after
+        else {
+            return Err("Choose a terrain frame.".into());
+        };
+        if ids.len() > terrain_frame::MAX_REQUIRED_FEATURES {
+            return Err("Require at most eight landmarks in one frame.".into());
+        }
+        let scene = project.scene(*scene_id).ok_or("Scene not found.")?;
+        let mut updated = Vec::with_capacity(ids.len());
+        for feature_id in ids {
+            let f = scene
+                .features
+                .iter()
+                .find(|f| {
+                    f.id == *feature_id
+                        && terrain_frame::TerrainRequirement::eligible(f)
+                        && project.layer(f.layer).is_some()
+                })
+                .ok_or("Choose visible ground markers or areas from the frame’s scene.")?;
+            let item = terrain_frame::TerrainRequirement::new(scene.id, f);
+            if required_features
+                .iter()
+                .any(|prior| prior.feature_id == f.id && *prior != item)
+            {
+                return Err(
+                    "Remove the changed requirement before selecting its replacement.".into(),
+                );
+            }
+            updated.push(item);
+        }
+        *required_features = updated;
+        after.validate()?;
+        if *before == after {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            id,
+            before: before.clone(),
+            after,
+            view_revision,
+            requirements_revision: Some((scene.id, scene.revision)),
+            label: "Set Required Terrain Features",
         }))
     }
 
@@ -82,6 +147,9 @@ impl SetTerrainFrame {
                 CommandError::Other("The terrain frame changed. Review it again.".into())
             })?;
         node.kind.clone_from(next);
+        if self.requirements_revision.is_some() {
+            project.refresh_schema_version();
+        }
         Ok(())
     }
 }
@@ -107,6 +175,11 @@ impl Command for SetTerrainFrame {
         check_lock(project, self.id).map_err(CommandError::Other)?;
         if terrain_frame::editable(project, &self.after).map_err(CommandError::Other)?
             != self.view_revision
+            || self.requirements_revision.is_some_and(|(id, revision)| {
+                project
+                    .scene(id)
+                    .is_none_or(|scene| scene.revision != revision)
+            })
         {
             return Err(CommandError::Other(
                 "The saved view changed. Review the terrain frame again.".into(),
