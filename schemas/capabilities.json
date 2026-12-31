@@ -28160,6 +28160,80 @@
       }
     },
     {
+      "id": "terrain.scene.check_material",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Check a model profile, selected terrain material, route and water restrictions for GLB export. Grants no permissions.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Publishing profile UUID from this scene."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Revision of the reviewed profile."
+        },
+        {
+          "name": "material",
+          "type": "enum",
+          "values": [
+            "baked",
+            "relightable"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "Choose baked for unlit relief or relightable for unshaded terrain color."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Revision, dependency count, profile fingerprint and artifact byte limit."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1302",
+      "tests": [
+        "material_review_binds_mode_and_requires_author_consent"
+      ],
+      "bindings": {
+        "session": [
+          "Session.validate_scene_material"
+        ],
+        "ffi": [
+          "Engine.validate_scene_material"
+        ],
+        "cli": [
+          "scene export-glb",
+          "capability invoke"
+        ],
+        "native": [
+          "StudioSceneBuild",
+          "SceneGeometrySheet"
+        ]
+      }
+    },
+    {
       "id": "terrain.scene.export_glb",
       "version": 1,
       "domain": "terrain",
@@ -28329,6 +28403,102 @@
         ],
         "native": [
           "StudioSceneBuild"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.export_material",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "job",
+      "summary": "Export a self-contained GLB with reviewed terrain colors, selected water and route ribbons, public credits and a private receipt.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Publishing profile UUID from this scene."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Revision of the reviewed profile."
+        },
+        {
+          "name": "material",
+          "type": "enum",
+          "values": [
+            "baked",
+            "relightable"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "Choose baked for unlit relief or relightable for unshaded terrain color."
+        },
+        {
+          "name": "approval",
+          "type": "object",
+          "shape": "Reviewed layer decisions, credits and transfer fingerprint.",
+          "unit": "none",
+          "required": true,
+          "doc": "The author's completed transfer review."
+        },
+        {
+          "name": "folder",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "New private build folder selected by the author."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Private receipt with material choice, texture bytes, terrain and route counts, geographic transform and artifact hashes."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "file_read",
+        "file_write",
+        "user_consent"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#1302",
+      "tests": [
+        "material_export_roundtrips_selected_water_and_routes",
+        "material_export_rejects_stop_and_missing_textures"
+      ],
+      "bindings": {
+        "session": [
+          "Session.capture_scene_material",
+          "Session.finish_scene_build",
+          "verify_scene_build"
+        ],
+        "ffi": [
+          "Engine.export_scene_material",
+          "Engine.verify_scene_build"
+        ],
+        "cli": [
+          "scene export-glb",
+          "scene verify-build"
+        ],
+        "native": [
+          "StudioSceneBuild",
+          "SceneGeometrySheet"
         ]
       }
     },
@@ -29611,6 +29781,87 @@
       }
     },
     {
+      "id": "terrain.scene_transfer.check_material",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Check a human review against the exact GLB material and selected layers. No approval is saved and no file is written.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Saved profile UUID from terrain.scene_profile.list."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene_profile.list."
+        },
+        {
+          "name": "material",
+          "type": "enum",
+          "values": [
+            "baked",
+            "relightable"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "Choose baked for unlit relief or relightable for unshaded terrain color."
+        },
+        {
+          "name": "approval",
+          "type": "object",
+          "shape": "Fingerprint and ordered layers with public credits, rights, loss and site confirmations.",
+          "unit": "none",
+          "required": true,
+          "doc": "Reviewed template from the local host."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Only approved public attribution."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "host_mediated",
+      "prerequisites": [
+        "open_document",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1302",
+      "tests": [
+        "material_review_binds_mode_and_requires_author_consent"
+      ],
+      "bindings": {
+        "session": [
+          "Session.authorize_scene_material"
+        ],
+        "ffi": [
+          "Engine.check_scene_material_transfer"
+        ],
+        "cli": [
+          "scene transfer check"
+        ],
+        "native": [
+          "SceneTransferReview"
+        ]
+      }
+    },
+    {
       "id": "terrain.scene_transfer.list",
       "version": 1,
       "domain": "terrain",
@@ -29662,6 +29913,78 @@
         ],
         "ffi": [
           "Engine.scene_transfer_plan"
+        ],
+        "cli": [
+          "scene transfer plan"
+        ],
+        "native": [
+          "SceneTransferReview"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_transfer.list_material",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Inspect GLB material choices, required rights, omitted layers and proposed credits. Creates no grants.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Saved profile UUID from terrain.scene_profile.list."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene_profile.list."
+        },
+        {
+          "name": "material",
+          "type": "enum",
+          "values": [
+            "baked",
+            "relightable"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "Choose baked for unlit relief or relightable for unshaded terrain color."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Content fingerprint, layers, exclusions and empty approval template."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1302",
+      "tests": [
+        "material_review_binds_mode_and_requires_author_consent"
+      ],
+      "bindings": {
+        "session": [
+          "Session.scene_material_plan"
+        ],
+        "ffi": [
+          "Engine.scene_material_plan"
         ],
         "cli": [
           "scene transfer plan"
