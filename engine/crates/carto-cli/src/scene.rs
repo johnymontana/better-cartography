@@ -24,6 +24,11 @@ pub(crate) enum SceneAction {
         #[command(subcommand)]
         action: crate::scene_links::LinkAction,
     },
+    /// Inspect, duplicate and edit independent scene delivery settings.
+    Profile {
+        #[command(subcommand)]
+        action: crate::scene_profile::ProfileAction,
+    },
     /// Save, recall and manage independent camera views.
     View {
         #[command(subcommand)]
@@ -207,6 +212,7 @@ pub(crate) fn run(action: SceneAction, events: bool) -> Result<()> {
         }
         SceneAction::Feature { action } => return crate::scene_feature::run(action, events),
         SceneAction::Repair { action } => return crate::scene_repair::run(action, events),
+        SceneAction::Profile { action } => return crate::scene_profile::run(action, events),
         SceneAction::Links { action } => return crate::scene_links::run(action, events),
         SceneAction::View { action } => return crate::scene_view::run(action, events),
         SceneAction::GetAppearance { package, scene_id } => {

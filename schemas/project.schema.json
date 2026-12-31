@@ -7,7 +7,7 @@
       "type": "integer",
       "format": "uint32",
       "minimum": 6,
-      "maximum": 35
+      "maximum": 36
     },
     "document_id": {
       "description": "Stable document identity (schema 5).",
@@ -161,7 +161,7 @@
         "scenes": {
           "contains": {
             "required": [
-              "features"
+              "profiles"
             ]
           }
         }
@@ -174,7 +174,7 @@
       "type": "object",
       "properties": {
         "schema_version": {
-          "const": 35
+          "const": 36
         }
       },
       "required": [
@@ -188,7 +188,7 @@
           "scenes": {
             "contains": {
               "required": [
-                "appearance"
+                "features"
               ]
             }
           }
@@ -201,7 +201,7 @@
         "type": "object",
         "properties": {
           "schema_version": {
-            "const": 34
+            "const": 35
           }
         },
         "required": [
@@ -215,7 +215,7 @@
             "scenes": {
               "contains": {
                 "required": [
-                  "views"
+                  "appearance"
                 ]
               }
             }
@@ -228,7 +228,7 @@
           "type": "object",
           "properties": {
             "schema_version": {
-              "const": 33
+              "const": 34
             }
           },
           "required": [
@@ -236,15 +236,43 @@
           ]
         },
         "else": {
-          "type": "object",
-          "properties": {
-            "schema_version": {
-              "const": 32
-            }
+          "if": {
+            "type": "object",
+            "properties": {
+              "scenes": {
+                "contains": {
+                  "required": [
+                    "views"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "scenes"
+            ]
           },
-          "required": [
-            "schema_version"
-          ]
+          "then": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "const": 33
+              }
+            },
+            "required": [
+              "schema_version"
+            ]
+          },
+          "else": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "const": 32
+              }
+            },
+            "required": [
+              "schema_version"
+            ]
+          }
         }
       }
     }
@@ -2814,6 +2842,16 @@
       "properties": {
         "schema_version": {
           "const": 35
+        }
+      },
+      "required": [
+        "scenes"
+      ]
+    },
+    {
+      "properties": {
+        "schema_version": {
+          "const": 36
         }
       },
       "required": [
@@ -10118,6 +10156,14 @@
         "views": {
           "description": "Omitted on writer 32. A registry always owns at least one saved pose.",
           "$ref": "#/$defs/SceneViews"
+        },
+        "profiles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PublishProfile"
+          },
+          "minItems": 1,
+          "maxItems": 128
         }
       },
       "additionalProperties": false,
@@ -10489,6 +10535,205 @@
         "width_m",
         "pivot_m",
         "exaggeration"
+      ]
+    },
+    "PublishProfile": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1
+        },
+        "fingerprint": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "settings": {
+          "$ref": "#/$defs/ProfileSettings"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "revision",
+        "fingerprint",
+        "settings"
+      ]
+    },
+    "ProfileSettings": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "maximum": 1
+        },
+        "target": {
+          "$ref": "#/$defs/PublishTarget"
+        },
+        "units": {
+          "$ref": "#/$defs/PublishUnits"
+        },
+        "size": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PublishSize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "view_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "clip": {
+          "description": "Always in the terrain processing grid, independent of destination units.",
+          "$ref": "#/$defs/Bbox"
+        },
+        "height_factor": {
+          "type": "number",
+          "format": "double",
+          "minimum": 0.5,
+          "maximum": 4.0
+        },
+        "pivot_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "quality": {
+          "$ref": "#/$defs/PublishQuality"
+        },
+        "byte_limit": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1,
+          "maximum": 8589934592
+        },
+        "triangle_limit": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "maximum": 20000000
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TransferRule"
+          },
+          "minItems": 1,
+          "maxItems": 512
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "target",
+        "units",
+        "clip",
+        "height_factor",
+        "pivot_m",
+        "quality",
+        "byte_limit",
+        "triangle_limit",
+        "layers"
+      ]
+    },
+    "PublishTarget": {
+      "type": "string",
+      "enum": [
+        "model",
+        "page",
+        "web",
+        "relief"
+      ]
+    },
+    "PublishUnits": {
+      "type": "string",
+      "enum": [
+        "metres",
+        "inches",
+        "millimetres"
+      ]
+    },
+    "PublishSize": {
+      "type": "object",
+      "properties": {
+        "width": {
+          "type": "number",
+          "format": "double"
+        },
+        "height": {
+          "type": "number",
+          "format": "double"
+        },
+        "ppi": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "width",
+        "height"
+      ]
+    },
+    "PublishQuality": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "final"
+      ]
+    },
+    "TransferRule": {
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "mode": {
+          "$ref": "#/$defs/TransferMode"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer_id",
+        "required",
+        "mode"
+      ]
+    },
+    "TransferMode": {
+      "type": "string",
+      "enum": [
+        "preserve",
+        "bake",
+        "approximate",
+        "sidecar",
+        "omit"
       ]
     },
     "SavedSource": {

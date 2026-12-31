@@ -28791,6 +28791,180 @@
       }
     },
     {
+      "id": "terrain.scene_profile.check",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Check a saved profile’s inputs without writing files. Stale settings require author review.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Profile UUID from terrain.scene_profile.list."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene_profile.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Saved profile, resolved dependency fingerprint, optional pose and dependency labels."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1297",
+      "tests": [
+        "profile_choices_are_reversible"
+      ],
+      "bindings": {
+        "session": [
+          "Session.resolve_scene_profile"
+        ],
+        "ffi": [
+          "Engine.scene_profiles"
+        ],
+        "cli": [
+          "scene profile validate"
+        ],
+        "native": [
+          "StudioSceneProfiles"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_profile.list",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Review this scene’s publishing profiles, layer choices, settings, dependencies and stale inputs.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Scene UUID, revision, clip, layers and profiles with review status."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1297",
+      "tests": [
+        "profile_choices_are_reversible"
+      ],
+      "bindings": {
+        "session": [
+          "Session.scene_profiles"
+        ],
+        "ffi": [
+          "Engine.scene_profiles"
+        ],
+        "cli": [
+          "scene profile list"
+        ],
+        "native": [
+          "StudioSceneProfiles"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_profile.set",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Create, update, duplicate or delete a profile. Changes intent only, never writes an artifact.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "edit",
+          "type": "object",
+          "shape": "action create or update with name and version 1 settings (target, units, optional size and view_id, clip, height_factor, pivot_m, quality, byte_limit, triangle_limit, layers). duplicate needs name. All actions except create require id.",
+          "unit": "none",
+          "required": true,
+          "doc": "Profile edit with reviewed settings."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene_profile.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Affected profile UUID and new revision. Null ID after deletion or no change."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1297",
+      "tests": [
+        "profile_choices_are_reversible"
+      ],
+      "bindings": {
+        "session": [
+          "Session.edit_scene_profile"
+        ],
+        "ffi": [
+          "Engine.edit_scene_profile"
+        ],
+        "cli": [
+          "scene profile create",
+          "scene profile update",
+          "scene profile duplicate",
+          "scene profile delete"
+        ],
+        "native": [
+          "StudioSceneProfiles"
+        ]
+      }
+    },
+    {
       "id": "terrain.scene_view.add_copy",
       "version": 1,
       "domain": "terrain",

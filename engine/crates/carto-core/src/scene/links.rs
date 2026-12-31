@@ -35,6 +35,10 @@ impl Project {
             .filter(|s| {
                 layer.find(s.surface.layer).is_some()
                     || s.features.iter().any(|f| layer.find(f.layer).is_some())
+                    || s.profiles
+                        .iter()
+                        .flat_map(|p| &p.settings.layers)
+                        .any(|r| layer.find(r.layer_id).is_some())
                     || s.appearance
                         .and_then(|a| a.water_layer)
                         .is_some_and(|id| layer.find(id).is_some())
@@ -45,7 +49,7 @@ impl Project {
             return Ok(());
         }
         Err(CommandError::Other(format!(
-            "Layer used by {}. In 3D Scenes, change the terrain, feature or water selection before removing this layer.",
+            "Layer used by {}. In 3D Scenes, change the terrain, water, feature or publishing profile selection before removing this layer.",
             users.join(", ")
         )))
     }
@@ -101,12 +105,21 @@ fn independent_copy(scene: &Scene, name: String) -> Scene {
     for f in &mut copy.features {
         f.id = Uuid::new_v4();
     }
+    for profile in &mut copy.profiles {
+        profile.id = Uuid::new_v4();
+        profile.revision = 1;
+    }
     if let Some(views) = &mut copy.views {
         let old_default = views.default_view_id;
         for view in &mut views.entries {
             let new = SceneViewId(Uuid::new_v4());
             if view.id == old_default {
                 views.default_view_id = new;
+            }
+            for profile in &mut copy.profiles {
+                if profile.settings.view_id == Some(view.id) {
+                    profile.settings.view_id = Some(new);
+                }
             }
             view.id = new;
             view.revision = 1;
@@ -158,6 +171,16 @@ fn remove_view(
     id: SceneViewId,
     replacement: Option<SceneViewId>,
 ) -> Result<(), String> {
+    if let Some(profile) = scene
+        .profiles
+        .iter()
+        .find(|p| p.settings.view_id == Some(id))
+    {
+        return Err(format!(
+            "Choose another view for profile “{}” in Publish before removing this view.",
+            profile.name
+        ));
+    }
     let registry = scene
         .views
         .as_mut()
@@ -233,7 +256,16 @@ impl ChangeSceneLinks {
                     .ok_or("Scene revision exhausted.")?;
                 match edit {
                     SceneChange::Rebind { layer } => {
-                        next.surface = replacement_surface(project, source, *layer)?
+                        next.surface = replacement_surface(project, source, *layer)?;
+                        for rule in next
+                            .profiles
+                            .iter_mut()
+                            .flat_map(|p| &mut p.settings.layers)
+                        {
+                            if rule.layer_id == source.surface.layer {
+                                rule.layer_id = *layer;
+                            }
+                        }
                     }
                     SceneChange::RemoveView { id, replacement } => {
                         remove_view(&mut next, *id, *replacement)?

@@ -213,8 +213,12 @@ struct StudioScenes: View {
                                 Text("View").tag(true)
                             }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 288)
                             Spacer()
+                        }.padding(.horizontal, 16).padding(.top, 10)
+                        HStack {
                             StudioSceneFeatures(model: model, scene: scene)
+                            StudioSceneProfiles(model: model, scene: scene)
                             StudioSceneLinks(model: model, scene: scene)
+                            Spacer()
                         }.padding(.horizontal, 16).padding(.top, 10)
                         if model.viewing, model.active, scene.sourceCurrent, let catalog = model.catalog {
                             StudioScenePreview(model: model, scene: scene, revision: catalog.revision)
