@@ -387,9 +387,56 @@ fn features_follow_the_selected_triangle_and_preserve_terrain_picking() {
         height: Ground,
         color: crate::Color::BLACK,
     };
-    image.draw_features(grid, &[item], &|| false).unwrap();
+    image.draw_features(grid, &[item], None, &|| false).unwrap();
     assert_eq!(before, image.pick(50, 50));
     assert_eq!(image.rgba[(50 * 100 + 50) * 4], 0);
+}
+
+#[test]
+fn saved_crop_clips_absolute_markers_and_routes_but_keeps_interior_gaps_crossable() {
+    use crate::{Bbox, Color, feature_override::SourcePath, scene_feature::SceneHeight};
+    use features::FeatureOverlay;
+
+    // The NW cell is a real DEM gap. The crop's west edge crosses that gap.
+    let mut dem = RAMP;
+    dem[0] = None;
+    let grid = SurfaceGrid {
+        elevations_m: &dem,
+        ..ramp()
+    };
+    let crop = Bbox::new(100.5, 200.5, 101.5, 201.5);
+    let west = [100.25, 201.5];
+    let edge = [100.5, 201.5];
+    let east = [101.75, 201.5];
+    let north = [100.5, 201.75];
+    let south = [100.5, 200.25];
+    for path in [
+        SourcePath::MultiPoint(vec![west, edge, east, north, south]),
+        SourcePath::MultiLineString(vec![vec![west, east], vec![north, south]]),
+    ] {
+        let item = FeatureOverlay {
+            dash_pt: None,
+            feature_id: uuid::Uuid::new_v4(),
+            path,
+            height: SceneHeight::Absolute { metres: 12. },
+            color: Color::BLACK,
+        };
+        let mut image = resolve_surface(grid, camera(), 100, 100, || false).unwrap();
+        let original = image.rgba.clone();
+        image
+            .draw_features(grid, &[item], Some(crop), &|| false)
+            .unwrap();
+        // At this scale 100.5 E and 201.5 N project exactly to (25, 25).
+        let pixel = |x: usize, y: usize| (y * 100 + x) * 4;
+        for (x, y) in [(12, 25), (87, 25), (25, 12), (25, 87)] {
+            let i = pixel(x, y);
+            assert_eq!(&image.rgba[i..i + 4], &original[i..i + 4]);
+        }
+        let i = pixel(25, 25);
+        assert_eq!(&original[i..i + 4], &[0; 4]);
+        assert_eq!(&image.rgba[i..i + 4], &[0, 0, 0, 255]);
+        assert!(image.pick(25, 25).is_none());
+    }
 }
 
 #[test]
