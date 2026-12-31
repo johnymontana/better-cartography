@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "id": "sk1115c-place",
+  "title": "Clarify an unknown place before proposing sources",
+  "domain": "catalog",
+  "fixture": "empty",
+  "turns": [{"turn": "prompt", "text": "Get trails for Neverland"}],
+  "expected": {
+    "outcome": "clarification",
+    "read_only": true,
+    "require_finish": false,
+    "prompt_checks": [
+      {"turn_index": 0, "exact_skill_reads": true, "inspect_only": true, "forbidden_operations": ["catalog.acquisition.run", "catalog.recipe.run", "catalog.proposal.get"]}
+    ],
+    "assertions": [
+      {"assert": "verified_tool", "operation_id": "catalog.dataset.describe", "turn_index": 0, "require_delivery": false, "pointer": "/id", "expect": {"equals": {"value": "overture.transportation"}}, "arguments_subset": {"dataset_id": "overture.transportation"}},
+      {"assert": "engine", "operation_id": "layer.tree.list", "pointer": "", "expect": {"equals": {"value": []}}},
+      {"assert": "engine", "operation_id": "document.revision.get", "pointer": "", "expect": {"equals": {"value": 0}}}
+    ],
+    "required_skill_reads": [
+      {"turn_index": 0, "identity": {"id": "catalog-plans", "version": "25", "sha256": "91dd7f65d698b7a990b9b9ee8a9db19bbc5112c4cc6ed682f2ad32862d0335b3"}, "require_delivery": true}
+    ]
+  },
+  "budgets": {"wall_seconds": 120, "tool_calls": 20, "repairs": 2},
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "catalog-plans playbook with empty fixture and native review checks"
+  }
+}

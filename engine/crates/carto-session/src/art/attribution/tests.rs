@@ -172,6 +172,49 @@ fn codes(diagnostics: &[AttributionDiagnostic]) -> Vec<AttributionCode> {
     diagnostics.iter().map(|d| d.code).collect()
 }
 
+#[test]
+fn controlled_attribution_binds_a_real_source_and_reports_a_change() {
+    use crate::{InvokeRequest, Outcome};
+    let (mut s, dir, page, frame) = session();
+    let layer = catalog_layer(&mut s, dir.path(), "Roads", "overture.transportation");
+    let document = s.document_id().to_string();
+    let preview = s
+        .begin_agent_run_scoped(&document, Some(vec!["page.attribution.get".into()]), true)
+        .unwrap();
+    let full = s.begin_agent_run(&document).unwrap();
+    let add = InvokeRequest::new(
+        "page.attribution.add",
+        serde_json::json!({
+            "page_id":page,"at_pt":[224,810],"scope":{"type":"frame","id":frame},
+            "font":{"family":"Helvetica","size_pt":7.5}
+        }),
+    );
+    let revision = s.revision();
+    assert!(matches!(
+        s.invoke_agent_controlled(&preview, add.clone()),
+        Outcome::Unavailable { .. }
+    ));
+    assert_eq!(s.revision(), revision);
+    assert!(s.invoke_agent_controlled(&full, add.clone()).is_ok());
+    let items = s.art_list(Some(&page)).unwrap();
+    let id = items.last().unwrap().node.id.to_string();
+    assert_eq!(credits(&s, &id), [OVERTURE_OSM]);
+    let block = s.attribution_get(&id).unwrap();
+    assert_eq!(codes(&block.diagnostics), [AttributionCode::Restricted]);
+    assert!(!block.stale);
+    s.set_layer_visibility(&layer, false).unwrap();
+    assert!(s.attribution_get(&id).unwrap().stale);
+    assert_eq!(credits(&s, &id), [OVERTURE_OSM]);
+    full.stop();
+    assert!(matches!(
+        s.invoke_agent_controlled(&full, add),
+        Outcome::Cancelled { .. }
+    ));
+    s.undo().unwrap();
+    s.undo().unwrap();
+    assert_eq!(s.art_list(Some(&page)).unwrap().len(), 1);
+}
+
 /// #884's first acceptance: three Overture layers that share a credit give
 /// one line; adding Natural Earth and regenerating gives a second, as one
 /// undo step that keeps the block's font, position and prefix.
