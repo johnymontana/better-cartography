@@ -49,6 +49,7 @@ public final class TurnContext: Sendable {
     struct State {
         var lastKnownRevision: UInt64
         var proposalRequired = false
+        var joinReview = false
         var reliefRequired = false
         var reliefCandidate: String?
         var pageWorkflow: PageComposition.Workflow?
@@ -119,6 +120,9 @@ public final class TurnContext: Sendable {
         if let ids = PhaseRouter.catalogRightsInspections(request), !requiresCatalogPlan, !requiresProposal {
             state.withLock { $0.catalogRightsIDs = ids }
             return
+        }
+        if AttributeJoin.requestedKey(request.text) != nil {
+            state.withLock { $0.joinReview = true }
         }
         if ReliefShading.matches(SkillDiscovery.intent(request.text)) {
             state.withLock {
@@ -315,6 +319,10 @@ public final class TurnContext: Sendable {
                 return .denied(reasonCode: "terrain.relief_review", scope: row.id,
                     diagnostic: "Only a verified relief comparison can be staged. Do not change other layers.")
             }
+        }
+        if state.withLock({ $0.joinReview }), !["layer.tree.list", "data.layer.describe"].contains(row.id) {
+            return .denied(reasonCode: "join.review_required", scope: row.id,
+                diagnostic: "Inspect the selected layer schema. The user chooses the table and confirms the keys in Join Table.")
         }
         guard requiresProposal else { return nil }
         if row.kind == "inspect" || ["agent.proposal.begin", "agent.proposal.begin_labels", "agent.proposal.cancel", "agent.proposal.retry"].contains(row.id) { return nil }

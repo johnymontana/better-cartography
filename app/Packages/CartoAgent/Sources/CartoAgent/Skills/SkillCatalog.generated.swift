@@ -43,6 +43,16 @@ extension SkillCatalog {
             inspectionTools: ["catalog.proposal.get", "host.selection.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.registry.get"],
             scope: .full),
         Entry(
+            identity: SkillIdentity(id: "join-attributes", version: "1",
+                sha256: "40e384bef410445d27682e024528919158faa2690a7eca7ffb57958d2a000b67"),
+            purpose: "Join figures or attributes from a table to vector features by a shared ID key.",
+            positiveRequests: ["Join these figures by gnis_id", "Match this spreadsheet by district_id", "Link the table using code"],
+            contrastingRequests: ["Join towns to the polygon that contains them", "Buffer roads by 5 km", "Style the joined rates"],
+            inputRoles: ["vector-layer", "local-table"],
+            outputRoles: ["joined-layer"],
+            inspectionTools: ["layer.tree.list", "data.layer.describe", "data.join_file.describe"],
+            scope: .full),
+        Entry(
             identity: SkillIdentity(id: "local-intake", version: "1",
                 sha256: "b326b881b4a65b1854d69ea7929e23cfdb78ce448332c298a24c8f95ee8e2c28"),
             purpose: "Inspect and import a local file, GeoPackage sublayer or CSV coordinate table.",

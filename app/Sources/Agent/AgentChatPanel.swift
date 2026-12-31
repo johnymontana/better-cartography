@@ -80,6 +80,10 @@ struct AgentChatPanel: View {
                !model.busy, !model.loadingHistory, result.isCurrent(document) {
                 Button(result.preflight == nil ? "Open in Layout" : "Review print findings") { result.open(document) }
             }
+            if let review = model.joinReview, model.canReviewJoin(review) {
+                JoinTableOffer(document: document, model: model, review: review)
+                    .id(review.id)
+            }
             if let unavailable = model.unavailable, model.rows.last?.text != unavailable {
                 Label(unavailable, systemImage: "exclamationmark.triangle").font(.callout).textSelection(.enabled)
             }

@@ -97,6 +97,7 @@ enum SkillDiscovery {
            !words.isDisjoint(with: ["png", "svg", "jpeg", "jpg", "tiff", "image", "drawing"]) {
             words.insert("export")
         }
+        if AttributeJoin.requestedKey(goal) != nil { return .playbook("join-attributes") }
         if NamePlacement.matches(text) { return .playbook("name-placement") }
         if asksForLabelEvidence(text) { return .playbook("label-review") }
         if ReliefShading.matches(text) { return .playbook("relief-shading") }
@@ -118,7 +119,7 @@ enum SkillDiscovery {
         let roles = Set(focus.map(\.rawValue))
         var best = 0
         var result = Choice.none
-        for item in index where item.entry.id != "catalog-plans" && item.entry.id != "label-review"
+        for item in index where item.entry.id != "catalog-plans" && !["join-attributes", "label-review"].contains(item.entry.id)
             && GuidedImport.Kind(rawValue: item.entry.id) == nil && PageComposition.Workflow(rawValue: item.entry.id) == nil {
             // Strong anchors cover synonyms absent from a short example.
             // Examples and their counterexamples distinguish narrower skills.

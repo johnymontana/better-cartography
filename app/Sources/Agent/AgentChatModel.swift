@@ -183,6 +183,8 @@ final class AgentChatModel {
     private(set) var loadingHistory = false
     private(set) var selectedCapabilityScopeName: String?
     private(set) var retainedConstraints = false
+    private(set) var joinReview: AttributeJoin?
+    private var joinIncludesSelection = false
     private(set) var importReview: AgentImportReview?
     private(set) var mapBrief: AgentMapBrief?
     private(set) var areaQuestion: WorkflowData.Request?
@@ -302,6 +304,7 @@ final class AgentChatModel {
         guard !busy, !closed, !hasInFlightEffect else { return }
         refreshBinding()
         let session = sessionID
+        joinReview = nil
         let request = UUID(); historyGeneration = request
         loadingHistory = true
         actionTask = Task { [weak self] in
@@ -441,6 +444,7 @@ final class AgentChatModel {
         failedDraft = nil
         selectionBoundary = subject?.boundary()
         targetWarning = nil
+        joinIncludesSelection = step == nil && attachSelection && recovery == nil && proposalContext == nil
         pendingProposalRequest = proposalContext?.humanRequest ?? goal
         pendingProposalTargets = proposalContext?.targetLayerIDs ?? subject?.targets
             ?? backend.styleTargets(for: goal, attachSelection: attachSelection)
@@ -779,6 +783,8 @@ final class AgentChatModel {
             // A cached runner from an older turn cannot revise backend preflight.
             if !stopping { runReadyForCorrections = true }
         case .ended(let summary):
+            joinReview = !stopping && !transitioning && joinIncludesSelection && fullCapabilityScope && !retainedConstraints
+                ? AttributeJoin(summary: summary, run: event.runID) : nil
             pageResult = AgentPageResult(summary, runID: event.runID, incarnation: boundIncarnation)
             finishWorkflowRun(summary, runID: event.runID)
             endedRunIDs.append(event.runID)
@@ -802,6 +808,12 @@ final class AgentChatModel {
             append(.init(kind: .status, text: summary.message + (pendingResult.map { " " + $0 } ?? ""), runID: event.runID))
             refreshConversationList()
         }
+    }
+
+    func canReviewJoin(_ review: AttributeJoin) -> Bool {
+        !closed && !busy && !loadingHistory && !hasInFlightEffect && !retainedConstraints &&
+            fullCapabilityScope && backend.capabilityScope.isFull && backend.incarnation == boundIncarnation &&
+            backend.documentID == boundDocumentID && review.id == currentRunID && joinReview == review
     }
 
     private func refreshConversationList() {

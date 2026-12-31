@@ -289,6 +289,7 @@ struct Journey {
         window.makeKeyAndOrderFront(nil)
         try await namePlacement()
         window.makeKeyAndOrderFront(nil)
+        try await joinFigures(sample, controller: controller, window: window)
         window.setContentSize(initialSize)
         try await colorKeys()
         try await colorProof()
@@ -1060,6 +1061,76 @@ struct Journey {
         try await wait("Undo river weight") { engine.revision() == revision + 2 }
         XCTAssertEqual(try engine.getStyle(layerId: rivers), before)
         try log("Scripted river proposal applied once, retained the town pin and restored the original style on Undo.")
+        controller.showStyle(nil)
+    }
+
+    func joinFigures(_ document: MapDocument, controller: MapWindowController, window: NSWindow) async throws {
+        let towns = try XCTUnwrap(document.state.layers.first { $0.name == "Towns" })
+        let old = document.state.selectedLayerIDs
+        document.state.selectedLayerIDs = [towns.id]
+        defer { document.state.selectedLayerIDs = old }
+        let revision = document.engine.revision()
+        let library = try BundledAgentSkills.load(manifest: CapabilityManifest(json: document.engine.capabilitiesJson()))
+        let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "smoke/join", revision: "pinned"),
+                                     runtime: "fake", weightsBytes: 0)
+        let provider = FakeModelProvider(model: FakeLanguageModel(script: [
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"join-attributes"}"#)]),
+            .init(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"document_data","reason":"data.layer.describe"}"#)]),
+            .init(steps: [.toolCall(name: "data_layer_describe", argumentsJSON: #"{"layer_id":"\#(towns.id)"}"#)]),
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Choose a table and confirm the gnis_id field.","outcome":"done"}"#)])
+        ], capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
+                                              thermal: FakeThermalStateSource())
+        let backend = NativeAgentChatBackend(document: document, coordinator: coordinator, prepareProfile: { resources in
+            try await resources.ensureProvider(provider, role: .text)
+            return ModelProfile(id: "join", name: "Scripted join", text: identity.reference, vision: nil)
+        }, skillLibrary: library)
+        let chat = AgentChatModel(backend: backend)
+        defer { chat.invalidate(closing: true) }
+        controller.showAssistant(nil)
+        chat.composer = "Join these figures by gnis_id"
+        chat.submitComposer()
+        try await wait("Town key") { !chat.busy }
+        let review = try XCTUnwrap(chat.joinReview, chat.unavailable ?? "Missing schema")
+        XCTAssertEqual(review.rows, 11)
+        XCTAssertEqual(review.key, "gnis_id")
+        let mounted = document.chatModel
+        mounted.reload(conversationID: try XCTUnwrap(chat.conversationID))
+        try await wait("Reopen key inspection") { !mounted.loadingHistory }
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "join-inspection")
+        XCTAssertNil(mounted.joinReview)
+        XCTAssertEqual(revision, document.engine.revision())
+
+        let csv = root.appending(path: "editorial.csv")
+        let values = ["numerator", "denominator"]
+        let duplicate = JoinTableApproval(model: chat, review: review, snapshot: try ReviewedCSV(csv), displayName: "editorial.csv")
+        var refused = false
+        XCTAssertNil(duplicate.apply(document, key: review.key, fileKey: review.key, columns: values, prefix: nil) { _ in refused = true })
+        XCTAssertTrue(refused)
+        XCTAssertEqual(document.engine.revision(), revision)
+        let subset = root.appending(path: "five.csv")
+        let lines = try String(contentsOf: csv, encoding: .utf8).split(separator: "\n")
+        try lines.prefix(6).joined(separator: "\n").write(to: subset, atomically: true, encoding: .utf8)
+        let approved = JoinTableApproval(model: chat, review: review, snapshot: try ReviewedCSV(subset), displayName: "five.csv")
+        let native = JoinTableSheet(document: document, layerID: towns.id, file: approved.snapshot.url, approval: approved)
+        let panel = NSWindow(contentViewController: NSHostingController(rootView: native))
+        panel.setContentSize(NSSize(width: 540, height: 520))
+        panel.makeKeyAndOrderFront(nil)
+        defer { panel.orderOut(nil) }
+        try await Task.sleep(for: .seconds(1))
+        try capture(panel, "join-review")
+        let result = try XCTUnwrap(approved.apply(document, key: review.key, fileKey: review.key,
+                                                columns: values, prefix: nil) { XCTFail(String(describing: $0)) })
+        XCTAssertEqual(result.matched, 5)
+        XCTAssertEqual(result.unmatchedLayerRows, 6)
+        XCTAssertEqual(result.unconvertibleKeys, 0)
+        XCTAssertFalse(approved.current(document))
+        document.undoManager?.undo()
+        try await wait("Remove joined attributes") {
+            try !document.engine.describeLayer(layerId: towns.id).columns.contains { values.contains($0.name) }
+        }
+        try log("Conflicting keys refused, five matched, six unmatched, no conversion failures. Joined columns removed by Undo.")
         controller.showStyle(nil)
     }
 
