@@ -304,8 +304,8 @@ public actor AgentRunner {
             context?.userEventID = userAuthoredGoal ? userEvent : nil
             send(.limits(limits), runID: id)
             if bridge.turn.requiresPageSetup,
-               !userAuthoredGoal || bridge.skillState?.pendingID != PageComposition.skill {
-                await finish(stage: .failed, message: "Start a fresh A4 setup request in Full Agent with the bundled page skill, or use Layout.")
+               !userAuthoredGoal || bridge.skillState?.pendingID != bridge.turn.pageWorkflow?.rawValue {
+                await finish(stage: .failed, message: "Start a fresh page request in Full Agent with the bundled page skill, or use Layout.")
             } else {
                 launch(prompt: goal)
             }
@@ -970,7 +970,7 @@ public actor AgentRunner {
             context = current
             if current.bridge.turn.requiresPageSetup, let setup = PageComposition.request(current.goal),
                let receipt = snapshot.skillReads.last, receipt.observedByModel,
-               receipt.identity.id == PageComposition.skill {
+               receipt.identity.id == setup.workflow.rawValue {
                 let status = await setup.inspect(bridge: current.bridge, monitor: current.monitor)
                 await reportPageSetup(status, runID: current.id)
                 return

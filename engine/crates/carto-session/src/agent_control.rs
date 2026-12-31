@@ -958,6 +958,9 @@ const SAFE_ACTIONS: &[&str] = &[
     "page.scale_bar.add",
     "page.north_arrow.add",
     "page.legend.add",
+    // #1103: validates the entry, lock and revision before one SetArt
+    // via execute_art_command, under this run’s History commit admission.
+    "page.legend_override.apply",
     "color.swatch.add",
     "capability.registry.run",
     "asset.file.import",

@@ -30,6 +30,10 @@
       "sha256": "ee21e376315e09bdffb83929941250209283d735d3f833a369a82050f41debfd"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/map-furniture.md",
+      "sha256": "928d471f87cba83e353952a8465e67a59b2c383ee43562c417d7174006de27c0"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/projection-selection.md",
       "sha256": "d6f655b34b0b9dfc44b531a8d473931af432ae42358a242e524a4a92d1199ae4"
     },

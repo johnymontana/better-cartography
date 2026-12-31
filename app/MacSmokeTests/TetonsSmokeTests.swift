@@ -505,7 +505,9 @@ struct Journey {
             .init(steps: [.toolCall(name: "layer_visibility_set", argumentsJSON: #"{"layer_id":"\#(lakes.id)","visible":false}"#)]),
             .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Hid Lakes.","outcome":"done"}"#)]),
             .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"compose-page"}"#)]),
-            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"compose-page"}"#)])
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"compose-page"}"#)]),
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"map-furniture"}"#)]),
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"map-furniture"}"#)])
         ], capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
                                               thermal: FakeThermalStateSource())
@@ -655,21 +657,81 @@ struct Journey {
         XCTAssertTrue(document.state.layers.contains { $0.name == "Relief" && $0.visible })
         try await Task.sleep(for: .milliseconds(500))
         try capture(window, "compose-layout")
-        let proof = evidence.appending(path: "compose-proof.png")
-        let pageID = page.id
+        try log("Verified A4 page \(page.id), frame \(frame.id), 1:\(frame.scaleDenominator), \(frame.crs).")
+        try await pageProof(document, pageID: page.id, name: "compose-proof")
+        try await furniture(document, chat: chat, controller: controller, window: window, frame: second)
+    }
+
+    func furniture(_ document: MapDocument, chat: AgentChatModel, controller: MapWindowController,
+                   window: NSWindow, frame: AgentPageResult) async throws {
+        let engine = document.engine
+        let revision = engine.revision()
+        let prompt = "Add a title, legend and kilometre scale"
+        controller.showAssistant(nil)
+        XCTAssertEqual(document.state.selectedArtIDs, [frame.frameID])
+        chat.newConversation()
+        chat.composer = prompt
+        chat.submitComposer()
+        try await wait("Reader-facing title") { chat.question != nil || !chat.busy }
+        let title = try XCTUnwrap(chat.question, chat.rows.last?.text ?? "Missing title question")
+        XCTAssertTrue(title.question.contains(frame.frameID))
+        chat.composer = "Grand Teton National Park"
+        chat.submitComposer()
+        try await wait("Furniture review") { chat.question != nil || !chat.busy }
+        let question = try XCTUnwrap(chat.question, chat.rows.last?.text ?? "Missing additions review")
+        XCTAssertTrue(question.question.contains("Grand Teton National Park"))
+        XCTAssertEqual(engine.revision(), revision)
+        AgentQuestionOptions(model: chat, question: question).choose("Add furniture")
+        try await wait("Furniture verification") { !chat.busy }
+        let result = try XCTUnwrap(chat.pageResult, chat.rows.last?.text ?? "Missing furniture")
+        XCTAssertEqual(result.frameID, frame.frameID)
+        let items = try XCTUnwrap(JSONValue.parse(engine.artList(pageId: frame.pageID)).arrayValue)
+        XCTAssertEqual(items.count, 4)
+        for kind in ["legend", "scale_bar"] {
+            let item = try XCTUnwrap(items.first { $0["node"]?["kind"]?["type"] == .string(kind) })
+            XCTAssertEqual(item["node"]?["kind"]?["frame"], .string(frame.frameID))
+        }
+        XCTAssertTrue(items.contains { $0["node"]?["kind"]?["content"] == .string("Grand Teton National Park") })
+        let mounted = document.chatModel
+        mounted.reload(conversationID: try XCTUnwrap(chat.conversationID))
+        try await wait("Furniture history") { !mounted.loadingHistory }
+        XCTAssertTrue(mounted.rows.contains { $0.kind == .skill && $0.text.hasPrefix("map-furniture v1") })
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "map-furniture")
+
+        try await wait("Furniture refresh") { result.isCurrent(document) }
+        chat.newConversation()
+        chat.composer = prompt
+        chat.submitComposer()
+        try await wait("Recheck furniture") { !chat.busy || chat.question != nil }
+        XCTAssertNil(chat.question)
+        let reuse = try XCTUnwrap(chat.pageResult, chat.rows.last?.text ?? "Furniture was not reused")
+        XCTAssertEqual(engine.revision(), result.revision)
+        reuse.open(document)
+        try await wait("Linked items in Layout") {
+            controller.isLayoutVisible && controller.layoutWorkspace?.model.pageItems.count == 4
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        try capture(window, "furniture-layout")
+        try await pageProof(document, pageID: frame.pageID, name: "furniture-proof")
+        guard controller.leaveLayout() else { throw Failure("Could not return from Layout") }
+    }
+
+    func pageProof(_ document: MapDocument, pageID: String, name: String) async throws {
+        let engine = document.engine
+        let proof = evidence.appending(path: "\(name).png")
         let result = try await Task.detached {
             let job = try engine.preparePageExport(pageId: pageID, svg: false, dpi: 144, includeBleed: false, svgUnit: .mm)
             return try job.run(path: proof.path, listener: nil)
         }.value
         let receipt = try JSONValue.parse(result)
-        XCTAssertEqual(receipt["page_id"], .string(page.id))
+        XCTAssertEqual(receipt["page_id"], .string(pageID))
         let warnings = try XCTUnwrap(receipt["warnings"]?.arrayValue)
         XCTAssertFalse(warnings.contains { $0.jsonText.lowercased().contains("terrain") }, "\(warnings)")
         let image = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: proof)))
         XCTAssertGreaterThan(image.pixelsWide, 1100)
         XCTAssertGreaterThan(image.pixelsHigh, 1600)
-        try log("Verified A4 page \(page.id), frame \(frame.id), 1:\(frame.scaleDenominator), \(frame.crs). Proof \(image.pixelsWide) × \(image.pixelsHigh).")
-        guard controller.leaveLayout() else { throw Failure("Could not return from Layout") }
+        try log("\(name) for \(pageID) · \(image.pixelsWide) × \(image.pixelsHigh).")
     }
 
     func riverWeight(_ document: MapDocument, controller: MapWindowController, window: NSWindow) async throws {

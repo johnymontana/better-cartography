@@ -43,6 +43,26 @@ extension SkillCatalog {
             inspectionTools: ["catalog.proposal.get", "host.selection.get", "catalog.dataset.describe", "catalog.dataset.query"],
             scope: .full),
         Entry(
+            identity: SkillIdentity(id: "compose-page", version: "1",
+                sha256: "deef9636fb41e2805114704595b7c0b891e69331c5ff418b386361da00a47cb4"),
+            purpose: "Fit the current map view on an A4 portrait or landscape page and reuse a suitable map frame at a verified scale.",
+            positiveRequests: ["Fit this map on an A4 portrait page", "Put my map on A4 landscape", "Create an A4 page with a map frame"],
+            contrastingRequests: ["Save a PNG of the canvas", "Change the page title", "Zoom to the park"],
+            inputRoles: ["map", "map-view", "page-artwork"],
+            outputRoles: ["page", "map-frame"],
+            inspectionTools: ["page.tree.list", "art.tree.list", "art.frame.get", "view.extent.get", "projection.crs.get"],
+            scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "map-furniture", version: "1",
+                sha256: "928d471f87cba83e353952a8465e67a59b2c383ee43562c417d7174006de27c0"),
+            purpose: "Add and verify a title, symbol legend and metric scale on a page with an existing map frame.",
+            positiveRequests: ["Add a title, legend and kilometre scale", "Place a title, a linked legend and a metric scale bar on this frame", "Put a title, legend, and km scale on the selected map frame"],
+            contrastingRequests: ["Fit this map on an A4 portrait page", "Change the page title", "Zoom to 1:50000"],
+            inputRoles: ["map-frame", "page-artwork", "styled-layer"],
+            outputRoles: ["page-title", "linked-legend", "scale-bar"],
+            inspectionTools: ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.style.get", "page.legend.get", "page.legend_override.list", "page.scale_bar.get", "art.text_layout.get"],
+            scope: .full),
+        Entry(
             identity: SkillIdentity(id: "map-color", version: "1",
                 sha256: "ee21e376315e09bdffb83929941250209283d735d3f833a369a82050f41debfd"),
             purpose: "Choose a palette for land cover, ordered rates or deviations around a reference and preview fixed classes.",
@@ -61,16 +81,6 @@ extension SkillCatalog {
             inputRoles: ["vector-layer", "thematic-binding", "page-artwork"],
             outputRoles: ["grayscale-proof", "contrast-review"],
             inspectionTools: ["layer.tree.list", "layer.style.get", "art.tree.list", "page.legend.get"],
-            scope: .full),
-        Entry(
-            identity: SkillIdentity(id: "compose-page", version: "1",
-                sha256: "deef9636fb41e2805114704595b7c0b891e69331c5ff418b386361da00a47cb4"),
-            purpose: "Fit the current map view on an A4 portrait or landscape page and reuse a suitable map frame at a verified scale.",
-            positiveRequests: ["Fit this map on an A4 portrait page", "Put my map on A4 landscape", "Create an A4 page with a map frame"],
-            contrastingRequests: ["Save a PNG of the canvas", "Change the page title", "Zoom to the park"],
-            inputRoles: ["map", "map-view", "page-artwork"],
-            outputRoles: ["page", "map-frame"],
-            inspectionTools: ["page.tree.list", "art.tree.list", "art.frame.get", "view.extent.get", "projection.crs.get"],
             scope: .full),
     ]
 }
