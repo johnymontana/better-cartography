@@ -349,8 +349,9 @@ impl Budget {
         client: &Client<'_>,
         first: Url,
         arcgis: bool,
-        mut accept: impl FnMut(&Value) -> Result<()>,
-    ) -> Result<()> {
+        mut accept: impl FnMut(&Value, &mut Records) -> Result<()>,
+    ) -> Result<Records> {
+        let mut records = Records::new();
         let mut next = Some(first.clone());
         let mut seen = BTreeSet::new();
         let mut received = 0;
@@ -371,7 +372,8 @@ impl Budget {
             self.rows += items.len();
             received += items.len();
             if self.rows > MAX_ROWS
-                || (!arcgis && doc["numberReturned"].as_u64() != Some(items.len() as u64))
+                || ((!arcgis || doc.get("numberReturned").is_some())
+                    && doc["numberReturned"].as_u64() != Some(items.len() as u64))
             {
                 return Err(invalid());
             }
@@ -382,10 +384,12 @@ impl Budget {
                 }
             }
             if arcgis {
-                let more = doc
-                    .get("exceededTransferLimit")
-                    .or_else(|| doc["properties"].get("exceededTransferLimit"));
-                if let Some(v) = more
+                let top = doc.get("exceededTransferLimit");
+                let nested = doc["properties"].get("exceededTransferLimit");
+                if top.is_some() && nested.is_some() && top != nested {
+                    return Err(invalid());
+                }
+                if let Some(v) = top.or(nested)
                     && v.as_bool().ok_or_else(invalid)?
                 {
                     let mut url = first.clone();
@@ -419,13 +423,22 @@ impl Budget {
                 if cx.cancelled() {
                     return Err(SessionError::Cancelled);
                 }
-                accept(item)?;
+                accept(item, &mut records)?;
             }
         }
-        if matched.is_some_and(|n| n != received as u64) {
-            return Err(invalid());
+        // USGS pages can overlap. Count distinct source IDs before joining
+        // gaps. Raw rows still consume the budget and advance ArcGIS offsets,
+        // whose object IDs must already be strictly increasing.
+        let distinct = if arcgis { received } else { records.len() };
+        if let Some(total) = matched
+            && total != distinct as u64
+        {
+            return Err(AcquisitionFailure::Verify {
+                reason: format!("The water service reported {total} matches but returned {distinct} distinct records. Narrow the area or dates and retry. No layer was added."),
+            }
+            .into());
         }
-        Ok(())
+        Ok(records)
     }
 }
 
@@ -456,7 +469,7 @@ impl AcquisitionRunner for WaterRunner {
         let b = plan.area.bounds;
         let bbox = format!("{},{},{},{}", b.west, b.south, b.east, b.north);
         let mut budget = Budget::default();
-        let mut rows = Records::new();
+        let mut rows;
         let mut detail = Vec::new();
         cx.enter(Stage::Download)?;
         if matches!(d.id.as_str(), STATIONS | READINGS) {
@@ -469,8 +482,8 @@ impl AcquisitionRunner for WaterRunner {
                 .append_pair("bbox", &bbox)
                 .append_pair("agency_code", "USGS")
                 .append_pair("limit", "500");
-            budget.features(cx, &client, stations, false, |f| {
-                station(plan, f, &mut rows)
+            rows = budget.features(cx, &client, stations, false, |f, rows| {
+                station(plan, f, rows)
             })?;
             detail.push(format!("{} distinct USGS stations", rows.len()));
             if rows.len() > 2000 {
@@ -480,7 +493,7 @@ impl AcquisitionRunner for WaterRunner {
                 .into());
             }
             if d.id == READINGS {
-                let sites = std::mem::take(&mut rows);
+                let sites = rows;
                 let selected = plan
                     .service_options
                     .as_ref()
@@ -497,8 +510,8 @@ impl AcquisitionRunner for WaterRunner {
                     .append_pair("parameter_code", &selected.parameter_code)
                     .append_pair("datetime", &selected.interval())
                     .append_pair("limit", "1000");
-                budget.features(cx, &client, readings, false, |f| {
-                    observation(f, selected, &sites, &mut rows)
+                rows = budget.features(cx, &client, readings, false, |f, rows| {
+                    observation(f, selected, &sites, rows)
                 })?;
                 for site in &selected.station_ids {
                     if !rows
@@ -567,7 +580,7 @@ impl AcquisitionRunner for WaterRunner {
                     if d.id == WBD { "objectid" } else { "OBJECTID" },
                 )
                 .append_pair("resultRecordCount", "100");
-            budget.features(cx, &client, url, true, |f| context(&d.id, f, &mut rows))?;
+            rows = budget.features(cx, &client, url, true, |f, rows| context(&d.id, f, rows))?;
             detail.push(d.summary.clone());
             if d.id == IMAGERY {
                 let years: BTreeSet<_> = rows

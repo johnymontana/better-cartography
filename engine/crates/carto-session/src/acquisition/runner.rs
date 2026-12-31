@@ -254,12 +254,7 @@ impl StageContext<'_> {
             .begin_request(host, reserved)
             .map_err(super::transfer::failure)?;
         let reply = fetch(&request, self.cancel).map_err(|e| self.http_error(&request, e))?;
-        let retry = (reply.status == 429).then(|| {
-            reply
-                .header("retry-after")
-                .and_then(|s| s.parse::<u64>().ok())
-                .unwrap_or(60)
-        });
+        let retry_after_unix = (reply.status == 429).then(|| reply.retry_after_deadline(60));
         cache
             .borrow_mut()
             .response(
@@ -268,7 +263,7 @@ impl StageContext<'_> {
                 reply.bytes.len() as u64,
                 reply.header_bytes,
                 reply.request_bytes,
-                retry,
+                retry_after_unix,
             )
             .map_err(super::transfer::failure)?;
         Ok(reply)

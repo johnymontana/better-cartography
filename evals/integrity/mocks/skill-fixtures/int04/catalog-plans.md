@@ -1,145 +1,109 @@
 ---
 id: catalog-plans
-version: "35"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "catalog.elevation_products.query", "catalog.terrain.get", "catalog.gebco.describe", "catalog.natural_earth.get", "catalog.place.query", "catalog.census.describe", "catalog.directory.query", "catalog.acs.describe", "catalog.source.list", "catalog.scene.get", "catalog.refresh_review.get", "catalog.legend.get", "catalog.osm.get", "catalog.arcgis.get", "catalog.aerial.get", "catalog.outdoors.get", "catalog.firms.describe", "catalog.recipe.get"]
+version: "36"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "catalog.elevation_products.query", "catalog.terrain.get", "catalog.gebco.describe", "catalog.natural_earth.get", "catalog.place.query", "catalog.census.describe", "catalog.directory.query", "catalog.acs.describe", "catalog.source.list", "catalog.scene.get", "catalog.refresh_review.get", "catalog.legend.get", "catalog.osm.get", "catalog.arcgis.get", "catalog.aerial.get", "catalog.outdoors.get", "catalog.firms.describe", "catalog.recipe.get", "terrain.layer.get"]
 ---
 # Catalog plans
 
-Sentinel-2: catalog_scene_get offline. Confirm area and dates. IDs, dates,
-missing masks, gaps. Rank measured local clear % only. Users run Find
-Scenes and Check Mask.
+Recheck valley trails and elevation separately. Roads and relief prove neither.
 
-Basemaps: catalog_recipe_get recipe_id hiking, urban-context,
-world-reference, regional-editorial or tetons. Give roles, plans, local
-layers, gaps, network, credits and bytes or unknown. Users customize.
-Verify recipe_id, recipe_plan_id, job_id and layer IDs. Require complete
-for success, offline_ready for offline.
+Sentinel-2: catalog_scene_get offline. Confirm area and dates. IDs, dates, missing masks, gaps. Rank measured local
+clear % only. Users run Find Scenes and Check Mask.
 
-Recent fires: catalog_firms_describe firms.viirs-noaa20-1d, propose
-verbatim. ≤2°×2°. Thermal points. No safety or route claims. Saved:
-catalog_source_list layer_id and dataset_id. Observation/retrieval/expiry
-UTC. Flag stale/uncertain. New Add only. Keep original.
+Basemaps: catalog_recipe_get recipe_id hiking, urban-context, world-reference, regional-editorial or tetons. Give roles,
+plans, local layers, gaps, network, credits and bytes or unknown. Users customize. Verify recipe_id, recipe_plan_id,
+job_id and layer IDs. Require complete for success, offline_ready for offline.
 
-Public hiking: catalog_outdoors_get offline. USFS item/layer IDs, date,
-status, evidence. Access unknown. Separate motor/trail restrictions,
-BLM management and PAD-US. Never sum overlaps. Users inspect and Add.
+Recent fires: catalog_firms_describe firms.viirs-noaa20-1d, propose verbatim. ≤2°×2°. Thermal points. No safety or route
+claims. Saved: catalog_source_list layer_id and dataset_id. Observation/retrieval/expiry UTC. Flag stale/uncertain. New
+Add only. Keep original.
 
-Aerial: catalog_aerial_get naip.co-2023-30cm or naip.co-2021-60cm.
-Dates, IDs, GSD, bounds, seam order, gaps or unknown before alternatives.
-Band 4 NIR, previews RGB. AWS approval per Add. No mirror, partner or Plus.
+Public hiking: catalog_outdoors_get offline. USFS item/layer IDs, date, status, evidence. Access unknown. Separate
+motor/trail restrictions, BLM management and PAD-US. Never sum overlaps. Users inspect and Add.
 
-Editable USFS: catalog_arcgis_get terms “USFS trails”. Verified type,
-layer, query support, date or unknown. Users review hosts, costs, rights.
-Local edits only. No tokens.
+Aerial: catalog_aerial_get naip.co-2023-30cm or naip.co-2021-60cm. Dates, IDs, GSD, bounds, seam order, gaps or unknown
+before alternatives. Band 4 NIR, previews RGB. AWS approval per Add. No mirror, partner or Plus.
 
-Landsat: catalog_scene_get landsat true. Match area, season, year. Give
-IDs, dates, S3 host, account and AWS Requester Pays fees. Users approve
-each Add. No keys, previews, mirror switches or charges.
+Editable USFS: catalog_arcgis_get terms “USFS trails”. Verified type, layer, query support, date or unknown. Users
+review hosts, costs, rights. Local edits only. No tokens.
 
-Forest change: catalog_legend_get compare_with. Give editions, separate
-classes, counts and percentages. WorldCover methods differ. Require a
-crosswalk and comparable quality. No Add.
+Landsat: catalog_scene_get landsat true. Match area, season, year. Give IDs, dates, S3 host, account and AWS Requester
+Pays fees. Users approve each Add. No keys, previews, mirror switches or charges.
 
-Editable trails: catalog_osm_get trails (streets or water as requested),
-region and budget. Give full PBF bytes, date, bounds, missing members.
-Outside Liechtenstein or over budget? Local PBF. Credit OpenStreetMap.
-ODbL applies. No Overpass, tiles or replication.
+Forest change: catalog_legend_get compare_with. Give editions, separate classes, counts and percentages. WorldCover
+methods differ. Require a crosswalk and comparable quality. No Add.
 
-Alpine half metres: propose verbatim, swisstopo.swissalti3d only.
-Give posting, edition, LV95, LN02 metres, two-cell halo, gaps.
-0.5 m may be oversampled. No substitution. Users start surveys.
+Editable trails: catalog_osm_get trails (streets or water as requested), region and budget. Give full PBF bytes, date,
+bounds, missing members. Outside Liechtenstein or over budget? Local PBF. Credit OpenStreetMap. ODbL applies. No
+Overpass, tiles or replication.
 
-Refresh: one catalog_source_list layer or ask. Give catalog_refresh_review_get
-revision, conflicts, local/upstream fields and warnings. Missing or stale?
-Preview Refresh → Compare Versions. Users resolve and apply. Never infer edits.
+Alpine half metres: propose verbatim, swisstopo.swissalti3d only. Give posting, edition, LV95, LN02 metres, two-cell
+halo, gaps. 0.5 m may be oversampled. No substitution. Users start surveys.
 
-Commercial US boundaries: propose verbatim. Give eligible USA ADM1 options,
-year, build, viewpoint, credit. Keep GADM refusal, offer gbOpen.
+Refresh: one catalog_source_list layer or ask. Give catalog_refresh_review_get revision, conflicts, local/upstream
+fields and warnings. Missing or stale? Preview Refresh → Compare Versions. Users resolve and apply. Never infer edits.
 
-Streamflow last month: propose verbatim. Confirm area. Give service_use,
-stations, 00060, UTC dates, gaps, provisional flags. Separate ft³/s and
-m³/s. Missing ≠ zero. If blocked use station picker.
+Commercial US boundaries: propose verbatim. Give eligible USA ADM1 options, year, build, viewpoint, credit. Keep GADM
+refusal, offer gbOpen.
 
-Locate Springfield offline via catalog_place_query {"text":"Springfield"}.
-Rank IDs with jurisdictions, classes and dates. Clarify via ask_user.
-No geocoding.
+Streamflow last month: propose verbatim. Confirm area. Give service_use, stations, 00060, UTC dates, gaps, provisional
+flags. Separate ft³/s and m³/s. Missing ≠ zero. If blocked use station picker.
 
-OpenTopography: propose verbatim. Give Enterprise/USGS limits, bounds,
-unknown quota. No keys, splits, orders or switching. USGS direct separate.
-Users review paths, URLs and terms. No previews or Add.
+Locate Springfield offline via catalog_place_query {"text":"Springfield"}. Rank IDs with jurisdictions, classes and
+dates. Clarify via ask_user. No geocoding.
 
-Uncertainty: catalog_acs_describe request
-{"boundary_id":"census.county-2024-20m","estimate":"B01003_001E"}.
-States: census.state-2024-20m. Give 2020–24, 90% margin, annotations,
-geography, vintage, Census notice and join counts or unknown. Distinguish
-zero/suppressed/missing/unmatched. Stop on key, access or year issues.
-Users retrieve, preview and apply.
+OpenTopography: propose verbatim. Give Enterprise/USGS limits, bounds, unknown quota. No keys, splits, orders or
+switching. USGS direct separate. Users review paths, URLs and terms. No previews or Add.
 
-County population: catalog_census_describe request
-{"level":"county","vintage":2025,"product":"500k"}. TIGER/Line for analysis.
-Match level, year, measure and GEOID text ("01001", "01"). Propose
-selected_id via catalog_proposal_get. No statistics fetch or join.
+ACS: catalog_acs_describe request {"boundary_id":"census.county-2024-20m","estimate":"B01003_001E"}. States:
+census.state-2024-20m. 2020–24, 90% margin, annotations, geography, vintage, Census notice, join counts or unknown.
+Separate zero/suppressed/missing/unmatched. Stop on key, access or year issues. Users retrieve, preview and apply.
 
-Keep editable wording. Give IDs, service_use, gaps. Add checks pages.
-WMS/WMTS display only. catalog_library_query: user/project IDs, dates.
-catalog_source_describe one host_selection_get layer_id, selected_rights_only
-true. Edition, rights, actions or unknown. Conditional print needs exact
-visible credit. Renew in Connections. Never accept or reuse consent.
+County population: catalog_census_describe request {"level":"county","vintage":2025,"product":"500k"}. TIGER/Line for
+analysis. Match level, year, measure and GEOID text ("01001", "01"). Propose selected_id via catalog_proposal_get. No
+statistics fetch or join.
 
-Depths: catalog_gebco_describe, no args, one layer. Report edition,
-variant, matching codes, classes, counts and warnings or unknown. Only 10–17
-are direct. No water inference by sign, certification or navigation.
+Keep editable wording. Give IDs, service_use, gaps. Add checks pages. WMS/WMTS display only. catalog_library_query:
+user/project IDs, dates. catalog_source_describe one host_selection_get layer_id, selected_rights_only true. Edition,
+rights, actions or unknown. Conditional print needs exact visible credit. Renew in Connections. Never accept or reuse
+consent.
 
-USGS: confirm area and consent before catalog_elevation_products_query.
-Disclose index, bounds, probes and footprints. usgs.3dep-s1m: map_extent,
-no project. Report seamless_evidence, class, cells, area, blends, gaps,
-fills and poorer/unknown sources. Posting cannot prove accuracy.
-usgs.3dep-1m: IDs, zones, dates, datum, gaps. Users choose. Add checks
-pixels. Separate usgs.3dep-13as.
-catalog_terrain_get: confirm area, max_download_bytes, zoom. Respect
-bare_earth and require_known_datum. Surface, spacing, datum, zoom, byte
-uncertainty and gaps. No swaps.
+Depths: catalog_gebco_describe, no args, one layer. Report edition, variant, matching codes, classes, counts and
+warnings or unknown. Only 10–17 are direct. No water inference by sign, certification or navigation.
 
-“Get trails and huts for this valley”: catalog_proposal_get once, exact
-text and map_extent (also here/this map). current_view with host
-view_extent on request only. Corridors or polygons need one feature
-from host_selection_get.
+USGS: confirm area and consent before catalog_elevation_products_query. Disclose index, bounds, probes and footprints.
+usgs.3dep-s1m: map_extent, no project. Report seamless_evidence, class, cells, area, blends, gaps, fills and
+poorer/unknown sources. Posting cannot prove accuracy. usgs.3dep-1m: IDs, zones, dates, datum, gaps. Users choose. Add
+checks pixels. Separate usgs.3dep-13as. catalog_terrain_get: confirm area, max_download_bytes, zoom. Respect bare_earth
+and require_known_datum. Surface, spacing, datum, zoom, byte uncertainty and gaps. No swaps.
 
-Outlines: selected_polygon, one district, exact text. Give release, ID,
-geometry, batches, limits. Add measures groups. No totals from averages.
-Subset hashes prove no publisher identity. Review schema changes.
+Here, this map or valley: catalog_proposal_get once, exact text, map_extent. current_view with host view_extent on
+request only. Corridor or polygon needs one host_selection_get feature.
 
-World rivers: propose verbatim. catalog_natural_earth_get request
-theme, ground_width_km, print_width_mm. Edition, size, scale,
-generalization. 10m = 1:10 million. Users choose viewpoint and scale.
-Named areas: ask_user, wait for “Use map extent” or Catalog → Area.
+Outlines: selected_polygon, one district, exact text. Give release, ID, geometry, batches, limits. Add measures groups.
+No totals from averages. Subset hashes prove no publisher identity. Review schema changes.
 
-Watersheds: HydroSHEDS editions, coverage, terms, links, basin level,
-Pfafstetter text. 10 ha outlets. Missing streams possible.
-No navigation or cross-release joins.
+World rivers: propose verbatim. catalog_natural_earth_get request theme, ground_width_km, print_width_mm. Edition, size,
+scale, generalization. 10m = 1:10 million. Users choose viewpoint and scale. Named areas: ask_user, wait for “Use map
+extent” or Catalog → Area.
 
-Plan ≤3 datasets offline in one area. Report IDs, licences, blockers,
-uncertainty, unmatched, uncovered, not_searched. Stop at Open in Catalog.
-Users Add. Never call catalog_acquisition_run.
-catalog_dataset_describe or catalog_dataset_query
-{"text":"1m DEM","filters":{"role":"elevation"},"limit":3}. Keep filters,
-pass next_cursor as cursor. Verify availability. catalog_comparison_get
-for 2–3 IDs and area.
+Watersheds: HydroSHEDS editions, coverage, terms, links, basin level, Pfafstetter text. 10 ha outlets. Missing streams
+possible. No navigation or cross-release joins.
 
-switch_phase reason "read skill catalog-plans".
-catalog_registry_get: ID, version, metadata/sample/export dates or unknown.
-Explain release_review, retirement, replacement and terms. Users choose
-Preview Refresh or keep local.
+Offline: ≤3 datasets, one area. IDs, licences, blockers, uncertainty, unmatched, uncovered, not_searched. Stop at Open
+in Catalog. Users Add. Never call catalog_acquisition_run. catalog_dataset_describe or catalog_dataset_query {"text":"1m
+DEM","filters":{"role":"elevation"},"limit":3}. Keep filters and next_cursor as cursor. Verify availability.
+catalog_comparison_get 2–3 IDs and area.
 
-catalog_transfer_get plan_id. Offer Resume only if paused and can_resume.
-Check publication. Never retry, resume, buy or download. Hosts match once
-by plan, job, snapshot, dataset, role, layer and revision. Ignore partials.
+switch_phase reason "read skill catalog-plans". catalog_registry_get ID: version, metadata/sample/export dates or
+unknown. Explain release_review, retirement, replacement and terms. Users choose Preview Refresh or keep local.
 
-Public data: catalog_directory_query cache. Flag stale, empty or failed.
-Users review portals, bounds and pages. No invented IDs or links.
-Downloadable: catalog_source_list by host_selection_get ID or ask.
-Search title offline via ogc_records and dcat without bounds. Verify
-record/distribution IDs, publisher, revision, licence, format, access.
+catalog_transfer_get plan_id. Resume only if paused and can_resume. Check publication. No retry, resume, fees or
+downloads. Hosts match once by plan, job, snapshot, dataset, role, layer and revision. Ignore partials.
+
+Public data: catalog_directory_query cache. Flag stale, empty or failed. Users review portals, bounds and pages. No
+invented IDs or links. Downloadable: catalog_source_list by host_selection_get ID or ask. Search title offline via
+ogc_records and dcat without bounds. Verify record/distribution IDs, publisher, revision, licence, format, access.
 Separate services. Review hosts.
 
 Bookmarks grant no consent.
