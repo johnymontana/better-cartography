@@ -20,35 +20,40 @@ extension Journey {
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
         controller.showLayout()
         let layout = try XCTUnwrap(controller.layoutWorkspace?.model)
-        let page = try XCTUnwrap(layout.addPage(.a4, landscape: false))
         let engine = document.engine
         let sharedLayers = try XCTUnwrap(JSONValue.parse(engine.projectJson())["layers"])
-        // Layout comparisons require a warning-free canvas. The canvas has no
-        // prepared terrain and two river names do not fit at this scale. Set
-        // up a vector proof with town names in this frame only.
-        let frame = try JSONValue.parse(engine.artAddFrame(pageId: page.id,
-            specJson: #"{"name":"Main","at_pt":[42,122],"size_pt":[510,594]}"#))
-        let frameID = try XCTUnwrap(frame["node"]?["id"]?.stringValue)
-        let layers = try XCTUnwrap(layout.frameOverrides(frameID)?.layers)
-        let relief = try XCTUnwrap(layers.first { $0.name == "Relief" && $0.kind == "terrain" })
-        let rivers = try XCTUnwrap(layers.first { $0.name == "Rivers" && $0.frameLabels })
-        _ = try engine.artFrameOverrideSet(artId: frameID, layerId: relief.layerID, overrideJson: #"{"visible":false}"#)
-        _ = try engine.artFrameOverrideSet(artId: frameID, layerId: rivers.layerID, overrideJson: #"{"labels":false}"#)
-        let proofLayers = try XCTUnwrap(layout.frameOverrides(frameID)?.layers)
-        XCTAssertEqual(Set(proofLayers.filter(\.frameVisible).map(\.name)), ["Lakes", "Rivers", "Towns"])
-        XCTAssertEqual(Set(proofLayers.filter(\.frameLabels).map(\.name)), ["Towns"])
-        let originalFrame = try engine.artFrameGet(artId: frameID)
-        func text(_ name: String, _ words: String, _ y: Int, _ size: Int) throws -> String {
-            let spec = #"{"at_pt":[42,\#(y)],"name":"\#(name)","content":"\#(words)","font":{"family":"Helvetica","size_pt":\#(size)}}"#
-            let result = try JSONValue.parse(engine.artAddText(pageId: page.id, specJson: spec))
-            return try XCTUnwrap(result["node"]?["id"]?.stringValue)
+        // Scripted setup and Apply may share an AppKit event. Close the
+        // fixture's Undo group before staging either title treatment.
+        let (page, frameID, originalFrame, title, caption) = try nativeEdit(document) {
+            let page = try XCTUnwrap(layout.addPage(.a4, landscape: false))
+            // Layout comparisons require a warning-free canvas. The canvas has no
+            // prepared terrain and two river names do not fit at this scale. Set
+            // up a vector proof with town names in this frame only.
+            let frame = try JSONValue.parse(engine.artAddFrame(pageId: page.id,
+                specJson: #"{"name":"Main","at_pt":[42,122],"size_pt":[510,594]}"#))
+            let frameID = try XCTUnwrap(frame["node"]?["id"]?.stringValue)
+            let layers = try XCTUnwrap(layout.frameOverrides(frameID)?.layers)
+            let relief = try XCTUnwrap(layers.first { $0.name == "Relief" && $0.kind == "terrain" })
+            let rivers = try XCTUnwrap(layers.first { $0.name == "Rivers" && $0.frameLabels })
+            _ = try engine.artFrameOverrideSet(artId: frameID, layerId: relief.layerID, overrideJson: #"{"visible":false}"#)
+            _ = try engine.artFrameOverrideSet(artId: frameID, layerId: rivers.layerID, overrideJson: #"{"labels":false}"#)
+            let proofLayers = try XCTUnwrap(layout.frameOverrides(frameID)?.layers)
+            XCTAssertEqual(Set(proofLayers.filter(\.frameVisible).map(\.name)), ["Lakes", "Rivers", "Towns"])
+            XCTAssertEqual(Set(proofLayers.filter(\.frameLabels).map(\.name)), ["Towns"])
+            let originalFrame = try engine.artFrameGet(artId: frameID)
+            func text(_ name: String, _ words: String, _ y: Int, _ size: Int) throws -> String {
+                let spec = #"{"at_pt":[42,\#(y)],"name":"\#(name)","content":"\#(words)","font":{"family":"Helvetica","size_pt":\#(size)}}"#
+                let result = try JSONValue.parse(engine.artAddText(pageId: page.id, specJson: spec))
+                return try XCTUnwrap(result["node"]?["id"]?.stringValue)
+            }
+            let title = try text("Title", "Grand Teton National Park", 72, 24)
+            let caption = try text("Caption", "Visitor guide", 97, 14)
+            let credits = try text("Source", "Source · Better Cartography sample", 752, 10)
+            _ = try engine.artSetLocked(artId: credits, locked: true)
+            document.consumeNativeHistory()
+            document.state.refresh(from: engine)
+            return (page, frameID, originalFrame, title, caption)
         }
-        let title = try text("Title", "Grand Teton National Park", 72, 24)
-        let caption = try text("Caption", "Visitor guide", 97, 14)
-        let credits = try text("Source", "Source · Better Cartography sample", 752, 10)
-        _ = try engine.artSetLocked(artId: credits, locked: true)
-        document.consumeNativeHistory()
-        document.state.refresh(from: engine)
         let model = document.proposalModel
         func compare(_ variant: String, capture: String? = nil) async throws {
             layout.setSelection([title])
@@ -86,8 +91,10 @@ extension Journey {
         // A manual caption edit while the old card is visible invalidates
         // that approval. Even Discard must keep the user's change.
         try await compare("B")
-        _ = try engine.artTextSet(artId: caption, patchJson: #"{"content":"Visitor guide · Lakes and rivers"}"#)
-        document.consumeNativeHistory()
+        try nativeEdit(document) {
+            _ = try engine.artTextSet(artId: caption, patchJson: #"{"content":"Visitor guide · Lakes and rivers"}"#)
+            document.consumeNativeHistory()
+        }
         let revised = try engine.artList(pageId: page.id), revision = engine.revision()
         await model.apply()
         try await wait("Stale title comparison") { !model.isBusy }
@@ -120,7 +127,10 @@ extension Journey {
             let image = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: proof)))
             XCTAssertEqual(Double(image.pixelsWide), page.width * 2, accuracy: 1)
             XCTAssertEqual(Double(image.pixelsHigh), page.height * 2, accuracy: 1)
-            document.undoManager?.undo()
+            let undo = try XCTUnwrap(document.undoManager)
+            XCTAssertEqual(undo.groupingLevel, 0)
+            XCTAssertTrue(undo.canUndo)
+            undo.undo()
             try await wait("Undo title treatment \(variant)") { engine.revision() == before + 2 }
             XCTAssertEqual(try engine.artList(pageId: page.id), revised)
             XCTAssertEqual(try JSONValue.parse(engine.projectJson())["layers"], sharedLayers)
