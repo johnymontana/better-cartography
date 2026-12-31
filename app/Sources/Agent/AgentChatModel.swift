@@ -186,6 +186,7 @@ final class AgentChatModel {
     private(set) var loadingHistory = false
     private(set) var selectedCapabilityScopeName: String?
     private(set) var retainedConstraints = false
+    private(set) var classReview: AgentClassReview?
     private(set) var contourReview: AgentContourReview?
     private(set) var toolReview: GuidedMapTool?
     private(set) var imageReview: AgentImageReview?
@@ -1357,6 +1358,7 @@ extension AgentChatModel {
         thematicReview = nil
         mapDescription = nil
         pageResult = nil
+        classReview = nil
         contourReview?.discard()
         contourReview = nil
         toolReview = nil
@@ -1400,6 +1402,7 @@ extension AgentChatModel {
             if !transitioning, fullCapabilityScope, !retainedConstraints,
                proposalRequests[runID]?.human == summary.goal, let request = GuidedMapTool(summary: summary, run: runID) {
                 toolReview = request
+                if request.kind == .classes { classReview = AgentClassReview(request) }
                 if request.kind == .contours { contourReview = AgentContourReview(request) }
             }
             if !transitioning, fullCapabilityScope, !retainedConstraints,

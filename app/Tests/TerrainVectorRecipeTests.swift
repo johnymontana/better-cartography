@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import CartoAgent
 import CartoEngine
 import SwiftUI
 import Testing
@@ -139,6 +140,56 @@ struct TerrainVectorRecipeTests {
         await stopped.value
         #expect(document.engine.jobRecord(jobId: job)?.state == .cancelled)
         #expect(reopened.stage.surfacePreview == nil)
+    }
+
+    @Test func classKeysMatchThePublishedPolygonsAndPhysicalSource() async throws {
+        _ = NSApplication.shared
+        let document = MapDocument()
+        defer { document.close() }
+        let manager = try #require(document.undoManager)
+        manager.groupsByEvent = false
+        manager.beginUndoGrouping()
+        let source = try addElevation(to: document)
+        manager.endUndoGrouping()
+        let engine = document.engine
+        let before = engine.revision()
+        _ = try AgentClassReview.sourceDetail(source, engine: engine)
+        for plan in [TerrainClassPlan.slope, .aspect] {
+            let editor = try StudioTerrainVectors(document: document, id: source, contours: false)
+            editor.draft.aspect = plan == .aspect
+            editor.draft.boundaries = plan.boundaries
+            if plan == .slope {
+                editor.draft.boundaries = "0, 5, 15, 45"
+                #expect(editor.problem != nil)
+                editor.draft.boundaries = plan.boundaries
+            }
+            let task = try #require(editor.start())
+            await task.value
+            let count = try #require(editor.run.featureCount)
+            #expect(count > 0)
+            manager.beginUndoGrouping()
+            let added = editor.add()
+            manager.endUndoGrouping()
+            #expect(added)
+            let output = try #require(document.state.selectedLayerID)
+            let ranges = plan.boundaries.components(separatedBy: ", ").compactMap(Double.init)
+            let key = try AgentClassReview.verify(engine: engine, layer: output, source: source, count: count,
+                                                  aspect: plan == .aspect, boundaries: ranges)
+            if plan == .aspect {
+                #expect(key.contains("337.5°–22.5°") && key.contains("Flat / undefined aspect"))
+                #expect(key.contains("9 distinct swatches"))
+            } else {
+                #expect(key.contains("0°–5°") && key.contains("45°–90°"))
+                #expect(key.contains("5 distinct swatches"))
+            }
+            #expect(throws: (any Error).self) {
+                _ = try AgentClassReview.verify(engine: engine, layer: output, source: source, count: count,
+                                                aspect: plan != .aspect, boundaries: ranges)
+            }
+            manager.undo()
+            #expect(engine.listLayers().map(\.id) == [source])
+        }
+        #expect(engine.revision() == before + 4)
     }
 
     @Test func classesStopAndChangedInputsRetireThePrivateResult() async throws {
