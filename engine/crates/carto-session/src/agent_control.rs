@@ -1033,6 +1033,7 @@ const SAFE_ACTIONS: &[&str] = &[
     "terrain.scene_view.revert",
     "terrain.scene_view.set_default",
     "terrain.scene_view.set_lock",
+    "terrain.scene.set_appearance",
     "terrain.editor.preview",
     "terrain.baseline.revert",
     "terrain.builtin_preset.apply",

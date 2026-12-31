@@ -7,7 +7,7 @@
       "type": "integer",
       "format": "uint32",
       "minimum": 6,
-      "maximum": 33
+      "maximum": 34
     },
     "document_id": {
       "description": "Stable document identity (schema 5).",
@@ -161,7 +161,7 @@
         "scenes": {
           "contains": {
             "required": [
-              "views"
+              "appearance"
             ]
           }
         }
@@ -174,7 +174,7 @@
       "type": "object",
       "properties": {
         "schema_version": {
-          "const": 33
+          "const": 34
         }
       },
       "required": [
@@ -182,15 +182,43 @@
       ]
     },
     "else": {
-      "type": "object",
-      "properties": {
-        "schema_version": {
-          "const": 32
-        }
+      "if": {
+        "type": "object",
+        "properties": {
+          "scenes": {
+            "contains": {
+              "required": [
+                "views"
+              ]
+            }
+          }
+        },
+        "required": [
+          "scenes"
+        ]
       },
-      "required": [
-        "schema_version"
-      ]
+      "then": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "const": 33
+          }
+        },
+        "required": [
+          "schema_version"
+        ]
+      },
+      "else": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "const": 32
+          }
+        },
+        "required": [
+          "schema_version"
+        ]
+      }
     }
   },
   "else": {
@@ -2738,6 +2766,16 @@
       "properties": {
         "schema_version": {
           "const": 33
+        }
+      },
+      "required": [
+        "scenes"
+      ]
+    },
+    {
+      "properties": {
+        "schema_version": {
+          "const": 34
         }
       },
       "required": [
@@ -10014,6 +10052,9 @@
         "surface": {
           "$ref": "#/$defs/SurfaceBinding"
         },
+        "appearance": {
+          "$ref": "#/$defs/SceneAppearance"
+        },
         "project_crs": {
           "description": "Display CRS captured on creation, distinct from the metric grid CRS.",
           "$ref": "#/$defs/Crs"
@@ -10097,6 +10138,41 @@
         "id",
         "vertical_unit",
         "vertical_reference"
+      ]
+    },
+    "SceneAppearance": {
+      "type": "object",
+      "properties": {
+        "palette": {
+          "$ref": "#/$defs/ScenePalette"
+        },
+        "shaded": {
+          "type": "boolean"
+        },
+        "water_layer": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "water_visible": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "palette",
+        "shaded",
+        "water_visible"
+      ]
+    },
+    "ScenePalette": {
+      "type": "string",
+      "enum": [
+        "linked",
+        "alpine",
+        "parchment"
       ]
     },
     "SceneViews": {

@@ -14,6 +14,30 @@ pub(crate) enum SceneAction {
         #[command(subcommand)]
         action: crate::scene_view::ViewAction,
     },
+    /// Inspect tint, shading, local water layer options and warnings.
+    GetAppearance {
+        package: PathBuf,
+        #[arg(long)]
+        scene_id: String,
+    },
+    /// Replace the scene appearance. Omit --water-layer-id to clear water.
+    SetAppearance {
+        package: PathBuf,
+        #[arg(long)]
+        scene_id: String,
+        /// Use original to reset all appearance choices.
+        #[arg(long,value_parser=["original","linked","alpine","parchment"])]
+        palette: String,
+        #[arg(long)]
+        unshaded: bool,
+        /// Imported polygon table from get-appearance.
+        #[arg(long)]
+        water_layer_id: Option<String>,
+        #[arg(long, requires = "water_layer_id")]
+        water_visible: bool,
+        #[arg(long)]
+        expected_revision: u64,
+    },
     /// Print scenes, available terrain sources and the document revision as JSON.
     List { package: PathBuf },
     /// Inspect a verified physical grid. Window indices are absolute, from the north-west.
@@ -153,6 +177,40 @@ pub(crate) fn run(action: SceneAction, events: bool) -> Result<()> {
             return Ok(());
         }
         SceneAction::View { action } => return crate::scene_view::run(action, events),
+        SceneAction::GetAppearance { package, scene_id } => {
+            let session = open_cli_session(&package)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&session.scene_appearance(&scene_id)?)?
+            );
+            return Ok(());
+        }
+        SceneAction::SetAppearance {
+            package,
+            scene_id,
+            palette,
+            unshaded,
+            water_layer_id,
+            water_visible,
+            expected_revision,
+        } => {
+            let mut session = open_cli_session(&package)?;
+            if session.set_scene_appearance(
+                &scene_id,
+                &palette,
+                !unshaded,
+                water_layer_id.as_deref(),
+                water_visible,
+                expected_revision,
+            )? {
+                save_cli_session(&mut session, &package, events)?;
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&session.scene_appearance(&scene_id)?)?
+            );
+            return Ok(());
+        }
         SceneAction::List { package } => open_cli_session(&package)?,
         SceneAction::Create {
             package,

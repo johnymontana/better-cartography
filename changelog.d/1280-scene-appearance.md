@@ -1,0 +1,1 @@
+- Compare linked or scene-specific terrain colors with and without relief shading. Add lake color from an imported polygon layer while keeping the original terrain heights (#1280).

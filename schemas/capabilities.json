@@ -27919,6 +27919,53 @@
       }
     },
     {
+      "id": "terrain.scene.get_appearance",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Inspect the elevation tint, selected texture pass, water layer options and surface warnings.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Document revision, palette, shaded, water_layer_id, water_visible, candidate vector tables and warnings."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1280",
+      "tests": [
+        "scene_appearance_controls_are_reversible"
+      ],
+      "bindings": {
+        "session": [
+          "Session.scene_appearance"
+        ],
+        "ffi": [
+          "Engine.scene_appearance"
+        ],
+        "cli": [
+          "scene get-appearance"
+        ],
+        "native": [
+          "StudioSurfaceAppearance"
+        ]
+      }
+    },
+    {
       "id": "terrain.scene.get_surface",
       "version": 1,
       "domain": "terrain",
@@ -28182,6 +28229,94 @@
         ],
         "native": [
           "StudioScenes"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.set_appearance",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Change scene elevation tint, relief display and registered polygon water fill. The shared map recipe and heights stay unchanged.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "palette",
+          "type": "enum",
+          "values": [
+            "original",
+            "linked",
+            "alpine",
+            "parchment"
+          ],
+          "unit": "none",
+          "required": true,
+          "doc": "linked uses the map recipe. alpine and parchment override elevation tint. original resets to diagnostic tint."
+        },
+        {
+          "name": "shaded",
+          "type": "boolean",
+          "unit": "none",
+          "required": true,
+          "doc": "Show baked relief when true or diffuse color when false. Set true for original."
+        },
+        {
+          "name": "water_layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": false,
+          "doc": "Local polygon table UUID. Omit to clear the selection."
+        },
+        {
+          "name": "water_visible",
+          "type": "boolean",
+          "unit": "none",
+          "required": true,
+          "doc": "Use the selected layer for lake color. Requires a water layer. Set false for original."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene.get_appearance."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1280",
+      "tests": [
+        "scene_appearance_controls_are_reversible"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_scene_appearance"
+        ],
+        "ffi": [
+          "Engine.set_scene_appearance"
+        ],
+        "cli": [
+          "scene set-appearance"
+        ],
+        "native": [
+          "StudioSurfaceAppearance"
         ]
       }
     },

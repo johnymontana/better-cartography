@@ -195,6 +195,9 @@ pub struct Scene {
     #[schemars(range(min = 1))]
     pub revision: u64,
     pub surface: SurfaceBinding,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "crate::scene_appearance::SceneAppearance")]
+    pub appearance: Option<crate::scene_appearance::SceneAppearance>,
     /// Display CRS captured on creation, distinct from the metric grid CRS.
     pub project_crs: Crs,
     /// Within surface.grid, in its processing coordinates.
@@ -241,6 +244,7 @@ impl Scene {
             id: SceneId::new(),
             name,
             revision: 1,
+            appearance: None,
             project_crs: project.crs.clone(),
             crop: crop.unwrap_or_else(|| surface.extent()),
             surface,
@@ -254,6 +258,9 @@ impl Scene {
     fn validate(&self) -> Result<(), String> {
         validate_scene_name(&self.name)?;
         self.surface.validate()?;
+        if let Some(appearance) = &self.appearance {
+            appearance.validate()?;
+        }
         if self.id.0.is_nil() || self.revision == 0 {
             return Err("Invalid scene ID or revision.".into());
         }
@@ -332,6 +339,7 @@ impl Command for CreateScene {
         }
         if scene.revision != 1
             || scene.views.is_some()
+            || scene.appearance.is_some()
             || scene.project_crs != project.crs
             || !scene.surface.is_current(project)
         {

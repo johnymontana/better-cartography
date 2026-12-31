@@ -91,7 +91,8 @@ final class StudioPreviewModel {
 
 @MainActor
 struct StudioScenePreview: View {
-    let document: MapDocument
+    let model: StudioSceneModel
+    private var document: MapDocument { model.document }
     let scene: TerrainSceneSummary
     let revision: UInt64
     @State private var surface = SceneSurfaceModel()
@@ -118,6 +119,9 @@ struct StudioScenePreview: View {
                     } else {
                         Button("Retry", systemImage: "arrow.clockwise") { refresh() }
                     }
+                }
+                DisclosureGroup("Surface appearance") {
+                    StudioSurfaceAppearance(model: model, scene: scene)
                 }
                 if let message = surface.error ?? preview.notice {
                     TerrainDiagnosticsView(messages: [message], maximumHeight: 72)
