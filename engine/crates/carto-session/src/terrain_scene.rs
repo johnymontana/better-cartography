@@ -218,7 +218,7 @@ impl Session {
     }
 
     // Roll back the command if it would leave a valid but unsavable document.
-    fn commit_scene_edit(&mut self, edit: Box<dyn Command>) -> Result<(), SessionError> {
+    pub(crate) fn commit_scene_edit(&mut self, edit: Box<dyn Command>) -> Result<(), SessionError> {
         self.history
             .transaction(&mut self.project, edit.label(), |history, project| {
                 history.execute(project, edit)?;

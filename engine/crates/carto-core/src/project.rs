@@ -45,8 +45,9 @@ pub(crate) const COVERAGE_SCHEMA_VERSION: u32 = 29;
 pub(crate) const PROFILE_SCHEMA_VERSION: u32 = 30;
 const CATALOG_SCHEMA_VERSION: u32 = 31;
 const SCENE_SCHEMA_VERSION: u32 = 32;
-pub const SCHEMA_VERSION: u32 = SCENE_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–32";
+const SCENE_VIEW_SCHEMA_VERSION: u32 = 33;
+pub const SCHEMA_VERSION: u32 = SCENE_VIEW_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–33";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(ART_PAINT_SCHEMA_VERSION)).contains(&version)
@@ -68,6 +69,7 @@ pub(crate) fn supported_schema_version(version: u64) -> bool {
         || version == u64::from(PROFILE_SCHEMA_VERSION)
         || version == u64::from(CATALOG_SCHEMA_VERSION)
         || version == u64::from(SCENE_SCHEMA_VERSION)
+        || version == u64::from(SCENE_VIEW_SCHEMA_VERSION)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -511,17 +513,22 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
     schema.insert("if".into(), json!({"required":["scenes"]}));
     schema.insert(
         "then".into(),
-        field("schema_version", json!({"const":SCENE_SCHEMA_VERSION})),
+        json!({
+            "if":field("scenes",json!({"contains":{"required":["views"]}})),
+            "then":field("schema_version", json!({"const":SCENE_VIEW_SCHEMA_VERSION})),
+            "else":field("schema_version", json!({"const":SCENE_SCHEMA_VERSION})),
+        }),
     );
     schema.insert("else".into(), older);
     variants.push(json!({"properties":{"schema_version":{"const":SCENE_SCHEMA_VERSION}},"required":["scenes"]}));
+    variants.push(json!({"properties":{"schema_version":{"const":SCENE_VIEW_SCHEMA_VERSION}},"required":["scenes"]}));
     schema.insert("oneOf".into(), readers);
 }
 
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 #[schemars(transform = project_reader_schema)]
 pub struct Project {
-    #[schemars(range(min = 6, max = 32))]
+    #[schemars(range(min = 6, max = 33))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -721,6 +728,15 @@ impl<'de> Deserialize<'de> for Project {
                 "project schema before 6 cannot contain pages",
             ));
         }
+        if let Some(scenes) = value.get("scenes").and_then(|v| v.as_array()) {
+            for view_set in scenes.iter().filter_map(|scene| scene.get("views")) {
+                if version < u64::from(SCENE_VIEW_SCHEMA_VERSION) || view_set.is_null() {
+                    return Err(serde::de::Error::custom(
+                        "saved view registry requires project schema 33 and a nonempty object",
+                    ));
+                }
+            }
+        }
         if version < u64::from(SCENE_SCHEMA_VERSION) && value.get("scenes").is_some() {
             return Err(serde::de::Error::custom(
                 "stored 3D scenes require project schema 32",
@@ -877,6 +893,9 @@ impl Serialize for Project {
 
 impl Project {
     pub(crate) fn required_schema_version(&self) -> u32 {
+        if self.scenes.iter().any(|scene| scene.views.is_some()) {
+            return SCENE_VIEW_SCHEMA_VERSION;
+        }
         if !self.scenes.is_empty() {
             return SCENE_SCHEMA_VERSION;
         }

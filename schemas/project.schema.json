@@ -7,7 +7,7 @@
       "type": "integer",
       "format": "uint32",
       "minimum": 6,
-      "maximum": 32
+      "maximum": 33
     },
     "document_id": {
       "description": "Stable document identity (schema 5).",
@@ -155,15 +155,43 @@
     ]
   },
   "then": {
-    "type": "object",
-    "properties": {
-      "schema_version": {
-        "const": 32
-      }
+    "if": {
+      "type": "object",
+      "properties": {
+        "scenes": {
+          "contains": {
+            "required": [
+              "views"
+            ]
+          }
+        }
+      },
+      "required": [
+        "scenes"
+      ]
     },
-    "required": [
-      "schema_version"
-    ]
+    "then": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 33
+        }
+      },
+      "required": [
+        "schema_version"
+      ]
+    },
+    "else": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 32
+        }
+      },
+      "required": [
+        "schema_version"
+      ]
+    }
   },
   "else": {
     "if": {
@@ -2700,6 +2728,16 @@
       "properties": {
         "schema_version": {
           "const": 32
+        }
+      },
+      "required": [
+        "scenes"
+      ]
+    },
+    {
+      "properties": {
+        "schema_version": {
+          "const": 33
         }
       },
       "required": [
@@ -9988,6 +10026,10 @@
           "type": "number",
           "format": "double",
           "exclusiveMinimum": 0
+        },
+        "views": {
+          "description": "Omitted on writer 32. A registry always owns at least one saved pose.",
+          "$ref": "#/$defs/SceneViews"
         }
       },
       "additionalProperties": false,
@@ -10055,6 +10097,149 @@
         "id",
         "vertical_unit",
         "vertical_reference"
+      ]
+    },
+    "SceneViews": {
+      "type": "object",
+      "properties": {
+        "default_view_id": {
+          "description": "Reset is the first consumer of a view. Resolve the ID in this scene only.",
+          "type": "string",
+          "format": "uuid"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SceneView"
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "default_view_id",
+        "entries"
+      ]
+    },
+    "SceneView": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1
+        },
+        "locked": {
+          "type": "boolean"
+        },
+        "pose": {
+          "$ref": "#/$defs/ScenePose"
+        },
+        "original_pose": {
+          "description": "A duplicate starts its own independent reset history at the copied pose.",
+          "$ref": "#/$defs/ScenePose"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "revision",
+        "locked",
+        "pose",
+        "original_pose"
+      ]
+    },
+    "ScenePose": {
+      "type": "object",
+      "properties": {
+        "camera": {
+          "$ref": "#/$defs/SceneCamera"
+        },
+        "crop": {
+          "description": "None follows the scene crop. Otherwise a strict subregion in grid metres.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bbox"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "show_colors": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "camera",
+        "show_colors"
+      ]
+    },
+    "SceneCamera": {
+      "type": "object",
+      "properties": {
+        "target_e_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "target_n_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "target_h_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "heading_deg": {
+          "description": "Direction of sight clockwise from grid north, including in plan.",
+          "type": "number",
+          "format": "double",
+          "minimum": 0,
+          "exclusiveMaximum": 360
+        },
+        "depression_deg": {
+          "type": "number",
+          "format": "double",
+          "minimum": 10,
+          "maximum": 90
+        },
+        "width_m": {
+          "type": "number",
+          "format": "double",
+          "exclusiveMinimum": 0
+        },
+        "pivot_m": {
+          "type": "number",
+          "format": "double"
+        },
+        "exaggeration": {
+          "type": "number",
+          "format": "double",
+          "minimum": 0.5,
+          "maximum": 4.0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target_e_m",
+        "target_n_m",
+        "target_h_m",
+        "heading_deg",
+        "depression_deg",
+        "width_m",
+        "pivot_m",
+        "exaggeration"
       ]
     },
     "SavedSource": {

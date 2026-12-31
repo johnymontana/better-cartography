@@ -1,0 +1,233 @@
+use super::tests::prepared;
+use super::*;
+use crate::command::History;
+use crate::scene_mesh::SceneCamera;
+use crate::scene_view::*;
+use serde_json::json;
+
+fn pose(scene: &Scene, heading: f64) -> ScenePose {
+    let b = scene.crop;
+    ScenePose {
+        camera: SceneCamera {
+            target_e_m: (b.min_x + b.max_x) * 0.5,
+            target_n_m: (b.min_y + b.max_y) * 0.5,
+            target_h_m: 2134.,
+            heading_deg: heading,
+            depression_deg: 25.,
+            width_m: 75_000.,
+            pivot_m: 1250.,
+            exaggeration: 1.5,
+        },
+        crop: Some(Bbox::new(
+            (b.min_x + b.max_x) * 0.5,
+            b.min_y,
+            b.max_x,
+            b.max_y,
+        )),
+        show_colors: false,
+    }
+}
+
+fn sample() -> (Project, Scene) {
+    let (mut p, layer) = prepared();
+    let scene = Scene::new(&p, layer, "Guide".into(), None, 25_000.).unwrap();
+    CreateScene::new(scene.clone()).apply(&mut p).unwrap();
+    (p, scene)
+}
+
+fn change(p: &mut Project, history: &mut History, id: SceneId, edit: ViewEdit) -> SceneViewId {
+    let cmd = EditSceneView::prepare(p, id, edit).unwrap().unwrap();
+    let view = cmd.view_id();
+    history.execute(p, Box::new(cmd)).unwrap();
+    view
+}
+
+#[test]
+fn two_views_survive_an_offline_reopen_with_independent_camera_crop_reset_and_history() {
+    let (mut p, scene) = sample();
+    let id = scene.id;
+    let mut history = History::new();
+    let valley = pose(&scene, 270.);
+    let mut summit = pose(&scene, 90.);
+    summit.show_colors = true;
+    summit.crop = None;
+    let first = change(
+        &mut p,
+        &mut history,
+        id,
+        ViewEdit::Save {
+            name: "Valley".into(),
+            pose: valley,
+        },
+    );
+    assert_eq!(p.schema_version, 33);
+    history.undo(&mut p).unwrap();
+    assert_eq!(p.schema_version, 32);
+    assert_eq!(p.scene(id), Some(&scene));
+    history.redo(&mut p).unwrap();
+    let other = change(
+        &mut p,
+        &mut history,
+        id,
+        ViewEdit::Duplicate {
+            id: first,
+            name: "Summit".into(),
+        },
+    );
+    assert_ne!(first, other);
+    change(
+        &mut p,
+        &mut history,
+        id,
+        ViewEdit::Update {
+            id: other,
+            pose: summit,
+        },
+    );
+    change(
+        &mut p,
+        &mut history,
+        id,
+        ViewEdit::MakeDefault { id: other },
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("Guide.bcarto");
+    crate::package::save(&p, &path).unwrap();
+    let mut back = crate::package::load(&path).unwrap();
+    assert_eq!(p, back);
+    assert!(back.pages.is_empty());
+    let views = back.scene(id).unwrap().views.as_ref().unwrap();
+    assert_eq!(views.default_view_id, other);
+    assert_eq!(views.get(first).unwrap().pose, valley);
+    assert_eq!(views.get(other).unwrap().pose, summit);
+    let mut after = History::new_at(back.revision);
+    change(&mut back, &mut after, id, ViewEdit::Reset { id: other });
+    assert_eq!(
+        back.scene(id)
+            .unwrap()
+            .views
+            .as_ref()
+            .unwrap()
+            .get(other)
+            .unwrap()
+            .pose,
+        valley
+    );
+    after.undo(&mut back).unwrap();
+    assert_eq!(back.scenes, p.scenes);
+    assert_eq!(back.layers, p.layers);
+    history.undo(&mut p).unwrap();
+    assert_eq!(
+        p.scene(id).unwrap().views.as_ref().unwrap().default_view_id,
+        first
+    );
+    history.undo(&mut p).unwrap();
+    let views = p.scene(id).unwrap().views.as_ref().unwrap();
+    assert_eq!(views.get(other).unwrap().revision, 1);
+    assert_eq!(views.get(first).unwrap().revision, 1);
+}
+
+#[test]
+fn view_identity_locks_stale_revisions_and_incompatible_files_are_checked_before_mutation() {
+    let (mut p, scene) = sample();
+    let id = scene.id;
+    let mut h = History::new();
+    let valley = pose(&scene, 270.);
+    let view = change(
+        &mut p,
+        &mut h,
+        id,
+        ViewEdit::Save {
+            name: "Valley".into(),
+            pose: valley,
+        },
+    );
+    let mut stale = EditSceneView::prepare(
+        &p,
+        id,
+        ViewEdit::Rename {
+            id: view,
+            name: "Lake".into(),
+        },
+    )
+    .unwrap()
+    .unwrap();
+    let mut invalid = valley;
+    invalid.camera.target_e_m = f64::NAN;
+    let mut outside = valley;
+    outside.crop.as_mut().unwrap().max_y += 1.;
+    for bad in [invalid, outside] {
+        assert!(
+            EditSceneView::prepare(
+                &p,
+                id,
+                ViewEdit::Update {
+                    id: view,
+                    pose: bad
+                }
+            )
+            .is_err()
+        );
+    }
+    change(
+        &mut p,
+        &mut h,
+        id,
+        ViewEdit::Lock {
+            id: view,
+            locked: true,
+        },
+    );
+    let before = p.clone();
+    assert!(stale.apply(&mut p).is_err());
+    for edit in [
+        ViewEdit::Rename {
+            id: view,
+            name: "Edited".into(),
+        },
+        ViewEdit::Reset { id: view },
+        ViewEdit::Update {
+            id: view,
+            pose: pose(&scene, 5.),
+        },
+        ViewEdit::Duplicate {
+            id: view,
+            name: "VALLEY".into(),
+        },
+        ViewEdit::MakeDefault {
+            id: SceneViewId(Uuid::new_v4()),
+        },
+    ] {
+        assert!(EditSceneView::prepare(&p, id, edit).is_err());
+    }
+    assert_eq!(before, p);
+    let validator = jsonschema::validator_for(&crate::schema::project().to_value()).unwrap();
+    let value = serde_json::to_value(&p).unwrap();
+    assert!(validator.is_valid(&value));
+    for (path, bad) in [
+        ("/schema_version", json!(32)),
+        ("/scenes/0/views", json!(null)),
+        ("/scenes/0/views/entries", json!([])),
+        (
+            "/scenes/0/views/entries/0/pose/camera/heading_deg",
+            json!(360.),
+        ),
+        (
+            "/scenes/0/views/entries/0/original_pose/camera/width_m",
+            json!(0.),
+        ),
+    ] {
+        let mut invalid = value.clone();
+        *invalid.pointer_mut(path).unwrap() = bad;
+        assert!(!validator.is_valid(&invalid), "{path}");
+        assert!(Project::from_json(&invalid.to_string()).is_err());
+    }
+    let mut broken = value.clone();
+    broken["scenes"][0]["views"]["default_view_id"] = json!(Uuid::new_v4());
+    assert!(Project::from_json(&broken.to_string()).is_err());
+    let mut duplicate = value;
+    let mut copy = duplicate["scenes"][0].clone();
+    copy["id"] = json!(SceneId::new());
+    duplicate["scenes"].as_array_mut().unwrap().push(copy);
+    assert!(Project::from_json(&duplicate.to_string()).is_err());
+}

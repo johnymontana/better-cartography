@@ -69,6 +69,7 @@ mod page_scale_bar;
 mod print_delivery;
 mod proposal;
 mod scene;
+mod scene_view;
 mod terrain;
 
 #[derive(Parser)]
