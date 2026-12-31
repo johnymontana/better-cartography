@@ -119,8 +119,10 @@ struct TerrainReviewSheet: View {
         HStack {
             if let report = review.routeReport {
                 let count = report.routes.filter(\.requiredGap).count
-                Label(count == 0 ? "All required routes visible" : "\(count) of \(report.routes.count) required routes have gaps",
-                      systemImage: count == 0 ? "checkmark.circle" : "exclamationmark.triangle")
+                let message = report.routes.count == 1
+                    ? (count == 0 ? "Required route visible" : "Required route has a gap")
+                    : (count == 0 ? "All required routes visible" : "Required routes with gaps · \(count) of \(report.routes.count)")
+                Label(message, systemImage: count == 0 ? "checkmark.circle" : "exclamationmark.triangle")
             } else if let camera = review.chosen {
                 let count = camera.anchors.count - camera.clearCount
                 VStack(alignment: .leading, spacing: 3) {
