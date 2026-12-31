@@ -202,6 +202,16 @@ impl SourceSnapshot {
         {
             return d.edition_rights();
         }
+        if let Some(d) = catalog.describe(&self.dataset_id)
+            && reviewed_service_print(self, d)
+        {
+            return EditionRights {
+                viewing: UseDecision::Allowed,
+                printing: UseDecision::Conditional,
+                notice: Some("Print with the exact service credit in a visible page attribution block. Other uses require separate review.".into()),
+                ..Default::default()
+            };
+        }
         EditionRights {
             viewing: if self.licence.status == LicenceStatus::Known {
                 UseDecision::Allowed
@@ -212,4 +222,123 @@ impl SourceSnapshot {
             ..Default::default()
         }
     }
+}
+
+/// The host can review the same public service again after reopening on
+/// another day. Only the generated dates may differ. Retain the complete
+/// capabilities evidence, including the advertised-terms suffix on the ID.
+fn reviewed_service_print(saved: &SourceSnapshot, d: &DatasetDescriptor) -> bool {
+    use crate::{CredentialNeed, CredentialRef, ServiceKind};
+    let (Some(ep), Some(review)) = (&d.service, &d.licence.publication) else {
+        return false;
+    };
+    if d.licence.status != LicenceStatus::Known
+        || review.printing != Some(true)
+        || review.release_id != d.release.id
+        || d.release.id != saved.release.id
+        || d.provider_id != saved.provider_id
+        || d.provider_id != ep.kind.provider_id()
+        || d.source_location != ep.service_url
+        || d.product != crate::service_product_id(&ep.service_url, &ep.collection)
+        || saved.feature_key != d.feature_key
+        || saved.credential != CredentialRef::None
+        || d.credential != CredentialNeed::None
+        || saved.attribution != d.licence.attribution
+        || saved
+            .attribution
+            .as_deref()
+            .is_none_or(|a| a.trim().is_empty())
+        || saved.resolved_assets.first() != Some(&ep.capabilities)
+    {
+        return false;
+    }
+    match (ep.kind, &ep.ogc_imagery, &saved.ogc_imagery) {
+        (ServiceKind::Wms | ServiceKind::Wmts, Some(layer), Some(delivery))
+            if delivery.plan.kind == ep.kind
+                && delivery.plan.endpoint == ep.service_url
+                && delivery.plan.version == ep.version
+                && delivery.plan.layer == layer.layer
+                && layer.layer == ep.collection => {}
+        (ServiceKind::Wfs | ServiceKind::OgcFeatures, None, None) => {}
+        _ => return false,
+    }
+    let Some(digest) = ep.capabilities.sha256.as_deref() else {
+        return false;
+    };
+    if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return false;
+    }
+    let id = format!("capabilities-{}", &digest[..16]);
+    if d.release.id != id {
+        // Feature services can also advertise terms outside the landing page.
+        let terms = d
+            .release
+            .id
+            .strip_prefix(&id)
+            .and_then(|s| s.strip_prefix('-'));
+        if ep.kind.is_imagery()
+            || !terms.is_some_and(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return false;
+        }
+    }
+    same_review_except_dates(saved, d, &ep.capabilities)
+}
+
+fn same_review_except_dates(
+    saved: &SourceSnapshot,
+    d: &DatasetDescriptor,
+    capabilities: &crate::ResolvedAsset,
+) -> bool {
+    let (Some(read), Some(checked), Some(new_read), Some(new_check)) = (
+        saved.release.date.as_deref(),
+        saved.licence.checked_on.as_deref(),
+        d.release.date.as_deref(),
+        d.licence.checked_on.as_deref(),
+    ) else {
+        return false;
+    };
+    // The host may re-review the original inspection or inspect the service
+    // again after Add. A review predating Add cannot clear a mismatch.
+    let added = saved.retrieved_on.as_str();
+    if ![read, checked, added, new_read, new_check]
+        .into_iter()
+        .all(crate::valid_survey_date)
+        || read > checked
+        || checked > added
+        || added > new_check
+        || (new_read != read && new_read < added)
+        || new_read > new_check
+    {
+        return false;
+    }
+    let inspection = |day: &str| crate::Release {
+        id: d.release.id.clone(),
+        date: Some(day.into()),
+        verified_on: Some(day.into()),
+        pinned: false,
+        note: Some(format!(
+            "a live service has no release: the capabilities read on {day} (ETag {}, Last-Modified {})",
+            capabilities.etag.as_deref().unwrap_or("none"),
+            capabilities.last_modified.as_deref().unwrap_or("none"),
+        )),
+    };
+    if saved.release != inspection(read) || d.release != inspection(new_read) {
+        return false;
+    }
+    // Match the entire user note before the generated audit suffix. Never
+    // rewrite dates within terms, credits, identifiers or restrictions.
+    let Some(prefix) = saved
+        .licence
+        .note
+        .as_deref()
+        .and_then(|n| n.strip_suffix(&format!("entered by the user on {checked}")))
+        .filter(|p| p.is_empty() || p.ends_with("; "))
+    else {
+        return false;
+    };
+    let mut expected = saved.licence.clone();
+    expected.checked_on.clone_from(&d.licence.checked_on);
+    expected.note = Some(format!("{prefix}entered by the user on {new_check}"));
+    expected == d.licence
 }
