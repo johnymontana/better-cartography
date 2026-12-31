@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "id": "sk1109c-list-titles",
+  "title": "Reading the current title needs no proposal",
+  "domain": "page",
+  "fixture": "empty",
+  "inputs": [],
+  "turns": [
+    {"turn": "manual", "operation_id": "page.tree.add", "arguments": {"name": "Front", "size_pt": [612, 792]}},
+    {
+      "turn": "manual",
+      "operation_id": "art.text.add",
+      "arguments": {"page_id": "$page:Front", "name": "Title", "at_pt": [48, 74], "content": "Larkspur Range", "font": {"family": "Helvetica", "size_pt": 24}}
+    },
+    {"turn": "prompt", "text": "List the page titles"}
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": true,
+    "prompt_checks": [
+      {"turn_index": 2, "exact_skill_reads": true, "inspect_only": true, "forbidden_operations": [], "forbidden_skill_ids": ["page-typography"]}
+    ],
+    "assertions": [
+      {"assert": "engine", "operation_id": "document.revision.get", "arguments": {}, "pointer": "", "expect": {"equals": {"value": 2}}},
+      {"assert": "engine", "operation_id": "art.tree.list", "arguments": {}, "pointer": "/0/node/kind/content", "expect": {"equals": {"value": "Larkspur Range"}}},
+      {"assert": "verified_tool", "operation_id": "art.tree.list", "require_delivery": true, "pointer": "/0/node/name", "expect": {"equals": {"value": "Title"}}, "turn_index": 2}
+    ]
+  },
+  "budgets": {"wall_seconds": 120, "tool_calls": 24, "repairs": 2},
+  "provenance": {"established_by": "conformance", "reference": "page-typography playbook and page inspection results"}
+}
