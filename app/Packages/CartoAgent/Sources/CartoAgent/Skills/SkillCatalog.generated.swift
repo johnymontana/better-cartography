@@ -472,5 +472,15 @@ extension SkillCatalog {
             outputRoles: ["source-comparison"],
             inspectionTools: ["host.selection.get", "layer.tree.list", "catalog.source.list", "catalog.source.describe", "catalog.dataset.describe", "data.layer.describe"],
             scope: .full),
+        Entry(
+            identity: SkillIdentity(id: "press-color-review", version: "1",
+                sha256: "b0997fcae08bca898f47c1dde4e2873028d8f4434a084af634f0ab69ff665e12"),
+            purpose: "Preview the impact of assignment and conversion on CMYK colors before printing. Check the selected layout page against a packaged output profile.",
+            positiveRequests: ["The printer sent a different CMYK profile. Which map colors would change, and what should I check?", "Compare CMYK profiles.", "Review the press colors."],
+            contrastingRequests: ["Which palette should encode growth and decline?", "Convert the working CMYK profile.", "Preflight this page."],
+            inputRoles: ["page-artwork", "icc-profile"],
+            outputRoles: ["press-color-review"],
+            inspectionTools: ["host.selection.get", "page.tree.list", "art.tree.list", "color.profile.get", "color.swatch.list", "color.profile.preview", "art.image.get", "export.preset.list", "export.preset.check", "page.preflight.run"],
+            scope: .full),
     ]
 }

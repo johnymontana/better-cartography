@@ -134,6 +134,10 @@
       "sha256": "bcf684b357441019b3dd35b48e2d38bf3afca6220b3d4918d9db146a1894d252"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/press-color-review.md",
+      "sha256": "b0997fcae08bca898f47c1dde4e2873028d8f4434a084af634f0ab69ff665e12"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/projection-selection.md",
       "sha256": "d6f655b34b0b9dfc44b531a8d473931af432ae42358a242e524a4a92d1199ae4"
     },
