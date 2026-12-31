@@ -194,6 +194,9 @@ final class StudioSavedViewDraft: Identifiable {
         let changed = document.performScopedEngineEdit(title, expectedHistory: owner,
             onError: { self.error = TerrainEditorError.message($0) }) { engine, _ in
             guard !document.isLocked else { throw EngineError.Failed(message: "Unlock this document first.") }
+            guard self.owner.incarnationId() == engine.documentLifecycleControl().incarnationId() else {
+                throw EngineError.Failed(message: "The document was replaced. Reopen Saved Views.")
+            }
             id = try engine.editSceneView(sceneId: catalog.sceneId, edit: edit(), expectedRevision: catalog.revision)
             return id != nil
         }

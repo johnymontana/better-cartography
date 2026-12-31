@@ -187,7 +187,7 @@ struct StudioScenePreview: View {
             dragBase = nil
             surface.inspect(document.engine, sceneID: scene.sceneId, revision: revision)
         }
-        .onChange(of: surface.result != nil) {
+        .onChange(of: surface.result.map { ObjectIdentifier($0) }) {
             guard surface.result != nil else { return }
             if let pendingPose { apply(pendingPose.camera, pendingPose.crop, pendingPose.showColors) }
             else if let camera = preview.camera { render(camera) }

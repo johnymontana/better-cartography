@@ -122,7 +122,7 @@ struct StudioSceneSurface: View {
                 Text("Read local physical elevations. Gaps remain unfilled.").foregroundStyle(.secondary)
             }
         }
-        .onChange(of: model.result != nil) { refreshImage() }
+        .onChange(of: model.result.map { ObjectIdentifier($0) }) { refreshImage() }
         .onChange(of: tint) { refreshImage() }
         .onDisappear { model.clear() }
     }
