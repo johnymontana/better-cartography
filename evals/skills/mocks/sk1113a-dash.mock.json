@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "map-symbols"}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [{"tool": "layer_style_get", "arguments": {"layer_id": "$layer:Countries"}}],
+    [{"tool": "style_preset_list", "arguments": {}}],
+    [{"tool": "style_symbol_default_get", "arguments": {"layer_id": "$layer:Countries", "kind": "stroke"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "art.tree.list"}}],
+    [{"tool": "art_tree_list", "arguments": {}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "page.legend.get"}}],
+    [{"tool": "page_legend_get", "arguments": {"art_id": "$art:Key"}}],
+    [
+      {"tool": "agent_proposal_begin", "arguments": {"title": "Preserve category names", "rationale": "Retain boundary identities and colors. Review the second stroke for a complete dash at output size.", "base_revision": 5, "steps": [{"operation": "layer.style.set_patch", "arguments": {"layer_id": "$layer:Countries", "patch": [{"op": "add", "path": "/rules/1/symbol/layers/0/dash", "value": [6, 4]}]}}]}}
+    ]
+  ]
+}

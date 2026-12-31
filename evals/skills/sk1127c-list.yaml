@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "id": "sk1127c-list",
+  "title": "Inspecting a layer named Trails requires no distance operation",
+  "domain": "data",
+  "fixture": "empty",
+  "inputs": [
+    {
+      "path": "evals/skills/data/buffer-lines.geojson",
+      "sha256": "70a6212253e29c9ff84178889575b74c0a60c492e0e7db628c06bc790eb454cc"
+    }
+  ],
+  "turns": [
+    {
+      "turn": "manual",
+      "operation_id": "data.file.import",
+      "arguments": {"path": "evals/skills/data/buffer-lines.geojson", "name": "Trails"}
+    },
+    {"turn": "prompt", "text": "List the Trails layer"}
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": true,
+    "prompt_checks": [
+      {"turn_index": 1, "exact_skill_reads": true, "inspect_only": true, "forbidden_operations": [], "forbidden_skill_ids": ["distance-buffer"]}
+    ],
+    "assertions": [
+      {"assert": "engine", "operation_id": "document.revision.get", "arguments": {}, "pointer": "", "expect": {"equals": {"value": 1}}},
+      {"assert": "verified_tool", "operation_id": "layer.tree.list", "require_delivery": true, "pointer": "/0/name", "expect": {"equals": {"value": "Trails"}}, "turn_index": 1},
+      {"assert": "engine", "operation_id": "layer.tree.list", "arguments": {}, "pointer": "/0/name", "expect": {"equals": {"value": "Trails"}}}
+    ]
+  },
+  "budgets": {"wall_seconds": 120, "tool_calls": 24, "repairs": 2},
+  "provenance": {"established_by": "conformance", "reference": "distance-buffer playbook and vector analysis results"}
+}

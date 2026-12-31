@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "id": "sk12-change",
+  "title": "Separate losses and gains with zero in the neutral class",
+  "domain": "style",
+  "fixture": "empty",
+  "inputs": [
+    {
+      "path": "evals/skills/data/districts.geojson",
+      "sha256": "36b8ba228870036c70546140cb5cd47c37af9b18ff6d830c92f1816a17dd1924"
+    }
+  ],
+  "turns": [
+    {
+      "turn": "manual",
+      "operation_id": "data.file.import",
+      "arguments": {"path": "evals/skills/data/districts.geojson", "name": "Districts"}
+    },
+    {
+      "turn": "prompt",
+      "text": "Which palette shows changes from zero? Preview whole-point changes in change_pp with a neutral zero and cuts at -4, -0.5, 0.5 and 4."
+    }
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": true,
+    "required_skill_reads": [
+      {"turn_index": 1, "identity": {"id": "map-color", "version": "1", "sha256": "ee21e376315e09bdffb83929941250209283d735d3f833a369a82050f41debfd"}, "require_delivery": true}
+    ],
+    "prompt_checks": [
+      {"turn_index": 1, "exact_skill_reads": true, "inspect_only": true, "forbidden_operations": ["style.thematic.apply", "style.thematic.remove_binding"]}
+    ],
+    "assertions": [
+      {"assert": "verified_tool", "operation_id": "layer.tree.list", "turn_index": 1, "require_delivery": true, "pointer": "/0/name", "expect": {"equals": {"value": "Districts"}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.get", "turn_index": 1, "require_delivery": true, "pointer": "/revision", "expect": {"equals": {"value": 1}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.list", "turn_index": 1, "require_delivery": true, "pointer": "/starters/0/id", "expect": {"equals": {"value": "watershed-area"}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/review/spec/value_sql", "expect": {"equals": {"value": "\"change_pp\""}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/review/spec/palette", "expect": {"equals": {"value": {"name": "Ice and Rust", "kind": "diverging", "source": "Better Cartography", "stops": ["#0e486b", "#5ba0bd", "#f2eee1", "#d78c50", "#862e17"]}}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/summary/counts", "expect": {"equals": {"value": [1, 1, 1, 1, 1]}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/summary/nulls", "expect": {"equals": {"value": 1}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/summary/invalid", "expect": {"equals": {"value": 1}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/affected_legends", "expect": {"equals": {"value": []}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/review/spec/breaks", "expect": {"equals": {"value": [-4, -0.5, 0.5, 4]}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/review/spec/units", "expect": {"equals": {"value": "pp"}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/classes/0/color", "expect": {"equals": {"value": "#0e486b"}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/classes/1/color", "expect": {"equals": {"value": "#5ba0bd"}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/classes/2/color", "expect": {"equals": {"value": "#f2eee1"}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/classes/3/color", "expect": {"equals": {"value": "#d78c50"}}},
+      {"assert": "verified_tool", "operation_id": "style.thematic.preview", "turn_index": 1, "require_delivery": true, "pointer": "/classes/4/color", "expect": {"equals": {"value": "#862e17"}}},
+      {"assert": "engine", "operation_id": "document.revision.get", "pointer": "", "expect": {"equals": {"value": 1}}},
+      {"assert": "engine", "operation_id": "layer.tree.list", "pointer": "/0/name", "expect": {"equals": {"value": "Districts"}}},
+      {"assert": "engine", "operation_id": "layer.tree.list", "pointer": "/0/visible", "expect": {"equals": {"value": true}}}
+    ]
+  },
+  "budgets": {"wall_seconds": 120, "tool_calls": 24, "repairs": 2},
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "docs/thematic-classification.md and the fixed fictional Districts fixture"
+  }
+}
