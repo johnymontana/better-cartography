@@ -364,6 +364,9 @@ struct LayoutPageCanvas: View {
         .sheet(item: $model.terrainReview, onDismiss: { model.focusPageCanvas?() }) { review in
             TerrainReviewSheet(model: model, review: review)
         }
+        .sheet(item: $model.lettering, onDismiss: { model.focusPageCanvas?() }) { editor in
+            TerrainLetteringSheet(model: model, editor: editor)
+        }
         .sheet(item: $model.artworkDialog) { LayoutArtworkSheet(model: model, dialog: $0) }
         .sheet(isPresented: $addingCustom) { LayoutCustomPageSheet(model: model) }
     }

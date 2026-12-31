@@ -148,19 +148,22 @@ impl Session {
     pub(crate) fn capture_scene_features(
         &self,
         scene: &Scene,
+        held: std::collections::BTreeSet<uuid::Uuid>,
     ) -> Result<Option<FeatureCapture>, SessionError> {
         let mut sources = Vec::new();
         for f in scene.features.iter().filter(|f| f.visible && !f.suppressed) {
-            sources.push((
-                f.clone(),
-                Source::capture(&self.project, f.layer, &f.key_column, &f.key)?,
-            ));
+            match Source::capture(&self.project, f.layer, &f.key_column, &f.key) {
+                Ok(source) => sources.push((f.clone(), source)),
+                Err(SessionError::Validation(_)) if held.contains(&f.id) => continue,
+                Err(error) => return Err(error),
+            }
         }
         if sources.is_empty() {
             return Ok(None);
         }
         Ok(Some(FeatureCapture {
             sources,
+            held,
             db: self
                 .db
                 .as_ref()
@@ -173,6 +176,9 @@ impl Session {
 
 pub(crate) struct FeatureCapture {
     sources: Vec<(SceneFeature, Source)>,
+    // Only page/review reads may omit a broken binding if its saved label
+    // keeps the original identity and explicitly reports it for repair.
+    held: std::collections::BTreeSet<uuid::Uuid>,
     db: PendingDatabase,
     pub version: DataVersion,
 }
@@ -190,11 +196,22 @@ impl FeatureCapture {
         let mut left = 65_536usize;
         for (binding, source) in self.sources {
             control.check_cancelled()?;
-            let (live, mut overlay, row_id) = source.read(&db, scene, binding.height)?;
+            let (live, mut overlay, row_id) = match source.read(&db, scene, binding.height) {
+                Ok(found) => found,
+                Err(SessionError::Validation(_) | SessionError::Data(_))
+                    if self.held.contains(&binding.id) =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
             if live.geometry_hash != binding.geometry_hash
                 || live.role != binding.role
                 || live.source_version != binding.source_version
             {
+                if self.held.contains(&binding.id) {
+                    continue;
+                }
                 return Err(problem(
                     "/key",
                     "source_changed",

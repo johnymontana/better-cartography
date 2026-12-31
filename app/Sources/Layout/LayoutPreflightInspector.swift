@@ -204,7 +204,7 @@ extension LayoutWorkspaceModel {
     var hasPreflightGesture: Bool {
         drag != nil || nodeDrag != nil || shapeDrag != nil || penDraft != nil || textPress != nil
             || crop?.gesture != nil || frameContents?.gesture != nil || terrainPlacement != nil || terrainPicker != nil
-            || terrainReview != nil
+            || terrainReview != nil || lettering != nil
     }
 
     var preflightCanChangeSelection: Bool {

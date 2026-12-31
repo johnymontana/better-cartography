@@ -13,6 +13,7 @@ use carto_core::{
     terrain::TerrainQuality,
 };
 use carto_render::page::{TerrainArtwork, TerrainImages};
+pub(crate) mod labels;
 mod routes;
 use carto_terrain::{TerrainMemoryReservation, TerrainReadControl};
 use std::{
@@ -77,6 +78,7 @@ struct Frame {
     pose: ScenePose,
     size: [u32; 2],
     size_pt: [f64; 2],
+    lettering: Option<Arc<crate::scene_labels::LabelContext>>,
 }
 
 // Keep the destination aspect, including portrait compositions. A long
@@ -98,12 +100,32 @@ impl Surface {
         &self,
         frame: &Frame,
         control: &TerrainReadControl,
-    ) -> Result<TerrainArtwork, SessionError> {
+    ) -> Result<(TerrainArtwork, Vec<String>), SessionError> {
         let [width, height] = frame.size;
         let solved = self
             .grid
             .preview_at(PreviewPose::View(frame.pose), width, height, control)?;
-        let (overlays, bytes) = routes::overlay(&self.grid, &self.routes, frame, control)?;
+        let (mut overlays, mut bytes) = routes::overlay(&self.grid, &self.routes, frame, control)?;
+        let mut warnings = Vec::new();
+        if let Some(context) = &frame.lettering
+            && context.has_labels()
+        {
+            let rows = crate::scene_labels::review_labels(
+                &self.grid,
+                frame.pose,
+                frame.size,
+                frame.size_pt,
+                context,
+                control,
+            )?;
+            warnings = labels::draw(&rows, &context.obstacles, &mut overlays);
+            // Reserve the IR, compiled copy, small leader paths and UTF-8 text.
+            bytes += rows
+                .iter()
+                .filter(|r| r.id.is_some())
+                .map(|r| 8192 + 2 * r.text.len() as u64)
+                .sum::<u64>();
+        }
         let size = solved.image.rgba().len() as u64 + bytes;
         let lease = carto_terrain::process_terrain_budget()?
             .control()
@@ -113,15 +135,18 @@ impl Surface {
             Arc::new(lease),
             TerrainQuality::Preview,
         );
-        Ok(TerrainArtwork {
-            overlays: overlays.into(),
-            image: ImageItem {
-                width,
-                height,
-                rgba,
-                dest: [0.; 4],
+        Ok((
+            TerrainArtwork {
+                overlays: overlays.into(),
+                image: ImageItem {
+                    width,
+                    height,
+                    rgba,
+                    dest: [0.; 4],
+                },
             },
-        })
+            warnings,
+        ))
     }
 }
 
@@ -170,7 +195,7 @@ impl PageTerrainBuild {
         if !self.ready.frames.values().any(|f| f.scene == id) {
             return Err(stale());
         }
-        s.snapshot_scene_surface(
+        s.snapshot_page_surface(
             &id.to_string(),
             None,
             self.ready.scope.revision,
@@ -216,7 +241,8 @@ impl PageTerrainBuild {
         });
         for (&id, frame) in self.ready.frames.iter().filter(|(_, f)| f.scene == scene) {
             match surface.draw(frame, &self.control) {
-                Ok(image) => {
+                Ok((image, warnings)) => {
+                    self.warnings.extend(warnings);
                     self.ready.committed.insert(id, image);
                 }
                 Err(err) => {
@@ -256,7 +282,7 @@ pub struct PageTerrainImage {
 
 impl PageTerrainDrag {
     pub fn render(self) -> Result<PageTerrainImage, SessionError> {
-        let image = self.surface.draw(&self.frame, &self.control)?;
+        let (image, _) = self.surface.draw(&self.frame, &self.control)?;
         Ok(PageTerrainImage { drag: self, image })
     }
 }
@@ -282,7 +308,14 @@ impl Session {
         let mut limited = false;
         let source = self.project.page(page).ok_or_else(stale)?;
         visible(&source.items, &mut |node| {
-            let ArtKind::TerrainFrame { scene_id, w, h, .. } = &node.kind else {
+            let ArtKind::TerrainFrame {
+                scene_id,
+                w,
+                h,
+                labels,
+                ..
+            } = &node.kind
+            else {
                 return;
             };
             let size = raster_size(*w, *h);
@@ -293,6 +326,20 @@ impl Session {
             }
             match resolve(&self.project, &node.kind) {
                 Ok(pose) => {
+                    let lettering = if labels.is_empty() {
+                        None
+                    } else {
+                        match crate::scene_labels::capture_label_context(&self.project, node.id) {
+                            Ok(context) => Some(Arc::new(context)),
+                            Err(err) => {
+                                warnings.push(format!(
+                                    "Terrain Frame “{}” needs label review. {err}",
+                                    node.name
+                                ));
+                                return;
+                            }
+                        }
+                    };
                     frames.insert(
                         node.id,
                         Frame {
@@ -300,6 +347,7 @@ impl Session {
                             pose,
                             size,
                             size_pt: [*w, *h],
+                            lettering,
                         },
                     );
                     pixels += count;
@@ -333,9 +381,29 @@ impl Session {
 
     pub fn finish_page_terrain(
         &self,
-        build: PageTerrainBuild,
+        mut build: PageTerrainBuild,
     ) -> Result<Vec<String>, SessionError> {
         build.check(self)?;
+        // All placements share one verified scene. An unavailable label
+        // target can also be a drape or marker on a different, unlabelled
+        // frame. Report it once even if no lettering is drawn on this page.
+        for (id, surface) in &build.ready.scenes {
+            let scene = self.project.scene(*id).ok_or_else(stale)?;
+            for feature in scene.features.iter().filter(|f| f.visible && !f.suppressed) {
+                if !surface
+                    .grid
+                    .features
+                    .iter()
+                    .chain(&surface.routes)
+                    .any(|o| o.feature_id == feature.id)
+                {
+                    build.warnings.push(format!(
+                        "Scene feature “{}” could not be verified and was omitted. Review its link in Scene Layers.",
+                        feature.key
+                    ));
+                }
+            }
+        }
         self.page_terrain.borrow_mut().ready = Some(build.ready);
         self.page_canvas.take();
         Ok(build.warnings)

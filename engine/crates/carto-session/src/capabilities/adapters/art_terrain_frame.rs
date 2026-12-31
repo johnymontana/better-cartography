@@ -6,6 +6,8 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("art.terrain_frame.get", get),
     ("art.terrain_frame.preview_cameras", compare),
     ("art.terrain_frame.check_routes", routes),
+    ("art.terrain_frame.check_labels", labels),
+    ("art.terrain_frame.set_label", set_label),
     ("art.terrain_frame.set", set),
 ];
 
@@ -64,6 +66,36 @@ fn routes(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
             "Inspected {} routes. {gaps} with gaps to review.",
             report.routes.len()
         ),
+    ))
+}
+
+fn labels(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    use super::terrain::{existing, request_of};
+    let id = a.str("art_id")?;
+    let rev = a.u64("expected_revision")?;
+    let (job, report) = match s.review_terrain_labels_job(&id, rev, request_of(a))? {
+        crate::Started::Existing(record) => return existing(&record),
+        crate::Started::New(result) => result,
+    };
+    Ok(Reply::value(
+        serde_json::json!({"job_id":job.as_str(),"report":result_json(&report)?}),
+        "Terrain label review",
+    ))
+}
+
+fn set_label(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let changed = s.set_terrain_label(
+        &a.str("art_id")?,
+        a.get("edit")?,
+        a.u64("expected_revision")?,
+    )?;
+    Ok(Reply::value(
+        serde_json::json!({"changed":changed,"revision":s.revision()}),
+        if changed {
+            "Updated terrain lettering"
+        } else {
+            "Terrain lettering unchanged"
+        },
     ))
 }
 
