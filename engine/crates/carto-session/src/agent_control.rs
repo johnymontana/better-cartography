@@ -1105,6 +1105,7 @@ const SAFE_JOBS: &[&str] = &[
     "terrain.mask.verify",
     "terrain.scene.get_surface",
     "terrain.scene.preview",
+    "art.terrain_frame.compare",
     "terrain.source.verify",
     "terrain.layer.import",
     "terrain.layer_url.import",

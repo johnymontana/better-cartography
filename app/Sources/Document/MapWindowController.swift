@@ -1005,6 +1005,9 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
             || item.action == #selector(addNorthArrow(_:)) { return canAddLegend }
         if item.action == #selector(addMapFrame(_:)) { return canAddMapFrame }
         if item.action == #selector(insertTerrainFrame(_:)) { return canInsertTerrainFrame }
+        if item.action == #selector(requireTerrainFeatures(_:)) {
+            return isLayoutVisible && layoutWorkspace?.model.canRequireFeatures == true
+        }
         if item.action == #selector(toggleLayoutSnapping(_:)) {
             item.state = layoutWorkspace?.model.snapping == true ? .on : .off
             return isLayoutVisible && layoutWorkspace?.model.selectedPage != nil

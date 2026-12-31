@@ -80,7 +80,7 @@ struct Frame {
 // Keep the destination aspect, including portrait compositions. A long
 // side of 1024 keeps at most a megapixel per solved image. The entire
 // page has its own limit in addition to the process-wide renderer budget.
-fn raster_size(w: f64, h: f64) -> [u32; 2] {
+pub(crate) fn raster_size(w: f64, h: f64) -> [u32; 2] {
     let scale = (1024. / w.max(h)).min(2.);
     [w, h].map(|d| (d * scale).round().clamp(1., 1024.) as u32)
 }

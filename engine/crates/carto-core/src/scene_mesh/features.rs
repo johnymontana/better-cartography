@@ -24,6 +24,16 @@ fn blend(dst: &mut [u8], src: Color) {
     dst[3] = ((total + 127) / 255) as u8;
 }
 
+/// Interpolate an attribute on the displayed NW–SE split. Coordinates are
+/// fractions east and south within an already validated, complete cell.
+pub fn interpolate_cell([nw, ne, sw, se]: [f64; 4], a: f64, b: f64) -> f64 {
+    if a >= b {
+        nw * (1. - a) + ne * (a - b) + se * b
+    } else {
+        nw * (1. - b) + sw * (b - a) + se * a
+    }
+}
+
 impl SurfaceGrid<'_> {
     /// Terrain-relative heights interpolate the same primitive that wins a
     /// pick. Absolute heights can span a void but never escape the grid.
@@ -51,11 +61,7 @@ impl SurfaceGrid<'_> {
             return None;
         };
         let (a, b) = (u - f64::from(x), v - f64::from(y));
-        let ground = if a >= b {
-            nw * (1. - a) + ne * (a - b) + se * b
-        } else {
-            nw * (1. - b) + sw * (b - a) + se * a
-        };
+        let ground = interpolate_cell([nw, ne, sw, se], a, b);
         let offset = if let SceneHeight::Relative { metres } = mode {
             metres
         } else {
@@ -73,6 +79,33 @@ impl SurfaceGrid<'_> {
     ) -> Result<Vec<u8>, String> {
         self.validate()?;
         let mut rgba = self.rgba.to_vec();
+        self.visit_areas(items, cancel, |i, item| {
+            if self.elevations_m[i].is_some() {
+                blend(&mut rgba[i * 4..][..4], item.color);
+            }
+        })?;
+        Ok(rgba)
+    }
+
+    /// Use exactly the drape's centre-in-polygon convention, including holes.
+    /// Retain samples over gaps so callers can report unknown area separately.
+    pub fn area_mask(
+        &self,
+        item: &FeatureOverlay,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Vec<u8>, String> {
+        self.validate()?;
+        let mut mask = vec![0; self.elevations_m.len()];
+        self.visit_areas(std::slice::from_ref(item), cancel, |i, _| mask[i] = 255)?;
+        Ok(mask)
+    }
+
+    fn visit_areas(
+        &self,
+        items: &[FeatureOverlay],
+        cancel: &dyn Fn() -> bool,
+        mut visit: impl FnMut(usize, &FeatureOverlay),
+    ) -> Result<(), String> {
         let mut crossings = Vec::new();
         let mut remaining = 24_000_000usize;
         for item in items {
@@ -105,15 +138,13 @@ impl SurfaceGrid<'_> {
                     for pair in crossings.chunks_exact(2) {
                         for x in pair[0]..pair[1].min(self.width) {
                             let i = (y * self.width + x) as usize;
-                            if self.elevations_m[i].is_some() {
-                                blend(&mut rgba[i * 4..][..4], item.color);
-                            }
+                            visit(i, item);
                         }
                     }
                 }
             }
         }
-        Ok(rgba)
+        Ok(())
     }
 }
 
