@@ -30,7 +30,9 @@ pub(crate) fn required_visibility(
     surface: &SceneSurface,
     control: &TerrainReadControl,
 ) -> Result<Vec<VisibilityFailure>, SessionError> {
-    control.check_cancelled()?;
+    control
+        .check_cancelled()
+        .map_err(|_| SessionError::Cancelled)?;
     let stale = || {
         problem(
             "/art_id",
@@ -65,7 +67,9 @@ pub(crate) fn required_visibility(
     let clipped = check_frame_clip(project, art, *w, *h).is_err();
     let film = raster_size(*w, *h).map(f64::from);
     for item in required_features {
-        control.check_cancelled()?;
+        control
+            .check_cancelled()
+            .map_err(|_| SessionError::Cancelled)?;
         let feature = scene.features.iter().find(|f| item.matches(*scene_id, f));
         let label_id = labels
             .iter()
@@ -101,7 +105,9 @@ pub(crate) fn required_visibility(
             });
         }
     }
-    control.check_cancelled()?;
+    control
+        .check_cancelled()
+        .map_err(|_| SessionError::Cancelled)?;
     Ok(rows)
 }
 
