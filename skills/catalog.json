@@ -40,6 +40,36 @@
     "scope": "full"
   },
   {
+    "id": "map-diagnostics",
+    "purpose": "Explain a missing layer using the live view, parent visibility, scale, source coverage and rendering evidence.",
+    "positiveRequests": ["Where did the rivers go?", "Why is this layer missing?", "Why are my trails invisible?"],
+    "contrastingRequests": ["Why is this town missing?", "Hide the Rivers layer", "Make the rivers wider"],
+    "inputRoles": ["map-view", "vector-layer", "raster-layer", "elevation-surface"],
+    "outputRoles": ["visibility-diagnosis"],
+    "inspectionTools": ["host.context.get", "layer.tree.list", "view.extent.get", "view.fitted_extent.get", "projection.crs.get", "view.scale.get", "view.scale_hidden.list", "data.layer.describe", "view.feature.query", "table.page.query", "view.feature_extent.get", "view.data_extent.get", "render.warnings.list"],
+    "scope": "full"
+  },
+  {
+    "id": "derived-refresh",
+    "purpose": "Check saved results against local input snapshots and preview one unchanged recipe for review.",
+    "positiveRequests": ["Which results need updating?", "Review outdated analysis layers.", "Check saved results for changes."],
+    "contrastingRequests": ["Download a new version from the provider.", "Hide the Results layer."],
+    "inputRoles": ["derived-layer", "vector-layer", "raster-layer"],
+    "outputRoles": ["rerun-preview", "derived-layer"],
+    "inspectionTools": ["data.derived.list", "layer.tree.list", "data.derived.preview"],
+    "scope": "full"
+  },
+  {
+    "id": "offline-review",
+    "purpose": "Assess current-view offline rendering, source coverage, external links and the inputs needed to regenerate results.",
+    "positiveRequests": ["Can I take this map offline?", "Will this project work without internet?", "Check offline coverage."],
+    "contrastingRequests": ["Download a basemap.", "Hide the Offline layer."],
+    "inputRoles": ["map-view", "vector-layer", "raster-layer", "elevation-surface"],
+    "outputRoles": ["offline-readiness"],
+    "inspectionTools": ["catalog.offline.describe", "catalog.source.list", "layer.tree.list", "view.extent.get", "host.context.get", "view.fitted_extent.get", "view.lonlat_extent.get", "data.derived.list", "data.raster.list", "data.raster.get", "terrain.vector_lineage.get", "terrain.source_conflict.list"],
+    "scope": "full"
+  },
+  {
     "id": "measure-feature",
     "purpose": "Report a selected feature's horizontal length, perimeter or area in ground units, or review a measured copy.",
     "positiveRequests": ["How long is this in miles?", "What is the area of this parcel in hectares?", "Create a layer with length fields for the selected trails"],
@@ -137,26 +167,6 @@
     "inputRoles": ["elevation-surface"],
     "outputRoles": ["contour-lines"],
     "inspectionTools": ["layer.tree.list", "terrain.layer.get", "terrain.vector_lineage.get"],
-    "scope": "full"
-  },
-  {
-    "id": "map-diagnostics",
-    "purpose": "Explain a missing layer using the live view, parent visibility, scale, source coverage and rendering evidence.",
-    "positiveRequests": ["Where did the rivers go?", "Why is this layer missing?", "Why are my trails invisible?"],
-    "contrastingRequests": ["Why is this town missing?", "Hide the Rivers layer", "Make the rivers wider"],
-    "inputRoles": ["map-view", "vector-layer", "raster-layer", "elevation-surface"],
-    "outputRoles": ["visibility-diagnosis"],
-    "inspectionTools": ["host.context.get", "layer.tree.list", "view.extent.get", "view.fitted_extent.get", "projection.crs.get", "view.scale.get", "view.scale_hidden.list", "data.layer.describe", "view.feature.query", "table.page.query", "view.feature_extent.get", "view.data_extent.get", "render.warnings.list"],
-    "scope": "full"
-  },
-  {
-    "id": "derived-refresh",
-    "purpose": "Check saved results against local input snapshots and preview one unchanged recipe for review.",
-    "positiveRequests": ["Which results need updating?", "Review outdated analysis layers.", "Check saved results for changes."],
-    "contrastingRequests": ["Download a new version from the provider.", "Hide the Results layer."],
-    "inputRoles": ["derived-layer", "vector-layer", "raster-layer"],
-    "outputRoles": ["rerun-preview", "derived-layer"],
-    "inspectionTools": ["data.derived.list", "layer.tree.list", "data.derived.preview"],
     "scope": "full"
   },
   {

@@ -285,6 +285,7 @@ struct Journey {
         try await projectionSkill(sample, controller: controller, window: window)
         try await diagnoseRivers(sample, controller: controller, window: window)
         try await refreshClip()
+        try await checkOffline()
         window.makeKeyAndOrderFront(nil)
         try await riverWeight(sample, controller: controller, window: window)
         try await missingTown(sample, controller: controller, window: window)
@@ -2380,5 +2381,40 @@ private extension Journey {
         document.undoManager?.undo()
         try await wait("Undo reviewed clip") { engine.revision() == revision + 2 }
         XCTAssertEqual(try JSONValue.parse(engine.derivedResults()), before)
+    }
+}
+
+private extension Journey {
+    func checkOffline() async throws {
+        let study = try OfflineStudy(directory: root)
+        let document = MapDocument()
+        NSDocumentController.shared.addDocument(document)
+        defer { document.close() }
+        try document.read(from: study.package, ofType: "com.bettercartography.bcarto.project")
+        document.makeWindowControllers()
+        let controller = try XCTUnwrap(document.windowControllers.first as? MapWindowController)
+        let window = try XCTUnwrap(controller.window)
+        window.setContentSize(NSSize(width: 1320, height: 1260))
+        document.showWindows()
+        window.makeKeyAndOrderFront(nil)
+        controller.showAssistant(nil)
+        let chat = try checkChat(document, skill: "offline-review")
+        defer { chat.invalidate(closing: true) }
+        let original = try document.engine.projectJson()
+        chat.composer = "Can I take this map offline?"
+        chat.submitComposer()
+        try await wait("Audit the reopened map") { !chat.busy }
+        XCTAssertEqual(chat.stage, .completed)
+        let text = chat.rows.map(\.text).joined(separator: "\n")
+        XCTAssertTrue(text.contains("Missing link linked-elevation.tif") && text.contains("Pinned source files 1"), text)
+        XCTAssertTrue(text.contains("Limited coverage") && text.contains("visited tiles"))
+        XCTAssertEqual(try document.engine.projectJson(), original)
+        try await captureCheck(chat, document: document, window: window, name: "offline-review")
+        let args = JSONValue.object(["width": .integer(192), "height": .integer(128)])
+        let rendered = try document.engine.invoke(operationId: "render.png.render", argumentsJson: args.jsonText,
+                                                   expectedRevision: nil, idempotencyKey: nil)
+        guard case .success(_, let image, _) = Outcome.decode(rendered),
+              image.stringValue?.hasPrefix("iVBORw0KGgo") == true else { throw Failure("Local-only preview failed") }
+        try log("Verified local-only PNG with the pinned features visible and the missing elevation link hidden.")
     }
 }

@@ -6,8 +6,10 @@ import Foundation
 enum MapCheck: String, Sendable {
     case diagnostics = "map-diagnostics"
     case refresh = "derived-refresh"
+    case offline = "offline-review"
 
     static func route(_ goal: String) -> Self? {
+        if OfflineReview.matches(goal) { return .offline }
         if MapDiagnostics.target(goal) != nil { return .diagnostics }
         if DerivedRefresh.matches(goal) { return .refresh }
         return nil
@@ -15,6 +17,7 @@ enum MapCheck: String, Sendable {
 
     func allows(_ id: String) -> Bool {
         switch self {
+        case .offline: id == "terrain.source.verify"
         case .diagnostics: id == "layer.scale_range.set"
         case .refresh: id == "data.derived.apply"
         }
@@ -65,6 +68,26 @@ enum MapCheck: String, Sendable {
             return value
         }
 
+        /// This specific job hashes the recorded local inputs inline. Its result
+        /// cannot authorize acquisition, a replacement source or a model edit.
+        func verifyTerrain(_ layer: String) throws -> JSONValue {
+            let id = "terrain.source.verify"
+            guard bridge.turn.mapCheck == .offline,
+                  let tool = bridge.catalog.tool(named: CapabilityManifest.toolName(for: id)),
+                  tool.row.kind == "job", tool.row.effect == "inspect", tool.row.isImplemented,
+                  revision == monitor.currentRevision(), monitor.reserveWorkflowCall() else {
+                throw Block("The local elevation inputs could not be checked.")
+            }
+            let args = JSONValue.object(["layer_id": .string(layer)])
+            let result = bridge.turn.withReviewedAction(Action(id, revision: revision, arguments: args)) {
+                tool.run(argumentsJSON: args.jsonText, expectedRevision: revision)
+            }
+            guard case .success(let current, let value, _) = result.outcome, current == revision else {
+                throw Block("Verify the local elevation inputs before going offline.")
+            }
+            return value
+        }
+
         mutating func edit(_ id: String, _ args: JSONValue) throws -> JSONValue {
             guard let tool = bridge.catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.kind == "action", tool.row.isImplemented, revision == monitor.currentRevision(),
@@ -89,6 +112,8 @@ enum MapCheck: String, Sendable {
                       monitor.currentRevision() == revision else { throw Block("The map changed. Start a new check.") }
                 let result: Result
                 switch self {
+                case .offline:
+                    result = try OfflineReview.inspect(session)
                 case .refresh:
                     result = try DerivedRefresh.inspect(plan: review?.refresh, reply: reply, session: &session)
                 case .diagnostics:
