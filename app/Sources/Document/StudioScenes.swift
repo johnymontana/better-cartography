@@ -231,12 +231,14 @@ struct StudioScenes: View {
                         StudioSceneCoverage(crs: scene.gridCrs, crop: scene.crop, scale: scene.styleScaleDenominator)
                         LabeledContent("Revision", value: String(scene.revision))
                     }.padding(6)
+                    .accessibilityElement(children: .contain)
                 }
                 DisclosureGroup("Identifiers") {
                     VStack(alignment: .leading) {
                         LabeledContent("Scene", value: scene.sceneId)
                         LabeledContent("Source layer", value: scene.layerId)
                     }.textSelection(.enabled).font(.callout)
+                    .accessibilityElement(children: .contain)
                 }
                 Text("Scene preview, drawing, Ask and publishing are unavailable in this build. Return to Map for map tools.")
                     .foregroundStyle(.secondary)
