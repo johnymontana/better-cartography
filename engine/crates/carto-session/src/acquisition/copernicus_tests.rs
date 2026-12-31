@@ -1155,6 +1155,51 @@ fn serve_glo90_tile(
     (path, route, size)
 }
 
+/// An explicit limit covers all selected tiles. Each GET only reserves
+/// its own interval, with or without a persistent checkpoint.
+#[test]
+fn copernicus_budgeted_whole_tiles_use_the_same_ranges_with_or_without_a_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = FaultServer::start();
+    let full = [49, 50].map(|lat| serve_glo90_tile(dir.path(), &server, TileCell { lat, lon: 0 }));
+    let request: PlanRequest = serde_json::from_value(serde_json::json!({
+        "dataset_id": "copernicus.glo-90", "area": {"kind": "map_extent"}, "clip": true,
+    }))
+    .unwrap();
+    let mut previous = None;
+    for journal in [None, Some(dir.path().join("jobs"))] {
+        let mut s = Session::new("Complete tiles");
+        s.set_job_journal_directory(journal);
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(0., 49., 1., 51.)).unwrap();
+        s.set_catalog_copernicus_base_url(Some(&server.base_url()))
+            .unwrap();
+        let plan = s
+            .catalog_plan_with_limit(request.clone(), Some(64 * 1024 * 1024))
+            .unwrap();
+        let before = server.requests().len();
+        let outcome = s
+            .run_acquisition(plan, JobRequest::default(), AcquisitionOptions::default())
+            .unwrap()
+            .into_new()
+            .unwrap();
+        assert_eq!(outcome.snapshot.resolved_assets.len(), 2);
+        for (asset, (_, _, size)) in outcome.snapshot.resolved_assets.iter().zip(&full) {
+            assert_eq!(asset.bytes, Some(*size));
+            assert!(asset.sha256.is_some());
+        }
+        let ranges: Vec<_> = server.requests()[before..]
+            .iter()
+            .filter(|r| r.method == "GET")
+            .map(|r| (r.route.clone(), r.headers["range"].clone()))
+            .collect();
+        assert!(ranges.len() > 2);
+        if let Some(expected) = previous.replace(ranges.clone()) {
+            assert_eq!(ranges, expected);
+        }
+    }
+}
+
 /// Each side gets a distinct plan. The post at 180° belongs to W180.
 /// Only the reported coverage clamps the half-post outside the world.
 #[test]
