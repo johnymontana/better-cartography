@@ -83,6 +83,42 @@ fn refuse(path: &str, message: impl Into<String>) -> SessionError {
     }])
 }
 
+/// The compiled page and, only when needed, independent terrain inputs.
+/// Prepare after dropping the document lock. The live editor keeps the
+/// original canvas list, even when a proof fails or gets cancelled.
+pub struct PrintPageCapture {
+    job: SeparationJob,
+    relief: Option<(Session, PageId)>,
+}
+
+pub(crate) fn needs_relief(list: &DisplayList) -> bool {
+    list.warnings
+        .iter()
+        .any(|s| s.ends_with("requires a prepared terrain scene source"))
+}
+
+impl PrintPageCapture {
+    pub fn prepare(
+        mut self,
+        control: &carto_terrain::TerrainReadControl,
+    ) -> Result<SeparationJob, SessionError> {
+        control.check_cancelled()?;
+        if let Some((source, id)) = self.relief {
+            let page = source
+                .project
+                .page(id)
+                .ok_or_else(|| SessionError::PageNotFound(id.to_string()))?;
+            let list = Arc::make_mut(&mut self.job.list);
+            source.hydrate_page_terrain_controlled(page, list, Some(control.clone()), None)?;
+            control.check_cancelled()?;
+            if needs_relief(list) || list.warnings.iter().any(|s| s.contains("” is not drawn:")) {
+                return Err(refuse("/proof/terrain", list.warnings.join(", ")));
+            }
+        }
+        Ok(self.job)
+    }
+}
+
 /// A snapshot to render without holding the document lock.
 pub struct SeparationJob {
     list: Arc<DisplayList>,
@@ -90,8 +126,26 @@ pub struct SeparationJob {
 }
 
 impl SeparationJob {
+    pub fn artwork(&self) -> PlateCanvas {
+        PlateCanvas(Arc::clone(&self.list))
+    }
+
+    pub fn plate_region(
+        &self,
+        overprint: bool,
+        hidden: &[String],
+        region: carto_render::separations::Region,
+        control: &carto_terrain::TerrainReadControl,
+    ) -> Result<PlateCanvas, SessionError> {
+        let image = carto_render::separations::proof_region(
+            &self.list, self.size, overprint, hidden, region, control,
+        )
+        .map_err(|why| refuse("/proof/plates", why))?;
+        Ok(PlateCanvas(Arc::new(image)))
+    }
+
     pub fn run(
-        self,
+        &self,
         overprint: bool,
     ) -> Result<carto_render::separations::Separations, SessionError> {
         carto_render::separations::separate(&self.list, self.size, overprint)
@@ -100,7 +154,7 @@ impl SeparationJob {
 }
 
 /// A screen-only published plate composite. No connection to a mutable session.
-pub struct PlateCanvas(pub DisplayList);
+pub struct PlateCanvas(pub Arc<DisplayList>);
 
 impl PlateCanvas {
     /// # Safety
@@ -119,14 +173,27 @@ impl PlateCanvas {
 
 impl Session {
     /// Offline page compilation and plate inspection use the same page snapshot.
-    pub fn separation_job(&self, page_id: &str) -> Result<SeparationJob, SessionError> {
+    pub fn capture_print_job(&self, page_id: &str) -> Result<PrintPageCapture, SessionError> {
         let (id, list) = self.compile_canvas_page(page_id)?;
         let size = self
             .project
             .page(id)
             .ok_or_else(|| SessionError::PageNotFound(page_id.into()))?
             .size_pt;
-        Ok(SeparationJob { list, size })
+        let relief = if needs_relief(&list) {
+            Some((crate::proposal::layout_shadow(self)?, id))
+        } else {
+            None
+        };
+        Ok(PrintPageCapture {
+            job: SeparationJob { list, size },
+            relief,
+        })
+    }
+
+    pub fn separation_job(&self, page_id: &str) -> Result<SeparationJob, SessionError> {
+        let control = crate::map_export::MapExportControl::preview()?;
+        self.capture_print_job(page_id)?.prepare(control.terrain())
     }
 
     pub fn separations(

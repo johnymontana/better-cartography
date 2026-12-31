@@ -6,6 +6,7 @@ import SwiftUI
 /// the live canvas and manual editing available (boards 01/08, COLLAB-003/005).
 struct AgentProposalOverlay: View {
     @Bindable var model: AgentProposalModel
+    @State private var compareSizes = false
     var bottomInset: CGFloat = 0
     @State private var confirming: ProposalRefreshReview?
     var body: some View {
@@ -44,6 +45,13 @@ struct AgentProposalOverlay: View {
                                     .labelStyle(.titleOnly).controlSize(.small).disabled(model.applying)
                                     .help("Return to the map without discarding this review")
                             }
+                            if model.hasComparison, !record.isLayout, !model.comparesVariants,
+                               let before = model.beforeImage, let after = model.afterImage {
+                                Button("Compare at two sizes…") { compareSizes = true }
+                                    .sheet(isPresented: $compareSizes) {
+                                        AgentMapScaleComparison(before: before, after: after, targets: record.targets.sorted())
+                                    }
+                            }
                             ScrollView {
                                 VStack(alignment: .leading, spacing: 8) {
                                     Text(record.rationale).font(.callout).fixedSize(horizontal: false, vertical: true)
@@ -56,6 +64,10 @@ struct AgentProposalOverlay: View {
                                     }
                                     if model.hasAppliedCard {
                                         if let status = model.status {
+                                            if status.record.steps.count == 1, status.record.steps.first?.operation == "terrain.pipeline.set" {
+                                                Button("Check relief") { Task { await model.checkRelief() } }
+                                                    .disabled(model.isBusy)
+                                            }
                                             AppliedProposalHistory(model: model, status: status)
                                         } else {
                                             Text("Change details are unavailable. Refresh status to check the original receipt.")

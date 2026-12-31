@@ -918,7 +918,7 @@ struct NativeAgentChatTests {
 /// Test-only wrapper: drain entered backend reads/preparations and record the
 /// actual returned runner/store. It never fabricates a response or starts a run.
 @MainActor
-private final class FixtureBackend: AgentChatBackend {
+private final class FixtureBackend: AgentChatBackend, MapBriefProviding {
     let backend: NativeAgentChatBackend
     let session: DocumentConversationSession
     let coordinator: ResourceCoordinator
@@ -963,6 +963,25 @@ private final class FixtureBackend: AgentChatBackend {
         scope.settle(task)
         return try await task.value
     }
+    func prepareBrief(_ request: MapBriefRequest, conversationID: UUID?, attachSelection: Bool)
+        async throws -> (AgentMapBrief, ConversationStore) {
+        guard !closed else { throw CancellationError() }
+        let task = Task { try await backend.prepareBrief(request, conversationID: conversationID, attachSelection: attachSelection) }
+        scope.settle(task)
+        let result = try await task.value
+        scope.track(result.1)
+        return result
+    }
+    func refreshBrief(_ brief: AgentMapBrief, attachSelection: Bool) async throws -> AgentMapBrief {
+        guard !closed else { throw CancellationError() }
+        let task = Task { try await backend.refreshBrief(brief, attachSelection: attachSelection) }
+        scope.settle(task)
+        return try await task.value
+    }
+    func suggestFormat(for brief: AgentMapBrief) async throws -> MapBriefRequest.Format {
+        guard !closed else { throw CancellationError() }
+        return try await backend.suggestFormat(for: brief)
+    }
     private func trackStore(_ id: String) throws {
         if let store = try session.store(documentID: id, parentDocumentID: nil, currentRevision: 0, packagePath: nil) {
             scope.track(store)
@@ -976,6 +995,54 @@ private final class FixtureBackend: AgentChatBackend {
 
 
 extension NativeAgentChatTests {
+    @Test(arguments: ["join-attributes", "thematic-fill"])
+    func mapBriefRetiresEarlierActionsOnTheSameLayer(_ skill: String) async throws {
+        let root = try directory()
+        let document = MapDocument()
+        defer { document.close() }
+        let repo = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../..").standardized
+        let file = repo.appending(path: "evals/skills/data/district-rates.geojson")
+        let layer = try document.engine.importVector(path: file.path, name: "Districts").id
+        document.state.refresh(from: document.engine)
+        document.state.selectedLayerIDs = [layer]
+        let revision = document.engine.revision()
+        let library = try BundledSkillLibrary.packaged(directory: repo.appending(path: "skills"),
+            manifest: CapabilityManifest(json: document.engine.capabilitiesJson()))
+        let name = "BriefHandoff-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = AgentChatSettings(defaults: defaults)
+        settings.mode = .full
+        let chat = try await model(document: document, root: root.appending(path: "history"), script: [
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"\#(skill)"}"#)]),
+            .init(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"document_data","reason":"data.layer.describe"}"#)]),
+            .init(steps: [.toolCall(name: "data_layer_describe", argumentsJSON: #"{"layer_id":"\#(layer)"}"#)]),
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Review the district fields.","outcome":"done"}"#)])
+        ], settings: settings, skillLibrary: library)
+        chat.composer = skill == "join-attributes" ? "Join these figures by district_id" : "Shade these districts by vacancy rate"
+        chat.submitComposer()
+        try await eventually(model: chat) { !chat.busy }
+        let join = chat.joinReview, measure = chat.thematicReview
+        if skill == "join-attributes" {
+            let review = try #require(join)
+            try #require(chat.canReviewJoin(review))
+        } else {
+            let review = try #require(measure)
+            try #require(chat.canReviewMeasure(review))
+        }
+        let conversation = try #require(chat.conversationID)
+
+        chat.composer = "Make an A4 visitor map for families"
+        chat.submitComposer()
+        try await eventually(model: chat) { !chat.busy }
+        let brief = try #require(chat.mapBrief)
+        #expect(brief.conversationID == conversation)
+        #expect(document.engine.revision() == revision && document.state.selectedLayerID == layer)
+        #expect(chat.joinReview == nil && chat.thematicReview == nil)
+        if let join { #expect(!chat.canReviewJoin(join)) }
+        if let measure { #expect(!chat.canReviewMeasure(measure)) }
+    }
+
     /// A composer request reads the bundled skill, asks a real question and,
     /// after the answer, inspects the live selection the host published.
     @Test func actualBundledSkillAndQuestionKeepComposerContextAndOriginalHistory() async throws {

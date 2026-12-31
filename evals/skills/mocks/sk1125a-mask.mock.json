@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "study-area-overlay"}}],
+    [{"tool": "host_selection_get", "arguments": {}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [{"tool": "data_layer_describe", "arguments": {"layer_id": "$layer:Parcels"}}],
+    [{"tool": "data_layer_describe", "arguments": {"layer_id": "$layer:Masks"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "data.derived.describe"}}],
+    [
+      {"tool": "data_derived_describe", "arguments": {"request": {"source": "$layer:Parcels", "key_column": "code", "name": "Derived", "process": {"operation": {"kind": "clip", "other": {"layer": "$layer:Masks", "key_column": "code"}}, "processing_epsg": 3857}, "keys": ["a"]}}}
+    ],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "data.derived.preview"}}],
+    [
+      {"tool": "data_derived_preview", "arguments": {"request": {"source": "$layer:Parcels", "key_column": "code", "name": "Derived", "process": {"operation": {"kind": "clip", "other": {"layer": "$layer:Masks", "key_column": "code"}}, "processing_epsg": 3857}, "keys": ["a"]}}}
+    ],
+    [
+      {"tool": "finish", "arguments": {"outcome": "done", "summary": "Review the output in Geoprocessing before adding a separate layer."}}
+    ]
+  ]
+}

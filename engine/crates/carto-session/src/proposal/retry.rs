@@ -322,7 +322,8 @@ impl ProposalRetryInvocation {
                     ..spec.preview.clone()
                 };
                 let (before, after, alternative) = if fork.page.is_some() {
-                    layout::PageComparison::capture(&fork)?.render(&options)?
+                    layout::PageComparison::capture(&fork, fork.control.terrain())?
+                        .render(&options)?
                 } else {
                     let map = MapExportOptions {
                         size: crate::ExportSize::Pixels {

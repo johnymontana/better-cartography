@@ -109,18 +109,38 @@ fn art(s: &Session, a: &mut Arguments, text: bool) -> Result<PreparedStep, Sessi
     let id = s.existing_art(&a.str("art_id")?)?;
     check_pins(s, id)?;
     let node = s.project.art(id).expect("checked artwork");
-    if !matches!(
-        node.kind,
-        ArtKind::Text { .. } | ArtKind::Rect { .. } | ArtKind::Path { .. }
-    ) {
-        return Err(invalid(
-            "Use a text, rectangle or path on the reviewed page",
-        ));
-    }
     let mut fields = a.values().clone();
     fields.remove("art_id");
     let fields = Value::Object(fields);
     let field = one_field(&fields)?;
+    match node.kind {
+        ArtKind::Text { .. } | ArtKind::Rect { .. } | ArtKind::Path { .. } => {}
+        ArtKind::Frame { .. } | ArtKind::Legend { .. } if !text && field == "transform" => {
+            // Existing live objects can move, but their linear transform,
+            // scale, overrides, links and contents must survive the comparison.
+            let transform: [f64; 6] = serde_json::from_value(fields[field].clone())?;
+            if transform[..4] != node.transform[..4] {
+                return Err(invalid("A frame or legend can only be translated"));
+            }
+            // SetArt follows a moved frame with its bound siblings. That
+            // would change more than the reviewed row, including hidden pins.
+            let items = s.page_items_of(id);
+            if !items.iter().any(|item| item.id == id)
+                || items.iter().any(|item| {
+                    item.provenance
+                        .as_ref()
+                        .is_some_and(|p| p.bound && p.frame == id)
+                })
+            {
+                return Err(invalid("Move grouped or bound artwork in Layout"));
+            }
+        }
+        _ => {
+            return Err(invalid(
+                "Unsupported artwork or property on the reviewed page",
+            ));
+        }
+    }
     let allowed = if text {
         matches!(field, "font" | "align" | "tracking_pt")
     } else {

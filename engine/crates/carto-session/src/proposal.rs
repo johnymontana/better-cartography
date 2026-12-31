@@ -13,6 +13,9 @@ use serde_json::json;
 use std::sync::{Arc, Mutex};
 
 mod layout;
+pub use layout::PageDetail;
+pub(crate) use layout::ProofPage;
+pub(crate) use layout::shadow as layout_shadow;
 #[cfg(test)]
 mod layout_tests;
 mod retry;
@@ -340,6 +343,7 @@ pub struct ProposalSession {
     pub(crate) control: MapExportControl,
     spec: Option<ProposalSpec>,
     record: Option<ProposalRecord>,
+    detail: Option<layout::ProofSet>,
     previewed: Option<(ProposalPreviewOptions, Vec<u8>)>,
     preview_memory: Option<carto_terrain::TerrainMemoryReservation>,
     dependencies: Option<ProposalDependencies>,
@@ -403,6 +407,7 @@ impl Session {
             control,
             spec: None,
             record: None,
+            detail: None,
             previewed: None,
             preview_memory: None,
             dependencies: None,
@@ -635,11 +640,16 @@ impl Session {
             extent: Some(extent),
             ..crate::RasterExportOptions::default().into()
         };
+        // Each read owns a fresh cancellation token on the shared process
+        // budget. Stopping one read must not poison the proposal retained
+        // for retry, or a later Apply after a successful new preview.
+        let read = MapExportControl::preview()?;
+        debug_assert!(read.terrain().same_budget(p.control.terrain()));
         let maps = if p.page.is_some() {
             None
         } else {
             let capture = |s: &Session| {
-                s.capture_map_preview(map, &p.control).map(|capture| {
+                s.capture_map_preview(map, &read).map(|capture| {
                     capture.with_url_resolver(crate::terrain::local_only_url_resolver())
                 })
             };
@@ -648,10 +658,11 @@ impl Session {
         let agent = self.active_agent_run();
         let cancel = agent
             .as_ref()
-            .map(|a| a.track_read_cancellation(p.control.terrain().cancellation_token()))
+            .map(|a| a.track_read_cancellation(read.terrain().cancellation_token()))
             .transpose()?;
         drop(p);
         Ok(ProposalPreviewInvocation {
+            read,
             active,
             maps,
             options,
@@ -682,6 +693,66 @@ impl Session {
         &mut self,
         operation_id: &str,
         variant: Option<&str>,
+    ) -> Result<ChangeSetOutcome, ProposalError> {
+        self.apply_reviewed_variant(operation_id, variant, None)
+    }
+
+    /// The manual host can accept just the two prepared typography changes
+    /// per variant. A model cannot submit its own label or declare authorship.
+    pub fn apply_manual_title_variant(
+        &mut self,
+        operation_id: &str,
+        variant: &str,
+        title_id: &str,
+        revision: u64,
+    ) -> Result<Outcome, SessionError> {
+        let mismatch =
+            || SessionError::Other("The title comparison changed. Review the current page.".into());
+        let record = self.proposal(operation_id).ok_or_else(mismatch)?;
+        let alternative = record.alternative_steps.as_ref().ok_or_else(mismatch)?;
+        let matches = |steps: &[StepRecord]| {
+            let [size, ink] = steps else { return false };
+            let target = |s: &StepRecord| {
+                s.arguments.as_object().is_some_and(|args| {
+                    args.len() == 2
+                        && args.get("art_id").and_then(serde_json::Value::as_str) == Some(title_id)
+                })
+            };
+            target(size)
+                && target(ink)
+                && size.operation == "art.text.set"
+                && size.arguments["font"].as_object().is_some_and(|font| {
+                    font.len() == 1
+                        && font
+                            .get("size_pt")
+                            .is_some_and(serde_json::Value::is_number)
+                })
+                && ink.operation == "art.node.set"
+                && ink.arguments["fill"].is_string()
+        };
+        if self.change_origin() != crate::ChangeOrigin::Manual
+            || record.base_revision != revision
+            || revision != self.revision()
+            || !matches!(variant, "A" | "B")
+            || !matches(&record.steps)
+            || !matches(alternative)
+        {
+            return Err(mismatch());
+        }
+        let label = format!("Apply Title Treatment {variant}");
+        Ok(
+            match self.apply_reviewed_variant(operation_id, Some(variant), Some(label)) {
+                Ok(result) => result.into_outcome(),
+                Err(error) => error.into_outcome(),
+            },
+        )
+    }
+
+    fn apply_reviewed_variant(
+        &mut self,
+        operation_id: &str,
+        variant: Option<&str>,
+        manual_label: Option<String>,
     ) -> Result<ChangeSetOutcome, ProposalError> {
         if let Some((_, record, Some(result), document)) = self
             .proposals
@@ -778,9 +849,11 @@ impl Session {
             crate::map_export::MapPreview::layout_page(
                 &current,
                 page,
+                false,
                 preview_options.width,
                 preview_options.height,
                 p.control.terrain(),
+                None,
             )?
         } else {
             current
@@ -800,7 +873,11 @@ impl Session {
         }
         // Re-run the shared preparers against actual current constraints/locks.
         // A document-only read plus check() refuses every moved base.
-        self.prepare_change_set(changeset(&choice), true)
+        let mut accepted = changeset(&choice);
+        if let Some(label) = manual_label {
+            accepted.label = label;
+        }
+        self.prepare_change_set(accepted, true)
             .map_err(|e| match e {
                 ChangeSetError::Invalid(p) => ProposalError::Outcome(Outcome::validation(p)),
                 ChangeSetError::Session(e) => e.into(),
@@ -932,6 +1009,9 @@ impl Session {
         }
         let mut warnings = completed.before.warnings.clone();
         warnings.extend(completed.after.warnings.clone());
+        if let Some(alternative) = &completed.alternative {
+            warnings.extend(alternative.warnings.iter().cloned());
+        }
         let preview = ProposalPreview {
             record: p.record.clone().expect("staged record"),
             width: completed.options.width,
@@ -967,6 +1047,7 @@ impl Session {
             completed.agent.as_ref().map(|agent| (agent, revision)),
             || {
                 Ok((
+                    std::mem::replace(&mut p.detail, layout::ProofSet::capture(&preview)),
                     p.previewed.replace((completed.options, pixels)),
                     std::mem::replace(&mut p.alternative_pixels, alternative),
                     p.preview_memory.replace(memory),
@@ -1035,6 +1116,7 @@ impl ProposalSession {
 }
 /// Immutable pair of captures; SQL and encoding run outside Engine.session.
 pub struct ProposalPreviewInvocation {
+    read: MapExportControl,
     active: Arc<Mutex<ProposalSession>>,
     maps: Option<Box<(MapExportCapture, MapExportCapture)>>,
     options: ProposalPreviewOptions,
@@ -1075,7 +1157,7 @@ impl ProposalPreviewInvocation {
                     .active
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                layout::PageComparison::capture(&p)?
+                layout::PageComparison::capture(&p, self.read.terrain())?
             };
             comparison.render(&self.options)?
         };

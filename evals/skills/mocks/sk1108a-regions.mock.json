@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "name-placement"}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [{"tool": "layer_style_get", "arguments": {"layer_id": "$layer:Countries"}}],
+    [{"tool": "label_override_list", "arguments": {"layer_id": "$layer:Countries"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "data.layer.describe style.sql.check"}}],
+    [{"tool": "data_layer_describe", "arguments": {"layer_id": "$layer:Countries"}}],
+    [
+      {"tool": "style_sql_check", "arguments": {"layer_id": "$layer:Countries", "kind": "text", "sql": "COALESCE(NULLIF(TRIM(CAST(\"NAME_LONG\" AS VARCHAR)), ''), NULLIF(TRIM(CAST(\"NAME\" AS VARCHAR)), ''))"}}
+    ],
+    [
+      {"tool": "style_sql_check", "arguments": {"layer_id": "$layer:Countries", "kind": "text", "sql": "COALESCE(NULLIF(TRIM(CAST(\"ABBREV\" AS VARCHAR)), ''), NULLIF(TRIM(CAST(\"NAME\" AS VARCHAR)), ''))"}}
+    ],
+    [
+      {"tool": "agent_proposal_begin", "arguments": {"title": "Names by scale", "rationale": "Use full names through 1:25000 and the supplied abbreviations beyond. Review narrow polygons and the manually placed name.", "base_revision": 3, "steps": [{"operation": "layer.style.set_patch", "arguments": {"layer_id": "$layer:Countries", "patch": [{"op": "add", "path": "/rules/-", "value": {"name": "Detail", "max_scale": 25000, "symbol": {"layers": [{"type": "label", "text": {"sql": "COALESCE(NULLIF(TRIM(CAST(\"NAME_LONG\" AS VARCHAR)), ''), NULLIF(TRIM(CAST(\"NAME\" AS VARCHAR)), ''))"}, "size": 10, "placement": {"type": "polygon", "follow_shape": true}, "suppress_duplicates": true}]}}}, {"op": "add", "path": "/rules/-", "value": {"name": "Overview", "min_scale": 25000.000000000004, "symbol": {"layers": [{"type": "label", "text": {"sql": "COALESCE(NULLIF(TRIM(CAST(\"ABBREV\" AS VARCHAR)), ''), NULLIF(TRIM(CAST(\"NAME\" AS VARCHAR)), ''))"}, "size": 10, "placement": {"type": "polygon", "follow_shape": true}, "suppress_duplicates": true}]}}}]}}]}}
+    ]
+  ]
+}
