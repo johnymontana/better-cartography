@@ -336,6 +336,7 @@ enum LayoutArtKind: String, Sendable {
     case rect, ellipse, polygon, star, line, path, text, frame, group, image, legend
     var isShape: Bool { LayoutTool(rawValue: rawValue)?.isShape == true }
     case scaleBar = "scale_bar", northArrow = "north_arrow"
+    case terrainFrame = "terrain_frame"
     case symbolInstance = "symbol_instance"
     /// A kind this build does not know yet (a later engine's).
     case other
@@ -350,6 +351,7 @@ enum LayoutArtKind: String, Sendable {
         case .path: "scribble"
         case .text: "textformat"
         case .frame: "map"
+        case .terrainFrame: "mountain.2"
         case .group: "folder"
         case .image: "photo"
         case .legend: "list.bullet.rectangle"
@@ -368,6 +370,7 @@ enum LayoutArtKind: String, Sendable {
         case .path: "path"
         case .text: "text"
         case .frame: "map frame"
+        case .terrainFrame: "terrain frame"
         case .group: "group"
         case .image: "image"
         case .legend: "legend"

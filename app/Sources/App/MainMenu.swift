@@ -190,6 +190,7 @@ enum MainMenu {
         let m = NSMenu(title: "Layout")
         m.addItem(withTitle: "Add Map Frame", action: #selector(MapWindowController.addMapFrame(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Add Locator Frame", action: #selector(MapWindowController.addLocatorFrame(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Insert Terrain Frame…", action: #selector(MapWindowController.insertTerrainFrame(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Add Legend", action: #selector(MapWindowController.addLegend(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Add Scale Bar", action: #selector(MapWindowController.addScaleBar(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Add North Arrow", action: #selector(MapWindowController.addNorthArrow(_:)), keyEquivalent: "")

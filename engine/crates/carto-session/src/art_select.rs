@@ -260,7 +260,7 @@ fn transform_patch(
         TransformOp::Rotate { angle_deg } => edit(&rotation(*angle_deg)),
         TransformOp::Reflect { axis } => edit(&reflection(*axis)),
         TransformOp::Set { transform } => *transform,
-        // A map frame's transform stays rigid (ADR 0015): a scale resizes
+        // A frame's transform stays rigid (ADR 0015): a scale resizes
         // its box, whatever its stroke and `keep_stroke_width`.
         TransformOp::Scale { sx, sy, .. } if is_rigid_frame(node) => {
             return Ok((frame_resize(node, *sx, *sy, origin)?, None));
@@ -288,12 +288,14 @@ fn transform_patch(
     ))
 }
 
-/// Whether `node` is a map frame whose transform is rigid, a rotation and
+/// Whether `node` is a frame whose transform is rigid, a rotation and
 /// a translation, as every valid frame's is (ADR 0015, #895).
 fn is_rigid_frame(node: &ArtNode) -> bool {
     let [a, b, c, d, ..] = node.transform;
-    matches!(node.kind, ArtKind::Frame { .. })
-        && (a - d).abs() <= 1e-9
+    matches!(
+        node.kind,
+        ArtKind::Frame { .. } | ArtKind::TerrainFrame { .. }
+    ) && (a - d).abs() <= 1e-9
         && (b + c).abs() <= 1e-9
         && (a * a + b * b - 1.0).abs() <= 1e-9
 }
@@ -311,15 +313,15 @@ fn frame_resize(
     sy: f64,
     origin: [f64; 2],
 ) -> Result<ArtPatch, SessionError> {
-    let ArtKind::Frame { w, h, .. } = node.kind else {
-        return Err(range("/op", "not a map frame"));
+    let (ArtKind::Frame { w, h, .. } | ArtKind::TerrainFrame { w, h, .. }) = node.kind else {
+        return Err(range("/op", "choose a frame"));
     };
     for (path, v) in [("/op/sx", sx), ("/op/sy", sy)] {
         if v < 0.0 {
             return Err(range(
                 path,
                 format!(
-                    "map frame “{}” cannot be reflected (ADR 0015); scale it by a positive \
+                    "frame “{}” cannot be reflected (ADR 0015); scale it by a positive \
                      factor",
                     node.name
                 ),
@@ -334,7 +336,7 @@ fn frame_resize(
         return Err(range(
             "/op",
             format!(
-                "map frame “{}” is turned, so it resizes along its own sides only; scale it \
+                "frame “{}” is turned, so it resizes along its own sides only; scale it \
                  uniformly",
                 node.name
             ),
@@ -408,7 +410,10 @@ fn keep_stroke(
             patch.transform = Some(compose(&scaled, &scaling(1. / kx.abs(), 1. / ky.abs())));
             return Ok((patch, None));
         }
-        ArtKind::Rect { w, h, .. } | ArtKind::Frame { w, h, .. } | ArtKind::Image { w, h, .. } => {
+        ArtKind::Rect { w, h, .. }
+        | ArtKind::Frame { w, h, .. }
+        | ArtKind::TerrainFrame { w, h, .. }
+        | ArtKind::Image { w, h, .. } => {
             let (w, h) = (w * kx.abs(), h * ky.abs());
             patch.size_pt = Some([w, h]);
             [

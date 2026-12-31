@@ -236,6 +236,10 @@ impl EditSceneView {
     }
 
     fn change(&self, project: &mut Project, undo: bool) -> Result<(), CommandError> {
+        if undo && self.before.is_none() {
+            crate::art::terrain_frame::check_unused(project, self.scene, Some(self.after.id))
+                .map_err(CommandError::Other)?;
+        }
         let (revision, expected, default, replacement, reset) = if undo {
             (
                 self.previous_revision + 1,

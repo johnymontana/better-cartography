@@ -65,7 +65,8 @@ struct LayoutPageCanvas: View {
                 guard let geometry = pasteboard.geometry(page, in: size) else { return }
                 Self.drawPaper(&context, geometry: geometry)
             }
-            LayoutPageArtworkView(model: model, request: model.drawRequest, crosshair: model.tool == .pen || model.tool.isShape)
+            LayoutPageArtworkView(model: model, request: model.drawRequest,
+                                  crosshair: model.tool == .pen || model.tool.isShape || model.terrainPlacement != nil)
             if model.guidesVisible, let geometry = pasteboard.geometry(page, in: size) {
                 Canvas { context, _ in Self.drawGuides(&context, page: page, geometry: geometry) }
                     .allowsHitTesting(false)
@@ -106,7 +107,8 @@ struct LayoutPageCanvas: View {
             + (model.selectedScene.map { ", \($0.spokenItems)" } ?? "")
             + (model.selection.isEmpty ? "" : "; " + model.selection.spokenSummary(unit: model.unit))
             + (model.activeCrop == nil ? "" : "; cropping, drag a crop handle or press Escape to finish")
-            + (model.activeFrameAnchorEditor != nil ? "; editing feature anchors in this map frame" :
+            + (model.activeFrameContents?.terrain != nil ? ", editing terrain, drag to orbit, space-drag or arrows to pan, pinch to zoom, Escape to return" :
+               model.activeFrameAnchorEditor != nil ? "; editing feature anchors in this map frame" :
                 (model.activeFrameContents.map { LayoutWorkspaceModel.frameContentsSpoken($0.name) } ?? ""))
     }
 
@@ -127,7 +129,14 @@ struct LayoutPageCanvas: View {
             if let page = model.selectedPage {
                 StudioPageBar(model: model, page: page, custom: { addingCustom = true })
                 Group {
-                    if let contents = model.activeFrameContents {
+                    if model.terrainPlacement != nil {
+                        HStack {
+                            Label("Draw terrain frame", systemImage: "mountain.2")
+                            Button("Cancel") { _ = model.canvasEscape() }
+                        }
+                    } else if let contents = model.activeFrameContents, let frame = contents.terrain {
+                        TerrainContentsBar(model: model, contents: contents, frame: frame)
+                    } else if let contents = model.activeFrameContents {
                         StudioFrameBar(model: model, contents: contents).id(contents.frameID)
                     } else {
                         ViewThatFits(in: .horizontal) {
@@ -150,6 +159,8 @@ struct LayoutPageCanvas: View {
             LayoutToolPalette(model: model)
             Menu {
                 Button("Add Map Frame") { model.addMapFrame() }
+                Button("Insert Terrain Frame…") { model.chooseTerrainFrame() }
+                    .disabled(!model.canInsertTerrain)
                 Button("Add Locator Frame") { model.addLocatorFrame() }
                     .disabled(!model.canAddLocatorFrame)
                     .help("Create an overview from the first map frame on this page")
@@ -207,7 +218,9 @@ struct LayoutPageCanvas: View {
                     .accessibilityAction(named: "Delete Selected Items") { if model.activeFrameContents == nil { _ = model.deleteSelection() } }
                     .accessibilityAction(named: "Place Image") { PlaceImage.choose(into: model) }
                     // #852: the selected frame's map contents, or back to the frame.
-                    .accessibilityAction(named: "Edit Map Contents") { model.toggleFrameContents() }
+                    .accessibilityAction(named: Text(model.selectedTerrainItem == nil ? "Edit Map Contents" : "Edit Terrain Contents")) {
+                        model.toggleFrameContents()
+                    }
                     // The accessible page summary and the two editable handles are siblings.
                     .overlay {
                         if let edit = model.gradientHandles,
@@ -223,6 +236,7 @@ struct LayoutPageCanvas: View {
                     }
                     .onChange(of: model.document.state.refreshGeneration) { _, _ in
                         model.refreshFrameAnchorEditing()
+                        if model.activeFrameContents?.terrain != nil { model.refreshFrameContents() }
                     }
                     .onChange(of: model.document.state.selectedArtIDs) { _, _ in
                         if model.activeFrameContents == nil { model.exitFrameContents() }
@@ -317,7 +331,7 @@ struct LayoutPageCanvas: View {
                     }
                 }.padding(6).cartoFloatingSurface(in: RoundedRectangle(cornerRadius: 8)).padding(12)
             } else if let error = model.errorMessage, model.penReview == nil,
-                      model.artworkDialog == nil, model.activeFrameContents == nil {
+                      model.artworkDialog == nil, model.activeFrameContents == nil || model.activeFrameContents?.terrain != nil {
                 HStack(spacing: 8) {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .font(.callout).fixedSize(horizontal: false, vertical: true)
@@ -326,10 +340,26 @@ struct LayoutPageCanvas: View {
                 }
                 .padding(10).frame(maxWidth: 380, alignment: .leading)
                 .cartoFloatingSurface(in: RoundedRectangle(cornerRadius: 10)).padding(12)
+            } else if model.pageTerrain.preparing {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text("Preparing terrain…")
+                }.padding(8).cartoFloatingSurface(in: Capsule()).padding(16)
+            } else if let warning = model.pageTerrain.warnings.first {
+                Label(warning, systemImage: "exclamationmark.triangle")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+                    .padding(10).frame(maxWidth: 380, alignment: .leading)
+                    .cartoFloatingSurface(in: RoundedRectangle(cornerRadius: 10)).padding(12)
             }
         }
         .task(id: model.plateRequest) {
             await model.document.proof.plates.refresh(model.plateRequest, engine: model.document.engine)
+        }
+        .task(id: model.terrainKey) {
+            await model.pageTerrain.prepare(model.terrainKey, model: model)
+        }
+        .sheet(item: $model.terrainPicker, onDismiss: { model.focusPageCanvas?() }) { draft in
+            TerrainFrameSheet(model: model, draft: draft)
         }
         .sheet(item: $model.artworkDialog) { LayoutArtworkSheet(model: model, dialog: $0) }
         .sheet(isPresented: $addingCustom) { LayoutCustomPageSheet(model: model) }

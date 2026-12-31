@@ -152,6 +152,17 @@ pub(super) fn check_nested(children: &[ArtNode], parent: &Affine) -> Result<(), 
             ..e
         })?;
         match &child.kind {
+            ArtKind::TerrainFrame { .. } => {
+                super::furniture::check_rigid("terrain frame", "size_pt", &world).map_err(|e| {
+                    ArtError {
+                        message: format!(
+                            "terrain frame “{}” inside the group: {}",
+                            child.name, e.message
+                        ),
+                        ..e
+                    }
+                })?
+            }
             ArtKind::Frame { .. } => frame::validate_transform(&world).map_err(|e| ArtError {
                 message: format!(
                     "map frame “{}” inside the group: {} (a group holding a map frame may move \

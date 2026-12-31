@@ -138,6 +138,13 @@ extension MapWindowController {
     /// Enabled while the Layout workspace shows a page.
     var canAddMapFrame: Bool { isLayoutVisible && layoutWorkspace?.model.selectedPage != nil }
 
+    var canInsertTerrainFrame: Bool { isLayoutVisible && layoutWorkspace?.model.canInsertTerrain == true }
+
+    @IBAction func insertTerrainFrame(_ sender: Any?) {
+        guard canInsertTerrainFrame else { NSSound.beep(); return }
+        layoutWorkspace?.model.chooseTerrainFrame()
+    }
+
     var canAddLegend: Bool {
         guard canAddMapFrame, let model = layoutWorkspace?.model else { return false }
         return model.canAddFurniture && model.defaultFurnitureTarget != nil

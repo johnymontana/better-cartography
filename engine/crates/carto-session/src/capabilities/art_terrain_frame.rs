@@ -1,0 +1,168 @@
+//! Terrain frames link to an exact scene and view. Editing their contents
+//! changes the artwork only. Saved view operations remain separate.
+use super::prelude::*;
+
+const ART: Parameter = arg(
+    "art_id",
+    ValueType::String,
+    Unit::None,
+    "Terrain frame UUID from art.tree.list.",
+);
+const SCENE: Parameter = arg(
+    "scene_id",
+    ValueType::String,
+    Unit::None,
+    "Scene UUID from terrain.scene.list.",
+);
+const VIEW: Parameter = arg(
+    "view_id",
+    ValueType::String,
+    Unit::None,
+    "Saved view UUID from terrain.scene_view.list for this scene.",
+);
+const REV: Parameter = arg(
+    "expected_revision",
+    ValueType::Integer,
+    Unit::Revision,
+    "Document revision reviewed before this edit.",
+);
+const RESULT: ValueType = ValueType::Object {
+    doc: "Frame and page UUIDs, dimensions, revision, scene/view IDs, effective pose or repair reason, view lock and local camera state.",
+};
+const TESTS: &[&str] = &[
+    "terrain_frame_rows_share_views_and_undo_one_gesture",
+    "terrain_frame_rejects_stale_locked_and_missing_links",
+];
+
+pub(super) const ROWS: &[Capability] = &[
+    Capability {
+        id: "art.terrain_frame.add",
+        version: 1,
+        domain: Domain::Art,
+        kind: Kind::Action,
+        summary: "Insert a terrain frame linked to a saved view. Optionally fit a map frame's current footprint once, as a local camera.",
+        arguments: &[
+            arg(
+                "page_id",
+                ValueType::String,
+                Unit::None,
+                "Page UUID from page.tree.list.",
+            ),
+            arg(
+                "at_pt",
+                ValueType::Array {
+                    of: &ValueType::Number,
+                },
+                Unit::Points,
+                "Top-left [x, y] in trim-relative page points, y down.",
+            ),
+            arg(
+                "size_pt",
+                ValueType::Array {
+                    of: &ValueType::Number,
+                },
+                Unit::Points,
+                "Positive [width, height] in points.",
+            ),
+            SCENE,
+            VIEW,
+            REV,
+            opt(
+                "copy_map_id",
+                ValueType::String,
+                Unit::None,
+                "Map frame UUID on this page. The saved view still controls crop and colours.",
+            ),
+        ],
+        result: RESULT,
+        availability: Availability::Implemented,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::TerrainWritable],
+        cancellable: false,
+        undoable: true,
+        owner: "#1311",
+        tests: TESTS,
+        bindings: Bindings {
+            session: &["Session.add_terrain_frame"],
+            ffi: &["Engine.art_add_terrain_frame"],
+            cli: &["art terrain-frame add"],
+            native: &["LayoutWorkspaceModel.addTerrainFrame", "TerrainFrameSheet"],
+        },
+    },
+    Capability {
+        id: "art.terrain_frame.get",
+        version: 1,
+        domain: Domain::Art,
+        kind: Kind::Inspect,
+        summary: "Read a terrain frame's current camera, source IDs, lock and any missing link without changing its page or saved view.",
+        arguments: &[ART],
+        result: RESULT,
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#1311",
+        tests: TESTS,
+        bindings: Bindings {
+            session: &["Session.terrain_frame"],
+            ffi: &["Engine.art_terrain_frame_get"],
+            cli: &["art terrain-frame get"],
+            native: &[
+                "LayoutWorkspaceModel.enterTerrainFrame",
+                "LayoutTerrainFrameInspector",
+            ],
+        },
+    },
+    Capability {
+        id: "art.terrain_frame.set",
+        version: 1,
+        domain: Domain::Art,
+        kind: Kind::Action,
+        summary: "Apply one local terrain camera gesture, reset to the saved camera or relink this frame. Supply a complete camera override or explicitly inherit.",
+        arguments: &[
+            ART,
+            SCENE,
+            VIEW,
+            REV,
+            opt(
+                "camera_override",
+                ValueType::Object {
+                    doc: "SceneCamera with target, heading, depression, width, pivot and exaggeration.",
+                },
+                Unit::None,
+                "Complete local camera in the terrain grid.",
+            ),
+            opt(
+                "inherit",
+                ValueType::Boolean,
+                Unit::None,
+                "True to clear the local camera and follow the saved view.",
+            ),
+        ],
+        result: RESULT,
+        availability: Availability::Implemented,
+        effect: Effect::ReversibleEdit,
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::TerrainWritable,
+            Prerequisite::Unlocked,
+        ],
+        cancellable: false,
+        undoable: true,
+        owner: "#1311",
+        tests: TESTS,
+        bindings: Bindings {
+            session: &["Session.set_terrain_frame"],
+            ffi: &[
+                "Engine.art_terrain_frame_set",
+                "Engine.art_terrain_frame_navigate",
+            ],
+            cli: &["art terrain-frame set"],
+            native: &[
+                "LayoutWorkspaceModel.setTerrainFrame",
+                "LayoutWorkspaceModel.resetTerrainFrame",
+            ],
+        },
+    },
+];

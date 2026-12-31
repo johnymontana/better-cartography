@@ -25,6 +25,7 @@ pub struct SceneReferenceCatalog {
     pub layer_id: String,
     pub layer_name: Option<String>,
     pub users: Vec<SceneReference>,
+    pub frames: Vec<SceneReference>,
     pub replacements: Vec<SceneReference>,
 }
 
@@ -72,6 +73,7 @@ impl Engine {
                 layer_id: c.layer_id,
                 layer_name: c.layer_name,
                 users: c.users.into_iter().map(Into::into).collect(),
+                frames: c.frames.into_iter().map(Into::into).collect(),
                 replacements: c.replacements.into_iter().map(Into::into).collect(),
             })
         })

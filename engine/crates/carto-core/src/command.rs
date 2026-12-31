@@ -3712,10 +3712,12 @@ pub use terrain_source::{SetTerrainSource, TerrainSourceChangeKind};
 
 // Pages and their artwork (#837): each command one exact, revertible step.
 mod art;
+mod terrain_frame;
 pub use art::{
     AddArt, AddPage, ArtPatch, DEFAULT_STROKE_WIDTH_PT, FontPatch, PagePatch, RemoveArt,
     RemovePage, SetArt, SetArtLock, SetPage,
 };
+pub use terrain_frame::SetTerrainFrame;
 
 mod page_lifecycle;
 pub use page_lifecycle::{MovePage, SetFrameScopes};

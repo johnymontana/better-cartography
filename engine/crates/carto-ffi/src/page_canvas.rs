@@ -146,6 +146,66 @@ impl NativeProofPage {
 
 #[uniffi::export]
 impl Engine {
+    /// Each source is checked at the live document boundary. Native terrain
+    /// reads and every projection happen between short engine calls.
+    pub fn prepare_page_terrain(
+        &self,
+        page_id: String,
+        expected_revision: u64,
+        control: Arc<crate::TerrainOperationControl>,
+    ) -> Result<Vec<String>, EngineError> {
+        let mut build = self
+            .with(|s| s.begin_page_terrain(&page_id, expected_revision, control.control.clone()))?;
+        for id in build.scenes() {
+            let load = || -> Result<_, EngineError> {
+                let snapshot = self.with(|s| build.snapshot(s, id))?;
+                let (prepared, lease) = snapshot.prepare()?.reserve_cache()?;
+                let surface = self.with(|s| s.finish_scene_surface(prepared))?;
+                Ok((surface, lease))
+            };
+            match load() {
+                Ok((surface, lease)) => build.render(surface, lease)?,
+                Err(error) => build.unavailable(id, error.to_string()),
+            }
+        }
+        self.with(|s| s.finish_page_terrain(build))
+    }
+
+    pub fn preview_page_terrain(
+        &self,
+        page_id: String,
+        art_id: String,
+        expected_revision: u64,
+        camera: crate::SceneCamera,
+        control: Arc<crate::TerrainOperationControl>,
+    ) -> Result<(), EngineError> {
+        let job = self.with(|s| {
+            s.begin_page_terrain_drag(
+                &page_id,
+                &art_id,
+                expected_revision,
+                camera.into(),
+                control.control.clone(),
+            )
+        })?;
+        let rendered = job.render()?;
+        self.with(|s| s.finish_page_terrain_drag(rendered))
+    }
+
+    pub fn retire_page_terrain(
+        &self,
+        control: Arc<crate::TerrainOperationControl>,
+    ) -> Result<(), EngineError> {
+        self.with(|s| {
+            s.retire_page_terrain(&control.control);
+            Ok(())
+        })
+    }
+
+    pub fn clear_page_terrain_preview(&self, page_id: String) -> Result<(), EngineError> {
+        self.with(|s| s.clear_page_terrain_preview(&page_id))
+    }
+
     pub fn capture_print_page(
         &self,
         page_id: String,

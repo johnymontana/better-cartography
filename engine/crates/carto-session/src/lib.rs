@@ -77,6 +77,7 @@ pub mod scene_view;
 pub mod terrain;
 mod terrain_assets;
 pub mod terrain_execution;
+pub mod terrain_frame;
 pub mod terrain_masks;
 pub mod terrain_render;
 pub mod terrain_scene;
@@ -1735,6 +1736,7 @@ pub struct Session {
     /// The Layout canvas's last compiled page (#844), reused while nothing
     /// it was built from changed (`page_canvas`).
     page_canvas: RefCell<Option<page_canvas::CompiledPage>>,
+    page_terrain: RefCell<page_terrain::PageTerrain>,
     /// Recent locally prepared clipboard digests, never arbitrary pasteboard data.
     clipboard_copies: RefCell<std::collections::VecDeque<[u8; 32]>>,
     /// The labels of the last canvas frame; see
@@ -1846,6 +1848,7 @@ impl Session {
             assets: Assets::new(),
             last_warnings: RefCell::default(),
             page_canvas: RefCell::default(),
+            page_terrain: RefCell::default(),
             clipboard_copies: RefCell::default(),
             canvas_labels: CanvasLabels::default(),
             data: DataLink::default(),
@@ -12278,6 +12281,7 @@ mod export_presets;
 pub use export_presets::{PdfxReport, PdfxRequest, PdfxStandard};
 // The Layout canvas draws a page's display list (#843).
 mod page_canvas;
+pub mod page_terrain;
 pub use carto_render::separations::Region as PlateRegion;
 pub use carto_render::separations::Separations;
 pub use page_canvas::{

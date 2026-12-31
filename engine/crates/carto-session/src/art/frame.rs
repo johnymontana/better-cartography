@@ -234,7 +234,7 @@ fn frame_crs<'a>(view: &'a FrameView, project_crs: &'a Crs) -> &'a Crs {
 /// `[min_x, min_y, max_x, max_y]` of the ring of `extent`, densified to
 /// [`RING_SEGMENTS`] a side, mapped from `from` to `to`; `None` when a
 /// point does not map.
-fn reproject_extent(extent: [f64; 4], from: &str, to: &str) -> Option<[f64; 4]> {
+pub(crate) fn reproject_extent(extent: [f64; 4], from: &str, to: &str) -> Option<[f64; 4]> {
     let [x0, y0, x1, y1] = extent;
     let n = RING_SEGMENTS as f64;
     let mut ring = Vec::with_capacity(4 * RING_SEGMENTS);

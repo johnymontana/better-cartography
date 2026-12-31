@@ -49,8 +49,9 @@ const SCENE_VIEW_SCHEMA_VERSION: u32 = 33;
 const SCENE_APPEARANCE_SCHEMA_VERSION: u32 = 34;
 const SCENE_FEATURE_SCHEMA_VERSION: u32 = 35;
 const SCENE_PROFILE_SCHEMA_VERSION: u32 = 36;
-pub const SCHEMA_VERSION: u32 = SCENE_PROFILE_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–36";
+pub(crate) const TERRAIN_FRAME_SCHEMA_VERSION: u32 = 37;
+pub const SCHEMA_VERSION: u32 = TERRAIN_FRAME_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–37";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(ART_PAINT_SCHEMA_VERSION)).contains(&version)
@@ -76,6 +77,7 @@ pub(crate) fn supported_schema_version(version: u64) -> bool {
         || version == u64::from(SCENE_APPEARANCE_SCHEMA_VERSION)
         || version == u64::from(SCENE_FEATURE_SCHEMA_VERSION)
         || version == u64::from(SCENE_PROFILE_SCHEMA_VERSION)
+        || version == u64::from(TERRAIN_FRAME_SCHEMA_VERSION)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -543,13 +545,28 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
     variants.push(json!({"properties":{"schema_version":{"const":SCENE_APPEARANCE_SCHEMA_VERSION}},"required":["scenes"]}));
     variants.push(json!({"properties":{"schema_version":{"const":SCENE_FEATURE_SCHEMA_VERSION}},"required":["scenes"]}));
     variants.push(json!({"properties":{"schema_version":{"const":SCENE_PROFILE_SCHEMA_VERSION}},"required":["scenes"]}));
+    let older = json!({"if":schema.get("if"),"then":schema.get("then"),"else":schema.get("else")});
+    let frame = json!({"$anchor":"terrainFrameNode","anyOf":[
+        field("kind",field("type",json!({"const":"terrain_frame"}))),
+        field("kind",contains("children",json!({"$ref":"#terrainFrameNode"})))
+    ]});
+    schema.insert("if".into(), contains("pages", contains("items", frame)));
+    schema.insert(
+        "then".into(),
+        field(
+            "schema_version",
+            json!({"const":TERRAIN_FRAME_SCHEMA_VERSION}),
+        ),
+    );
+    schema.insert("else".into(), older);
+    variants.push(json!({"properties":{"schema_version":{"const":TERRAIN_FRAME_SCHEMA_VERSION}},"required":["pages"]}));
     schema.insert("oneOf".into(), readers);
 }
 
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 #[schemars(transform = project_reader_schema)]
 pub struct Project {
-    #[schemars(range(min = 6, max = 36))]
+    #[schemars(range(min = 6, max = 37))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -939,6 +956,12 @@ impl Serialize for Project {
 
 impl Project {
     pub(crate) fn required_schema_version(&self) -> u32 {
+        if self
+            .resource_nodes()
+            .any(|node| matches!(node.kind, crate::art::ArtKind::TerrainFrame { .. }))
+        {
+            return TERRAIN_FRAME_SCHEMA_VERSION;
+        }
         if self.scenes.iter().any(|scene| !scene.profiles.is_empty()) {
             return SCENE_PROFILE_SCHEMA_VERSION;
         }

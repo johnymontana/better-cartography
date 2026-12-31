@@ -173,6 +173,9 @@ impl Remapping {
             }
             self.appearance(&mut node.appearance, assets)?;
             match &mut node.kind {
+                ArtKind::TerrainFrame { .. } => {
+                    return Err("A terrain frame needs a saved view in its source document. Place a view from the destination project instead.".into());
+                }
                 ArtKind::Frame { .. }
                 | ArtKind::ScaleBar { .. }
                 | ArtKind::NorthArrow { .. }

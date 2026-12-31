@@ -16,9 +16,10 @@ struct LayoutPageDrawRequest: Equatable {
     var proof: Data?
     var plates: LayoutPlateDraw?
     var vision: StudioVision = .normal
+    var terrainGeneration = 0
 
     var sceneKey: String {
-        "\(page.id)#\(generation)#\(mapGeneration.map { String($0) } ?? "-")"
+        "\(page.id)#\(generation)#\(mapGeneration.map { String($0) } ?? "-")#\(terrainGeneration)"
     }
 }
 
@@ -379,12 +380,25 @@ final class LayoutPasteboardView: MTKView, NSMenuItemValidation {
         if crosshair { addCursorRect(bounds, cursor: .crosshair) }
     }
 
+    var onTerrainSpace: ((Bool) -> Bool)?
+
+    override func keyUp(with event: NSEvent) {
+        if event.keyCode == 49, onTerrainSpace?(false) == true { return }
+        super.keyUp(with: event)
+    }
+
+    override func resignFirstResponder() -> Bool {
+        _ = onTerrainSpace?(false)
+        return super.resignFirstResponder()
+    }
+
     override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection([.command, .control, .option])
         guard modifiers.isEmpty else { super.keyDown(with: event); return }
         let step = event.modifierFlags.contains(.shift) ? LayoutWorkspaceModel.largeNudgePt : 1
         let handled: Bool
         switch event.keyCode {
+        case 49: handled = onTerrainSpace?(true) ?? false
         case 123: handled = onNudge?(-step, 0) ?? false
         case 124: handled = onNudge?(step, 0) ?? false
         case 125: handled = onNudge?(0, step) ?? false // down the page: y grows
@@ -459,6 +473,9 @@ struct LayoutPageArtworkView: NSViewRepresentable {
             guard let model else { return }
             if model.guideDrag != nil { model.dragGuide(to: point) }
             else if model.shapeDrag != nil { model.dragShape(to: point, shift: shift) }
+            else if model.activeFrameContents?.terrain != nil, case .pan = model.frameContents?.gesture {
+                model.updateContentsPan(to: point)
+            }
             else if model.drag?.isActive == true { model.updateDrag(to: point, constrained: shift) }
             else if model.penDraft?.press?.dragging == true { model.penDragged(to: point, shift: shift) }
         }
@@ -469,6 +486,11 @@ struct LayoutPageArtworkView: NSViewRepresentable {
         view.onMouseMoved = { [weak model] point, shift in model?.penMoved(to: point, shift: shift) }
         view.onTool = { [weak model] tool in model?.chooseTool(tool) ?? false }
         view.onReturn = { [weak model] in model?.canvasReturn() ?? false }
+        view.onTerrainSpace = { [weak model] down in
+            guard let model, model.activeFrameContents?.terrain != nil else { return false }
+            model.terrainSpace = down
+            return true
+        }
         // #874: drop images to place them.
         view.onDropFiles = { [weak model] urls, point in
             guard let model, model.frameAnchorEditor == nil else { return false }
