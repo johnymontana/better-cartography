@@ -795,6 +795,17 @@ struct ProposalRoutingTests {
         #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Rename ‘county population map’")))
     }
 
+    @Test func mentioningAnImportCannotAuthorizeAnExistingLayerRefresh() throws {
+        let request = RoutingRequest(text: "Import Places from that exact plan and refresh the same pinned layer once using keep_mine. Preserve my title text and size.")
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        _ = bridge.nextTurnTools(phase: .documentData, request: request)
+        #expect(bridge.turn.requiresCatalogPlan && bridge.turn.catalogRefresh)
+        for id in ["catalog.acquisition.run", "catalog.refresh.preview", "catalog.refresh.apply"] {
+            let row = try #require(bridge.catalog.manifest.row(id: id))
+            #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}") != nil)
+        }
+    }
+
     @Test func sourceRefreshOnlyOffersOfflineReview() throws {
         let request = RoutingRequest(text: "Refresh these buildings without losing my edits")
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
