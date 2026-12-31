@@ -159,7 +159,7 @@ fn comparison_is_provisional_and_shares_the_agent_result() {
     }
     let run = s.begin_agent_run(&s.document_id().to_string()).unwrap();
     let request = InvokeRequest::new(
-        "art.terrain_frame.compare",
+        "art.terrain_frame.preview_cameras",
         json!({"art_id":frame.art_id,"feature_ids":targets,"expected_revision":revision}),
     );
     let answer = s.invoke_agent_controlled(&run, request);
