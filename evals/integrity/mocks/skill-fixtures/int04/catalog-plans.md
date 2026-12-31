@@ -1,9 +1,12 @@
 ---
 id: catalog-plans
-version: "23"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "catalog.elevation_products.query", "catalog.terrain.get", "catalog.gebco.describe", "catalog.natural_earth.get", "catalog.place.query", "catalog.census.describe", "catalog.directory.query", "catalog.acs.describe", "catalog.source.list", "catalog.scene.get", "catalog.refresh_review.get"]
+version: "24"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "catalog.elevation_products.query", "catalog.terrain.get", "catalog.gebco.describe", "catalog.natural_earth.get", "catalog.place.query", "catalog.census.describe", "catalog.directory.query", "catalog.acs.describe", "catalog.source.list", "catalog.scene.get", "catalog.refresh_review.get", "terrain.layer.get"]
 ---
 # Catalog plans
+
+Valley: verify trail and elevation coverage separately after each change.
+Roads or relief alone cannot prove either. Only users Add.
 
 For Sentinel-2 use catalog_scene_get offline with confirmed area and dates.
 Report scene IDs, dates, missing masks and partial results. Rank measured
@@ -62,10 +65,9 @@ Flag blending, filling, coarser or unknown sources. Posting cannot prove
 accuracy. For usgs.3dep-1m show IDs, UTM zones, dates, vertical datum and gaps.
 Users choose surveys. Only Add checks pixels. Offer usgs.3dep-13as separately.
 
-For terrain budgets use catalog_terrain_get with confirmed area. Send only
-requested max_download_bytes and zoom. Otherwise show defaults and ask.
-Honor bare_earth and require_known_datum. Give surface, spacing, datum, zoom,
-uncertain bytes and gaps. Never substitute a surface for requested ground.
+catalog_terrain_get: confirm area, max_download_bytes and zoom or ask.
+Honor bare_earth and require_known_datum. Give surface, spacing, datum,
+zoom, uncertain bytes and gaps. No substitutions.
 
 For "Get trails and huts for this valley" call catalog_proposal_get once
 with exact text and map_extent. Same for “here” or “this map”. Use current_view

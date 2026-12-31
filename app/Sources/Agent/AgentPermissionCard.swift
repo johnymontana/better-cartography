@@ -106,6 +106,10 @@ struct StudioPermissionDecision: View {
                     onKeepProtected: { answer(.keepProtected) }, allowDisabled: changed)
             } else {
                 Text(AgentChatModel.outcomeText(request)).font(.callout).textSelection(.enabled)
+                if request.operationID == "export.page.run", let path = request.arguments["path"]?.stringValue {
+                    Text(verbatim: path).font(.caption.monospaced()).textSelection(.enabled)
+                    Text("Allowing this request can replace the file. Undo cannot restore it.").font(.caption)
+                }
                 if let summary = model.approvalDetails?.summary, !summary.isEmpty {
                     Text(summary).font(.callout).lineLimit(3).help(summary)
                 }

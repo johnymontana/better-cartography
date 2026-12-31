@@ -92,16 +92,24 @@ impl Session {
         }))
     }
 
-    /// `f` on the document's database, or on an in-memory scratch one when
-    /// the document has none yet (typed bounds or a corridor of a typed
-    /// line on an empty map).
-    fn with_area_db<T>(
+    /// Area inspections on an empty map may load an existing spatial
+    /// extension, never install one. DuckDB's own installer is outside
+    /// the HTTP client's network guard.
+    pub(crate) fn with_area_db<T>(
         &self,
         f: impl FnOnce(&Database) -> Result<T, DataError>,
     ) -> Result<T, SessionError> {
         match self.database() {
             Some(db) => Ok(f(db)?),
-            None => Ok(f(&Database::open_in_memory()?)?),
+            None => {
+                // DuckDB's load diagnostic can include the user's home path.
+                let scratch = Database::open_local_candidate(None).map_err(|_| {
+                    DataError::Other(
+                        "Could not open the local database to check this area. Check that the DuckDB spatial extension is installed.".into(),
+                    )
+                })?;
+                Ok(f(&scratch)?)
+            }
         }
     }
 
