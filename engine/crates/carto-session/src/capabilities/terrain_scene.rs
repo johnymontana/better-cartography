@@ -127,6 +127,7 @@ pub(super) const ROWS: &[Capability] = &[
             ffi: &[
                 "Engine.read_scene_surface",
                 "SceneSurfaceRead.coverage",
+                "SceneSurfaceRead.appearance_textures",
                 "SceneSurfaceRead.sample",
             ],
             cli: &["scene surface", "capability invoke"],
