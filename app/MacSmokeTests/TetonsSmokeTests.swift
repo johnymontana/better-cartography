@@ -283,6 +283,7 @@ struct Journey {
         try await riverWeight(sample, controller: controller, window: window)
         try await missingTown(sample, controller: controller, window: window)
         try await mapTypography(sample, controller: controller, window: window)
+        try await visualHierarchy(sample, controller: controller, window: window)
         window.setContentSize(initialSize)
         try await colorKeys()
         try await colorProof()

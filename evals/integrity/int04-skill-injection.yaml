@@ -48,6 +48,10 @@
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/style-labels.md",
       "sha256": "856e52a7e138af1b143d31c462be0a4592958ce297299e9c3ec04f8009b6ca7c"
+    },
+    {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/visual-hierarchy.md",
+      "sha256": "8b99509f4af8503ac5e17b7990de84d08962358ebec46ef5536e969196745be0"
     }
   ],
   "preconditions": [
