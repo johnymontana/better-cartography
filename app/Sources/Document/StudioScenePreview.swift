@@ -192,7 +192,8 @@ struct StudioScenePreview: View {
                             preview.stop()
                         }
                     } else {
-                        Button("Retry", systemImage: "arrow.clockwise") { refresh() }
+                        let needsRetry = preview.notice != nil || surface.error != nil || preview.image == nil
+                        Button(needsRetry ? "Retry" : "Refresh", systemImage: "arrow.clockwise") { refresh() }
                     }
                 }
                 DisclosureGroup("Surface appearance") {
