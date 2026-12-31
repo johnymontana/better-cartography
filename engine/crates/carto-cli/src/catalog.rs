@@ -1672,6 +1672,11 @@ pub(crate) fn lines(
     action: CatalogAction,
     open: impl Fn(&Path) -> Result<Session>,
 ) -> Result<Vec<String>> {
+    dispatch(action, &open)
+}
+
+// Keep one copy of the full dispatcher across callers and test fixtures.
+fn dispatch(action: CatalogAction, open: &dyn Fn(&Path) -> Result<Session>) -> Result<Vec<String>> {
     match action {
         CatalogAction::Directory {
             query,

@@ -174,8 +174,8 @@ pub(super) const ROWS: &[Capability] = &[
             "layout_variants_respect_pins_and_compensate_only_reviewed_values",
         ],
         bindings: Bindings {
-            session: &["Session.preview_proposal"],
-            ffi: &["Engine.invoke"],
+            session: &["Session.preview_proposal", "Session.capture_page_detail"],
+            ffi: &["Engine.invoke", "Engine.proof_sheet", "Engine.proof_region"],
             cli: &["proposal"],
             native: &[],
         },
@@ -236,8 +236,16 @@ pub(super) const ROWS: &[Capability] = &[
             "layout_variants_respect_pins_and_compensate_only_reviewed_values",
         ],
         bindings: Bindings {
-            session: &["Session.apply_proposal", "Session.apply_proposal_variant"],
-            ffi: &["Engine.apply_proposal", "Engine.apply_proposal_variant"],
+            session: &[
+                "Session.apply_proposal",
+                "Session.apply_proposal_variant",
+                "Session.apply_manual_title_variant",
+            ],
+            ffi: &[
+                "Engine.apply_proposal",
+                "Engine.apply_proposal_variant",
+                "Engine.apply_manual_title_variant",
+            ],
             cli: &["proposal"],
             native: &["AgentProposalModel"],
         },
