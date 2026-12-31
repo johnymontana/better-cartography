@@ -1,8 +1,9 @@
 //! A private new folder, promoted with the existing exclusive, pinned publisher.
 //! Never follow artifact names from a receipt without the closed name check.
 use super::{
-    BuildArtifact, BuildReceipt, Files, MAX_ARTIFACT_BYTES, MAX_RECEIPT_BYTES, PROBE_WRITER,
-    PublicationStage, SessionError, TEST_WRITER, TerrainReadControl, problem, recovery,
+    BuildArtifact, BuildReceipt, Files, GLB_WRITER, MAX_ARTIFACT_BYTES, MAX_RECEIPT_BYTES,
+    PROBE_WRITER, PublicationStage, SessionError, TEST_WRITER, TerrainReadControl, problem,
+    recovery,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -15,7 +16,17 @@ use std::{
 pub(super) const HANDOFF: [&str; 2] = ["scene.png", "losses.json"];
 const RECEIPT: &str = "receipt.json";
 pub(super) const ALLOWED: [&str; 3] = ["measurement.json", "probe.glb", "proof.png"];
+pub(super) const GLB_FILES: [&str; 2] = ["terrain.glb", "credits.json"];
 const BLOCK: usize = 64 * 1024;
+
+fn products(writer: &str) -> Result<&'static [&'static str], SessionError> {
+    match writer {
+        TEST_WRITER => Ok(&["measurement.json"]),
+        PROBE_WRITER => Ok(&ALLOWED),
+        GLB_WRITER => Ok(&GLB_FILES),
+        _ => Err(problem("Unrecognized scene writer.")),
+    }
+}
 
 pub(in crate::scene_surface) struct PrivateOutput {
     pub stage: PublicationStage,
@@ -116,17 +127,19 @@ impl PrivateOutput {
     }
     pub fn store(
         &self,
+        writer: &str,
         files: Files,
         limit: u64,
         control: &TerrainReadControl,
     ) -> Result<Vec<BuildArtifact>, SessionError> {
-        if files.is_empty() || files.len() > ALLOWED.len() {
-            return Err(problem("Unexpected number of development products."));
+        let allowed = products(writer)?;
+        if files.len() != allowed.len() {
+            return Err(problem("Unexpected number of scene products."));
         }
         let mut total = 0u64;
         for (name, bytes) in &files {
-            if !ALLOWED.contains(name) || bytes.is_empty() {
-                return Err(problem("Unrecognized or empty development product."));
+            if !allowed.contains(name) || bytes.is_empty() {
+                return Err(problem("Unrecognized or empty scene product."));
             }
             total=total.checked_add(bytes.len() as u64).filter(|n| *n<=limit.min(MAX_ARTIFACT_BYTES))
                 .ok_or_else(||problem("Private output exceeds the profile or staging limit. Choose a smaller clip."))?;
@@ -186,33 +199,32 @@ pub(super) fn inspect(
     }
     let (file, _) = open(&path.join(RECEIPT), MAX_RECEIPT_BYTES)?;
     let receipt: BuildReceipt = serde_json::from_reader(file.take(MAX_RECEIPT_BYTES))?;
+    let allowed = products(&receipt.writer)?;
     if receipt.version != 1
-        || !matches!(receipt.writer.as_str(), TEST_WRITER | PROBE_WRITER)
-        || receipt.artifacts.is_empty()
-        || receipt.artifacts.len() > ALLOWED.len()
+        || receipt.artifacts.len() != allowed.len()
+        || receipt.glb.is_some() != (receipt.writer == GLB_WRITER)
         || receipt.artifact_bytes > MAX_ARTIFACT_BYTES
         || receipt.decisions["private_only"] != true
     {
         return Err(problem("Unexpected or incomplete private receipt."));
     }
-    let complete = if receipt.writer == PROBE_WRITER {
-        receipt.artifacts.len() == ALLOWED.len()
-            && receipt.decisions["approvals"]["layers"]
-                .as_array()
-                .is_some_and(|v| !v.is_empty())
-    } else {
-        receipt.artifacts.len() == 1 && receipt.artifacts[0].name == "measurement.json"
-    };
-    if !complete {
+    if receipt.writer != TEST_WRITER
+        && receipt.decisions["approvals"]["layers"]
+            .as_array()
+            .is_none_or(|v| v.is_empty())
+    {
         return Err(problem(
             "The private receipt is missing a required product or approval.",
         ));
+    }
+    if let Some(metrics) = &receipt.glb {
+        metrics.check_receipt(&receipt)?;
     }
     let mut remaining = receipt.artifact_bytes;
     let mut names = std::collections::BTreeSet::new();
     let mut block = vec![0; BLOCK];
     for item in &receipt.artifacts {
-        if !ALLOWED.contains(&item.name.as_str()) || !names.insert(item.name.as_str()) {
+        if !allowed.contains(&item.name.as_str()) || !names.insert(item.name.as_str()) {
             return Err(problem("Unexpected or repeated artifact name."));
         }
         let (mut input, bytes) = open(&path.join(&item.name), remaining)?;
@@ -240,7 +252,7 @@ pub(super) fn inspect(
     if remaining != 0
         || fs::read_dir(path)
             .map_err(io)?
-            .take(ALLOWED.len() + 2)
+            .take(allowed.len() + 2)
             .count()
             != names.len() + 1
     {

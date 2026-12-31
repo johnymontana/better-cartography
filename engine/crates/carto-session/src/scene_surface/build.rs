@@ -1,11 +1,11 @@
-//! Private publishing trial. Snapshot, prepare, admit, then issue the actual
+//! Reviewed builds. Snapshot, prepare, admit, then issue the actual
 //! rename off-lock. Only the metadata admission touches the live session.
 //! A trial receipt is never a production export or rights approval.
 use super::{
     JobHandle, JobRequest, PreparedSceneSurface, SceneSurface, SceneSurfaceSnapshot, Session,
     SessionError, SurfaceTask, TerrainReadControl,
 };
-use crate::{publication::PublicationStage, scene_profile::ResolvedProfile};
+use crate::{publication::PublicationStage, scene_glb::GlbMetrics, scene_profile::ResolvedProfile};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
@@ -21,9 +21,11 @@ pub(crate) use recovery::recover_on_open;
 
 const TEST_WRITER: &str = "scene-private-trial/1";
 const PROBE_WRITER: &str = "scene-development-probe/1";
-const MAX_ARTIFACT_BYTES: u64 = 128 << 20;
+const GLB_WRITER: &str = "scene-terrain-glb/1";
+pub(crate) const MAX_ARTIFACT_BYTES: u64 = 128 << 20;
 const MAX_RECEIPT_BYTES: u64 = 1 << 20;
 type Files = Vec<(&'static str, Vec<u8>)>;
+type Products = (Files, Option<GlbMetrics>);
 
 fn problem(message: &str) -> SessionError {
     SessionError::Other(message.into())
@@ -56,6 +58,8 @@ pub struct BuildReceipt {
     pub fingerprint: String,
     pub terrain_generation: String,
     pub water_fingerprint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glb: Option<GlbMetrics>,
     pub profile: serde_json::Value,
     pub registration: serde_json::Value,
     pub decisions: serde_json::Value,
@@ -125,6 +129,41 @@ impl Session {
         probe: bool,
     ) -> Result<SceneBuild, SessionError> {
         control.check_cancelled()?;
+        let clip = resolved.profile.settings.clip;
+        self.capture_surface_build(
+            scene_id,
+            expected_revision,
+            control,
+            resolved,
+            SurfaceTask::Build { clip, probe },
+        )
+    }
+
+    pub(crate) fn capture_glb_surface(
+        &self,
+        scene_id: &str,
+        expected_revision: u64,
+        control: TerrainReadControl,
+        resolved: ResolvedProfile,
+    ) -> Result<SceneBuild, SessionError> {
+        let clip = resolved.profile.settings.clip;
+        self.capture_surface_build(
+            scene_id,
+            expected_revision,
+            control,
+            resolved,
+            SurfaceTask::Glb { clip },
+        )
+    }
+
+    fn capture_surface_build(
+        &self,
+        scene_id: &str,
+        expected_revision: u64,
+        control: TerrainReadControl,
+        resolved: ResolvedProfile,
+        task: SurfaceTask,
+    ) -> Result<SceneBuild, SessionError> {
         let snapshot = self
             .capture_scene_surface(
                 scene_id,
@@ -132,10 +171,7 @@ impl Session {
                 expected_revision,
                 control,
                 JobRequest::default(),
-                SurfaceTask::Build {
-                    clip: resolved.profile.settings.clip,
-                    probe,
-                },
+                task,
             )?
             .into_new()?;
         let journal = self
@@ -183,7 +219,7 @@ impl Session {
             if data != self.mask_version() {
                 return Err(problem("The profile inputs changed. Review and retry."));
             }
-            if receipt.writer == PROBE_WRITER {
+            if matches!(receipt.writer.as_str(), PROBE_WRITER | GLB_WRITER) {
                 let approval = serde_json::from_value(receipt.decisions["approvals"].clone())?;
                 let checked = self.authorize_scene_transfer(
                     &receipt.scene_id,
@@ -191,7 +227,11 @@ impl Session {
                     proof.revision,
                     &approval,
                 )?;
-                checked.authorize_guide_probe()?;
+                if receipt.writer == GLB_WRITER {
+                    crate::scene_glb::check_profile(&proof.scene, &checked.resolved)?;
+                } else {
+                    checked.authorize_guide_probe()?;
+                }
                 if checked.resolved.fingerprint != receipt.fingerprint {
                     return Err(problem(
                         "The reviewed sources changed. Discard this experiment.",
@@ -243,7 +283,7 @@ impl SceneBuild {
                     "width":s.width,"height":s.height,"height_range_m":range,
                     "spacing_m":s.resolution_m*f64::from(s.stride)
                 }))?;
-                Ok(vec![("measurement.json", report)])
+                Ok((vec![("measurement.json", report)], None))
             },
         )
     }
@@ -261,7 +301,36 @@ impl SceneBuild {
             &JobHandle,
         ) -> Result<Files, SessionError>,
     ) -> Result<PreparedSceneBuild, SessionError> {
-        self.run(path, PROBE_WRITER, working_bytes, approvals, writer)
+        self.run(
+            path,
+            PROBE_WRITER,
+            working_bytes,
+            approvals,
+            |s, profile, control, job| writer(s, profile, control, job).map(|files| (files, None)),
+        )
+    }
+
+    pub(crate) fn prepare_glb(
+        self,
+        path: &Path,
+        working_bytes: u64,
+        approvals: serde_json::Value,
+        writer: impl FnOnce(
+            &SceneSurface,
+            &ResolvedProfile,
+            &TerrainReadControl,
+            &JobHandle,
+        ) -> Result<(Files, GlbMetrics), SessionError>,
+    ) -> Result<PreparedSceneBuild, SessionError> {
+        self.run(
+            path,
+            GLB_WRITER,
+            working_bytes,
+            approvals,
+            |s, profile, control, job| {
+                writer(s, profile, control, job).map(|(files, metrics)| (files, Some(metrics)))
+            },
+        )
     }
 
     fn run(
@@ -275,7 +344,7 @@ impl SceneBuild {
             &ResolvedProfile,
             &TerrainReadControl,
             &JobHandle,
-        ) -> Result<Files, SessionError>,
+        ) -> Result<Products, SessionError>,
     ) -> Result<PreparedSceneBuild, SessionError> {
         let started = Instant::now();
         let surface = self.snapshot.prepare()?;
@@ -302,17 +371,33 @@ impl SceneBuild {
             let _scratch = control.reserve_bytes(required)?;
             let folder = folder::PrivateOutput::new(path, self.journal.as_deref())?;
             stage("generate", 2)?;
-            let products = writer(terrain, &resolved, control, job)?;
+            let (products, glb) = writer(terrain, &resolved, control, job)?;
             stage("stage", 3)?;
-            let artifacts = folder.store(products, limit, control)?;
+            let artifacts = folder.store(version, products, limit, control)?;
             let artifact_bytes = artifacts.iter().map(|a| a.bytes).sum();
             let mut warnings = terrain
                 .textures
                 .as_ref()
                 .map(|t| t.warnings.clone())
                 .unwrap_or_default();
-            warnings
-                .push("Private development output. No distribution or production approval.".into());
+            let decisions = if glb.is_some() {
+                warnings.push("Share terrain.glb with credits.json only. The private receipt contains geographic coordinates.".into());
+                json!({
+                    "private_only":true,"authorized_fields":[],"approvals":approvals,
+                    "production_products":folder::GLB_FILES,"artifact_limit_bytes":limit,
+                    "warning_codes":["geometry_only","private_registration"],
+                    "omitted":["appearance","water","overlays","labels","camera","source attributes"],
+                    "axes":["east","up","south"],"units":"metres",
+                    "inverse":["origin_e + X","origin_n - Z","pivot_m + Y / height_factor"],
+                    "simplification":"none","max_conversion_error_m":0.01
+                })
+            } else {
+                warnings.push(
+                    "Private development output. No distribution or production approval.".into(),
+                );
+                json!({"private_only":true,"authorized_fields":[],"approvals":approvals,"production_products":"omitted",
+                    "artifact_limit_bytes":limit,"warning_codes":["development_only"]})
+            };
             if terrain.datum.is_none() {
                 warnings.push("Vertical reference unverified.".into());
             }
@@ -326,6 +411,7 @@ impl SceneBuild {
                 revision: surface.proof.revision,
                 fingerprint: resolved.fingerprint.clone(),
                 terrain_generation: terrain.generation.clone(),
+                glb,
                 water_fingerprint: terrain
                     .textures
                     .as_ref()
@@ -334,8 +420,7 @@ impl SceneBuild {
                 registration: json!({"crs":terrain.grid_crs,"vertical":terrain.datum,
                     "origin_center_m":[terrain.easting_m,terrain.northing_m],"spacing_m":terrain.resolution_m*f64::from(terrain.stride),
                     "samples":[terrain.width,terrain.height],"valid_samples":terrain.valid_count}),
-                decisions: json!({"private_only":true,"authorized_fields":[],"approvals":approvals,"production_products":"omitted",
-                    "artifact_limit_bytes":limit,"warning_codes":["development_only"]}),
+                decisions,
                 warnings,
                 artifacts,
                 artifact_bytes,

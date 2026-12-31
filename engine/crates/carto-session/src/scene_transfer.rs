@@ -244,13 +244,14 @@ fn approve(
 }
 
 impl Session {
-    fn transfer_plan(
+    pub(crate) fn transfer_plan(
         &self,
         scene_id: &str,
         resolved: &ResolvedProfile,
     ) -> Result<TransferPlan, SessionError> {
         let scene = target(&self.project, scene_id)?;
         let profile = &resolved.profile;
+        let geometry_only = crate::scene_glb::geometry_only(&profile.settings, scene.surface.layer);
         let water = scene
             .appearance
             .filter(|a| a.water_visible)
@@ -284,7 +285,12 @@ impl Session {
                 credit: None,
                 blocker: None,
             };
-            if profile.settings.target == PublishTarget::Page {
+            if geometry_only && is_terrain {
+                item.consequence = format!(
+                    "Export every terrain face in the full clip, including hidden slopes, at {}× height about {} m. The GLB omits water, colors, other objects and cameras. Keep the location receipt private.",
+                    profile.settings.height_factor, profile.settings.pivot_m
+                );
+            } else if profile.settings.target == PublishTarget::Page {
                 if is_terrain && rule.mode == TransferMode::Preserve {
                     item.consequence = "The private GLB includes the entire clipped terrain at 1× in metres, even outside the view. The proof uses the page height factor.".into();
                 } else if is_water && rule.mode == TransferMode::Bake {
@@ -292,7 +298,7 @@ impl Session {
                 }
             }
             if rule.mode == TransferMode::Omit {
-                if is_terrain || is_water || rule.required {
+                if is_terrain || (is_water && !geometry_only) || rule.required {
                     item.blocker=Some("The current renderer consumes this layer. Disable its source first or include it explicitly.".into())
                 }
             } else if features || !(is_water || is_terrain) {
@@ -422,6 +428,8 @@ impl Session {
                 rule.mode == TransferMode::Omit
             }
         });
+        let water = scene.appearance.is_some_and(|a| a.water_visible)
+            && !crate::scene_glb::geometry_only(&resolved.profile.settings, scene.surface.layer);
         Ok(AuthorizedTransfer {
             guide_modes,
             resolved,
@@ -429,7 +437,7 @@ impl Session {
             scene_id: scene.id.to_string(),
             revision: expected_revision,
             generation: scene.surface.generation.clone(),
-            water: scene.appearance.is_some_and(|a| a.water_visible),
+            water,
         })
     }
 }
