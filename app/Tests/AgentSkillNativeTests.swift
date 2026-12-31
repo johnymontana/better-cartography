@@ -136,6 +136,7 @@ struct AgentSkillNativeTests {
         await model.apply()
         #expect(engine.revision() == revision + 1)
         #expect(manager.undoActionName == "Assistant: Reduce overlapping labels")
+        #expect(model.message?.contains("Measured glyph overlaps") == true)
         let after = try engine.projectJson()
         manager.undo(); #expect(try modelIgnoringRevision(engine) == modelIgnoringRevision(before))
         manager.redo(); #expect(try modelIgnoringRevision(engine) == modelIgnoringRevision(after))

@@ -53,6 +53,7 @@ public final class TurnContext: Sendable {
         var workflowStep: WorkflowRunStep?
         var issuedWorkflowAction = false
         var adviceOnly = false
+        var labelEvidence = false
         var constraintOnly = false
         var textFrameOnly = false
         var paintOnly = false
@@ -114,10 +115,16 @@ public final class TurnContext: Sendable {
             return
         }
         let style = StyleRequest(request.text)
+        let intent = SkillDiscovery.intent(request.text)
+        let overlap = PhaseRouter.isLabelOverlapRequest(request)
+        let keepPins = overlap && ["keep", "preserve", "leave", "without moving", "don't move"].contains(where: intent.contains)
+            && ["pins", "pinned", "manual", "hand-placed", "positions"].contains(where: intent.contains)
+        let diagnostics = SkillDiscovery.asksForLabelEvidence(intent) && !overlap
         if style.constraintOnly { state.withLock { $0.constraintOnly = true } }
         if style.textFrameOnly { state.withLock { $0.textFrameOnly = true } }
         state.withLock {
-            $0.adviceOnly = $0.adviceOnly || style.adviceOnly
+            $0.labelEvidence = $0.labelEvidence || diagnostics
+            $0.adviceOnly = $0.adviceOnly || style.adviceOnly || diagnostics || keepPins
             $0.paintOnly = $0.paintOnly || (style.emphasis && style.preserveLabels)
         }
         // Only a complete, bounded human setup can select this route. It
@@ -146,6 +153,7 @@ public final class TurnContext: Sendable {
     }
 
     var requiresAdviceOnly: Bool { state.withLock { $0.adviceOnly } }
+    var requiresLabelEvidence: Bool { state.withLock { $0.labelEvidence } }
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
     var requiresCatalogPlan: Bool { state.withLock { $0.catalogPlanRequired } }

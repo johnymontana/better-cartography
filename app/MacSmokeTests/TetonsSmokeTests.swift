@@ -281,6 +281,7 @@ struct Journey {
         window.setContentSize(NSSize(width: 1320, height: 1260))
         try await projectionSkill(sample, controller: controller, window: window)
         try await riverWeight(sample, controller: controller, window: window)
+        try await missingTown(sample, controller: controller, window: window)
         window.setContentSize(initialSize)
         try await colorKeys()
         try await colorProof()
@@ -732,6 +733,54 @@ struct Journey {
         XCTAssertGreaterThan(image.pixelsWide, 1100)
         XCTAssertGreaterThan(image.pixelsHigh, 1600)
         try log("\(name) for \(pageID) · \(image.pixelsWide) × \(image.pixelsHigh).")
+    }
+
+    func missingTown(_ document: MapDocument, controller: MapWindowController, window: NSWindow) async throws {
+        let engine = document.engine
+        let layer = try XCTUnwrap(document.state.layers.first { $0.name == "Towns" }).id
+        let pins = try engine.labelOverrides(layerId: layer)
+        let table = try engine.queryTable(layerId: layer, query: .init(offset: 0, limit: 10, sort: nil, filter: nil))
+        let feature = try XCTUnwrap(table.rows.first { row in !pins.contains { $0.featureId == row.featureId } }).featureId
+        let original = document.state.selectedLayerIDs
+        let previous = document.state.selectedLabel
+        defer { document.state.selectedLayerIDs = original; document.state.selectedLabel = previous }
+        guard document.performEngineEdit("Hide a town name", onError: { XCTFail(String(describing: $0)) }, { engine in
+            try engine.setLabelOverride(layerId: layer, featureId: feature,
+                labelOverride: .init(position: nil, rotationDeg: nil, hidden: true, text: nil))
+        }) else { throw Failure("Could not make the hidden label fixture") }
+        document.state.selectedLayerIDs = [layer]
+        document.state.selectedLabel = SelectedLabel(layerID: layer, featureID: feature)
+        let revision = engine.revision()
+        let library = try BundledAgentSkills.load(manifest: CapabilityManifest(json: engine.capabilitiesJson()))
+        let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "smoke/labels", revision: "pinned"),
+                                     runtime: "fake", weightsBytes: 0)
+        let provider = FakeModelProvider(model: FakeLanguageModel(script: [
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"label-review"}"#)])
+        ], capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
+                                              thermal: FakeThermalStateSource())
+        let backend = NativeAgentChatBackend(document: document, coordinator: coordinator, prepareProfile: { resources in
+            try await resources.ensureProvider(provider, role: .text)
+            return ModelProfile(id: "smoke", name: "Scripted smoke", text: identity.reference, vision: nil)
+        }, skillLibrary: library)
+        let chat = AgentChatModel(backend: backend)
+        defer { chat.invalidate(closing: true) }
+        chat.composer = "Why is this town missing?"
+        chat.submitComposer()
+        try await wait("Town label inspection") { !chat.busy }
+        XCTAssertEqual(chat.stage, .completed)
+        XCTAssertTrue(chat.rows.contains { $0.kind == .status && $0.text.contains("Feature \(feature) is deliberately hidden") })
+        XCTAssertEqual(engine.revision(), revision)
+        controller.showAssistant(nil)
+        document.chatModel.reload(conversationID: try XCTUnwrap(chat.conversationID))
+        try await wait("Reopen town label evidence") { !document.chatModel.loadingHistory }
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "missing-town")
+        document.undoManager?.undo()
+        try await wait("Undo the manual hide") { engine.revision() == revision + 1 }
+        XCTAssertEqual(try engine.labelOverrides(layerId: layer).count, pins.count)
+        try log("Measured the hidden town without changing the map. Undid the fixture hide.")
+        controller.showStyle(nil)
     }
 
     func riverWeight(_ document: MapDocument, controller: MapWindowController, window: NSWindow) async throws {

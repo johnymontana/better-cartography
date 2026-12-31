@@ -40,6 +40,16 @@
     "scope": "full"
   },
   {
+    "id": "label-review",
+    "purpose": "Diagnose missing, hidden, clipped or suppressed names and measured blockers in a view or frame.",
+    "positiveRequests": ["Why is this town missing?", "Why are these labels clipped?", "Which names were suppressed on this page?", "Check label placement at this scale."],
+    "contrastingRequests": ["Make the town labels larger.", "Fix overlapping labels.", "Why is this layer missing?", "Give rivers more presence and leave the town names where I put them"],
+    "inputRoles": ["vector-layer", "placed-label"],
+    "outputRoles": ["label-diagnostics"],
+    "inspectionTools": ["label.preview.render", "label.placed.list", "label.override.list", "layer.style.get", "view.scale.get", "host.selection.get", "table.page.query", "page.preflight.run"],
+    "scope": "full"
+  },
+  {
     "id": "compose-page",
     "purpose": "Fit the current map view on an A4 portrait or landscape page and reuse a suitable map frame at a verified scale.",
     "positiveRequests": ["Fit this map on an A4 portrait page", "Put my map on A4 landscape", "Create an A4 page with a map frame"],
