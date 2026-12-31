@@ -112,7 +112,7 @@ pub struct RecipeOutcome {
     pub job_id: JobId,
     pub group_id: String,
     /// The group's name: the recipe's, with " (partial)" when a role is
-    /// missing or failed.
+    /// missing, failed or delivered with limited coverage.
     pub group_name: String,
     pub partial: bool,
     /// In role order.
@@ -735,7 +735,11 @@ impl Session {
             drop(completed);
             return job.finish(Err(error), Vec::new(), None);
         }
-        let partial = !failed.is_empty() || plan.roles.iter().any(|r| r.missing.is_some());
+        let partial = !failed.is_empty()
+            || plan.roles.iter().any(|r| r.missing.is_some())
+            || completed
+                .iter()
+                .any(|(_, r)| r.snapshot.completeness != carto_catalog::Completeness::Complete);
         let group_name = if partial {
             format!("{} (partial)", plan.group_name)
         } else {
@@ -1018,6 +1022,13 @@ impl RecipeSnapshot {
             let result = chained
                 .and_then(|()| prepare_role(&job, Some(&role), capture, &options))
                 .and_then(|prepared| {
+                    // Terrain can legitimately return an incomplete set of cells.
+                    // A grouped Add needs explicit consent to keep that subset.
+                    if !plan.keep_completed && prepared.snapshot.completeness != carto_catalog::Completeness::Complete {
+                        return Err(AcquisitionFailure::Verify {
+                            reason: "Incomplete coverage. Review the group and choose Keep completed layers to accept a subset.".into(),
+                        }.into());
+                    }
                     // The role's layer is staged for the group: its
                     // `add_layer`, reported in order (published at add_group).
                     if let Some(hook) = &options.stage_hook {

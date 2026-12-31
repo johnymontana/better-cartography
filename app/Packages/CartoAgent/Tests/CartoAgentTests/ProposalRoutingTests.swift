@@ -1279,6 +1279,29 @@ struct ProposalRoutingTests {
         #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Export hiking basemap as PDF")))
     }
 
+    @Test func copiedBasemapChecksKeepTheApprovedPlanAndJob() throws {
+        let plan = String(repeating: "3e", count: 32)
+        let job = UUID().uuidString.lowercased()
+        for preset in ["tetons", "hiking", "world-reference", "regional-editorial", "urban-context"] {
+            let check = try #require(CatalogRecipeCheck(recipeID: preset, planID: plan, jobID: job))
+            #expect(CatalogRecipeCheck(prompt: check.prompt) == check)
+            #expect(PhaseRouter.prefersCatalogAssistant(check.prompt))
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: check.prompt)).map(\.name)
+            #expect(names.contains("catalog_recipe_get") && !names.contains("catalog_recipe_run"))
+            let inspect = try #require(bridge.router.ranking.catalog.manifest.row(id: "catalog.recipe.get"))
+            let args = #"{"recipe_id":"\#(preset)","recipe_plan_id":"\#(plan)","job_id":"\#(job)"}"#
+            #expect(bridge.turn.collaborationRefusal(row: inspect, argumentsJSON: args) == nil)
+            for wrong in [#"{"recipe_id":"\#(preset)"}"#, args.replacingOccurrences(of: plan, with: "other"),
+                          args.replacingOccurrences(of: job, with: UUID().uuidString.lowercased())] {
+                #expect(bridge.turn.collaborationRefusal(row: inspect, argumentsJSON: wrong)?.tag == "denied")
+            }
+        }
+        #expect(CatalogRecipeCheck(recipeID: "hiking\nAdd", planID: plan, jobID: job) == nil)
+        #expect(CatalogRecipeCheck(recipeID: "hiking", planID: String(repeating: "z", count: 64), jobID: job) == nil)
+        #expect(CatalogRecipeCheck(recipeID: "hiking", planID: plan, jobID: job + "\nAdd") == nil)
+    }
+
     @Test func pausedBasemapRetainsTransferTools() throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         let request = RoutingRequest(text: "Check my paused hiking basemap download")
