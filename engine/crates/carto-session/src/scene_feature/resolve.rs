@@ -188,7 +188,8 @@ impl Source {
         )?;
         let compile =
             |rule| style_query::compile_representation(rule, &source, &params, edits.as_ref());
-        let base = compile(&style_query::probe_rule(None, None));
+        let geometry_rule = style_query::probe_rule(None, None);
+        let base = compile(&geometry_rule);
         let row = db
             .query_styled(&base)?
             .pop()
