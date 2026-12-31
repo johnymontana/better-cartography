@@ -495,6 +495,7 @@ struct Journey {
         // Wait for the resized terrain preview before allocating export tiles.
         try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
         try await reviewBrief(reopened)
+        try await reviewContours()
         try await reviewScaleRepresentations()
         try await reviewImageExport()
         try await reviewDisplayProjection()
@@ -1481,6 +1482,50 @@ struct Journey {
         let request = try XCTUnwrap(chat.toolReview, chat.unavailable ?? chat.activity)
         XCTAssertEqual(request.kind.rawValue, skill)
         return (chat, window, request)
+    }
+
+    func reviewContours() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let file = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../testdata/catalog-fixtures/raster/dem-4269-1as.tif").standardized
+        let intake = GuidedTerrainReview(document: document, file: file)
+        await intake.inspect()?.value
+        intake.processingCRS = "EPSG:26914"
+        intake.resolution = "30"
+        intake.confirmed = true
+        await intake.prepare()?.value
+        await intake.add()?.value
+        let source = try XCTUnwrap(document.state.selectedLayerID, intake.problem ?? "Missing ramp")
+        let engine = document.engine
+        let extent = try XCTUnwrap(engine.dataExtent())
+        try engine.setViewExtent(extent: extent)
+        document.state.refresh(from: engine)
+        let revision = engine.revision()
+        let (chat, window, _) = try await prepareMapTool(document,
+            goal: "Add 20 m contours with each fifth line emphasized", skill: "contours")
+        let review = try XCTUnwrap(chat.contourReview)
+        await review.prepare(document: document, chat: chat)
+        let count = try XCTUnwrap(review.stage.featureCount, review.message ?? review.stage.message ?? "No contours")
+        XCTAssertGreaterThan(count, 0)
+        XCTAssertEqual(review.plan?.indexInterval, 100)
+        XCTAssertEqual(engine.revision(), revision)
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "contours-ready")
+        XCTAssertTrue(review.add(document: document, chat: chat))
+        XCTAssertFalse(review.add(document: document, chat: chat))
+        let id = try XCTUnwrap(review.resultID)
+        let lineage = try XCTUnwrap(engine.terrainVectorLineage(layerId: id))
+        XCTAssertEqual(lineage.sourceLayerId, source)
+        XCTAssertEqual(lineage.featureCount, count)
+        XCTAssertEqual(engine.revision(), revision + 1)
+        XCTAssertTrue(review.message?.contains("contours verified") == true, review.message ?? "")
+        let index = try engine.queryTable(layerId: id, query: .init(offset: 0, limit: 1, sort: nil,
+            filter: "is_index AND elevation_m = 1600"))
+        XCTAssertGreaterThan(index.total, 0)
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "contours-hierarchy")
+        try log("Verified 20 m contour elevations, 100 m index frequency, source lineage and line weights.")
     }
 
     func reviewScaleRepresentations() async throws {

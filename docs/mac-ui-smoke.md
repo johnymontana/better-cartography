@@ -96,6 +96,9 @@ Run this separately from other Xcode builds in the same worktree.
   terrain layer removed. Capture `visitor-plan.png` and
   `visitor-plan-needs-elevation.png`. Verify that only the copy needs
   elevation and that neither plan edits the document.
+- Prepare the synthetic 1-arc-second DEM and ask for 20 m contours. Inspect
+  `contours-ready.png` and `contours-hierarchy.png`. Check the 1,600 m index
+  contour, the source lineage and the two stroke weights after Add.
 - Ask for an overview at 0.3 mm and 1∶10,000 on the projected shared seam.
   Compare `coverage-detail.png` and `coverage-overview.png`, verify 18 and 10
   vertices, protect west, reject an overlap and export the original coordinates.

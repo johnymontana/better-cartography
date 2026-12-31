@@ -44,6 +44,38 @@ struct GuidedTerrainReviewTests {
         #expect(try AgentImportReview.terrainDetail(id, engine: document.engine).contains("international feet"))
     }
 
+    @Test func footGridKeepsRequestedIndexUnitsAndPhysicalMetres() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let dem = GuidedTerrainReview(document: document, file: source("dem-3857-ft.tif"))
+        await dem.inspect()?.value
+        // Keep the 8×8 fixture aligned. At 250 m in UTM, cubic resampling leaves
+        // no complete 2×2 block of valid samples for marching squares.
+        dem.processingCRS = "EPSG:3857"
+        dem.resolution = "250"
+        dem.confirmed = true
+        await dem.prepare()?.value
+        await dem.add()?.value
+        let sourceID = try #require(document.state.selectedLayerID)
+        let plan = try #require(ContourPlan("generate 10 ft contours with every fifth line emphasized"))
+        let run = TerrainVectorRecipeRun()
+        await run.run(.contours(plan.options(sourceID)), in: document)?.value
+        let count = try #require(run.featureCount)
+        try #require(count > 0)
+        #expect(run.add(to: document, name: "Feet", action: "Generate Contours"))
+        let target = try #require(document.state.selectedLayerID)
+        let settings = try document.engine.contourSourceInfo(layerId: target)
+        #expect(settings.feet && settings.indexEvery == 5 && settings.interval == 10)
+        let intermediate = try document.engine.queryTable(layerId: target, query: .init(offset: 0, limit: 1,
+            sort: nil, filter: "NOT is_index AND abs(display_elevation - 1040) < 0.001"))
+        let index = try document.engine.queryTable(layerId: target, query: .init(offset: 0, limit: 1,
+            sort: nil, filter: "is_index AND abs(display_elevation - 1050) < 0.001"))
+        #expect(intermediate.total > 0 && index.total > 0)
+        let checked = try document.engine.queryTable(layerId: target, query: .init(offset: 0, limit: 1,
+            sort: nil, filter: "abs(elevation_m - display_elevation * 0.3048) < 0.001"))
+        #expect(checked.total == Int64(count))
+    }
+
     @Test func nodataIsMissingAndAChangedSourceDoesNotPublish() async throws {
         let document = MapDocument()
         defer { document.close() }
