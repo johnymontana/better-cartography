@@ -836,6 +836,7 @@ struct CatalogSourceSnapshot: Codable, Equatable, Sendable {
         var plan: CatalogOgcImageryPlan
         var missingTiles: [String]
     }
+    var imagery: CatalogImageryDelivered?
     var ogcImagery: Display?
     var overture: CatalogOvertureSubset?
     var datasetId: String

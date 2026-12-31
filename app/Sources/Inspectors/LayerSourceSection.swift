@@ -183,6 +183,24 @@ enum LayerSourceText {
             rows.append(("Edition review", review.message))
             rows.append(("Checked", CatalogText.date(review.checkedOn)))
         }
+        // The saved order is the mosaic order, independent of the discovery ranking.
+        if let imagery = s.imagery, s.datasetId == CatalogStac.sentinelC1ID || s.datasetId == CatalogStac.landsatID {
+            for (index, scene) in imagery.scenes.enumerated() {
+                let date = scene.datetime.map { CatalogText.date(String($0.prefix(10))) } ?? "Date unknown"
+                var details = [scene.itemId, date]
+                if s.datasetId == CatalogStac.sentinelC1ID {
+                    if let mask = scene.coverage, mask.sceneId == scene.itemId, mask.assetKey == "scl",
+                       let percent = mask.clearPercent, (0...100).contains(percent) {
+                        details.append("\(percent.formatted(.number.precision(.fractionLength(0...1))))% locally clear")
+                    } else {
+                        details.append("Local coverage unknown")
+                    }
+                } else if let pixels = scene.landsat?.validPixels {
+                    details.append("\(CatalogText.count(pixels)) valid \(pixels == 1 ? "pixel" : "pixels") contributed")
+                }
+                rows.append(("Scene \(index + 1)", details.joined(separator: " · ")))
+            }
+        }
         if let delivery = s.ogcImagery {
             let plan = delivery.plan
             rows.append(("Display", "\(plan.kind.uppercased()) \(plan.version) · \(plan.layer)"))

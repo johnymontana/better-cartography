@@ -118,6 +118,8 @@ struct CatalogSceneAsset: Codable, Equatable, Sendable {
 /// Exact evidence for one reviewed classification mask. Scene-level cloud
 /// cover never fills an unknown local value.
 struct CatalogClearCoverage: Codable, Equatable, Sendable {
+    let sceneId: String?
+    let assetKey: String?
     let clearPercent: Double?
     let inside: UInt64
     let observed: UInt64
@@ -241,6 +243,7 @@ struct CatalogImageryDelivered: Codable, Equatable, Sendable {
         var itemId: String
         var datetime: String?
         var cloudCover: Double?
+        var coverage: CatalogClearCoverage?
         var landsat: CatalogLandsatLineage?
     }
     var scenes: [Scene]
@@ -253,6 +256,7 @@ struct CatalogImageryDelivered: Codable, Equatable, Sendable {
 
 /// Presentation of a STAC dataset (#347).
 enum CatalogStac {
+    static let sentinelC1ID = "stac.sentinel-2-c1-l2a-a7f9cdcd"
     static let landsatID = "stac.landsat-c2-l2-4f81f7d4"
     static let landsatProfile = "landsat-aws"
     /// Whether `datasetId` is a STAC dataset (`stac.<product>`).

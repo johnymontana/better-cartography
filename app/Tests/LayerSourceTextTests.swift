@@ -15,6 +15,51 @@ struct LayerSourceTextTests {
         try CatalogJSON.decode(CatalogLayerSourceReport.self, from: text)
     }
 
+    private func sceneRows(_ dataset: String, _ scenes: String) throws -> [(String, String)] {
+        let imagery = #"""
+        "dataset_id":"\#(dataset)","imagery":{"scenes":[\#(scenes)],"priority":"least_cloud",
+        "rule":"first valid pixel","stretch":{"kind":"fixed","min":0,"max":0.3},
+        "stretch_applied":[[0,0.3],[0,0.3],[0,0.3]],"materialisation":"aoi_window",
+        "grid":{"crs":"EPSG:32632","resolution_m":10,"origin":[571000,5540000],"width":2,"height":2,
+        "lonlat":{"west":10,"south":50,"east":10.1,"north":50.08}}}
+        """#
+        let json = Self.reportJSON.replacingOccurrences(of: #""dataset_id":"fixture.places""#, with: imagery)
+        return LayerSourceText.rows(try report(json)).filter { $0.0.hasPrefix("Scene ") }
+    }
+
+    @Test func sentinelReceiptKeepsMosaicOrderAndOnlyUsesTheScenesOwnMask() throws {
+        let scenes = #"""
+        {"item_id":"S2B_later","collection":"sentinel-2-c1-l2a","datetime":"2026-07-21T18:20:00Z",
+         "cloud_cover":80,"coverage":{"scene_id":"S2B_later","asset_key":"scl","area_key":"area",
+         "etag":"tag","bytes_read":32,"inside":4,"observed":3,"clear":3,"clear_percent":75},
+         "assets":[{"key":"scl","role":"info","href":"https://example.invalid/private","band_index":1}]},
+        {"item_id":"S2A_earlier","collection":"sentinel-2-c1-l2a","datetime":"2026-07-05T18:20:00Z",
+         "cloud_cover":0,"assets":[]}
+        """#
+        let rows = try sceneRows(CatalogStac.sentinelC1ID, scenes)
+        #expect(rows.map(\.0) == ["Scene 1", "Scene 2"])
+        #expect(rows.map(\.1) == [
+            "S2B_later · \(CatalogText.date("2026-07-21")) · 75% locally clear",
+            "S2A_earlier · \(CatalogText.date("2026-07-05")) · Local coverage unknown",
+        ])
+        let changed = scenes.replacingOccurrences(of: #""scene_id":"S2B_later""#, with: #""scene_id":"S2A_earlier""#)
+        let mismatched = try sceneRows(CatalogStac.sentinelC1ID, changed)
+        #expect(mismatched.first?.1.hasSuffix("Local coverage unknown") == true)
+    }
+
+    @Test func landsatReceiptDistinguishesContributionFromLocalClearCoverage() throws {
+        let rows = try sceneRows(CatalogStac.landsatID, #"""
+        {"item_id":"LC09_01","collection":"landsat-c2-l2","datetime":"2026-07-03T16:29:00Z",
+         "assets":[],"landsat":{"platform":"landsat-9","product_id":"LC09_L2SP","level":"L2SP",
+         "processed":"2026-07-05","footprint":[[10,50],[11,50],[11,51],[10,50]],"valid_pixels":0}},
+        {"item_id":"LC08_02","collection":"landsat-c2-l2","datetime":null,"assets":[]}
+        """#)
+        #expect(rows.map(\.1) == [
+            "LC09_01 · \(CatalogText.date("2026-07-03")) · 0 valid pixels contributed",
+            "LC08_02 · Date unknown",
+        ])
+    }
+
     @Test func theReportDecodesAndShowsReleaseAreaAndLicence() throws {
         let r = try report()
         #expect(r.layerName == "Fixture Places")

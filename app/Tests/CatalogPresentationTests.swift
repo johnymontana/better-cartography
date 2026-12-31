@@ -41,7 +41,7 @@ struct CatalogPresentationTests {
         defer { document.close() }
         let engine = document.engine
         let before = engine.revision()
-        let id = "stac.sentinel-2-c1-l2a-a7f9cdcd"
+        let id = CatalogStac.sentinelC1ID
         let july = "2026-07-01T00:00:00Z/2026-07-31T23:59:59Z"
         let metadata = #"""
         {"dataset_id":"\#(id)","search_id":"July","requests":2,"candidates":[
@@ -51,7 +51,24 @@ struct CatalogPresentationTests {
            "assets":[{"key":"scl","role":"info","href":"https://example.invalid/later/SCL.tif"}]},
           {"item_id":"missing","cloud_cover":0}]}
         """#
-        let client = RecordingCatalogClient(engine: engine, sceneReply: metadata)
+        let client = RecordingCatalogClient(engine: engine, sceneReply: metadata, pixelReply: { request in
+            let fields: String
+            switch (request.itemId, request.purpose) {
+            case ("earlier", .mask):
+                fields = #""coverage":{"observed":4,"inside":4,"clear":1,"clear_percent":25}"#
+            case ("later", .mask):
+                fields = #""coverage":{"observed":4,"inside":4,"clear":3,"clear_percent":75}"#
+            case ("later", .preview):
+                // The two RGBA samples from sentinel_c1_preview_uses_export_scaling_before_stretch.
+                fields = #"""
+                "preview_png":"iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAD0lEQVR4nGMIZVj1nwEIAAuoAf9S7KHMAAAAAElFTkSuQmCC",
+                "band_ranges":[[0.1,0.1],[0,0],[0.2,0.2]]
+                """#
+            default:
+                throw EngineError.Failed(message: "Unexpected scene or pixel request.")
+            }
+            return #"{"request":\#(try CatalogJSON.encodeText(request)),"bytes_read":32,\#(fields)}"#
+        })
         let launcher = RecordingLauncher()
         let model = CatalogSearchModel(document: document, client: client, launcher: launcher)
         model.select(id)
@@ -64,27 +81,23 @@ struct CatalogPresentationTests {
         let search = try #require(model.sceneSearch)
         #expect(search.candidates.allSatisfy { $0.coverage == nil })
         let token = try #require(search.searchId)
-        func read(_ item: String, _ purpose: CatalogScenePurpose, _ fields: String) throws -> CatalogSceneReadResult {
-            let request = CatalogSceneRead(searchId: token, itemId: item, purpose: purpose, area: model.areaKind)
-            let text = #"{"request":\#(try CatalogJSON.encodeText(request)),"bytes_read":32,\#(fields)}"#
-            let reply = try CatalogJSON.decode(CatalogSceneReadResult.self, from: text)
-            #expect(reply.request == request)
-            return reply
+        #expect(client.pixelRequests.isEmpty)
+        let reads = [
+            CatalogSceneRead(searchId: token, itemId: "earlier", purpose: .mask, area: model.areaKind),
+            CatalogSceneRead(searchId: token, itemId: "later", purpose: .mask, area: model.areaKind),
+            CatalogSceneRead(searchId: token, itemId: "later", purpose: .preview, area: model.areaKind)
+        ]
+        for request in reads {
+            model.readScene(request)
+            await model.settle()
+            #expect(model.sceneSearchError == nil)
         }
-        var earlier = try #require(search.candidates.first { $0.itemId == "earlier" })
-        var later = try #require(search.candidates.first { $0.itemId == "later" })
-        let missing = try #require(search.candidates.first { $0.itemId == "missing" })
-        earlier.coverage = try read(earlier.itemId, .mask,
-            #""coverage":{"observed":4,"inside":4,"clear":1,"clear_percent":25}"#).coverage
-        later.coverage = try read(later.itemId, .mask,
-            #""coverage":{"observed":4,"inside":4,"clear":3,"clear_percent":75}"#).coverage
-        let rows = [earlier, later, missing]
-        #expect(rows.map { $0.coverage?.clearPercent } == [25, 75, nil])
-        // The two RGBA samples from sentinel_c1_preview_uses_export_scaling_before_stretch.
-        let preview = try read(later.itemId, .preview, #"""
-        "preview_png":"iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAD0lEQVR4nGMIZVj1nwEIAAuoAf9S7KHMAAAAAElFTkSuQmCC",
-        "band_ranges":[[0.1,0.1],[0,0],[0.2,0.2]]
-        """#)
+        #expect(client.pixelRequests == reads)
+        let rows = try #require(model.sceneSearch?.candidates)
+        #expect(rows.map(\.itemId) == ["later", "earlier", "missing"])
+        #expect(rows.map { $0.coverage?.clearPercent } == [75, 25, nil])
+        let later = try #require(rows.first)
+        let preview = try #require(model.scenePreviews[later.itemId])
         let png = try #require(preview.previewPng)
         let bytes = try #require(Data(base64Encoded: png))
         let image = try #require(NSBitmapImageRep(data: bytes))
@@ -102,13 +115,17 @@ struct CatalogPresentationTests {
         let masks = try render(review(nil), width: 420, name: "sentinel-mask-fixture")
         let styled = try render(review(preview), width: 420, name: "sentinel-rgb-fixture")
         #expect(styled.bounds.height > masks.bounds.height)
-        #expect(!model.canAdd && model.scenePreviews.isEmpty)
+        #expect(!model.canAdd && model.scenePreviews.count == 1)
         model.setStretch(.fixed(min: 0, max: 0.3))
         model.setScenes([later.itemId])
         await model.settle()
         let imagery = try #require(model.plan?.serviceOptions?.imagery)
         #expect(imagery.datetime == july && imagery.scenes == [later.itemId])
         #expect(imagery.stretch == .fixed(min: 0, max: 0.3))
+        model.findScenes()
+        model.cancelSceneSearch()
+        await model.settle()
+        #expect(!model.canAdd && model.scenePreviews.isEmpty && client.pixelRequests == reads)
         #expect(try engine.catalogSceneEvidence(offset: 0).contains(#""scenes":[]"#))
         #expect(launcher.planIds.isEmpty && engine.jobList().isEmpty && engine.revision() == before)
     }
