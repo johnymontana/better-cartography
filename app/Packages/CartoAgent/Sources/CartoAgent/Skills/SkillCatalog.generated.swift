@@ -63,6 +63,16 @@ extension SkillCatalog {
             inspectionTools: ["host.selection.get", "layer.tree.list", "data.layer.describe", "data.geometry.check", "data.derived.describe", "data.derived.preview"],
             scope: .full),
         Entry(
+            identity: SkillIdentity(id: "study-area-overlay", version: "1",
+                sha256: "df22879bea3a44a5d8b55fc7b644db1ea9d18a81e816f6ef865baed84bf07b56"),
+            purpose: "Cut geometry with a combined polygon mask, subtract a mask or retain attributes for each matching pair.",
+            positiveRequests: ["Keep trail segments in parks", "Also keep each park’s name", "Subtract the mask from my routes"],
+            contrastingRequests: ["Keep whole trails that touch a park", "Zoom to the park", "Clip the map frame"],
+            inputRoles: ["vector-layer", "polygon-mask"],
+            outputRoles: ["overlay-review"],
+            inspectionTools: ["host.selection.get", "layer.tree.list", "data.layer.describe", "data.projection.describe", "data.derived.describe", "data.derived.preview"],
+            scope: .full),
+        Entry(
             identity: SkillIdentity(id: "map-diagnostics", version: "1",
                 sha256: "17a1c2f7b3efeeff92a040479e0b5d9a76b6a5abcaaa24dc5dc627f04a8788e9"),
             purpose: "Explain a missing layer using the live view, parent visibility, scale, source coverage and rendering evidence.",

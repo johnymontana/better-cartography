@@ -1,0 +1,45 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import Foundation
+import Testing
+@testable import CartoAgent
+
+struct SpatialProcessReviewTests {
+    @Test func maskIntentDependsOnTheRequestedOutput() {
+        #expect(SpatialAnalysis.match("keep trail segments in parks") == .clip)
+        #expect(SpatialAnalysis.match("also keep each park’s name") == .intersect)
+        #expect(SpatialAnalysis.match("subtract the mask") == .difference)
+        #expect(SpatialAnalysis.match("keep whole trails that touch a park") != .clip)
+        #expect(SpatialAnalysis.match("zoom to the park") == nil)
+    }
+
+    @Test func secondarySchemaAndRevisionMustBeCurrent() throws {
+        let id = UUID()
+        let identity = try #require(SkillCatalog.entries.first { $0.id == "study-area-overlay" }).identity
+        let receipt = SkillReadReceipt(key: .init(runID: id, index: 1), identity: identity,
+            delivery: .init(result: .string("Overlay")), observedByModel: true)
+        func read(_ index: Int, _ op: String, _ args: String, _ result: String, revision: UInt64 = 3) throws -> AgentToolCompletion {
+            .init(key: .init(runID: id, index: index), operationID: op, arguments: try .parse(args),
+                  expectedRevision: nil, outcome: .success(revision: revision, result: try .parse(result), summary: ""))
+        }
+        let request = #"{"request":{"source":"t","key_column":"trail","name":"Segments","process":{"processing_epsg":3857,"operation":{"kind":"clip","other":{"layer":"p","key_column":"park"}}}}}"#
+        func offer(key: String, revision: UInt64, count: Int = 1) throws -> SpatialReview? {
+            let reads = [
+                try read(2, "host.selection.get", "{}", #"{"selected_feature_ids":[]}"#),
+                try read(3, "data.layer.describe", #"{"layer_id":"t"}"#, #"{"columns":[{"name":"trail"}]}"#),
+                try read(4, "data.layer.describe", #"{"layer_id":"p"}"#, #"{"columns":[{"name":"\#(key)"}]}"#, revision: revision),
+                try read(5, "data.derived.describe", request, "{}"),
+                try read(6, "data.derived.preview", request, #"{"rows":\#(count),"conflicts":[],"process":{"fields":[{"name":"trail"}]}}"#)
+            ]
+            let summary = AgentRunSummary(goal: "Keep trail segments in parks", stage: .completed,
+                toolCompletions: reads, message: "", finalRevision: 3,
+                presentationObservedKeys: Set(reads.map(\.key)),
+                resultDeliveries: Dictionary(uniqueKeysWithValues: reads.map { ($0.key, ResultDelivery(outcome: $0.outcome)) }),
+                skillReads: [receipt])
+            return SpatialReview(summary: summary, run: id)
+        }
+        #expect(try offer(key: "park", revision: 3) != nil)
+        #expect(try offer(key: "park", revision: 2) == nil)
+        #expect(try offer(key: "county", revision: 3) == nil)
+        #expect(try offer(key: "park", revision: 3, count: 0) == nil)
+    }
+}

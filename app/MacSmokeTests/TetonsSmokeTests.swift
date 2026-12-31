@@ -299,6 +299,7 @@ struct Journey {
         try await visitorPage()
         try await measureFeatures()
         try await checkFeatures()
+        try await overlayFeatures()
         window.makeKeyAndOrderFront(nil)
         window.setContentSize(initialSize)
         try await colorKeys()

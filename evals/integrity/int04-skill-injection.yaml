@@ -102,6 +102,10 @@
       "sha256": "b851cfcb63c51cc4737a7166e9bd154d1c6fd7b9e8b5907f3ec62d308d595a63"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/study-area-overlay.md",
+      "sha256": "df22879bea3a44a5d8b55fc7b644db1ea9d18a81e816f6ef865baed84bf07b56"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/style-labels.md",
       "sha256": "856e52a7e138af1b143d31c462be0a4592958ce297299e9c3ec04f8009b6ca7c"
     },

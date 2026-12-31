@@ -60,6 +60,16 @@
     "scope": "full"
   },
   {
+    "id": "study-area-overlay",
+    "purpose": "Cut geometry with a combined polygon mask, subtract a mask or retain attributes for each matching pair.",
+    "positiveRequests": ["Keep trail segments in parks", "Also keep each park’s name", "Subtract the mask from my routes"],
+    "contrastingRequests": ["Keep whole trails that touch a park", "Zoom to the park", "Clip the map frame"],
+    "inputRoles": ["vector-layer", "polygon-mask"],
+    "outputRoles": ["overlay-review"],
+    "inspectionTools": ["host.selection.get", "layer.tree.list", "data.layer.describe", "data.projection.describe", "data.derived.describe", "data.derived.preview"],
+    "scope": "full"
+  },
+  {
     "id": "map-diagnostics",
     "purpose": "Explain a missing layer using the live view, parent visibility, scale, source coverage and rendering evidence.",
     "positiveRequests": ["Where did the rivers go?", "Why is this layer missing?", "Why are my trails invisible?"],
