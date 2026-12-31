@@ -46,7 +46,7 @@ states = ("publication-local",) if installed else (
               "table-filter", "table-clear", "symbol-refusal", "symbol-passes", "scope-name", "scope-selected",
               "calculate", "join-duplicate", "join-review")
 if not installed:
-    scene_states = ("scene-create", "scene-summary", "scene-preview", "scene-appearance", "scene-orbit")
+    scene_states = ("scene-create", "scene-summary", "scene-preview", "scene-appearance", "scene-orbit", "scene-detail", "scene-focus")
     states = scene_states if scenes else states + scene_states
 for state in states:
     path = root / f"studio-{state}.png"

@@ -73,31 +73,36 @@ extension StudioSmokeTests {
             return try XCTUnwrap(surface.result, surface.error ?? "No verified terrain")
         }
         @MainActor func render(_ doc: MapDocument, _ grid: SceneSurfaceRead, _ camera: SceneCamera? = nil,
-                    saveImage: Bool = false) async throws -> ScenePreviewRead {
+                    saveImage: Bool = false) async throws -> (frame: ScenePreviewRead, centre: ScenePoint) {
             let preview = StudioPreviewModel()
             let revision = doc.engine.revision()
             await preview.render(grid, document: doc, revision: revision, camera: camera)?.value
             let frame = try XCTUnwrap(preview.frame, preview.notice ?? "No projected scene")
             XCTAssertEqual(preview.displayedRevision, revision)
-            XCTAssertNotNil(frame.pick(x: 480, y: 320), "Expected terrain at the centre of the Tetons frame")
+            let image = try XCTUnwrap(preview.image)
+            let centre = try XCTUnwrap(frame.pick(x: UInt32(image.width / 2), y: UInt32(image.height / 2)),
+                                       "Expected terrain at the centre of the Tetons frame")
             if saveImage {
-                let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(preview.image))
+                let bitmap = NSBitmapImageRep(cgImage: image)
                 let bytes = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
                 try bytes.write(to: sample.output.appending(path: "studio-scene-preview.png"), options: .withoutOverwriting)
             }
-            return frame
+            return (frame, centre)
         }
 
         let initial = document.engine.revision()
         let terrain = try await read(document)
         let coverage = terrain.coverage(tint: false)
         XCTAssertGreaterThan(coverage.validCount, 0)
-        let fitted = try await render(document, terrain)
-        let camera = try fitted.navigate(panRight: 0, panDown: 0, orbitDeg: 20, pitchDeg: 5, zoom: 1.1)
-        XCTAssertEqual(camera.headingDeg, 20)
-        XCTAssertEqual(camera.depressionDeg, 30)
-        XCTAssertLessThan(camera.widthM, fitted.camera().widthM)
-        let rotated = try await render(document, terrain, camera)
+        let camera: SceneCamera
+        do {
+            let fitted = try await render(document, terrain).frame
+            camera = try fitted.navigate(panRight: 0, panDown: 0, orbitDeg: 20, pitchDeg: 5, zoom: 1.1)
+            XCTAssertEqual(camera.headingDeg, 20)
+            XCTAssertEqual(camera.depressionDeg, 30)
+            XCTAssertLessThan(camera.widthM, fitted.camera().widthM)
+        }
+        let rotated = try await render(document, terrain, camera).centre
         XCTAssertEqual(document.engine.revision(), initial)
 
         let owner = document.engine.documentLifecycleControl()
@@ -127,8 +132,8 @@ extension StudioSmokeTests {
         XCTAssertNotEqual(passes.landAlbedoRgba, passes.albedoRgba)
         XCTAssertNotEqual(passes.shadedRgba, passes.albedoRgba)
         XCTAssertEqual(styled.coverage(tint: false).generation, coverage.generation)
-        let colored = try await render(document, styled, camera, saveImage: true)
-        XCTAssertEqual(colored.pick(x: 480, y: 320)?.heightM, rotated.pick(x: 480, y: 320)?.heightM)
+        let colored = try await render(document, styled, camera, saveImage: true).centre
+        XCTAssertEqual(colored.heightM, rotated.heightM)
         try await sample.settle()
         try await sample.capture("scene-appearance")
 
@@ -144,6 +149,7 @@ extension StudioSmokeTests {
         XCTAssertEqual(live.camera?.headingDeg, camera.headingDeg)
         XCTAssertEqual(live.camera?.depressionDeg, camera.depressionDeg)
         try await sample.capture("scene-orbit")
+        try await checkSceneRefinement(sample, live, styled, camera)
         model.viewing = false
         try await sample.settle()
 
@@ -198,9 +204,81 @@ extension StudioSmokeTests {
         XCTAssertEqual(appearance.waterLayerId, lakes.layerId)
         let reread = try await read(map)
         XCTAssertEqual(reread.appearanceTextures()?.waterMask, passes.waterMask)
-        let recalled = try await render(map, reread, saved.pose.camera)
+        let recalled = try await render(map, reread, saved.pose.camera).frame
         XCTAssertEqual(recalled.camera().depressionDeg, camera.depressionDeg)
         XCTAssertEqual(map.engine.pageList(), "[]")
         XCTAssertFalse(map.isDocumentEdited)
+    }
+
+    @MainActor
+    private func checkSceneRefinement(_ sample: StudioSample, _ live: StudioPreviewModel,
+                                     _ terrain: SceneSurfaceRead, _ initial: SceneCamera) async throws {
+        let doc = sample.document
+        let revision = doc.engine.revision()
+        let coverage = terrain.coverage(tint: false)
+        XCTAssertGreaterThan(coverage.stride, 1)
+        let native = coverage.resolutionM
+        let overview = native * Double(coverage.stride)
+        let centre = try XCTUnwrap(terrain.sample(x: coverage.width / 2, y: coverage.height / 2))
+        var camera = initial
+        camera.targetEM = centre.eastingM
+        camera.targetNM = centre.northingM
+        camera.targetHM = Double(try XCTUnwrap(centre.elevationM))
+        camera.headingDeg = 0
+        camera.depressionDeg = 90
+        camera.widthM = native * 160
+
+        weak var cached: SceneSurfaceRead?
+        @MainActor func check(_ label: String, drag: Bool = false, reuse: Bool = false) async throws {
+            let before = live.frame
+            let start = ContinuousClock.now
+            await live.render(terrain, document: doc, revision: revision, camera: camera,
+                              debounce: drag) { grid, pose, patch, control in
+                if drag {
+                    XCTAssertNil(patch)
+                } else {
+                    XCTAssertNotNil(patch)
+                    if reuse { XCTAssertTrue(cached === patch) }
+                    cached = patch
+                }
+                return try await StudioPreviewModel.project(grid, pose, patch, control)
+            }?.value
+            let elapsed = start.duration(to: .now)
+            let frame = try XCTUnwrap(live.frame)
+            XCTAssertFalse(frame === before, live.notice ?? "No replacement preview")
+            XCTAssertEqual(frame.camera(), camera)
+            let info = frame.image()
+            XCTAssertNotNil(frame.pick(x: info.width / 2, y: info.height / 2))
+            let mixed = !drag && camera.depressionDeg < 90
+            XCTAssertEqual(info.spacingM, mixed || drag ? overview : native)
+            XCTAssertEqual(info.focusSpacingM, mixed ? native : nil)
+            XCTAssertEqual(live.backend.contains("m focus"), mixed)
+            print("Studio scene", label, "\(info.width)×\(info.height)", elapsed, live.backend)
+        }
+
+        try await check("native overhead")
+        try await sample.capture("scene-detail")
+        camera.depressionDeg = 25
+        try await check("first mixed read")
+        try await sample.capture("scene-focus")
+        for run in 1...10 {
+            camera.headingDeg += 2
+            try await check("drag \(run)", drag: true)
+            try await check("cached mixed \(run)", reuse: true)
+        }
+        let displayed = live.frame
+        camera.headingDeg += 2
+        await live.render(terrain, document: doc, revision: revision, camera: camera) { grid, pose, patch, control in
+            let late = try await StudioPreviewModel.project(grid, pose, patch, control)
+            let start = ContinuousClock.now
+            live.stop()
+            print("Studio scene Stop before delivery", start.duration(to: .now))
+            XCTAssertTrue(control.isCancelled())
+            return late
+        }?.value
+        XCTAssertTrue(live.frame === displayed)
+        XCTAssertNil(live.control)
+        XCTAssertNil(cached)
+        XCTAssertEqual(doc.engine.revision(), revision)
     }
 }

@@ -49,6 +49,24 @@ final class StudioPreviewModel {
     private var dragSurface: SceneSurfaceRead?
     private var detail: (source: SceneSurfaceRead, window: SceneReadWindow, grid: SceneSurfaceRead)?
 
+    typealias Projection = @MainActor (
+        SceneSurfaceRead, SavedViewPose?, SceneSurfaceRead?, TerrainOperationControl
+    ) async throws -> (ScenePreviewRead, ScenePreviewImage)
+
+    static func project(_ overview: SceneSurfaceRead, _ pose: SavedViewPose?,
+                        _ patch: SceneSurfaceRead?, _ control: TerrainOperationControl)
+        async throws -> (ScenePreviewRead, ScenePreviewImage) {
+        try await Task.detached(priority: .userInitiated) {
+            let frame: ScenePreviewRead
+            if let pose {
+                frame = try overview.projectSceneView(pose: pose, detail: patch, control: control)
+            } else {
+                frame = try overview.preview(tilted: true, control: control)
+            }
+            return (frame, frame.image())
+        }.value
+    }
+
     func stop() {
         ticket = UUID()
         queue.clear()
@@ -63,7 +81,8 @@ final class StudioPreviewModel {
     func render(_ surface: SceneSurfaceRead, document: MapDocument,
                 revision: UInt64, camera: SceneCamera? = nil,
                 crop: TerrainSceneExtent? = nil, showColors: Bool = true,
-                debounce: Bool = false) -> Task<Void, Never>? {
+                debounce: Bool = false,
+                project: @escaping Projection = StudioPreviewModel.project) -> Task<Void, Never>? {
         // During a continuous drag let one overview finish while replacing
         // the pending pose. A settled pose or different read supersedes both.
         if !debounce || dragSurface !== surface {
@@ -95,43 +114,41 @@ final class StudioPreviewModel {
                         && owner.incarnationId() == engine.documentLifecycleControl().incarnationId()
                         && engine.revision() == revision
                 }
-                guard current() else { return }
+                guard current(), surface.matchesDocument(owner: owner, revision: revision) else { return }
                 do {
-                    var selected = surface
-                    if !debounce, let pose, let window = surface.refinementWindow(pose: pose) {
+                    let window = debounce ? nil : pose.flatMap { surface.refinementWindow(pose: $0) }
+                    let patch: SceneSurfaceRead?
+                    if let window {
                         if let detail = self.detail, detail.source === surface, detail.window == window {
-                            selected = detail.grid
+                            patch = detail.grid
                         } else {
                             self.detail = nil
-                            selected = try await Task.detached(priority: .userInitiated) {
+                            patch = try await Task.detached(priority: .userInitiated) {
                                 try engine.readSceneSurface(sceneId: surface.sceneId(), window: window,
                                                             expectedRevision: revision, control: stop)
                             }.value
                             guard current() else { return }
-                            self.detail = (surface, window, selected)
                         }
+                    } else {
+                        patch = nil
                     }
-                    let (result, info) = try await Task.detached(priority: .userInitiated) { [selected] in
-                        let value: ScenePreviewRead
-                        if let pose {
-                            value = try selected.projectSceneView(pose: pose, control: stop)
-                        } else {
-                            value = try selected.preview(tilted: true, control: stop)
-                        }
-                        return (value, value.image())
-                    }.value
+                    let (result, info) = try await project(surface, pose, patch, stop)
                     guard current() else { return }
                     guard let image = sceneImage(info.rgba, width: info.width, height: info.height) else {
                         self.notice = "Couldn’t display the scene. Retry the preview."
                         return
                     }
+                    if let window, let patch { self.detail = (surface, window, patch) }
                     self.image = image
                     self.frame = result
                     self.camera = result.camera()
                     self.displayedRevision = revision
                     self.crop = crop
                     self.showColors = showColors
-                    self.backend = "\(info.backend) · \(info.triangles.formatted()) triangles · \(info.spacingM.formatted()) m · \(info.renderMicros / 1000) ms · \(info.reservedBytes / 1_048_576) MiB reserved"
+                    let spacing = info.focusSpacingM.map {
+                        "\($0.formatted()) m focus · \(info.spacingM.formatted()) m overview"
+                    } ?? "\(info.spacingM.formatted()) m"
+                    self.backend = "\(info.backend) · \(info.triangles.formatted()) triangles · \(spacing) · \(info.renderMicros / 1000) ms · \(info.reservedBytes / 1_048_576) MiB reserved"
                     self.notice = info.warning
                 } catch {
                     guard current(), self.control === stop else { return }

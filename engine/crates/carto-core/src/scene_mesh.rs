@@ -1,6 +1,8 @@
 //! Orthographic camera and bounded, depth-resolved heightfield compiler.
 //! A camera lives in projected grid metres. No viewport pixels are persisted.
 mod light;
+mod refinement;
+pub use refinement::{FocusPatch, resolve_refined_surface};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -116,7 +118,8 @@ pub struct SceneHit {
     pub north_m: f64,
     pub height_m: f64,
     pub depth_m: f64,
-    /// Row-major cell ID times two plus the NW–SE half. Local to this lattice.
+    /// Local to the displayed mesh. Uniform spans use the row-major cell
+    /// times two plus the NW–SE half. Detail and transition IDs follow them.
     pub triangle_id: u32,
 }
 
@@ -287,6 +290,19 @@ pub struct ResolvedSurface {
 }
 
 impl ResolvedSurface {
+    fn empty(projection: Projection, width: u32, height: u32) -> Self {
+        let count = (width * height) as usize;
+        Self {
+            projection,
+            width,
+            height,
+            depth: vec![f64::INFINITY; count],
+            ids: vec![u32::MAX; count],
+            triangles: 0,
+            rgba: vec![0; count * 4],
+        }
+    }
+
     pub fn pick(&self, x: u32, y: u32) -> Option<SceneHit> {
         if x >= self.width || y >= self.height {
             return None;
@@ -450,16 +466,7 @@ pub fn resolve_surface(
             vertices.push(vertex);
         }
     }
-    let count = (width * height) as usize;
-    let mut result = ResolvedSurface {
-        projection,
-        width,
-        height,
-        depth: vec![f64::INFINITY; count],
-        ids: vec![u32::MAX; count],
-        triangles: 0,
-        rgba: vec![0; count * 4],
-    };
+    let mut result = ResolvedSurface::empty(projection, width, height);
     let mut budget = Work {
         remaining: MAX_CANDIDATES,
         cancelled: &cancelled,

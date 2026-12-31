@@ -38,6 +38,12 @@ pub struct SceneWindow {
 /// subsequent centres advance east and south by resolution_m * stride.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SceneSurface {
+    /// In-memory owner and data epoch for combining independently read levels.
+    /// A reopened package can have identical persistent IDs and revisions.
+    #[serde(skip)]
+    pub incarnation_id: uuid::Uuid,
+    #[serde(skip)]
+    data: Option<crate::DataVersion>,
     pub scene_id: String,
     pub revision: u64,
     pub generation: String,
@@ -172,7 +178,7 @@ pub use preview::{PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewPose, SceneFrame};
 
 enum SurfaceTask {
     Inspect { inline: bool },
-    Preview,
+    Preview { focus: Option<SceneWindow> },
 }
 
 struct Proof {
@@ -182,10 +188,17 @@ struct Proof {
     control: TerrainReadControl,
     scene: Scene,
     revision: u64,
+    data: Option<crate::DataVersion>,
     _memory: TerrainMemoryReservation,
 }
 
+struct FocusRead {
+    window: SceneWindow,
+    appearance: Option<crate::scene_appearance::AppearanceCapture>,
+}
+
 pub struct SceneSurfaceSnapshot {
+    focus: Option<FocusRead>,
     appearance: Option<crate::scene_appearance::AppearanceCapture>,
     proof: Proof,
     check: TerrainSourceCheck,
@@ -288,9 +301,15 @@ impl Session {
             ));
         };
         let (window, stride) = lattice(&scene.surface.grid, scene.crop, window)?;
+        let focus = match task {
+            SurfaceTask::Preview { focus: Some(w) } => {
+                Some(lattice(&scene.surface.grid, scene.crop, Some(w))?.0)
+            }
+            _ => None,
+        };
         let bytes = crate::terrain_render::snapshot_bytes(document, document, &[])?;
-        let memory = control
-            .reserve_bytes(bytes + u64::from(window.width) * u64::from(window.height) * 25)?;
+        let charge = |w: SceneWindow| bytes + u64::from(w.width) * u64::from(w.height) * 25;
+        let memory = control.reserve_bytes(charge(window) + focus.map_or(0, charge))?;
         if !scene.surface.is_current(&self.project) {
             return Err(problem(
                 "/scene_id",
@@ -300,6 +319,14 @@ impl Session {
         }
         let datum = datum(scene)?;
         let appearance = self.capture_scene_appearance(scene, document)?;
+        let focus = if let Some(window) = focus {
+            Some(FocusRead {
+                window,
+                appearance: self.capture_scene_appearance(scene, document)?,
+            })
+        } else {
+            None
+        };
         self.terrain_assets.require(&document.managed_files)?;
         let lease = self.terrain_read_guard()?.register(&control)?;
         let cancel = control.clone();
@@ -309,7 +336,7 @@ impl Session {
                 "Inspect scene coverage",
                 inline,
             ),
-            SurfaceTask::Preview => ("terrain.scene.preview", "Preview terrain scene", true),
+            SurfaceTask::Preview { .. } => ("terrain.scene.preview", "Preview terrain scene", true),
         };
         let mut spec = JobSpec::import(operation, request)
             .labelled(label)
@@ -323,6 +350,7 @@ impl Session {
                 JobTicket::Existing(record) => return Ok(Started::Existing(record)),
             };
         Ok(Started::New(SceneSurfaceSnapshot {
+            focus,
             appearance,
             proof: Proof {
                 owner: self.agent_document_control(),
@@ -331,6 +359,7 @@ impl Session {
                 control,
                 scene: scene.clone(),
                 revision: expected_revision,
+                data: self.mask_version(),
                 _memory: memory,
             },
             check: TerrainSourceCheck::new(document.clone(), self.terrain_assets.clone())
@@ -388,29 +417,64 @@ impl SceneSurfaceSnapshot {
         self.job.id()
     }
 
-    pub fn prepare(mut self) -> Result<PreparedSceneSurface, SessionError> {
+    pub fn prepare(self) -> Result<PreparedSceneSurface, SessionError> {
+        self.prepare_windows().map(|(surface, _)| surface)
+    }
+
+    // Both reads use one cancellation lease, provider, source proof and job.
+    fn prepare_windows(
+        mut self,
+    ) -> Result<(PreparedSceneSurface, Option<SceneSurface>), SessionError> {
         let control = &self.proof.control;
         self.job
             .start_unless_cancelled(&|| control.check_cancelled().is_err())?;
-        let (sources, result) = match self.read() {
+        let (sources, result, focus) = match self.read() {
             Ok(pair) => pair,
             Err(e) => return self.job.finish(Err(e), Vec::new(), None),
         };
-        Ok(PreparedSceneSurface {
-            proof: self.proof,
-            sources,
-            result,
-            job: self.job,
-        })
+        Ok((
+            PreparedSceneSurface {
+                proof: self.proof,
+                sources,
+                result,
+                job: self.job,
+            },
+            focus,
+        ))
     }
 
-    fn read(&mut self) -> Result<(PreparedTerrainSources, SceneSurface), SessionError> {
+    fn read(
+        &mut self,
+    ) -> Result<(PreparedTerrainSources, SceneSurface, Option<SceneSurface>), SessionError> {
         let proof = &self.proof;
         let control = &proof.control;
         proof.lease.check()?;
         self.job.progress("verify", 0, None);
         let sources = self.check.prepare(control)?;
         let mut provider = NativeElevationProvider::open(&sources.sources, control)?;
+        let result = self.read_window(&mut provider)?;
+        let focus = if let Some(focus) = self.focus.take() {
+            self.window = focus.window;
+            self.stride = 1;
+            self.appearance = focus.appearance;
+            Some(self.read_window(&mut provider)?)
+        } else {
+            None
+        };
+        provider.check_sources()?;
+        sources
+            .sources
+            .check_source_revisions(&self.proof.control)?;
+        Ok((sources, result, focus))
+    }
+
+    fn read_window(
+        &mut self,
+        provider: &mut NativeElevationProvider,
+    ) -> Result<SceneSurface, SessionError> {
+        let proof = &self.proof;
+        let control = &proof.control;
+        proof.lease.check()?;
         let grid = &proof.scene.surface.grid;
         let w = self.window;
         let [easting_m, northing_m] = grid
@@ -462,6 +526,8 @@ impl SceneSurfaceSnapshot {
             rgba.extend_from_slice(&pixel);
         }
         let mut result = SceneSurface {
+            incarnation_id: proof.owner.incarnation_id(),
+            data: proof.data,
             textures: None,
             scene_id: proof.scene.id.to_string(),
             revision: proof.revision,
@@ -482,11 +548,9 @@ impl SceneSurfaceSnapshot {
         };
         if let Some(appearance) = self.appearance.take() {
             self.job.progress("appearance", 0, None);
-            appearance.apply(&mut result, &mut provider, control)?;
+            appearance.apply(&mut result, provider, control)?;
         }
-        provider.check_sources()?;
-        sources.sources.check_source_revisions(control)?;
-        Ok((sources, result))
+        Ok(result)
     }
 }
 

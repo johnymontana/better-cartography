@@ -1,1 +1,1 @@
-Studio coalesces camera drags, limits concurrent 3D previews and shows render time, sample spacing and reserved memory. Zoomed overhead views and small saved crops can use the original terrain samples after movement stops (#1281).
+Studio keeps the newest camera position during a drag and limits concurrent 3D previews. When you stop moving, a closer view can show original terrain samples while retaining the surrounding hills. Studio, the CLI and local preview reports distinguish the spacing of a detailed area from the surrounding overview (#1281).

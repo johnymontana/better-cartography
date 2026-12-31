@@ -3,10 +3,10 @@
 //! No map cache entry, page or final-quality raster is constructed here.
 mod admission;
 use crate::RenderError;
-pub use carto_core::scene_mesh::{SceneCamera, SceneHit, SurfaceGrid};
+pub use carto_core::scene_mesh::{FocusPatch, SceneCamera, SceneHit, SurfaceGrid};
 use carto_core::{
     display_list::{DisplayList, ImageItem, ImagePixels, Item},
-    scene_mesh::{ResolvedSurface, resolve_surface},
+    scene_mesh::{ResolvedSurface, resolve_refined_surface, resolve_surface},
     terrain::TerrainQuality,
 };
 use std::sync::Arc;
@@ -23,6 +23,9 @@ pub struct ScenePreview {
     /// Mesh solve through presentation and readback, excluding source I/O.
     pub render_micros: u64,
     pub spacing_m: f64,
+    /// Native spacing in a local focus patch. The rest of the view keeps
+    /// the coarser spacing above, including possible foreground occluders.
+    pub focus_spacing_m: Option<f64>,
 }
 
 impl ScenePreview {
@@ -67,23 +70,40 @@ pub fn render_preview(
     height: u32,
     cancelled: impl Fn() -> bool,
 ) -> Result<ScenePreview, RenderError> {
+    render_with(grid, None, camera, width, height, cancelled, submit)
+}
+
+/// A partial patch never stands in for the rest of the scene. Both grids
+/// share the renderer admission, depth solution and completion fence.
+pub fn render_refined_preview(
+    overview: SurfaceGrid<'_>,
+    patch: FocusPatch<'_>,
+    camera: SceneCamera,
+    width: u32,
+    height: u32,
+    cancelled: impl Fn() -> bool,
+) -> Result<ScenePreview, RenderError> {
     render_with(
-        grid,
+        overview,
+        Some(patch),
         camera,
         width,
         height,
         cancelled,
-        |list, width, height| {
-            let _fence_slot = admission::GPU
-                .try_take(1)
-                .ok_or_else(|| RenderError::Gpu("Metal preview queue is busy".into()))?;
-            present(list, width, height)
-        },
+        submit,
     )
+}
+
+fn submit(list: &DisplayList, width: u32, height: u32) -> Result<Vec<u8>, RenderError> {
+    let _fence_slot = admission::GPU
+        .try_take(1)
+        .ok_or_else(|| RenderError::Gpu("Metal preview queue is busy".into()))?;
+    present(list, width, height)
 }
 
 fn render_with(
     grid: SurfaceGrid<'_>,
+    patch: Option<FocusPatch<'_>>,
     camera: SceneCamera,
     width: u32,
     height: u32,
@@ -103,17 +123,28 @@ fn render_with(
     let retained = admission::FRAMES.try_take(bytes).ok_or_else(|| {
         RenderError::Build("Preview memory is full. Close another preview and retry.".into())
     })?;
-    let reservation = carto_terrain::process_terrain_budget()
-        .and_then(|budget| {
-            budget
-                .control()
-                .with_resource_context(carto_terrain::NativeResourceContext::preview())
-                .reserve_bytes(bytes)
-        })
+    let control = carto_terrain::process_terrain_budget()
+        .map_err(|e| RenderError::Build(e.to_string()))?
+        .control()
+        .with_resource_context(carto_terrain::NativeResourceContext::preview());
+    let reservation = control
+        .reserve_bytes(bytes)
         .map_err(|e| RenderError::Build(e.to_string()))?;
     let owner = Arc::new((reservation, retained));
-    let mut solution =
-        resolve_surface(grid, camera, width, height, &cancelled).map_err(RenderError::Geometry)?;
+    let mut reserved_bytes = bytes;
+    let mut solution = if let Some(focus) = patch {
+        let extra = focus.scratch_bytes(grid).map_err(RenderError::Geometry)?;
+        // Discard transient planes before presentation. Only the single
+        // immutable image and pick map survive in the previous-frame slot.
+        let _scratch = control
+            .reserve_bytes(extra)
+            .map_err(|e| RenderError::Build(e.to_string()))?;
+        reserved_bytes += extra;
+        resolve_refined_surface(grid, focus, camera, width, height, &cancelled)
+    } else {
+        resolve_surface(grid, camera, width, height, &cancelled)
+    }
+    .map_err(RenderError::Geometry)?;
     let reference = ImagePixels::with_terrain_owner(
         std::mem::take(&mut solution.rgba),
         owner.clone(),
@@ -147,9 +178,10 @@ fn render_with(
         solution,
         pixels,
         warning,
-        reserved_bytes: bytes,
+        reserved_bytes,
         render_micros: start.elapsed().as_micros() as u64,
         spacing_m: grid.step_m,
+        focus_spacing_m: patch.map(|p| p.grid.step_m),
     })
 }
 
@@ -187,6 +219,54 @@ mod tests {
     use crate::metal::offscreen::Offscreen;
 
     #[test]
+    fn mixed_fallback_retains_the_same_depth_and_charges_for_both_grids() {
+        let grid = SurfaceGrid {
+            width: 5,
+            height: 5,
+            west_m: 0.,
+            north_m: 8.,
+            step_m: 2.,
+            elevations_m: &[Some(1.); 25],
+            rgba: &[255; 100],
+            baked: true,
+        };
+        let patch = FocusPatch {
+            start: [0, 0],
+            stride: 2,
+            grid: SurfaceGrid {
+                width: 7,
+                height: 7,
+                step_m: 1.,
+                elevations_m: &[Some(1.); 49],
+                rgba: &[255; 196],
+                ..grid
+            },
+        };
+        let camera = grid.fit_camera(63, 49, 25.).unwrap();
+        let expected = resolve_refined_surface(grid, patch, camera, 63, 49, || false).unwrap();
+        let frame = render_with(
+            grid,
+            Some(patch),
+            camera,
+            63,
+            49,
+            || false,
+            |_, _, _| Err(RenderError::Gpu("disconnected".into())),
+        )
+        .unwrap();
+        assert_eq!(frame.rgba(), expected.rgba);
+        assert!(frame.pick(31, 24).is_some());
+        assert_eq!(frame.pick(31, 24), expected.pick(31, 24));
+        assert_eq!(frame.focus_spacing_m, Some(1.));
+        assert_eq!(frame.spacing_m, 2.);
+        assert_eq!(
+            frame.reserved_bytes,
+            grid.preview_bytes(63, 49).unwrap() + patch.scratch_bytes(grid).unwrap()
+        );
+        assert_eq!(frame.backend(), "CPU reference");
+    }
+
+    #[test]
     fn overhead_and_tilt_present_the_resolved_image_without_filling_sky() {
         let grid = SurfaceGrid {
             baked: true,
@@ -208,6 +288,7 @@ mod tests {
             assert_eq!(preview.rgba(), resolved.rgba);
             let failed = render_with(
                 grid,
+                None,
                 camera,
                 160,
                 120,
@@ -225,6 +306,7 @@ mod tests {
             let closed = std::cell::Cell::new(false);
             let late = render_with(
                 grid,
+                None,
                 camera,
                 160,
                 120,
