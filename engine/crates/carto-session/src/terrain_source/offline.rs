@@ -567,7 +567,7 @@ impl Cx<'_> {
         })?;
         if response.status == 429 {
             return Err(AcquisitionFailure::Throttled {
-                retry_after_s: response.header("retry-after").and_then(|v| v.parse().ok()),
+                retry_after_s: response.retry_after_seconds(),
             }
             .into());
         }

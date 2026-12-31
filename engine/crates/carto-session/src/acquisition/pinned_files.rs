@@ -370,11 +370,6 @@ pub(super) fn check_interval(
     Ok(())
 }
 
-/// `Retry-After` in whole seconds (the HTTP-date form is not read).
-fn retry_after(response: &HttpResponse) -> Option<u64> {
-    response.header("retry-after")?.parse().ok()
-}
-
 impl Client<'_> {
     /// Send `request`, waiting out one 429 (`Retry-After`, at most
     /// [`MAX_RETRY_WAIT`]) on the job's sleeper; 401/403 end the job
@@ -437,7 +432,7 @@ impl Client<'_> {
             let response = send(cx, request)?;
             match response.status {
                 429 => {
-                    let wait = retry_after(&response);
+                    let wait = response.retry_after_seconds();
                     let retry = throttled < cx.limits().max_retries_after_429
                         && wait.is_some_and(|s| Duration::from_secs(s) <= MAX_RETRY_WAIT);
                     if !retry {
@@ -576,7 +571,7 @@ impl Client<'_> {
         match response.status {
             429 => {
                 return Err(AcquisitionFailure::Throttled {
-                    retry_after_s: retry_after(&response),
+                    retry_after_s: response.retry_after_seconds(),
                 }
                 .into());
             }

@@ -66,6 +66,69 @@ impl HttpResponse {
             _ => None,
         }
     }
+
+    /// Seconds to wait before another request. Callers retain their own
+    /// policy for a missing, invalid or repeated header.
+    pub fn retry_after_seconds(&self) -> Option<u64> {
+        self.retry_delay_at(unix_seconds())
+    }
+
+    /// Convert a relative wait once at receipt. An absolute HTTP date must
+    /// not move forward when the checkpoint is written or reopened.
+    pub fn retry_after_deadline(&self, fallback_seconds: u64) -> u64 {
+        let now = unix_seconds();
+        now.saturating_add(self.retry_delay_at(now).unwrap_or(fallback_seconds))
+    }
+
+    fn retry_delay_at(&self, now: u64) -> Option<u64> {
+        let value = self.header("retry-after")?;
+        if !value.is_empty() && value.bytes().all(|c| c.is_ascii_digit()) {
+            // Apply the invalid-header policy to an unrepresentable delay.
+            // Persisting a saturated value would block every plan on this
+            // host and pass a non-calendar timestamp to the native UI.
+            let delay = value.parse::<u64>().ok()?;
+            let last_http_second = 253_402_300_799; // 9999-12-31 23:59:59 UTC
+            return (now.checked_add(delay)? <= last_http_second).then_some(delay);
+        }
+        let date = http_date(value, now)?;
+        let deadline = date.and_utc().timestamp().max(0) as u64;
+        Some(deadline.saturating_sub(now))
+    }
+}
+
+fn unix_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+/// RFC 9110 §5.6.7 requires recipients to accept all three HTTP-date forms.
+fn http_date(value: &str, now: u64) -> Option<chrono::NaiveDateTime> {
+    use chrono::{Datelike, Months, NaiveDateTime};
+    if !value.is_ascii() {
+        return None;
+    }
+    if value.as_bytes().get(3) == Some(&b',') {
+        return NaiveDateTime::parse_from_str(value, "%a, %d %b %Y %H:%M:%S GMT").ok();
+    }
+    if !value.contains(',') {
+        return NaiveDateTime::parse_from_str(value, "%a %b %e %H:%M:%S %Y").ok();
+    }
+
+    // RFC 850 uses a two-digit year. Resolve it relative to the response
+    // time, not the date library's fixed century, then check the weekday.
+    let (weekday, rest) = value.split_once(", ")?;
+    let date = NaiveDateTime::parse_from_str(rest, "%d-%b-%y %H:%M:%S GMT").ok()?;
+    let cutoff = chrono::DateTime::from_timestamp(i64::try_from(now).ok()?, 0)?
+        .naive_utc()
+        .checked_add_months(Months::new(600))?;
+    let year = cutoff.year() - (cutoff.year() - date.year()).rem_euclid(100);
+    let mut date = date.with_year(year)?;
+    if date > cutoff {
+        date = date.with_year(year - 100)?;
+    }
+    (date.format("%A").to_string() == weekday).then_some(date)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -881,6 +944,55 @@ mod tests {
         )
         .unwrap();
         assert_eq!(r.status, 416);
+    }
+
+    #[test]
+    fn retry_after_accepts_http_dates_and_preserves_numeric_waits() {
+        let mut response = HttpResponse {
+            status: 429,
+            request_bytes: 0,
+            header_bytes: 0,
+            headers: BTreeMap::new(),
+            bytes: Vec::new(),
+        };
+        let at = 784_111_777; // Sun, 06 Nov 1994 08:49:37 GMT
+        assert_eq!(response.retry_delay_at(at), None);
+        for date in [
+            "Sun, 06 Nov 1994 08:49:37 GMT",
+            "Sunday, 06-Nov-94 08:49:37 GMT",
+            "Sun Nov  6 08:49:37 1994",
+        ] {
+            response
+                .headers
+                .insert("retry-after".into(), vec![date.into()]);
+            assert_eq!(response.retry_delay_at(at - 601), Some(601));
+            assert_eq!(response.retry_delay_at(at + 1), Some(0));
+        }
+        let now = 1_767_225_600; // 2026-01-01 UTC
+        for (value, expected) in [
+            (" 240 ", Some(240)),
+            ("0", Some(0)),
+            ("18446744073709551616", None),
+            ("18446744073709551615", None),
+            ("253402300799", None),
+            ("Sunday, 06-Nov-72 08:49:37 GMT", Some(3_245_647_777 - now)),
+            ("Sunday, 06-Nov-94 08:49:37 GMT", Some(0)),
+            ("Fri, 06 Nov 2099 08:49:37 GMT", Some(4_097_638_177 - now)),
+            ("Fri, 06 Nov 2099 08:49:37 PST", None),
+            ("", None),
+            ("-1", None),
+            ("+1", None),
+            ("tomorrow", None),
+        ] {
+            response
+                .headers
+                .insert("retry-after".into(), vec![value.into()]);
+            assert_eq!(response.retry_delay_at(now), expected, "{value}");
+        }
+        response
+            .headers
+            .insert("retry-after".into(), vec!["1".into(), "2".into()]);
+        assert_eq!(response.retry_delay_at(now), None);
     }
 
     #[test]

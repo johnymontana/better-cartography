@@ -259,11 +259,6 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), SessionError> {
     std::fs::write(path, bytes).map_err(fail)
 }
 
-/// `Retry-After` in whole seconds.
-fn retry_after(response: &HttpResponse) -> Option<u64> {
-    response.header("retry-after")?.parse().ok()
-}
-
 struct TilePayload {
     bytes: Vec<u8>,
     etag: Option<String>,
@@ -359,7 +354,7 @@ fn send(
         if response.status != 429 {
             return Ok(response);
         }
-        let wait = retry_after(&response);
+        let wait = response.retry_after_seconds();
         let retry = throttled < cx.limits().max_retries_after_429
             && wait.is_some_and(|s| Duration::from_secs(s) <= MAX_RETRY_WAIT);
         if !retry {
