@@ -11,6 +11,17 @@ use crate::{open_cli_session, parse_extent, save_cli_session};
 pub(crate) enum SceneAction {
     /// Print scenes, available terrain sources and the document revision as JSON.
     List { package: PathBuf },
+    /// Inspect a verified physical grid. Window indices are absolute, from the north-west.
+    Surface {
+        package: PathBuf,
+        #[arg(long)]
+        scene_id: String,
+        /// x,y,width,height in native samples (up to 257 per side). Default: overview.
+        #[arg(long, value_parser = parse_window)]
+        window: Option<carto_session::scene_surface::SceneWindow>,
+        #[arg(long)]
+        expected_revision: u64,
+    },
     /// Add a named scene to this package using an existing terrain layer.
     Create {
         package: PathBuf,
@@ -44,8 +55,37 @@ pub(crate) enum SceneAction {
     },
 }
 
+fn parse_window(text: &str) -> Result<carto_session::scene_surface::SceneWindow, String> {
+    let message = "Use x,y,width,height as four unsigned grid indices.";
+    let parts = text
+        .split(',')
+        .map(|p| p.trim().parse::<u32>())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| message)?;
+    let [x, y, width, height] = parts[..] else {
+        return Err(message.into());
+    };
+    Ok(carto_session::scene_surface::SceneWindow {
+        x,
+        y,
+        width,
+        height,
+    })
+}
+
 pub(crate) fn run(action: SceneAction, events: bool) -> Result<()> {
     let session = match action {
+        SceneAction::Surface {
+            package,
+            scene_id,
+            window,
+            expected_revision,
+        } => {
+            let session = open_cli_session(&package)?;
+            let surface = session.inspect_scene_surface(&scene_id, window, expected_revision)?;
+            println!("{}", serde_json::to_string(&surface)?);
+            return Ok(());
+        }
         SceneAction::List { package } => open_cli_session(&package)?,
         SceneAction::Create {
             package,

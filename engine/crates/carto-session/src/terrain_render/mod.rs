@@ -1286,7 +1286,7 @@ fn reply(entry: &Entry, requested: TerrainOutputGrid) -> TerrainSceneReply {
 // Bound owned model clones before copying them. JSON is counted into a capped
 // sink, not an intermediate Vec. Eight times serialized size plus typed array
 // slots conservatively covers strings/enum payloads and the two snapshot copies.
-fn snapshot_bytes(
+pub(crate) fn snapshot_bytes(
     document: &TerrainDocument,
     durable: &TerrainDocument,
     requests: &[VectorMaskRequest],

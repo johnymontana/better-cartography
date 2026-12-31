@@ -29,14 +29,14 @@ struct Stop {
 }
 
 /// One bounded, ledger-owned conversion table per dispatch; no per-pixel pow.
-pub(crate) struct PreparedTintV1 {
+pub struct PreparedTintV1 {
     stops: Vec<Stop>,
     reference_m: f64,
     stepped: bool,
     _memory: TerrainMemoryReservation,
 }
 impl PreparedTintV1 {
-    pub(crate) fn new(
+    pub fn new(
         stops: &[TerrainTintStop],
         reference_m: f64,
         stepped: bool,
@@ -84,7 +84,7 @@ impl PreparedTintV1 {
             _memory: memory,
         })
     }
-    pub(crate) fn sample(&self, elevation: f32) -> [f32; 4] {
+    pub fn sample(&self, elevation: f32) -> [f32; 4] {
         let q = f64::from(elevation) - self.reference_m;
         let upper = self.stops.partition_point(|s| s.height <= q);
         let color = if upper == 0 {

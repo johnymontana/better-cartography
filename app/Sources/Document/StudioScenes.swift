@@ -232,6 +232,13 @@ struct StudioScenes: View {
                         LabeledContent("Revision", value: String(scene.revision))
                     }.padding(6)
                 }
+                if model.active, scene.sourceCurrent, let catalog = model.catalog {
+                    GroupBox {
+                        StudioSceneSurface(document: model.document, sceneID: scene.sceneId, revision: catalog.revision)
+                            .id("\(scene.sceneId)-\(catalog.revision)")
+                            .padding(6)
+                    }
+                }
                 DisclosureGroup("Identifiers") {
                     VStack(alignment: .leading) {
                         LabeledContent("Scene", value: scene.sceneId)

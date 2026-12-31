@@ -152,6 +152,19 @@ struct StudioSceneTests {
         #expect(reloaded.crop.minX == source.extent.minX && reloaded.crop.maxY == source.extent.maxY)
         #expect(reloaded.styleScaleDenominator == source.styleScaleDenominator)
         #expect(opened.pageList() == "[]")
+        let surface = SceneSurfaceModel()
+        let readRevision = opened.revision()
+        await surface.inspect(opened, sceneID: reloaded.sceneId, revision: readRevision)?.value
+        let result = try #require(surface.result, "\(surface.error ?? "Missing elevation coverage")")
+        let color = result.coverage(tint: true)
+        let mask = result.coverage(tint: false)
+        #expect(color.sceneId == reloaded.sceneId && color.generation.count == 64)
+        #expect(color.width <= 257 && color.height <= 257 && color.validCount > 0)
+        #expect(color.validCount == mask.validCount && color.resolutionM == 500)
+        #expect(result.sample(x: color.width, y: 0) == nil)
+        #expect(opened.revision() == readRevision)
+        surface.clear()
+        #expect(surface.result == nil)
 
         // A second composition can keep three exact default edges, changing
         // only its west edge and style scale. Invalid input keeps the draft.

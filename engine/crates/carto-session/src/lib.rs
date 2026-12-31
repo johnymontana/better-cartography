@@ -63,6 +63,7 @@ mod pmtiles;
 pub mod policy;
 pub mod profile;
 pub mod raster_prepare;
+pub mod scene_surface;
 pub mod terrain;
 mod terrain_assets;
 pub mod terrain_execution;

@@ -16,6 +16,58 @@ const REVISION: Parameter = arg(
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
+        id: "terrain.scene.get_surface",
+        version: 1,
+        domain: Domain::Terrain,
+        kind: Kind::Job,
+        summary: "Inspect verified local elevation and gaps. With x and y read a single native cell, otherwise summarize bounded preview samples. Host Stop cancels the read.",
+        arguments: &[
+            arg(
+                "scene_id",
+                ValueType::String,
+                Unit::None,
+                "Scene UUID from terrain.scene.list.",
+            ),
+            opt(
+                "x",
+                ValueType::Integer,
+                Unit::Pixels,
+                "Absolute zero-based column in the source processing grid. Supply y too.",
+            ),
+            opt(
+                "y",
+                ValueType::Integer,
+                Unit::Pixels,
+                "Absolute zero-based row from the north. Supply x too.",
+            ),
+            REVISION,
+        ],
+        result: ValueType::Object {
+            doc: "Job ID, grid spacing, coverage, physical elevation range in metres and datum. A gap has no elevation. Replays return the original job record.",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::FileRead],
+        cancellable: true,
+        undoable: false,
+        owner: "#1271",
+        tests: &["controlled_scene_surface_reads_a_cell_without_editing"],
+        bindings: Bindings {
+            session: &[
+                "Session.snapshot_scene_surface",
+                "Session.finish_scene_surface",
+                "Session.inspect_scene_surface",
+            ],
+            ffi: &[
+                "Engine.read_scene_surface",
+                "SceneSurfaceRead.coverage",
+                "SceneSurfaceRead.sample",
+            ],
+            cli: &["scene surface", "capability invoke"],
+            native: &["StudioSceneSurface"],
+        },
+    },
+    Capability {
         id: "terrain.scene.list",
         version: 1,
         domain: Domain::Terrain,

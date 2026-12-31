@@ -590,6 +590,21 @@ fn named_scene_reopens_offline_and_rejected_edits_preserve_the_package() {
     assert_eq!(created["scenes"][0]["name"], "East face");
     assert_eq!(created["scenes"][0]["style_scale_denominator"], 50_000.);
     let id = created["scenes"][0]["scene_id"].as_str().unwrap();
+    let surface_args = [
+        "--scene-id",
+        id,
+        "--expected-revision",
+        &created["revision"].to_string(),
+    ];
+    let surface = ok(scene("surface", &surface_args));
+    assert_eq!(surface["scene_id"], id);
+    assert_eq!(surface["resolution_m"], 20_000.);
+    assert!(surface["valid_count"].as_u64().unwrap() > 0);
+    let mut invalid_surface = surface_args.to_vec();
+    invalid_surface.extend(["--window", "0,0,258,1"]);
+    assert!(!scene("surface", &invalid_surface).status.success());
+    assert_eq!(ok(scene("list", &[])), created);
+
     let rename = |rev: &str| {
         scene(
             "rename",
