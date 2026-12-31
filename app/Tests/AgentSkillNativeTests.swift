@@ -47,10 +47,14 @@ struct AgentSkillNativeTests {
         let receipt = try #require(summary.skillReads.first)
         let expected = try #require(SkillCatalog.entries.first { $0.id == "projection-selection" })
         #expect(receipt.identity == expected.identity)
+        let advice = try #require(ProjectionAdvice(summary: summary, run: receipt.key.runID))
+        #expect(advice.display == engine.crs() && advice.region == "Iceland")
+        #expect(ProjectionAdvice(summary: summary, run: UUID()) == nil)
+        #expect(throws: (any Error).self) { _ = try AgentProjectionReview.inspect(advice, engine: engine, analysis: false) }
         #expect(summary.skillReads.count == 1 && receipt.observedByModel && receipt.delivery.status == .complete)
         #expect(summary.toolCompletions.map(\.operationID) == ["projection.crs.query", "projection.crs.get"])
         #expect(chat.rows.filter { $0.kind == .skill }.count == 1)
-        #expect(chat.rows.contains { $0.kind == .skill && $0.text.contains("projection-selection v1") && $0.text.contains(receipt.identity.sha256) })
+        #expect(chat.rows.contains { $0.kind == .skill && $0.text.contains("projection-selection v\(expected.identity.version)") && $0.text.contains(receipt.identity.sha256) })
         #expect(try engine.projectJson() == before && engine.revision() == revision && !engine.canUndo())
         let conversation = try #require(chat.conversationID)
         let history = try await backend.history(conversationID: conversation)
@@ -63,7 +67,7 @@ struct AgentSkillNativeTests {
             if case .text(let text) = segment { return text.content }; return nil
         }.joined(separator: "\n")
         #expect(actual == "tool: read_skill\noperation_key: \(receipt.key.description)\nresult_delivery: complete\n" +
-            Untrusted(try #require(receipt.delivery.presentedJSON), origin: "skill projection-selection@1").text)
+            Untrusted(try #require(receipt.delivery.presentedJSON), origin: "skill projection-selection@\(receipt.identity.version)").text)
         let callsBeforeReopen = provider.model.turnsPlayed
         chat.reload(conversationID: conversation); try await eventually { !chat.loadingHistory }
         #expect(chat.rows.filter { $0.kind == .skill }.count == 1)
@@ -80,6 +84,45 @@ struct AgentSkillNativeTests {
     }
     /// #47: a real engine begin_labels report shows the ordinary proposal card,
     /// and Apply makes one native Undo step; a no_change report shows nothing.
+    @Test func imageExportFailsClosedOnMissingTerrainAndUnknownPublication() throws {
+        let engine = Engine()
+        let d = AgentImageReview.Draft(mode: .custom, bounds: .init(minX: 0, minY: 0, maxX: 800, maxY: 800),
+                                       width: 800, height: 1000, dpi: 144, physical: false)
+        let canvas = CGSize(width: 900, height: 600)
+        #expect(throws: (any Error).self) {
+            _ = try AgentImageReview.inspect(d, canvas: canvas, engine: engine, terrain: true, format: .png)
+        }
+        let checked = try AgentImageReview.inspect(d, canvas: canvas, engine: engine, terrain: false, format: .png)
+        #expect(checked.fit.minY == -100 && checked.fit.maxY == 900)
+        #expect(checked.pixelsWide == 800 && checked.pixelsHigh == 1000)
+        let run = UUID()
+        let identity = try #require(SkillCatalog.entries.first { $0.id == "export" }?.identity)
+        let read = SkillReadReceipt(key: .init(runID: run, index: 1), identity: identity,
+                                    delivery: ResultDelivery(result: .bool(true)), observedByModel: true)
+        let call = AgentToolCompletion(key: .init(runID: run, index: 2), operationID: "export.terrain.check",
+                                       arguments: .object([:]), expectedRevision: nil,
+                                       outcome: .success(revision: 0, result: .bool(false), summary: "No terrain"))
+        let summary = AgentRunSummary(goal: "Save what I see as an 800 × 1000 PNG", stage: .completed,
+            toolCompletions: [call], message: "", finalRevision: 0, presentationObservedKeys: [call.key], skillReads: [read])
+        let request = try #require(GuidedMapExport(summary: summary, run: run))
+        #expect(GuidedMapExport(summary: summary, run: UUID()) == nil)
+        let card = try #require(AgentImageReview(request, conversation: UUID()))
+        let unknown = AgentRunSummary(goal: "", stage: .cancelled, toolCompletions: [], message: "",
+                                      finalRevision: 0, hasInFlightEffect: true)
+        card.settle(unknown, run: run, approved: .init(runID: run, index: 3),
+                    step: .mapImage(revision: 0, operation: "export.raster.run", arguments: .object([:])))
+        #expect(card.jobID == nil && card.message?.contains("unconfirmed") == true)
+        #expect(!engine.canUndo())
+    }
+
+    @Test func regionalProjectionRejectsUnknownOrCrossingExtents() throws {
+        let crossing = ViewExtent(minX: -179, minY: -10, maxX: 179, maxY: 10)
+        let local = ViewExtent(minX: -21, minY: 64, maxX: -17, maxY: 65)
+        #expect(throws: (any Error).self) { _ = try AgentProjectionReview.localBounds(crossing, display: "EPSG:4326") }
+        #expect(throws: (any Error).self) { _ = try AgentProjectionReview.localBounds(local, display: "unknown") }
+        #expect(try AgentProjectionReview.localBounds(local, display: "EPSG:4326").centreLongitude == -19)
+    }
+
     @Test func labelOverlapProposalReportShowsCardAndAppliesAsOneUndo() async throws {
         let scope = try #require(ConversationFixtureScope.current)
         let root = FileManager.default.temporaryDirectory.appending(path: "NativeLabels-\(UUID())")
@@ -136,6 +179,7 @@ struct AgentSkillNativeTests {
         await model.apply()
         #expect(engine.revision() == revision + 1)
         #expect(manager.undoActionName == "Assistant: Reduce overlapping labels")
+        #expect(model.message?.contains("Measured glyph overlaps") == true)
         let after = try engine.projectJson()
         manager.undo(); #expect(try modelIgnoringRevision(engine) == modelIgnoringRevision(before))
         manager.redo(); #expect(try modelIgnoringRevision(engine) == modelIgnoringRevision(after))

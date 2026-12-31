@@ -66,12 +66,9 @@ struct LayoutPageCanvas: View {
                 Self.drawPaper(&context, geometry: geometry)
             }
             LayoutPageArtworkView(model: model, request: model.drawRequest, crosshair: model.tool == .pen || model.tool.isShape)
-            Canvas { context, size in
-                guard let geometry = pasteboard.geometry(page, in: size) else { return }
-                Self.drawGuides(&context, page: page, geometry: geometry)
-            }
-            .allowsHitTesting(false)
-            if let geometry = pasteboard.geometry(page, in: size) {
+            if model.guidesVisible, let geometry = pasteboard.geometry(page, in: size) {
+                Canvas { context, _ in Self.drawGuides(&context, page: page, geometry: geometry) }
+                    .allowsHitTesting(false)
                 LayoutRulers(geometry: geometry, unit: model.unit, feedback: model.snapFeedback,
                              gridSpacingPt: model.gridEnabled ? model.gridSpacingPt : nil, drag: model.guideDrag)
             }
@@ -114,6 +111,87 @@ struct LayoutPageCanvas: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            if let session = model.returnToPrint, let check = session.check, !check.review.owner.isClosed() {
+                HStack {
+                    Button("Return to Preflight") { model.resumePreflight() }
+                        .keyboardShortcut("j", modifiers: [.command, .option])
+                        .help("Return to the reviewed finding (⌥⌘J)")
+                    Text(check.finding?.message ?? "Recheck the current document.").lineLimit(1)
+                    Spacer()
+                    Button { model.returnToPrint = nil } label: {
+                        Label("Dismiss return to Preflight", systemImage: "xmark").labelStyle(.iconOnly)
+                    }.buttonStyle(.plain)
+                }.controlSize(.small).padding(8).background(.bar)
+            }
+            if let page = model.selectedPage {
+                StudioPageBar(model: model, page: page, custom: { addingCustom = true })
+                Group {
+                    if let contents = model.activeFrameContents {
+                        StudioFrameBar(model: model, contents: contents).id(contents.frameID)
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            pageTools.fixedSize()
+                            ScrollView(.horizontal) { pageTools.fixedSize() }
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: 38)
+                .background(.bar).overlay(alignment: .bottom) { Divider() }
+            }
+            pasteboardContent
+        }
+    }
+
+    private var pageTools: some View {
+        HStack(spacing: 8) {
+            LayoutToolPalette(model: model)
+            Menu {
+                Button("Add Map Frame") { model.addMapFrame() }
+                Button("Add Locator Frame") { model.addLocatorFrame() }
+                    .disabled(!model.canAddLocatorFrame)
+                    .help("Create an overview from the first map frame on this page")
+                Divider()
+                let targets = model.furnitureTargets
+                if targets.isEmpty {
+                    Text("Add a map frame to link a legend, scale or north arrow.")
+                } else {
+                    Text("Link to a map frame")
+                }
+                ForEach(PageFurniture.allCases, id: \.self) { type in
+                    Menu("Add " + type.rawValue) {
+                        ForEach(targets) { frame in
+                            Button(frame.title) { model.addFurniture(type, to: frame) }
+                        }
+                    }
+                    .disabled(targets.isEmpty || !model.canAddFurniture)
+                }
+            } label: {
+                Label("Add Frame", systemImage: "map")
+            }
+            .fixedSize()
+            .help("Add a frame, or choose a named frame for a legend, scale bar or north arrow.")
+            .controlSize(.small)
+            .disabled(!model.canSwitchSheet)
+            Toggle(isOn: $model.snapping) { Image(systemName: "dot.scope") }
+                .toggleStyle(.button)
+                .accessibilityLabel("Snap to artwork and guides")
+                .help("Snap to artwork and guides (⌘;). Hold Control to suppress snapping.")
+            Button { model.guidesVisible = true; showingGuides = true } label: { Image(systemName: "ruler") }
+                .accessibilityLabel("Rulers and Guides").help("Rulers, guides and grid spacing")
+                .popover(isPresented: $showingGuides) { LayoutGuideControls(model: model) }
+            Button { model.addRectangle() } label: {
+                Label("Add Rectangle", systemImage: "rectangle")
+            }
+            .labelStyle(.iconOnly)
+            .help("Add a 50 × 30 mm rectangle at the centre of the page")
+            .buttonStyle(.bordered)
+        }
+    }
+
+    private var pasteboardContent: some View {
         ZStack {
             Color(nsColor: .underPageBackgroundColor).ignoresSafeArea()
             if let page = model.selectedPage {
@@ -126,7 +204,7 @@ struct LayoutPageCanvas: View {
                     .accessibilityValue(pageDescription(page))
                     .accessibilityAddTraits(.isImage)
                     .accessibilityAction(named: "Select All Items") { if model.frameAnchorEditor == nil { model.selectAll() } }
-                    .accessibilityAction(named: "Delete Selected Items") { if model.frameAnchorEditor == nil { _ = model.deleteSelection() } }
+                    .accessibilityAction(named: "Delete Selected Items") { if model.activeFrameContents == nil { _ = model.deleteSelection() } }
                     .accessibilityAction(named: "Place Image") { PlaceImage.choose(into: model) }
                     // #852: the selected frame's map contents, or back to the frame.
                     .accessibilityAction(named: "Edit Map Contents") { model.toggleFrameContents() }
@@ -180,8 +258,8 @@ struct LayoutPageCanvas: View {
                             }
                             .padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                             .padding(.top, 28)
-                        } else if let contents = model.activeFrameContents {
-                            FrameContentsControls(model: model, contents: contents).padding(.top, 16)
+                        } else if let editor = model.activeFrameAnchorEditor {
+                            RepresentationAnchorBar(editor: editor).padding(.top, 16)
                         }
                     }
                     .overlay(alignment: .topTrailing) {
@@ -202,32 +280,8 @@ struct LayoutPageCanvas: View {
                         }
                     }
                     .overlay(alignment: .bottomTrailing) {
-                        HStack(spacing: 8) {
-                            LayoutZoomControl(model: model, page: page, size: proxy.size)
-                            LayoutPageStrip(page: page, unit: model.unit)
-                        }
-                        .padding(16)
-                    }
-                    .overlay(alignment: .topLeading) {
-                        if model.activeFrameContents == nil {
-                            HStack(spacing: 8) {
-                                LayoutToolPalette(model: model)
-                                Toggle(isOn: $model.snapping) { Image(systemName: "dot.scope") }
-                                    .toggleStyle(.button)
-                                    .accessibilityLabel("Snap to artwork and guides")
-                                    .help("Snap to artwork and guides (⌘;). Hold Control to suppress snapping.")
-                                Button { showingGuides = true } label: { Image(systemName: "ruler") }
-                                    .accessibilityLabel("Rulers and Guides").help("Rulers, guides and grid spacing")
-                                    .popover(isPresented: $showingGuides) { LayoutGuideControls(model: model) }
-                                Button { model.addRectangle() } label: {
-                                    Label("Add Rectangle", systemImage: "rectangle")
-                                }
-                                .labelStyle(.iconOnly)
-                                .help("Add a 50 × 30 mm rectangle at the centre of the page")
-                                .buttonStyle(.bordered)
-                            }
-                            .padding(.leading, 30).padding(.top, 30)
-                        }
+                        LayoutZoomControl(model: model, page: page, size: proxy.size)
+                            .padding(16)
                     }
                     // The anchor tool's path bar (#861, board 07).
                     .overlay(alignment: .top) {
@@ -262,6 +316,16 @@ struct LayoutPageCanvas: View {
                         }
                     }
                 }.padding(6).cartoFloatingSurface(in: RoundedRectangle(cornerRadius: 8)).padding(12)
+            } else if let error = model.errorMessage, model.penReview == nil,
+                      model.artworkDialog == nil, model.activeFrameContents == nil {
+                HStack(spacing: 8) {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Button { model.clearError() } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.borderless).accessibilityLabel("Dismiss layout error")
+                }
+                .padding(10).frame(maxWidth: 380, alignment: .leading)
+                .cartoFloatingSurface(in: RoundedRectangle(cornerRadius: 10)).padding(12)
             }
         }
         .task(id: model.plateRequest) {
@@ -367,59 +431,5 @@ struct LayoutZoomControl: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, 8).padding(.vertical, 4)
         .cartoFloatingSurface(in: Capsule())
-    }
-}
-
-@MainActor
-private struct FrameContentsControls: View {
-    @Bindable var model: LayoutWorkspaceModel
-    let contents: LayoutFrameContents
-
-    var body: some View {
-        VStack(spacing: 4) {
-            Picker("Frame contents tool", selection: Binding(
-                get: { model.activeFrameAnchorEditor != nil },
-                set: { active in
-                    if active { model.beginFrameAnchorEditing() } else { model.endFrameAnchorEditing() }
-                }
-            )) {
-                Text("Pan Map").tag(false)
-                Text("Edit Feature Anchors").tag(true)
-            }
-            .pickerStyle(.segmented)
-            .fixedSize()
-            if let editor = model.activeFrameAnchorEditor {
-                RepresentationAnchorBar(editor: editor)
-            } else {
-                LayoutFrameContentsBadge(contents: contents)
-            }
-        }
-    }
-}
-
-/// Board 19's contents-mode badge (#852), top centre over the canvas: a
-/// glass capsule tinted with the accent colour, "Editing contents of Main
-/// Map — drag pans the map, Escape returns", and while a drag or pinch runs
-/// the centre and scale it would send (the map itself redraws on release).
-@MainActor
-struct LayoutFrameContentsBadge: View {
-    let contents: LayoutFrameContents
-
-    var body: some View {
-        VStack(spacing: 2) {
-            HStack(spacing: 8) {
-                Image(systemName: "map").accessibilityHidden(true)
-                Text(LayoutWorkspaceModel.frameContentsBadge(contents.name))
-            }
-            .font(.callout)
-            if let readout = contents.readout {
-                Text(readout).font(.caption).monospacedDigit().foregroundStyle(.secondary)
-            }
-        }
-        .padding(.horizontal, 12).padding(.vertical, 7)
-        .background(Color.accentColor.opacity(0.18), in: Capsule())
-        .cartoFloatingSurface(in: Capsule())
-        .accessibilityElement(children: .combine)
-        .allowsHitTesting(false)
     }
 }
