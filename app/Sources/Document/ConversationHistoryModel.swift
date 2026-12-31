@@ -110,12 +110,39 @@ final class ConversationHistoryModel {
         perform { try self.backend.removeAll(); return "Deleted this map’s conversation history." }
     }
 
+    func reviewExport(_ scope: ConversationExportReview.Scope) -> ConversationExportReview? {
+        ConversationExportReview(scope: scope, rows: rows, unreadable: unavailable != nil)
+    }
+
+    func saveReviewed(_ review: ConversationExportReview, to url: URL) {
+        reload()
+        guard reviewExport(review.scope) == review else {
+            status = "Conversation history changed. Review the export again."
+            return
+        }
+        switch review.scope {
+        case .selected(let id): export(id, to: url)
+        case .map: export(nil, to: url)
+        case .diagnostics: exportDiagnostics(to: url)
+        }
+    }
+
     func export(_ id: UUID?, to url: URL) {
         perform { try self.backend.export(id, to: url); return "Exported to \(url.lastPathComponent)." }
     }
 
     func exportDiagnostics(to url: URL) {
         perform { try self.backend.exportDiagnostics(to: url); return "Diagnostics saved to \(url.lastPathComponent)." }
+    }
+
+    enum RetentionAction { case skip, confirm, apply }
+
+    /// Retention is shared between windows. Never infer a safe extension
+    /// from the value cached when this sheet opened.
+    func reviewRetention(_ choice: HistoryRetentionChoice) -> RetentionAction {
+        reload()
+        guard unavailable == nil, choice != retention else { return .skip }
+        return (choice.days ?? Int.max) < (retention.days ?? Int.max) ? .confirm : .apply
     }
 
     func setRetention(_ choice: HistoryRetentionChoice) {
@@ -156,9 +183,9 @@ final class ConversationHistoryModel {
         "Removes this conversation's records from this Mac. The map, its file and its undo history are not changed. This can't be undone."
 
     static let exportConsequence =
-        "Saves the conversation text, tool calls and their effects as JSON. Credentials are removed; hidden reasoning is never stored."
+        "Saves the conversation text, tool calls and their effects as JSON. Recognized credentials are redacted and hidden reasoning is never stored."
     static let diagnosticsConsequence =
-        "Saves event kinds, counts, durations and model names only: no prompts, responses or map content, and no full file paths. Nothing is sent anywhere."
+        "Saves event metadata, model identity and app and system versions. Contains no prompts, responses or map content, and no full file paths. Nothing is sent anywhere."
     static let importConsequence =
         "Copies the original map’s conversations into this copy’s history. The original keeps its own; nothing is shared afterwards."
 

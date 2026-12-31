@@ -28,10 +28,12 @@ struct CartoProposalChange: Identifiable, Equatable {
 @MainActor
 struct CartoProposalChangeTable: View {
     private let changes: [CartoProposalChange]
+    private let tableLabel: String
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.cartoAccessibilityPreview) private var preview
 
-    init(changes: [CartoProposalChange]) {
+    init(changes: [CartoProposalChange], tableLabel: String = "Proposed changes") {
+        self.tableLabel = tableLabel
         self.changes = changes
     }
 
@@ -70,7 +72,7 @@ struct CartoProposalChangeTable: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Proposed changes")
+        .accessibilityLabel(tableLabel)
     }
 
     @ViewBuilder
