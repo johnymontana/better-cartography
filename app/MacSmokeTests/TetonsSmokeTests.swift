@@ -284,6 +284,7 @@ struct Journey {
         window.setContentSize(NSSize(width: 1320, height: 1260))
         try await projectionSkill(sample, controller: controller, window: window)
         try await diagnoseRivers(sample, controller: controller, window: window)
+        try await refreshClip()
         window.makeKeyAndOrderFront(nil)
         try await riverWeight(sample, controller: controller, window: window)
         try await missingTown(sample, controller: controller, window: window)
@@ -2267,5 +2268,70 @@ private extension Journey {
             throw Failure("Studio changed the sample's editor, history or selection")
         }
         try log("Studio returned from a real map preview to the same editor.")
+    }
+}
+
+private extension Journey {
+    func refreshClip() async throws {
+        let document = MapDocument()
+        NSDocumentController.shared.addDocument(document)
+        defer { document.close() }
+        let engine = document.engine
+        func edit(_ name: String, _ action: () throws -> Void) throws {
+            guard document.performEngineEdit(name, changesSchema: true, onError: { XCTFail(String(describing: $0)) }, { _ in
+                try action()
+                return true
+            }) else { throw Failure(name) }
+        }
+        func add(_ name: String, _ coordinates: String) throws -> String {
+            let path = root.appending(path: name + ".geojson")
+            let data = #"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"code":"A"},"geometry":{"type":"Polygon","coordinates":\#(coordinates)}}]}"#
+            try data.write(to: path, atomically: true, encoding: .utf8)
+            try edit("Add \(name)") { _ = try engine.importVector(path: path.path, name: name) }
+            return try XCTUnwrap(engine.listLayers().first { $0.name == name }?.id)
+        }
+        func invoke(_ id: String, _ args: JSONValue) throws -> JSONValue {
+            let raw = try engine.invoke(operationId: id, argumentsJson: args.jsonText,
+                                        expectedRevision: engine.revision(), idempotencyKey: nil)
+            guard case .success(_, let value, _) = Outcome.decode(raw) else { throw Failure("\(id) — \(raw.prefix(240))") }
+            return value
+        }
+        let study = try add("Study area", "[[[0,0],[3,0],[3,2],[0,2],[0,0]]]")
+        let mask = try add("Boundary mask", "[[[1,0],[4,1],[4,3],[1,3],[1,0]]]")
+        let request = try JSONValue.parse(#"""
+            {"source":"\#(study)","name":"Clipped study area","key_column":"code","keys":null,"replace":null,
+             "process":{"processing_epsg":3857,"decimal_places":3,"operation":{"kind":"clip","other":{"layer":"\#(mask)","key_column":"code"}}}}
+            """#)
+        let report = try invoke("data.derived.preview", .object(["request": request]))
+        try edit("Create clipped study area") { _ = try invoke("data.derived.apply", .object(["report": report])) }
+        try edit("Update mask code") { try engine.setColumn(layerId: mask, name: "code", expr: "'B'") }
+        let before = try JSONValue.parse(engine.derivedResults())
+        XCTAssertEqual(before.arrayValue?.first?["stale"], .bool(true))
+        document.state.selectedLayerIDs = [try XCTUnwrap(before.arrayValue?.first?["layer"]?.stringValue)]
+        document.makeWindowControllers()
+        let controller = try XCTUnwrap(document.windowControllers.first as? MapWindowController)
+        let window = try XCTUnwrap(controller.window)
+        window.setContentSize(NSSize(width: 1320, height: 1260))
+        document.showWindows()
+        window.makeKeyAndOrderFront(nil)
+        controller.showAssistant(nil)
+        let chat = try checkChat(document, skill: "derived-refresh")
+        defer { chat.invalidate(closing: true) }
+        let revision = engine.revision()
+        chat.composer = "Which results need updating?"
+        chat.submitComposer()
+        try await wait("Review saved clip") { chat.question != nil || !chat.busy }
+        let question = try XCTUnwrap(chat.question, chat.rows.last?.text ?? "Missing rerun")
+        XCTAssertTrue(question.question.contains("Boundary mask") && question.question.contains("1 changed"), question.question)
+        XCTAssertEqual(engine.revision(), revision)
+        AgentQuestionOptions(model: chat, question: question).choose("Replace result")
+        try await wait("Apply the reviewed clip") { !chat.busy }
+        XCTAssertEqual(chat.stage, .completed, chat.rows.last?.text ?? "")
+        XCTAssertEqual(engine.revision(), revision + 1)
+        XCTAssertEqual(try JSONValue.parse(engine.derivedResults()).arrayValue?.first?["stale"], .bool(false))
+        try await captureCheck(chat, document: document, window: window, name: "derived-refresh")
+        document.undoManager?.undo()
+        try await wait("Undo reviewed clip") { engine.revision() == revision + 2 }
+        XCTAssertEqual(try JSONValue.parse(engine.derivedResults()), before)
     }
 }

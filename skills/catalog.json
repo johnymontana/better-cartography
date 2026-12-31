@@ -40,6 +40,26 @@
     "scope": "full"
   },
   {
+    "id": "map-diagnostics",
+    "purpose": "Explain a missing layer using the live view, parent visibility, scale, source coverage and rendering evidence.",
+    "positiveRequests": ["Where did the rivers go?", "Why is this layer missing?", "Why are my trails invisible?"],
+    "contrastingRequests": ["Why is this town missing?", "Hide the Rivers layer", "Make the rivers wider"],
+    "inputRoles": ["map-view", "vector-layer", "raster-layer", "elevation-surface"],
+    "outputRoles": ["visibility-diagnosis"],
+    "inspectionTools": ["host.context.get", "layer.tree.list", "view.extent.get", "view.fitted_extent.get", "projection.crs.get", "view.scale.get", "view.scale_hidden.list", "data.layer.describe", "view.feature.query", "table.page.query", "view.feature_extent.get", "view.data_extent.get", "render.warnings.list"],
+    "scope": "full"
+  },
+  {
+    "id": "derived-refresh",
+    "purpose": "Check saved results against local input snapshots and preview one unchanged recipe for review.",
+    "positiveRequests": ["Which results need updating?", "Review outdated analysis layers.", "Check saved results for changes."],
+    "contrastingRequests": ["Download a new version from the provider.", "Hide the Results layer."],
+    "inputRoles": ["derived-layer", "vector-layer", "raster-layer"],
+    "outputRoles": ["rerun-preview", "derived-layer"],
+    "inspectionTools": ["data.derived.list", "layer.tree.list", "data.derived.preview"],
+    "scope": "full"
+  },
+  {
     "id": "local-intake",
     "purpose": "Inspect and import a local file, GeoPackage sublayer or CSV coordinate table.",
     "positiveRequests": ["Import a local GeoPackage.", "Choose a local file to import.", "Map this CSV using coordinate columns.", "Inspect a GeoPackage before importing."],
@@ -107,16 +127,6 @@
     "inputRoles": ["vector-layer", "stable-key"],
     "outputRoles": ["merged-layer", "dissolved-regions"],
     "inspectionTools": ["host.selection.get", "layer.tree.list", "data.layer.describe", "data.projection.describe", "data.derived.describe", "data.derived.preview"],
-    "scope": "full"
-  },
-  {
-    "id": "map-diagnostics",
-    "purpose": "Explain a missing layer using the live view, parent visibility, scale, source coverage and rendering evidence.",
-    "positiveRequests": ["Where did the rivers go?", "Why is this layer missing?", "Why are my trails invisible?"],
-    "contrastingRequests": ["Why is this town missing?", "Hide the Rivers layer", "Make the rivers wider"],
-    "inputRoles": ["map-view", "vector-layer", "raster-layer", "elevation-surface"],
-    "outputRoles": ["visibility-diagnosis"],
-    "inspectionTools": ["host.context.get", "layer.tree.list", "view.extent.get", "view.fitted_extent.get", "projection.crs.get", "view.scale.get", "view.scale_hidden.list", "data.layer.describe", "view.feature.query", "table.page.query", "view.feature_extent.get", "view.data_extent.get", "render.warnings.list"],
     "scope": "full"
   },
   {

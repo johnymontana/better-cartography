@@ -35,7 +35,7 @@ enum MapDiagnostics {
         case range(id: String, host: JSONValue, size: JSONValue, args: JSONValue, report: String)
     }
 
-    private static func tree(_ session: Session) throws -> [Layer] {
+    static func tree(_ session: Session) throws -> [Layer] {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try decoder.decode([Layer].self, from: Data(session.read("layer.tree.list").jsonText.utf8))

@@ -63,6 +63,8 @@ targets:
           - $(SRCROOT)/../skills/style-labels.md
           - $(SRCROOT)/../skills/export.md
           - $(SRCROOT)/../skills/catalog-plans.md
+          - $(SRCROOT)/../skills/map-diagnostics.md
+          - $(SRCROOT)/../skills/derived-refresh.md
           - $(SRCROOT)/../skills/local-intake.md
           - $(SRCROOT)/../skills/terrain-intake.md
           - $(SRCROOT)/../skills/scale-representation.md
@@ -70,7 +72,6 @@ targets:
           - $(SRCROOT)/../skills/geometry-check.md
           - $(SRCROOT)/../skills/study-area-overlay.md
           - $(SRCROOT)/../skills/aggregate-regions.md
-          - $(SRCROOT)/../skills/map-diagnostics.md
           - $(SRCROOT)/../skills/join-attributes.md
           - $(SRCROOT)/../skills/thematic-fill.md
           - $(SRCROOT)/../skills/proportional-symbols.md
@@ -94,6 +95,8 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/style-labels.md
           - $(TARGET_BUILD_DIR)/skills/export.md
           - $(TARGET_BUILD_DIR)/skills/catalog-plans.md
+          - $(TARGET_BUILD_DIR)/skills/map-diagnostics.md
+          - $(TARGET_BUILD_DIR)/skills/derived-refresh.md
           - $(TARGET_BUILD_DIR)/skills/local-intake.md
           - $(TARGET_BUILD_DIR)/skills/terrain-intake.md
           - $(TARGET_BUILD_DIR)/skills/scale-representation.md
@@ -101,7 +104,6 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/geometry-check.md
           - $(TARGET_BUILD_DIR)/skills/study-area-overlay.md
           - $(TARGET_BUILD_DIR)/skills/aggregate-regions.md
-          - $(TARGET_BUILD_DIR)/skills/map-diagnostics.md
           - $(TARGET_BUILD_DIR)/skills/join-attributes.md
           - $(TARGET_BUILD_DIR)/skills/thematic-fill.md
           - $(TARGET_BUILD_DIR)/skills/proportional-symbols.md
