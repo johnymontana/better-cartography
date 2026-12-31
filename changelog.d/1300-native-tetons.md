@@ -1,0 +1,1 @@
+Review a local editable shoreline for the private terrain model and guide proof when its original source, comparison base and edited generation can all be verified. Changing the shoreline requires fresh review. Existing deliveries stay untouched.

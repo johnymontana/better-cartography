@@ -137,12 +137,22 @@ mod proposal;
 mod recipe;
 mod refresh;
 mod render;
+mod scene_appearance;
+mod scene_build;
+mod scene_compat;
+mod scene_feature;
+mod scene_links;
+mod scene_profile;
+mod scene_repair;
+mod scene_transfer;
+mod scene_view;
 mod service;
 #[cfg(test)]
 mod shared_tests;
 mod stac;
 mod style;
 mod terrain;
+mod terrain_scene;
 mod thematic;
 mod tile;
 mod view;
@@ -163,6 +173,16 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     changeset::HANDLERS,
     proposal::HANDLERS,
     terrain::HANDLERS,
+    scene_appearance::HANDLERS,
+    scene_feature::HANDLERS,
+    scene_build::HANDLERS,
+    terrain_scene::HANDLERS,
+    scene_links::HANDLERS,
+    scene_repair::HANDLERS,
+    scene_profile::HANDLERS,
+    scene_view::HANDLERS,
+    scene_transfer::HANDLERS,
+    scene_compat::HANDLERS,
     style::HANDLERS,
     label::HANDLERS,
     data::HANDLERS,

@@ -1,0 +1,1 @@
+Studio coalesces camera drags, limits concurrent 3D previews and shows render time, sample spacing and reserved memory. Zoomed overhead views and small saved crops can use the original terrain samples after movement stops (#1281).

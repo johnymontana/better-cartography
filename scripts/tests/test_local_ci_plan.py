@@ -95,7 +95,8 @@ class HostedCiNeeded(unittest.TestCase):
                 self.assertEqual(jobs["app"]["needs"], "guard")
                 # The App job links several binaries before it can start the Swift
                 # tests. Its faster build profile must never reach Engine benchmarks.
-                for key, value in {"CARGO_PROFILE_RELEASE_LTO": "off",
+                for key, value in {"CARTO_SCENE_AUTHORING": "1",
+                                   "CARGO_PROFILE_RELEASE_LTO": "off",
                                    "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"}.items():
                     self.assertEqual(jobs["app"]["env"][key], value)
                     self.assertNotIn(key, jobs["engine"].get("env", {}))

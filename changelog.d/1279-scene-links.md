@@ -1,0 +1,1 @@
+Duplicate 3D scenes with independent saved views and shared terrain. Review affected scenes before changing a terrain source, replace a deleted Reset Camera destination, and undo changes without losing links (#1279).

@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 use super::*;
 
-fn digest(input: impl Serialize) -> Result<String, SessionError> {
+pub(super) fn digest(input: impl Serialize) -> Result<String, SessionError> {
     let mut canonical = serde_json::to_value(input)?;
     canonical.sort_all_objects();
     Ok(format!(

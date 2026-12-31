@@ -162,11 +162,19 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), SessionError> {
         .map_err(|e| io(path, e))
 }
 
+#[derive(Clone)]
+struct PortableOrigin {
+    id: carto_core::DocumentId,
+    revision: u64,
+    assets: Assets,
+    data: Option<DataVersion>,
+}
+
 /// Captured model, asset leases and independent database connection. No file I/O
 /// is required after capture while holding the engine mutex.
 pub struct PackageWriteSnapshot {
     portable_tiles: Vec<(String, crate::TerrainSourceCheck)>,
-    portable_origin: Option<(carto_core::DocumentId, u64, Assets)>,
+    portable_origin: Option<PortableOrigin>,
     project: Project,
     assets: Assets,
     managed: Vec<ManagedAssetLease>,
@@ -186,7 +194,7 @@ pub struct PreparedPackageWrite {
 /// after the document is edited, reverted, closed or saved elsewhere.
 #[derive(Clone)]
 pub struct PackageContents {
-    portable_origin: Option<(carto_core::DocumentId, u64, Assets)>,
+    portable_origin: Option<PortableOrigin>,
     project: Arc<Project>,
     project_json: Arc<str>,
     assets: Assets,
@@ -196,7 +204,7 @@ pub struct PackageContents {
     instance: u64,
     original: Option<PathBuf>,
 }
-mod portable;
+pub(crate) mod portable;
 impl PackageWriteSnapshot {
     pub fn prepare(self) -> Result<PreparedPackageWrite, SessionError> {
         let portable = self.portable_origin.is_some();
@@ -305,7 +313,12 @@ impl Session {
         }
         crate::art::image_links::check_package_images(&snapshot.project, &assets)?;
         snapshot.assets = assets.for_package(&snapshot.project);
-        snapshot.portable_origin = Some((self.document_id(), revision, self.assets.clone()));
+        snapshot.portable_origin = Some(PortableOrigin {
+            id: self.document_id(),
+            revision,
+            assets: self.assets.clone(),
+            data: snapshot.version,
+        });
         snapshot.project.parent_document_id = Some(snapshot.project.document_id);
         snapshot.project.document_id = carto_core::DocumentId::new();
         snapshot.project.revision = snapshot
@@ -429,6 +442,9 @@ impl Session {
     }
 }
 impl PackageContents {
+    pub(crate) fn matches_collected_assets(&self, assets: &Assets) -> bool {
+        self.assets.iter().eq(assets.iter())
+    }
     pub fn original_package_dir(&self) -> Option<&Path> {
         self.original.as_deref()
     }
@@ -550,13 +566,22 @@ impl PackageContents {
     /// Revalidate the source document and observations after private disk
     /// staging, immediately before issuing the new-file publication.
     pub fn check_portable_origin(&self, session: &Session) -> Result<(), SessionError> {
-        let (id, revision, assets) = self
+        let origin = self
             .portable_origin
             .as_ref()
             .ok_or_else(|| fail("This snapshot was not prepared as a portable copy"))?;
-        session.check_link_document(&id.to_string(), *revision)?;
+        session.check_link_document(&origin.id.to_string(), origin.revision)?;
+        let current = session.db.as_ref().map(|db| DataVersion {
+            database_id: db.id(),
+            revision: session.data_revision,
+        });
+        if current != origin.data {
+            return Err(fail(
+                "Map data changed while staging the portable copy. Try again.",
+            ));
+        }
         session.check_image_link_instance(self.instance)?;
-        if !session.assets.same(assets) {
+        if !session.assets.same(&origin.assets) {
             return Err(fail(
                 "The document or linked source observations changed while preparing the portable copy",
             ));
@@ -569,6 +594,16 @@ impl PackageContents {
         destination: &Path,
         issue: impl FnOnce() -> Result<(), SessionError>,
     ) -> Result<Manifest, SessionError> {
+        self.write_portable_verified(destination, |_| issue())
+            .map(|(manifest, ())| manifest)
+    }
+    /// Reopen and verify the staged directory before admission. An error at
+    /// either step discards only private staging and never replaces a file.
+    pub(crate) fn write_portable_verified<T>(
+        &self,
+        destination: &Path,
+        verify_and_issue: impl FnOnce(&Path) -> Result<T, SessionError>,
+    ) -> Result<(Manifest, T), SessionError> {
         if self.portable_origin.is_none() {
             return Err(fail("This snapshot was not prepared as a portable copy"));
         }
@@ -586,22 +621,23 @@ impl PackageContents {
                 return Err(fail("Choose a destination outside the working package"));
             }
         }
-        self.write_atomic_new_checked(destination, issue)
+        self.write_atomic_new_checked(destination, verify_and_issue)
     }
     /// Trusted harness artifact publication. Never replace an existing target,
     /// including one created after the prepared absence proof was captured.
     pub fn write_atomic_new(&self, destination: &Path) -> Result<Manifest, SessionError> {
-        self.write_atomic_new_checked(destination, || Ok(()))
+        self.write_atomic_new_checked(destination, |_| Ok(()))
+            .map(|(manifest, ())| manifest)
     }
 
-    fn write_atomic_new_checked(
+    fn write_atomic_new_checked<T>(
         &self,
         destination: &Path,
-        issue: impl FnOnce() -> Result<(), SessionError>,
-    ) -> Result<Manifest, SessionError> {
+        verify_and_issue: impl FnOnce(&Path) -> Result<T, SessionError>,
+    ) -> Result<(Manifest, T), SessionError> {
         let mut stage = crate::publication::PublicationStage::new_absent(destination)?;
         let manifest = self.write_contents(stage.candidate(), None)?;
-        issue()?;
+        let result = verify_and_issue(stage.candidate())?;
         stage.mark_issued();
         stage.publish().map_err(|failure| {
             if failure.published {
@@ -613,7 +649,7 @@ impl PackageContents {
                 failure.error
             }
         })?;
-        Ok(manifest)
+        Ok((manifest, result))
     }
     pub fn write_atomic(
         &self,
@@ -1122,6 +1158,131 @@ mod tests {
             .unwrap()
             .id
     }
+
+    #[test]
+    fn scene_copy_opens_offline_and_cancelled_upgrade_preserves_the_legacy_package() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("elevation.tif");
+        let original = temp.path().join("Tetons.bcarto");
+        let copy = temp.path().join("Guide.bcarto");
+        let mut session = Session::new("Tetons");
+        let layer = terrain(&mut session, &source);
+        session.save_package(&original).unwrap();
+        drop(session);
+        fs::remove_file(source).unwrap();
+
+        let original_bytes = || {
+            [package::PROJECT_FILE, package::MANIFEST_FILE]
+                .map(|file| fs::read(original.join(file)).unwrap())
+        };
+        let before = original_bytes();
+        let mut session = Session::open_package(&original).unwrap();
+        let catalog = session.terrain_scenes();
+        assert!(catalog.scenes.is_empty());
+        assert_eq!(catalog.sources.len(), 1);
+        assert_eq!(catalog.sources[0].layer_id, layer);
+        assert!(!catalog.sources[0].uses_linked_files);
+        assert!(catalog.edit_blocker.is_some());
+        assert!(
+            session
+                .create_terrain_scene(&layer, "Unsafe", None, None, catalog.revision)
+                .is_err()
+        );
+        assert_eq!(original_bytes(), before);
+        let work = temp.path().join("Working.bcarto");
+        let snapshot = session.snapshot_package_write().unwrap().prepare().unwrap();
+        session
+            .complete_package_write(snapshot)
+            .unwrap()
+            .with_new_document_identity()
+            .unwrap()
+            .write_atomic_new(&work)
+            .unwrap();
+        let mut session = Session::open_package(&work).unwrap();
+        let catalog = session.terrain_scenes();
+        assert!(catalog.edit_blocker.is_none());
+        let created = session
+            .create_terrain_scene(&layer, "East face", None, None, catalog.revision)
+            .unwrap();
+        assert_eq!(created.crop, catalog.sources[0].extent);
+        assert_eq!(created.style_scale_denominator, 25_000.);
+        assert!(created.source_current);
+        assert!(session.project().pages.is_empty());
+        let scene = session.project().scenes[0].clone();
+        let snapshot = session.snapshot_package_write().unwrap().prepare().unwrap();
+        let contents = session.complete_package_write(snapshot).unwrap();
+
+        // Exercise both publication boundaries. An abandoned in-place save
+        // never reaches the exchange, and a cancelled Save a Copy leaves no
+        // partially readable package behind.
+        {
+            let stage = crate::publication::PublicationStage::new(&original).unwrap();
+            contents
+                .write_contents(stage.candidate(), Some(&original))
+                .unwrap();
+            let candidate = Session::open_package(stage.candidate()).unwrap();
+            assert_eq!(
+                candidate.project().scenes.as_slice(),
+                std::slice::from_ref(&scene)
+            );
+        }
+        let fork = contents;
+        assert!(matches!(
+            fork.write_atomic_new_checked(&copy, |_| Err::<(), _>(SessionError::Cancelled)),
+            Err(SessionError::Cancelled)
+        ));
+        assert!(!copy.exists());
+        assert_eq!(original_bytes(), before);
+        let legacy = Session::open_package(&original).unwrap();
+        assert!(legacy.project().scenes.is_empty());
+        assert!(legacy.project().schema_version < 32);
+        assert_eq!(fork.write_atomic_new(&copy).unwrap().schema_version, 32);
+        assert_eq!(original_bytes(), before);
+        drop(session);
+        let back = Session::open_package(&copy).unwrap();
+        assert_ne!(back.document_id(), legacy.document_id());
+        assert_eq!(back.parent_document_id(), Some(legacy.document_id()));
+        assert!(back.project().pages.is_empty());
+        assert_eq!(back.project().scenes, [scene]);
+        assert_eq!(back.terrain_scenes().scenes, [created]);
+        assert!(
+            back.snapshot_terrain_sources(&layer)
+                .unwrap()
+                .verify(&control())
+                .unwrap()
+                .ready
+        );
+    }
+
+    #[test]
+    fn missing_managed_scene_input_preserves_the_binding_and_prevents_reuse() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = Session::new("Tetons");
+        let layer = terrain(&mut session, &temp.path().join("elevation.tif"));
+        let saved = session
+            .create_terrain_scene(&layer, "East face", None, None, session.revision())
+            .unwrap();
+        let dir = temp.path().join("Guide.bcarto");
+        session.save_package(&dir).unwrap();
+        let asset = session.terrain_document(&layer).unwrap().managed_files[0]
+            .path
+            .clone();
+        drop(session);
+        fs::remove_file(dir.join(asset)).unwrap();
+        let mut reopened = Session::open_package(&dir).unwrap();
+        let catalog = reopened.terrain_scenes();
+        assert!(catalog.sources.is_empty());
+        assert!(!catalog.scenes[0].source_current);
+        assert_eq!(catalog.scenes[0].scene_id, saved.scene_id);
+        assert!(
+            reopened
+                .create_terrain_scene(&layer, "Invalid", None, None, catalog.revision)
+                .is_err()
+        );
+        assert_eq!(reopened.terrain_scenes(), catalog);
+        assert!(reopened.snapshot_package_write().is_err());
+    }
+
     #[test]
     fn managed_first_save_save_as_reopen_and_undo_need_no_original_or_cache() {
         let temp = tempfile::tempdir().unwrap();

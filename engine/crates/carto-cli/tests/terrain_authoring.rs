@@ -543,3 +543,263 @@ fn terrain_surface_cli_preview_keeps_package_bytes_until_explicit_add() {
     assert_eq!(recipe.source_layer.to_string(), id);
     assert_eq!(saved.list_layers().len(), 4);
 }
+
+fn scene_copy(original: &Path) -> PathBuf {
+    let package = original.with_file_name("Protected.bcarto");
+    let source = Session::open_package(original).unwrap();
+    let before = files(original);
+    assert!(source.terrain_scenes().edit_blocker.is_some());
+    let snapshot = source.snapshot_package_write().unwrap().prepare().unwrap();
+    source
+        .complete_package_write(snapshot)
+        .unwrap()
+        .with_new_document_identity()
+        .unwrap()
+        .write_atomic_new(&package)
+        .unwrap();
+    assert_eq!(before, files(original));
+    package
+}
+
+#[test]
+fn named_scene_reopens_offline_and_rejected_edits_preserve_the_package() {
+    let (_dir, original, raster, layer) = fixture();
+    let package = scene_copy(&original);
+    fs::remove_file(raster).unwrap();
+    let scene = |action: &str, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_carto"))
+            .env("CARTO_JOB_JOURNAL_DIR", "")
+            .args(["scene", action])
+            .arg(&package)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let ok = |out: Output| {
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    let before = files(&package);
+    let initial = ok(scene("list", &[]));
+    assert_eq!(initial["sources"][0]["layer_id"], layer);
+    assert!(initial["scenes"].as_array().unwrap().is_empty());
+    let revision = initial["revision"].to_string();
+    let create = [
+        "--layer-id",
+        &layer,
+        "--name",
+        "East face",
+        "--expected-revision",
+        &revision,
+        "--style-scale-denominator",
+        "50000",
+    ];
+    let mut invalid = create.to_vec();
+    invalid.extend(["--crop", "1,2,1,4"]);
+    assert!(!scene("create", &invalid).status.success());
+    assert_eq!(files(&package), before);
+
+    let created = ok(scene("create", &create));
+    assert_eq!(ok(scene("list", &[])), created);
+    let protected = files(&package);
+    let read = |action: &str, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_carto"))
+            .env("CARTO_SCENE_READ_ONLY", "1")
+            .env("CARTO_JOB_JOURNAL_DIR", "")
+            .args(["scene", action])
+            .arg(&package)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let read_only = ok(read("list", &[]));
+    assert_eq!(read_only["scenes"], created["scenes"]);
+    assert!(read_only["edit_blocker"].is_string());
+    let mut denied = create;
+    let next = read_only["revision"].to_string();
+    denied[3] = "Other view";
+    denied[5] = &next;
+    assert!(!read("create", &denied).status.success());
+    assert_eq!(protected, files(&package));
+    assert_eq!(created["scenes"][0]["name"], "East face");
+    assert_eq!(created["scenes"][0]["style_scale_denominator"], 50_000.);
+    let id = created["scenes"][0]["scene_id"].as_str().unwrap();
+    let surface_args = [
+        "--scene-id",
+        id,
+        "--expected-revision",
+        &created["revision"].to_string(),
+    ];
+    let surface = ok(scene("surface", &surface_args));
+    assert_eq!(surface["scene_id"], id);
+    assert_eq!(surface["resolution_m"], 20_000.);
+    assert!(surface["valid_count"].as_u64().unwrap() > 0);
+    let mut preview_args = surface_args.to_vec();
+    preview_args.push("--tilted");
+    let preview = scene("preview", &preview_args);
+    assert!(
+        preview.status.success(),
+        "{}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    assert!(preview.stdout.starts_with(b"\x89PNG\r\n\x1a\n"));
+    let mut invalid_surface = surface_args.to_vec();
+    invalid_surface.extend(["--window", "0,0,258,1"]);
+    assert!(!scene("surface", &invalid_surface).status.success());
+    assert_eq!(ok(scene("list", &[])), created);
+
+    let rename = |rev: &str| {
+        scene(
+            "rename",
+            &[
+                "--scene-id",
+                id,
+                "--name",
+                "Teton Range",
+                "--expected-revision",
+                rev,
+            ],
+        )
+    };
+    let saved = files(&package);
+    assert!(!rename(&revision).status.success());
+    assert_eq!(files(&package), saved);
+    let renamed = ok(rename(&created["revision"].to_string()));
+    assert_eq!(ok(scene("list", &[])), renamed);
+    assert_eq!(renamed["scenes"][0]["scene_id"], id);
+    assert_eq!(renamed["scenes"][0]["name"], "Teton Range");
+    let saved = files(&package);
+    assert_eq!(ok(rename(&renamed["revision"].to_string())), renamed);
+    assert_eq!(files(&package), saved);
+}
+
+#[test]
+fn scene_views_reopen_independently_and_invalid_updates_leave_the_package_unchanged() {
+    let (_dir, original, raster, layer) = fixture();
+    let package = scene_copy(&original);
+    fs::remove_file(raster).unwrap();
+    let mut session = Session::open_package(&package).unwrap();
+    let scene = session
+        .create_terrain_scene(&layer, "Tetons", None, None, session.revision())
+        .unwrap();
+    session.save_package(&package).unwrap();
+    drop(session);
+    let view = |action: &str, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_carto"))
+            .env("CARTO_JOB_JOURNAL_DIR", "")
+            .args(["scene", "view", action])
+            .arg(&package)
+            .args(["--scene-id", &scene.scene_id])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let ok = |out: Output| {
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    let pose = |heading: f64| {
+        serde_json::json!({"camera":{
+        "target_e_m":scene.crop.min_x,"target_n_m":scene.crop.min_y,"target_h_m":200.,
+        "heading_deg":heading,"depression_deg":25.,"width_m":150000.,
+        "pivot_m":0.,"exaggeration":1.5},"show_colors":true})
+        .to_string()
+    };
+    let initial = ok(view("list", &[]));
+    assert_eq!(initial["views"].as_array().unwrap().len(), 0);
+    let added = ok(view(
+        "save",
+        &[
+            "--expected-revision",
+            &initial["revision"].to_string(),
+            "--name",
+            "Valley",
+            "--pose",
+            &pose(90.),
+        ],
+    ));
+    let id = added["views"][0]["view_id"].as_str().unwrap();
+    let copy = ok(view(
+        "duplicate",
+        &[
+            "--expected-revision",
+            &added["revision"].to_string(),
+            "--view-id",
+            id,
+            "--name",
+            "Opposite",
+        ],
+    ));
+    let other = copy["views"][1]["view_id"].as_str().unwrap();
+    assert_ne!(id, other);
+    let updated = ok(view(
+        "update",
+        &[
+            "--expected-revision",
+            &copy["revision"].to_string(),
+            "--view-id",
+            other,
+            "--pose",
+            &pose(270.),
+        ],
+    ));
+    assert_eq!(updated["views"][0], added["views"][0]);
+    assert_eq!(updated["views"][1]["pose"]["camera"]["heading_deg"], 270.);
+    assert_eq!(updated, ok(view("list", &[])));
+    let before = files(&package);
+    for (rev, heading) in [(&copy["revision"], 60.), (&updated["revision"], -1.)] {
+        assert!(
+            !view(
+                "update",
+                &[
+                    "--expected-revision",
+                    &rev.to_string(),
+                    "--view-id",
+                    other,
+                    "--pose",
+                    &pose(heading)
+                ]
+            )
+            .status
+            .success()
+        );
+        assert_eq!(before, files(&package));
+    }
+    let locked = ok(view(
+        "lock",
+        &[
+            "--expected-revision",
+            &updated["revision"].to_string(),
+            "--view-id",
+            id,
+            "--locked",
+            "true",
+        ],
+    ));
+    assert_eq!(locked["views"][0]["locked"], true);
+    let protected = files(&package);
+    assert!(
+        !view(
+            "rename",
+            &[
+                "--expected-revision",
+                &locked["revision"].to_string(),
+                "--view-id",
+                id,
+                "--name",
+                "Late"
+            ]
+        )
+        .status
+        .success()
+    );
+    assert_eq!(protected, files(&package));
+}
