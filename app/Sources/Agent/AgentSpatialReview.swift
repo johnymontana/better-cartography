@@ -1,0 +1,82 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import CartoAgent
+import SwiftUI
+
+/// This fills a new native recipe. No pasted result, transcript or model
+/// confirmation can replace the job Geoprocessing retains for review.
+struct AgentSpatialReview: View {
+    let document: MapDocument
+    let model: AgentChatModel
+    let review: SpatialReview
+    @State private var message: String?
+
+    var current: Bool {
+        let state = document.state
+        guard model.canReviewSpatial(review), UInt64(clamping: state.revision) == review.revision,
+              document.engine.revision() == review.revision else { return false }
+        if let row = review.feature {
+            return state.selectedFeatureLayerID == review.source && state.selectedFeatureIDs == [row]
+        }
+        return !model.retainedConstraints && !document.isLocked && state.selectedLayerID == review.source
+            && !state.isProtectedFromAssistant(review.source) && !state.isLocked(review.source)
+    }
+
+    var body: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 4) {
+                if current {
+                    Text(review.title).font(.headline).textSelection(.enabled)
+                    Text(review.detail).font(.caption).textSelection(.enabled)
+                    if review.request != nil {
+                        Button("Review in Geoprocessing") {
+                            if !open() { message = "Check the selection and finish any open preview first." }
+                        }
+                        if let message { Text(message).font(.caption) }
+                    }
+                } else {
+                    Text("The selection or map changed. Ask again for a current reading.").font(.caption)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    func open() -> Bool {
+        guard current, let request = review.request,
+              let input = try? CatalogJSON.decode(DerivedVectorRequest.self, from: request.jsonText),
+              input.source == review.source, input.replace == nil, input.sample == nil, input.repair != true,
+              let process = input.process, let settings = SpatialOptions(reviewing: process),
+              let controller = document.windowForSheet?.windowController as? MapWindowController,
+              let workspace = controller.processingWorkspace else { return false }
+        let form = workspace.derived
+        guard !form.request.isLoading, form.plan == nil, form.preview == nil,
+              !controller.isProcessingVisible || form.keyColumn.isEmpty else { return false }
+        controller.showProcessing(.vectorTools, sourceID: review.source)
+        guard controller.isProcessingVisible, workspace.recipe == .vectorTools, current else { return false }
+        form.resultID = ""
+        form.sourceID = input.source
+        form.keyColumn = input.keyColumn
+        form.name = input.name
+        form.useKeys = input.keys != nil
+        form.keys = input.keys?.joined(separator: "\n") ?? ""
+        form.spatial = settings
+        return true
+    }
+}
+
+extension SpatialOptions {
+    init?(reviewing process: SpatialProcessInput) {
+        self.init()
+        let op = process.operation
+        kind = op.kind
+        epsg = String(process.processingEpsg)
+        decimals = process.decimalPlaces.map(Int.init) ?? -1
+        switch kind {
+        case "measure":
+            guard let unit = op.unit, let method = op.method else { return nil }
+            distance.unit = unit
+            distance.method = method
+        default: return nil
+        }
+        guard input == process else { return nil }
+    }
+}

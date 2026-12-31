@@ -95,6 +95,10 @@ struct AgentChatPanel: View {
                 JoinTableOffer(document: document, model: model, review: review)
                     .id(review.id)
             }
+            if let review = model.spatialReview, model.canReviewSpatial(review) {
+                AgentSpatialReview(document: document, model: model, review: review)
+                    .id(review.id)
+            }
             if let unavailable = model.unavailable, model.rows.last?.text != unavailable {
                 Label(unavailable, systemImage: "exclamationmark.triangle").font(.callout).textSelection(.enabled)
             }

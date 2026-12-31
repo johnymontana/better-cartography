@@ -245,9 +245,12 @@ public struct SwitchPhaseTool: Tool, Sendable {
         } else if turn.requiresImportReview {
             domain = ranking.catalog.tool(named: "layer_tree_list").map { [$0] } ?? []
         } else if turn.requiresCatalogPlan {
-            domain = ranking.catalogPlanTools(limit: PhaseRouter.maximumDomainTools, lookouts: turn.catalogLookouts, health: turn.catalogHealth, library: turn.catalogLibrary, transfer: turn.catalogTransfer)
+            domain = ranking.catalogPlanTools(limit: PhaseRouter.maximumDomainTools, lookouts: turn.catalogLookouts,
+                health: turn.catalogHealth, library: turn.catalogLibrary, transfer: turn.catalogTransfer)
         } else if turn.requiresAdviceOnly {
             domain = ranking.adviceTools(for: phase, request: request)
+        } else if let task = turn.spatialAnalysis {
+            domain = ranking.analysisTools(task, request: request)
         } else if turn.requiresProposal {
             domain = ranking.proposalTools(for: phase, request: request, limit: PhaseRouter.maximumDomainTools, labelOverlap: turn.requiresLabelOverlap)
         } else {

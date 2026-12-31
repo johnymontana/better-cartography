@@ -39,6 +39,17 @@ public struct PhaseRanking: Sendable {
         self.catalog = catalog
     }
 
+    func analysisTools(_ task: SpatialAnalysis, request: RoutingRequest) -> [ManifestTool] {
+        let allowed = task.inspections
+        let cited = citedRows(in: request.text).map(\.id).filter(allowed.contains)
+        let ids = cited + allowed.filter { !cited.contains($0) }
+        return Array(ids.compactMap { id -> ManifestTool? in
+            guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
+                  tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }
+            return tool
+        }.prefix(PhaseRouter.maximumDomainTools))
+    }
+
     /// Known operation IDs/tool names explicitly cited by the request, in text
     /// order. Whole tokens keep a longer unknown name from naming a real tool.
     func citedRows(in text: String) -> [CapabilityRow] {

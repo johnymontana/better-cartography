@@ -100,13 +100,15 @@ public struct ToolBridge: Sendable {
         if turn.requiresImportReview {
             guard let list = catalog.tool(named: "layer_tree_list") else { return router.controlTools }
             return router.controlTools + [list as any Tool]
-
         }
         if turn.requiresCatalogPlan {
             return router.controlTools + router.ranking.catalogPlanTools(limit: PhaseRouter.maximumTools - router.controlTools.count, lookouts: turn.catalogLookouts, health: turn.catalogHealth, library: turn.catalogLibrary, transfer: turn.catalogTransfer).map { $0 as any Tool }
         }
         if turn.requiresAdviceOnly {
             return router.controlTools + router.ranking.adviceTools(for: phase, request: request).map { $0 as any Tool }
+        }
+        if let analysis = turn.spatialAnalysis {
+            return router.controlTools + router.ranking.analysisTools(analysis, request: request).map { $0 as any Tool }
         }
         guard turn.requiresProposal else { return router.tools(for: phase, request: request) }
         return router.controlTools + router.ranking.proposalTools(for: phase, request: request,

@@ -43,6 +43,16 @@ extension SkillCatalog {
             inspectionTools: ["catalog.proposal.get", "host.selection.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.registry.get"],
             scope: .full),
         Entry(
+            identity: SkillIdentity(id: "measure-feature", version: "1",
+                sha256: "21e822f94a418577cd5d52c2facfd4486dfba7723b26f06195fb4d402246f13a"),
+            purpose: "Report a selected feature's horizontal length, perimeter or area in ground units, or review a measured copy.",
+            positiveRequests: ["How long is this in miles?", "What is the area of this parcel in hectares?", "Create a layer with length fields for the selected trails"],
+            contrastingRequests: ["How many trails are shown?", "Zoom to this parcel", "Show land within 500 metres of this trail"],
+            inputRoles: ["selected-feature", "vector-layer"],
+            outputRoles: ["horizontal-measurement", "measured-copy"],
+            inspectionTools: ["host.selection.get", "projection.measurement_policy.get", "projection.measurement.get", "layer.tree.list", "data.layer.describe", "data.projection.describe", "data.derived.describe", "data.derived.preview"],
+            scope: .full),
+        Entry(
             identity: SkillIdentity(id: "join-attributes", version: "1",
                 sha256: "40e384bef410445d27682e024528919158faa2690a7eca7ffb57958d2a000b67"),
             purpose: "Join figures or attributes from a table to vector features by a shared ID key.",

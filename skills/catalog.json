@@ -40,6 +40,16 @@
     "scope": "full"
   },
   {
+    "id": "measure-feature",
+    "purpose": "Report a selected feature's horizontal length, perimeter or area in ground units, or review a measured copy.",
+    "positiveRequests": ["How long is this in miles?", "What is the area of this parcel in hectares?", "Create a layer with length fields for the selected trails"],
+    "contrastingRequests": ["How many trails are shown?", "Zoom to this parcel", "Show land within 500 metres of this trail"],
+    "inputRoles": ["selected-feature", "vector-layer"],
+    "outputRoles": ["horizontal-measurement", "measured-copy"],
+    "inspectionTools": ["host.selection.get", "projection.measurement_policy.get", "projection.measurement.get", "layer.tree.list", "data.layer.describe", "data.projection.describe", "data.derived.describe", "data.derived.preview"],
+    "scope": "full"
+  },
+  {
     "id": "join-attributes",
     "purpose": "Join figures or attributes from a table to vector features by a shared ID key.",
     "positiveRequests": ["Join these figures by gnis_id", "Match this spreadsheet by district_id", "Link the table using code"],

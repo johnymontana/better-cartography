@@ -185,6 +185,8 @@ final class AgentChatModel {
     private(set) var loadingHistory = false
     private(set) var selectedCapabilityScopeName: String?
     private(set) var retainedConstraints = false
+    private(set) var spatialReview: SpatialReview?
+    private var spatialSelection = false
     private(set) var projectionReview: AgentProjectionReview?
     private(set) var joinReview: AttributeJoin?
     private(set) var thematicReview: ThematicGoal?
@@ -306,6 +308,7 @@ final class AgentChatModel {
 
     func reload(conversationID selected: UUID? = nil) {
         guard !busy, !closed, !hasInFlightEffect else { return }
+        spatialReview = nil
         refreshBinding()
         let session = sessionID
         joinReview = nil
@@ -450,6 +453,8 @@ final class AgentChatModel {
         selectionBoundary = subject?.boundary()
         targetWarning = nil
         joinIncludesSelection = step == nil && attachSelection && recovery == nil && proposalContext == nil
+        spatialReview = nil
+        spatialSelection = step == nil && attachSelection && recovery == nil && proposalContext == nil
         pendingProposalRequest = proposalContext?.humanRequest ?? goal
         pendingProposalTargets = proposalContext?.targetLayerIDs ?? subject?.targets
             ?? backend.styleTargets(for: goal, attachSelection: attachSelection)
@@ -812,6 +817,8 @@ final class AgentChatModel {
             // A cached runner from an older turn cannot revise backend preflight.
             if !stopping { runReadyForCorrections = true }
         case .ended(let summary):
+            spatialReview = !stopping && !transitioning && spatialSelection && fullCapabilityScope
+                ? SpatialReview(summary: summary, run: event.runID) : nil
             joinReview = !stopping && !transitioning && joinIncludesSelection && fullCapabilityScope && !retainedConstraints
                 ? AttributeJoin(summary: summary, run: event.runID) : nil
             thematicReview = !stopping && !transitioning && joinIncludesSelection && fullCapabilityScope && !retainedConstraints
@@ -839,6 +846,12 @@ final class AgentChatModel {
             append(.init(kind: .status, text: summary.message + (pendingResult.map { " " + $0 } ?? ""), runID: event.runID))
             refreshConversationList()
         }
+    }
+
+    func canReviewSpatial(_ review: SpatialReview) -> Bool {
+        !closed && !busy && !loadingHistory && !hasInFlightEffect && !transitioning &&
+            fullCapabilityScope && backend.capabilityScope.isFull && backend.incarnation == boundIncarnation &&
+            backend.documentID == boundDocumentID && review.id == currentRunID && spatialReview == review
     }
 
     func canReviewMeasure(_ review: ThematicGoal) -> Bool {

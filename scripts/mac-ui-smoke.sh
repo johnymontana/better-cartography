@@ -106,8 +106,9 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "visitor-plan", "visitor-plan-needs-elevation",
              "workflow-catalog", "workflow-review", "workflow-continued",
              "page-composition", "route-portrait", "route-landscape", "page-typography", "page-typography-A",
-             "page-typography-B", "map-typography", "visual-hierarchy", "visual-hierarchy-small", "map-symbols",
-             "symbols-key-before", "symbols-key-after", "name-placement", "name-frames"):
+             "page-typography-B", "measure-trail", "measure-parcel", "map-typography", "visual-hierarchy",
+             "visual-hierarchy-small", "map-symbols", "symbols-key-before", "symbols-key-after", "name-placement",
+             "name-frames"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")
 PY
