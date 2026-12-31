@@ -184,6 +184,9 @@ final class AgentChatModel {
     private(set) var selectedCapabilityScopeName: String?
     private(set) var retainedConstraints = false
     private(set) var mapBrief: AgentMapBrief?
+    private(set) var areaQuestion: WorkflowData.Request?
+    private(set) var sourceBrief: AgentMapBrief?
+    @ObservationIgnored private var pendingData: WorkflowData?
     private(set) var workflow: MapWorkflowReview? {
         didSet {
             if let workflow, workflow != oldValue { checkpoint(workflow) }
@@ -198,7 +201,11 @@ final class AgentChatModel {
     @ObservationIgnored private var briefStore: ConversationStore?
     @ObservationIgnored private var formatTask: Task<Void, Never>?
     @ObservationIgnored private var briefWrite: Task<Void, Never>?
-    var composer = ""
+    var composer = "" {
+        didSet {
+            if composer != oldValue, areaQuestion != nil { areaQuestion = nil; unavailable = nil }
+        }
+    }
     private var attachesSelection = true
     /// The composer's removable selection chip (#507): read once when a
     /// request starts; it cannot change while a request is in flight.
@@ -331,6 +338,11 @@ final class AgentChatModel {
         guard canSend else { return }
         guard bindingIsCurrent else { refreshBinding(); return }
         let goal = composer.trimmingCharacters(in: .whitespacesAndNewlines)
+        if mapBrief == nil, let request = WorkflowData.Request(goal), request.area == .clarify {
+            areaQuestion = request
+            unavailable = WorkflowData.AreaError.unknown.errorDescription
+            return
+        }
         if backend is any MapBriefProviding, MapBriefRequest.recognizes(goal) {
             requestBrief()
         } else if let brief = mapBrief {
@@ -354,6 +366,35 @@ final class AgentChatModel {
             composer = ""
             beginAction(goal: goal, recovery: nil, attachSelection: includesSelection, subject: subject, draft: draft)
         }
+    }
+
+    func useCurrentArea() {
+        guard canResume, let areaQuestion else { return }
+        composer = areaQuestion.confirmedGoal
+        send()
+    }
+
+    func requestBriefData(_ brief: AgentMapBrief) {
+        guard canResume, bindingIsCurrent, displayedWorkflow == nil, let store = briefStore,
+              let current = mapBrief, current.origin == brief.origin, let plan = current.plan,
+              plan.stop == .missing(.elevation), plan.steps.last?.id == .catalogProposal,
+              plan.steps.last?.mode != .manual else { return }
+        beginAction(goal: "Get elevation for this map", recovery: nil, attachSelection: false)
+        // Data preparation belongs to this brief. A cancelled run, failed
+        // profile or discarded suggestion must leave its corrections editable.
+        sourceBrief = current
+        mapBrief = current
+        briefStore = store
+    }
+
+    func refreshBrief(_ id: UUID, document: MapDocument) {
+        guard ready(id, phase: .dataReady, document: document), let sourceBrief,
+              sourceBrief.conversationID == conversationID, sourceBrief.incarnation == backend.incarnation else { return }
+        // Refresh the original event. Keep the draft, corrections and pinned labels
+        // available even if the new canvas has not yet drawn one of those labels.
+        guard mapBrief?.origin == sourceBrief.origin else { return }
+        dismissWorkflow(id)
+        refreshBrief(sourceBrief.origin)
     }
 
     func resume(_ run: RunRecord) {
@@ -450,6 +491,20 @@ final class AgentChatModel {
                     catch { prepared.stop(); throw error }
                 }
                 conversationID = conversation; modelName = profile.name
+                if let request = WorkflowData.Request(goal), let host = backend.workflowHost {
+                    let scope = backend.capabilityScope
+                    let documentID = boundDocumentID
+                    let data = try await Task.detached {
+                        try WorkflowData.inspect(request, engine: host.engine, documentID: documentID, scope: scope)
+                    }.value
+                    guard session == sessionID, !closed else {
+                        if runner !== prepared { prepared.stop() }
+                        return
+                    }
+                    guard bindingIsCurrent else { prepared.stop(); invalidate(); return }
+                    if let sourceBrief, data.revision != sourceBrief.context.revision { throw AgentMapBrief.BriefError.changed }
+                    pendingData = data
+                }
                 if runner !== prepared {
                     eventsTask?.cancel(); runner = prepared
                     let events = prepared.subscribe() // Subscribe before start: no first-stage gap.
@@ -685,6 +740,11 @@ final class AgentChatModel {
             // A stage published before Stop remains a pending proposal. The
             // document adapter accepts only an actual Success/Previewing receipt
             // for its exact incarnation; Stop never implicitly discards it.
+            if let result = CatalogPlanProposal.decode(completion),
+               !trustedCatalog(result.proposal, runID: event.runID, revision: result.revision) {
+                unavailable = "The suggested request or area differs from yours. Check the map and ask for data again."
+                break
+            }
             if let source = proposalRequests[event.runID], !source.human.isEmpty {
                 backend.proposalStaged(completion, humanRequest: source.human, runID: event.runID, requiredTargets: source.targets)
             } else { backend.proposalStaged(completion) }
@@ -1137,7 +1197,19 @@ extension AgentChatModel {
 // MARK: - Native workflow review and continuation
 
 extension AgentChatModel {
+    private func trustedCatalog(_ proposal: CatalogProposalValue, runID: UUID, revision: UInt64) -> Bool {
+        guard let human = proposalRequests[runID]?.human,
+              PhaseRouter.isCatalogDataRequest(.init(text: human)), proposal.text == human else { return false }
+        if let data = pendingData {
+            return data.revision == revision && revision == proposal.area.frozenAtRevision && data.covers(proposal.area)
+        }
+        return WorkflowData.Request(human) == nil
+    }
+
     private func clearWorkflow() {
+        areaQuestion = nil
+        pendingData = nil
+        sourceBrief = nil
         pausedWorkflow = nil
         workflow = nil
         workflowStep = nil
@@ -1157,8 +1229,12 @@ extension AgentChatModel {
         if let step = workflowStep {
             workflow?.ended(summary, run: runID, step: step, approved: approvedExport)
         } else {
+            if summary.catalogPlan != nil {
+                guard let result = summary.toolCompletions.compactMap({ CatalogPlanProposal.decode($0) }).last,
+                      trustedCatalog(result.proposal, runID: runID, revision: result.revision) else { return }
+            }
             workflow = MapWorkflowReview(summary: summary, runID: runID, documentID: boundDocumentID,
-                                         incarnation: boundIncarnation, conversationID: conversationID)
+                                         incarnation: boundIncarnation, conversationID: conversationID, data: pendingData)
         }
     }
 
@@ -1189,8 +1265,19 @@ extension AgentChatModel {
     }
 
     func workflowJob(_ job: JobRecord, document: MapDocument) {
-        guard let id = workflow?.id, ownsWorkflow(id) else { return }
-        workflow?.acquired(job, engine: document.engine)
+        guard let review = workflow, ownsWorkflow(review.id), review.phase == .adding,
+              job.id == review.acquisitionJobID else { return }
+        let engine = document.engine
+        guard review.data != nil, job.state == .completed else { workflow?.acquired(job, engine: engine); return }
+        Task { [weak self] in
+            let checked = await Task.detached {
+                var next = review
+                next.acquired(job, engine: engine)
+                return next
+            }.value
+            guard let self, workflow == review, ownsWorkflow(review.id) else { return }
+            workflow = checked
+        }
     }
 
     func workflowApplied(_ proposalID: String, run: UUID, revision: UInt64) {

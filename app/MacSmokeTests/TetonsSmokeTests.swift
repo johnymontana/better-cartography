@@ -478,6 +478,7 @@ struct Journey {
         // Wait for the resized terrain preview before allocating export tiles.
         try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
         try await reviewBrief(reopened)
+        try await reviewMissingSources()
         try await reviewWorkflow()
         reopened.windowForSheet?.makeKeyAndOrderFront(nil)
         try await export(reopened)
@@ -1026,6 +1027,67 @@ struct Journey {
         try XCTUnwrap(captureResult).get()
         try capture(window, name)
         try log("\(name): read back a non-uniform Metal canvas with Final relief and placed vector labels.")
+    }
+
+    /// Exercise the bundled workflow offline. A separate loopback case
+    /// below checks actual Add. Never download live public data from CI.
+    func reviewMissingSources() async throws {
+        let document = try await BundledSampleLoader.makeDocument()
+        defer { document.close() }
+        let engine = document.engine
+        let library = try BundledAgentSkills.load(manifest: CapabilityManifest(json: engine.capabilitiesJson()))
+        let goal = "Get trails and elevation for this valley"
+        let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "smoke/sources", revision: "pinned"),
+                                     runtime: "fake", weightsBytes: 0)
+        let provider = FakeModelProvider(model: FakeLanguageModel(script: [
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"catalog-plans"}"#)]),
+            .init(steps: [.toolCall(name: "catalog_proposal_get", argumentsJSON: JSONValue.object([
+                "text": .string(goal), "area": .string("map_extent")]).jsonText)])
+        ], capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
+                                              thermal: FakeThermalStateSource())
+        let backend = NativeAgentChatBackend(document: document, coordinator: coordinator, prepareProfile: { resources in
+            try await resources.ensureProvider(provider, role: .text)
+            return ModelProfile(id: "sources", name: "Scripted smoke", text: identity.reference, vision: nil)
+        }, skillLibrary: library)
+        let chat = AgentChatModel(backend: backend)
+        XCTAssertTrue(document.installChatPresentationForTesting(chat))
+        NSDocumentController.shared.addDocument(document)
+        document.makeWindowControllers()
+        document.showWindows()
+        let window = try XCTUnwrap(document.windowForSheet)
+        window.setContentSize(NSSize(width: 1320, height: 1260))
+        window.makeKeyAndOrderFront(nil)
+        let controller = try XCTUnwrap(window.windowController as? MapWindowController)
+        let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
+        catalog.interpreter = nil
+        controller.showAssistant(nil)
+        try await wait("Assistant data history") { !chat.loadingHistory }
+        let revision = engine.revision()
+        chat.composer = "Get trails and elevation for Neverland"
+        chat.submitComposer()
+        XCTAssertNotNil(chat.areaQuestion)
+        XCTAssertEqual(provider.model.turnsPlayed, 0)
+        chat.composer = goal
+        chat.submitComposer()
+        try await wait("Offline source comparison") { !chat.busy }
+        let review = try XCTUnwrap(chat.workflow, chat.unavailable ?? chat.activity)
+        let data = try XCTUnwrap(review.data, review.reason ?? "Missing source evidence")
+        XCTAssertEqual(data.missing, [.trails])
+        XCTAssertEqual(data.bindings.first?.layerID, document.state.layers.first { $0.kind == "terrain" }?.id)
+        XCTAssertEqual(review.phase, .suggested)
+        let card = document.catalogPlanProposal
+        try await wait("Bundled source descriptions") { card.descriptions["overture.transportation"] != nil }
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "workflow-sources")
+        XCTAssertTrue(controller.openCatalogPlan(card))
+        await catalog.settleInterpretation()
+        await catalog.settle()
+        XCTAssertEqual(catalog.plan?.datasetId, "overture.transportation")
+        XCTAssertFalse(engine.jobList().contains { $0.operationId == "catalog.acquisition.run" })
+        XCTAssertEqual(engine.revision(), revision)
+        try capture(window, "workflow-source-catalog")
+        try log("Checked the Tetons terrain and opened a trail source in Catalog without starting a download.")
     }
 
     /// Use a disposable document and the repository's pinned GeoJSON. Only

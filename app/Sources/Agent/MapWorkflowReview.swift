@@ -22,6 +22,7 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable, Codable {
     private(set) var layers: [String] = []
     private(set) var runID: UUID?
     private(set) var catalogProposalID: String?
+    private(set) var data: WorkflowData?
     private(set) var candidates: [Candidate] = []
     private(set) var planID: String?
     private(set) var acquisitionJobID: String?
@@ -40,7 +41,8 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable, Codable {
     /// A real succeeded operation may stop at native review even if the SDK's
     /// representation was too large. Never treat that as model observation.
     @MainActor
-    init?(summary: AgentRunSummary, runID: UUID, documentID: String, incarnation: UUID, conversationID: UUID) {
+    init?(summary: AgentRunSummary, runID: UUID, documentID: String, incarnation: UUID, conversationID: UUID,
+          data: WorkflowData? = nil) {
         guard let event = summary.userEventID, event > 0, summary.stage == .completed,
               !summary.hasInFlightEffect else { return nil }
         origin = .init(documentID: documentID, incarnation: incarnation, conversationID: conversationID,
@@ -51,12 +53,18 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable, Codable {
         if let suggestion = summary.catalogPlan,
            let result = answers.compactMap({ CatalogPlanProposal.decode($0) }).last,
            result.revision == revision, result.proposal.proposalId == suggestion.proposalID {
+            if let data {
+                guard revision == data.revision, data.covers(result.proposal.area) else { return nil }
+                self.data = data
+                layers = data.bindings.map(\.layerID)
+            }
             catalogProposalID = suggestion.proposalID
             candidates = result.proposal.candidates.filter(\.acquirable).map {
                 Candidate(planID: $0.planId, datasetID: $0.datasetId)
             }
             phase = .suggested
-            if candidates.isEmpty { block("No suggested plan can be added. Check the blockers in Catalog.") }
+            if let data { checkRoles(data) }
+            else if candidates.isEmpty { block("No suggested plan can be added. Check the blockers in Catalog.") }
         } else if let record = Self.proposal(summary, runID: runID, documentID: documentID) {
             layers = record.targets.sorted()
             designProposalID = record.operationID
@@ -99,11 +107,33 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable, Codable {
         phase = .cancelled
     }
 
+    private mutating func checkRoles(_ data: WorkflowData) {
+        layers = data.bindings.map(\.layerID)
+        if data.missing.isEmpty {
+            phase = .dataReady
+        } else if candidates.contains(where: { data.needs($0.datasetID) }) {
+            phase = .suggested
+        } else {
+            block("No eligible suggestion for the remaining inputs. Check coverage and blockers or request another source.")
+        }
+    }
+
     mutating func added(proposalID: String, plan: CatalogAcquisitionPlan, jobID: String) {
-        guard phase == .suggested, proposalID == catalogProposalID,
-              candidates.contains(.init(planID: plan.planId, datasetID: plan.datasetId)),
-              plan.area.frozenAtRevision == revision, plan.acquirable, plan.blockers.isEmpty, !jobID.isEmpty else { return }
+        guard phase == .suggested, !stopped, proposalID == catalogProposalID, !jobID.isEmpty,
+              plan.acquirable, plan.blockers.isEmpty, plan.area.frozenAtRevision == revision else { return }
+        let candidate = Candidate(planID: plan.planId, datasetID: plan.datasetId)
+        if let data {
+            guard data.needs(plan.datasetId), data.covers(plan.area) else { return }
+            // A prior Add changed the revision. Only a fresh, user-reviewed
+            // plan for the same missing source and area may replace its ID.
+            if !candidates.contains(candidate) {
+                guard data.bindings.contains(where: { $0.jobID != nil }),
+                      let index = candidates.firstIndex(where: { $0.datasetID == plan.datasetId }) else { return }
+                candidates[index] = candidate
+            }
+        } else if !candidates.contains(candidate) { return }
         planID = plan.planId
+        acquisitionSnapshotID = nil
         acquisitionJobID = jobID
         acquisitionRoleID = plan.datasetId
         acquisitionTransfer = plan.transfer
@@ -146,9 +176,16 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable, Codable {
                 return
             }
             acquisitionSnapshotID = receipt.snapshotId
-            layers = [receipt.layerId]
             revision = current
-            phase = .dataReady
+            if var data {
+                if let problem = data.receive(report, jobID: job.id, engine: engine) { block(problem); return }
+                guard engine.revision() == current else { block("The map changed while checking the source."); return }
+                self.data = data
+                checkRoles(data)
+            } else {
+                layers = [receipt.layerId]
+                phase = .dataReady
+            }
         }
     }
 
@@ -321,6 +358,12 @@ extension MapWorkflowReview {
         guard previous.area == current.area else {
             phase = .coverage
             reason = "The area changed. Check the source coverage for the new view and request a fresh plan."
+            return
+        }
+        if let data, !data.missing.isEmpty {
+            if !sameInstance || phase != .suggested {
+                block("Some inputs are still missing. Request data again to recheck the available layers.")
+            }
             return
         }
         switch phase {

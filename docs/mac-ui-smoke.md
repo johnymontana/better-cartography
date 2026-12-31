@@ -96,6 +96,11 @@ Run this separately from other Xcode builds in the same worktree.
   terrain layer removed. Capture `visitor-plan.png` and
   `visitor-plan-needs-elevation.png`. Verify that only the copy needs
   elevation and that neither plan edits the document.
+- Ask for trails and elevation in a fresh sample. Verify that an unknown
+  place prompts for clarification before generation. Ask for “this valley”,
+  check that the existing terrain is reused, then open Transportation in
+  Catalog without starting a public download. Capture `workflow-sources.png`
+  and `workflow-source-catalog.png`.
 - Request places in a separate disposable map. Open the suggestion in Catalog
   and use Add to Map against the committed GeoJSON on a temporary loopback
   server. Compare the proposed design, Apply, and explicitly review the map.

@@ -30,6 +30,7 @@ struct MapWorkflowReviewView: View {
                 Button("Close") { model.dismissWorkflow(review.id) }
                     .help("Close this workflow. Existing jobs and proposals are unchanged.")
             }
+            if let data = review.data { Text(data.status).font(.callout.bold()) }
             if !review.title.isEmpty { Text(review.title).bold() }
             if model.hasInFlightEffect {
                 Text("Results pending. Check History for issued work before continuing.")
@@ -93,8 +94,13 @@ struct MapWorkflowReviewView: View {
             Text(review.stopped ? "Stopping Add to Map and checking its result…" : "Waiting for Add to Map to finish.")
             Button("Stop") { model.stopWorkflow(review.id, document: document) }.disabled(review.stopped)
         case .dataReady:
-            Text("Layer verified. The next step prepares a design for you to compare.")
-            Button("Prepare design for review") { model.designWorkflow(review.id, document: document) }
+            if model.sourceBrief != nil {
+                Text("Source verified. Check the updated brief and its remaining steps.")
+                Button("Review refreshed plan") { model.refreshBrief(review.id, document: document) }
+            } else {
+                Text("Inputs verified. The next step prepares a design for you to compare.")
+                Button("Prepare design for review") { model.designWorkflow(review.id, document: document) }
+            }
         case .designing, .exporting:
             Text("Waiting for the result of this step.")
         case .waitingForApply:

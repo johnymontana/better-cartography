@@ -214,3 +214,92 @@ extension MapWorkflowReviewTests {
         #expect(throws: (any Error).self) { try WorkflowInputs.read(engine, layers: [layer]) }
     }
 }
+
+extension MapWorkflowReviewTests {
+    @Test func trustedDataNeedsAGroundedArea() throws {
+        let request = try #require(WorkflowData.Request("Get trails and elevation for this valley"))
+        #expect(request.roles == [.trails, .elevation] && request.area == .view)
+        #expect(WorkflowData.Request("Get elevation for the selected polygon")?.area == .polygon)
+        #expect(WorkflowData.Request("Get trails near Springfield")?.area == .clarify)
+        #expect(WorkflowData.Request("Get elevation for this valley in Atlantis")?.area == .clarify)
+        #expect(WorkflowData.Request("Get trails")?.area == .clarify)
+        #expect(WorkflowData.Request("Rename the layer “Get trails for this map”") == nil)
+        #expect(WorkflowData.Request("Explain where to get trails") == nil)
+        #expect(WorkflowData.Request("In my sources, find trails") == nil)
+        #expect(WorkflowData.Request("Get trails in my sources") == nil)
+        #expect(WorkflowData.Request("Get elevation for the interrupted download status") == nil)
+        #expect(WorkflowData.Request(request.confirmedGoal)?.roles == request.roles)
+    }
+
+    @Test func frozenSourcesMustMatchAreaRoleAndReportedCoverage() throws {
+        var source = try CatalogJSON.decode(CatalogLayerSourceReport.self, from: LayerSourceTextTests.reportJSON).snapshot
+        let data = WorkflowData(requested: [.trails, .elevation], revision: 1,
+                                area: source.requestedArea.kind, crs: source.requestedArea.sourceCrs)
+        #expect(!data.accepts(source, role: .trails))
+        source.datasetId = "overture.transportation"
+        #expect(data.accepts(source, role: .trails))
+        #expect(!data.accepts(source, role: .elevation))
+        source.completeness = .partial(missing: "Northern edge")
+        #expect(!data.accepts(source, role: .trails))
+        source.completeness = .unknown(reason: "No coverage check")
+        #expect(!data.accepts(source, role: .trails))
+        source.completeness = .complete
+        source.requestedArea.sourceExtent.minX -= 1
+        #expect(!data.accepts(source, role: .trails))
+        #expect(data.bindings.isEmpty)
+    }
+
+    @Test func partialPlanRequiresTheChosenAddAndKeepsUnmatchedRoles() throws {
+        let engine = Engine()
+        _ = try engine.setCrs(crs: "EPSG:4326")
+        try engine.setViewExtent(extent: .init(minX: -110.8, minY: 43.7, maxX: -110.7, maxY: 43.8))
+        let goal = "Get trails and elevation for this valley"
+        let json = try engine.catalogPropose(requestJson:
+            #"{"text":"\#(goal)","area":{"kind":"map_extent"}}"#)
+        let proposal = try CatalogJSON.decode(CatalogProposalValue.self, from: json)
+        let candidate = try #require(proposal.candidates.first { $0.datasetId == "overture.transportation" })
+        #expect(proposal.unmatched.contains("valley"))
+        #expect(proposal.candidates.contains { WorkflowData.role(for: $0.datasetId) == .elevation })
+        let dataset = try CatalogJSON.decode(CatalogDatasetDescriptor.self, from: engine.catalogDescribe(datasetId: candidate.datasetId))
+        let comparison = CatalogText.comparison(dataset, area: proposal.area.bounds)
+        let date = try #require(dataset.release.date)
+        #expect(comparison.contains("Global") && comparison.contains(date))
+        let run = UUID()
+        let answer = Outcome.success(revision: engine.revision(), result: try JSONValue.parse(json), summary: "Suggested")
+        let call = AgentToolCompletion(key: .init(runID: run, index: 1), operationID: "catalog.proposal.get",
+                                       arguments: .object([:]), expectedRevision: engine.revision(), outcome: answer)
+        let summary = AgentRunSummary(goal: goal, stage: .completed, toolCompletions: [call],
+            message: "", finalRevision: engine.revision(), catalogPlan: .init(operationID: call.operationID,
+                arguments: call.arguments, outcome: call.outcome), userEventID: 1)
+        let area = proposal.area
+        let data = WorkflowData(requested: [.trails, .elevation], revision: engine.revision(),
+            area: .currentView(extent: area.sourceExtent), crs: area.sourceCrs,
+            bindings: [.init(role: .elevation, layerID: "existing", jobID: nil, planID: nil)])
+        var flow = try #require(MapWorkflowReview(summary: summary, runID: run, documentID: engine.documentId(),
+                                                incarnation: UUID(), conversationID: UUID(), data: data))
+        #expect(flow.phase == .suggested && flow.data?.missing == [.trails])
+        let plan = try CatalogJSON.decode(CatalogAcquisitionPlan.self,
+            from: engine.catalogPlan(requestJson: CatalogJSON.encodeText(candidate.planRequest)))
+        #expect(plan.planId == candidate.planId && plan.acquirable && plan.blockers.isEmpty)
+        var other = plan
+        other.area.sourceExtent.minY -= 1
+        flow.added(proposalID: proposal.proposalId, plan: other, jobID: "other-area")
+        #expect(flow.phase == .suggested)
+        var declined = flow
+        declined.block("Declined")
+        declined.added(proposalID: proposal.proposalId, plan: plan, jobID: "other")
+        #expect(declined.phase == .blocked && declined.acquisitionJobID == nil)
+        flow.added(proposalID: proposal.proposalId, plan: plan, jobID: "chosen")
+        #expect(flow.phase == .adding && flow.layers == ["existing"])
+        func failed(_ id: String) -> JobRecord {
+            .init(id: id, kind: .import, operationId: "catalog.acquisition.run", idempotencyKey: candidate.planId,
+                label: "Unavailable", state: .failed, cancelRequested: false, progress: nil, outputs: [],
+                resultJson: nil, diagnostic: nil, recoveryDirectory: nil)
+        }
+        flow.acquired(failed("unrelated"), engine: engine)
+        #expect(flow.phase == .adding)
+        flow.acquired(failed("chosen"), engine: engine)
+        #expect(flow.phase == .blocked && flow.data?.missing == [.trails])
+        #expect(engine.jobList().isEmpty)
+    }
+}

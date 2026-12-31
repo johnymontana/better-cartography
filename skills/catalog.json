@@ -32,11 +32,11 @@
   {
     "id": "catalog-plans",
     "purpose": "Propose data sources for the requested area and explain coverage, licensing and blockers.",
-    "positiveRequests": ["Get trails and huts for this valley.", "Add data for roads along the selected route."],
+    "positiveRequests": ["Get trails and elevation for this valley.", "Get trails and huts for this valley.", "Add data for roads along the selected route."],
     "contrastingRequests": ["Import my roads.geojson file.", "How many roads are already on this map?"],
     "inputRoles": ["area-of-interest", "data-request"],
     "outputRoles": ["catalog-proposal"],
-    "inspectionTools": ["catalog.proposal.get", "host.selection.get", "catalog.dataset.describe", "catalog.dataset.query"],
+    "inspectionTools": ["catalog.proposal.get", "host.selection.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.registry.get"],
     "scope": "full"
   },
   {

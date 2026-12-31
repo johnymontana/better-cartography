@@ -68,6 +68,11 @@ struct AgentChatPanel: View {
             if returnToAsk == nil, let review = model.displayedWorkflow, !model.busy {
                 MapWorkflowReviewView(review: review, model: model, document: document).id(review.id)
             }
+            if let request = model.areaQuestion {
+                Button("Use current view for " + request.roles.map(\.rawValue).joined(separator: " and ")) {
+                    model.useCurrentArea()
+                }.disabled(!model.canResume)
+            }
             if let result = model.pageResult, result.runID == model.rows.last?.runID,
                !model.busy, !model.loadingHistory, result.isCurrent(document) {
                 Button("Open in Layout") { result.open(document) }
