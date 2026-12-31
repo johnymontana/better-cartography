@@ -59,6 +59,13 @@ impl Source {
             ));
         };
         let overrides = &l.feature_overrides;
+        if !overrides.layer.is_empty() && overrides.key_column.as_deref() != Some(column) {
+            return Err(problem(
+                "/key_column",
+                "conflict",
+                "Use the persistent key column for this layer’s edits. Repair row-only overrides in Map before linking a feature.",
+            ));
+        }
         let edit = if overrides.key_column.as_deref() == Some(column) {
             overrides.layer.get(key).cloned().unwrap_or_default()
         } else {
