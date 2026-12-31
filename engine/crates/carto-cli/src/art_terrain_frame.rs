@@ -57,6 +57,25 @@ pub(crate) enum Action {
         #[arg(long)]
         expected_revision: u64,
     },
+    /// Inspect saved wording, leader approvals, suggested anchors, obstacles and unlinked labels.
+    Labels {
+        package: PathBuf,
+        #[arg(long)]
+        art_id: String,
+        #[arg(long)]
+        expected_revision: u64,
+    },
+    /// Change one label on this frame. Approvals require the exact displayed anchor.
+    SetLabel {
+        package: PathBuf,
+        #[arg(long)]
+        art_id: String,
+        #[arg(long)]
+        expected_revision: u64,
+        /// Tagged JSON. Actions are pin, approve, reset, suppress, relink or detach.
+        #[arg(long)]
+        edit: String,
+    },
     /// Apply a local camera or resume the supplied saved view with --inherit.
     Set {
         #[command(flatten)]
@@ -102,6 +121,38 @@ pub(crate) fn run(action: Action, events: bool) -> Result<()> {
                 control,
             )?;
             println!("{}", serde_json::to_string_pretty(&report)?);
+            return Ok(());
+        }
+        Action::Labels {
+            package,
+            art_id,
+            expected_revision,
+        } => {
+            let session = open_cli_session(&package)?;
+            let control = carto_session::terrain::TerrainReadControl::new(256 << 20)?;
+            let review = session.review_terrain_labels(&art_id, expected_revision, control)?;
+            println!("{}", serde_json::to_string_pretty(&review)?);
+            return Ok(());
+        }
+        Action::SetLabel {
+            package,
+            art_id,
+            expected_revision,
+            edit,
+        } => {
+            let mut session = open_cli_session(&package)?;
+            let changed = session.set_terrain_label(
+                &art_id,
+                serde_json::from_str(&edit)?,
+                expected_revision,
+            )?;
+            if changed {
+                save_cli_session(&mut session, &package, events)?;
+            }
+            println!(
+                "{}",
+                serde_json::json!({"changed":changed,"revision":session.revision()})
+            );
             return Ok(());
         }
         Action::Get { package, art_id } => open_cli_session(&package)?.terrain_frame(&art_id)?,

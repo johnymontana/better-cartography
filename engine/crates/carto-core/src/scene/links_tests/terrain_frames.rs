@@ -7,6 +7,8 @@ use crate::command::{
 };
 use serde_json::json;
 
+mod labels;
+
 fn frame(scene_id: SceneId, view_id: SceneViewId) -> ArtNode {
     ArtNode::new(
         "Valley",
@@ -16,6 +18,7 @@ fn frame(scene_id: SceneId, view_id: SceneViewId) -> ArtNode {
             scene_id,
             view_id,
             camera_override: None,
+            labels: Vec::new(),
         },
     )
 }

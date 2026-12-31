@@ -580,8 +580,9 @@ pub(crate) fn art_line(r: &ArtRecord) -> String {
             scene_id,
             view_id,
             camera_override,
+            labels,
         } => format!(
-            "size {}×{} mm scene {scene_id} view {} camera {}",
+            "size {}×{} mm scene {scene_id} view {} camera {} labels {}",
             mm(*w),
             mm(*h),
             view_id.0,
@@ -589,7 +590,8 @@ pub(crate) fn art_line(r: &ArtRecord) -> String {
                 "local"
             } else {
                 "linked"
-            }
+            },
+            labels.len()
         ),
         ArtKind::Group {
             children,

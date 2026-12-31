@@ -141,6 +141,9 @@ struct LayoutTerrainFrameInspector: View {
                 Button("Relink…") { model.chooseTerrainFrame(replacing: frame) }
                     .disabled(item.locked || !model.canRelinkTerrain)
             }
+            Button("Label Review…", systemImage: "textformat") { model.reviewLettering() }
+                .disabled(!model.canReviewLettering)
+                .help("Pin frame lettering and review leader endpoints after a change.")
             Button("Require Features…", systemImage: "scope") { model.requireFeatures() }
                 .disabled(!model.canRequireFeatures)
                 .help("Compare cameras against required anchors before applying a local camera.")

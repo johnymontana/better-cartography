@@ -1,12 +1,14 @@
 //! One reversible edit per complete camera gesture, reset or relink.
 //! The scene itself is never a write target of a page-local edit.
 use super::{ChangeFacet, ChangeSet, Command, CommandError};
+mod label;
 use crate::{
     Project, SceneId,
     art::{ArtId, ArtKind, terrain_frame},
     scene_mesh::SceneCamera,
     scene_view::SceneViewId,
 };
+pub use label::SetTerrainLabel;
 
 #[derive(Debug)]
 pub struct SetTerrainFrame {
@@ -32,6 +34,7 @@ impl SetTerrainFrame {
             h,
             scene_id: old_scene,
             view_id: old_view,
+            ref labels,
             ..
         } = node.kind
         else {
@@ -43,6 +46,7 @@ impl SetTerrainFrame {
             scene_id,
             view_id,
             camera_override,
+            labels: labels.clone(),
         };
         after.validate()?;
         let view_revision = terrain_frame::editable(project, &after)?;
