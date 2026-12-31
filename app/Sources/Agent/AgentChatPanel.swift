@@ -54,7 +54,7 @@ struct AgentChatPanel: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         ForEach(model.rows) { row in
-                            ConversationTranscriptRow(row: row).id(row.id)
+                            ConversationTranscriptRow(row: row, document: document, model: model).id(row.id)
                         }
                     }.padding(.vertical, 4)
                 }.accessibilityLabel("Conversation text and actual engine results")
@@ -154,6 +154,8 @@ struct AgentChatPanel: View {
 
 private struct ConversationTranscriptRow: View {
     let row: AgentChatRow
+    let document: MapDocument
+    let model: AgentChatModel
 
     private var symbol: String {
         switch row.kind {
@@ -173,6 +175,9 @@ private struct ConversationTranscriptRow: View {
                 .foregroundStyle(row.kind == .verified ? Color.primary : .secondary)
             Text(row.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             if let preview = row.thematicKey { AgentThematicKeyView(key: preview) }
+            if row.kind == .skill, row.skillID == "color-accessibility" {
+                AgentColorProofButton(document: document).disabled(model.busy)
+            }
             if let key = row.operationKey {
                 DisclosureGroup("Operation ID") {
                     Text(key).font(.caption.monospaced()).textSelection(.enabled)

@@ -53,6 +53,16 @@ extension SkillCatalog {
             inspectionTools: ["layer.tree.list", "style.thematic.get", "style.thematic.list", "style.thematic.preview"],
             scope: .full),
         Entry(
+            identity: SkillIdentity(id: "color-accessibility", version: "1",
+                sha256: "ce19b3349a9073a5949b629280b18e9190751efbbc3f99ab2c2b1717f08cc973"),
+            purpose: "Review grayscale legibility, contrast over imagery and colorblind simulations at the intended size.",
+            positiveRequests: ["Will this still work in black and white?", "How do these trails compare in grayscale?", "Check the key for colorblind readers.", "Inspect low contrast over relief.", "Which labels disappear without hue?"],
+            contrastingRequests: ["Set the lake fill to black.", "Which colors distinguish the land cover categories?", "Increase the town label size.", "How do I export a PNG?"],
+            inputRoles: ["vector-layer", "thematic-binding", "page-artwork"],
+            outputRoles: ["grayscale-proof", "contrast-review"],
+            inspectionTools: ["layer.tree.list", "layer.style.get", "art.tree.list", "page.legend.get"],
+            scope: .full),
+        Entry(
             identity: SkillIdentity(id: "compose-page", version: "1",
                 sha256: "deef9636fb41e2805114704595b7c0b891e69331c5ff418b386361da00a47cb4"),
             purpose: "Fit the current map view on an A4 portrait or landscape page and reuse a suitable map frame at a verified scale.",

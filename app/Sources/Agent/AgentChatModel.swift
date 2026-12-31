@@ -15,9 +15,12 @@ struct AgentChatRow: Identifiable, Equatable {
     let runID: UUID?
     let operationKey: String?
     let thematicKey: AgentThematicKey?
-    init(kind: Kind, text: String, runID: UUID? = nil, operationKey: String? = nil, thematicKey: AgentThematicKey? = nil) {
+    let skillID: String?
+    init(kind: Kind, text: String, runID: UUID? = nil, operationKey: String? = nil, thematicKey: AgentThematicKey? = nil,
+         skillID: String? = nil) {
         id = UUID(); self.kind = kind; self.text = text; self.runID = runID; self.operationKey = operationKey
         self.thematicKey = thematicKey
+        self.skillID = skillID
     }
 }
 
@@ -663,7 +666,7 @@ final class AgentChatModel {
             guard !stopping, receipt.observedByModel, receipt.delivery.status == .complete,
                   receipt.key.runID == event.runID, AgentSkillRow.valid(receipt.identity) else { break }
             append(.init(kind: .skill, text: "\(receipt.identity.id) v\(receipt.identity.version) · \(receipt.identity.sha256)",
-                         runID: event.runID, operationKey: receipt.key.description))
+                         runID: event.runID, operationKey: receipt.key.description, skillID: receipt.identity.id))
         case .verified(let completion):
             if completion.operationID.hasPrefix("agent.proposal.begin") { checkReply(event.runID) }
             // A stage published before Stop remains a pending proposal. The

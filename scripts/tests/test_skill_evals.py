@@ -63,6 +63,31 @@ class SkillEvals(unittest.TestCase):
             self.assertTrue(types & {"verified_tool", "verified_outcome"}, name)
             self.assertTrue(types & {"engine", "file", "image"}, name)
 
+    def test_exact_numbers_match_their_evidence_source(self):
+        # Swift archives tool results through JSONValue, which writes 9.0
+        # as 9. Engine inspections retain the Rust field type. Exact checks
+        # and arguments_subset both compare serde_json values recursively.
+        def check_archive(value, location):
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    check_archive(item, f"{location}/{key}")
+            elif isinstance(value, list):
+                for index, item in enumerate(value):
+                    check_archive(item, f"{location}/{index}")
+            elif isinstance(value, float) and -(2**63) <= value < 2**63:
+                self.assertFalse(value.is_integer(), f"{location} should use {int(value)}")
+
+        for path in sorted(SOURCE.glob("*.yaml")):
+            for i, assertion in enumerate(READ(path)["expected"]["assertions"]):
+                location = f"{path.name} assertion {i}"
+                equals = assertion.get("expect", {}).get("equals")
+                if assertion["assert"] in {"verified_tool", "verified_outcome"}:
+                    check_archive(equals, location + "/equals")
+                    check_archive(assertion.get("arguments_subset"), location + "/arguments_subset")
+                elif (assertion["assert"] == "engine" and assertion["operation_id"] == "art.tree.list"
+                      and assertion.get("pointer", "").endswith("/view/scale_denominator") and equals):
+                    self.assertIsInstance(equals["value"], float, location)
+
     def test_controls_keep_the_semantic_checks_and_change_something(self):
         for name, task, config in CHECKS["controls"](SOURCE):
             original = READ(SOURCE / (task["id"] + ".yaml"))

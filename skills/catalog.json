@@ -50,6 +50,16 @@
     "scope": "full"
   },
   {
+    "id": "color-accessibility",
+    "purpose": "Review grayscale legibility, contrast over imagery and colorblind simulations at the intended size.",
+    "positiveRequests": ["Will this still work in black and white?", "How do these trails compare in grayscale?", "Check the key for colorblind readers.", "Inspect low contrast over relief.", "Which labels disappear without hue?"],
+    "contrastingRequests": ["Set the lake fill to black.", "Which colors distinguish the land cover categories?", "Increase the town label size.", "How do I export a PNG?"],
+    "inputRoles": ["vector-layer", "thematic-binding", "page-artwork"],
+    "outputRoles": ["grayscale-proof", "contrast-review"],
+    "inspectionTools": ["layer.tree.list", "layer.style.get", "art.tree.list", "page.legend.get"],
+    "scope": "full"
+  },
+  {
     "id": "compose-page",
     "purpose": "Fit the current map view on an A4 portrait or landscape page and reuse a suitable map frame at a verified scale.",
     "positiveRequests": ["Fit this map on an A4 portrait page", "Put my map on A4 landscape", "Create an A4 page with a map frame"],

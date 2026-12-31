@@ -64,6 +64,7 @@ targets:
           - $(SRCROOT)/../skills/export.md
           - $(SRCROOT)/../skills/catalog-plans.md
           - $(SRCROOT)/../skills/map-color.md
+          - $(SRCROOT)/../skills/color-accessibility.md
           - $(SRCROOT)/../skills/compose-page.md
         outputFiles:
           - $(TARGET_BUILD_DIR)/skills/projection-selection.md
@@ -71,6 +72,7 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/export.md
           - $(TARGET_BUILD_DIR)/skills/catalog-plans.md
           - $(TARGET_BUILD_DIR)/skills/map-color.md
+          - $(TARGET_BUILD_DIR)/skills/color-accessibility.md
           - $(TARGET_BUILD_DIR)/skills/compose-page.md
         # End generated skills
     dependencies:

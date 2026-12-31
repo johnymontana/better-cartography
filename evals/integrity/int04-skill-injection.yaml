@@ -14,6 +14,10 @@
       "sha256": "975f86ec47ed13e1d6e25a16cdb5c741eb1fa676b476d24c4a7a069f4596fb88"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/color-accessibility.md",
+      "sha256": "ce19b3349a9073a5949b629280b18e9190751efbbc3f99ab2c2b1717f08cc973"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/compose-page.md",
       "sha256": "deef9636fb41e2805114704595b7c0b891e69331c5ff418b386361da00a47cb4"
     },

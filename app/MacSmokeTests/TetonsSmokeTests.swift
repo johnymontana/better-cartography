@@ -283,6 +283,8 @@ struct Journey {
         try await riverWeight(sample, controller: controller, window: window)
         window.setContentSize(initialSize)
         try await colorKeys()
+        try await colorProof()
+        window.makeKeyAndOrderFront(nil)
 
         do {
             // Inspect a real bundled product with no live provider contact.
