@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "distance-buffer"}}],
+    [{"tool": "host_selection_get", "arguments": {}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [{"tool": "data_layer_describe", "arguments": {"layer_id": "$layer:Trails"}}],
+    [{"tool": "data_projection_describe", "arguments": {"layer_id": "$layer:Trails", "key_column": "code"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "data.derived.describe"}}],
+    [
+      {"tool": "data_derived_describe", "arguments": {"request": {"source": "$layer:Trails", "key_column": "code", "name": "Derived", "process": {"operation": {"kind": "buffer", "settings": {"radius": {"type": "field", "field": "radius_ft"}, "unit": "feet", "cap": "flat", "join": "round", "mitre_limit": 5, "segments": 16, "dissolve": true, "allow_erosion": false}}, "processing_epsg": 3857}}}}
+    ],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "data.derived.preview"}}],
+    [
+      {"tool": "data_derived_preview", "arguments": {"request": {"source": "$layer:Trails", "key_column": "code", "name": "Derived", "process": {"operation": {"kind": "buffer", "settings": {"radius": {"type": "field", "field": "radius_ft"}, "unit": "feet", "cap": "flat", "join": "round", "mitre_limit": 5, "segments": 16, "dissolve": true, "allow_erosion": false}}, "processing_epsg": 3857}}}}
+    ],
+    [
+      {"tool": "finish", "arguments": {"outcome": "done", "summary": "Review the output in Geoprocessing before adding a separate layer."}}
+    ]
+  ]
+}

@@ -171,6 +171,8 @@ pub(crate) fn collections(
     let mut page = endpoint.clone();
     let mut visited = HashSet::new();
     let mut rows = Vec::new();
+    // A service may advertise the total only on the first page.
+    let mut matched = None;
     loop {
         if visited.len() >= MAX_PAGES || rows.len() >= MAX_LISTED || !visited.insert(page.clone()) {
             index.partial(
@@ -200,6 +202,21 @@ pub(crate) fn collections(
         {
             index.partial("A page was missing a collection list or a collection ID.");
         }
+        if let Some(total) = object.get("numberMatched") {
+            match total.as_u64() {
+                None => index.partial("The service reported an invalid collection count."),
+                Some(n) if matched.is_some_and(|prior| prior != n) => {
+                    index.partial("The collection count changed between pages. Inspect again.");
+                }
+                Some(n) => matched = Some(n),
+            }
+        }
+        if object
+            .get("numberReturned")
+            .is_some_and(|n| n.as_u64() != Some(entries.len() as u64))
+        {
+            index.partial("A page did not contain the reported number of collections.");
+        }
         let room = MAX_LISTED - rows.len();
         if entries.len() > room {
             index.partial("Showing the first 512 collections. Use a more specific address.");
@@ -210,12 +227,10 @@ pub(crate) fn collections(
             .and_then(|v| v.as_array())
             .and_then(|links| links.iter().find(|l| l["rel"] == "next"))
         else {
-            if object
-                .get("numberMatched")
-                .and_then(|v| v.as_u64())
-                .is_some_and(|n| n > rows.len() as u64)
-            {
-                index.partial("The service did not list all reported collections.");
+            if matched.is_some_and(|n| n != rows.len() as u64) {
+                index.partial(
+                    "The listing did not match the reported collection count. Inspect again.",
+                );
             }
             break;
         };

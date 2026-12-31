@@ -120,6 +120,20 @@ def mock_failure(output, code):
         if events.is_file():
             ready = sum(json.loads(line).get("type") == "turn_ready" for line in events.read_bytes().splitlines())
             summary.append(f"acknowledged={ready}")
+        if not (output / "runner-done.json").is_file():
+            # Only publish a fixed category. Other errors can contain paths,
+            # prompt text, or diagnostic output from a child process.
+            category = {
+                "runner wall-clock deadline exceeded": "deadline",
+                "runner exited before done": "early-exit",
+                "runner exited unsuccessfully after its result": "exit-status",
+                "runner did not exit after its result": "exit-timeout",
+                "runner sent further messages after its single final result": "trailing-output",
+                "runner closed its protocol": "protocol-closed",
+                "invalid runner reproducibility metadata": "metadata",
+            }.get(read(output / "result.json").get("message"))
+            if category:
+                summary.append(f"failure={category}")
         done = read(output / "runner-done.json")
         outcome = done["outcome"]
         if outcome in ("completed", "clarification", "proposal", "refused", "unavailable"):
@@ -132,6 +146,15 @@ def mock_failure(output, code):
             failed = [i for i, row in enumerate(rows) if row["passed"] is not True]
             if failed:
                 summary.append(f"{label}={failed}")
+                if label == "assertions":
+                    # Only emit fixed comparison codes. The engine message,
+                    # result and unknown code strings may contain private data.
+                    allowed = ("tool_missing", "tool_unsuccessful", "tool_conflict",
+                               "tool_delivery_incomplete", "tool_unresolved",
+                               "tool_result_mismatch", "tool_outcome_mismatch")
+                    codes = [f"{i}:{rows[i]['code']}" for i in failed if rows[i].get("code") in allowed]
+                    if codes:
+                        summary.append("checks=" + ",".join(codes))
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
         summary.append("incomplete evidence")
     return " ".join(summary)

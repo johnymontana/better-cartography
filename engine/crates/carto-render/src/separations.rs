@@ -199,7 +199,79 @@ impl Channel<'_> {
     }
 }
 
+/// A bounded window in trim coordinates, independent of whole-page ink statistics.
+#[derive(Clone, Copy)]
+pub struct Region {
+    pub origin: [f64; 2],
+    pub pixels: [u32; 2],
+    pub scale: f64,
+}
+
+pub fn proof_region(
+    dl: &DisplayList,
+    size: [f64; 2],
+    overprint: bool,
+    hidden: &[String],
+    region: Region,
+    control: &carto_terrain::TerrainReadControl,
+) -> Result<DisplayList, String> {
+    let Region {
+        origin,
+        pixels,
+        scale,
+    } = region;
+    if !scale.is_finite()
+        || !(0.001..=128.).contains(&scale)
+        || (0..2).any(|i| {
+            !origin[i].is_finite()
+                || origin[i] < 0.
+                || origin[i] >= size[i]
+                || !(1..=4096).contains(&pixels[i])
+                || f64::from(pixels[i]) > ((size[i] - origin[i]) * scale).ceil() + 1.
+        })
+    {
+        return Err("Choose a smaller proof area inside the page.".into());
+    }
+    let check = || control.check_cancelled().map_err(|e| e.to_string());
+    check()?;
+    let plates = separate_at(dl, size, overprint, region, check)?;
+    check()?;
+    let mut display = plates.preview(hidden);
+    if let Item::Image(image) = &mut display.root.items[0] {
+        image.dest = [
+            origin[0] as f32,
+            origin[1] as f32,
+            (f64::from(pixels[0]) / scale) as f32,
+            (f64::from(pixels[1]) / scale) as f32,
+        ];
+    }
+    check()?;
+    Ok(display)
+}
+
 pub fn separate(dl: &DisplayList, size: [f64; 2], overprint: bool) -> Result<Separations, String> {
+    let scale = (1440.0 / size[0].max(size[1])).min(1.0);
+    let pixels = size.map(|v| (v * scale).ceil().max(1.) as u32);
+    separate_at(
+        dl,
+        size,
+        overprint,
+        Region {
+            origin: [0.; 2],
+            scale,
+            pixels,
+        },
+        || Ok(()),
+    )
+}
+
+fn separate_at(
+    dl: &DisplayList,
+    size: [f64; 2],
+    overprint: bool,
+    region: Region,
+    check: impl Fn() -> Result<(), String>,
+) -> Result<Separations, String> {
     if !size.iter().all(|v| v.is_finite() && *v > 0.) {
         return Err("Invalid page dimensions.".into());
     }
@@ -208,8 +280,11 @@ pub fn separate(dl: &DisplayList, size: [f64; 2], overprint: bool) -> Result<Sep
     }
     let mut inventory = Inventory::default();
     inventory.visit(&dl.root);
-    let scale = (1440.0 / size[0].max(size[1])).min(1.0);
-    let [width, height] = size.map(|v| (v * scale).ceil().max(1.) as u32);
+    let Region {
+        pixels: [width, height],
+        scale,
+        origin,
+    } = region;
     let n = 4 + inventory.spots.len();
     if n > 32
         || n * width as usize * height as usize > 32 * 1024 * 1024
@@ -232,6 +307,7 @@ pub fn separate(dl: &DisplayList, size: [f64; 2], overprint: bool) -> Result<Sep
         .chain(inventory.spots);
     let mut plates = Vec::with_capacity(n);
     for (index, (name, color)) in inks.enumerate() {
+        check()?;
         let mut group = dl.root.clone();
         Channel {
             index,
@@ -239,10 +315,12 @@ pub fn separate(dl: &DisplayList, size: [f64; 2], overprint: bool) -> Result<Sep
             overprint,
         }
         .map(&mut group, false);
+        check()?;
+        let [tx, ty] = origin.map(|v| (-v * scale) as f32);
         let scale = scale as f32;
         let scaled = DisplayList {
             root: Group {
-                transform: [scale, 0., 0., scale, 0., 0.],
+                transform: [scale, 0., 0., scale, tx, ty],
                 items: vec![Item::Group(group)],
                 ..Group::default()
             },
@@ -342,6 +420,46 @@ mod tests {
         };
         assert_eq!(&img.rgba.as_ref()[0..4], &[0, 255, 255, 255]);
         assert_eq!(dl, original);
+    }
+
+    #[test]
+    fn proof_region_uses_output_pixels_and_the_original_ink_channels() {
+        let mut dl = DisplayList::default();
+        dl.root.items = vec![fill(ColorValue::cmyk(100., 0., 0., 0.), false)];
+        let selection = Region {
+            origin: [8., 2.],
+            pixels: [64, 32],
+            scale: 8.,
+        };
+        let control = carto_terrain::TerrainReadControl::new(128 << 20).unwrap();
+        let crop = proof_region(&dl, [20., 20.], true, &[], selection, &control).unwrap();
+        let Item::Image(img) = &crop.root.items[0] else {
+            panic!()
+        };
+        assert_eq!([img.width, img.height], [64, 32]);
+        assert_eq!(img.dest, [8., 2., 8., 4.]);
+        for row in img.rgba.as_ref().chunks_exact(64 * 4) {
+            assert_eq!(&row[..16 * 4], &[0, 255, 255, 255].repeat(16));
+            assert_eq!(&row[16 * 4..], &[255; 48 * 4]);
+        }
+        for bad in [
+            Region {
+                origin: [-1., 0.],
+                ..selection
+            },
+            Region {
+                scale: f64::NAN,
+                ..selection
+            },
+            Region {
+                pixels: [u32::MAX, 2],
+                ..selection
+            },
+        ] {
+            assert!(proof_region(&dl, [20., 20.], false, &[], bad, &control).is_err());
+        }
+        control.cancel();
+        assert!(proof_region(&dl, [20., 20.], false, &[], selection, &control).is_err());
     }
 
     #[test]

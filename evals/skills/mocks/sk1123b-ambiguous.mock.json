@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "measure-feature"}}],
+    [{"tool": "host_selection_get", "arguments": {}}],
+    [{"tool": "projection_measurement_policy_get", "arguments": {}}],
+    [
+      {"tool": "finish", "arguments": {"outcome": "done", "summary": "Two features are selected. Choose one and specify international or US survey feet."}}
+    ]
+  ]
+}
