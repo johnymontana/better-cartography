@@ -269,6 +269,17 @@ fn a_page_camera_invalidates_only_that_profile_and_a_shoreline_invalidates_both(
     };
     let (_dir, mut s, terrain) = terrain_session();
     let water = lakes(&mut s);
+    // The synthetic raster is cleared. The local shoreline still requires
+    // independent confirmation. Neither internal names nor source fields may
+    // be promoted to public attribution.
+    let terrain_layer = s.project.layer_mut(terrain.parse().unwrap()).unwrap();
+    let LayerKind::Terrain { document } = &mut terrain_layer.kind else {
+        unreachable!()
+    };
+    let provenance = &mut document.sources[0].provenance;
+    provenance.license = "CC0".into();
+    provenance.attribution = "Synthetic relief".into();
+    s.project.layer_mut(water.parse().unwrap()).unwrap().name = "Private shoreline notes".into();
     let id = scene(&mut s, &terrain, "Tetons");
     s.set_scene_appearance(&id, "alpine", true, Some(&water), true, s.revision())
         .unwrap();
@@ -362,7 +373,43 @@ fn a_page_camera_invalidates_only_that_profile_and_a_shoreline_invalidates_both(
     assert_eq!(status(&s), [false, true]);
     s.undo().unwrap();
     assert_eq!(status(&s), [false, false]);
+    let catalog = s.scene_profiles(&id).unwrap();
+    let guide = catalog.profiles[1].profile.id.to_string();
+    let plan = s.scene_transfer_plan(&id, &guide, s.revision()).unwrap();
+    assert!(
+        plan.elements.iter().all(|e| e.blocker.is_none()),
+        "{plan:?}"
+    );
+    let mut approval = plan.template;
+    for choice in &mut approval.layers {
+        choice.rights_confirmed = true;
+        choice.losses_confirmed = true;
+        choice.site_reviewed = true;
+    }
+    // An author declaration cannot inject an asset reference.
+    approval.layers[1].attribution = "private/EXIF.jpg".into();
+    let check = |s: &Session, approval: &crate::scene_transfer::TransferApproval| {
+        s.authorize_scene_transfer(&id, &guide, s.revision(), approval)
+    };
+    assert!(check(&s, &approval).is_err());
+    approval.layers[1].attribution = "Field survey".into();
+    approval.layers[1].site_reviewed = false;
+    assert!(check(&s, &approval).is_err());
+    approval.layers[1].site_reviewed = true;
+    let authorized = check(&s, &approval).unwrap();
+    authorized.authorize_guide_probe().unwrap();
+    assert_eq!(
+        authorized.manifest.attribution,
+        ["Field survey", "Synthetic relief"]
+    );
+    let clipped = authorized.crop_surface(&surface(&s, &id)).unwrap();
+    assert!(clipped.features.is_empty());
+    assert!(clipped.textures.unwrap().water_mask.contains(&255));
+    // Change the data without changing the document revision. Even this
+    // edit must revoke the previous approval.
     s.db.as_ref().unwrap().execute_batch("UPDATE lakes SET geom=ST_GeomFromText('POLYGON((2600020 1199900,2600110 1199900,2600110 1199980,2600020 1199980,2600020 1199900))')").unwrap();
+    assert_eq!(s.revision(), catalog.revision);
+    assert!(check(&s, &approval).is_err());
     assert_eq!(status(&s), [true, true]);
     let saved = s.scene_profiles(&id).unwrap().profiles[0]
         .profile

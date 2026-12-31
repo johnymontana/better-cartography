@@ -1,0 +1,51 @@
+//! Review exact per-layer losses and author attestations without a build.
+use crate::{open_cli_session, scene_view::Edit};
+use anyhow::Result;
+use carto_session::scene_transfer::TransferApproval;
+use clap::{Args, Subcommand};
+
+#[derive(Debug, Args)]
+pub(crate) struct Selection {
+    #[command(flatten)]
+    edit: Edit,
+    #[arg(long)]
+    profile_id: String,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum TransferAction {
+    /// Show private layer details, blockers, exclusions and a blank approval template.
+    Plan(Selection),
+    /// Check the reviewed template against these exact inputs and print only public credits.
+    Check {
+        #[command(flatten)]
+        selection: Selection,
+        /// Inline JSON from plan.template with the author's confirmations and safe local credits.
+        #[arg(long)]
+        approval: String,
+    },
+}
+
+pub(crate) fn run(action: TransferAction) -> Result<()> {
+    let (Selection { edit, profile_id }, review) = match action {
+        TransferAction::Plan(s) => (s, None),
+        TransferAction::Check {
+            selection,
+            approval,
+        } => (
+            selection,
+            Some(serde_json::from_str::<TransferApproval>(&approval)?),
+        ),
+    };
+    let session = open_cli_session(&edit.scene.package)?;
+    let id = &edit.scene.scene_id;
+    let revision = edit.expected_revision;
+    let json = if let Some(approval) = review {
+        let checked = session.authorize_scene_transfer(id, &profile_id, revision, &approval)?;
+        serde_json::to_string_pretty(&checked.manifest)?
+    } else {
+        serde_json::to_string_pretty(&session.scene_transfer_plan(id, &profile_id, revision)?)?
+    };
+    println!("{json}");
+    Ok(())
+}

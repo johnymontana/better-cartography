@@ -143,6 +143,7 @@ mod scene_feature;
 mod scene_links;
 mod scene_profile;
 mod scene_repair;
+mod scene_transfer;
 mod scene_view;
 mod service;
 #[cfg(test)]
@@ -179,6 +180,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     scene_repair::HANDLERS,
     scene_profile::HANDLERS,
     scene_view::HANDLERS,
+    scene_transfer::HANDLERS,
     style::HANDLERS,
     label::HANDLERS,
     data::HANDLERS,

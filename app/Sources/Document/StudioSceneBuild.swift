@@ -112,6 +112,7 @@ struct StudioSceneBuild: View {
     let scene: TerrainSceneSummary
     let profile: PublishedSceneProfile
     @State private var build = SceneBuildModel()
+    @State private var approval: SceneTransferApproval?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -120,6 +121,7 @@ struct StudioSceneBuild: View {
             Text("Check the profile, read the clipped terrain and save measurements with a private receipt. Keep this folder local.")
                 .font(.callout).foregroundStyle(.secondary)
             if let revision = model.catalog?.revision {
+                SceneTransferReview(model: model, scene: scene, profile: profile, approval: $approval)
                 actions(revision)
                 if let checked = build.validation, checked.revision == revision {
                     Text("\(checked.dependencies) dependencies · \(checked.artifactLimit.formatted()) byte limit")
