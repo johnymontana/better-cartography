@@ -159,6 +159,8 @@ public struct AgentRunSummary: Sendable {
     public let catalogPlan: ProposedCatalogPlan?
     /// Transient native review only. Never restored from history or a model message.
     public let mapDescription: MapDescriptionDraft?
+    /// Live native handoff only. Never reconstructed from conversation text.
+    var sensitivity: AnalysisSensitivity.Offer?
 
     public init(goal: String, stage: AgentRunStage, toolCompletions: [AgentToolCompletion],
                 message: String, finalRevision: UInt64, hasInFlightEffect: Bool = false,

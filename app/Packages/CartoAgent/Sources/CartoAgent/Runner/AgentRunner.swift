@@ -87,6 +87,7 @@ public actor AgentRunner {
         var nativeAction: Task<Outcome, Never>?
         var questionID: UUID?
         var mapReview: MapCheck.Review?
+        var sensitivity: AnalysisSensitivity.Offer?
         var pageReview: PageComposition.Review?
         var pageDelivery: PageExport.Delivery?
         var userEventID: Int64?
@@ -1163,6 +1164,10 @@ public actor AgentRunner {
         switch result {
         case .done(let summary): await finish(stage: .completed, message: summary)
         case .blocked(let summary): await finish(stage: .failed, message: summary)
+        case .sensitivity(let offer):
+            current.sensitivity = offer
+            context = current
+            await finish(stage: .completed, message: offer.detail)
         case .ask(let next):
             current.questionID = await recordQuestion(next.question.question, runID: id)
             guard current.questionID != nil else {
@@ -1259,7 +1264,7 @@ public actor AgentRunner {
                                         completion: current.bridge.controls.completion?.outcome, skillReads: finalSnapshot.skillReads)), runID: current.id)
             context = nil; activeMonitor.withLock { $0 = nil }; return
         }
-        let summary = AgentRunSummary(goal: current.goal, stage: terminalStage, toolCompletions: finalSnapshot.completions,
+        var summary = AgentRunSummary(goal: current.goal, stage: terminalStage, toolCompletions: finalSnapshot.completions,
                                       message: terminalMessage, finalRevision: revision, pendingEffectKeys: finalSnapshot.inFlight,
                                       jobs: finalSnapshot.jobs, toolCalls: finalSnapshot.calls,
                                       completion: completion?.outcome, finishSummary: finishSummary,
@@ -1269,6 +1274,9 @@ public actor AgentRunner {
                                       catalogPlan: terminalStage == .completed ? finalSnapshot.catalogPlan : nil,
                                       userEventID: current.userEventID,
                                       mapDescription: terminalStage == .completed && mapDescription?.revision == revision ? mapDescription : nil)
+        if terminalStage == .completed, current.sensitivity?.revision == revision {
+            summary.sensitivity = current.sensitivity
+        }
         jobRelay.retireIfQuiescent(current.monitor)
         self.lifecycleStage = terminalStage
         lastSummary = summary

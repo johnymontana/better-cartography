@@ -76,6 +76,7 @@ targets:
           - $(SRCROOT)/../skills/study-area-overlay.md
           - $(SRCROOT)/../skills/aggregate-regions.md
           - $(SRCROOT)/../skills/distance-buffer.md
+          - $(SRCROOT)/../skills/analysis-sensitivity.md
           - $(SRCROOT)/../skills/spatial-relationships.md
           - $(SRCROOT)/../skills/join-attributes.md
           - $(SRCROOT)/../skills/estimate-reliability.md
@@ -121,6 +122,7 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/study-area-overlay.md
           - $(TARGET_BUILD_DIR)/skills/aggregate-regions.md
           - $(TARGET_BUILD_DIR)/skills/distance-buffer.md
+          - $(TARGET_BUILD_DIR)/skills/analysis-sensitivity.md
           - $(TARGET_BUILD_DIR)/skills/spatial-relationships.md
           - $(TARGET_BUILD_DIR)/skills/join-attributes.md
           - $(TARGET_BUILD_DIR)/skills/estimate-reliability.md

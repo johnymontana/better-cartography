@@ -6,6 +6,7 @@ import Foundation
 enum MapCheck: String, Sendable {
     case comparison = "map-comparison"
     case reliability = "estimate-reliability"
+    case sensitivity = "analysis-sensitivity"
     case diagnostics = "map-diagnostics"
     case refresh = "derived-refresh"
     case compatibility = "source-compatibility"
@@ -15,6 +16,7 @@ enum MapCheck: String, Sendable {
         if MapComparison.matches(goal) { return .comparison }
         if EstimateReliability.matches(goal) { return .reliability }
         if SourceCompatibility.matches(goal) { return .compatibility }
+        if AnalysisSensitivity.matches(goal) { return .sensitivity }
         if OfflineReview.matches(goal) { return .offline }
         if MapDiagnostics.target(goal) != nil { return .diagnostics }
         if DerivedRefresh.matches(goal) { return .refresh }
@@ -28,6 +30,7 @@ enum MapCheck: String, Sendable {
             ["host.selection.get", "layer.tree.list", "data.layer.describe", "table.filter.check",
              "table.page.query", "style.thematic.preview"].contains(id)
         case .compatibility: false
+        case .sensitivity: false
         case .offline: id == "terrain.source.verify"
         case .diagnostics: id == "layer.scale_range.set"
         case .refresh: id == "data.derived.apply"
@@ -39,12 +42,14 @@ enum MapCheck: String, Sendable {
         let question: PendingQuestion
         var comparison: MapComparison.Plan?
         var reliability: EstimateReliability.Plan?
+        var sensitivity: AnalysisSensitivity.Plan?
         var diagnostics: MapDiagnostics.Plan?
         var compatibility: SourceCompatibility.Plan?
         var refresh: DerivedRefresh.Plan?
     }
 
     enum Result: Sendable {
+        case sensitivity(AnalysisSensitivity.Offer)
         case done(String)
         case blocked(String)
         case ask(Review)
@@ -138,6 +143,8 @@ enum MapCheck: String, Sendable {
                     result = try EstimateReliability.inspect(plan: review?.reliability, reply: reply, session: session)
                 case .compatibility:
                     result = try SourceCompatibility.inspect(goal, plan: review?.compatibility, reply: reply, session: session)
+                case .sensitivity:
+                    result = try AnalysisSensitivity.inspect(goal, plan: review?.sensitivity, reply: reply, session: session)
                 case .offline:
                     result = try OfflineReview.inspect(session)
                 case .refresh:
