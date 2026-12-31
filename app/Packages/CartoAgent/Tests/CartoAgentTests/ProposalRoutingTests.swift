@@ -690,6 +690,24 @@ struct ProposalRoutingTests {
         #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Show the selected Landsat layer")))
     }
 
+    @Test func sceneReviewUsesOnlyTheRequestedCaches() throws {
+        for (text, allowLandsat) in [("Find Sentinel-2 scenes", false), ("Compare Landsat and Sentinel scenes", true)] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            _ = bridge.nextTurnTools(phase: .documentData, request: .init(text: text))
+            let scene = try #require(bridge.catalog.manifest.row(id: "catalog.scene.get"))
+            for args in ["{}", #"{"landsat":false}"#] {
+                #expect(bridge.turn.collaborationRefusal(row: scene, argumentsJSON: args) == nil)
+            }
+            let result = bridge.turn.collaborationRefusal(row: scene, argumentsJSON: #"{"landsat":true}"#)
+            #expect((result == nil) == allowLandsat)
+            let proposal = try #require(bridge.catalog.manifest.row(id: "catalog.proposal.get"))
+            let exact = JSONValue.object(["text": .string(text), "area": .string("map_extent")])
+            #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: exact.jsonText) == nil)
+            let changed = #"{"text":"Get Landsat","area":"map_extent"}"#
+            #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: changed)?.tag == "denied")
+        }
+    }
+
     @Test(arguments: ["Get", "Find", "Add data:"])
     func clearestImageryGoalUsesCachedMasksOnly(_ verb: String) throws {
         let request = RoutingRequest(text: verb + " the clearest image over my trail in July")
@@ -706,6 +724,7 @@ struct ProposalRoutingTests {
         let manifest = bridge.catalog.manifest
         let cached = try #require(manifest.row(id: "catalog.scene.get"))
         #expect(bridge.turn.collaborationRefusal(row: cached, argumentsJSON: #"{"offset":8}"#) == nil)
+        #expect(bridge.turn.collaborationRefusal(row: cached, argumentsJSON: #"{"landsat":true}"#)?.tag == "denied")
         for id in ["catalog.stac.query", "catalog.scene.preview", "catalog.service_url.describe",
                    "catalog.acquisition.run", "catalog.directory.query", "catalog.directory.list"] {
             let row = try #require(manifest.row(id: id))
