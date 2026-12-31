@@ -483,6 +483,9 @@ impl AcquisitionPlan {
                 serde_json::to_value(imagery).expect("an imagery plan serializes"),
             ));
         }
+        if let Some(limit) = self.transfer.as_ref().and_then(|t| t.max_download_bytes) {
+            extras.push(("max_download_bytes", limit.into()));
+        }
         if self.area_rule == AreaRule::Clip {
             extras.push(("area_rule", self.area_rule.as_str().into()));
         }

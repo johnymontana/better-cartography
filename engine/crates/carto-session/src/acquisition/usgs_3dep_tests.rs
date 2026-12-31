@@ -60,6 +60,8 @@ fn searched(server: &FaultServer) -> Session {
     let mut s = session_at(server, NARROW);
     let found = s
         .catalog_query_elevation_products(ElevationProductQuery {
+            project_id: None,
+            utm_zone: None,
             dataset_id: DATASET.into(),
             area: AreaKind::MapExtent,
             accept: Vec::new(),
@@ -210,6 +212,8 @@ fn usgs_13as_over_cap_is_blocked() {
     let mut s = session_at(&server, area);
     let found = s
         .catalog_query_elevation_products(ElevationProductQuery {
+            project_id: None,
+            utm_zone: None,
             dataset_id: "usgs.3dep-13as".into(),
             area: AreaKind::MapExtent,
             accept: Vec::new(),
@@ -381,6 +385,8 @@ fn usgs_coverage_gap_is_partial_and_named() {
     let mut s = session_at(&server, COASTAL);
     let found = s
         .catalog_query_elevation_products(ElevationProductQuery {
+            project_id: None,
+            utm_zone: None,
             dataset_id: DATASET.into(),
             area: AreaKind::MapExtent,
             accept: Vec::new(),
@@ -683,6 +689,8 @@ fn usgs_newer_selection_replaces_dem_via_terrain_source_set() {
         ],
     );
     s.catalog_query_elevation_products(ElevationProductQuery {
+        project_id: None,
+        utm_zone: None,
         dataset_id: DATASET.into(),
         area: AreaKind::MapExtent,
         accept: Vec::new(),
@@ -927,6 +935,8 @@ fn usgs_live_smoke_tetons() {
         .unwrap();
     let found = s
         .catalog_query_elevation_products(ElevationProductQuery {
+            project_id: None,
+            utm_zone: None,
             dataset_id: DATASET.into(),
             area: AreaKind::MapExtent,
             accept: Vec::new(),
@@ -966,4 +976,323 @@ fn usgs_live_smoke_tetons() {
         asset.sha256.as_deref(),
         Some("ec3e6b490cdd5035af94952a0d6b4415c42b15da6a85ebeae75edaeb51c9afe5")
     );
+}
+
+mod project {
+    use super::*;
+    use carto_testkit::catalog::usgs_project as fx;
+
+    fn query(s: &mut Session, project: Option<&str>) -> carto_catalog::ElevationProductSearch {
+        s.catalog_query_elevation_products(ElevationProductQuery {
+            dataset_id: fx::DATASET.into(),
+            area: AreaKind::MapExtent,
+            accept: Vec::new(),
+            project_id: project.map(str::to_owned),
+            utm_zone: project.map(|_| 13),
+        })
+        .unwrap()
+    }
+
+    fn prepared(
+        server: &FaultServer,
+        area: [f64; 4],
+        reversed: bool,
+    ) -> (Session, AcquisitionPlan) {
+        fx::serve(
+            server,
+            &route(server, "3dep-1m", area, 0),
+            reversed,
+            area == fx::SEAM,
+        );
+        let mut s = session_at(server, area);
+        let found = query(&mut s, Some(fx::PROJECT));
+        assert!(found.stored, "{:?} {:?}", found.conflicts, found.surveys);
+        let n = server.requests().len();
+        let plan = plan_named(&s, fx::DATASET, None);
+        assert_eq!(n, server.requests().len());
+        assert!(plan.acquirable, "{:?}", plan.blockers);
+        assert_eq!(
+            plan.transfer.as_ref().unwrap().unit,
+            carto_catalog::TransferUnit::CogWindow
+        );
+        (s, plan)
+    }
+
+    #[test]
+    fn boulder_requires_an_explicit_project_and_keeps_the_exact_choice() {
+        let server = FaultServer::start();
+        let api = route(&server, "3dep-1m", fx::NEAR, 0);
+        fx::serve(&server, &api, false, false);
+        let mut s = session_at(&server, fx::NEAR);
+        let options = query(&mut s, None);
+        assert!(!options.stored);
+        assert_eq!(
+            options.coarser_alternative.as_deref(),
+            Some("usgs.3dep-13as")
+        );
+        assert_eq!(options.surveys.len(), 2);
+        assert_eq!(options.candidates[0].size_bytes, Some(10_425_274));
+        assert_eq!(options.candidates[1].size_bytes, Some(284_525_886));
+        assert!(
+            options
+                .surveys
+                .iter()
+                .all(|c| c.vertical_reference == "NAVD88"
+                    && c.uncovered.is_empty()
+                    && c.blocker.is_none()),
+            "{:?}",
+            options.surveys
+        );
+        assert!(query(&mut s, Some(fx::OTHER)).stored);
+        // The whole-file size is not the reviewed transfer.
+        assert!(plan_named(&s, fx::DATASET, None).acquirable);
+        assert!(!query(&mut s, Some("nonexistent")).stored);
+        assert!(!plan_named(&s, fx::DATASET, None).acquirable);
+        let first = query(&mut s, Some(fx::PROJECT)).selection.unwrap();
+        fx::serve(&server, &api, true, false);
+        let selected = query(&mut s, Some(fx::PROJECT)).selection.unwrap();
+        assert_eq!(first, selected);
+        assert_eq!(selected.assets.len(), 1);
+        assert_eq!(
+            selected.assets[0].item.as_ref().unwrap().id,
+            "69c20ed7b66b01d6ebf33c9a"
+        );
+        assert!(server.requests().iter().all(|r| !r.route.ends_with(".tif")));
+        let plan = plan_named(&s, fx::DATASET, None);
+        let path = fx::route(443, fx::PROJECT, false);
+        server.set_resource(&path, fx::tile(443));
+        let dir = tempfile::tempdir().unwrap();
+        s.set_job_journal_directory(Some(dir.path().join("jobs")));
+        let delivered = s
+            .run_acquisition(plan, Default::default(), Default::default())
+            .unwrap()
+            .into_new()
+            .unwrap();
+        assert!(
+            server
+                .requests_for(&fx::route(443, fx::OTHER, false))
+                .is_empty()
+        );
+        let requests = server.requests_for(&path);
+        assert!(requests.len() >= 2);
+        assert!(
+            requests
+                .iter()
+                .skip(1)
+                .all(|r| r.headers.contains_key("range")
+                    && r.headers["if-match"] == "\"survey-443\"")
+        );
+        let status = s
+            .catalog_transfer_status(&delivered.snapshot.plan_id)
+            .unwrap();
+        let receipt = status
+            .delivery
+            .expect("the near window has no missing cells");
+        assert_eq!(receipt.layer_id, delivered.layer.id);
+        assert_eq!(receipt.job_id, delivered.job_id.to_string());
+        let package = dir.path().join("Boulder.bcarto");
+        s.save_package(&package).unwrap();
+        drop(server);
+        let reopened = Session::open_package(&package).unwrap();
+        let id = &delivered.layer.id;
+        let snapshot = reopened.layer_source(id).unwrap().unwrap().snapshot;
+        assert_eq!(snapshot, delivered.snapshot);
+        let tile = snapshot.resolved_assets[0]
+            .item
+            .as_ref()
+            .unwrap()
+            .survey
+            .as_ref()
+            .unwrap();
+        assert_eq!(tile.footprint.project_id, fx::PROJECT);
+        assert_eq!(tile.acquired_from, "2023-07-26");
+        assert_eq!(tile.acquired_through, "2023-10-30");
+        let grid = reopened
+            .terrain_document(id)
+            .unwrap()
+            .processing
+            .unwrap()
+            .grid;
+        assert_eq!(grid.crs, carto_core::Crs::Epsg { code: 26913 });
+        assert_eq!(grid.resolution_m, 1.);
+        assert_eq!(grid.origin, [470752., 4427268.]);
+        assert_eq!((grid.width, grid.height), (140, 140));
+        let cells = native_cells(&reopened, id, &[443]);
+        assert_eq!(cells.len(), 140 * 140);
+        reopened
+            .validate_local_terrain_input(id, &TerrainReadControl::new(16 << 20).unwrap())
+            .unwrap();
+    }
+
+    fn native_cells(s: &Session, id: &str, tiles: &[i32]) -> Vec<f32> {
+        let doc = s.terrain_document(id).unwrap();
+        let control = TerrainReadControl::new(64 << 20).unwrap();
+        let store = s
+            .terrain_assets
+            .materialize(&doc.managed_files, &control)
+            .unwrap();
+        let file = doc
+            .managed_files
+            .iter()
+            .find(|f| f.path.ends_with(".tif"))
+            .unwrap();
+        let raster = gdal::Dataset::open(store.root().unwrap().path().join(&file.path)).unwrap();
+        let gt = raster.geo_transform().unwrap();
+        let size = raster.raster_size();
+        let band = raster.rasterband(1).unwrap();
+        assert_eq!(band.no_data_value(), Some(-999999.0));
+        assert_eq!(band.unit(), "metre");
+        let (_, v) = band
+            .read_as::<f32>((0, 0), size, size, None)
+            .unwrap()
+            .into_shape_and_vec();
+        // Compare every output cell (including the halo) with the native
+        // owner's direct GDAL read, independent of the VSI and mosaic code.
+        let mut rows = 0;
+        for &y in tiles {
+            let full = gdal::Dataset::open(fx::fixture(&format!("x47y{y}.tif"))).unwrap();
+            let band = full.rasterband(1).unwrap();
+            let mut compared = 0;
+            for row in 0..size.1 {
+                let n = gt[3] as i32 - row as i32;
+                if n <= (y - 1) * 10_000 || n > y * 10_000 {
+                    continue;
+                }
+                let offset = (gt[0] as isize - 469994, (y * 10_000 + 6 - n) as isize);
+                let expected = band
+                    .read_as::<f32>(offset, (size.0, 1), (size.0, 1), None)
+                    .unwrap();
+                assert_eq!(&v[row * size.0..(row + 1) * size.0], expected.data());
+                compared += 1;
+            }
+            assert!(compared > 6);
+            rows += compared;
+        }
+        assert_eq!(rows, size.1);
+        v
+    }
+
+    fn mosaic(s: &Session, id: &str) -> Vec<f32> {
+        let v = native_cells(s, id, &[443, 444]);
+        assert!(v.windows(2).any(|a| a == [0., -999999.]));
+        v
+    }
+
+    #[test]
+    fn boulder_interrupt_resumes_verified_blocks_with_identical_seam_and_halo() {
+        let server = FaultServer::start();
+        let (mut s, p) = prepared(&server, fx::SEAM, true);
+        let dir = tempfile::tempdir().unwrap();
+        s.set_job_journal_directory(Some(dir.path().join("jobs")));
+        let a = fx::route(443, fx::PROJECT, false);
+        let b = fx::route(444, fx::PROJECT, false);
+        server.set_resource(&a, fx::tile(443));
+        // HEAD peeks at a script without advancing it. Interrupt the next
+        // tile after all ranges of the first tile have been checkpointed.
+        server.script(&b, vec![Fault::Reset]);
+        assert!(
+            s.run_acquisition(p.clone(), Default::default(), Default::default())
+                .is_err()
+        );
+        let paused = s.catalog_transfer_status(&p.plan_id).unwrap();
+        assert!(paused.can_resume && paused.delivery.is_none());
+        assert!(s.list_layers().is_empty());
+        let prior = paused.attempt.unwrap();
+        assert!(prior.usage.checkpoint_bytes > 0);
+        server.set_resource(&b, fx::tile(444));
+        let before = server.requests_for(&a).len();
+        let outcome = s
+            .resume_acquisition(p.clone(), &prior.job_id, Default::default())
+            .unwrap();
+        let done = s.catalog_transfer_status(&p.plan_id).unwrap();
+        let attempt = done.attempt.unwrap();
+        assert_eq!(attempt.usage.reused_bytes, prior.usage.checkpoint_bytes);
+        assert_eq!(attempt.state, carto_catalog::TransferState::Committed);
+        assert_eq!(attempt.job_id, outcome.job_id.to_string());
+        // The seam fixture intentionally puts one NoData pixel beside a
+        // valid zero. A committed partial layer can be inspected, but cannot
+        // satisfy a complete-delivery role (#1143).
+        assert_eq!(
+            outcome.snapshot.completeness,
+            Completeness::Partial {
+                missing: format!("1 NoData cell in {}", fx::PROJECT),
+            }
+        );
+        assert!(done.delivery.is_none() && !done.can_resume);
+        let source = s.layer_source(&outcome.layer.id).unwrap().unwrap();
+        assert_eq!(source.snapshot, outcome.snapshot);
+        assert!(
+            server.requests_for(&a)[before..]
+                .iter()
+                .all(|r| r.method == "HEAD")
+        );
+        let resumed = mosaic(&s, &outcome.layer.id);
+        let (mut clean, plan) = prepared(&server, fx::SEAM, false);
+        let layer = clean
+            .run_acquisition(plan, Default::default(), Default::default())
+            .unwrap()
+            .into_new()
+            .unwrap()
+            .layer;
+        assert_eq!(resumed, mosaic(&clean, &layer.id));
+    }
+
+    #[test]
+    fn boulder_refuses_vertical_conflicts_gaps_and_ignored_ranges() {
+        let server = FaultServer::start();
+        let (mut s, p) = prepared(&server, fx::SEAM, false);
+        let conflict = query(&mut s, Some(fx::OTHER));
+        assert!(!conflict.stored);
+        assert!(conflict.conflicts[0].reason.contains("x47y444"));
+        let xml = fx::route(444, fx::PROJECT, true);
+        let bad = fx::metadata(444, fx::PROJECT).replace("NAVD88", "NGVD29");
+        server.set_resource(
+            &xml,
+            Resource::new(bad.into_bytes(), ETAG, "application/xml"),
+        );
+        assert!(!query(&mut s, Some(fx::PROJECT)).stored);
+        assert!(
+            s.run_acquisition(p, Default::default(), Default::default())
+                .is_err()
+        );
+        let (mut s, p) = prepared(&server, fx::NEAR, false);
+        let a = fx::route(443, fx::PROJECT, false);
+        server.script(
+            &a,
+            // The HEAD exposes the normal size and validator. The very
+            // first GET must ignore Range, even for a single-block COG.
+            vec![Fault::Truncate {
+                resource: fx::tile(443),
+                after_bytes: 4096,
+            }],
+        );
+        let mut options = AcquisitionOptions::default();
+        options.limits.max_download_bytes = 1024 * 1024;
+        let err = s
+            .run_acquisition(p, Default::default(), options)
+            .err()
+            .expect("a server ignoring a range must stop before reading the body");
+        assert!(err.to_string().contains("ignored"), "{err}");
+        assert_eq!(server.requests_for(&a).len(), 2);
+        assert!(s.list_layers().is_empty());
+    }
+
+    #[test]
+    fn boulder_no_usable_pixels_never_substitutes_a_neighbouring_project() {
+        let server = FaultServer::start();
+        let area = [-105.302, 40.003, -105.301, 40.004];
+        let (mut s, p) = prepared(&server, area, false);
+        server.set_resource(&fx::route(443, fx::PROJECT, false), fx::tile(443));
+        let err = s
+            .run_acquisition(p, Default::default(), Default::default())
+            .err()
+            .expect("synthetic tile is empty at this site");
+        assert!(err.to_string().contains("no usable cells"), "{err}");
+        assert!(
+            server
+                .requests_for(&fx::route(443, fx::OTHER, false))
+                .is_empty()
+        );
+        assert!(s.list_layers().is_empty());
+    }
 }

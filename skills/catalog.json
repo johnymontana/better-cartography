@@ -36,7 +36,7 @@
     "contrastingRequests": ["Import my roads.geojson file.", "How many roads are already on this map?"],
     "inputRoles": ["area-of-interest", "data-request"],
     "outputRoles": ["catalog-proposal"],
-    "inspectionTools": ["catalog.proposal.get", "host.selection.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.registry.get"],
+    "inspectionTools": ["catalog.proposal.get", "host.selection.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.registry.get", "catalog.terrain.get"],
     "scope": "full"
   },
   {

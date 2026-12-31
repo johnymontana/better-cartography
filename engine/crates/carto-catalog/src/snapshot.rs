@@ -77,6 +77,9 @@ pub struct AssetItem {
     pub updated: Option<String>,
     /// The item's metadata page, without a query.
     pub metadata_url: Option<String>,
+    /// Native survey identity and FGDC time period of a 3DEP 1 m tile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub survey: Option<crate::SurveyTile>,
 }
 
 /// A source file kept in the project package (#359): its package-relative

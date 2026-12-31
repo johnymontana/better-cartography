@@ -19,8 +19,10 @@ extension StudioSmokeTests {
         server.standardOutput = pipe
         try server.run()
         defer { if server.isRunning { server.terminate() } }
-        let banner = String(decoding: pipe.fileHandleForReading.availableData, as: UTF8.self)
-        let url = try XCTUnwrap(banner.split(separator: " ").first { $0.hasPrefix("http://127.0.0.1:") })
+        var lines = pipe.fileHandleForReading.bytes.lines.makeAsyncIterator()
+        let startupLine = try await lines.next()
+        let banner = try XCTUnwrap(startupLine)
+        let url = try XCTUnwrap(banner.split(whereSeparator: { $0.isWhitespace }).first { $0.hasPrefix("http://127.0.0.1:") })
         let doc = MapDocument()
         defer { doc.close() }
         // Hosted async tests run without separate AppKit mouse events.

@@ -281,6 +281,15 @@ impl Client<'_> {
         self.send_as(cx, request, false, true)
     }
 
+    /// A conditional interval. Refuse 200 at the headers, before any body.
+    pub(super) fn send_partial(
+        &self,
+        cx: &StageContext<'_>,
+        request: HttpRequest<'_>,
+    ) -> Result<HttpResponse, SessionError> {
+        self.retry(cx, request, false, |cx, req| cx.fetch_partial(req))
+    }
+
     fn send_as(
         &self,
         cx: &StageContext<'_>,
@@ -288,15 +297,27 @@ impl Client<'_> {
         head: bool,
         same_origin: bool,
     ) -> Result<HttpResponse, SessionError> {
+        self.retry(cx, request, head, |cx, req| {
+            if head {
+                cx.head(req)
+            } else if same_origin {
+                cx.fetch_same_origin(req)
+            } else {
+                cx.fetch(req)
+            }
+        })
+    }
+
+    fn retry(
+        &self,
+        cx: &StageContext<'_>,
+        request: HttpRequest<'_>,
+        head: bool,
+        send: impl Fn(&StageContext<'_>, HttpRequest<'_>) -> Result<HttpResponse, SessionError>,
+    ) -> Result<HttpResponse, SessionError> {
         let mut throttled = 0;
         loop {
-            let response = if head {
-                cx.head(request)?
-            } else if same_origin {
-                cx.fetch_same_origin(request)?
-            } else {
-                cx.fetch(request)?
-            };
+            let response = send(cx, request)?;
             match response.status {
                 429 => {
                     let wait = retry_after(&response);
@@ -380,6 +401,9 @@ impl Client<'_> {
     ) -> Result<Probe, SessionError> {
         let response = self.send(cx, self.request(cx, location, 0), true)?;
         let (response, length) = if matches!(response.status, 403 | 405 | 501) {
+            if cap.is_none() {
+                return super::cog::probe_window(cx, self, location);
+            }
             self.range_probe(cx, location)?
         } else {
             let length = response
@@ -503,8 +527,10 @@ impl Client<'_> {
                 cx.bytes(done, total)?;
                 continue;
             }
-            // An unapproved full file is never a fallback on a tracked job.
-            let limit = if cx.checkpoint.is_some() {
+            // A reviewed body limit can span several files. Reserve only
+            // this interval against the buffer and remaining body budget.
+            let bounded = cx.checkpoint.is_some() || cx.local_budget.get().is_some();
+            let limit = if bounded {
                 requested as usize
             } else if done == 0 {
                 usize::try_from(cap).unwrap_or(usize::MAX)
@@ -580,7 +606,7 @@ impl Client<'_> {
                         total = Some(done);
                     }
                 }
-                200 if done == 0 && (cx.checkpoint.is_none() || total == Some(requested)) => {
+                200 if done == 0 && (!bounded || total == Some(requested)) => {
                     if etag.is_some() && served_etag.is_some() && served_etag != etag {
                         return Err(Fetch::Changed);
                     }

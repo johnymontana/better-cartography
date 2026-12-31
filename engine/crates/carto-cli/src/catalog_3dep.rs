@@ -42,6 +42,12 @@ pub(crate) struct ThreeDepArgs {
     /// vertical_reference_outside_conus; repeatable.
     #[arg(long = "accept")]
     accept: Vec<String>,
+    /// Select a 1 m survey by its exact project ID from query.
+    #[arg(long)]
+    project_id: Option<String>,
+    /// The survey's NAD83 UTM zone, required for multi-zone projects.
+    #[arg(long, requires = "project_id")]
+    utm_zone: Option<u8>,
     #[arg(long)]
     json: bool,
     /// Search The National Map at `<url>/api/v1/products` and read files
@@ -68,6 +74,12 @@ pub(crate) enum ThreeDepAction {
         /// The new layer's name; default the dataset's title.
         #[arg(long)]
         name: Option<String>,
+        /// Recheck this exact survey, area and paused job before reusing verified ranges.
+        #[arg(long, conflicts_with = "restart")]
+        resume: Option<String>,
+        /// Discard this matching paused attempt and start with a fresh budget.
+        #[arg(long)]
+        restart: Option<String>,
     },
 }
 
@@ -112,6 +124,8 @@ fn query(session: &mut Session, args: &ThreeDepArgs) -> Result<ElevationProductS
             dataset_id: args.dataset.clone(),
             area: area(args)?,
             accept: args.accept.clone(),
+            project_id: args.project_id.clone(),
+            utm_zone: args.utm_zone,
         })
         .context("searching The National Map")
 }
@@ -139,6 +153,28 @@ pub(crate) fn search_lines(s: &ElevationProductSearch) -> Vec<String> {
                 .map_or_else(|| "unknown".to_string(), |n| format!("{n} bytes")),
             c.cell.as_deref().unwrap_or("-"),
             c.title
+        ));
+    }
+    for survey in &s.surveys {
+        out.push(format!(
+            "survey --project-id {} --utm-zone {} {} {} {} {} to {}. {} {}",
+            survey.project_id,
+            survey.utm_zone,
+            survey.horizontal_crs,
+            survey.vertical_reference,
+            survey.vertical_unit,
+            survey.acquired_from,
+            survey.acquired_through,
+            survey.overlap_priority,
+            survey
+                .blocker
+                .as_deref()
+                .unwrap_or("Add checks actual pixel coverage.")
+        ));
+    }
+    if let Some(other) = &s.coarser_alternative {
+        out.push(format!(
+            "coarser alternative --dataset {other} (separate search)"
         ));
     }
     for x in &s.excluded {
@@ -169,6 +205,9 @@ pub(crate) fn search_lines(s: &ElevationProductSearch) -> Vec<String> {
             sel.assets.len(),
             if s.stored { "" } else { " (not stored)" }
         ),
+        None if s.coarser_alternative.is_some() => {
+            "selection none: choose a verified survey with --project-id and --utm-zone".into()
+        }
         None if s.conflicts.iter().any(|c| c.blocking && !c.accepted) => {
             "selection none: a blocking conflict is not accepted".into()
         }
@@ -196,7 +235,12 @@ pub(crate) fn run(
             }
             Ok(())
         }
-        ThreeDepAction::Add { args, name } => {
+        ThreeDepAction::Add {
+            args,
+            name,
+            resume,
+            restart,
+        } => {
             let mut session = open_with(&args, &open)?;
             let pinned = session
                 .catalog_describe(&args.dataset)
@@ -225,7 +269,20 @@ pub(crate) fn run(
                 .context("planning an acquisition")?;
             // The shared `catalog add` path runs the plan exactly, in this
             // process's session, so its stage lines and save are the same.
-            crate::catalog::add_session(session, &args.package, plan, args.json, events, sink)
+            if !args.json {
+                for line in crate::catalog::plan_lines(&plan) {
+                    sink(line);
+                }
+            }
+            crate::catalog::add_session(
+                session,
+                &args.package,
+                plan,
+                args.json,
+                events,
+                sink,
+                (resume, restart),
+            )
         }
     }
 }
@@ -388,5 +445,66 @@ mod tests {
         let out = run_lines(&args).unwrap();
         let found: carto_session::ElevationProductSearch = serde_json::from_str(&out[0]).unwrap();
         assert_eq!(found.total, 3);
+    }
+    #[test]
+    fn catalog_cli_boulder_project_choice_and_refusal() {
+        use carto_testkit::catalog::{server::FaultServer, usgs_project as fx};
+        let server = FaultServer::start();
+        let base = server.base_url();
+        let [west, south, east, north] = fx::NEAR;
+        let bounds = format!("{west},{south},{east},{north}");
+        let area = carto_session::GeographicBounds {
+            west,
+            south,
+            east,
+            north,
+        };
+        let path = carto_session::tnm_products_url("/api/v1/products", fx::TNM, &area, 0);
+        fx::serve(&server, &path, true, false);
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("Boulder.bcarto");
+        let mut s = Session::new("Boulder");
+        s.set_crs("EPSG:4326").unwrap();
+        s.save_package(&package).unwrap();
+        let mut args = vec![
+            "query",
+            package.to_str().unwrap(),
+            "--dataset",
+            fx::DATASET,
+            "--area",
+            "place",
+            "--place-bounds",
+            bounds.as_str(),
+            "--tnm-base-url",
+            &base,
+        ];
+        let options = run_lines(&args).unwrap().join("\n");
+        assert!(
+            options.contains(fx::PROJECT)
+                && options.contains(fx::OTHER)
+                && options.contains("NAVD88")
+        );
+        args[0] = "add";
+        assert!(run_lines(&args).is_err());
+        assert!(server.requests().iter().all(|r| !r.route.ends_with(".tif")));
+        server.set_resource(&fx::route(443, fx::PROJECT, false), fx::tile(443));
+        args.extend(["--project-id", fx::PROJECT, "--utm-zone", "13"]);
+        let added = run_lines(&args).unwrap();
+        assert!(added.iter().any(|l| l.starts_with("added ")));
+        drop(server);
+        let reopened = Session::open_package(&package).unwrap();
+        let source = reopened
+            .layer_source(&reopened.list_layers()[0].id)
+            .unwrap()
+            .unwrap();
+        let tile = source.snapshot.resolved_assets[0]
+            .item
+            .as_ref()
+            .unwrap()
+            .survey
+            .as_ref()
+            .unwrap();
+        assert_eq!(tile.footprint.project_id, fx::PROJECT);
+        assert_eq!(tile.acquired_from, "2023-07-26");
     }
 }
