@@ -336,13 +336,17 @@ pub(super) fn draw(
         } else if row.leader && !row.approved {
             issues.push(format!("Review the proposed leader for “{}”.", row.text));
         }
+        // Keep the original text and baseline in review. Printing the words
+        // alone could misidentify the foreground when the target disappears.
+        if row.visibility != Visibility::Clear {
+            continue;
+        }
         let Some(baseline) = row.baseline_pt else {
             continue;
         };
         if row.leader
             && row.approved
             && row.problem.is_none()
-            && row.visibility == Visibility::Clear
             && let (Some(start), Some(end)) = (row.leader_start_pt, row.approved_anchor_pt)
         {
             let mut line = Path::new();
@@ -445,13 +449,21 @@ mod tests {
                 ink.path.commands.last(),
                 Some(&PathCmd::LineTo([200., 175.]))
             );
-            rows[0].visibility = Visibility::Occluded;
-            rows[0].problem = Some("Review the hidden anchor.".into());
-            solve_labels(&mut rows, &geom, &control).unwrap();
-            items.clear();
-            assert_eq!(draw(&rows, &geom, &mut items).len(), 1);
-            assert!(matches!(items.as_slice(), [Item::Group(_)]));
-            assert_eq!(rows[0].baseline_pt, Some([125., 125.]));
+            for visibility in [
+                Visibility::Occluded,
+                Visibility::Outside,
+                Visibility::Unknown,
+                Visibility::Borderline,
+            ] {
+                rows[0].visibility = visibility;
+                rows[0].problem = Some("Review the hidden anchor.".into());
+                solve_labels(&mut rows, &geom, &control).unwrap();
+                items.clear();
+                assert_eq!(draw(&rows, &geom, &mut items).len(), 1);
+                assert!(items.is_empty(), "{visibility:?} must stay in review");
+                assert_eq!(rows[0].text, "Jenny Lake");
+                assert_eq!(rows[0].baseline_pt, Some([125., 125.]));
+            }
         }
     }
 
