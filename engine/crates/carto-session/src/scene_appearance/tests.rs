@@ -258,3 +258,252 @@ fn invalid_appearance_edits_leave_history_and_choices_unchanged() {
             .is_err()
     );
 }
+
+#[test]
+fn private_build_refuses_an_omitted_visible_water_mask() {
+    use crate::scene_profile::ProfileEdit;
+    use carto_core::scene_profile::*;
+
+    let (dir, mut s, terrain) = terrain_session();
+    let water = lakes(&mut s);
+    let id = scene(&mut s, &terrain, "Tetons");
+    s.set_scene_appearance(&id, "alpine", true, Some(&water), true, s.revision())
+        .unwrap();
+    let settings = ProfileSettings {
+        version: 1,
+        target: PublishTarget::Model,
+        units: PublishUnits::Metres,
+        size: None,
+        view_id: None,
+        clip: s.scene_profiles(&id).unwrap().clip,
+        height_factor: 1.,
+        pivot_m: 0.,
+        quality: PublishQuality::Draft,
+        byte_limit: 2 << 20,
+        triangle_limit: 131_072,
+        layers: vec![
+            TransferRule {
+                layer_id: terrain.parse().unwrap(),
+                required: true,
+                mode: TransferMode::Preserve,
+            },
+            TransferRule {
+                layer_id: water.parse().unwrap(),
+                required: false,
+                mode: TransferMode::Omit,
+            },
+        ],
+    };
+    let profile = s
+        .edit_scene_profile(
+            &id,
+            ProfileEdit::Create {
+                name: "Dry".into(),
+                settings,
+            },
+            s.revision(),
+        )
+        .unwrap()
+        .unwrap();
+    let capture = |s: &Session| s.capture_scene_build(&id, &profile, s.revision(), read_control());
+    let error = s
+        .validate_scene_build(&id, &profile, s.revision())
+        .unwrap_err();
+    assert!(error.to_string().contains("visible water mask"));
+    assert!(matches!(capture(&s), Err(e) if e.to_string().contains("visible water mask")));
+
+    s.set_scene_appearance(&id, "alpine", true, Some(&water), false, s.revision())
+        .unwrap();
+    s.validate_scene_build(&id, &profile, s.revision()).unwrap();
+    let ready = capture(&s)
+        .unwrap()
+        .prepare(&dir.path().join("dry"))
+        .unwrap();
+    let receipt = s.finish_scene_build(ready).unwrap().publish().unwrap();
+    assert!(receipt.water_fingerprint.is_none());
+}
+
+#[test]
+fn a_page_camera_invalidates_only_that_profile_and_a_shoreline_invalidates_both() {
+    use crate::scene_profile::ProfileEdit;
+    use carto_core::{
+        scene_mesh::SceneCamera,
+        scene_profile::*,
+        scene_view::{ScenePose, ViewEdit},
+    };
+    let (_dir, mut s, terrain) = terrain_session();
+    let water = lakes(&mut s);
+    // The synthetic raster is cleared. The local shoreline still requires
+    // independent confirmation. Neither internal names nor source fields may
+    // be promoted to public attribution.
+    let terrain_layer = s.project.layer_mut(terrain.parse().unwrap()).unwrap();
+    let LayerKind::Terrain { document } = &mut terrain_layer.kind else {
+        unreachable!()
+    };
+    let provenance = &mut document.sources[0].provenance;
+    provenance.license = "CC0".into();
+    provenance.attribution = "Synthetic relief".into();
+    s.project.layer_mut(water.parse().unwrap()).unwrap().name = "Private shoreline notes".into();
+    let id = scene(&mut s, &terrain, "Tetons");
+    s.set_scene_appearance(&id, "alpine", true, Some(&water), true, s.revision())
+        .unwrap();
+    let clip = s.scene_profiles(&id).unwrap().clip;
+    let mut pose = ScenePose {
+        camera: SceneCamera {
+            target_e_m: (clip.min_x + clip.max_x) / 2.,
+            target_n_m: (clip.min_y + clip.max_y) / 2.,
+            target_h_m: 1.,
+            heading_deg: 270.,
+            depression_deg: 25.,
+            width_m: 200.,
+            pivot_m: 0.,
+            exaggeration: 2.,
+        },
+        crop: None,
+        show_colors: true,
+    };
+    s.edit_scene_view(
+        &id,
+        ViewEdit::Save {
+            name: "Guide".into(),
+            pose,
+        },
+        s.revision(),
+    )
+    .unwrap();
+    let view = s.scene_views(&id).unwrap().views[0].view_id.clone();
+    let view = crate::scene_view::SceneViewSummary::parse_id(&view).unwrap();
+    let base = ProfileSettings {
+        version: 1,
+        target: PublishTarget::Model,
+        units: PublishUnits::Metres,
+        size: None,
+        view_id: None,
+        clip,
+        height_factor: 1.,
+        pivot_m: 0.,
+        quality: PublishQuality::Draft,
+        byte_limit: 8_000_000,
+        triangle_limit: 1_000_000,
+        layers: [&terrain, &water]
+            .into_iter()
+            .map(|id| TransferRule {
+                layer_id: id.parse().unwrap(),
+                required: true,
+                mode: TransferMode::Preserve,
+            })
+            .collect(),
+    };
+    for (name, settings) in [
+        ("Blender", base.clone()),
+        (
+            "Guidebook",
+            ProfileSettings {
+                target: PublishTarget::Page,
+                units: PublishUnits::Inches,
+                size: Some(PublishSize {
+                    width: 12.,
+                    height: 8.,
+                    ppi: Some(300),
+                }),
+                view_id: Some(view),
+                height_factor: 2.,
+                layers: {
+                    let mut rules = base.layers.clone();
+                    rules[1].mode = TransferMode::Bake;
+                    rules
+                },
+                ..base
+            },
+        ),
+    ] {
+        s.edit_scene_profile(
+            &id,
+            ProfileEdit::Create {
+                name: name.into(),
+                settings,
+            },
+            s.revision(),
+        )
+        .unwrap();
+    }
+    let status = |s: &Session| {
+        s.scene_profiles(&id)
+            .unwrap()
+            .profiles
+            .iter()
+            .map(|p| p.stale)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(status(&s), [false, false]);
+    pose.camera.heading_deg = 225.;
+    s.edit_scene_view(&id, ViewEdit::Update { id: view, pose }, s.revision())
+        .unwrap();
+    assert_eq!(status(&s), [false, true]);
+    s.undo().unwrap();
+    assert_eq!(status(&s), [false, false]);
+    let catalog = s.scene_profiles(&id).unwrap();
+    let guide = catalog.profiles[1].profile.id.to_string();
+    let plan = s.scene_transfer_plan(&id, &guide, s.revision()).unwrap();
+    assert!(
+        plan.elements.iter().all(|e| e.blocker.is_none()),
+        "{plan:?}"
+    );
+    let mut approval = plan.template;
+    for choice in &mut approval.layers {
+        choice.rights_confirmed = true;
+        choice.losses_confirmed = true;
+        choice.site_reviewed = true;
+    }
+    // An author declaration cannot inject an asset reference.
+    approval.layers[1].attribution = "private/EXIF.jpg".into();
+    let check = |s: &Session, approval: &crate::scene_transfer::TransferApproval| {
+        s.authorize_scene_transfer(&id, &guide, s.revision(), approval)
+    };
+    assert!(check(&s, &approval).is_err());
+    approval.layers[1].attribution = "Field survey".into();
+    approval.layers[1].site_reviewed = false;
+    assert!(check(&s, &approval).is_err());
+    approval.layers[1].site_reviewed = true;
+    let authorized = check(&s, &approval).unwrap();
+    authorized.authorize_guide_probe().unwrap();
+    assert_eq!(
+        authorized.manifest.attribution,
+        ["Field survey", "Synthetic relief"]
+    );
+    let clipped = authorized.crop_surface(&surface(&s, &id)).unwrap();
+    assert!(clipped.features.is_empty());
+    assert!(clipped.textures.unwrap().water_mask.contains(&255));
+    // A worker refused its scratch budget leaves the destination free.
+    let folder = tempfile::tempdir().unwrap();
+    let output = folder.path().join("guide");
+    let capture = |token| {
+        s.capture_guide_probe(&id, &guide, s.revision(), &approval, token)
+            .unwrap()
+    };
+    let constrained = capture(read_control());
+    assert!(constrained.prepare(&output).is_err());
+    assert!(!output.exists());
+    let stopped = crate::terrain::TerrainReadControl::new(128 << 20).unwrap();
+    let cancelled = capture(stopped.clone());
+    stopped.cancel();
+    assert!(cancelled.prepare(&output).is_err());
+    assert!(!output.exists());
+    let pending = capture(crate::terrain::TerrainReadControl::new(128 << 20).unwrap());
+    // Change the data without changing the document revision. Even this
+    // edit must revoke the previous approval.
+    s.db.as_ref().unwrap().execute_batch("UPDATE lakes SET geom=ST_GeomFromText('POLYGON((2600020 1199900,2600110 1199900,2600110 1199980,2600020 1199980,2600020 1199900))')").unwrap();
+    assert_eq!(s.revision(), catalog.revision);
+    // A connection clone can see the edit when the worker starts, or
+    // a pinned snapshot may see the old mask. Neither can be published.
+    let prepared = pending.prepare(&output).unwrap();
+    assert!(s.finish_scene_build(prepared).is_err());
+    assert!(!output.exists());
+    assert!(check(&s, &approval).is_err());
+    assert_eq!(status(&s), [true, true]);
+    let saved = s.scene_profiles(&id).unwrap().profiles[0]
+        .profile
+        .id
+        .to_string();
+    assert!(s.resolve_scene_profile(&id, &saved, s.revision()).is_err());
+}

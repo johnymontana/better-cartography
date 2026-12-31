@@ -5,7 +5,9 @@ use super::SurfaceGrid;
 use std::borrow::Cow;
 
 impl SurfaceGrid<'_> {
-    pub(super) fn colors(&self, cancelled: impl Fn() -> bool) -> Result<Cow<'_, [u8]>, String> {
+    /// Shared prelighting for compute and reference previews.
+    pub fn colors(&self, cancelled: impl Fn() -> bool) -> Result<Cow<'_, [u8]>, String> {
+        self.validate()?;
         if self.baked {
             return Ok(Cow::Borrowed(self.rgba));
         }

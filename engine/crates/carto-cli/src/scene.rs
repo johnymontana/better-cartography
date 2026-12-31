@@ -9,16 +9,73 @@ use crate::{open_cli_session, parse_extent, save_cli_session};
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum SceneAction {
+    /// Select stable source features for the 3D view.
+    Feature {
+        #[command(subcommand)]
+        action: crate::scene_feature::FeatureAction,
+    },
+    /// Inspect and repair a changed feature without losing its original anchor.
+    Repair {
+        #[command(subcommand)]
+        action: crate::scene_repair::RepairAction,
+    },
+    /// Check a profile. With --output create a NEW private test folder, never a production export.
+    TestBuild {
+        package: PathBuf,
+        #[arg(long)]
+        scene_id: String,
+        #[arg(long)]
+        profile_id: String,
+        #[arg(long)]
+        expected_revision: u64,
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
+    /// Private CPU proof and model experiment for a reviewed 12 × 8 page.
+    Probe {
+        package: PathBuf,
+        #[arg(long)]
+        scene_id: String,
+        #[arg(long)]
+        profile_id: String,
+        #[arg(long)]
+        expected_revision: u64,
+        /// Inline JSON from the transfer plan with the author's confirmations.
+        #[arg(long)]
+        approval: String,
+        /// New private folder. Existing destinations are refused.
+        #[arg(long)]
+        output: PathBuf,
+    },
+    /// Check the lengths and SHA-256 of a private test build.
+    VerifyBuild { folder: PathBuf },
     /// Review terrain dependencies, duplicate and safely remove scenes and views.
     Links {
         #[command(subcommand)]
         action: crate::scene_links::LinkAction,
+    },
+    /// Inspect, duplicate and edit independent scene delivery settings.
+    Profile {
+        #[command(subcommand)]
+        action: crate::scene_profile::ProfileAction,
     },
     /// Save, recall and manage independent camera views.
     View {
         #[command(subcommand)]
         action: crate::scene_view::ViewAction,
     },
+    /// Review publication rights, losses and exclusions without creating a file.
+    Transfer {
+        #[command(subcommand)]
+        action: crate::scene_transfer::TransferAction,
+    },
+    /// Check compatibility or recover a protected copy into a new package.
+    Compatibility {
+        #[command(subcommand)]
+        action: crate::scene_compat::CompatibilityAction,
+    },
+    /// Write a static scene alternative with a loss report.
+    Handoff(crate::scene_handoff::Handoff),
     /// Inspect tint, shading, local water layer options and warnings.
     GetAppearance {
         package: PathBuf,
@@ -129,6 +186,60 @@ fn parse_window(text: &str) -> Result<carto_session::scene_surface::SceneWindow,
 
 pub(crate) fn run(action: SceneAction, events: bool) -> Result<()> {
     let session = match action {
+        SceneAction::TestBuild {
+            package,
+            scene_id,
+            profile_id,
+            expected_revision,
+            output,
+        } => {
+            let session = open_cli_session(&package)?;
+            if let Some(path) = output {
+                let control = carto_session::terrain::TerrainReadControl::new(128 << 20)?;
+                let capture = session.capture_scene_build(
+                    &scene_id,
+                    &profile_id,
+                    expected_revision,
+                    control,
+                )?;
+                let prepared = capture.prepare(&path)?;
+                let receipt = session.finish_scene_build(prepared)?.publish()?;
+                println!("{}", serde_json::to_string_pretty(&receipt)?);
+            } else {
+                let validation =
+                    session.validate_scene_build(&scene_id, &profile_id, expected_revision)?;
+                println!("{}", serde_json::to_string_pretty(&validation)?);
+            }
+            return Ok(());
+        }
+        SceneAction::Probe {
+            package,
+            scene_id,
+            profile_id,
+            expected_revision,
+            approval,
+            output,
+        } => {
+            let approval = serde_json::from_str(&approval)?;
+            let session = open_cli_session(&package)?;
+            let control = carto_session::terrain::TerrainReadControl::new(128 << 20)?;
+            let capture = session.capture_guide_probe(
+                &scene_id,
+                &profile_id,
+                expected_revision,
+                &approval,
+                control,
+            )?;
+            let prepared = capture.prepare(&output)?;
+            let receipt = session.finish_scene_build(prepared)?.publish()?;
+            println!("{}", serde_json::to_string_pretty(&receipt)?);
+            return Ok(());
+        }
+        SceneAction::VerifyBuild { folder } => {
+            let receipt = carto_session::scene_surface::build::verify_scene_build(&folder)?;
+            println!("{}", serde_json::to_string_pretty(&receipt)?);
+            return Ok(());
+        }
         SceneAction::Preview {
             package,
             scene_id,
@@ -157,7 +268,7 @@ pub(crate) fn run(action: SceneAction, events: bool) -> Result<()> {
                     format!(" · {spacing} m in the detailed area")
                 });
             eprintln!(
-                "Draft preview · {} · {} triangles · {} m spacing{focus} · {} µs render · {} reserved bytes",
+                "Draft preview · {} · {} triangles · {} m spacing{focus} · {} µs render · {} bytes for frame and solve, excluding presentation",
                 frame.image.backend(),
                 frame.image.triangles(),
                 frame.image.spacing_m,
@@ -202,7 +313,13 @@ pub(crate) fn run(action: SceneAction, events: bool) -> Result<()> {
             println!("{}", serde_json::to_string(&surface)?);
             return Ok(());
         }
+        SceneAction::Feature { action } => return crate::scene_feature::run(action, events),
+        SceneAction::Repair { action } => return crate::scene_repair::run(action, events),
+        SceneAction::Profile { action } => return crate::scene_profile::run(action, events),
         SceneAction::Links { action } => return crate::scene_links::run(action, events),
+        SceneAction::Transfer { action } => return crate::scene_transfer::run(action),
+        SceneAction::Compatibility { action } => return crate::scene_compat::run(action),
+        SceneAction::Handoff(args) => return crate::scene_handoff::run(args),
         SceneAction::View { action } => return crate::scene_view::run(action, events),
         SceneAction::GetAppearance { package, scene_id } => {
             let session = open_cli_session(&package)?;

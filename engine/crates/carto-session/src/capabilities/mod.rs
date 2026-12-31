@@ -114,7 +114,14 @@ mod refresh;
 pub mod registry;
 mod render;
 mod scene_appearance;
+mod scene_build;
+mod scene_compat;
+mod scene_feature;
+mod scene_handoff;
 mod scene_links;
+mod scene_profile;
+mod scene_repair;
+mod scene_transfer;
 mod scene_view;
 mod service;
 mod stac;
@@ -606,9 +613,16 @@ pub fn manifest() -> &'static [Capability] {
             style::ROWS,
             terrain::ROWS,
             scene_appearance::ROWS,
+            scene_feature::ROWS,
+            scene_build::ROWS,
             terrain_scene::ROWS,
             scene_links::ROWS,
+            scene_repair::ROWS,
+            scene_profile::ROWS,
             scene_view::ROWS,
+            scene_transfer::ROWS,
+            scene_compat::ROWS,
+            scene_handoff::ROWS,
             tile::ROWS,
             view::ROWS,
             visibility::ROWS,

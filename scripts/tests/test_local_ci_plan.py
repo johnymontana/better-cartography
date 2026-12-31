@@ -95,15 +95,23 @@ class HostedCiNeeded(unittest.TestCase):
                 self.assertEqual(jobs["app"]["needs"], "guard")
                 # The App job links several binaries before it can start the Swift
                 # tests. Its faster build profile must never reach Engine benchmarks.
-                for key, value in {"CARGO_PROFILE_RELEASE_LTO": "off",
+                for key, value in {"CARTO_SCENE_AUTHORING": "1",
+                                   "CARGO_PROFILE_RELEASE_LTO": "off",
                                    "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"}.items():
                     self.assertEqual(jobs["app"]["env"][key], value)
                     self.assertNotIn(key, jobs["engine"].get("env", {}))
                     self.assertNotIn(key, workflow.get("env", {}))
-                self.assertEqual(set(triggers["pull_request"]["types"]), {"labeled", "synchronize"})
+                self.assertEqual(set(triggers["pull_request"]["types"]), {"labeled", "synchronize", "closed"})
                 self.assertIn("contains(github.event.pull_request.labels.*.name, 'approved')", jobs["guard"]["if"])
                 self.assertIn("github.event.label.name == 'approved'", jobs["guard"]["if"])
-                self.assertEqual(jobs["app"]["if"], "needs.guard.outputs.app == 'yes'")
+                self.assertIn("github.event.action != 'closed'", jobs["guard"]["if"])
+                self.assertEqual(jobs["engine"]["if"], "needs.guard.outputs.deferred != 'yes'")
+                self.assertEqual(jobs["app"]["if"], "needs.guard.outputs.deferred != 'yes' && needs.guard.outputs.app == 'yes'")
+                group = workflow["concurrency"]["group"]
+                self.assertIn("format('ci-refs/pull/{0}/merge', github.event.number)", group)
+                self.assertIn("!github.event.pull_request.merged", group)
+                self.assertIn("format('ci-{0}', github.ref)", group)
+                self.assertTrue(workflow["concurrency"]["cancel-in-progress"])
                 self.assertIn("github.event.label.name != 'approved'", workflow["concurrency"]["group"])
                 self.assertIn("github.run_id", workflow["concurrency"]["group"])
             else:

@@ -77,11 +77,13 @@ pub(super) const ROWS: &[Capability] = &[
             ffi: &[
                 "SceneSurfaceRead.preview",
                 "ScenePreviewRead.image",
+                "ScenePreviewRead.rgba",
                 "ScenePreviewRead.camera",
                 "ScenePreviewRead.navigate",
                 "ScenePreviewRead.pick",
                 "SceneSurfaceRead.project_camera",
                 "SceneSurfaceRead.project_scene_view",
+                "SceneSurfaceRead.project_scene_view_hd",
                 "SceneSurfaceRead.refinement_window",
             ],
             cli: &["scene preview", "capability invoke"],

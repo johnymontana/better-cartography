@@ -29,9 +29,15 @@ pub(super) fn plan(
     stride: u32,
     center: [f64; 2],
     resolution: f64,
+    has_features: bool,
 ) -> Option<Refinement> {
     if let Some(window) = detail_window(pose, overview, stride, center, resolution) {
         return Some(Refinement::Whole(window));
+    }
+    // Drape and depth tests interpolate a single uniform triangle lattice.
+    // Keep complete coverage until overlays can also use the patch seams.
+    if has_features {
+        return None;
     }
     let camera = match pose {
         PreviewPose::Custom(camera) => camera,
@@ -173,6 +179,7 @@ impl SceneSurface {
             self.stride,
             [self.easting_m, self.northing_m],
             self.resolution_m,
+            !self.features.is_empty(),
         )
     }
 
@@ -197,6 +204,8 @@ impl SceneSurface {
             || self.revision != detail.revision
             || self.generation != detail.generation
             || self.data != detail.data
+            || self.feature_version != detail.feature_version
+            || self.features != detail.features
             || self.grid_crs != detail.grid_crs
             || self.datum != detail.datum
             || self.resolution_m != detail.resolution_m
@@ -225,7 +234,15 @@ impl super::PreparedSceneSurface {
     }
 
     fn cache_grant(&self) -> Result<carto_terrain::TerrainMemoryReservation, crate::SessionError> {
-        let bytes = u64::from(self.result.width) * u64::from(self.result.height) * 25;
+        // Allow for multipart paths, rings and vector capacity, in addition
+        // to the surface and texture passes.
+        let paths: u64 = self
+            .result
+            .features
+            .iter()
+            .map(|item| 256 + 128 * item.path.vertex_count() as u64)
+            .sum();
+        let bytes = u64::from(self.result.width) * u64::from(self.result.height) * 25 + paths;
         let budget = carto_terrain::process_terrain_budget()?;
         Ok(budget
             .control()
@@ -320,7 +337,7 @@ mod tests {
             pivot_m: 0.,
             exaggeration: 2.,
         };
-        let choose = |pose, stride| plan(pose, overview, stride, [1000., 4000.], 1.);
+        let choose = |pose, stride| plan(pose, overview, stride, [1000., 4000.], 1., false);
         let selected = choose(PreviewPose::Custom(camera), 6);
         let Some(Refinement::Focus { window, start }) = selected else {
             panic!("Expected an aligned patch");

@@ -544,9 +544,27 @@ fn terrain_surface_cli_preview_keeps_package_bytes_until_explicit_add() {
     assert_eq!(saved.list_layers().len(), 4);
 }
 
+fn scene_copy(original: &Path) -> PathBuf {
+    let package = original.with_file_name("Protected.bcarto");
+    let source = Session::open_package(original).unwrap();
+    let before = files(original);
+    assert!(source.terrain_scenes().edit_blocker.is_some());
+    let snapshot = source.snapshot_package_write().unwrap().prepare().unwrap();
+    source
+        .complete_package_write(snapshot)
+        .unwrap()
+        .with_new_document_identity()
+        .unwrap()
+        .write_atomic_new(&package)
+        .unwrap();
+    assert_eq!(before, files(original));
+    package
+}
+
 #[test]
 fn named_scene_reopens_offline_and_rejected_edits_preserve_the_package() {
-    let (_dir, package, raster, layer) = fixture();
+    let (_dir, original, raster, layer) = fixture();
+    let package = scene_copy(&original);
     fs::remove_file(raster).unwrap();
     let scene = |action: &str, args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_carto"))
@@ -587,6 +605,26 @@ fn named_scene_reopens_offline_and_rejected_edits_preserve_the_package() {
 
     let created = ok(scene("create", &create));
     assert_eq!(ok(scene("list", &[])), created);
+    let protected = files(&package);
+    let read = |action: &str, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_carto"))
+            .env("CARTO_SCENE_READ_ONLY", "1")
+            .env("CARTO_JOB_JOURNAL_DIR", "")
+            .args(["scene", action])
+            .arg(&package)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let read_only = ok(read("list", &[]));
+    assert_eq!(read_only["scenes"], created["scenes"]);
+    assert!(read_only["edit_blocker"].is_string());
+    let mut denied = create;
+    let next = read_only["revision"].to_string();
+    denied[3] = "Other view";
+    denied[5] = &next;
+    assert!(!read("create", &denied).status.success());
+    assert_eq!(protected, files(&package));
     assert_eq!(created["scenes"][0]["name"], "East face");
     assert_eq!(created["scenes"][0]["style_scale_denominator"], 50_000.);
     let id = created["scenes"][0]["scene_id"].as_str().unwrap();
@@ -641,7 +679,8 @@ fn named_scene_reopens_offline_and_rejected_edits_preserve_the_package() {
 
 #[test]
 fn scene_views_reopen_independently_and_invalid_updates_leave_the_package_unchanged() {
-    let (_dir, package, raster, layer) = fixture();
+    let (_dir, original, raster, layer) = fixture();
+    let package = scene_copy(&original);
     fs::remove_file(raster).unwrap();
     let mut session = Session::open_package(&package).unwrap();
     let scene = session

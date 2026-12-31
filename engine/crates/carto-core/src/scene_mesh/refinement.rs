@@ -270,6 +270,7 @@ pub fn resolve_refined_surface(
     height: u32,
     cancelled: impl Fn() -> bool,
 ) -> Result<ResolvedSurface, String> {
+    super::validate_view(width, height)?;
     let projection = Projection::new(camera, width, height)?;
     let mesh = Mesh::new(overview, patch, &cancelled)?;
     let colors = mesh.colors(&cancelled)?;
@@ -297,7 +298,7 @@ pub fn resolve_refined_surface(
             }
         });
     }
-    let mut result = ResolvedSurface::empty(projection, width, height);
+    let mut result = ResolvedSurface::empty(projection, [0, 0], width, height);
     let mut budget = Work {
         remaining: MAX_CANDIDATES,
         cancelled: &cancelled,

@@ -64,8 +64,14 @@ pub mod policy;
 pub mod profile;
 pub mod raster_prepare;
 pub mod scene_appearance;
+pub mod scene_compat;
+pub mod scene_feature;
 pub mod scene_links;
+pub mod scene_probe;
+pub mod scene_profile;
+pub mod scene_repair;
 pub mod scene_surface;
+pub mod scene_transfer;
 pub mod scene_view;
 pub mod terrain;
 mod terrain_assets;
@@ -12008,7 +12014,10 @@ impl Session {
             let lifecycle = self.agent_document_control();
             let journal = match self.jobs.journal() {
                 Some(current) if current.is_at(root, document, &lifecycle) => current,
-                _ => JobJournal::open(root, document),
+                _ => {
+                    scene_surface::build::recover_on_open(root, document);
+                    JobJournal::open(root, document)
+                }
             };
             self.jobs.bind_cancel_journal(&journal, lifecycle);
             journal

@@ -70,6 +70,110 @@ fn saved(layer: &Layer) -> Result<&DerivedDescriptor> {
     Ok(descriptor)
 }
 
+// The keyed rows alone do not identify the source edition or its rights.
+// Keep this binding immutable across local edits. Older forks remain editable,
+// but their row-only snapshot cannot establish provenance for publication.
+fn fork_origin(layer: &Layer, key: &str, input: &str, base: &str) -> Result<String> {
+    let LayerKind::Vector { source, .. } = &layer.kind else {
+        return Err(invalid("Choose an imported vector source."));
+    };
+    super::receipt::digest((
+        "editable-origin-v1",
+        layer.id,
+        source,
+        &layer.source,
+        key,
+        input,
+        base,
+    ))
+}
+
+// The review fingerprint covers the request before publication. This separate
+// record can be checked on reopen, including the actual generation table and
+// any refresh decisions. A table and its matching digest alone can be swapped
+// between otherwise unrelated forks.
+fn generation_id(layer: &Layer, descriptor: &DerivedDescriptor) -> Result<String> {
+    let LayerKind::Vector { source, .. } = &layer.kind else {
+        return Err(invalid("Choose an editable vector layer."));
+    };
+    super::receipt::digest((
+        "editable-generation-v1",
+        descriptor.result_id,
+        source,
+        &descriptor.source_snapshot,
+        &descriptor.catalog_snapshot,
+        &descriptor.recipe,
+        &descriptor.content_snapshot,
+    ))
+}
+
+/// Only one direct local polygon source can be cleared by author attestation.
+/// A refresh decision can incorporate another edition whose rights were not
+/// captured by this recipe. Neither that case nor catalog forks qualify.
+pub(crate) fn verify_local_water(session: &Session, layer: &Layer) -> Result<()> {
+    let descriptor = saved(layer)?;
+    let DerivedRecipe::EditableV1 {
+        source,
+        source_key,
+        base_table,
+        base_digest,
+        family,
+        decisions,
+    } = &descriptor.recipe
+    else {
+        return Err(invalid("Choose an editable polygon layer."));
+    };
+    let parent = session
+        .project
+        .layer(*source)
+        .ok_or_else(|| invalid("Missing original."))?;
+    if family != "polygon"
+        || !decisions.is_empty()
+        || descriptor.catalog_snapshot.is_some()
+        || generation_id(layer, descriptor)? != descriptor.operation_id
+        || parent.derived_result.is_some()
+        || !matches!(parent.source, None | Some(LayerSource::LocalFileV1 { .. }))
+        || source_crs(parent)? != descriptor.crs
+    {
+        return Err(invalid("Unverified local origin."));
+    }
+
+    let db = session.database().ok_or(SessionError::NoDatabase)?;
+    let control = TerrainReadControl::new(MAX_BYTES as u64)?;
+    let fingerprint = |input: &ExtractInput| -> Result<String> {
+        if input.estimate(db)?.rows > MAX_FEATURES as u64 {
+            return Err(invalid("Source exceeds editable row limit."));
+        }
+        let data = input.snapshot(db, &control)?;
+        if data.bytes > MAX_BYTES as u64 {
+            return Err(invalid("Source exceeds editable data limit."));
+        }
+        Ok(data.fingerprint)
+    };
+    let original = extract_input(parent, source_key)?;
+    if carto_data::derived_vector::is_generation_table(&original.table)
+        || fork_origin(parent, source_key, &fingerprint(&original)?, base_digest)?
+            != descriptor.source_snapshot
+    {
+        return Err(invalid("The original does not match the saved fork."));
+    }
+    let mut local = extract_input(layer, FEATURE)?;
+    let current = fingerprint(&local)?;
+    if current != descriptor.content_snapshot {
+        return Err(invalid("Modified editable generation."));
+    }
+    let base = if local.table == *base_table {
+        current
+    } else {
+        local.table.clone_from(base_table);
+        fingerprint(&local)?
+    };
+    if base != *base_digest {
+        return Err(invalid("Modified comparison base."));
+    }
+    Ok(())
+}
+
 fn visible(project: &Project, id: LayerId) -> bool {
     let mut next = Some(id);
     while let Some(current) = next {
@@ -216,7 +320,7 @@ impl EditCapture {
         let old = project
             .layer(id)
             .ok_or_else(|| invalid("Choose a layer."))?;
-        let key = if let Edit::Fork { name, key_column } = &request.edit {
+        let (key, verified) = if let Edit::Fork { name, key_column } = &request.edit {
             if old.derived_result.is_some()
                 || project.layer(nonce).is_some()
                 || nonce.0.is_nil()
@@ -229,10 +333,10 @@ impl EditCapture {
                 ));
             }
             carto_core::feature_override::validate_key(key_column, false).map_err(invalid)?;
-            key_column.as_str()
+            (key_column.as_str(), true)
         } else {
-            saved(old)?;
-            FEATURE
+            let prior = saved(old)?;
+            (FEATURE, generation_id(old, prior)? == prior.operation_id)
         };
         let crs = source_crs(old)?;
         let seed = format!("{}:{id}:{}:{nonce}", project.document_id, project.revision);
@@ -288,7 +392,13 @@ impl EditCapture {
                 _ => None,
             };
             warnings.push("The original keeps its label overrides and paper-space adjustments. Use bc_feature_id to target the copy.".into());
-            (fork, recipe, data.input_digest.clone(), catalog)
+            let origin = fork_origin(
+                old,
+                key_column,
+                &data.input_digest,
+                &data.output.fingerprint,
+            )?;
+            (fork, recipe, origin, catalog)
         } else {
             let prior = saved(old)?;
             if data.input_digest != prior.content_snapshot
@@ -342,7 +452,7 @@ impl EditCapture {
         }
         *destination = table;
         let rows = data.output.features.len();
-        result.derived_result = Some(Box::new(DerivedDescriptor {
+        let mut descriptor = DerivedDescriptor {
             version: 1,
             result_id: result.id,
             recipe,
@@ -356,7 +466,13 @@ impl EditCapture {
             content_snapshot: data.output.fingerprint.clone(),
             operation_id: fingerprint.clone(),
             warnings: warnings.clone(),
-        }));
+        };
+        // Legacy and mismatched generations stay editable, but editing them
+        // must never establish a new chain of provenance.
+        if verified {
+            descriptor.operation_id = generation_id(&result, &descriptor)?;
+        }
+        result.derived_result = Some(Box::new(descriptor));
         if let Some(current) = project.layer_mut(result.id) {
             *current = result.clone();
         } else {

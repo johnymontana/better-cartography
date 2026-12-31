@@ -287,3 +287,104 @@ fn appearance_and_views_require_the_right_reader_through_undo_and_reopen() {
     assert!(CreateScene::new(injected).apply(&mut fresh).is_err());
     assert!(fresh.scenes.is_empty());
 }
+
+#[test]
+fn profile_reader_guard_view_ownership_and_copy_survive_reopen_and_history() {
+    use crate::scene::links::{ChangeSceneLinks, SceneChange};
+    use crate::scene_profile::*;
+    let (mut p, scene) = sample();
+    let mut history = History::new();
+    let id = change(
+        &mut p,
+        &mut history,
+        scene.id,
+        ViewEdit::Save {
+            name: "Guide".into(),
+            pose: pose(&scene, 270.),
+        },
+    );
+    let profile = PublishProfile {
+        id: Uuid::new_v4(),
+        name: "Guidebook".into(),
+        revision: 1,
+        fingerprint: "a".repeat(64),
+        settings: ProfileSettings {
+            version: 1,
+            target: PublishTarget::Page,
+            units: PublishUnits::Inches,
+            size: Some(PublishSize {
+                width: 12.,
+                height: 8.,
+                ppi: Some(300),
+            }),
+            view_id: Some(id),
+            clip: scene.crop,
+            height_factor: 2.,
+            pivot_m: 2000.,
+            quality: PublishQuality::Final,
+            byte_limit: 100_000_000,
+            triangle_limit: 1_000_000,
+            layers: vec![TransferRule {
+                layer_id: scene.surface.layer,
+                required: true,
+                mode: TransferMode::Bake,
+            }],
+        },
+    };
+    let edit = ChangeSceneProfiles::new(p.scene(scene.id).unwrap(), vec![profile.clone()]);
+    history.execute(&mut p, Box::new(edit)).unwrap();
+    assert_eq!(p.schema_version, 36);
+    let saved = p.to_json().unwrap();
+    let validator = jsonschema::validator_for(&crate::schema::project().to_value()).unwrap();
+    assert!(validator.is_valid(&serde_json::to_value(&p).unwrap()));
+    let reopened = Project::from_json(&saved).unwrap();
+    assert_eq!(reopened, p);
+    for (pointer, bad) in [
+        ("/schema_version", json!(34)),
+        ("/scenes/0/profiles", json!([])),
+        ("/scenes/0/profiles/0/settings/version", json!(2)),
+        ("/scenes/0/profiles/0/settings/triangle_limit", json!(0)),
+    ] {
+        let mut invalid = serde_json::to_value(&p).unwrap();
+        *invalid.pointer_mut(pointer).unwrap() = bad;
+        assert!(!validator.is_valid(&invalid), "{pointer}");
+        assert!(
+            Project::from_json(&invalid.to_string()).is_err(),
+            "{pointer}"
+        );
+    }
+    assert!(
+        ChangeSceneLinks::prepare(
+            &p,
+            scene.id,
+            SceneChange::RemoveView {
+                id,
+                replacement: None
+            }
+        )
+        .is_err()
+    );
+    let copy = ChangeSceneLinks::prepare(
+        &p,
+        scene.id,
+        SceneChange::Duplicate {
+            name: "Backup".into(),
+        },
+    )
+    .unwrap();
+    let other = copy.result_id().unwrap();
+    history.execute(&mut p, Box::new(copy)).unwrap();
+    let other = p.scene(other).unwrap();
+    assert_ne!(profile.id, other.profiles[0].id);
+    assert_ne!(profile.settings.view_id, other.profiles[0].settings.view_id);
+    assert_eq!(
+        other.profiles[0].settings.view_id,
+        Some(other.views.as_ref().unwrap().default_view_id)
+    );
+    assert!(Project::from_json(&p.to_json().unwrap()).is_ok());
+    history.undo(&mut p).unwrap();
+    history.undo(&mut p).unwrap();
+    assert_eq!(p.schema_version, 33);
+    history.redo(&mut p).unwrap();
+    assert_eq!(p.scenes, reopened.scenes);
+}

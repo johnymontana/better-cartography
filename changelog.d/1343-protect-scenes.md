@@ -1,0 +1,1 @@
+Save and reopen a verified project copy before adding experimental scenes. Inspect asset hashes, recover from an intact backup and share a static PNG with credits and a summary of what it omits (#1343).

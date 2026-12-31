@@ -18,6 +18,7 @@ use serde::Serialize;
 #[cfg(test)]
 mod tests;
 mod textures;
+pub(crate) use textures::pass as resolve_profile_style;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SceneMaskSource {

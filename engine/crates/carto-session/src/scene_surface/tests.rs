@@ -272,6 +272,35 @@ fn settled_preview_matches_independent_reads_and_preserves_the_outer_mosaic() {
     assert_eq!(exclusive.image.focus_spacing_m, Some(10.));
     assert_eq!(exclusive.image.rgba(), frame.image.rgba());
     assert_eq!(exclusive.image.pick(480, 320), frame.image.pick(480, 320));
+    let mut with_features = overview.clone();
+    with_features
+        .features
+        .push(carto_core::scene_mesh::features::FeatureOverlay {
+            feature_id: uuid::Uuid::new_v4(),
+            path: carto_core::feature_override::SourcePath::LineString(vec![
+                [2_601_555., 1_199_675.],
+                [2_601_655., 1_199_675.],
+            ]),
+            height: carto_core::scene_feature::SceneHeight::Ground,
+            color: carto_core::Color::BLACK,
+        });
+    // An overlay must use the same triangles as depth and picking. Keep
+    // the overview for oblique views, but still allow full native windows.
+    assert_eq!(with_features.refinement_window(pose), None);
+    assert!(with_features.checked_refinement(&detail, pose).is_err());
+    let overhead = PreviewPose::Custom(SceneCamera {
+        depression_deg: 90.,
+        width_m: 240.,
+        ..camera
+    });
+    let whole = with_features.refinement_window(overhead).unwrap();
+    let mut fine = s.inspect_scene_surface(&id, Some(whole), rev).unwrap();
+    assert!(with_features.checked_refinement(&fine, overhead).is_err());
+    fine.features.clone_from(&with_features.features);
+    assert!(matches!(
+        with_features.checked_refinement(&fine, overhead),
+        Ok(refinement::Refinement::Whole(_))
+    ));
     let moved = PreviewPose::Custom(SceneCamera {
         target_e_m: 2_600_505.,
         ..camera

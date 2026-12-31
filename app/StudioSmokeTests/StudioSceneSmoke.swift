@@ -80,43 +80,46 @@ extension StudioSmokeTests {
             return try XCTUnwrap(surface.result, surface.error ?? "No verified terrain")
         }
         @MainActor func render(_ doc: MapDocument, _ grid: SceneSurfaceRead, _ camera: SceneCamera? = nil,
-                    saveImage: Bool = false) async throws -> (frame: ScenePreviewRead, centre: ScenePoint) {
+                    saveImage: Bool = false) async throws -> (camera: SceneCamera, height: Double) {
             let preview = StudioPreviewModel()
             let revision = doc.engine.revision()
             await preview.render(grid, document: doc, revision: revision, camera: camera)?.value
             let frame = try XCTUnwrap(preview.frame, preview.notice ?? "No projected scene")
             XCTAssertEqual(preview.displayedRevision, revision)
-            let image = try XCTUnwrap(preview.image)
-            let centre = try XCTUnwrap(frame.pick(x: UInt32(image.width / 2), y: UInt32(image.height / 2)),
-                                       "Expected terrain at the centre of the Tetons frame")
+            try checkRenderer(preview)
+            let pick = try XCTUnwrap(frame.pick(x: 480, y: 320), "Expected terrain at the centre of the Tetons frame")
+            if camera == nil {
+                let explored = try frame.navigate(panRight: 0, panDown: 0, orbitDeg: 20, pitchDeg: 5, zoom: 1.1)
+                XCTAssertEqual(explored.headingDeg, 20)
+                XCTAssertEqual(explored.depressionDeg, 30)
+                XCTAssertLessThan(explored.widthM, frame.camera().widthM)
+            }
             if saveImage {
-                let bitmap = NSBitmapImageRep(cgImage: image)
+                let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(preview.image))
                 let bytes = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
                 try bytes.write(to: sample.output.appending(path: "studio-scene-preview.png"), options: .withoutOverwriting)
             }
-            return (frame, centre)
+            // Retain the measurements only. Each live depth frame owns a
+            // process memory grant, including after it leaves the screen.
+            return (frame.camera(), Double(pick.heightM))
         }
 
         let initial = document.engine.revision()
         let terrain = try await read(document)
         let coverage = terrain.coverage(tint: false)
         XCTAssertGreaterThan(coverage.validCount, 0)
-        let camera: SceneCamera
-        do {
-            let fitted = try await render(document, terrain).frame
-            camera = try fitted.navigate(panRight: 0, panDown: 0, orbitDeg: 20, pitchDeg: 5, zoom: 1.1)
-            XCTAssertEqual(camera.headingDeg, 20)
-            XCTAssertEqual(camera.depressionDeg, 30)
-            XCTAssertLessThan(camera.widthM, fitted.camera().widthM)
-        }
-        let rotated = try await render(document, terrain, camera).centre
+        _ = try await render(document, terrain)
+        let camera = SceneCamera(targetEM: 520185, targetNM: 4838715, targetHM: 3005,
+                                 headingDeg: 270, depressionDeg: 25, widthM: 59000,
+                                 pivotM: 3005, exaggeration: 2)
+        let rotated = try await render(document, terrain, camera)
         XCTAssertEqual(document.engine.revision(), initial)
 
         let owner = document.engine.documentLifecycleControl()
         let views = try document.engine.sceneViews(sceneId: id)
         let save = StudioSavedViewDraft(owner: owner, catalog: views, selected: nil, action: .save,
             live: SavedViewPose(camera: camera, crop: nil, showColors: true))
-        save.name = "Guidebook"
+        save.name = "Guide west"
         let savedID = try XCTUnwrap(step { save.commit(in: document) }, save.error ?? "Could not save the view")
         let settings = try document.engine.sceneAppearance(sceneId: id)
         let lakes = try XCTUnwrap(settings.candidates.first { $0.name == "Lakes" })
@@ -139,8 +142,8 @@ extension StudioSmokeTests {
         XCTAssertNotEqual(passes.landAlbedoRgba, passes.albedoRgba)
         XCTAssertNotEqual(passes.shadedRgba, passes.albedoRgba)
         XCTAssertEqual(styled.coverage(tint: false).generation, coverage.generation)
-        let colored = try await render(document, styled, camera, saveImage: true).centre
-        XCTAssertEqual(colored.heightM, rotated.heightM)
+        let colored = try await render(document, styled, camera, saveImage: true)
+        XCTAssertEqual(colored.height, rotated.height)
         try await sample.settle()
         try await sample.capture("scene-appearance")
 
@@ -155,10 +158,23 @@ extension StudioSmokeTests {
         XCTAssertEqual(live.displayedRevision, document.engine.revision(), live.notice ?? "Preview did not settle")
         XCTAssertEqual(live.camera?.headingDeg, camera.headingDeg)
         XCTAssertEqual(live.camera?.depressionDeg, camera.depressionDeg)
+        try checkRenderer(live)
         try await sample.capture("scene-orbit")
+        // A stopped replacement leaves the previous image and pick map together.
+        let previous = try XCTUnwrap(live.frame.map(ObjectIdentifier.init))
+        let turn = try XCTUnwrap(live.frame).navigate(panRight: 0, panDown: 0, orbitDeg: 15, pitchDeg: 0, zoom: 1)
+        let pending = live.render(styled, document: document, revision: document.engine.revision(), camera: turn)
+        live.stop(byUser: true)
+        await pending?.value
+        XCTAssertTrue(live.stopped && !live.stopping)
+        XCTAssertEqual(live.frame.map(ObjectIdentifier.init), previous)
+        XCTAssertEqual(live.camera, camera)
+        try checkRenderer(live)
         try await checkSceneRefinement(sample, live, styled, camera)
         model.viewing = false
         try await sample.settle()
+        XCTAssertNil(live.frame)
+        XCTAssertNil(live.image)
 
         var alternativeID: String?
         let duplicated = step {
@@ -177,6 +193,49 @@ extension StudioSmokeTests {
         undo.undo()
         XCTAssertEqual(try document.engine.sceneReferences(sceneId: id).users.count, 1)
 
+        // Verify the selected page profile survives a fork without granting
+        // rights for any external delivery on behalf of the author.
+        let engine = document.engine
+        let profiles = try engine.sceneProfiles(sceneId: id)
+        let draftProfile = StudioProfileDraft(catalog: profiles, views: try engine.sceneViews(sceneId: id).views,
+                                              owner: owner, id: nil)
+        draftProfile.reset("page")
+        draftProfile.settings.pivotM = camera.pivotM
+        XCTAssertEqual(draftProfile.settings.viewId, savedID)
+        XCTAssertEqual(draftProfile.settings.ppi, 300)
+        var pageID: String?
+        let applied = step {
+            document.performScopedEngineEdit("Review Guide Page", expectedHistory: owner,
+                onError: { XCTFail(String(describing: $0)) }) { engine, _ in
+                pageID = try engine.editSceneProfile(sceneId: id, edit: .create(name: "Guide Page", settings: draftProfile.settings),
+                                                      expectedRevision: profiles.revision)
+                return pageID != nil
+            }
+        }
+        XCTAssertTrue(applied)
+        let profile = try XCTUnwrap(pageID)
+        let revision = engine.revision()
+        let build = SceneBuildModel()
+        await build.run(.validate, engine: engine, scene: id, profile: profile, revision: revision)?.value
+        let checked = try XCTUnwrap(build.validation, build.message ?? "Expected current guide profile")
+        let privateFolder = sample.output.appending(path: "Private Test", directoryHint: .isDirectory)
+        await build.run(.build(privateFolder), engine: engine, scene: id, profile: profile, revision: revision)?.value
+        XCTAssertEqual(build.report?.fingerprint, checked.fingerprint)
+        let plan = try engine.sceneTransferPlan(sceneId: id, profileId: profile, expectedRevision: revision)
+        XCTAssertThrowsError(try engine.checkSceneTransfer(sceneId: id, profileId: profile,
+                                                           expectedRevision: revision, approval: plan.template))
+        let sourceID = engine.documentId()
+        let protected = sample.output.appending(path: "Protected.bcarto", directoryHint: .isDirectory)
+        let verified = try await Task.detached(priority: .userInitiated) {
+            try engine.saveProtectedSceneCopy(documentId: sourceID, expectedRevision: revision, destination: protected.path)
+        }.value
+        XCTAssertTrue(verified.verified)
+        XCTAssertEqual(verified.parentId, sourceID)
+        XCTAssertEqual(verified.sceneIds, [id])
+        XCTAssertEqual(verified.profiles, 1)
+        XCTAssertEqual(engine.documentId(), sourceID)
+        XCTAssertEqual(engine.revision(), revision)
+        let savedRevision = try XCTUnwrap(try engine.terrainScenes().scenes.first).revision
         let copy = sample.output.appending(path: "Tetons Scene.bcarto", directoryHint: .isDirectory)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             document.save(to: copy, ofType: "com.bettercartography.bcarto.project", for: .saveToOperation) { error in
@@ -197,11 +256,17 @@ extension StudioSmokeTests {
         XCTAssertEqual(restored.sceneId, created.sceneId)
         XCTAssertEqual(restored.layerId, created.layerId)
         XCTAssertEqual(restored.name, created.name)
-        XCTAssertEqual(restored.revision, authored.revision)
+        XCTAssertGreaterThanOrEqual(savedRevision, authored.revision)
+        XCTAssertEqual(restored.revision, savedRevision)
+        let reopenedProfile = try XCTUnwrap(try map.engine.sceneProfiles(sceneId: id).profiles.first)
+        XCTAssertEqual(reopenedProfile.profileId, profile)
+        XCTAssertFalse(reopenedProfile.stale)
+        XCTAssertEqual(reopenedProfile.fingerprint, checked.fingerprint)
         XCTAssertTrue(restored.sourceCurrent && !restored.usesLinkedFiles)
         let saved = try XCTUnwrap(try map.engine.sceneViews(sceneId: id).views.first { $0.isDefault })
         XCTAssertEqual(saved.viewId, savedID)
-        XCTAssertEqual(saved.name, "Guidebook")
+        XCTAssertEqual(saved.name, "Guide west")
+        XCTAssertEqual(saved.pose.camera, camera)
         XCTAssertTrue(saved.pose.showColors)
         XCTAssertEqual(saved.pose.camera.headingDeg, camera.headingDeg)
         XCTAssertEqual(saved.pose.camera.widthM, camera.widthM, accuracy: 0.001)
@@ -211,10 +276,126 @@ extension StudioSmokeTests {
         XCTAssertEqual(appearance.waterLayerId, lakes.layerId)
         let reread = try await read(map)
         XCTAssertEqual(reread.appearanceTextures()?.waterMask, passes.waterMask)
-        let recalled = try await render(map, reread, saved.pose.camera).frame
-        XCTAssertEqual(recalled.camera().depressionDeg, camera.depressionDeg)
+        let recalled = try await render(map, reread, saved.pose.camera)
+        XCTAssertEqual(recalled.camera, camera)
+        XCTAssertEqual(recalled.height, colored.height)
+        if FileManager.default.fileExists(atPath: sample.output.appending(path: "MeasureOrbit").path) {
+            // Time warm read + preview separately from two loaded-surface orbits.
+            let clock = ContinuousClock()
+            var warm = [Double]()
+            func elapsed(_ start: ContinuousClock.Instant) -> Double {
+                let t = start.duration(to: clock.now).components
+                return Double(t.seconds) * 1000 + Double(t.attoseconds) / 1e15
+            }
+            for _ in 0..<10 {
+                let start = clock.now
+                let grid = try await read(map)
+                _ = try await render(map, grid, camera)
+                warm.append(elapsed(start))
+            }
+            let standard = try await measureOrbit(map, grid: reread, camera: camera, hd: false)
+
+            // Only this unsaved copy gets the four Towns markers. Neither
+            // guide profile nor the paired shoreline proofs use these edits.
+            let marked = MapDocument()
+            defer { marked.close() }
+            try DocumentPackageIO.read(engine: marked.engine, from: protected)
+            let catalog = try marked.engine.sceneFeatures(sceneId: id)
+            let towns = try XCTUnwrap(catalog.candidates.first { $0.name == "Towns" })
+            for key in ["1591745", "1597064", "1597217", "1609183"] {
+                let add = SceneFeatureAction.add(layerId: towns.layerId, keyColumn: "gnis_id", key: key, height: .ground)
+                XCTAssertTrue(try marked.engine.editSceneFeature(sceneId: id, edit: add,
+                                                                expectedRevision: marked.engine.revision()))
+            }
+            let markers = try marked.engine.sceneFeatures(sceneId: id).features
+            XCTAssertEqual(markers.filter { $0.role == "Marker" && $0.visible && !$0.suppressed }.count, 4)
+            let markedGrid = try await read(marked)
+            let hd = try await measureOrbit(marked, grid: markedGrid, camera: camera, hd: true)
+            struct Timings: Encodable {
+                let warmReadAndRenderMS, sequentialOrbitMS, hdOrbitMS: [Double]
+                let orbit, hdOrbit: OrbitDiagnostics
+            }
+            let timings = try JSONEncoder().encode(Timings(warmReadAndRenderMS: warm, sequentialOrbitMS: standard.wall,
+                hdOrbitMS: hd.wall, orbit: standard.diagnostics, hdOrbit: hd.diagnostics))
+            try timings.write(to: sample.output.appending(path: "preview-times.json"), options: .withoutOverwriting)
+            for run in [standard, hd] {
+                XCTAssertFalse(run.wall.isEmpty)
+                XCTAssertEqual(run.diagnostics.framesByBackend, ["Metal compute": run.wall.count],
+                               "GPU measurements require Metal throughout. \(run.diagnostics.warnings)")
+            }
+        }
         XCTAssertEqual(map.engine.pageList(), "[]")
         XCTAssertFalse(map.isDocumentEdited)
+        try await checkGuideRevision(document: map, output: sample.output, scene: id, profile: profile,
+                                     water: lakes.layerId, camera: camera)
+    }
+
+    @MainActor
+    private func checkRenderer(_ preview: StudioPreviewModel) throws {
+        let diagnostics = try XCTUnwrap(preview.metrics, preview.notice ?? "Missing preview metrics")
+        XCTAssertEqual(preview.image?.width, 960)
+        XCTAssertEqual(preview.image?.height, 640)
+        XCTAssertGreaterThan(diagnostics.reservedBytes, 0)
+        if diagnostics.backend == "CPU reference" {
+            XCTAssertFalse(try XCTUnwrap(diagnostics.warning).isEmpty)
+        } else if diagnostics.backend == "CPU reference · mixed resolution" {
+            XCTAssertNotNil(preview.frame?.image().focusSpacingM)
+            XCTAssertNil(diagnostics.warning)
+        } else {
+            XCTAssertEqual(diagnostics.backend, "Metal compute")
+            XCTAssertNil(diagnostics.warning)
+        }
+    }
+
+    private struct OrbitDiagnostics: Encodable {
+        var rendererMS = [Double]()
+        var framesByBackend = [String: Int]()
+        var warnings = [String: Int]()
+        var peakFrameAndSolveBytes: UInt64 = 0
+    }
+
+    /// Exercise the production camera mailbox, FFI, image creation and pick.
+    /// The interval ends before SwiftUI compositing or display refresh.
+    @MainActor
+    private func measureOrbit(_ document: MapDocument, grid: SceneSurfaceRead, camera: SceneCamera,
+                              hd: Bool) async throws -> (wall: [Double], diagnostics: OrbitDiagnostics) {
+        let preview = hd ? StudioPreviewModel { grid, pose, patch, control in
+            XCTAssertNil(patch)
+            let pose = try XCTUnwrap(pose)
+            return try await Task.detached(priority: .userInitiated) {
+                let value = try grid.projectSceneViewHd(pose: pose, control: control)
+                return (value, value.image())
+            }.value
+        } : StudioPreviewModel()
+        defer { preview.retire() }
+        let revision = document.engine.revision()
+        let (width, height) = hd ? (1920, 1080) : (960, 640)
+        await preview.render(grid, document: document, revision: revision, camera: camera, debounce: true)?.value
+        XCTAssertEqual(preview.image?.width, width, preview.notice ?? "Missing orbit frame")
+        XCTAssertEqual(preview.image?.height, height)
+        var wall = [Double]()
+        var diagnostics = OrbitDiagnostics()
+        let began = ContinuousClock.now
+        while began.duration(to: .now) < .seconds(30) {
+            let start = ContinuousClock.now
+            let t = began.duration(to: start).components
+            let heading = camera.headingDeg + (Double(t.seconds) + Double(t.attoseconds) / 1e18) * 12
+            let turn = heading - (try XCTUnwrap(preview.camera)).headingDeg
+            let pose = try XCTUnwrap(preview.frame).navigate(panRight: 0, panDown: 0, orbitDeg: turn, pitchDeg: 0, zoom: 1)
+            await preview.render(grid, document: document, revision: revision, camera: pose, debounce: true)?.value
+            let hit = preview.frame?.pick(x: UInt32(width / 2), y: UInt32(height / 2))
+            let duration = start.duration(to: .now).components
+            guard preview.camera == pose, preview.displayedRevision == revision, preview.notice == nil,
+                  let metrics = preview.metrics, hit != nil else {
+                throw EngineError.Failed(message: preview.notice ?? "Orbit did not return the requested pose and depth.")
+            }
+            wall.append(Double(duration.seconds) * 1000 + Double(duration.attoseconds) / 1e15)
+            diagnostics.rendererMS.append(Double(metrics.renderMicros) / 1000)
+            diagnostics.framesByBackend[metrics.backend, default: 0] += 1
+            diagnostics.peakFrameAndSolveBytes = max(diagnostics.peakFrameAndSolveBytes, metrics.reservedBytes)
+            if let warning = metrics.warning { diagnostics.warnings[warning, default: 0] += 1 }
+        }
+        return (wall, diagnostics)
     }
 
     @MainActor
@@ -261,8 +442,9 @@ extension StudioSmokeTests {
             let mixed = !drag && camera.depressionDeg < 90
             XCTAssertEqual(info.spacingM, mixed || drag ? overview : native)
             XCTAssertEqual(info.focusSpacingM, mixed ? native : nil)
-            XCTAssertEqual(live.backend.contains("m focus"), mixed)
-            print("Studio scene", label, "\(info.width)×\(info.height)", elapsed, live.backend)
+            let metrics = try XCTUnwrap(live.metrics)
+            XCTAssertEqual(metrics.details.contains("m focus"), mixed)
+            print("Studio scene", label, "\(info.width)×\(info.height)", elapsed, metrics.backend, metrics.details)
         }
 
         try await check("native overhead")

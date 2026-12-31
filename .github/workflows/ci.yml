@@ -24,7 +24,7 @@ on:
       - 'docs/qa/tetons-fixture/rivers-style.json'
       - 'docs/qa/tetons-fixture/terrain-import.json.in'
   pull_request:
-    types: [labeled, synchronize]
+    types: [labeled, synchronize, closed]
     paths:
       - '**'
       - '!docs/**'
@@ -42,11 +42,16 @@ permissions:
 
 # An unrelated label starts a skipped run. Give it a separate group so it
 # cannot cancel an approved run. Keep manual measurements separate from
-# automatic pushes to main. New commits still supersede old commits.
+# automatic pushes to main. A merged close event replaces only that PR's
+# outstanding run, even though github.ref now points at the base branch.
+# The close run skips every job. No write token or checkout is needed.
 concurrency:
   group: >-
-    ${{ github.event_name == 'pull_request' && github.event.action == 'labeled'
-        && github.event.label.name != 'approved' && format('ci-skip-{0}', github.run_id)
+    ${{ github.event_name == 'pull_request'
+        && ((github.event.action == 'labeled' && github.event.label.name != 'approved')
+            || (github.event.action == 'closed' && !github.event.pull_request.merged))
+        && format('ci-skip-{0}', github.run_id)
+        || github.event_name == 'pull_request' && format('ci-refs/pull/{0}/merge', github.event.number)
         || github.event_name == 'workflow_dispatch' && format('ci-manual-{0}-{1}', github.ref, github.sha)
         || format('ci-{0}', github.ref) }}
   cancel-in-progress: true
@@ -69,12 +74,16 @@ jobs:
     # depend on this one, so they are skipped with it.
     if: >-
       github.event_name != 'pull_request'
-      || (contains(github.event.pull_request.labels.*.name, 'approved')
+      || (github.event.action != 'closed' && contains(github.event.pull_request.labels.*.name, 'approved')
           && (github.event.action != 'labeled' || github.event.label.name == 'approved'))
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
       app: ${{ steps.changes.outputs.app }}
+      deferred: ${{ steps.window.outputs.deferred }}
     steps:
       - uses: actions/checkout@v6
       # The five copies of the minimum macOS agree (#175).
@@ -106,6 +115,20 @@ jobs:
           echo "app=$app" >> "$GITHUB_OUTPUT"
           echo "app job: $app (changes against $base)"
 
+      # The queue reruns this same PR gate when a slot opens. Re-evaluate
+      # current approvals on every attempt, including those reruns.
+      - name: Check Mac queue
+        id: window
+        if: runner.environment == 'github-hosted' && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/ci_window.py guard "$PR_NUMBER" "$PR_HEAD"
+      - name: Defer Mac jobs
+        if: runner.environment == 'github-hosted' && steps.window.outputs.deferred == 'yes'
+        run: echo "Waiting for an approved slot. Both Mac jobs are deferred." >> "$GITHUB_STEP_SUMMARY"
+
   engine:
     name: Engine (Rust)
     # The macOS 27 image, like the App job: the engine targets 27.0 (engine/.cargo/config.toml,
@@ -113,6 +136,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 90
     needs: guard
+    if: needs.guard.outputs.deferred != 'yes'
     steps:
       - uses: actions/checkout@v6
       - name: Script tests on macOS
@@ -429,8 +453,11 @@ jobs:
     env:
       CARGO_PROFILE_RELEASE_LTO: 'off'
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      # This release-optimized library is for the Debug Xcode tests only.
+      # Exercise creation with the development gate explicitly enabled.
+      CARTO_SCENE_AUTHORING: '1'
     needs: guard
-    if: needs.guard.outputs.app == 'yes'
+    if: needs.guard.outputs.deferred != 'yes' && needs.guard.outputs.app == 'yes'
     steps:
       - uses: actions/checkout@v6
       # Xcode 27.0, as in the Engine job (.github/actions/select-xcode).

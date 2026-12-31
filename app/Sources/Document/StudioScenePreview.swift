@@ -28,14 +28,38 @@ final class ScenePreviewQueue {
     }
 }
 
+/// Keep diagnostics with the displayed frame, including while its replacement
+/// is running or stopped. Do not retain an extra copy of the RGBA buffer.
+struct ScenePreviewMetrics: Sendable {
+    let backend: String
+    let warning: String?
+    let renderMicros: UInt64
+    let reservedBytes: UInt64
+    let details: String
+
+    init(_ info: ScenePreviewImage) {
+        backend = info.backend
+        warning = info.warning
+        renderMicros = info.renderMicros
+        reservedBytes = info.reservedBytes
+        let ms = (Double(info.renderMicros) / 1000).formatted(.number.precision(.fractionLength(1)))
+        let spacing = info.focusSpacingM.map {
+            "\($0.formatted()) m focus · \(info.spacingM.formatted()) m overview"
+        } ?? "\(info.spacingM.formatted()) m"
+        details = "\(info.triangles.formatted()) triangles · \(spacing) · \(ms) ms render · \(info.reservedBytes / 1_048_576) MiB frame and solve budget"
+    }
+}
+
 /// The image, camera and depth solution change together. A late render
 /// cannot overwrite a more recent choice or resurrect a closed window.
 @MainActor @Observable
 final class StudioPreviewModel {
     private(set) var frame: ScenePreviewRead?
     private(set) var image: CGImage?
-    private(set) var backend = ""
+    private(set) var metrics: ScenePreviewMetrics?
     private(set) var notice: String?
+    private(set) var stopped = false
+    var stopping: Bool { stopped && active != nil }
     private(set) var control: TerrainOperationControl?
     private(set) var crop: TerrainSceneExtent?
     private(set) var showColors = true
@@ -67,7 +91,14 @@ final class StudioPreviewModel {
         }.value
     }
 
-    func stop() {
+    private let projection: Projection
+    init(project: @escaping Projection = StudioPreviewModel.project) {
+        self.projection = project
+    }
+
+    func stop(byUser: Bool = false) {
+        stopped = byUser
+        notice = nil
         ticket = UUID()
         queue.clear()
         active?.cancel()
@@ -77,12 +108,21 @@ final class StudioPreviewModel {
         detail = nil
     }
 
+    func retire() {
+        stop()
+        image = nil
+        frame = nil
+        metrics = nil
+        camera = nil
+        displayedRevision = nil
+    }
+
     @discardableResult
     func render(_ surface: SceneSurfaceRead, document: MapDocument,
                 revision: UInt64, camera: SceneCamera? = nil,
                 crop: TerrainSceneExtent? = nil, showColors: Bool = true,
                 debounce: Bool = false,
-                project: @escaping Projection = StudioPreviewModel.project) -> Task<Void, Never>? {
+                project: Projection? = nil) -> Task<Void, Never>? {
         // During a continuous drag let one overview finish while replacing
         // the pending pose. A settled pose or different read supersedes both.
         if !debounce || dragSurface !== surface {
@@ -92,6 +132,7 @@ final class StudioPreviewModel {
         }
         dragSurface = debounce ? surface : nil
         if detail?.source !== surface { detail = nil }
+        stopped = false
         notice = nil
         hit = nil
         picked = false
@@ -132,24 +173,27 @@ final class StudioPreviewModel {
                     } else {
                         patch = nil
                     }
-                    let (result, info) = try await project(surface, pose, patch, stop)
+                    let (result, info) = try await (project ?? self.projection)(surface, pose, patch, stop)
                     guard current() else { return }
-                    guard let image = sceneImage(info.rgba, width: info.width, height: info.height) else {
+                    // Copy the image only after native completion and off the main actor.
+                    let (camera, image, metrics) = try await Task.detached(priority: .userInitiated) {
+                        guard !stop.isCancelled() else { throw CancellationError() }
+                        let image = sceneImage(result.rgba(), width: info.width, height: info.height)
+                        return (result.camera(), image, ScenePreviewMetrics(info))
+                    }.value
+                    guard current() else { return }
+                    guard let image else {
                         self.notice = "Couldn’t display the scene. Retry the preview."
                         return
                     }
                     if let window, let patch { self.detail = (surface, window, patch) }
                     self.image = image
                     self.frame = result
-                    self.camera = result.camera()
+                    self.camera = camera
                     self.displayedRevision = revision
                     self.crop = crop
                     self.showColors = showColors
-                    let spacing = info.focusSpacingM.map {
-                        "\($0.formatted()) m focus · \(info.spacingM.formatted()) m overview"
-                    } ?? "\(info.spacingM.formatted()) m"
-                    self.backend = "\(info.backend) · \(info.triangles.formatted()) triangles · \(spacing) · \(info.renderMicros / 1000) ms · \(info.reservedBytes / 1_048_576) MiB reserved"
-                    self.notice = info.warning
+                    self.metrics = metrics
                 } catch {
                     guard current(), self.control === stop else { return }
                     self.notice = tableErrorMessage(error)
@@ -185,14 +229,22 @@ struct StudioScenePreview: View {
                 HStack {
                     Text(scene.name).font(.headline).lineLimit(1)
                     Spacer()
-                    if surface.control != nil || preview.control != nil {
+                    if let metrics = preview.metrics {
+                        Text(metrics.backend).font(.caption).foregroundStyle(.secondary)
+                            .help(metrics.details)
+                    }
+                    if preview.stopping {
+                        ProgressView().controlSize(.small)
+                        Text("Stopping…")
+                    } else if surface.control != nil || preview.control != nil {
                         ProgressView().controlSize(.small)
                         Button("Stop") {
                             if surface.control != nil { surface.clear() }
-                            preview.stop()
+                            dragBase = nil
+                            preview.stop(byUser: true)
                         }
                     } else {
-                        let needsRetry = preview.notice != nil || surface.error != nil || preview.image == nil
+                        let needsRetry = preview.image == nil || preview.stopped || preview.notice != nil || preview.metrics?.warning != nil || surface.error != nil
                         Button(needsRetry ? "Retry" : "Refresh", systemImage: "arrow.clockwise") { refresh() }
                     }
                 }
@@ -201,6 +253,12 @@ struct StudioScenePreview: View {
                 }
                 if let message = surface.error ?? preview.notice {
                     TerrainDiagnosticsView(messages: [message], maximumHeight: 72)
+                }
+                if let warning = preview.metrics?.warning {
+                    TerrainDiagnosticsView(messages: [warning], maximumHeight: 72)
+                }
+                if preview.stopped && !preview.stopping && preview.image != nil {
+                    Text("Preview stopped. Showing the last completed view.").foregroundStyle(.secondary)
                 }
                 if let image = preview.image, let camera = preview.camera {
                     HStack {
@@ -219,7 +277,9 @@ struct StudioScenePreview: View {
                     if preview.displayedRevision != revision {
                         Text("Previous revision · refresh terrain to continue").foregroundStyle(.secondary)
                     }
-                    Text(preview.backend).font(.caption).foregroundStyle(.secondary)
+                    if let metrics = preview.metrics {
+                        Text(metrics.details).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                    }
                     if let hit = preview.hit {
                         HStack {
                             Text("E \(hit.eastM.formatted()) m · N \(hit.northM.formatted()) m · \(hit.heightM.formatted()) m original")
@@ -249,15 +309,19 @@ struct StudioScenePreview: View {
                     Text("Heading \(camera.headingDeg.formatted())° · Depression \(camera.depressionDeg.formatted())° · Height \(camera.exaggeration.formatted())×")
                         .monospacedDigit()
                     StudioSavedViews(document: document, sceneID: scene.sceneId, camera: camera,
-                        currentCrop: preview.crop, showColors: preview.showColors, apply: apply)
+                        currentCrop: preview.crop, showColors: preview.showColors, readOnly: model.preventsEdits, apply: apply)
                         .disabled(preview.displayedRevision != revision || preview.control != nil)
                     DisclosureGroup("Camera settings", isExpanded: $detailed) {
                         SceneCameraEditor(camera: camera) { render($0) }
                     }
                 } else {
-                    ContentUnavailableView(surface.control != nil ? "Verifying terrain" :
-                        preview.control != nil ? "Building the preview" : "Preview unavailable",
-                        systemImage: "mountain.2", description: Text("Use Retry to read the scene again."))
+                    if surface.control == nil && preview.control == nil && !preview.stopping {
+                        ContentUnavailableView(preview.stopped ? "Preview stopped" : "Preview unavailable",
+                            systemImage: "mountain.2", description: Text("Use Retry to read the scene again."))
+                    } else if !preview.stopping {
+                        Text(surface.control != nil ? "Verifying terrain…" : "Building the preview…")
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }.padding(16)
         }
@@ -278,7 +342,8 @@ struct StudioScenePreview: View {
         }
         .onDisappear {
             if model.activePreview === preview { model.activePreview = nil }
-            preview.stop()
+            dragBase = nil
+            preview.retire()
             surface.clear()
         }
     }

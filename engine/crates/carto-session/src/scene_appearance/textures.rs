@@ -125,7 +125,7 @@ fn tint(palette: ScenePalette, elevation: TerrainInput) -> TerrainOperation {
 
 /// Transform private graph copies. Preserve elevation retouch, masked blends
 /// and disabled branches. A shade-only map has white diffuse reflectance.
-fn pass(pipeline: &mut TerrainPipeline, palette: ScenePalette, shaded: bool) {
+pub(crate) fn pass(pipeline: &mut TerrainPipeline, palette: ScenePalette, shaded: bool) {
     use TerrainOperation::*;
     let local = palette != ScenePalette::Linked;
     let mut id = TerrainNodeId(uuid::Uuid::from_u128(1));

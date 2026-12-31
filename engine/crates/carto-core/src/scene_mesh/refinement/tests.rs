@@ -157,6 +157,7 @@ fn mismatched_samples_registration_and_cancelled_traversals_cannot_publish() {
     let overview = grid(7, 2, 0, &[Some(0.); 49], &[255; 196]);
     let detail = patch(2, &[Some(0.); 81], &[255; 324]);
     let render = |patch| resolve_refined_surface(overview, patch, camera(2), 13, 13, || false);
+    assert!(resolve_refined_surface(overview, detail, camera(2), u32::MAX, 2, || false).is_err());
     assert!(
         render(FocusPatch {
             start: [u32::MAX, 1],

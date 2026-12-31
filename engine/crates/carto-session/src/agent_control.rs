@@ -958,6 +958,11 @@ const SAFE_ACTIONS: &[&str] = &[
     "page.scale_bar.add",
     "page.north_arrow.add",
     "page.legend.add",
+    // #1103: validates the entry, lock and revision before one SetArt
+    // via execute_art_command, under this run’s History commit admission.
+    "page.legend_override.apply",
+    // #1104: a frame-checked AddArt through execute_art_command, like a legend.
+    "page.attribution.add",
     "color.swatch.add",
     "capability.registry.run",
     "asset.file.import",
@@ -1028,6 +1033,7 @@ const SAFE_ACTIONS: &[&str] = &[
     "terrain.scene.remove",
     "terrain.scene.set_surface",
     "terrain.scene_view.remove",
+    "terrain.scene_feature.set_link",
     "terrain.scene.rename",
     // Saved views are revision-gated commands. The session refuses agent lock changes.
     "terrain.scene_view.save",
@@ -1038,6 +1044,8 @@ const SAFE_ACTIONS: &[&str] = &[
     "terrain.scene_view.set_default",
     "terrain.scene_view.set_lock",
     "terrain.scene.set_appearance",
+    "terrain.scene.set_feature",
+    "terrain.scene_profile.set",
     "terrain.editor.preview",
     "terrain.baseline.revert",
     "terrain.builtin_preset.apply",

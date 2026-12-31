@@ -1,6 +1,6 @@
 //! Reusable immutable terrain, rendered outside the document lock.
 use crate::{EngineError, SceneSurfaceRead, TerrainOperationControl};
-use carto_session::scene_surface::{PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewPose, SceneFrame};
+use carto_session::scene_surface::{PreviewPose, SceneFrame};
 use std::sync::Arc;
 
 #[derive(uniffi::Object)]
@@ -20,7 +20,6 @@ pub struct ScenePreviewImage {
     pub focus_spacing_m: Option<f64>,
     pub backend: String,
     pub warning: Option<String>,
-    pub rgba: Vec<u8>,
 }
 
 #[uniffi::export]
@@ -59,8 +58,8 @@ impl ScenePreviewRead {
     pub fn image(&self) -> ScenePreviewImage {
         let image = &self.frame.image;
         ScenePreviewImage {
-            width: PREVIEW_WIDTH,
-            height: PREVIEW_HEIGHT,
+            width: image.width(),
+            height: image.height(),
             triangles: image.triangles(),
             reserved_bytes: image.reserved_bytes,
             render_micros: image.render_micros,
@@ -68,7 +67,55 @@ impl ScenePreviewRead {
             focus_spacing_m: image.focus_spacing_m,
             backend: image.backend().into(),
             warning: image.warning().map(str::to_owned),
-            rgba: image.rgba().to_vec(),
         }
+    }
+
+    /// Both reads refer to the same immutable frame.
+    pub fn rgba(self: Arc<Self>) -> ScenePixels {
+        ScenePixels(self)
+    }
+}
+
+/// A return-only byte sequence. UniFFI 0.32 lowers Vec<u8> one byte at a
+/// time, even for top-level Data. Write the same wire format in one copy.
+pub struct ScenePixels(Arc<ScenePreviewRead>);
+
+impl uniffi::TypeId<crate::UniFfiTag> for ScenePixels {
+    const TYPE_ID_META: uniffi::MetadataBuffer =
+        <Vec<u8> as uniffi::TypeId<crate::UniFfiTag>>::TYPE_ID_META;
+}
+
+fn write_pixels(pixels: &[u8], out: &mut Vec<u8>) {
+    let count = i32::try_from(pixels.len()).expect("validated preview is at most 8 MiB");
+    out.reserve(pixels.len() + 4);
+    out.extend_from_slice(&count.to_be_bytes());
+    out.extend_from_slice(pixels);
+}
+
+// SAFETY: Same signed big-endian length, payload, ownership and allocator
+// as UniFFI Vec<u8>. No pointer into the displayed frame crosses the FFI.
+unsafe impl uniffi::Lower<crate::UniFfiTag> for ScenePixels {
+    type FfiType = uniffi::RustBuffer;
+    fn write(obj: Self, out: &mut Vec<u8>) {
+        write_pixels(obj.0.frame.image.rgba(), out);
+    }
+    fn lower(obj: Self) -> Self::FfiType {
+        Self::lower_into_rust_buffer(obj)
+    }
+}
+uniffi::derive_ffi_traits!(impl LowerReturn<crate::UniFfiTag> for ScenePixels);
+
+#[test]
+fn preview_bytes_match_the_standard_uniffi_wire_format() {
+    for pixels in [
+        vec![],
+        vec![0, 1, 127, 255],
+        (0..=255).cycle().take(1024).collect(),
+    ] {
+        let mut actual = vec![9];
+        let mut expected = actual.clone();
+        write_pixels(&pixels, &mut actual);
+        <Vec<u8> as uniffi::Lower<crate::UniFfiTag>>::write(pixels, &mut expected);
+        assert_eq!(actual, expected);
     }
 }

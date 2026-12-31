@@ -13,11 +13,14 @@ case ${1:-} in
     touch "$root/RunInstalledLocal"
     set -- -only-testing:StudioSmokeTests/StudioSmokeTests/testStudioPublication
     ;;
-  --scenes)
+  --scenes|--measure-scenes)
     touch "$root/RunScenes"
+    if [[ $1 == --measure-scenes ]]; then
+        touch "$root/MeasureOrbit"
+    fi
     set -- -only-testing:StudioSmokeTests/StudioSmokeTests/testStudioTerrainScenes
     ;;
-  *) echo "Usage: $0 [--installed-local|--scenes]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [--installed-local|--scenes|--measure-scenes]" >&2; exit 2 ;;
 esac
 xcodegen generate --spec project-smoke.yml
 xcodebuild test -project BetterCartographySmoke.xcodeproj -scheme StudioSmoke \
@@ -48,6 +51,30 @@ states = ("publication-local",) if installed else (
 if not installed:
     scene_states = ("scene-create", "scene-summary", "scene-preview", "scene-appearance", "scene-orbit", "scene-detail", "scene-focus")
     states = scene_states if scenes else states + scene_states
+if (root / "MeasureOrbit").exists():
+    times = json.loads((root / "preview-times.json").read_text())
+    def summarize(label, values):
+        samples = sorted(values)
+        if not samples or not all(isinstance(x, (int, float)) and x > 0 for x in samples):
+            sys.exit(f"Incomplete preview timings for {label}")
+        p50 = samples[(len(samples) - 1) // 2]
+        p95 = samples[(95 * len(samples) - 1) // 100]
+        print(f"Debug {label}  n={len(samples)}  p50={p50:.2f} ms  p95={p95:.2f} ms")
+
+    if len(times["warmReadAndRenderMS"]) != 10:
+        sys.exit("Expected ten warm scene reads")
+    summarize("960 × 640 read and render", times["warmReadAndRenderMS"])
+    for phase, key, size in (("sequentialOrbitMS", "orbit", "960 × 640"),
+                             ("hdOrbitMS", "hdOrbit", "1920 × 1080 with four markers")):
+        measurements = times[key]
+        samples = times[phase]
+        if (len(measurements["rendererMS"]) != len(samples)
+                or measurements["framesByBackend"] != {"Metal compute": len(samples)}
+                or measurements["warnings"] or measurements["peakFrameAndSolveBytes"] <= 0):
+            sys.exit(f"Missing or mixed Metal measurements for {size}")
+        summarize(f"{size} orbit through image and pick", samples)
+        summarize(f"{size} renderer", measurements["rendererMS"])
+        print(f"Frame and solve budget {measurements['peakFrameAndSolveBytes']:,} bytes, excluding presentation")
 for state in states:
     path = root / f"studio-{state}.png"
     if not path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):

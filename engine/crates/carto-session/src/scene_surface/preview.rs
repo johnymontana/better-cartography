@@ -2,7 +2,8 @@
 use super::{SceneSurface, SurfaceTask, refinement::Refinement};
 use crate::{JobId, JobRequest, Session, SessionError, Started, terrain_source::problem};
 use carto_render::scene_mesh::{
-    FocusPatch, SceneCamera, ScenePreview, SurfaceGrid, render_preview, render_refined_preview,
+    FocusPatch, SceneCamera, ScenePreview, SurfaceGrid, render_preview_features,
+    render_refined_preview,
 };
 use carto_terrain::TerrainReadControl;
 use std::borrow::Cow;
@@ -54,8 +55,7 @@ impl SceneSurface {
                     let row = y + stride * (i / self.width as usize) as f64;
                     let e = origin.easting_m + self.resolution_m * col;
                     let n = origin.northing_m - self.resolution_m * row;
-                    if e < bounds.min_x || e > bounds.max_x || n < bounds.min_y || n > bounds.max_y
-                    {
+                    if !bounds.contains_point([e, n]) {
                         *z = None;
                     }
                 }
@@ -96,7 +96,16 @@ impl SceneSurface {
         pose: PreviewPose,
         control: &TerrainReadControl,
     ) -> Result<SceneFrame, SessionError> {
-        self.render(pose, None, control)
+        self.render(pose, None, PREVIEW_WIDTH, PREVIEW_HEIGHT, control)
+    }
+
+    /// Bounded HD preview for testing the interactive viewport budget.
+    pub fn preview_hd(
+        &self,
+        pose: PreviewPose,
+        control: &TerrainReadControl,
+    ) -> Result<SceneFrame, SessionError> {
+        self.render(pose, None, 1920, 1080, control)
     }
 
     /// Recompute the plan before using a cached native read. A late read
@@ -110,7 +119,13 @@ impl SceneSurface {
         control.check_cancelled()?;
         match self.checked_refinement(detail, pose)? {
             Refinement::Whole(_) => detail.preview(pose, control),
-            Refinement::Focus { start, .. } => self.render(pose, Some((detail, start)), control),
+            Refinement::Focus { start, .. } => self.render(
+                pose,
+                Some((detail, start)),
+                PREVIEW_WIDTH,
+                PREVIEW_HEIGHT,
+                control,
+            ),
         }
     }
 
@@ -118,6 +133,8 @@ impl SceneSurface {
         &self,
         pose: PreviewPose,
         focus: Option<(&Self, [u32; 2])>,
+        width: u32,
+        height: u32,
         control: &TerrainReadControl,
     ) -> Result<SceneFrame, SessionError> {
         control.check_cancelled()?;
@@ -133,8 +150,8 @@ impl SceneSurface {
             }
             _ => grid
                 .fit_camera(
-                    PREVIEW_WIDTH,
-                    PREVIEW_HEIGHT,
+                    width,
+                    height,
                     if matches!(pose, PreviewPose::Tilted) {
                         25.
                     } else {
@@ -151,16 +168,13 @@ impl SceneSurface {
                 start,
                 stride: self.stride,
             };
-            render_refined_preview(
-                grid,
-                patch,
-                camera,
-                PREVIEW_WIDTH,
-                PREVIEW_HEIGHT,
-                cancelled,
-            )
+            render_refined_preview(grid, patch, camera, width, height, cancelled)
         } else {
-            render_preview(grid, camera, PREVIEW_WIDTH, PREVIEW_HEIGHT, cancelled)
+            let crop = match pose {
+                PreviewPose::View(view) => view.crop,
+                _ => None,
+            };
+            render_preview_features(grid, camera, width, height, &self.features, crop, cancelled)
         };
         control.check_cancelled()?;
         Ok(SceneFrame {
@@ -200,12 +214,18 @@ impl Session {
         let center = grid
             .center(i64::from(w.x), i64::from(w.y))
             .map_err(|e| problem("/window", "range", e.to_string()))?;
-        let (detail, focus) =
-            match super::refinement::plan(pose, w, stride, center, grid.resolution_m) {
-                Some(Refinement::Whole(window)) => (Some(window), None),
-                Some(Refinement::Focus { window, .. }) => (None, Some(window)),
-                None => (None, None),
-            };
+        let (detail, focus) = match super::refinement::plan(
+            pose,
+            w,
+            stride,
+            center,
+            grid.resolution_m,
+            super::has_features(scene),
+        ) {
+            Some(Refinement::Whole(window)) => (Some(window), None),
+            Some(Refinement::Focus { window, .. }) => (None, Some(window)),
+            None => (None, None),
+        };
         let snapshot = match self.capture_scene_surface(
             scene_id,
             detail,

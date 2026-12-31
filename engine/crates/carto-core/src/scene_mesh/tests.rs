@@ -350,3 +350,267 @@ fn stop_is_polled_inside_large_triangles_and_staging_is_budgeted() {
     assert!(result.unwrap_err().contains("cancelled"));
     assert!(ramp().preview_bytes(1920, 1080).unwrap() >= 1920 * 1080 * 48);
 }
+
+#[test]
+fn features_follow_the_selected_triangle_and_preserve_terrain_picking() {
+    use crate::feature_override::SourcePath;
+    use crate::scene_feature::SceneHeight::*;
+    use features::FeatureOverlay;
+    let grid = ramp();
+    let point = [100.75, 201.5];
+    assert_eq!(grid.feature_height(point, Ground), Some(3.25));
+    assert_eq!(
+        grid.feature_height(point, Relative { metres: 10. }),
+        Some(13.25)
+    );
+    assert_eq!(
+        grid.feature_height(point, Absolute { metres: 1200. }),
+        Some(1200.)
+    );
+    let mut gap = RAMP;
+    gap[4] = None;
+    let hole = SurfaceGrid {
+        elevations_m: &gap,
+        ..grid
+    };
+    assert_eq!(hole.feature_height(point, Relative { metres: 10. }), None);
+    assert_eq!(
+        hole.feature_height(point, Absolute { metres: 12. }),
+        Some(12.)
+    );
+    let mut image = resolve_surface(grid, camera(), 100, 100, || false).unwrap();
+    let before = image.pick(50, 50);
+    let item = FeatureOverlay {
+        feature_id: uuid::Uuid::new_v4(),
+        path: SourcePath::LineString(vec![[100., 201.], [102., 201.]]),
+        height: Ground,
+        color: crate::Color::BLACK,
+    };
+    image.draw_features(grid, &[item], None, &|| false).unwrap();
+    assert_eq!(before, image.pick(50, 50));
+    assert_eq!(image.rgba[(50 * 100 + 50) * 4], 0);
+}
+
+#[test]
+fn saved_crop_clips_absolute_markers_and_routes_but_keeps_interior_gaps_crossable() {
+    use crate::{Bbox, Color, feature_override::SourcePath, scene_feature::SceneHeight};
+    use features::FeatureOverlay;
+
+    // The NW cell is a real DEM gap. The crop's west edge crosses that gap.
+    let mut dem = RAMP;
+    dem[0] = None;
+    let grid = SurfaceGrid {
+        elevations_m: &dem,
+        ..ramp()
+    };
+    let crop = Bbox::new(100.5, 200.5, 101.5, 201.5);
+    let west = [100.25, 201.5];
+    let edge = [100.5, 201.5];
+    let east = [101.75, 201.5];
+    let north = [100.5, 201.75];
+    let south = [100.5, 200.25];
+    for path in [
+        SourcePath::MultiPoint(vec![west, edge, east, north, south]),
+        SourcePath::MultiLineString(vec![vec![west, east], vec![north, south]]),
+    ] {
+        let item = FeatureOverlay {
+            feature_id: uuid::Uuid::new_v4(),
+            path,
+            height: SceneHeight::Absolute { metres: 12. },
+            color: Color::BLACK,
+        };
+        let mut image = resolve_surface(grid, camera(), 100, 100, || false).unwrap();
+        let original = image.rgba.clone();
+        image
+            .draw_features(grid, &[item], Some(crop), &|| false)
+            .unwrap();
+        // At this scale 100.5 E and 201.5 N project exactly to (25, 25).
+        let pixel = |x: usize, y: usize| (y * 100 + x) * 4;
+        for (x, y) in [(12, 25), (87, 25), (25, 12), (25, 87)] {
+            let i = pixel(x, y);
+            assert_eq!(&image.rgba[i..i + 4], &original[i..i + 4]);
+        }
+        let i = pixel(25, 25);
+        assert_eq!(&original[i..i + 4], &[0; 4]);
+        assert_eq!(&image.rgba[i..i + 4], &[0, 0, 0, 255]);
+        assert!(image.pick(25, 25).is_none());
+    }
+}
+
+#[test]
+fn polygon_drape_preserves_an_interior_ring() {
+    use crate::feature_override::SourcePath;
+    let ring = |r: f64| {
+        vec![
+            [101. - r, 201. - r],
+            [101. + r, 201. - r],
+            [101. + r, 201. + r],
+            [101. - r, 201. + r],
+            [101. - r, 201. - r],
+        ]
+    };
+    let area = features::FeatureOverlay {
+        feature_id: uuid::Uuid::new_v4(),
+        path: SourcePath::Polygon(vec![ring(1.5), ring(0.25)]),
+        height: crate::scene_feature::SceneHeight::Ground,
+        color: crate::Color::BLACK,
+    };
+    let rgba = ramp().drape_areas(&[area], &|| false).unwrap();
+    assert_eq!(rgba[0], 0);
+    assert_eq!(rgba[16], 255);
+}
+
+#[test]
+fn tiles_reproduce_one_plate_across_seams_gaps_and_oblique_ridges() {
+    // Put a missing sample across both seams. Uneven ridges make the near
+    // face occlude the back at low pitch. Vary alpha as well as RGB.
+    let heights: Vec<_> = (0..35)
+        .map(|i| (i != 17).then_some(((i * 13 + i * i) % 17) as f32 * 0.25))
+        .collect();
+    let colors: Vec<_> = (0..35_u8)
+        .flat_map(|i| [7 * i, 250 - 6 * i, 110 + i, 32 + 5 * i])
+        .collect();
+    let grid = SurfaceGrid {
+        width: 7,
+        height: 5,
+        elevations_m: &heights,
+        rgba: &colors,
+        ..ramp()
+    };
+    let [width, height] = [155, 103];
+    for (heading_deg, depression_deg, exaggeration) in
+        [(0., 90., 1.), (37.25, 28.5, 2.), (203., 50., 1.25)]
+    {
+        let view = SceneCamera {
+            target_e_m: 103.,
+            target_n_m: 200.,
+            target_h_m: 2.,
+            width_m: 7.,
+            heading_deg,
+            depression_deg,
+            exaggeration,
+            ..camera()
+        };
+        let whole = resolve_surface(grid, view, width, height, || false).unwrap();
+        assert_eq!(whole.triangles, 40);
+        if depression_deg == 90. {
+            assert!(whole.pick(77, 51).is_none());
+            assert!(whole.pick(78, 52).is_none());
+            assert!(whole.pick(102, 52).is_some());
+        }
+        let mut covered = 0;
+        for y0 in (0..height).step_by(26) {
+            for x0 in (0..width).step_by(39) {
+                let cols = (width - x0).min(39);
+                let rows = (height - y0).min(26);
+                let tile =
+                    resolve_scene_tile(grid, view, [width, height], [x0, y0, cols, rows], || false)
+                        .unwrap();
+                assert_eq!(tile.pick(cols, 0), None);
+                assert_eq!(tile.pick(0, rows), None);
+                for y in 0..rows {
+                    for x in 0..cols {
+                        let (px, py) = (x0 + x, y0 + y);
+                        let dst = ((py * width + px) * 4) as usize;
+                        let src = ((y * cols + x) * 4) as usize;
+                        assert_eq!(
+                            &tile.rgba[src..src + 4],
+                            &whole.rgba[dst..dst + 4],
+                            "heading {heading_deg}, pixel ({px}, {py})"
+                        );
+                        let actual = tile.pick(x, y);
+                        let expected = whole.pick(px, py);
+                        assert_eq!(
+                            actual, expected,
+                            "heading {heading_deg}, pixel ({px}, {py})"
+                        );
+                        if actual.is_some() {
+                            covered += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(covered > 0 && covered < width * height);
+    }
+}
+
+#[test]
+fn guide_page_crops_preserve_the_camera_scale_at_band_and_film_edges() {
+    // 12 × 8 in at 300 ppi exceeds the preview pixel budget. Check both
+    // sides of regular tile boundaries and the short final band analytically.
+    let plate = [3600, 2400];
+    for crop in [
+        [0, 0, 1, 1],
+        [896, 252, 8, 8],
+        [1800, 1200, 1, 1],
+        [2700, 2304, 900, 96],
+    ] {
+        let [x0, y0, width, height] = crop;
+        let tile = resolve_scene_tile(ramp(), camera(), plate, crop, || false).unwrap();
+        for y in [0, height - 1] {
+            for x in [0, width - 1] {
+                let hit = tile.pick(x, y).unwrap();
+                let east = (f64::from(x0 + x) + 0.5 - 1800.) / 1800.;
+                let north = (1200. - f64::from(y0 + y) - 0.5) / 1800.;
+                close(hit.east_m, 101. + east);
+                close(hit.north_m, 201. + north);
+                close(hit.height_m, 3. + east + north);
+                close(hit.depth_m, -east - north);
+            }
+        }
+    }
+}
+
+#[test]
+fn invalid_or_cancelled_tiles_never_return_a_partial_plate() {
+    for (plate, crop) in [
+        ([8, 6], [0, 0, 0, 1]),
+        ([8, 6], [7, 0, 2, 1]),
+        ([8, 6], [0, 5, 1, 2]),
+        ([8, 6], [u32::MAX, 0, 2, 1]),
+        ([8, 6], [0, u32::MAX, 1, 2]),
+        ([32769, 6], [0, 0, 1, 1]),
+        ([8, 32769], [0, 0, 1, 1]),
+        ([3600, 2400], [0, 0, 3600, 1]),
+        ([3600, 2400], [0, 0, 2048, 1025]),
+    ] {
+        assert!(resolve_scene_tile(ramp(), camera(), plate, crop, || false).is_err());
+    }
+    let polls = std::cell::Cell::new(0);
+    let tile = resolve_scene_tile(
+        ramp(),
+        camera(),
+        [3600, 2400],
+        [1800, 1280, 900, 256],
+        || {
+            polls.set(polls.get() + 1);
+            polls.get() >= 8
+        },
+    );
+    assert!(tile.unwrap_err().contains("cancelled"));
+}
+
+#[test]
+fn completed_preview_rejects_mismatched_planes_and_impossible_pick_states() {
+    let build = |depth: Vec<f64>, ids: Vec<u32>| {
+        ResolvedSurface::from_preview(
+            camera(),
+            2,
+            1,
+            2,
+            vec![0; 8],
+            ids.into_iter().zip(depth),
+            || false,
+        )
+    };
+    let valid = build(vec![0., f64::INFINITY], vec![1, u32::MAX]).unwrap();
+    assert_eq!(valid.dimensions(), [2, 1]);
+    assert_eq!(valid.pick(0, 0).unwrap().triangle_id, 1);
+    assert!(valid.pick(1, 0).is_none());
+    assert!(build(vec![0.], vec![0, 1]).is_err());
+    assert!(build(vec![0., 0.], vec![0]).is_err());
+    assert!(build(vec![0., 0.], vec![0, u32::MAX]).is_err());
+    assert!(build(vec![f64::NAN, 0.], vec![0, 1]).is_err());
+    assert!(build(vec![0., f64::INFINITY], vec![0, 1]).is_err());
+}

@@ -8,6 +8,12 @@ import MetalKit
 /// forwards trackpad gestures to its controller, which owns the viewport,
 /// and decides when a gesture has ended.
 final class MapCanvasView: MTKView {
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        // Changes made in another workspace may have skipped a hidden draw.
+        needsDisplay = true
+    }
+
     /// Scroll deltas in points (natural direction already applied by AppKit).
     var onPan: ((CGFloat, CGFloat) -> Void)?
     var permitsFileDrop: (() -> Bool)?

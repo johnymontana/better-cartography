@@ -65,6 +65,10 @@ pub struct SceneSurface {
     pub valid_count: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub textures: Option<crate::scene_appearance::SceneTextures>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<carto_core::scene_mesh::features::FeatureOverlay>,
+    #[serde(skip)]
+    feature_version: Option<crate::DataVersion>,
 }
 
 fn window_error() -> SessionError {
@@ -172,6 +176,9 @@ fn datum(scene: &Scene) -> Result<Option<String>, SessionError> {
     }
 }
 
+pub mod build;
+#[path = "scene_handoff.rs"]
+pub mod handoff;
 mod preview;
 mod refinement;
 pub use preview::{PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewPose, SceneFrame};
@@ -179,6 +186,12 @@ pub use preview::{PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewPose, SceneFrame};
 enum SurfaceTask {
     Inspect { inline: bool },
     Preview { focus: Option<SceneWindow> },
+    Build { clip: Bbox, probe: bool },
+    Handoff { clip: Bbox },
+}
+
+fn has_features(scene: &Scene) -> bool {
+    scene.features.iter().any(|f| f.visible && !f.suppressed)
 }
 
 struct Proof {
@@ -200,6 +213,7 @@ struct FocusRead {
 pub struct SceneSurfaceSnapshot {
     focus: Option<FocusRead>,
     appearance: Option<crate::scene_appearance::AppearanceCapture>,
+    features: Option<crate::scene_feature::FeatureCapture>,
     proof: Proof,
     check: TerrainSourceCheck,
     window: SceneWindow,
@@ -300,7 +314,11 @@ impl Session {
                 "Restore the scene's terrain layer first.",
             ));
         };
-        let (window, stride) = lattice(&scene.surface.grid, scene.crop, window)?;
+        let crop = match &task {
+            SurfaceTask::Build { clip, .. } | SurfaceTask::Handoff { clip } => *clip,
+            _ => scene.crop,
+        };
+        let (window, stride) = lattice(&scene.surface.grid, crop, window)?;
         let focus = match task {
             SurfaceTask::Preview { focus: Some(w) } => {
                 Some(lattice(&scene.surface.grid, scene.crop, Some(w))?.0)
@@ -309,7 +327,20 @@ impl Session {
         };
         let bytes = crate::terrain_render::snapshot_bytes(document, document, &[])?;
         let charge = |w: SceneWindow| bytes + u64::from(w.width) * u64::from(w.height) * 25;
-        let memory = control.reserve_bytes(charge(window) + focus.map_or(0, charge))?;
+        // The selected paths are capped at 65,536 vertices. Include projected
+        // coordinates, ring storage and transient SQL/GeoJSON work.
+        // Private trials consume the registered terrain and appearance planes
+        // only. Never fetch a vector layer omitted from this build.
+        let vectors = !matches!(
+            task,
+            SurfaceTask::Build { .. } | SurfaceTask::Handoff { .. }
+        );
+        let objects = if vectors && has_features(scene) {
+            16 * 1024 * 1024
+        } else {
+            0
+        };
+        let memory = control.reserve_bytes(charge(window) + focus.map_or(0, charge) + objects)?;
         if !scene.surface.is_current(&self.project) {
             return Err(problem(
                 "/scene_id",
@@ -327,6 +358,11 @@ impl Session {
         } else {
             None
         };
+        let features = if vectors {
+            self.capture_scene_features(scene)?
+        } else {
+            None
+        };
         self.terrain_assets.require(&document.managed_files)?;
         let lease = self.terrain_read_guard()?.register(&control)?;
         let cancel = control.clone();
@@ -336,13 +372,35 @@ impl Session {
                 "Inspect scene coverage",
                 inline,
             ),
+            SurfaceTask::Build { probe: true, .. } => (
+                "terrain.scene.run_guide_probe",
+                "Test terrain model and guide proof",
+                false,
+            ),
+            SurfaceTask::Handoff { .. } => (
+                "terrain.scene.export_handoff",
+                "Export static scene copy",
+                false,
+            ),
+            SurfaceTask::Build { probe: false, .. } => (
+                "terrain.scene.run_test_build",
+                "Build private scene test",
+                false,
+            ),
             SurfaceTask::Preview { .. } => ("terrain.scene.preview", "Preview terrain scene", true),
         };
         let mut spec = JobSpec::import(operation, request)
             .labelled(label)
             .for_layer(layer)
             .on_cancel(move || cancel.cancel());
-        spec.kind = JobKind::Terrain;
+        spec.kind = if matches!(
+            task,
+            SurfaceTask::Build { .. } | SurfaceTask::Handoff { .. }
+        ) {
+            JobKind::Export
+        } else {
+            JobKind::Terrain
+        };
         spec.inline = inline;
         let job =
             match self.register_job_with_read_cancellation(spec, control.cancellation_token())? {
@@ -352,6 +410,7 @@ impl Session {
         Ok(Started::New(SceneSurfaceSnapshot {
             focus,
             appearance,
+            features,
             proof: Proof {
                 owner: self.agent_document_control(),
                 agent: self.active_agent_run(),
@@ -397,6 +456,13 @@ impl Session {
             // Only stamped file identities here. Native opens, hashing, grid
             // transforms, raster reads and tinting ran on the worker.
             self.check_scene_appearance(&result)?;
+            if result.feature_version.is_some() && result.feature_version != self.mask_version() {
+                return Err(problem(
+                    "/features",
+                    "source_changed",
+                    "Feature data changed during the read. Refresh scene layers.",
+                ));
+            }
             sources.sources.check_source_revisions(&proof.control)?;
             self.publish_captured_runtime_state(
                 &proof.owner,
@@ -529,6 +595,8 @@ impl SceneSurfaceSnapshot {
             incarnation_id: proof.owner.incarnation_id(),
             data: proof.data,
             textures: None,
+            features: Vec::new(),
+            feature_version: None,
             scene_id: proof.scene.id.to_string(),
             revision: proof.revision,
             generation: proof.scene.surface.generation.clone(),
@@ -549,6 +617,11 @@ impl SceneSurfaceSnapshot {
         if let Some(appearance) = self.appearance.take() {
             self.job.progress("appearance", 0, None);
             appearance.apply(&mut result, provider, control)?;
+        }
+        if let Some(features) = self.features.take() {
+            self.job.progress("features", 0, None);
+            result.feature_version = Some(features.version);
+            result.features = features.read(&proof.scene, control)?;
         }
         Ok(result)
     }
