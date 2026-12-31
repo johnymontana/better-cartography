@@ -17,6 +17,10 @@ use super::*;
 /// needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "Session.install_world_cover_smoke",
+        "#1145 Mac smoke host only. Restrict WorldCover replay to one credential-free loopback tile. No production or model entry point.",
+    ),
+    (
         "Session.inherit_legacy_identity",
         "#521 candidate identity plumbing for a migrated reload of the open package, called by replace_document and the FFI's prepared open; reopening remains document.package.open",
     ),
