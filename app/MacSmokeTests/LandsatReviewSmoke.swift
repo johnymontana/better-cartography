@@ -24,6 +24,7 @@ private struct LandsatReview: CatalogEngineClient, CatalogAcquisitionLauncher {
         return try engine.catalogPlan(requestJson: CatalogJSON.encodeText(request))
     }
     func catalogStacSearch(requestJson: String, control: ServiceDescribeControl) throws -> String { reply }
+    func catalogSceneRead(requestJson: String, control: ServiceDescribeControl) throws -> String { throw refusal }
     func catalogDescribeService(url: String, control: ServiceDescribeControl) throws -> String { throw refusal }
     func catalogSetServiceLicence(requestJson: String) throws -> String { throw refusal }
 

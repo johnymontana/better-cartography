@@ -33,6 +33,9 @@ final class GatedCatalogClient: CatalogEngineClient {
     func catalogStacSearch(requestJson: String, control: ServiceDescribeControl) throws -> String {
         try engine.catalogStacSearch(requestJson: requestJson, control: control)
     }
+    func catalogSceneRead(requestJson: String, control: ServiceDescribeControl) throws -> String {
+        throw EngineError.Failed(message: "Pixel reads are not part of the selection test.")
+    }
 }
 
 /// A synchronous wait, called from a detached task's synchronous body.
