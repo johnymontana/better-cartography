@@ -1182,6 +1182,8 @@ mod tests {
         assert_eq!(stale.headers["etag"], "\"two\"");
         assert_eq!(get(&server, "/a.bin", "If-Match: \"one\"\r\n").status, 412);
         assert_eq!(get(&server, "/a.bin", &since).status, 200);
+        // The client can see EOF before the handler records completion.
+        assert!(server.wait_idle(Duration::from_secs(2)));
         let statuses: Vec<_> = server.requests().iter().map(|r| r.status).collect();
         assert_eq!(statuses.len(), 13);
         assert!(server.requests().iter().all(|r| r.completed));

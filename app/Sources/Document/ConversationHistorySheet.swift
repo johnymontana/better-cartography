@@ -195,6 +195,7 @@ final class ConversationHistoryController: ConversationHistoryBackend {
         guard let store = try currentStore() else { return }
         try store.removeConversation(id)
         document?.activeChat?.historyRemoved(id)
+        MapDocument.historyDeleted(documentID: documentID, conversation: id, excluding: document)
     }
 
     /// Deletes the files without opening them, so it also clears a history that
@@ -204,6 +205,7 @@ final class ConversationHistoryController: ConversationHistoryBackend {
         session.forget()
         try service.remove(documentID: documentID)
         document?.activeChat?.historyRemoved(nil)
+        MapDocument.historyDeleted(documentID: documentID, conversation: nil, excluding: document)
     }
 
     func export(_ id: UUID?, to url: URL) throws {

@@ -1059,6 +1059,99 @@ fn stac_incomplete_pages_preserve_earlier_results_only_for_review() {
 }
 
 #[test]
+fn stac_overlapping_pages_must_account_for_every_distinct_match_before_auto_add() {
+    use carto_testkit::catalog::server::Resource;
+
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut s = session();
+    let id = describe(&mut s, &base);
+    let first: serde_json::Value =
+        serde_json::from_slice(&doc(&server, "stac/api/search-page-1.json")).unwrap();
+    let second: serde_json::Value =
+        serde_json::from_slice(&doc(&server, "stac/api/search-page-2.json")).unwrap();
+    let search = |s: &mut Session, page: &serde_json::Value| {
+        server.set_resource(
+            "/stac/api/search?page=2",
+            Resource::new(
+                serde_json::to_vec(page).unwrap(),
+                "\"overlap\"",
+                "application/json",
+            ),
+        );
+        s.catalog_stac_search(carto_catalog::SceneSearchRequest {
+            dataset_id: id.clone(),
+            area: view(),
+            datetime: None,
+            max_cloud: None,
+            limit: None,
+        })
+        .unwrap()
+    };
+
+    // Four returned rows but only three scenes. The picker remains usable
+    // for explicit review without silently selecting from a partial set.
+    let mut repeated = second.clone();
+    repeated["features"][1] = first["features"][0].clone();
+    let result = search(&mut s, &repeated);
+    assert_eq!(
+        (result.requests, result.matched, result.candidates.len()),
+        (2, Some(4), 3)
+    );
+    assert!(
+        result
+            .truncated
+            .as_deref()
+            .is_some_and(|why| why.contains("3 distinct"))
+    );
+    let p = plan(&s, &id, ImageryRequest::default());
+    refused(&mut s, p, "verify", "incomplete");
+    assert!(server.requests().iter().all(|r| !r.route.ends_with(".tif")));
+
+    let mut changed = second.clone();
+    changed["numberMatched"] = 5.into();
+    let result = search(&mut s, &changed);
+    assert_eq!(result.candidates.len(), 2);
+    assert!(
+        result
+            .truncated
+            .as_deref()
+            .is_some_and(|why| why.contains("changed"))
+    );
+
+    changed["numberMatched"] = 4.into();
+    changed["context"] = serde_json::json!({"matched":5});
+    assert!(search(&mut s, &changed).truncated.is_some());
+    changed["numberMatched"] = (-1).into();
+    changed["context"] = serde_json::json!({"matched":4});
+    assert!(search(&mut s, &changed).truncated.is_some());
+
+    // A repeated boundary scene is fine if all four matches are present.
+    let mut complete = second;
+    complete["features"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, first["features"][1].clone());
+    complete["numberReturned"] = 3.into();
+    let result = search(&mut s, &complete);
+    assert_eq!(result.candidates.len(), 4);
+    assert_eq!(result.truncated, None);
+
+    // An anonymous extra item cannot win automatic selection even when
+    // the advertised number of identified scenes is present.
+    complete["features"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("id");
+    let result = search(&mut s, &complete);
+    assert_eq!(result.candidates.len(), 2);
+    assert!(result.truncated.as_deref().unwrap().contains("incomplete"));
+    let p = plan(&s, &id, ImageryRequest::default());
+    refused(&mut s, p, "verify", "no usable ID");
+    assert!(server.requests().iter().all(|r| !r.route.ends_with(".tif")));
+}
+
+#[test]
 fn partial_stac_documents_cannot_authorize_band_reads() {
     let server = FaultServer::start();
     let base = serve_api(&server);
