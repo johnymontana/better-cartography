@@ -108,11 +108,12 @@ fn indices(
     Ok((start, end))
 }
 
-fn lattice(
+/// All native sample centres inside the requested grid-metre extent.
+/// Delivery callers must bound the returned dimensions before allocating.
+pub(crate) fn native_window(
     grid: &ProcessingGrid,
     crop: Bbox,
-    requested: Option<SceneWindow>,
-) -> Result<(SceneWindow, u32), SessionError> {
+) -> Result<SceneWindow, SessionError> {
     let offset = |i: u32| (f64::from(i) + 0.5) * grid.resolution_m;
     let (x, end_x) = indices(
         grid.width,
@@ -126,20 +127,37 @@ fn lattice(
         -crop.max_y,
         -crop.min_y,
     )?;
+    Ok(SceneWindow {
+        x,
+        y,
+        width: end_x - x,
+        height: end_y - y,
+    })
+}
+
+fn lattice(
+    grid: &ProcessingGrid,
+    crop: Bbox,
+    requested: Option<SceneWindow>,
+) -> Result<(SceneWindow, u32), SessionError> {
+    let SceneWindow {
+        x,
+        y,
+        width: cols,
+        height: rows,
+    } = native_window(grid, crop)?;
     if let Some(w) = requested {
         if !(1..=LIMIT).contains(&w.width)
             || !(1..=LIMIT).contains(&w.height)
             || w.x < x
             || w.y < y
-            || w.x.checked_add(w.width).is_none_or(|a| a > end_x)
-            || w.y.checked_add(w.height).is_none_or(|a| a > end_y)
+            || w.x.checked_add(w.width).is_none_or(|a| a > x + cols)
+            || w.y.checked_add(w.height).is_none_or(|a| a > y + rows)
         {
             return Err(window_error());
         }
         return Ok((w, 1));
     }
-    let cols = end_x - x;
-    let rows = end_y - y;
     let stride = cols.max(rows).div_ceil(LIMIT);
     Ok((
         SceneWindow {
@@ -181,6 +199,7 @@ enum SurfaceTask {
     Inspect { inline: bool },
     Preview,
     Build { clip: Bbox, probe: bool },
+    Glb { clip: Bbox },
     Handoff { clip: Bbox },
 }
 
@@ -297,11 +316,14 @@ impl Session {
                 "Restore the scene's terrain layer first.",
             ));
         };
-        let crop = match &task {
-            SurfaceTask::Build { clip, .. } | SurfaceTask::Handoff { clip } => *clip,
-            _ => scene.crop,
+        let grid = &scene.surface.grid;
+        let (window, stride) = match &task {
+            SurfaceTask::Glb { clip } => (crate::scene_glb::sample_window(grid, *clip)?.0, 1),
+            SurfaceTask::Build { clip, .. } | SurfaceTask::Handoff { clip } => {
+                lattice(grid, *clip, window)?
+            }
+            _ => lattice(grid, scene.crop, window)?,
         };
-        let (window, stride) = lattice(&scene.surface.grid, crop, window)?;
         let bytes = crate::terrain_render::snapshot_bytes(document, document, &[])?;
         // The selected paths are capped at 65,536 vertices. Include projected
         // coordinates, ring storage and transient SQL/GeoJSON work.
@@ -309,7 +331,7 @@ impl Session {
         // only. Never fetch a vector layer omitted from this build.
         let vectors = !matches!(
             task,
-            SurfaceTask::Build { .. } | SurfaceTask::Handoff { .. }
+            SurfaceTask::Build { .. } | SurfaceTask::Handoff { .. } | SurfaceTask::Glb { .. }
         );
         let objects = if vectors && scene.features.iter().any(|f| f.visible && !f.suppressed) {
             16 * 1024 * 1024
@@ -327,7 +349,13 @@ impl Session {
             ));
         }
         let datum = datum(scene)?;
-        let appearance = self.capture_scene_appearance(scene, document)?;
+        // Geometry-only transfers never read the scene palette, water or
+        // vector masks. Only original, validity-aware heights reach the mesh.
+        let appearance = if matches!(task, SurfaceTask::Glb { .. }) {
+            None
+        } else {
+            self.capture_scene_appearance(scene, document)?
+        };
         let features = if vectors {
             self.capture_scene_features(scene)?
         } else {
@@ -347,6 +375,9 @@ impl Session {
                 "Test terrain model and guide proof",
                 false,
             ),
+            SurfaceTask::Glb { .. } => {
+                ("terrain.scene.export_glb", "Export terrain geometry", false)
+            }
             SurfaceTask::Handoff { .. } => (
                 "terrain.scene.export_handoff",
                 "Export static scene copy",
@@ -365,7 +396,7 @@ impl Session {
             .on_cancel(move || cancel.cancel());
         spec.kind = if matches!(
             task,
-            SurfaceTask::Build { .. } | SurfaceTask::Handoff { .. }
+            SurfaceTask::Build { .. } | SurfaceTask::Handoff { .. } | SurfaceTask::Glb { .. }
         ) {
             JobKind::Export
         } else {

@@ -47,7 +47,23 @@ pub(crate) enum SceneAction {
         #[arg(long)]
         output: PathBuf,
     },
-    /// Check the lengths and SHA-256 of a private test build.
+    /// Validate model geometry, or export with both --approval and --output.
+    ExportGlb {
+        package: PathBuf,
+        #[arg(long)]
+        scene_id: String,
+        #[arg(long)]
+        profile_id: String,
+        #[arg(long)]
+        expected_revision: u64,
+        /// Inline JSON from the transfer plan with the author's confirmations.
+        #[arg(long, requires = "output")]
+        approval: Option<String>,
+        /// New private folder. Only terrain.glb and credits.json are for sharing.
+        #[arg(long, requires = "approval")]
+        output: Option<PathBuf>,
+    },
+    /// Check the lengths and SHA-256 of products against a private build receipt.
     VerifyBuild { folder: PathBuf },
     /// Review terrain dependencies, duplicate and safely remove scenes and views.
     Links {
@@ -233,6 +249,38 @@ pub(crate) fn run(action: SceneAction, events: bool) -> Result<()> {
             let prepared = capture.prepare(&output)?;
             let receipt = session.finish_scene_build(prepared)?.publish()?;
             println!("{}", serde_json::to_string_pretty(&receipt)?);
+            return Ok(());
+        }
+        SceneAction::ExportGlb {
+            package,
+            scene_id,
+            profile_id,
+            expected_revision,
+            approval,
+            output,
+        } => {
+            let session = open_cli_session(&package)?;
+            match (approval, output) {
+                (Some(approval), Some(path)) => {
+                    let capture = session.capture_scene_glb(
+                        &scene_id,
+                        &profile_id,
+                        expected_revision,
+                        &serde_json::from_str(&approval)?,
+                        carto_session::terrain::TerrainReadControl::new(128 << 20)?,
+                    )?;
+                    let receipt = session
+                        .finish_scene_build(capture.prepare(&path)?)?
+                        .publish()?;
+                    println!("{}", serde_json::to_string_pretty(&receipt)?);
+                }
+                (None, None) => {
+                    let validation =
+                        session.validate_scene_glb(&scene_id, &profile_id, expected_revision)?;
+                    println!("{}", serde_json::to_string_pretty(&validation)?);
+                }
+                _ => anyhow::bail!("Export requires both --approval and --output."),
+            }
             return Ok(());
         }
         SceneAction::VerifyBuild { folder } => {

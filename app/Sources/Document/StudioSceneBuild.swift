@@ -40,6 +40,7 @@ final class SceneBuildModel {
     enum Step: Sendable {
         case validate, build(URL, SceneTransferApproval? = nil), verify(URL)
         case handoff(URL, SceneTransferApproval)
+        case validateGeometry, geometry(URL, SceneTransferApproval)
     }
 
     @discardableResult
@@ -69,9 +70,13 @@ final class SceneBuildModel {
             guard current() else { return }
             do {
                 switch step {
-                case .validate:
+                case .validate, .validateGeometry:
+                    self.validation = nil
                     let checked = try await Task.detached(priority: .userInitiated) {
-                        try engine.validateSceneBuild(sceneId: scene, profileId: profile, expectedRevision: revision)
+                        if case .validateGeometry = step {
+                            return try engine.validateSceneGlb(sceneId: scene, profileId: profile, expectedRevision: revision)
+                        }
+                        return try engine.validateSceneBuild(sceneId: scene, profileId: profile, expectedRevision: revision)
                     }.value
                     guard current(), engine.revision() == revision else { return }
                     self.validation = checked
@@ -93,6 +98,24 @@ final class SceneBuildModel {
                     self.report = receipt
                     self.folder = destination
                     self.message = stop.isCancelled() ? "Committed before Stop. Inspect the receipt." : "Private build verified."
+                case .geometry(let destination, let approval):
+                    self.report = nil
+                    self.folder = nil
+                    self.handoff = nil
+                    guard !self.stopping else {
+                        self.message = "Stopped before export."
+                        return
+                    }
+                    let stop = try TerrainOperationControl()
+                    self.control = stop
+                    let receipt = try await Task.detached(priority: .userInitiated) {
+                        try engine.exportSceneGlb(sceneId: scene, profileId: profile, expectedRevision: revision,
+                                                  approval: approval, folder: destination.path, control: stop)
+                    }.value
+                    guard current() else { return }
+                    self.report = receipt
+                    self.folder = destination
+                    self.message = stop.isCancelled() ? "Saved before Stop. Inspect the receipt." : "Geometry exported."
                 case .handoff(let destination, let approval):
                     let stop = try TerrainOperationControl()
                     self.control = stop
@@ -136,15 +159,40 @@ struct StudioSceneBuild: View {
     @State private var build = SceneBuildModel()
     @State private var approval: SceneTransferApproval?
     @State private var showingLosses = false
+    @State private var showingGeometry = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Divider()
-            Text("Private test build").font(.headline)
+            if profile.settings.target == "model", let revision = model.catalog?.revision {
+                HStack {
+                    Button("Portable GLB…", systemImage: "cube") { showingGeometry = true }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(profile.stale || build.waiting)
+                    Text("Geometry · \(profile.settings.heightFactor.formatted())× height · metres")
+                        .foregroundStyle(.secondary)
+                }
+                .sheet(isPresented: $showingGeometry) {
+                    SceneGeometrySheet(model: model, scene: scene, profile: profile, revision: revision)
+                }
+                DisclosureGroup("Private test build") { privateBuild }
+            } else {
+                Text("Private test build").font(.headline)
+                privateBuild
+            }
+        }
+        .onChange(of: scene.sceneId) { build.clear() }
+        .onChange(of: profile.profileId) { build.clear() }
+        .onDisappear { build.clear() }
+    }
+
+    private var privateBuild: some View {
+        VStack(alignment: .leading, spacing: 8) {
             Text("Check the profile, read the clipped terrain and save measurements with a private receipt. Keep this folder local.")
                 .font(.callout).foregroundStyle(.secondary)
             if let revision = model.catalog?.revision {
-                SceneTransferReview(model: model, scene: scene, profile: profile, approval: $approval)
+                if profile.settings.target != "model" {
+                    SceneTransferReview(model: model, scene: scene, profile: profile, approval: $approval)
+                }
                 actions(revision)
                 if profile.settings.target == "page" {
                     Button("Save Static Copy…") { showingLosses = true }
@@ -192,6 +240,9 @@ struct StudioSceneBuild: View {
                         }
                         Text("\(report.writer) · Engine \(report.engineVersion)")
                         Text("Job \(report.jobId) · Revision \(report.revision)")
+                        if let metrics = report.glb {
+                            SceneGeometryMeasurements(metrics: metrics)
+                        }
                         Text("\(report.artifactBytes.formatted()) bytes · \(report.preparationMs.formatted()) ms · \(report.peakReservedBytes.formatted()) bytes reserved at peak")
                         ForEach(report.products, id: \.name) { product in
                             Text("\(product.name) · \(product.bytes.formatted()) bytes")
@@ -203,9 +254,6 @@ struct StudioSceneBuild: View {
                 }
             }
         }
-        .onChange(of: scene.sceneId) { build.clear() }
-        .onChange(of: profile.profileId) { build.clear() }
-        .onDisappear { build.clear() }
     }
 
     @ViewBuilder private func actions(_ revision: UInt64) -> some View {

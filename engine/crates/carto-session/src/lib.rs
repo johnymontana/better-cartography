@@ -66,6 +66,7 @@ pub mod raster_prepare;
 pub mod scene_appearance;
 pub mod scene_compat;
 pub mod scene_feature;
+pub mod scene_glb;
 pub mod scene_links;
 pub mod scene_probe;
 pub mod scene_profile;

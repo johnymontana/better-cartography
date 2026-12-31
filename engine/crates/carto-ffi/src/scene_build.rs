@@ -1,7 +1,7 @@
 //! Validate on the live document. Initialize sources, encode, verify and
 //! promote the private test folder on the caller's worker, off the engine lock.
 use crate::{Engine, EngineError, TerrainOperationControl};
-use carto_session::scene_surface::build::BuildReceipt;
+use carto_session::scene_surface::build::{BuildReceipt, BuildValidation};
 use std::{path::Path, sync::Arc};
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -12,11 +12,34 @@ pub struct SceneBuildValidation {
     pub dependencies: u32,
 }
 
+impl From<BuildValidation> for SceneBuildValidation {
+    fn from(value: BuildValidation) -> Self {
+        Self {
+            revision: value.revision,
+            fingerprint: value.fingerprint,
+            dependencies: value.dependencies,
+            artifact_limit: value.artifact_limit,
+        }
+    }
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct SceneBuildProduct {
     pub name: String,
     pub sha256: String,
     pub bytes: u64,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SceneGlbMetrics {
+    pub vertices: u32,
+    pub triangles: u32,
+    pub decoded_bytes: u64,
+    pub max_coordinate_error_m: f64,
+    pub max_simplification_error_m: f64,
+    pub origin_m: Vec<f64>,
+    pub height_factor: f64,
+    pub pivot_m: f64,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -33,6 +56,7 @@ pub struct SceneBuildReport {
     pub preparation_ms: u64,
     pub products: Vec<SceneBuildProduct>,
     pub warnings: Vec<String>,
+    pub glb: Option<SceneGlbMetrics>,
 }
 impl From<BuildReceipt> for SceneBuildReport {
     fn from(r: BuildReceipt) -> Self {
@@ -48,6 +72,16 @@ impl From<BuildReceipt> for SceneBuildReport {
             peak_reserved_bytes: r.peak_reserved_bytes,
             preparation_ms: r.preparation_ms,
             warnings: r.warnings,
+            glb: r.glb.map(|g| SceneGlbMetrics {
+                vertices: g.vertices,
+                triangles: g.triangles,
+                decoded_bytes: g.decoded_bytes,
+                max_coordinate_error_m: g.max_coordinate_error_m,
+                max_simplification_error_m: g.max_simplification_error_m,
+                origin_m: g.origin_m.to_vec(),
+                height_factor: g.height_factor,
+                pivot_m: g.pivot_m,
+            }),
             products: r
                 .artifacts
                 .into_iter()
@@ -69,13 +103,8 @@ impl Engine {
         expected_revision: u64,
     ) -> Result<SceneBuildValidation, EngineError> {
         self.with(|s| {
-            let v = s.validate_scene_build(&scene_id, &profile_id, expected_revision)?;
-            Ok(SceneBuildValidation {
-                revision: v.revision,
-                fingerprint: v.fingerprint,
-                dependencies: v.dependencies,
-                artifact_limit: v.artifact_limit,
-            })
+            s.validate_scene_build(&scene_id, &profile_id, expected_revision)
+                .map(Into::into)
         })
     }
     pub fn test_scene_build(
@@ -124,5 +153,43 @@ impl Engine {
     }
     pub fn verify_scene_build(&self, folder: String) -> Result<SceneBuildReport, EngineError> {
         Ok(carto_session::scene_surface::build::verify_scene_build(Path::new(&folder))?.into())
+    }
+
+    pub fn validate_scene_glb(
+        &self,
+        scene_id: String,
+        profile_id: String,
+        expected_revision: u64,
+    ) -> Result<SceneBuildValidation, EngineError> {
+        self.with(|s| {
+            s.validate_scene_glb(&scene_id, &profile_id, expected_revision)
+                .map(Into::into)
+        })
+    }
+
+    /// Only the reviewed geometry and credits are portable. The receipt
+    /// preserves private registration in the chosen local folder.
+    pub fn export_scene_glb(
+        &self,
+        scene_id: String,
+        profile_id: String,
+        expected_revision: u64,
+        approval: crate::SceneTransferApproval,
+        folder: String,
+        control: Arc<TerrainOperationControl>,
+    ) -> Result<SceneBuildReport, EngineError> {
+        let reviewed = approval.into();
+        let capture = self.with(|s| {
+            s.capture_scene_glb(
+                &scene_id,
+                &profile_id,
+                expected_revision,
+                &reviewed,
+                control.control.clone(),
+            )
+        })?;
+        let ready = capture.prepare(Path::new(&folder))?;
+        let issued = self.with(|s| s.finish_scene_build(ready))?;
+        Ok(issued.publish()?.into())
     }
 }

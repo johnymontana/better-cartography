@@ -135,6 +135,7 @@ fn recover_one(path: &Path) -> io::Result<()> {
                 || !item.file_name().to_str().is_some_and(|name| {
                     name == "receipt.json"
                         || ALLOWED.contains(&name)
+                        || super::folder::GLB_FILES.contains(&name)
                         || super::folder::HANDOFF.contains(&name)
                 })
             {
