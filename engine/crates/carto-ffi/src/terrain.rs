@@ -164,6 +164,16 @@ pub struct TerrainOperationControl {
 }
 #[uniffi::export]
 impl TerrainOperationControl {
+    /// Each proof read can be cancelled without cancelling a sibling, but
+    /// retained images in all windows share the process preview budget.
+    #[uniffi::constructor]
+    pub fn for_print_preview() -> Result<Arc<Self>, EngineError> {
+        let preview = carto_session::map_export::MapExportControl::preview()?;
+        Ok(Arc::new(Self {
+            control: preview.terrain().clone(),
+        }))
+    }
+
     #[uniffi::constructor]
     pub fn new() -> Result<Arc<Self>, EngineError> {
         Ok(Arc::new(Self {

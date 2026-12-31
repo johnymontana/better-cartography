@@ -46,7 +46,7 @@ impl ProposalSpec {
 }
 
 /// The shadow's database is a snapshot taken during proposal begin.
-pub(super) fn shadow(s: &Session) -> Result<Session, SessionError> {
+pub(crate) fn shadow(s: &Session) -> Result<Session, SessionError> {
     let mut copy = s.proposal_shadow();
     if let Some(db) = &s.db {
         copy.db = Some(db.try_clone()?);
@@ -64,13 +64,16 @@ pub(super) struct PageComparison {
 }
 
 impl PageComparison {
-    pub(super) fn capture(p: &ProposalSession) -> Result<Self, ProposalError> {
+    pub(super) fn capture(
+        p: &ProposalSession,
+        control: &TerrainReadControl,
+    ) -> Result<Self, ProposalError> {
         Ok(Self {
             page: p.page.ok_or_else(|| invalid("/steps", "Missing page"))?,
             before: shadow(&p.before)?,
             after: shadow(&p.after)?,
             alternative: p.alternative.as_deref().map(shadow).transpose()?,
-            control: p.control.terrain().clone(),
+            control: control.clone(),
         })
     }
     pub(super) fn render(
@@ -78,7 +81,8 @@ impl PageComparison {
         options: &ProposalPreviewOptions,
     ) -> Result<(MapPreview, MapPreview, Option<MapPreview>), ProposalError> {
         let keep_detail = self.alternative.is_some();
-        let render = |s: Session| {
+        let mut terrain = crate::page_export::ComparisonTerrain::default();
+        let mut render = |s: Session| {
             MapPreview::layout_page(
                 &s,
                 self.page,
@@ -86,6 +90,7 @@ impl PageComparison {
                 options.width,
                 options.height,
                 &self.control,
+                Some(&mut terrain),
             )
         };
         Ok((
@@ -114,11 +119,17 @@ impl ProofPage {
         trim: [f64; 2],
         control: &TerrainReadControl,
     ) -> Option<Arc<Self>> {
-        // Charge retained vectors, text and image storage (including shared
-        // images for each variant). Keep overview-only comparisons usable
-        // when retaining three large scenes would exceed the preview budget.
+        // Cap each retained scene, including its terrain pixels. The warp
+        // producer already reserves their full allocation on this control.
+        // ImagePixels keeps that lease alive until the last clone drops.
+        // Only reserve the rest here, independently for each variant.
         const MAX: usize = 64 << 20;
-        fn visit(items: &Vec<Item>, bytes: &mut usize, raster: &mut bool) -> Option<()> {
+        fn visit(
+            items: &Vec<Item>,
+            bytes: &mut usize,
+            raster: &mut bool,
+            leased: &mut usize,
+        ) -> Option<()> {
             let path_cost = |path: &carto_core::display_list::Path| {
                 path.commands.capacity() * size_of::<carto_core::display_list::PathCmd>()
             };
@@ -126,9 +137,9 @@ impl ProofPage {
             for item in items {
                 let cost = match item {
                     Item::Group(g) => {
-                        visit(&g.items, bytes, raster)?;
+                        visit(&g.items, bytes, raster, leased)?;
                         if let Some(m) = &g.mask {
-                            visit(&m.items, bytes, raster)?;
+                            visit(&m.items, bytes, raster, leased)?;
                         }
                         g.clip.as_ref().map_or(0, path_cost)
                     }
@@ -136,7 +147,13 @@ impl ProofPage {
                     Item::Text(t) => t.text.capacity() + t.path.as_ref().map_or(0, path_cost),
                     Item::Image(i) => {
                         *raster = true;
-                        i.rgba.capacity()
+                        if i.rgba.terrain_quality().is_some() && i.rgba.has_owner() {
+                            let payload = i.rgba.len();
+                            *leased = leased.checked_add(payload)?;
+                            payload
+                        } else {
+                            i.rgba.capacity()
+                        }
                     }
                 };
                 // Allow for per-node paint, string and metadata allocations.
@@ -149,14 +166,17 @@ impl ProofPage {
         }
         let mut bytes = size_of::<DisplayList>();
         let mut raster = false;
-        visit(&list.root.items, &mut bytes, &mut raster)?;
+        let mut leased = 0;
+        visit(&list.root.items, &mut bytes, &mut raster, &mut leased)?;
         if let Some(mask) = &list.root.mask {
-            visit(&mask.items, &mut bytes, &mut raster)?;
+            visit(&mask.items, &mut bytes, &mut raster, &mut leased)?;
         }
         if bytes > MAX {
             return None;
         }
-        let memory = control.reserve_bytes(bytes as u64).ok()?;
+        let memory = control
+            .reserve_bytes(bytes.checked_sub(leased)? as u64)
+            .ok()?;
         Some(Arc::new(Self {
             list,
             trim,

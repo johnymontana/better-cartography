@@ -13,6 +13,7 @@ struct StudioReview: View {
     let create: (LayoutPagePreset, Bool) -> Void
     @GestureState private var dragging = false
     @State private var creating = false
+    @State private var positioning = false
     @State private var paper = LayoutPagePreset.a4
     @State private var landscape = false
 
@@ -146,6 +147,8 @@ struct StudioReview: View {
             Button { session.zoom(true, page: page) } label: { Label("Zoom In", systemImage: "plus.magnifyingglass") }
                 .labelStyle(.iconOnly).disabled(!session.canNavigate(1, model: model))
             Menu("Region") {
+                Button(page == nil ? "Inspect a Map Position…" : "Inspect a Page Point…") { positioning = true }
+                Divider()
                 Button("Top Left") { inspect(0.25, 0.25) }
                 Button("Top Right") { inspect(0.75, 0.25) }
                 Button("Center") { inspect(0.5, 0.5) }
@@ -153,6 +156,25 @@ struct StudioReview: View {
                 Button("Bottom Right") { inspect(0.75, 0.75) }
             }
             .fixedSize().disabled(!hasArtwork)
+            .sheet(isPresented: $positioning) {
+                if let page {
+                    let zoom = session.pageCamera.zoom ?? 1
+                    let pan = session.pageCamera.pan
+                    let size = CGSize(width: page.width, height: page.height)
+                    let focus = CGPoint(x: min(page.width, max(0, page.width / 2 - pan.width / zoom)),
+                                        y: min(page.height, max(0, page.height / 2 - pan.height / zoom)))
+                    DetailPosition(page: size, target: focus) { point in
+                        session.inspect(CGPoint(x: point.x / page.width, y: point.y / page.height),
+                                        page: page, preserveZoom: true)
+                    }
+                } else {
+                    let focus = session.mapCamera.center
+                    DetailPosition(page: CGSize(width: 100, height: 100),
+                                   target: CGPoint(x: focus.x * 100, y: focus.y * 100), map: true) { point in
+                        session.inspect(CGPoint(x: point.x / 100, y: point.y / 100), page: nil, preserveZoom: true)
+                    }
+                }
+            }
             Spacer(minLength: 6)
             ViewThatFits(in: .horizontal) {
                 Text(detail).fixedSize().foregroundStyle(.secondary)
@@ -358,6 +380,8 @@ private struct StudioMapImage: NSViewRepresentable {
 struct StudioPagePreview: View {
     let engine: Engine
     let request: LayoutPageDrawRequest
+    var resolution: StudioProofResolution? = nil
+    @Environment(\.displayScale) private var backing
     @State private var problem: String?
 
     var body: some View {
@@ -367,7 +391,10 @@ struct StudioPagePreview: View {
             } description: {
                 Text(problem)
             } actions: {
-                Button("Try Again") { self.problem = nil }
+                Button("Try Again") {
+                    resolution?.retry()
+                    self.problem = nil
+                }
             }
         } else {
             Canvas { context, size in
@@ -375,8 +402,15 @@ struct StudioPagePreview: View {
                     LayoutPageCanvas.drawPaper(&context, geometry: geometry)
                 }
             }
-            StudioPageArtwork(engine: engine, request: request) { problem = $0 }
+            GeometryReader { bounds in
+                let factor = resolution?.scale(backing) ?? backing
+                let size = CGSize(width: max(1, (bounds.size.width * factor).rounded()),
+                                  height: max(1, (bounds.size.height * factor).rounded()))
+                StudioPageArtwork(engine: engine, request: request, pixels: resolution == nil ? nil : size) { message in
+                    if resolution?.recover(from: message) != true { problem = message }
+                }
                 .accessibilityLabel("Page preview, \(request.page.name)")
+            }
         }
     }
 }
@@ -387,6 +421,7 @@ private struct StudioPageArtwork: NSViewRepresentable {
     let engine: Engine
     let request: LayoutPageDrawRequest
 
+    let pixels: CGSize?
     let onFailure: (String) -> Void
 
     func makeCoordinator() -> LayoutPageRenderer {
@@ -409,7 +444,20 @@ private struct StudioPageArtwork: NSViewRepresentable {
         return view
     }
 
+    static func dismantleNSView(_ view: MTKView, coordinator: LayoutPageRenderer) {
+        view.delegate = nil
+        coordinator.requestDisplay = nil
+        coordinator.onRenderFailure = nil
+    }
+
     func updateNSView(_ view: MTKView, context: Context) {
+        if let pixels {
+            view.autoResizeDrawable = false
+            if view.drawableSize != pixels {
+                view.drawableSize = pixels
+                view.needsDisplay = true
+            }
+        }
         context.coordinator.request = request
     }
 }
