@@ -1018,11 +1018,13 @@
       "bindings": {
         "session": [
           "Session.apply_proposal",
-          "Session.apply_proposal_variant"
+          "Session.apply_proposal_variant",
+          "Session.apply_manual_title_variant"
         ],
         "ffi": [
           "Engine.apply_proposal",
-          "Engine.apply_proposal_variant"
+          "Engine.apply_proposal_variant",
+          "Engine.apply_manual_title_variant"
         ],
         "cli": [
           "proposal"
@@ -1395,10 +1397,13 @@
       ],
       "bindings": {
         "session": [
-          "Session.preview_proposal"
+          "Session.preview_proposal",
+          "Session.capture_page_detail"
         ],
         "ffi": [
-          "Engine.invoke"
+          "Engine.invoke",
+          "Engine.proof_sheet",
+          "Engine.proof_region"
         ],
         "cli": [
           "proposal"
@@ -19467,6 +19472,7 @@
       "undoable": false,
       "owner": "#843",
       "tests": [
+        "page_comparison_prepares_relief_without_replacing_the_canvas_or_project",
         "the_page_scene_counts_and_bounds_what_the_canvas_draws",
         "render_page_into_texture_refuses_a_bad_zoom_offset_or_page_without_drawing",
         "the_canvas_keeps_the_rectangle_on_the_export_within_a_pixel_at_every_zoom",
@@ -19477,6 +19483,7 @@
           "Session.page_scene",
           "Session.render_page_into_texture",
           "Session.page_proof_cube",
+          "Session.capture_print_job",
           "Session.separation_job",
           "Session.separations"
         ],
@@ -19485,6 +19492,10 @@
           "Engine.render_page_into_texture",
           "Engine.page_proof_cube",
           "Engine.page_separations",
+          "Engine.capture_print_page",
+          "NativeProofPage.artwork",
+          "NativeProofPage.separations",
+          "NativeProofPage.plate_region",
           "NativeSeparations.plates",
           "NativeSeparations.warnings",
           "NativeSeparations.preview",

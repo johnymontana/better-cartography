@@ -32,6 +32,20 @@ enum NativeViewReceipt {
 /// overlaid or parked; presentation never accepts a document edit.
 @MainActor
 final class MapWindowController: NSWindowController, NSMenuItemValidation {
+    @objc private func retireStudioWindow(_ notification: Notification) {
+        processingWorkspace?.surface.stop()
+        processingWorkspace?.retire()
+        guard let window = notification.object as? NSWindow, let shell else { return }
+        // File → Close can remove the controller from its document before
+        // NSDocument.close(). Release the hosts even if AppKit retains this
+        // closed window, after it finishes responder and frame teardown.
+        Task { @MainActor [weak window, weak shell] in
+            guard let window, let shell, !window.isVisible, window.contentViewController === shell else { return }
+            window.toolbar = nil
+            window.contentViewController = nil
+        }
+    }
+
     private(set) var canvas: MapCanvasViewController?
     let studio = StudioPresentation()
     private var toolControl: NSSegmentedControl?
@@ -110,7 +124,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         }
         let layers = MapSidebarController(layerList: NSHostingController(rootView: LayerListView(state: document.state, document: document, initialRenameID: initialRenameID)
             .environment(\.inspectorPresentationContext, layersContext)), catalog: catalogWorkspace.collections,
-            layout: layoutWorkspace.pages, layoutAvailable: LayoutWorkspacePreference.isEnabled(preferences), processing: processing.sidebar)
+            layout: layoutWorkspace.pages, layoutAvailable: LayoutWorkspacePreference.isEnabled(preferences), processing: processing.makeSidebar())
         layers.onChoose = { [weak self] workspace in
             switch workspace {
             case .catalog: self?.showCatalog()
@@ -159,7 +173,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         let table = NSSplitViewItem(viewController: NSHostingController(rootView: AttributeTableView(document: document, model: model)))
         table.minimumThickness = 160; table.canCollapse = true; table.isCollapsed = true
         center.addSplitViewItem(table); attributeTable = table
-        let mapCenter = MapCenterController(map: center, catalog: catalogWorkspace.center, layout: layoutWorkspace.center, processing: processing.center)
+        let mapCenter = MapCenterController(map: center, catalog: catalogWorkspace.center, layout: layoutWorkspace.center, processing: processing.makeCenter())
         catalogWorkspace.mapCenter = mapCenter
         let content = NSSplitViewItem(viewController: mapCenter); content.minimumThickness = 160
         shell.split.addSplitViewItem(content)
@@ -199,7 +213,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         #if DEBUG
         NotificationCenter.default.addObserver(self, selector: #selector(measurementWindowBecameMain(_:)), name: NSWindow.didBecomeMainNotification, object: window)
         #endif
-        NotificationCenter.default.addObserver(self, selector: #selector(stopProcessingOnClose(_:)), name: NSWindow.willCloseNotification, object: window)
+        NotificationCenter.default.addObserver(self, selector: #selector(retireStudioWindow(_:)), name: NSWindow.willCloseNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(windowResized(_:)), name: NSWindow.didResizeNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(layoutPreferenceDidChange(_:)), name: LayoutWorkspacePreference.didChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(dividerMoved(_:)), name: NSSplitView.didResizeSubviewsNotification, object: shell.split.splitView)
@@ -239,6 +253,8 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     func refuse(_ panel: String) {
         refusedComposition = panel == "text"
         transitionRefusal = switch panel {
+        case "stalePrint": "Reopen Preflight and recheck linked sources before exporting."
+        case "checkingPrint": "Checking print settings. Open Export Pages when the check finishes."
         case "text": "Finish or cancel text composition before changing panels."
         case "table": "Finish the table filter first. Press Return to apply or Escape in the filter to revert."
         case "Layout" where layoutWorkspace?.model.textDraft != nil:
@@ -671,6 +687,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         // chain. This handler only hides presentation; it owns no cancellation.
         guard let window, window.attachedSheet == nil else { return }
         if composingField != nil { return }
+        if studio.review?.cancelPan() == true { return }
         if canvas?.cancelCanvasGesture() == true { return }
         // Initial visibility does not own Escape. Only this window's focused
         // composer can dismiss itself ahead of a compact shell overlay.
@@ -687,6 +704,14 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
             chat.hidePermissionQuestion(); return
         }
         if overlay != nil { dismissOverlay(); return }
+        if let review = studio.review, review.printReview {
+            review.endPrintReview()
+            return
+        }
+        if let review = studio.review, review.comparing {
+            review.comparing = false
+            return
+        }
         if inspector?.document.proposalModel.isCardVisible == true {
             inspector?.document.proposalModel.hideCard(); return
         }
@@ -901,14 +926,17 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     // While the layout is shown, ⌘0, ⌘+ and ⌘− fit and zoom the page on the
     // pasteboard (#843): presentation only, no undo step.
     @IBAction func zoomToFit(_ sender: Any?) {
+        if routeProofZoom(0) { return }
         guard allowsViewportCommand else { return }
         if isLayoutVisible { layoutWorkspace?.model.fitPage() } else { canvas?.zoomToFit(sender) }
     }
     @IBAction func zoomIn(_ sender: Any?) {
+        if routeProofZoom(1) { return }
         guard allowsViewportCommand else { return }
         if isLayoutVisible { layoutWorkspace?.model.zoom(in: true) } else { canvas?.zoomIn(sender) }
     }
     @IBAction func zoomOut(_ sender: Any?) {
+        if routeProofZoom(-1) { return }
         guard allowsViewportCommand else { return }
         if isLayoutVisible { layoutWorkspace?.model.zoom(in: false) } else { canvas?.zoomOut(sender) }
     }
@@ -946,7 +974,10 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
             return clipboardModel?.canPasteArtwork == true
         }
         if item.action == #selector(exportPages(_:)) { return canExportPages }
-        if item.action == #selector(exportMap(_:)) { return canExportMapOrPages }
+        if item.action == #selector(exportMap(_:)) {
+            item.title = fileExportRoute == .map ? "Export Map…" : "Export Pages…"
+            return canExportMapOrPages
+        }
         if item.action == #selector(askAssistant(_:)) || item.action == #selector(showAssistant(_:)) {
             return acceptsAsk
         }
