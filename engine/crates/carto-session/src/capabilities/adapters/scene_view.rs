@@ -122,6 +122,7 @@ mod tests {
             s.invoke_agent_controlled(&control, save.clone()),
             Outcome::Success { .. }
         ));
+        s.take_change_events();
         assert!(matches!(s.invoke(save), Outcome::StaleRevision { .. }));
         let c = s.scene_views(&scene).unwrap();
         assert_inspect_matches(
