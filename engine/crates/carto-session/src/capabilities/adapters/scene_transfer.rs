@@ -50,6 +50,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let id = id.to_string();
+        session.take_change_events();
         let revision = session.revision();
         let plan = session.scene_transfer_plan(&scene, &id, revision).unwrap();
         let args = json!({"scene_id":scene,"profile_id":id,"expected_revision":revision});
