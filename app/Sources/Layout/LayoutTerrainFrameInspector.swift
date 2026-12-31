@@ -92,7 +92,9 @@ struct TerrainContentsBar: View {
                     Text("Terrain · " + readout).fixedSize()
                     Text("\(heading)° · \(pitch)°").lineLimit(1)
                 }
-                .monospacedDigit().help(hint)
+                .monospacedDigit()
+                .accessibilityElement(children: .ignore)
+                .help(hint)
                 .accessibilityLabel("Terrain contents, heading \(heading) degrees, angle \(pitch) degrees, width \(camera.widthM.formatted()) metres")
             }
             Button("Reset") {

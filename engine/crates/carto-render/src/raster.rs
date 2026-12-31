@@ -703,6 +703,21 @@ fn draw_group(canvas: &Canvas, g: &Group) {
     draw_group_with(canvas, g, Markers::AsPaths, &mut |_| None);
 }
 
+/// One normal source-over image has no siblings to blend with. Its clip can
+/// apply directly to the draw, avoiding a separate MSAA layer per terrain frame.
+/// Keep the clip itself (including its transformed antialiased edge). All other
+/// isolation semantics, including masks and knockouts, stay in force. GPU
+/// admission must follow the same decision as the actual canvas.
+pub(crate) fn needs_layer(g: &Group) -> bool {
+    let single_terrain = g.clip.is_some()
+        && g.opacity == 1.
+        && g.blend == BlendMode::Normal
+        && g.mask.is_none()
+        && g.effects.is_empty()
+        && matches!(g.items.as_slice(), [Item::Image(image)] if image.rgba.has_owner());
+    g.knockout || (g.isolates() && !single_terrain)
+}
+
 /// Draw `g`, with its items replaced by a picture wherever `picture` has one
 /// for a group (`crate::picture`); the group's clip, opacity and blend mode
 /// still apply around it.
@@ -727,7 +742,7 @@ pub(crate) fn draw_group_with(
     // image filter (#885, `crate::effects`). The layer has no bounds: Skia
     // grows it by the filter's reach, so a tile draws the halo of what lies
     // outside it. A mask (#882) isolates its group too.
-    let isolated = g.isolates() || g.knockout;
+    let isolated = needs_layer(g);
     // Whether the effects have a layer inside the group's, under its mask.
     let mut effects_layer = false;
     if isolated {

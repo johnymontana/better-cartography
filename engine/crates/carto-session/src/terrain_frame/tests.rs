@@ -128,11 +128,13 @@ fn terrain_frame_rows_share_views_and_undo_one_gesture() {
         .add_terrain_frame(&page, spec.clone(), s.revision())
         .unwrap();
     let update = InvokeRequest::new("art.terrain_frame.set", edit_args(&first, s.revision()));
-    let before = s.project().clone();
+    let mut before = s.project().clone();
     let changed = s.invoke_agent_controlled(&run, update);
     assert!(matches!(changed, Outcome::Success { .. }), "{changed:?}");
     assert_eq!(s.terrain_frame(art).unwrap().pose, Some(pose(135.)));
     s.undo().unwrap();
+    // Both applying and undoing the camera change invalidate older drafts.
+    before.revision += 2;
     assert_eq!(s.project(), &before);
     s.redo().unwrap();
     let mut next = pose(45.);
