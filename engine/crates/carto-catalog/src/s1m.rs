@@ -166,11 +166,21 @@ impl S1mTile {
             }
             if let Some((f, rect)) = sample {
                 let mut line = format!("{name} {label}, {count} cells, example region {rect:?}");
+                // Reserve room for all four tiles and six classes in an
+                // 8 KiB result. Keep both workunit names together or leave
+                // them in the full footprints. Never lose a class or region.
+                let base = line.len();
                 for unit in [&f.workunit, &f.secondary].into_iter().flatten() {
                     line.push_str(&format!(" · {unit}"));
                 }
                 if let Some(resolution) = f.resolution_m {
                     line.push_str(&format!(" · source resolution {resolution} m"));
+                }
+                if line.len() > 256 {
+                    line.truncate(base);
+                    if let Some(resolution) = f.resolution_m {
+                        line.push_str(&format!(" · source resolution {resolution:?} m"));
+                    }
                 }
                 lines.push(line);
             }
@@ -264,5 +274,57 @@ mod tests {
         assert!(S1mGrid::named("n0451e1510").is_none());
         assert!(S1mGrid::parse(name, "2026-08-22").is_none());
         assert!(S1mGrid::parse(&name.replace("n04e15", "n04w15"), "2026-08-21").is_none());
+    }
+
+    #[test]
+    fn long_workunits_still_deliver_every_class_in_four_tiles() {
+        let kinds = [
+            S1mKind::Survey,
+            S1mKind::Blend,
+            S1mKind::BackfillBlend,
+            S1mKind::Interpolated,
+            S1mKind::Backfill,
+            S1mKind::Unknown,
+        ];
+        let mut lines = Vec::new();
+        for name in ["n1570w1100", "n1570w1090", "n1560w1100", "n1560w1090"] {
+            let grid = S1mGrid::named(name).unwrap();
+            let [x, y] = [grid.west, grid.north];
+            let footprints = kinds
+                .iter()
+                .zip(x..)
+                .map(|(&kind, left)| S1mFootprint {
+                    kind,
+                    workunit: Some("a".repeat(128)),
+                    secondary: Some("b".repeat(128)),
+                    resolution_m: Some(0.5),
+                    quality_level: None,
+                    collected_from: None,
+                    collected_through: None,
+                    rectangles: vec![[left, y - 1, left + 1, y]],
+                })
+                .collect();
+            let tile = S1mTile {
+                grid,
+                window: [x, y - 1, x + 6, y],
+                production_date: "2026-08-21".into(),
+                tile_version: 1,
+                spec: 1,
+                listed_bytes: 100_000_000,
+                verified_bytes: 100_000_000,
+                footprint_sha256: Some("a".repeat(64)),
+                footprints,
+            };
+            let evidence = tile.evidence_lines();
+            assert_eq!(evidence.len(), 1 + kinds.len());
+            assert!(
+                evidence[1..]
+                    .iter()
+                    .all(|s| s.contains("example region") && s.contains("source resolution 0.5 m"))
+            );
+            lines.extend(evidence);
+        }
+        // Leave a KiB for the coordinate convention and result envelope.
+        assert!(serde_json::to_vec(&lines).unwrap().len() <= 7 * 1024);
     }
 }

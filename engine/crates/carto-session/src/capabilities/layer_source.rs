@@ -86,9 +86,15 @@ pub(super) const ROWS: &[Capability] = &[
                 Unit::None,
                 "For a rights question, set true and pass the single current layer_id from host.selection.get. Return compact edition rights without the file inventory. Refuse a stale, ambiguous or changed selection.",
             ),
+            opt(
+                "selected_s1m_only",
+                ValueType::Boolean,
+                Unit::None,
+                "For this grid’s saved USGS Seamless 1 m footprints, pass true and the one current layer_id from host.selection.get. Return counts and example regions offline. Incompatible with selected_rights_only.",
+            ),
         ],
         result: ValueType::Object {
-            doc: "LayerSourceReport: layer_id, layer_name, provider_name (null when the dataset is not bundled), attribution_text (the exact credit to copy; null when none is given), rights (catalog.schema.json#/$defs/EditionRights, including the host action for unresolved uses), optional release_review (catalog.schema.json#/$defs/OvertureReleaseReview) and snapshot (catalog.schema.json#/$defs/SourceSnapshot); null for a layer without a catalog source. With selected_rights_only, return layer_id, dataset_id, release_id, attribution_text and rights only.",
+            doc: "LayerSourceReport: layer_id, layer_name, provider_name (null when the dataset is not bundled), attribution_text (the exact credit to copy; null when none is given), rights (catalog.schema.json#/$defs/EditionRights, including the host action for unresolved uses), optional release_review (catalog.schema.json#/$defs/OvertureReleaseReview) and snapshot (catalog.schema.json#/$defs/SourceSnapshot); null for a layer without a catalog source. With selected_rights_only, return layer_id, dataset_id, release_id, attribution_text and rights only. With selected_s1m_only, return layer_id, dataset_id, release_id, completeness and seamless_evidence.",
         },
         availability: Availability::Implemented,
         effect: Effect::Inspect,
@@ -98,6 +104,8 @@ pub(super) const ROWS: &[Capability] = &[
         owner: "#57",
         tests: &[
             "catalog_source_describe_matches_session",
+            "selected_s1m_refuses_unrelated_and_ambiguous_sources",
+            "s1m_footprints_and_native_seam_survive_offline_reopen",
             "overture_retired_source_reopens_and_draws_offline_without_replacement",
             "catalog_source_rows_are_inspections_the_policy_allows_without_network",
             "an_added_catalog_layer_carries_its_source_through_undo_save_and_reopen",
