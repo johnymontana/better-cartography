@@ -156,6 +156,33 @@ fn layout_variants_respect_pins_and_compensate_only_reviewed_values() {
 }
 
 #[test]
+fn stopping_a_registered_page_read_keeps_the_title_and_allows_fresh_comparison() {
+    let _guard = tests::proposal_test_guard();
+    let (mut s, _, title, _) = fixture();
+    let revision = s.revision();
+    s.begin_proposal(request(&s, title)).unwrap();
+    let run = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+    let crate::PreparedInvocation::ProposalPreview(read) = s.prepare_agent_invocation(
+        &run,
+        crate::InvokeRequest::new(
+            "agent.proposal.preview",
+            json!({"operation_id":"layout","width":320,"height":240}),
+        ),
+    ) else {
+        panic!("off-lock page read")
+    };
+    // Stop only after the engine registered the cancellation lease.
+    run.stop();
+    assert!(read.run().is_err());
+    assert_eq!(s.revision(), revision);
+    let next = s.preview_proposal("layout", options()).unwrap();
+    assert!(next.alternative_png.is_some());
+    assert_eq!(s.revision(), revision);
+    s.apply_proposal_variant("layout", Some("B")).unwrap();
+    assert_eq!(s.revision(), revision + 1);
+}
+
+#[test]
 fn layout_proposal_checks_scope_locks_new_pins_and_same_value_rewrites() {
     let _guard = tests::proposal_test_guard();
     let (mut s, page, title, _) = fixture();
@@ -204,4 +231,38 @@ fn layout_proposal_checks_scope_locks_new_pins_and_same_value_rewrites() {
     let rows = s.check_proposal("layout").unwrap().rows;
     assert_eq!(rows[1].revert_state, ProposalRowRevertState::Conflict);
     assert_eq!(rows[0].revert_state, ProposalRowRevertState::Available);
+}
+
+#[test]
+fn registered_detail_uses_reviewed_scene_and_union_of_trim_boxes() {
+    let _guard = tests::proposal_test_guard();
+    let (mut s, page, title, _) = fixture();
+    let mut spec = request(&s, title);
+    spec.alternative_steps = Some(vec![ChangeStep {
+        operation: "page.setup.set".into(),
+        arguments: json!({"page_id": page, "patch":{"size_pt":[420,200]}}),
+    }]);
+    s.begin_proposal(spec).unwrap();
+    s.preview_proposal("layout", options()).unwrap();
+    let owner = s.agent_document_control().incarnation_id().to_string();
+    let control = carto_terrain::TerrainReadControl::new(128 << 20).unwrap();
+    let capture = |variant| {
+        s.capture_page_detail(&owner, s.revision(), "layout", &page.to_string(), variant)
+            .unwrap()
+    };
+    let a = capture("A");
+    let b = capture("B");
+    assert_eq!(a.bounds, [420., 220.]);
+    assert_eq!(a.generation, b.generation);
+    assert_eq!(b.bounds, a.bounds);
+    let rect = [360, 30, 10, 10];
+    assert_eq!(
+        a.render(rect, 1., &control).unwrap(),
+        [71, 71, 71, 255].repeat(100)
+    );
+    assert_eq!(b.render(rect, 1., &control).unwrap(), [255; 400]);
+    let png = capture("Original")
+        .render_png([0, 0, 300, 100], 2., &control)
+        .unwrap();
+    assert_eq!(&png[16..24], &[0, 0, 1, 44, 0, 0, 0, 100]);
 }
