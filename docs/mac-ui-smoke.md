@@ -166,7 +166,7 @@ test mouse hit targets, keyboard shortcuts, sandbox file grants or perceived dis
 quality. It requires a graphical session and Metal. Missing prerequisites, failed
 exports, missing captures, skipped tests and zero tests fail the run.
 
-The app runs 24 XCTest cases serially on one display. Color, typography, layout,
+The app runs the XCTest cases serially on one display. The script checks the exact count. Color, typography, layout,
 district classification, proportional circles, visitor delivery and spatial operations have
 separate cases so a failed review does not prevent later checks. The test step
 allows two hours including Xcode compilation. Each test retains its 1,500-second
