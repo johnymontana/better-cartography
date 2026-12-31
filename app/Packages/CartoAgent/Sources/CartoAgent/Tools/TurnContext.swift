@@ -57,6 +57,7 @@ public final class TurnContext: Sendable {
         var constraintOnly = false
         var textFrameOnly = false
         var paintOnly = false
+        var typography: MapTypography?
         var labelOverlapRequired = false
         var catalogRightsIDs: [String]?
         var catalogLookouts = false
@@ -126,6 +127,8 @@ public final class TurnContext: Sendable {
             $0.labelEvidence = $0.labelEvidence || diagnostics
             $0.adviceOnly = $0.adviceOnly || style.adviceOnly || diagnostics || keepPins
             $0.paintOnly = $0.paintOnly || (style.emphasis && style.preserveLabels)
+            if style.typography && $0.typography == nil { $0.typography = MapTypography() }
+            $0.typography?.retainGuide(SkillDiscovery.intent(request.text))
         }
         // Only a complete, bounded human setup can select this route. It
         // cannot relax an existing proposal or catalog restriction.
@@ -153,6 +156,11 @@ public final class TurnContext: Sendable {
     }
 
     var requiresAdviceOnly: Bool { state.withLock { $0.adviceOnly } }
+    func noteTypographyRead(_ id: String, arguments: String, outcome: Outcome) {
+        guard ["layer.style.get", "label.override.list", "data.layer.describe"].contains(id),
+              case let .success(revision, result, _) = outcome else { return }
+        state.withLock { $0.typography?.note(id, arguments: arguments, result: result, at: revision) }
+    }
     var requiresLabelEvidence: Bool { state.withLock { $0.labelEvidence } }
     var requiresLabelOverlap: Bool { state.withLock { $0.labelOverlapRequired } }
     var requiresProposal: Bool { state.withLock { $0.proposalRequired } }
@@ -206,6 +214,11 @@ public final class TurnContext: Sendable {
         if state.withLock({ $0.constraintOnly }), row.kind != "inspect", row.id != "agent.constraint.add" {
             return .denied(reasonCode: "style.constraint_only", scope: row.id,
                 diagnostic: "Only the requested constraint can be submitted for approval. Leave the map unchanged.")
+        }
+        if row.kind != "inspect", let typography = state.withLock({ $0.typography }),
+           row.id != "agent.proposal.begin" || !typography.permits(argumentsJSON, at: lastKnownRevision) {
+            return .denied(reasonCode: "style.typography", scope: row.id,
+                diagnostic: "Read current label styles and overrides. Propose one supported type patch per layer. Preserve the family, guide, names and pins.")
         }
         if requiresAdviceOnly, row.kind != "inspect" {
             return .denied(reasonCode: "style.advice_only", scope: row.id,

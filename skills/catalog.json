@@ -40,6 +40,16 @@
     "scope": "full"
   },
   {
+    "id": "map-typography",
+    "purpose": "Preview a consistent type system for place names, hydrography and regions at final scale.",
+    "positiveRequests": ["Give the towns, rivers and lakes a consistent type system.", "Plan a type hierarchy for place names.", "Which map typography fits this house guide?"],
+    "contrastingRequests": ["Increase the town label size.", "Hide only the selected country label.", "Make the lakes stand out."],
+    "inputRoles": ["vector-layer", "placed-label"],
+    "outputRoles": ["typography-proposal"],
+    "inspectionTools": ["layer.tree.list", "layer.style.get", "label.override.list", "data.layer.describe", "label.preview.render"],
+    "scope": "full"
+  },
+  {
     "id": "label-review",
     "purpose": "Diagnose missing, hidden, clipped or suppressed names and measured blockers in a view or frame.",
     "positiveRequests": ["Why is this town missing?", "Why are these labels clipped?", "Which names were suppressed on this page?", "Check label placement at this scale."],

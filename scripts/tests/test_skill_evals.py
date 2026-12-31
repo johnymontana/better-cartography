@@ -3,6 +3,7 @@ from contextlib import redirect_stdout
 import hashlib
 import io
 import json
+import math
 from pathlib import Path
 import runpy
 import tempfile
@@ -63,6 +64,24 @@ class SkillEvals(unittest.TestCase):
             self.assertTrue(types & {"verified_tool", "verified_outcome"}, name)
             self.assertTrue(types & {"engine", "file", "image"}, name)
 
+    def test_countries_schema_does_not_crowd_out_the_next_phase(self):
+        # The 168 attributes produce about 7 KB of schema JSON. Handoff can
+        # drop older prompts, but must keep the latest prompt and all its
+        # tool outputs. Isolate this read if another phase follows it.
+        for path in SOURCE.glob("*.yaml"):
+            if READ(path)["fixture"] != "countries":
+                continue
+            script = READ(SOURCE / "mocks" / (path.stem + ".mock.json"))["script"]
+            calls = []
+            for group in script:
+                for step in group:
+                    if (tool := step.get("tool")) in {"read_skill", "switch_phase"}:
+                        if "data_layer_describe" in calls:
+                            self.assertEqual(calls, ["data_layer_describe"], path.stem)
+                        calls = []
+                    elif tool:
+                        calls.append(tool)
+
     def test_exact_numbers_match_their_evidence_source(self):
         # Swift archives tool results through JSONValue, which writes 9.0
         # as 9. Engine inspections retain the Rust field type. Exact checks
@@ -87,6 +106,44 @@ class SkillEvals(unittest.TestCase):
                 elif (assertion["assert"] == "engine" and assertion["operation_id"] == "art.tree.list"
                       and assertion.get("pointer", "").endswith("/view/scale_denominator") and equals):
                     self.assertIsInstance(equals["value"], float, location)
+
+    def test_typography_preview_measures_the_pinned_name_at_the_requested_size(self):
+        task = READ(SOURCE / "sk1107a-guide.yaml")
+        mock = READ(SOURCE / "mocks/sk1107a-guide.mock.json")
+        preview, = [call["arguments"] for turn in mock["script"] for call in turn
+                    if call.get("tool") == "label_preview_render"]
+        # The edit stores source degrees. The Countries preview takes map
+        # metres in EPSG:3857. Frame the pin, away from the antimeridian.
+        longitude, latitude = task["turns"][1]["arguments"]["override"]["position"]
+        x = 6378137 * math.radians(longitude)
+        y = 6378137 * math.asinh(math.tan(math.radians(latitude)))
+        box = preview["extent"]
+        self.assertEqual((preview["width"], preview["height"]), (640, 480))
+        for axis, position, size in (("x", x, 640), ("y", y, 480)):
+            start, end = box["min_" + axis], box["max_" + axis]
+            self.assertEqual(end - start, 200 * size)
+            self.assertAlmostEqual((position - start) / 200, size / 2, delta=1)
+        # The renderer pads the query by a full viewport on either side.
+        self.assertLess(box["max_x"] + (box["max_x"] - box["min_x"]), math.pi * 6378137)
+        checks = [item for item in task["expected"]["assertions"]
+                  if item.get("operation_id") == "label.preview.render"]
+        self.assertEqual({item["pointer"]: item["expect"]["equals"]["value"] for item in checks},
+                         {"/preview/revision": 3, "/preview/placed_count": 1, "/preview/width": 640, "/preview/height": 480})
+        for item in checks:
+            self.assertEqual(item["arguments_subset"], preview)
+            self.assertTrue(item["require_delivery"])
+
+    def test_failure_details_only_name_known_comparisons(self):
+        with tempfile.TemporaryDirectory() as path:
+            out = Path(path)
+            (out / "runner-done.json").write_text('{"outcome":"proposal","tool_calls":9}')
+            (out / "result.json").write_text('{"prompt_checks":[],"skill_read_checks":[]}')
+            (out / "assertions.json").write_text(json.dumps([
+                {"passed": False, "code": "tool_delivery_incomplete", "message": "/private/file"},
+                {"passed": False, "code": "private value"},
+            ]))
+            self.assertEqual(CHECKS["mock_failure"](out, 1),
+                             "exit=1 outcome=proposal calls=9 assertions=[0, 1] checks=0:tool_delivery_incomplete")
 
     def test_controls_keep_the_semantic_checks_and_change_something(self):
         for name, task, config in CHECKS["controls"](SOURCE):
