@@ -171,7 +171,7 @@ mod refinement;
 pub use preview::{PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewPose, SceneFrame};
 
 enum SurfaceTask {
-    Inspect,
+    Inspect { inline: bool },
     Preview,
 }
 
@@ -218,8 +218,7 @@ impl Session {
             expected_revision,
             control,
             JobRequest::default(),
-            false,
-            SurfaceTask::Inspect,
+            SurfaceTask::Inspect { inline: false },
         )?
         .into_new()
     }
@@ -250,8 +249,7 @@ impl Session {
             expected_revision,
             control,
             request,
-            true,
-            SurfaceTask::Inspect,
+            SurfaceTask::Inspect { inline: true },
         )? {
             Started::Existing(record) => Ok(Started::Existing(record)),
             Started::New(snapshot) => {
@@ -271,7 +269,6 @@ impl Session {
         expected_revision: u64,
         control: TerrainReadControl,
         request: JobRequest,
-        inline: bool,
         task: SurfaceTask,
     ) -> Result<Started<SceneSurfaceSnapshot>, SessionError> {
         self.check_revision(Some(expected_revision))?;
@@ -306,9 +303,13 @@ impl Session {
         self.terrain_assets.require(&document.managed_files)?;
         let lease = self.terrain_read_guard()?.register(&control)?;
         let cancel = control.clone();
-        let (operation, label) = match task {
-            SurfaceTask::Inspect => ("terrain.scene.get_surface", "Inspect scene coverage"),
-            SurfaceTask::Preview => ("terrain.scene.preview", "Preview terrain scene"),
+        let (operation, label, inline) = match task {
+            SurfaceTask::Inspect { inline } => (
+                "terrain.scene.get_surface",
+                "Inspect scene coverage",
+                inline,
+            ),
+            SurfaceTask::Preview => ("terrain.scene.preview", "Preview terrain scene", true),
         };
         let mut spec = JobSpec::import(operation, request)
             .labelled(label)
