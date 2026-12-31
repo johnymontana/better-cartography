@@ -96,6 +96,9 @@ Run this separately from other Xcode builds in the same worktree.
   terrain layer removed. Capture `visitor-plan.png` and
   `visitor-plan-needs-elevation.png`. Verify that only the copy needs
   elevation and that neither plan edits the document.
+- Open the Iceland study polygon. Ask which projection fits Iceland and choose
+  **Compare areas**. Capture `iceland-area-comparison.png`. Apply the equal-area
+  display, check the feature measurement and source CRS, then Undo.
 - Ask to import a local GeoPackage. Review the fixture in the native sheet,
   select only `sites` and verify its two rows against the resulting layer ID.
   Capture `local-intake.png` and `local-intake-result.png`.

@@ -1,7 +1,7 @@
 [
   {
     "id": "projection-selection",
-    "purpose": "Recommend or change a map projection for the data extent and the map's purpose.",
+    "purpose": "Choose a display projection for the geographic extent and purpose. Check processing CRS separately for analysis.",
     "positiveRequests": ["Which projection fits this map?", "What would preserve area across these countries?", "Change the map CRS to Equal Earth."],
     "contrastingRequests": ["Zoom to Iceland.", "What is the length of this trail?"],
     "inputRoles": ["map", "data-extent"],

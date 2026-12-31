@@ -74,6 +74,7 @@ public final class TurnContext: Sendable {
         var catalogLibrary = false
         var catalogPlanRequired = false
         var guidedImport = false
+        var inspectionOnly = false
         var catalogNamedArea = false
         var catalogMapConfirmed = false
         var index = 0
@@ -250,6 +251,9 @@ public final class TurnContext: Sendable {
         return ProposalReplay.canonicalArguments(json)
     }
 
+    func requireInspectionOnly() { state.withLock { $0.inspectionOnly = true } }
+    var inspectionOnly: Bool { state.withLock { $0.inspectionOnly } }
+
     func requireImportReview() { state.withLock { $0.guidedImport = true } }
     var requiresImportReview: Bool { state.withLock { $0.guidedImport } }
 
@@ -307,6 +311,10 @@ public final class TurnContext: Sendable {
            row.id != "agent.proposal.begin" || !StyleRequest.onlyFeaturePaint(argumentsJSON) {
             return .denied(reasonCode: "style.preserve_labels", scope: row.id,
                 diagnostic: "Propose only the requested feature paint with style.simple.set. Leave labels and manual overrides intact.")
+        }
+        if inspectionOnly, row.kind != "inspect" {
+            return .denied(reasonCode: "workflow.review_required", scope: row.id,
+                           diagnostic: "This request permits advice only. Leave any change to explicit user review.")
         }
         if requiresImportReview, row.id != "layer.tree.list" {
             return .denied(reasonCode: "workflow.review_required", scope: row.id,

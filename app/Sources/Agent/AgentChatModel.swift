@@ -185,6 +185,7 @@ final class AgentChatModel {
     private(set) var loadingHistory = false
     private(set) var selectedCapabilityScopeName: String?
     private(set) var retainedConstraints = false
+    private(set) var projectionReview: AgentProjectionReview?
     private(set) var joinReview: AttributeJoin?
     private(set) var thematicReview: ThematicGoal?
     private var joinIncludesSelection = false
@@ -1255,6 +1256,12 @@ extension AgentChatModel {
         return WorkflowData.Request(human) == nil
     }
 
+    func canReviewProjection(_ review: AgentProjectionReview) -> Bool {
+        canResume && !retainedConstraints && fullCapabilityScope && backend.capabilityScope.isFull &&
+            backend.incarnation == boundIncarnation && backend.documentID == boundDocumentID &&
+            review.request.id == currentRunID && projectionReview === review
+    }
+
     func canReviewImport(_ review: AgentImportReview) -> Bool {
         canResume && !retainedConstraints && fullCapabilityScope && backend.capabilityScope.isFull &&
             backend.incarnation == boundIncarnation && backend.documentID == boundDocumentID &&
@@ -1262,6 +1269,7 @@ extension AgentChatModel {
     }
 
     private func clearWorkflow() {
+        projectionReview = nil
         importReview = nil
         areaQuestion = nil
         pendingData = nil
@@ -1288,6 +1296,10 @@ extension AgentChatModel {
             if !transitioning, fullCapabilityScope, !retainedConstraints,
                proposalRequests[runID]?.human == summary.goal, let request = GuidedImport(summary: summary, run: runID) {
                 importReview = AgentImportReview(request)
+            }
+            if !transitioning, fullCapabilityScope, !retainedConstraints,
+               proposalRequests[runID]?.human == summary.goal, let request = ProjectionAdvice(summary: summary, run: runID) {
+                projectionReview = AgentProjectionReview(request)
             }
             if summary.catalogPlan != nil {
                 guard let result = summary.toolCompletions.compactMap({ CatalogPlanProposal.decode($0) }).last,

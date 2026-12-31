@@ -485,6 +485,7 @@ struct Journey {
         // Wait for the resized terrain preview before allocating export tiles.
         try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
         try await reviewBrief(reopened)
+        try await reviewDisplayProjection()
         try await reviewLocalIntake()
         try await reviewElevation()
         try await reviewMissingSources()
@@ -1329,15 +1330,22 @@ struct Journey {
     /// The scripted model can inspect the layer list only. Native review
     /// receives a fixture URL in place of the user's file panel choice.
     func prepareImport(_ document: MapDocument, goal: String, skill: String) async throws -> (AgentChatModel, NSWindow) {
+        let (chat, window) = try await prepareReview(document, goal: goal, script: [
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: JSONValue.object(["id": .string(skill)]).jsonText)]),
+            .init(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Choose a local file for review. Nothing has been imported.","outcome":"done"}"#)])
+        ])
+        XCTAssertEqual(chat.importReview?.request.kind.rawValue, skill)
+        return (chat, window)
+    }
+
+    func prepareReview(_ document: MapDocument, goal: String, script: [FakeTurn]) async throws -> (AgentChatModel, NSWindow) {
         let engine = document.engine
         let library = try BundledAgentSkills.load(manifest: CapabilityManifest(json: engine.capabilitiesJson()))
         let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "smoke/local", revision: "pinned"),
                                      runtime: "fake", weightsBytes: 0)
-        let provider = FakeModelProvider(model: FakeLanguageModel(script: [
-            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: JSONValue.object(["id": .string(skill)]).jsonText)]),
-            .init(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
-            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Choose a local file for review. Nothing has been imported.","outcome":"done"}"#)])
-        ], capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
+        let provider = FakeModelProvider(model: FakeLanguageModel(script: script,
+            capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
                                               thermal: FakeThermalStateSource())
         let backend = NativeAgentChatBackend(document: document, coordinator: coordinator, prepareProfile: { resources in
@@ -1354,13 +1362,12 @@ struct Journey {
         window.makeKeyAndOrderFront(nil)
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
         controller.showAssistant(nil)
-        try await wait("Local file review history") { !chat.loadingHistory }
+        try await wait("Assistant review history") { !chat.loadingHistory }
         let revision = engine.revision()
         chat.composer = goal
         chat.submitComposer()
-        try await wait("File review offer") { !chat.busy }
+        try await wait("Assistant review offer") { !chat.busy }
         XCTAssertEqual(engine.revision(), revision)
-        XCTAssertEqual(chat.importReview?.request.kind.rawValue, skill)
         return (chat, window)
     }
 
@@ -1392,6 +1399,50 @@ struct Journey {
         try await Task.sleep(for: .milliseconds(350))
         try capture(window, "terrain-intake-result")
         try log("Reviewed an elevation GeoTIFF in feet and verified the managed grid and source.")
+    }
+
+    func reviewDisplayProjection() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let file = root.appending(path: "Iceland.geojson")
+        let fixture = #"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"Study area"},"geometry":{"type":"Polygon","coordinates":[[[-21,64],[-17,64],[-18,65.5],[-21,65],[-21,64]]]}}]}"#
+        try Data(fixture.utf8).write(to: file)
+        document.importFile(at: file)
+        let engine = document.engine
+        let id = try XCTUnwrap(engine.listLayers().first?.id)
+        let before = engine.crs(), revision = engine.revision(), undo = document.undoManager?.undoActionName
+        let source = try engine.describeLayer(layerId: id).crs
+        let feature = #"{"source":{"type":"feature","layer_id":"\#(id)","feature_id":0}}"#
+        let measure = try JSONValue.parse(engine.inspectMeasurement(requestJson: feature))
+        let (chat, window) = try await prepareReview(document, goal: "Which projection fits Iceland?", script: [
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"projection-selection"}"#)]),
+            .init(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"document_data","reason":"projection.crs.query Iceland"}"#)]),
+            .init(steps: [.toolCall(name: "projection_crs_query", argumentsJSON: #"{"query":"Iceland","limit":5}"#)]),
+            .init(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"document_data","reason":"projection.crs.get"}"#)]),
+            .init(steps: [.toolCall(name: "projection_crs_get", argumentsJSON: "{}")]),
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"I checked the display CRS and Iceland candidates. What do you want to compare?","outcome":"done"}"#)])
+        ])
+        let review = try XCTUnwrap(chat.projectionReview, chat.unavailable ?? chat.activity)
+        XCTAssertEqual(review.request.region, "Iceland")
+        await review.check(document: document, chat: chat, analysis: false)
+        let choice = try XCTUnwrap(review.choice, review.message ?? "No area comparison")
+        XCTAssertEqual(engine.revision(), revision)
+        XCTAssertEqual(document.undoManager?.undoActionName, undo)
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "iceland-area-comparison")
+        await review.apply(document: document, chat: chat)
+        XCTAssertEqual(engine.crs(), choice.target)
+        XCTAssertEqual(engine.revision(), revision + 1)
+        XCTAssertEqual(try engine.describeLayer(layerId: id).crs, source)
+        let after = try JSONValue.parse(engine.inspectMeasurement(requestJson: feature))
+        XCTAssertEqual(after["area_m2"], try XCTUnwrap(measure["area_m2"]))
+        let hash = try XCTUnwrap(measure["recipe"]?["source_geometry_sha256"])
+        XCTAssertEqual(after["recipe"]?["source_geometry_sha256"], hash)
+        XCTAssertEqual(after["recipe"]?["policy"], measure["recipe"]?["policy"])
+        XCTAssertEqual(document.undoManager?.undoActionName, "Change Projection")
+        document.undoManager?.undo()
+        XCTAssertEqual(engine.crs(), before)
+        try log("Previewed Iceland for area comparison and reversed one display change. The measured feature and its source CRS were unchanged.")
     }
 
     func reviewLocalIntake() async throws {

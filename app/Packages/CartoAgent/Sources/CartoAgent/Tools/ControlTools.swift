@@ -240,6 +240,8 @@ public struct SwitchPhaseTool: Tool, Sendable {
         let domain: [ManifestTool]
         if let inspections = turn.catalogRightsTools(ranking) {
             domain = inspections
+        } else if turn.inspectionOnly {
+            domain = ranking.domainTools(for: phase, request: request).filter { $0.row.kind == "inspect" }
         } else if turn.requiresImportReview {
             domain = ranking.catalog.tool(named: "layer_tree_list").map { [$0] } ?? []
         } else if turn.requiresCatalogPlan {
