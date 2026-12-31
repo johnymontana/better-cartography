@@ -1,0 +1,1 @@
+- Ask for a consistent type system to compare proposed map labels. The Assistant checks the current symbols and hand edits, retains names and honors upright-only guidance (#1107).
