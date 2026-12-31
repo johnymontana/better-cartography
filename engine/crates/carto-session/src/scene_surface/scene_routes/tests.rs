@@ -1,8 +1,8 @@
 use super::*;
 use crate::{
     invoke::{InvokeRequest, Outcome},
-    scene_compare::tests::fixture,
     scene_feature::SceneFeatureEdit,
+    scene_surface::scene_compare::tests::fixture,
 };
 use carto_core::{Crs, Layer, LayerKind, VectorSource, VectorStyle};
 use carto_data::Database;
