@@ -222,6 +222,15 @@ final class NativeAgentChatBackend: AgentChatBackend {
                                     summary: row["summary"]?.stringValue ?? "")
     }
 
+    func pageIsCurrent(_ id: String, revision: UInt64) -> Bool {
+        guard let document, let current, current.incarnation == incarnation,
+              UInt64(clamping: document.state.revision) == revision,
+              document.engine.revision() == revision else { return false }
+        let controller = document.windowForSheet?.windowController as? MapWindowController
+        let selected = controller?.layoutWorkspace?.model.selectedPageID
+        return current.layout.stillTargets(id, selection: selected)
+    }
+
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool {
         guard let document, let adapter = try? document.nativeAgentHost() else { return false }
         return adapter.router.pendingRequests.contains { $0.operationKey == completion.key.description }

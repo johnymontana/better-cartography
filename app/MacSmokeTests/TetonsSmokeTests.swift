@@ -3,6 +3,7 @@ import AppKit
 import CartoAgent
 import FoundationModels
 import MetalKit
+import PDFKit
 import SwiftUI
 import XCTest
 @testable import BetterCartography
@@ -595,7 +596,8 @@ struct Journey {
             .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"source-credits"}"#)]),
             .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"source-credits"}"#)]),
             .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"page-preflight"}"#)]),
-            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"page-preflight"}"#)])
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"page-preflight"}"#)]),
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"page-export"}"#)])
         ], capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
                                               thermal: FakeThermalStateSource())
@@ -868,6 +870,7 @@ struct Journey {
         try capture(window, "credits-layout")
         try await pageProof(document, pageID: frame.pageID, name: "credits-proof")
         try await preflight(document, chat: chat, controller: controller, window: window, frame: frame)
+        try await exportPage(document, chat: chat, controller: controller, window: window, frame: frame)
         guard controller.leaveLayout() else { throw Failure("Could not return from Layout") }
     }
 
@@ -933,6 +936,65 @@ struct Journey {
         XCTAssertEqual(try JSONValue.parse(engine.artList(pageId: frame.pageID)).arrayValue, items)
         controller.showLayout()
         try await wait("Back in Layout") { controller.isLayoutVisible }
+    }
+
+    func exportPage(_ document: MapDocument, chat: AgentChatModel, controller: MapWindowController,
+                    window: NSWindow, frame: AgentPageResult) async throws {
+        let revision = document.engine.revision()
+        let destination = evidence.appending(path: "visitor-page.pdf")
+        controller.showAssistant(nil)
+        chat.newConversation()
+        chat.composer = "Export this whole page as a PDF"
+        chat.submitComposer()
+        try await wait("Whole-page destination") { chat.question != nil || !chat.busy }
+        let picker = try XCTUnwrap(chat.question?.pageDestination, chat.rows.last?.text ?? "No page picker")
+        XCTAssertEqual(picker.pageID, frame.pageID)
+        XCTAssertEqual(picker.revision, revision)
+        XCTAssertEqual(picker.format, "pdf")
+        // Supply the private test directory at the same boundary as NSSavePanel.
+        chat.acceptPageDestination(destination, for: picker)
+        try await wait("Page file approval") { chat.approval != nil || !chat.busy }
+        let approval = try XCTUnwrap(chat.approval, chat.rows.last?.text ?? "No exact approval")
+        XCTAssertEqual(approval.operationID, "export.page.run")
+        XCTAssertEqual(approval.arguments["path"], .string(destination.path))
+        XCTAssertEqual(approval.arguments["page_id"], .string(frame.pageID))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        chat.allow()
+        try await wait("Whole-page publication") { !chat.busy }
+        XCTAssertEqual(chat.stage, .completed, chat.rows.last?.text ?? "No receipt")
+        XCTAssertEqual(document.engine.revision(), revision)
+        let jobs = document.engine.jobList().filter { $0.idempotencyKey == approval.key.description }
+        XCTAssertEqual(jobs.count, 1)
+        XCTAssertEqual(jobs.first?.state, .completed)
+        let mounted = document.chatModel
+        mounted.reload(conversationID: try XCTUnwrap(chat.conversationID))
+        try await wait("Whole-page export history") { !mounted.loadingHistory }
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "page-export")
+
+        // Inspect the artifact independently of the capability's receipt.
+        let pdf = try XCTUnwrap(PDFDocument(url: destination))
+        XCTAssertEqual(pdf.pageCount, 1)
+        let sheet = try XCTUnwrap(pdf.page(at: 0))
+        let size = sheet.bounds(for: .mediaBox).size
+        XCTAssertEqual(size.width, 595.276, accuracy: 0.01)
+        XCTAssertEqual(size.height, 841.890, accuracy: 0.01)
+        let bytes = try Data(contentsOf: destination)
+        for key in ["/Subtype /Image", "/Name (Main map / Relief)", "/Name (Main map / Towns)", "/Name (Main map / Rivers)"] {
+            XCTAssertNotNil(bytes.range(of: Data(key.utf8)), key)
+        }
+        let content = try XCTUnwrap(sheet.string).filter { !$0.isWhitespace }.lowercased()
+        for line in ["grandtetonnationalpark", "km", "3delevationprogram", "gnis", "nhd"] {
+            XCTAssertTrue(content.contains(line), line)
+        }
+        XCTAssertTrue(["moose", "jackson", "kelly", "moran", "wilson", "grovont", "colterbay"].contains { content.contains($0) })
+        let image = sheet.thumbnail(of: NSSize(width: 1191, height: 1684), for: .mediaBox)
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))
+        let rendered = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        try rendered.write(to: evidence.appending(path: "page-export-proof.png"))
+        try log("Confirmed a single A4 PDF with the selected frame, relief image, labels and credits.")
+        controller.showLayout()
+        try await wait("Layout after page PDF") { controller.isLayoutVisible }
     }
 
     func pageProof(_ document: MapDocument, pageID: String, name: String) async throws {

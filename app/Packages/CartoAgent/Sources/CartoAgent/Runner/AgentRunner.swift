@@ -87,6 +87,7 @@ public actor AgentRunner {
         var nativeAction: Task<Outcome, Never>?
         var questionID: UUID?
         var pageReview: PageComposition.Review?
+        var pageDelivery: PageExport.Delivery?
         var userEventID: Int64?
         var awaitingJobs = false
         var finishing = false
@@ -459,7 +460,19 @@ public actor AgentRunner {
         }
     }
 
+    /// A selected file comes from the host's picker, never from a model
+    /// response or freeform answer. The engine still requires exact approval.
+    public func selectPageDestination(_ url: URL, for request: PageDestination) throws {
+        guard let current = context, current.id == request.runID,
+              current.pageReview?.export?.selection == request else { throw AgentRunnerError.noPendingQuestion }
+        try respond("Selected \(request.format.uppercased()) destination", destination: url)
+    }
+
     public func answer(_ text: String) throws {
+        try respond(text, destination: nil)
+    }
+
+    private func respond(_ text: String, destination: URL?) throws {
         guard var current = context, stage == .waitingForInput else { throw AgentRunnerError.noPendingQuestion }
         guard !current.monitor.snapshot.stopped else { throw AgentRunnerError.explicitResumeRequired }
         let event = try store.record(ConversationEvent(conversationID: conversationID, runID: current.id,
@@ -478,7 +491,7 @@ public actor AgentRunner {
             setStage(.preparing, runID: id)
             current.task = Task {
                 monitor.beginCompute()
-                let status = await setup.answer(text, review: review, bridge: bridge, monitor: monitor)
+                let status = await setup.answer(text, review: review, bridge: bridge, monitor: monitor, destination: destination)
                 monitor.endCompute()
                 await self.reportPageSetup(status, runID: id)
             }
@@ -621,6 +634,17 @@ public actor AgentRunner {
         default: try monitor.resolveStoredApproval(engineID: approvalID, resolution: .expired, reason: "The approved call could not execute at its staged context.")
         }
         current.bridge.turn.observe(outcome)
+        if let delivery = current.pageDelivery {
+            monitor.beginCompute()
+            let status = await delivery.verify(pending: pending, outcome: outcome, monitor: monitor, bridge: current.bridge)
+            // A synchronous page export can finish before its queued progress
+            // and terminal callbacks. Drain them before retiring this monitor.
+            // The registry and publication checks above remain authoritative.
+            await jobRelay.drainEnqueued()
+            monitor.endCompute()
+            await reportPageSetup(status, runID: current.id)
+            return
+        }
         if case .success = outcome {
             launch(prompt: monitor.prepareContinuation(pending, outcome: outcome))
         } else if case .unchanged = outcome {
@@ -1116,8 +1140,17 @@ public actor AgentRunner {
             context = current
             setStage(.waitingForInput, runID: runID)
             send(.question(review.question), runID: runID)
+        case .approval(let delivery):
+            guard let pending = snapshot.pending, delivery.matches(pending), case .needsApproval = pending.outcome else {
+                await finish(stage: .failed, message: "No matching page approval. Check History before retrying.")
+                return
+            }
+            current.pageDelivery = delivery
+            context = current
+            setStage(.waitingForApproval, runID: runID)
+            send(.approval(pending), runID: runID)
         case .cancelled:
-            await finish(stage: .cancelled, message: "Page setup cancelled.")
+            await finish(stage: .cancelled, message: current.bridge.turn.pageWorkflow == .export ? "Page export cancelled." : "Page setup cancelled.")
         case .done(let message):
             await finish(stage: .completed, message: message)
         case .blocked(let message):

@@ -56,7 +56,8 @@ struct PageSkillFixture {
     }
 
     func run(_ goal: String, skill: String, replies: [String] = [], calls: Int = 20,
-             notices: [String: SourceNotice] = [:], layout: LayoutTarget = .init(), beforeLastReply: () throws -> Void = {}) async throws -> AgentRunSummary {
+             notices: [String: SourceNotice] = [:], layout: LayoutTarget = .init(),
+             export: (destination: URL, allow: Bool)? = nil, beforeLastReply: () throws -> Void = {}) async throws -> AgentRunSummary {
         let history = try TemporaryDirectory()
         let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(history), engine.documentId())
         let conversation = try store.createConversation(title: "Page skill")
@@ -64,8 +65,10 @@ struct PageSkillFixture {
         let provider = Fixtures.textProvider([.init(steps: [.toolCall(name: "read_skill", argumentsJSON: args)])])
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource())
         await coordinator.register(provider, role: .text)
+        let bridge = export.map { _ in coordinator.attach(to: engine) }
+        defer { bridge?.detach() }
         let runner = AgentRunner(documentID: engine.documentId(), host: engine, coordinator: coordinator,
-                                 store: store, conversationID: conversation, capabilityScope: .full,
+                                 store: store, conversationID: conversation, jobBridge: bridge, capabilityScope: .full,
                                  skillLibrary: try SkillTestFixtures.library(), sourceNotices: notices, layoutTarget: layout)
         ConversationFixtureScope.current?.track(runner, coordinator: coordinator)
         let events = runner.subscribe()
@@ -81,6 +84,31 @@ struct PageSkillFixture {
             #expect(engine.revision() == revision)
             if index == replies.count - 1 { try beforeLastReply() }
             try await runner.answer(reply)
+        }
+        if let export {
+            let question = try await AgentRunnerTests.wait(waiting) { if case .question = $0.value { true } else { false } }
+            guard case .question(let request) = question.value, let picker = request.pageDestination else {
+                throw AgentRunnerError.noPendingQuestion
+            }
+            #expect(picker.runID == run && picker.revision == revision)
+            #expect(request.question.contains(picker.pageID))
+            let before = try? Data(contentsOf: export.destination)
+            try await runner.selectPageDestination(export.destination, for: picker)
+            let proposal = try await AgentRunnerTests.wait(waiting) { if case .approval = $0.value { true } else { false } }
+            guard case .approval(let pending) = proposal.value, case .needsApproval(let id, _, _) = pending.outcome else {
+                throw AgentRunnerError.noPendingApproval
+            }
+            #expect(pending.operationID == "export.page.run")
+            #expect(pending.expectedRevision == revision && pending.arguments["path"] == .string(export.destination.path))
+            #expect(pending.arguments["page_id"] == .string(picker.pageID))
+            #expect((try? Data(contentsOf: export.destination)) == before)
+            try beforeLastReply()
+            if export.allow { try await runner.approve(approvalID: id) }
+            else { try await runner.denyApproval() }
+            do {
+                try await runner.approve(approvalID: id)
+                Issue.record("Repeated page approval started another export")
+            } catch AgentRunnerError.noPendingApproval {}
         }
         let summary = try await AgentRunnerTests.ended(events).0
         #expect(summary.skillReads.map(\.identity.id) == [skill])

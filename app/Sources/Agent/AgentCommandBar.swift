@@ -4,6 +4,7 @@ import CartoAgent
 import Foundation
 import Observation
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Per-window presentation only. The document's AgentChatModel continues to own
 /// the one draft, conversation, decisions and run when this surface is hidden.
@@ -336,7 +337,7 @@ struct AgentCanvasOverlay: View {
             CartoComposerField(text: draft, isFocused: $focused, focusRequest: presentation.focusRequest,
                 context: contextChip,
                 placeholder: model.question == nil ? (presentation.isPage ? "Ask about this page…" : "Ask about this map…") : "Your answer…",
-                isBusy: model.busy, canSubmit: canStart && (model.canSubmitComposer || (!presentation.isPage && catalogQuery(model) != nil)),
+                isBusy: model.busy, canSubmit: model.question?.pageDestination == nil && canStart && (model.canSubmitComposer || (!presentation.isPage && catalogQuery(model) != nil)),
                 onSubmit: {
                     guard presentation.isPresented, isCurrent(incarnation) else { return }
                     if model.question != nil { model.submitComposer(); return }
@@ -349,7 +350,8 @@ struct AgentCanvasOverlay: View {
                 },
                 onRemoveContext: model.canChangeIncludesSelection ? { if isCurrent(incarnation) { model.includesSelection = false } } : nil,
                 onStop: model.busy ? { if isCurrent(incarnation), model.canStop { model.stop() } } : nil,
-                isInputEnabled: true, isFocusable: presentation.isPresented && !compact,
+                isInputEnabled: model.question?.pageDestination == nil,
+                isFocusable: presentation.isPresented && !compact && model.question?.pageDestination == nil,
                 isStopEnabled: model.canStop)
                 .frame(maxHeight: 68)
             if reply != activity {
@@ -386,20 +388,36 @@ struct AgentQuestionOptions: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(question.question).font(.callout).bold().fixedSize(horizontal: false, vertical: true)
+            if question.pageDestination != nil {
+                ScrollView {
+                    Text(question.question).font(.callout).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                }.frame(maxHeight: 220)
+            } else {
+                Text(question.question).font(.callout).bold().fixedSize(horizontal: false, vertical: true)
+            }
             ForEach(Array(question.options.enumerated()), id: \.offset) { _, option in
                 Button(option) { choose(option) }
                     .disabled(model.stopping || model.question != question)
                     .accessibilityLabel(option)
             }
-            Text("Or type an answer below.").font(.caption).foregroundStyle(.secondary)
+            if question.pageDestination == nil { Text("Or type an answer below.").font(.caption).foregroundStyle(.secondary) }
         }.accessibilityElement(children: .contain)
     }
     /// A retained button from a hidden surface or an earlier question never answers.
     func choose(_ option: String) {
         guard isPresented(), model.questionGeneration == generation, model.question == question,
               question.options.contains(option) else { return }
-        model.answer(option)
+        guard let request = question.pageDestination, option != "Cancel" else { model.answer(option); return }
+        guard let type = UTType(filenameExtension: request.format) else { model.answer("Cancel"); return }
+        let panel = NSSavePanel()
+        panel.title = "Choose a page destination"
+        panel.prompt = "Choose"
+        panel.allowedContentTypes = [type]
+        panel.canCreateDirectories = false
+        panel.nameFieldStringValue = "Map page." + request.format
+        let url = panel.runModal() == .OK ? panel.url : nil
+        guard model.questionGeneration == generation, model.question == question else { return }
+        model.acceptPageDestination(url, for: request)
     }
 }
 

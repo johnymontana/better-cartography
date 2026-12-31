@@ -58,6 +58,7 @@ protocol AgentChatBackend: AnyObject, Sendable {
     var skillFocus: Set<SkillFocus> { get }
     var workflowHost: WorkflowHost? { get }
     func styleTargets(for goal: String, attachSelection: Bool) -> [String]?
+    func pageIsCurrent(_ id: String, revision: UInt64) -> Bool
     var checksProfileBeforeSend: Bool { get }
     func validateForAsk(_ subject: StudioAskSubject, tracking: AgentRequestSelection?) throws
     func blockConflictingReply(run: UUID)
@@ -85,6 +86,7 @@ extension AgentChatBackend {
     var nativePreparationInFlight: Bool { false }
     var capabilityScope: AgentCapabilityScope { .interactivePreview }
     var skillFocus: Set<SkillFocus> { [] }
+    func pageIsCurrent(_ id: String, revision: UInt64) -> Bool { false }
     var workflowHost: WorkflowHost? { nil }
     func styleTargets(for goal: String, attachSelection: Bool) -> [String]? { nil }
     var checksProfileBeforeSend: Bool { false }
@@ -226,7 +228,7 @@ final class AgentChatModel {
 
     var canSubmitComposer: Bool {
         question != nil
-            ? stage == .waitingForInput && !stopping && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? question?.pageDestination == nil && stage == .waitingForInput && !stopping && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             : canSend
     }
     func submitComposer() {
@@ -573,10 +575,26 @@ final class AgentChatModel {
     }
     func answer(_ text: String? = nil) {
         let answer = (text ?? composer).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !answer.isEmpty, question != nil, stage == .waitingForInput, !stopping, let runner else { return }
+        guard !answer.isEmpty, let current = question, current.pageDestination == nil || answer == "Cancel",
+              stage == .waitingForInput, !stopping, let runner else { return }
         composer = ""; question = nil; append(.init(kind: .user, text: answer))
         perform { try await runner.answer(answer) }
     }
+    func acceptPageDestination(_ url: URL?, for request: PageDestination) {
+        guard question?.pageDestination == request, stage == .waitingForInput, !stopping,
+              currentRunID == request.runID, let runner else { return }
+        guard let url else { answer("Cancel"); return }
+        guard backend.pageIsCurrent(request.pageID, revision: request.revision) else {
+            unavailable = "The selected page changed. Request a new export."
+            answer("Cancel")
+            return
+        }
+        composer = ""
+        question = nil
+        append(.init(kind: .user, text: "Selected \(request.format.uppercased()) destination"))
+        perform { try await runner.selectPageDestination(url, for: request) }
+    }
+
     enum RequestDecision { case allow, deny, keepProtected }
 
     /// Never apply a retained button's decision to the next outstanding
@@ -596,6 +614,14 @@ final class AgentChatModel {
         guard selectionBoundary?.isCurrent != false, targetWarning == nil else {
             stop()
             return
+        }
+        if approval.operationID == "export.page.run" {
+            guard let revision = approval.expectedRevision, let id = approval.arguments["page_id"]?.stringValue,
+                  backend.pageIsCurrent(id, revision: revision) else {
+                self.approval = nil
+                perform { try await runner.denyApproval(message: "The page changed. Review it again before exporting.") }
+                return
+            }
         }
         if case .png(_, let path) = workflowStep {
             guard approval.key.runID == workflow?.runID, approval.operationID == "export.raster.run",

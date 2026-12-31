@@ -151,11 +151,13 @@ struct AgentChatPanel: View {
             .padding(.horizontal, 9).padding(.vertical, 5)
             .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 7))
             HStack {
-                Button(model.question == nil ? "Ask…" : "Answer…") {
-                    if let returnToAsk { returnToAsk() }
-                    else { document.askInCurrentEditor() }
-                }
+                if model.question?.pageDestination == nil {
+                    Button(model.question == nil ? "Ask…" : "Answer…") {
+                        if let returnToAsk { returnToAsk() }
+                        else { document.askInCurrentEditor() }
+                    }
                     .help("Use the same request editor as Ask Assistant (⌘K)")
+                }
                 if model.question == nil {
                     if model.busy { Button("Revise Goal") { model.steer() }.disabled(!model.canSteer) }
                     else if model.supportsMapBrief {

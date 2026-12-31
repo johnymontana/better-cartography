@@ -164,6 +164,10 @@ class SkillEvals(unittest.TestCase):
                     CHECKS["check_cases"](None, cases)
             self.assertEqual(log.getvalue().splitlines(), [
                 f"FAILED {name} exit=1 acknowledged=1 incomplete evidence" for name, *_ in cases])
+            (out / "result.json").write_text(json.dumps({
+                "message": "runner exited before done", "details": "/private/test/Front.png"}))
+            self.assertEqual(CHECKS["mock_failure"](out, 1),
+                             "exit=1 acknowledged=1 failure=early-exit incomplete evidence")
             (out / "runner-done.json").write_text('{"outcome":"completed","tool_calls":2}')
             (out / "result.json").write_text('{"prompt_checks":[],"skill_read_checks":[]}')
             (out / "assertions.json").write_text('[{"passed":true},{"passed":false,"value":"private"}]')
