@@ -118,6 +118,10 @@
       "sha256": "2fa616548bc9e7668ab341ee7d09d17c13644761f4fb109882cbd5e945f6d258"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/route-profile.md",
+      "sha256": "7a49ceba9dabfe9d2b504c904cf66533d8b6f4143ec91469b4d8b22a024ddcc9"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/scale-representation.md",
       "sha256": "38f515b950fc82569601ee7793499e62c6cd83107b0cb65c9454d3a6370ba257"
     },

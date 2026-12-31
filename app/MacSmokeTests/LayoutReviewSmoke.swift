@@ -41,11 +41,11 @@ extension Journey {
         XCTAssertEqual(provider.model.turnsPlayed, script.count)
         XCTAssertEqual(engine.revision(), revision)
         XCTAssertEqual(try engine.projectJson(), snapshot)
-        XCTAssertTrue(model.canApply, model.message ?? "No comparison")
-        XCTAssertEqual(model.record?.targets, targets)
+        let proposal = try XCTUnwrap(model.canApply ? model.record : nil, model.message ?? "No comparison")
+        XCTAssertEqual(proposal.targets, targets)
         model.selectedVariant = variant
         guard let captureName else { return }
-        controller.showAssistant(nil)
+        controller.showInspector(tab: .assistant)
         document.chatModel.reload(conversationID: try XCTUnwrap(chat.conversationID))
         try await wait("Open layout review history") { !document.chatModel.loadingHistory }
         try await Task.sleep(for: .milliseconds(350))

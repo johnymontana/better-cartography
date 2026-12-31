@@ -20,12 +20,15 @@ extension Journey {
             _ = try engine.setStyle(layerId: id, json: style)
             return id
         }
-        _ = try add("Park", geometry: #"{"type":"Polygon","coordinates":[[[-0.31,0.17],[0.17,0.24],[0.08,-0.19],[-0.19,-0.14],[-0.31,0.17]]]}"#,
-                    style: ##"{"rules":[{"name":"Park","symbol":{"layers":[{"type":"fill","color":"#D5E7D1"}]}}]}"##)
-        let route = try add("Route", geometry: #"{"type":"LineString","coordinates":[[-0.06,0.12],[0.015,0.042],[-0.025,-0.018],[0.06,-0.12]]}"#,
-                            style: ##"{"rules":[{"name":"Summit route","symbol":{"layers":[{"type":"stroke","color":"#BD301E","width":3}]}}]}"##)
-        _ = try engine.setCrs(crs: "EPSG:3857")
-        document.consumeNativeHistory()
+        let route = try nativeEdit(document) {
+            _ = try add("Park", geometry: #"{"type":"Polygon","coordinates":[[[-0.31,0.17],[0.17,0.24],[0.08,-0.19],[-0.19,-0.14],[-0.31,0.17]]]}"#,
+                        style: ##"{"rules":[{"name":"Park","symbol":{"layers":[{"type":"fill","color":"#D5E7D1"}]}}]}"##)
+            let route = try add("Route", geometry: #"{"type":"LineString","coordinates":[[-0.06,0.12],[0.015,0.042],[-0.025,-0.018],[0.06,-0.12]]}"#,
+                                style: ##"{"rules":[{"name":"Summit route","symbol":{"layers":[{"type":"stroke","color":"#BD301E","width":3}]}}]}"##)
+            _ = try engine.setCrs(crs: "EPSG:3857")
+            document.consumeNativeHistory()
+            return route
+        }
         document.state.refresh(from: engine)
         document.makeWindowControllers()
         let controller = try XCTUnwrap(document.windowControllers.first as? MapWindowController)
@@ -35,32 +38,37 @@ extension Journey {
         window.makeKeyAndOrderFront(nil)
         controller.showLayout()
         let layout = try XCTUnwrap(controller.layoutWorkspace?.model)
-        let page = try XCTUnwrap(layout.addPage(LayoutPageSpec(sizePt: [612, 842], marginsPt: [36, 36, 36, 36])))
-        let pageID = page.id
-        func art(_ json: String) throws -> String { try XCTUnwrap(JSONValue.parse(json)["node"]?["id"]?.stringValue) }
-        let main = try art(engine.artAddFrame(pageId: pageID,
-            specJson: #"{"name":"Detail","at_pt":[44,85],"size_pt":[352,398],"center":[0,0],"scale_denominator":250000}"#))
-        let inset = try art(engine.artAddLocatorFrame(pageId: pageID, mainArtId: main))
-        _ = try engine.artFrameOverrideSet(artId: inset, layerId: route, overrideJson: #"{"visible":true}"#)
-        let key = try art(engine.pageLegendAdd(pageId: pageID, specJson:
-            #"{"name":"Key","frame":"\#(main)","at_pt":[92,115],"heading":"Visitor guide","entries_policy":"visible_in_frame"}"#))
-        let scale = try art(engine.pageScaleBarAdd(pageId: pageID, specJson:
-            #"{"frame":"\#(main)","at_pt":[44,502],"units":"metric","segments":2}"#))
-        _ = try engine.artAddText(pageId: pageID,
-            specJson: #"{"at_pt":[44,64],"content":"Summit walk","font":{"family":"Helvetica","size_pt":24}}"#)
-        _ = try engine.artAddText(pageId: pageID,
-            specJson: #"{"at_pt":[44,560],"content":"Illustrative visitor map · Synthetic data","font":{"family":"Helvetica","size_pt":10}}"#)
-        document.consumeNativeHistory()
+        let (pageID, main, inset, key, scale) = try nativeEdit(document) {
+            let page = try XCTUnwrap(layout.addPage(LayoutPageSpec(sizePt: [612, 842], marginsPt: [36, 36, 36, 36])))
+            let pageID = page.id
+            func art(_ json: String) throws -> String { try XCTUnwrap(JSONValue.parse(json)["node"]?["id"]?.stringValue) }
+            let main = try art(engine.artAddFrame(pageId: pageID,
+                specJson: #"{"name":"Detail","at_pt":[44,85],"size_pt":[352,398],"center":[0,0],"scale_denominator":250000}"#))
+            let inset = try art(engine.artAddLocatorFrame(pageId: pageID, mainArtId: main))
+            _ = try engine.artFrameOverrideSet(artId: inset, layerId: route, overrideJson: #"{"visible":true}"#)
+            let key = try art(engine.pageLegendAdd(pageId: pageID, specJson:
+                #"{"name":"Key","frame":"\#(main)","at_pt":[92,115],"heading":"Visitor guide","entries_policy":"visible_in_frame"}"#))
+            let scale = try art(engine.pageScaleBarAdd(pageId: pageID, specJson:
+                #"{"frame":"\#(main)","at_pt":[44,502],"units":"metric","segments":2}"#))
+            _ = try engine.artAddText(pageId: pageID,
+                specJson: #"{"at_pt":[44,64],"content":"Summit walk","font":{"family":"Helvetica","size_pt":24}}"#)
+            _ = try engine.artAddText(pageId: pageID,
+                specJson: #"{"at_pt":[44,560],"content":"Illustrative visitor map · Synthetic data","font":{"family":"Helvetica","size_pt":10}}"#)
+            document.consumeNativeHistory()
+            return (pageID, main, inset, key, scale)
+        }
         document.state.refresh(from: engine)
         let mainFrame = try engine.artFrameGet(artId: main)
         let source = try engine.getStyle(layerId: route)
         let model = document.proposalModel
         for (orientation, column) in [("portrait", 425), ("landscape", 510)] {
             if orientation == "landscape" {
-                XCTAssertTrue(layout.apply(.init(sizePt: [842, 612]), to: pageID, actionName: "Rotate page"))
+                try nativeEdit(document) {
+                    XCTAssertTrue(layout.apply(.init(sizePt: [842, 612]), to: pageID, actionName: "Rotate page"))
+                }
             }
             layout.setSelection([main])
-            controller.showAssistant(nil)
+            controller.showInspector(tab: .assistant)
             var script: [FakeTurn] = []
             func call(_ name: String, _ json: String = "{}") {
                 script.append(.init(steps: [.toolCall(name: name, argumentsJSON: json)]))
@@ -87,7 +95,7 @@ extension Journey {
                 skill: "page-composition", script: script, targets: ["art:" + inset, "art:" + key],
                 document: document, controller: controller, window: window, variant: "A",
                 captureName: orientation == "portrait" ? "page-composition" : nil)
-            await model.apply()
+            try await nativeAsyncEdit(document) { await model.apply() }
             XCTAssertEqual(engine.revision(), before + 1)
             XCTAssertEqual(try engine.artFrameGet(artId: main), mainFrame)
             XCTAssertEqual(try engine.getStyle(layerId: route), source)

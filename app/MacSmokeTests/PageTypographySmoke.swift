@@ -22,7 +22,22 @@ extension Journey {
         let layout = try XCTUnwrap(controller.layoutWorkspace?.model)
         let page = try XCTUnwrap(layout.addPage(.a4, landscape: false))
         let engine = document.engine
-        _ = try engine.artAddFrame(pageId: page.id, specJson: #"{"name":"Main","at_pt":[42,122],"size_pt":[510,594]}"#)
+        let sharedLayers = try XCTUnwrap(JSONValue.parse(engine.projectJson())["layers"])
+        // Layout comparisons require a warning-free canvas. The canvas has no
+        // prepared terrain and two river names do not fit at this scale. Set
+        // up a vector proof with town names in this frame only.
+        let frame = try JSONValue.parse(engine.artAddFrame(pageId: page.id,
+            specJson: #"{"name":"Main","at_pt":[42,122],"size_pt":[510,594]}"#))
+        let frameID = try XCTUnwrap(frame["node"]?["id"]?.stringValue)
+        let layers = try XCTUnwrap(layout.frameOverrides(frameID)?.layers)
+        let relief = try XCTUnwrap(layers.first { $0.name == "Relief" && $0.kind == "terrain" })
+        let rivers = try XCTUnwrap(layers.first { $0.name == "Rivers" && $0.frameLabels })
+        _ = try engine.artFrameOverrideSet(artId: frameID, layerId: relief.layerID, overrideJson: #"{"visible":false}"#)
+        _ = try engine.artFrameOverrideSet(artId: frameID, layerId: rivers.layerID, overrideJson: #"{"labels":false}"#)
+        let proofLayers = try XCTUnwrap(layout.frameOverrides(frameID)?.layers)
+        XCTAssertEqual(Set(proofLayers.filter(\.frameVisible).map(\.name)), ["Lakes", "Rivers", "Towns"])
+        XCTAssertEqual(Set(proofLayers.filter(\.frameLabels).map(\.name)), ["Towns"])
+        let originalFrame = try engine.artFrameGet(artId: frameID)
         func text(_ name: String, _ words: String, _ y: Int, _ size: Int) throws -> String {
             let spec = #"{"at_pt":[42,\#(y)],"name":"\#(name)","content":"\#(words)","font":{"family":"Helvetica","size_pt":\#(size)}}"#
             let result = try JSONValue.parse(engine.artAddText(pageId: page.id, specJson: spec))
@@ -38,7 +53,7 @@ extension Journey {
         func compare(_ variant: String, capture: String? = nil) async throws {
             layout.setSelection([title])
             XCTAssertEqual(document.state.selectedArtIDs, [title])
-            controller.showAssistant(nil)
+            controller.showInspector(tab: .assistant)
             var script: [FakeTurn] = []
             func call(_ name: String, _ json: String = "{}") {
                 script.append(.init(steps: [.toolCall(name: name, argumentsJSON: json)]))
@@ -83,8 +98,11 @@ extension Journey {
             try await compare(variant, capture: variant == "B" ? "page-typography" : nil)
             let before = engine.revision()
             await model.apply()
-            XCTAssertEqual(model.record?.chosenVariant, variant)
+            let applied = try XCTUnwrap(model.hasAppliedCard ? model.record : nil, model.message ?? "Title was not applied")
+            XCTAssertEqual(applied.chosenVariant, variant)
             XCTAssertEqual(engine.revision(), before + 1)
+            XCTAssertEqual(try engine.artFrameGet(artId: frameID), originalFrame)
+            XCTAssertEqual(try JSONValue.parse(engine.projectJson())["layers"], sharedLayers)
             let record = try JSONValue.parse(engine.artTextGet(artId: title))
             XCTAssertEqual(record["node"]?["kind"]?["font"]?["size_pt"]?.doubleValue, size)
             XCTAssertEqual(record["node"]?["kind"]?["content"], .string("Grand Teton National Park"))
@@ -105,6 +123,7 @@ extension Journey {
             document.undoManager?.undo()
             try await wait("Undo title treatment \(variant)") { engine.revision() == before + 2 }
             XCTAssertEqual(try engine.artList(pageId: page.id), revised)
+            XCTAssertEqual(try JSONValue.parse(engine.projectJson())["layers"], sharedLayers)
         }
         XCTAssertTrue(controller.leaveLayout())
     }

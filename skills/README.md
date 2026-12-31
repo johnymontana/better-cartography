@@ -1,11 +1,44 @@
 # Bundled product skills
 
 [The catalog](catalog.json) is the ordered allowlist of cartography playbooks
-shipped with Better Cartography and its headless runner. It covers projection
-selection, styles and labels, thematic palettes, raster and SVG export, catalog proposals and page setup.
+shipped with Better Cartography and its headless runner.
 The assistant's `read_skill` tool accepts only a catalog ID. It cannot resolve a
 path, load a plugin, follow an include, fetch from the network or search outside
 the product's fixed resource directory.
+
+## From a request to a map
+
+For a single request, [SkillDiscovery](../app/Packages/CartoAgent/Sources/CartoAgent/Skills/SkillDiscovery.swift)
+checks the intended result before matching catalog examples and contrasts.
+A selection can help break a tie. Its names and fields cannot choose a skill.
+For example, “Set Rivers stroke width to 2 points” can go directly to a
+guarded operation. “Give rivers more presence and leave the town names where
+I put them” calls for style review.
+
+For a broader goal, [the brief](../app/Sources/Agent/AgentMapPlan.swift)
+supplies evidence from the current document. [The planner](../app/Packages/CartoAgent/Sources/CartoAgent/Runner/MapWorkflowPlan.swift)
+works backwards from the requested artifact. It can reuse a matching page,
+frame or elevation source. Ambiguous choices and missing inputs stop the
+dependent steps. A proposed download cannot stand in for an imported layer.
+
+| What the user wants | Playbooks to inspect |
+| --- | --- |
+| Find and prepare data | [Catalog](catalog-plans.md), [local files](local-intake.md), [terrain](terrain-intake.md), [projection](projection-selection.md) |
+| Answer spatial questions | [Measurement](measure-feature.md), [geometry](geometry-check.md), [overlay](study-area-overlay.md), [aggregation](aggregate-regions.md), [buffers](distance-buffer.md), [spatial joins](spatial-relationships.md) |
+| Show a distribution | [Keyed join](join-attributes.md), [thematic fill](thematic-fill.md), [proportional symbols](proportional-symbols.md) |
+| Describe terrain at the intended scale | [Generalization](scale-representation.md), [relief](relief-shading.md), [contours](contours.md), [route profile](route-profile.md) |
+| Direct attention | [Hierarchy](visual-hierarchy.md), [styles](style-labels.md), [symbols](map-symbols.md), [color](map-color.md), [accessibility](color-accessibility.md) |
+| Keep names legible | [Map type](map-typography.md), [placement](name-placement.md), [label review](label-review.md) |
+| Compose a page | [Page and frame](compose-page.md), [composition](page-composition.md), [furniture](map-furniture.md), [page type](page-typography.md), [credits](source-credits.md) |
+| Revisit a map | [Diagnostics](map-diagnostics.md), [derived data](derived-refresh.md), [offline review](offline-review.md) |
+| Deliver the artifact | [Map export](export.md), [page preflight](page-preflight.md), [page export](page-export.md) |
+
+The host checks each handoff against the current document, revision, scope
+and operation results. Keep review, file selection and approval in the native
+interface. Test both the desired outcome and a plausible wrong turn. See
+[the evaluation guide](../evals/README.md#spatial-workflow-skills-1098) for
+scripted checks and separate local-model comparisons. Inspect typography,
+color and hierarchy at the intended size with a reader before signoff.
 
 ## Add or revise a playbook
 

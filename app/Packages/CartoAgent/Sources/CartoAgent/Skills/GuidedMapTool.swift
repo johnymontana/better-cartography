@@ -6,6 +6,7 @@ import Foundation
 public struct GuidedMapTool: Equatable, Sendable {
     public enum Kind: String, Sendable {
         case contours
+        case profile = "route-profile"
         case coverage = "scale-representation"
     }
     public let kind: Kind
@@ -16,6 +17,11 @@ public struct GuidedMapTool: Equatable, Sendable {
 
     static func intent(_ text: String) -> Kind? {
         let words = Set(text.split { !$0.isLetter && !$0.isNumber }.map(String.init))
+        if let verb = text.split(whereSeparator: \.isWhitespace).first,
+           ["add", "make", "create", "draw", "generate", "prepare", "refresh", "update"].contains(verb),
+           ["height profile", "elevation profile", "route profile"].contains(where: text.contains) {
+            return .profile
+        }
         if let verb = text.split(whereSeparator: \.isWhitespace).first,
            ["add", "make", "create", "draw", "generate", "prepare", "derive"].contains(verb),
            !words.isDisjoint(with: ["contours", "contour"]) { return .contours }

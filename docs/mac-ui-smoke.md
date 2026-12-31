@@ -78,17 +78,37 @@ Run this separately from other Xcode builds in the same worktree.
   Verify a nonblank Metal frame with Final terrain and placed labels both before leaving
   Workbench and after returning. The three mode comparisons use ScreenCaptureKit
   restricted to this test host’s own sample window, including its native toolbar.
-- Read the bundled projection skill through a scripted provider. Reopen its conversation
+- In a separate sample, compare the lighting before and after softening, then Undo.
+  Read the bundled projection skill through a scripted provider. Reopen its conversation
   in Assistant, compare the observed ID, version, hash and operation key, and capture
   `projection-skill.png`. Check that the revision and Undo availability stay unchanged.
   Reopen the projection advice for Iceland and capture `iceland-advice.png`.
   Verify that the CRS and Undo state remain unchanged.
   The script exercises delivery and history. Local-model quality requires separate testing.
+- Inspect the bundled Overture Buildings source in Catalog. Confirm that
+  **Check for Updates…** is visible and enabled in Source Health, capture
+  `catalog-health.png` and leave the map revision unchanged.
+- Compare the map typography before and after the proposed changes in color
+  and grayscale. Inspect the printed symbols and linked key together in
+  `symbols-key-grayscale.png`. Check individual labels and symbols at print size.
 - Open **View → Geoprocessing** and use the mounted **Build Terrain Surface** model to run
   100 m contours. Check for a preview without document changes before adding the group.
   Set Lakes opacity to 50% with the same document edit the inspector uses.
 - Save a new package through NSDocument, close it, reopen it through Welcome’s Recent maps and NSDocumentController
   and verify identity, persisted contour group, interval, opacity and rendering.
+  Verify the two saved Overture references in the project folder and capture
+  `catalog-library.png` before returning to the map.
+- Export from the settled reopened canvas before resizing it for the brief.
+  Open **File → Export…** and use the sheet's runner for an 800 × 1,000 px PNG and a
+  physical SVG at the default canvas size and 144 dpi. Log the SVG sample dimensions.
+  Verify the PNG signature and dimensions and the presence of raster and vector
+  content in the SVG. Both relief surfaces remain visible. The SVG writer reserves
+  memory as the XML grows. Exports still have to fit the shared terrain budget.
+- Ask Assistant for [the documented walk](route-profile.md#native-verification)
+  from an A4 Layout page. Inspect `route-profile.png` and `route-profile.pdf`.
+  The script checks the first height, distance, preview invalidation, editable
+  paths and text, Undo/Redo, PDFKit title and page width and the reopened recipe.
+  Inspect the plotted trace and typography at final size separately.
 - In the reopened map's Assistant, request an A4 visitor map, change its orientation
   and pin a placed label in the brief. Capture `map-brief.png` and verify that the
   document stays clean with the same revision and Undo availability.
@@ -129,17 +149,22 @@ Run this separately from other Xcode builds in the same worktree.
   Capture `workflow-title.png`. Start an Add for a different area, Stop,
   wait for its actual terminal result, save and reopen the test map.
   Capture `workflow-reopened.png` with the paused checkpoint in Assistant.
-- Open **File → Export…** and use the sheet's runner for an 800 × 1,000 px PNG and a
-  physical SVG at the default canvas size and 144 dpi. Log the SVG sample dimensions.
-  Verify the PNG signature and dimensions and the presence of raster and vector
-  content in the SVG. Both relief surfaces remain visible. The SVG writer reserves
-  memory as the XML grows. Exports still have to fit the shared terrain budget.
+
+The Catalog coverage test opens its own Tetons sample in Catalog. It waits
+for each area preview before changing the area, keeping those reads separate
+from the Studio mode checks and the two-surface export.
 
 The test uses controllers for recipe buttons, selection, opacity and export choices.
 It supplies private temporary paths in place of Save and Open dialogs. It does not
 test mouse hit targets, keyboard shortcuts, sandbox file grants or perceived display
 quality. It requires a graphical session and Metal. Missing prerequisites, failed
 exports, missing captures, skipped tests and zero tests fail the run.
+
+The app runs 23 XCTest cases serially on one display. Color, typography, layout,
+district classification, proportional circles and the spatial operations have
+separate cases so a failed review does not prevent later checks. The test step
+allows two hours including Xcode compilation. Each test retains its 1,500-second
+limit.
 
 Reopening rebuilds both relief surfaces. Both the original and the new shaded
 relief must have reached Final quality. Each checked render and export has a
