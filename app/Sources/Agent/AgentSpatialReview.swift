@@ -43,22 +43,29 @@ struct AgentSpatialReview: View {
     func open() -> Bool {
         guard current, let request = review.request,
               let input = try? CatalogJSON.decode(DerivedVectorRequest.self, from: request.jsonText),
-              input.source == review.source, input.replace == nil, input.sample == nil, input.repair != true,
-              let process = input.process, let settings = SpatialOptions(reviewing: process),
+              input.source == review.source, input.replace == nil, input.sample == nil,
               let controller = document.windowForSheet?.windowController as? MapWindowController,
               let workspace = controller.processingWorkspace else { return false }
+        let recipe: TerrainWorkspaceRecipe = input.repair == true ? .repair : .vectorTools
+        let settings = input.process.flatMap { SpatialOptions(reviewing: $0) }
+        guard recipe == .repair ? review.geometryCheck != nil && input.process == nil : settings != nil else { return false }
         let form = workspace.derived
         guard !form.request.isLoading, form.plan == nil, form.preview == nil,
               !controller.isProcessingVisible || form.keyColumn.isEmpty else { return false }
-        controller.showProcessing(.vectorTools, sourceID: review.source)
-        guard controller.isProcessingVisible, workspace.recipe == .vectorTools, current else { return false }
+        controller.showProcessing(recipe, sourceID: review.source)
+        guard controller.isProcessingVisible, workspace.recipe == recipe, current else { return false }
         form.resultID = ""
         form.sourceID = input.source
         form.keyColumn = input.keyColumn
         form.name = input.name
         form.useKeys = input.keys != nil
         form.keys = input.keys?.joined(separator: "\n") ?? ""
-        form.spatial = settings
+        if let settings { form.spatial = settings }
+        if let geometry = review.geometryCheck {
+            let width = geometry["coverage_tolerance"]?.doubleValue
+            form.coverage = width != nil
+            form.tolerance = String(width ?? 0)
+        }
         return true
     }
 }

@@ -297,6 +297,7 @@ struct Journey {
         try await visitorCircles()
         try await visitorPage()
         try await measureFeatures()
+        try await checkFeatures()
         window.makeKeyAndOrderFront(nil)
         window.setContentSize(initialSize)
         try await colorKeys()

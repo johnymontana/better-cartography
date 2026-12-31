@@ -4,17 +4,22 @@ import Foundation
 /// A trusted request narrows the tool surface for the entire run. The
 /// native workspace owns the preview transaction and any subsequent Add.
 enum SpatialAnalysis: String, Sendable, CaseIterable {
-    case reading, measure
+    case reading, measure, geometryCheck, repair
 
     static var skills: Set<String> { Set(allCases.map(\.skill)) }
     var skill: String {
         switch self {
         case .reading, .measure: "measure-feature"
+        case .geometryCheck, .repair: "geometry-check"
         }
     }
     var inspections: [String] {
         if self == .reading {
             return ["host.selection.get", "projection.measurement_policy.get", "projection.measurement.get"]
+        }
+        if self == .geometryCheck || self == .repair {
+            let inspection = ["host.selection.get", "layer.tree.list", "data.layer.describe", "data.geometry.check"]
+            return self == .repair ? inspection + ["data.derived.describe", "data.derived.preview"] : inspection
         }
         return ["host.selection.get", "layer.tree.list", "data.layer.describe", "data.projection.describe",
                 "data.derived.describe", "data.derived.preview"]
@@ -23,6 +28,13 @@ enum SpatialAnalysis: String, Sendable, CaseIterable {
         let words = Set(text.split { !$0.isLetter && !$0.isNumber }.map(String.init))
         func has(_ values: Set<String>) -> Bool { !words.isDisjoint(with: values) }
         if has(["zoom", "hide", "rename", "export", "projection", "project", "scale", "palette"]) { return nil }
+        if has(["geometry", "geometries", "polygons", "parcels", "rings", "boundaries", "vertices"]) &&
+            has(["overlap", "overlapping", "gaps", "invalid", "valid", "duplicates", "crossing", "repair",
+                 "makevalid", "check", "fix", "topology"]) {
+            if has(["repair", "makevalid", "fix"]) && !has(["why", "without", "explain", "avoid", "never"]) &&
+                !text.contains("do not") && !text.contains("don't") { return .repair }
+            return .geometryCheck
+        }
         if text.hasPrefix("how long is ") || text.hasPrefix("how far is this ") ||
             (has(["length", "area", "perimeter", "acreage", "measure", "acres", "hectares", "mileage"]) &&
              has(["this", "selected", "selection", "trail", "trails", "parcel", "parcels", "polygon", "feature", "its", "line"])) {
@@ -46,6 +58,7 @@ public struct SpatialReview: Sendable, Equatable, Identifiable {
     public let title: String
     public let detail: String
     public let request: JSONValue?
+    public let geometryCheck: JSONValue?
 
     public init?(summary: AgentRunSummary, run: UUID) {
         let text = SkillDiscovery.intent(summary.goal)
@@ -66,6 +79,29 @@ public struct SpatialReview: Sendable, Equatable, Identifiable {
         revision = summary.finalRevision
         guard let selection = read("host.selection.get")?.result,
               let pairs = selection["selected_feature_ids"]?.arrayValue else { return nil }
+        let geometry = read("data.geometry.check")?.result
+        geometryCheck = geometry?["request"]
+        if task == .geometryCheck || task == .repair {
+            guard let check = geometryCheck, let layer = check["source"]?.stringValue,
+                  let key = check["key_column"]?.stringValue, !key.isEmpty,
+                  let findings = geometry?["findings"], let invalid = findings["invalid"]?.doubleValue,
+                  let problems = findings["problem_count"]?.doubleValue else { return nil }
+            if task == .geometryCheck {
+                let coverage = findings["coverage_checked"] == .bool(true) ? "Edges checked" : "Edges not checked"
+                let issues = findings["diagnostics"]?.arrayValue?.prefix(3).compactMap { row -> String? in
+                    guard let name = row["key"]?.stringValue, let reason = row["reason"]?.stringValue else { return nil }
+                    return "\(name.prefix(48)) · " + reason.replacingOccurrences(of: "_", with: " ")
+                } ?? []
+                source = layer
+                feature = nil
+                title = "\(invalid.formatted()) invalid · \(problems.formatted()) findings"
+                detail = ([coverage] + issues).joined(separator: "\n")
+                request = .object(["source": .string(layer), "key_column": .string(key),
+                                   "name": .string("Repaired geometry"), "repair": .bool(true)])
+                return
+            }
+            guard invalid > 0 else { return nil }
+        }
         if task == .reading {
             guard pairs.count == 1, let pair = pairs[0].arrayValue, pair.count == 2,
                   let layer = pair[0].stringValue, case .integer(let row) = pair[1],
@@ -88,13 +124,21 @@ public struct SpatialReview: Sendable, Equatable, Identifiable {
                   let spec = preview.input["request"], estimate.input["request"] == spec,
                   let layer = spec["source"]?.stringValue, let key = spec["key_column"]?.stringValue, !key.isEmpty,
                   spec["replace"]?.stringValue == nil, spec["sample"]?.objectValue == nil,
-                  spec["process"]?["operation"]?["kind"] == .string(task.rawValue),
                   preview.result["conflicts"] == .array([]), let rows = preview.result["rows"]?.doubleValue,
                   let count = UInt64(exactly: rows), count > 0 else { return nil }
+            if task == .repair {
+                guard spec["repair"] == .bool(true), spec["process"]?.objectValue == nil,
+                      geometryCheck?["source"] == .string(layer), geometryCheck?["key_column"] == .string(key),
+                      let repair = preview.result["repair"], let changed = repair["changed"]?.doubleValue,
+                      changed > 0, let collapsed = repair["collapsed"]?.doubleValue else { return nil }
+                detail = "\(changed.formatted()) repaired · \(collapsed.formatted()) with collapsed parts. Check feature changes before Add."
+            } else {
+                guard spec["process"]?["operation"]?["kind"] == .string(task.rawValue) else { return nil }
+                detail = "Key \(key). Check inputs and run a fresh native preview before adding a separate layer."
+            }
             source = layer
             feature = nil
             title = "Review \(task.rawValue) · \(count) rows"
-            detail = "Key \(key). Check inputs and run a fresh native preview before adding a separate layer."
             request = spec
         }
     }
