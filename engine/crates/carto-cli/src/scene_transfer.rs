@@ -13,6 +13,9 @@ pub(crate) struct Selection {
     /// Select baked or relightable for a material-specific GLB review.
     #[arg(long)]
     material: Option<carto_session::scene_glb::GlbMaterial>,
+    /// Artist kit options as JSON booleans (geographic, height, normals, occlusion, camera, annotations). Use {} for defaults.
+    #[arg(long, conflicts_with = "material")]
+    kit: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -35,6 +38,7 @@ pub(crate) fn run(action: TransferAction) -> Result<()> {
             edit,
             profile_id,
             material,
+            kit,
         },
         review,
     ) = match action {
@@ -50,7 +54,24 @@ pub(crate) fn run(action: TransferAction) -> Result<()> {
     let session = open_cli_session(&edit.scene.package)?;
     let id = &edit.scene.scene_id;
     let revision = edit.expected_revision;
-    let json = if let Some(approval) = review {
+    let json = if let Some(options) = kit {
+        let options = serde_json::from_str(&options)?;
+        match review {
+            Some(approval) => serde_json::to_string_pretty(&session.authorize_scene_kit(
+                id,
+                &profile_id,
+                revision,
+                options,
+                &approval,
+            )?)?,
+            None => serde_json::to_string_pretty(&session.scene_kit_plan(
+                id,
+                &profile_id,
+                revision,
+                options,
+            )?)?,
+        }
+    } else if let Some(approval) = review {
         let checked = match material {
             Some(mode) => {
                 session.authorize_scene_material(id, &profile_id, revision, mode, &approval)?

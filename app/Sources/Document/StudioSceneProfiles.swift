@@ -121,6 +121,7 @@ struct StudioSceneProfiles: View {
                 }
                 HStack {
                     Button("Reload") { reload(draft?.profileID) }
+                    VerifyArtistKitButton(engine: model.document.engine)
                     Spacer()
                     Button("Done") { open = false }.keyboardShortcut(.cancelAction)
                 }
@@ -151,7 +152,7 @@ struct StudioSceneProfiles: View {
                model.catalog?.revision == draft.catalog.revision, !draft.owner.isClosed(),
                draft.owner.incarnationId() == model.document.engine.documentLifecycleControl().incarnationId() {
                 ScrollView {
-                    StudioSceneBuild(model: model, scene: scene, profile: selected)
+                    StudioSceneBuild(model: model, scene: scene, profile: selected, owner: draft.owner)
                         .id(selected.profileId)
                 }.frame(maxHeight: 212)
             } else {

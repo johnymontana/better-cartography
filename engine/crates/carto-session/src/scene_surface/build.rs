@@ -18,6 +18,7 @@ use std::{
 };
 
 mod folder;
+pub(crate) mod kit;
 mod recovery;
 pub(super) use folder::PrivateOutput;
 pub(super) use recovery::directory as stage_directory;
@@ -160,7 +161,11 @@ impl Session {
             expected_revision,
             control,
             resolved,
-            SurfaceTask::Glb { clip, selection },
+            SurfaceTask::Glb {
+                clip,
+                selection,
+                kit: false,
+            },
         )
     }
 

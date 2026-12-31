@@ -13,6 +13,7 @@ use carto_core::{
 use serde_json::json;
 use std::fs;
 
+mod artist_kit;
 mod materials;
 
 fn fixture() -> (tempfile::TempDir, Session, String, String) {

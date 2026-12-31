@@ -4,7 +4,7 @@ use GlbMaterial::{Baked, Relightable};
 use carto_core::{Crs, Layer, LayerSource, VectorSource, VectorStyle, scene_feature::SceneHeight};
 use carto_data::Database;
 
-fn material_fixture(selected: bool) -> (tempfile::TempDir, Session, String, String) {
+pub(super) fn material_fixture(selected: bool) -> (tempfile::TempDir, Session, String, String) {
     let (dir, mut session, scene, profile) = fixture();
     let mut settings = session
         .resolve_scene_profile(&scene, &profile, session.revision())
@@ -86,6 +86,10 @@ fn approve(s: &Session, scene: &str, profile: &str, material: GlbMaterial) -> Tr
     let plan = s
         .scene_material_plan(scene, profile, s.revision(), material)
         .unwrap();
+    consent(plan)
+}
+
+pub(super) fn consent(plan: crate::scene_transfer::TransferPlan) -> TransferApproval {
     let mut approval = plan.template;
     for (layer, item) in approval.layers.iter_mut().zip(&plan.elements) {
         layer.losses_confirmed = true;
@@ -101,7 +105,7 @@ fn approve(s: &Session, scene: &str, profile: &str, material: GlbMaterial) -> Tr
     approval
 }
 
-fn control() -> TerrainReadControl {
+pub(super) fn control() -> TerrainReadControl {
     TerrainReadControl::new(256 << 20).unwrap()
 }
 

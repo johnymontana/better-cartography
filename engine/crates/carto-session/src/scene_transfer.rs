@@ -77,7 +77,7 @@ pub struct AuthorizedTransfer {
     guide_modes: bool,
 }
 
-fn public_credit(s: &str) -> bool {
+pub(crate) fn public_credit(s: &str) -> bool {
     !s.is_empty()
         && s.trim() == s
         && s.len() <= 360
@@ -193,7 +193,7 @@ fn disposition(
     }
 }
 
-fn approve(
+pub(crate) fn approve(
     plan: &TransferPlan,
     approval: &TransferApproval,
 ) -> Result<DistributionManifest, SessionError> {
