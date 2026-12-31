@@ -43,6 +43,16 @@ extension SkillCatalog {
             inspectionTools: ["catalog.proposal.get", "host.selection.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.registry.get"],
             scope: .full),
         Entry(
+            identity: SkillIdentity(id: "local-intake", version: "1",
+                sha256: "b326b881b4a65b1854d69ea7929e23cfdb78ce448332c298a24c8f95ee8e2c28"),
+            purpose: "Inspect and import a local file, GeoPackage sublayer or CSV coordinate table.",
+            positiveRequests: ["Import a local GeoPackage.", "Choose a local file to import.", "Map this CSV using coordinate columns.", "Inspect a GeoPackage before importing."],
+            contrastingRequests: ["Get trails for this valley.", "Join figures to towns by gnis_id.", "Import a local elevation GeoTIFF."],
+            inputRoles: ["local-file"],
+            outputRoles: ["vector-layer", "attribute-table", "raster-layer"],
+            inspectionTools: ["layer.tree.list", "data.local.describe", "data.layer.describe"],
+            scope: .full),
+        Entry(
             identity: SkillIdentity(id: "compose-page", version: "1",
                 sha256: "deef9636fb41e2805114704595b7c0b891e69331c5ff418b386361da00a47cb4"),
             purpose: "Fit the current map view on an A4 portrait or landscape page and reuse a suitable map frame at a verified scale.",

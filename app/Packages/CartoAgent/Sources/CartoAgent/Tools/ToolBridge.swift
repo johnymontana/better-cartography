@@ -51,7 +51,9 @@ public struct ToolBridge: Sendable {
         guard let skillState, !turn.requiresLabelOverlap else { return }
         if turn.requiresCatalogRights || turn.requiresCatalogPlan { skillState.request("catalog-plans"); return }
         switch SkillDiscovery.choose(trustedGoal, focus: focus) {
-        case .playbook(let id): skillState.request(id)
+        case .playbook(let id):
+            skillState.request(id)
+            if skillState.pendingID == id, GuidedImport.Kind(rawValue: id) != nil { turn.requireImportReview() }
         case .clarify: skillState.clarify()
         case .none, .direct: break
         }
@@ -87,6 +89,11 @@ public struct ToolBridge: Sendable {
         if skillState?.pendingID != nil, let skillTool { return router.controlTools + [skillTool as any Tool] }
         if let inspections = turn.catalogRightsTools(router.ranking) {
             return router.controlTools + inspections.map { $0 as any Tool }
+        }
+        if turn.requiresImportReview {
+            guard let list = catalog.tool(named: "layer_tree_list") else { return router.controlTools }
+            return router.controlTools + [list as any Tool]
+
         }
         if turn.requiresCatalogPlan {
             return router.controlTools + router.ranking.catalogPlanTools(limit: PhaseRouter.maximumTools - router.controlTools.count, lookouts: turn.catalogLookouts, health: turn.catalogHealth, library: turn.catalogLibrary, transfer: turn.catalogTransfer).map { $0 as any Tool }

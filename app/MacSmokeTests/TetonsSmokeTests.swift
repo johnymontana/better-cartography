@@ -480,6 +480,7 @@ struct Journey {
         // Wait for the resized terrain preview before allocating export tiles.
         try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
         try await reviewBrief(reopened)
+        try await reviewLocalIntake()
         try await reviewMissingSources()
         try await reviewWorkflow()
         reopened.windowForSheet?.makeKeyAndOrderFront(nil)
@@ -1107,6 +1108,72 @@ struct Journey {
         try XCTUnwrap(captureResult).get()
         try capture(window, name)
         try log("\(name): read back a non-uniform Metal canvas with Final relief and placed vector labels.")
+    }
+
+    /// The scripted model can inspect the layer list only. Native review
+    /// receives a fixture URL in place of the user's file panel choice.
+    func prepareImport(_ document: MapDocument, goal: String, skill: String) async throws -> (AgentChatModel, NSWindow) {
+        let engine = document.engine
+        let library = try BundledAgentSkills.load(manifest: CapabilityManifest(json: engine.capabilitiesJson()))
+        let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "smoke/local", revision: "pinned"),
+                                     runtime: "fake", weightsBytes: 0)
+        let provider = FakeModelProvider(model: FakeLanguageModel(script: [
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: JSONValue.object(["id": .string(skill)]).jsonText)]),
+            .init(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Choose a local file for review. Nothing has been imported.","outcome":"done"}"#)])
+        ], capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
+                                              thermal: FakeThermalStateSource())
+        let backend = NativeAgentChatBackend(document: document, coordinator: coordinator, prepareProfile: { resources in
+            try await resources.ensureProvider(provider, role: .text)
+            return ModelProfile(id: "local", name: "Scripted smoke", text: identity.reference, vision: nil)
+        }, skillLibrary: library)
+        let chat = AgentChatModel(backend: backend)
+        XCTAssertTrue(document.installChatPresentationForTesting(chat))
+        NSDocumentController.shared.addDocument(document)
+        document.makeWindowControllers()
+        document.showWindows()
+        let window = try XCTUnwrap(document.windowForSheet)
+        window.setContentSize(NSSize(width: 1320, height: 1260))
+        window.makeKeyAndOrderFront(nil)
+        let controller = try XCTUnwrap(window.windowController as? MapWindowController)
+        controller.showAssistant(nil)
+        try await wait("Local file review history") { !chat.loadingHistory }
+        let revision = engine.revision()
+        chat.composer = goal
+        chat.submitComposer()
+        try await wait("File review offer") { !chat.busy }
+        XCTAssertEqual(engine.revision(), revision)
+        XCTAssertEqual(chat.importReview?.request.kind.rawValue, skill)
+        return (chat, window)
+    }
+
+    func reviewLocalIntake() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let (chat, window) = try await prepareImport(document, goal: "Import a local GeoPackage", skill: "local-intake")
+        let review = try XCTUnwrap(chat.importReview, chat.unavailable ?? chat.activity)
+        let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../testdata/intake/layers.gpkg").standardized
+        let model = try XCTUnwrap(review.present(file, document: document, chat: chat))
+        try await wait("Local layer choices") { model.report != nil && !model.request.isLoading }
+        XCTAssertFalse(model.drafts.contains(where: \.include))
+        let sites = try XCTUnwrap(model.drafts.first { $0.layer.name == "sites" })
+        sites.include = true
+        sites.accepted = true
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(try XCTUnwrap(window.attachedSheet), "local-intake")
+        XCTAssertTrue(document.engine.listLayers().isEmpty)
+        let job = try XCTUnwrap(model.add())
+        await job.value
+        XCTAssertNil(model.message)
+        try await wait("Verified import") { !review.layers.isEmpty && window.attachedSheet == nil }
+        XCTAssertEqual(document.engine.listLayers().count, 1)
+        XCTAssertEqual(review.layers.map(\.id), document.engine.listLayers().map(\.id))
+        let id = try XCTUnwrap(review.layers.first?.id)
+        XCTAssertEqual(try document.engine.describeLayer(layerId: id).rowCount, 2)
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "local-intake-result")
+        try log("Inspected the GeoPackage and added only the two selected sites.")
     }
 
     /// Exercise the bundled workflow offline. A separate loopback case

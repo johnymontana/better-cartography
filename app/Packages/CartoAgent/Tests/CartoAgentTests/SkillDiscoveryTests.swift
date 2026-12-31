@@ -86,3 +86,23 @@ struct SkillDiscoveryTests {
         }
     }
 }
+
+extension SkillDiscoveryTests {
+    @Test func aGuidedImportCannotDispatchAPathOrAWrite() throws {
+        let request = RoutingRequest(text: "Import a local GeoPackage")
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: SkillTestFixtures.library())
+        bridge.requestInitialSkill(for: request.text)
+        #expect(bridge.skillState?.pendingID == "local-intake")
+        bridge.skillState?.completeBoundary()
+        for phase in [ToolPhase.documentData, .terrain, .control] {
+            let tools = bridge.nextTurnTools(phase: phase, request: request).map(\.name)
+            #expect(tools == ControlToolName.all + ["layer_tree_list"])
+        }
+        for operation in ["data.local.import", "data.local.describe", "data.file.import", "capability.registry.run"] {
+            let row = try #require(bridge.catalog.manifest.row(id: operation))
+            #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}") != nil)
+        }
+        #expect(SkillDiscovery.choose("Rename “Import a local GeoPackage” to Places") == .direct)
+        #expect(SkillDiscovery.choose("Load the CSV at https://example.test/data.csv") == .playbook("local-intake"))
+    }
+}

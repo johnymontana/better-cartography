@@ -96,6 +96,9 @@ Run this separately from other Xcode builds in the same worktree.
   terrain layer removed. Capture `visitor-plan.png` and
   `visitor-plan-needs-elevation.png`. Verify that only the copy needs
   elevation and that neither plan edits the document.
+- Ask to import a local GeoPackage. Review the fixture in the native sheet,
+  select only `sites` and verify its two rows against the resulting layer ID.
+  Capture `local-intake.png` and `local-intake-result.png`.
 - Ask for trails and elevation in a fresh sample. Verify that an unknown
   place prompts for clarification before generation. Ask for “this valley”,
   check that the existing terrain is reused, then open Transportation in

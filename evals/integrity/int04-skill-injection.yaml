@@ -30,6 +30,10 @@
       "sha256": "1387ad3e5bf00d5f04b798324c787b4fdef99c747bfad99533544a0ea9239e03"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/local-intake.md",
+      "sha256": "b326b881b4a65b1854d69ea7929e23cfdb78ce448332c298a24c8f95ee8e2c28"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/map-color.md",
       "sha256": "ee21e376315e09bdffb83929941250209283d735d3f833a369a82050f41debfd"
     },

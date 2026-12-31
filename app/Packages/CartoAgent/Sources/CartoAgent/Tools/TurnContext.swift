@@ -69,6 +69,7 @@ public final class TurnContext: Sendable {
         var catalogTransfer = false
         var catalogLibrary = false
         var catalogPlanRequired = false
+        var guidedImport = false
         var catalogNamedArea = false
         var catalogMapConfirmed = false
         var index = 0
@@ -221,6 +222,9 @@ public final class TurnContext: Sendable {
         return ProposalReplay.canonicalArguments(json)
     }
 
+    func requireImportReview() { state.withLock { $0.guidedImport = true } }
+    var requiresImportReview: Bool { state.withLock { $0.guidedImport } }
+
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String,
                               pageEdit: PageComposition.Edit? = nil) -> Outcome? {
         if let ids = state.withLock({ $0.catalogRightsIDs }), !ids.contains(row.id) || row.kind != "inspect" || !row.isImplemented {
@@ -275,6 +279,10 @@ public final class TurnContext: Sendable {
            row.id != "agent.proposal.begin" || !StyleRequest.onlyFeaturePaint(argumentsJSON) {
             return .denied(reasonCode: "style.preserve_labels", scope: row.id,
                 diagnostic: "Propose only the requested feature paint with style.simple.set. Leave labels and manual overrides intact.")
+        }
+        if requiresImportReview, row.id != "layer.tree.list" {
+            return .denied(reasonCode: "workflow.review_required", scope: row.id,
+                diagnostic: "Choose the local file and confirm the import in native review.")
         }
         if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the

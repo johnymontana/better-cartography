@@ -183,6 +183,7 @@ final class AgentChatModel {
     private(set) var loadingHistory = false
     private(set) var selectedCapabilityScopeName: String?
     private(set) var retainedConstraints = false
+    private(set) var importReview: AgentImportReview?
     private(set) var mapBrief: AgentMapBrief?
     private(set) var areaQuestion: WorkflowData.Request?
     private(set) var sourceBrief: AgentMapBrief?
@@ -1206,7 +1207,14 @@ extension AgentChatModel {
         return WorkflowData.Request(human) == nil
     }
 
+    func canReviewImport(_ review: AgentImportReview) -> Bool {
+        canResume && !retainedConstraints && fullCapabilityScope && backend.capabilityScope.isFull &&
+            backend.incarnation == boundIncarnation && backend.documentID == boundDocumentID &&
+            review.request.id == currentRunID && importReview === review
+    }
+
     private func clearWorkflow() {
+        importReview = nil
         areaQuestion = nil
         pendingData = nil
         sourceBrief = nil
@@ -1229,6 +1237,10 @@ extension AgentChatModel {
         if let step = workflowStep {
             workflow?.ended(summary, run: runID, step: step, approved: approvedExport)
         } else {
+            if !transitioning, fullCapabilityScope, !retainedConstraints,
+               proposalRequests[runID]?.human == summary.goal, let request = GuidedImport(summary: summary, run: runID) {
+                importReview = AgentImportReview(request)
+            }
             if summary.catalogPlan != nil {
                 guard let result = summary.toolCompletions.compactMap({ CatalogPlanProposal.decode($0) }).last,
                       trustedCatalog(result.proposal, runID: runID, revision: result.revision) else { return }
