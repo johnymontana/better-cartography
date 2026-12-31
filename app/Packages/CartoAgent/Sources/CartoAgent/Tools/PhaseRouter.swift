@@ -490,9 +490,21 @@ extension PhaseRouter {
 
     private static let changeWords: Set<String> = ["change", "loss", "gain", "gains", "changes"]
 
+    // "Which colors distinguish the land cover categories?" asks for a key.
+    // A request for data with its original colors still needs Catalog review.
+    private static func asksForLandCoverKey(_ words: [String]) -> Bool {
+        guard let land = words.firstIndex(of: "land"),
+              words[land...].starts(with: ["land", "cover"]),
+              let subject = words[..<land].dropFirst().drop(while: { ["a", "the", "some"].contains($0) }).first,
+              ["colors", "colours", "palette", "palettes", "hue", "hues"].contains(subject)
+        else { return false }
+        return Set(words).isDisjoint(with: ["add", "download", "fetch", "import", "data", "worldcover", "nlcd", "corine"])
+    }
+
     static func asksForLandCover(_ words: [String]) -> Bool {
         let terms = Set(words)
         guard !asksForLibrary(words), !asksForTransfer(words),
+              !asksForLandCoverKey(words),
               terms.isDisjoint(with: ["opacity", "style", "color", "colour", "rename", "hide", "delete", "legend",
                                       "export", "png", "pdf", "svg", "jpeg", "jpg", "tiff", "geotiff",
                                       "editable", "overture"]) else { return false }
@@ -754,6 +766,8 @@ extension PhaseRouter {
            Set(words).isSubset(of: water.union(["in", "this", "the", "my", "and", "for", "watershed"])) {
             return true
         }
+        // "Get colors for land cover" also starts with a data retrieval verb.
+        if first == "get", asksForLandCoverKey(words) { return false }
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
         let terrain = asksForTerrain(words)
