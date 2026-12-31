@@ -1,0 +1,103 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import AppKit
+import CartoAgent
+import FoundationModels
+import SwiftUI
+import XCTest
+@testable import BetterCartography
+
+extension Journey {
+    var skillTasks: URL {
+        URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../evals/skills").standardized
+    }
+
+    /// Run the same scripted SDK calls as the CLI, with a fresh native
+    /// Assistant conversation. Only the fixture layer ID differs between hosts.
+    func colorConversation(_ task: String, document: MapDocument, aliases: [String: String]) async throws -> [AgentChatRow] {
+        let input = try JSONValue.parse(String(contentsOf: skillTasks.appending(path: task + ".yaml"), encoding: .utf8))
+        let prompt = try XCTUnwrap(input["turns"]?.arrayValue?.last?["text"]?.stringValue)
+        var config = try String(contentsOf: skillTasks.appending(path: "mocks/\(task).mock.json"), encoding: .utf8)
+        for (alias, id) in aliases {
+            config = config.replacingOccurrences(of: "\"$layer:\(alias)\"", with: JSONValue.string(id).jsonText)
+        }
+        let configuration = try HeadlessConfiguration.decode(Data(config.utf8))
+        guard case .mock(let script) = configuration.provider else { throw CocoaError(.fileReadCorruptFile) }
+        let library = try BundledAgentSkills.load(manifest: CapabilityManifest(json: document.engine.capabilitiesJson()))
+        let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "smoke/colors", revision: "pinned"),
+                                     runtime: "fake", weightsBytes: 0)
+        let provider = FakeModelProvider(model: FakeLanguageModel(script: script, capabilities: [.toolCalling, .guidedGeneration]),
+                                         identity: identity)
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
+                                              thermal: FakeThermalStateSource())
+        let defaultsName = "ColorSmoke-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsName))
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let settings = AgentChatSettings(defaults: defaults)
+        settings.mode = .full
+        let backend = NativeAgentChatBackend(document: document, coordinator: coordinator, settings: settings,
+            prepareProfile: { resources in
+                try await resources.ensureProvider(provider, role: .text)
+                return ModelProfile(id: "smoke", name: "Scripted smoke", text: identity.reference, vision: nil)
+            }, skillLibrary: library)
+        let chat = AgentChatModel(backend: backend)
+        defer { chat.invalidate(closing: true) }
+        chat.composer = prompt
+        chat.submitComposer()
+        try await wait("Color preview") { !chat.busy }
+        XCTAssertEqual(chat.stage, .completed, task)
+        XCTAssertEqual(provider.model.turnsPlayed, script.count)
+        let conversation = try XCTUnwrap(chat.conversationID)
+        let keys = chat.rows.compactMap(\.thematicKey)
+        chat.reload(conversationID: conversation)
+        try await wait("Reopen color previews") { !chat.loadingHistory }
+        XCTAssertEqual(chat.rows.compactMap(\.thematicKey), keys, "History must show the recorded key without a replay")
+        XCTAssertEqual(provider.model.turnsPlayed, script.count)
+        return chat.rows
+    }
+
+    func captureColorReview<Content: View>(_ name: String, @ViewBuilder content: () -> Content) async throws {
+        let controller = NSHostingController(rootView: content())
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(controller.view.fittingSize)
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, name)
+    }
+
+    func colorKeys() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let layer = try document.engine.importVector(path: skillTasks.appending(path: "data/districts.geojson").path,
+                                                     name: "Districts")
+        document.state.refresh(from: document.engine)
+        let before = try document.engine.projectJson(), revision = document.engine.revision()
+        var previews = [AgentThematicKey]()
+        for task in ["sk10-land-cover", "sk11-fixed-rates", "sk12-change"] {
+            let rows = try await colorConversation(task, document: document, aliases: ["Districts": layer.id])
+            XCTAssertTrue(rows.contains { $0.kind == .skill && $0.text.hasPrefix("map-color v1") })
+            previews.append(try XCTUnwrap(rows.compactMap(\.thematicKey).onlyElement))
+        }
+        XCTAssertEqual(document.engine.revision(), revision)
+        XCTAssertEqual(try document.engine.projectJson(), before)
+        XCTAssertEqual(previews.map(\.palette), ["Trail Signs", "Tidewater", "Ice and Rust"])
+        XCTAssertEqual(previews[1].classes.map(\.count), [3, 0, 0, 0, 2])
+        try await captureColorReview("map-color") {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Assistant · Districts").font(.title2.bold())
+                Text("Recorded previews from three scripted conversations · fictional data")
+                HStack(alignment: .top, spacing: 16) {
+                    ForEach(previews.indices, id: \.self) { index in
+                        AgentThematicKeyView(key: previews[index]).frame(width: 285)
+                    }
+                }
+            }.padding(24).frame(width: 950)
+        }
+    }
+}
+
+private extension Array {
+    var onlyElement: Element? { count == 1 ? first : nil }
+}

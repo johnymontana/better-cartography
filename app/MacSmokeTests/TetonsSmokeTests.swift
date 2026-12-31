@@ -36,7 +36,7 @@ private struct Failure: Error, CustomStringConvertible {
 }
 
 @MainActor
-private struct Journey {
+struct Journey {
     let root: URL
     var evidence: URL { root.appending(path: "evidence", directoryHint: .isDirectory) }
 
@@ -282,6 +282,7 @@ private struct Journey {
         try await projectionSkill(sample, controller: controller, window: window)
         try await riverWeight(sample, controller: controller, window: window)
         window.setContentSize(initialSize)
+        try await colorKeys()
 
         do {
             // Inspect a real bundled product with no live provider contact.

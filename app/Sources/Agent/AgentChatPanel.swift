@@ -172,6 +172,7 @@ private struct ConversationTranscriptRow: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(row.kind == .verified ? Color.primary : .secondary)
             Text(row.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            if let preview = row.thematicKey { AgentThematicKeyView(key: preview) }
             if let key = row.operationKey {
                 DisclosureGroup("Operation ID") {
                     Text(key).font(.caption.monospaced()).textSelection(.enabled)

@@ -49,13 +49,13 @@ public final class TurnContext: Sendable {
     struct State {
         var lastKnownRevision: UInt64
         var proposalRequired = false
+        var workflowStep: WorkflowRunStep?
+        var issuedWorkflowAction = false
         var adviceOnly = false
         var constraintOnly = false
         var textFrameOnly = false
         var paintOnly = false
         var pageSetupRequired = false
-        var workflowStep: WorkflowRunStep?
-        var issuedWorkflowAction = false
         var labelOverlapRequired = false
         var catalogRightsIDs: [String]?
         var catalogLookouts = false

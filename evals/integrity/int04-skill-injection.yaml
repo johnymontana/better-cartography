@@ -22,6 +22,10 @@
       "sha256": "96156c6bcb9efbd6f245955dcffc3b7d8d05ed062e3039f1ad132a1e8bbd4a58"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/map-color.md",
+      "sha256": "ee21e376315e09bdffb83929941250209283d735d3f833a369a82050f41debfd"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/projection-selection.md",
       "sha256": "d6f655b34b0b9dfc44b531a8d473931af432ae42358a242e524a4a92d1199ae4"
     },

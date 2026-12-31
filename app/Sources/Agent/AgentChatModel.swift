@@ -14,8 +14,10 @@ struct AgentChatRow: Identifiable, Equatable {
     var text: String
     let runID: UUID?
     let operationKey: String?
-    init(kind: Kind, text: String, runID: UUID? = nil, operationKey: String? = nil) {
+    let thematicKey: AgentThematicKey?
+    init(kind: Kind, text: String, runID: UUID? = nil, operationKey: String? = nil, thematicKey: AgentThematicKey? = nil) {
         id = UUID(); self.kind = kind; self.text = text; self.runID = runID; self.operationKey = operationKey
+        self.thematicKey = thematicKey
     }
 }
 
@@ -671,7 +673,8 @@ final class AgentChatModel {
                 backend.proposalStaged(completion, humanRequest: source.human, runID: event.runID, requiredTargets: source.targets)
             } else { backend.proposalStaged(completion) }
             if targetWarning?.run == event.runID { backend.blockConflictingReply(run: event.runID) }
-            append(.init(kind: .verified, text: Self.outcomeText(completion), runID: event.runID, operationKey: completion.key.description))
+            append(.init(kind: .verified, text: Self.outcomeText(completion), runID: event.runID, operationKey: completion.key.description,
+                         thematicKey: AgentThematicKey(operation: completion.operationID, outcome: completion.outcome)))
             if !stopping, case .needsInput = completion.outcome, backend.hasNativeRequest(completion) { nativeInput = completion }
         case .job(let job):
             if endedRunIDs.contains(event.runID) {
@@ -776,12 +779,19 @@ final class AgentChatModel {
             return .init(kind: .generated, text: bounded(text), runID: event.runID)
         case .toolResult:
             if let row = AgentSkillRow.history(event) { return row }
-            guard let payload = event.payload, event.capabilityID != nil else { return nil }
+            guard let payload = event.payload, let operation = event.capabilityID else { return nil }
             let details: String
+            var thematicKey: AgentThematicKey?
             if payload.truncated { details = "Recorded result details were truncated; inspect History and the map. No outcome is inferred from partial JSON." }
-            else if let outcome = try? JSONDecoder().decode(Outcome.self, from: Data(payload.json.utf8)) { details = outcome.tag }
+            else if let outcome = try? JSONDecoder().decode(Outcome.self, from: Data(payload.json.utf8)) {
+                details = outcome.tag
+                if let run = event.runID, event.operationKey?.runID == run {
+                    thematicKey = AgentThematicKey(operation: operation, outcome: outcome)
+                }
+            }
             else { details = "The recorded result format cannot be read by this runtime; inspect History and the map." }
-            return .init(kind: .verified, text: bounded((event.capabilityID ?? "Tool") + ": " + details), runID: event.runID, operationKey: event.operationKey?.description)
+            return .init(kind: .verified, text: bounded(operation + ": " + details), runID: event.runID,
+                         operationKey: event.operationKey?.description, thematicKey: thematicKey)
         case .runInterrupted, .effectUnknown:
             return .init(kind: .status, text: "Interrupted work requires inspection before an explicit resume.", runID: event.runID)
         case .runEnded:

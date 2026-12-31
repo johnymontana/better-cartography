@@ -2,7 +2,7 @@
 
 [The catalog](catalog.json) is the ordered allowlist of cartography playbooks
 shipped with Better Cartography and its headless runner. It covers projection
-selection, styles and labels, raster and SVG export, catalog proposals and page setup.
+selection, styles and labels, thematic palettes, raster and SVG export, catalog proposals and page setup.
 The assistant's `read_skill` tool accepts only a catalog ID. It cannot resolve a
 path, load a plugin, follow an include, fetch from the network or search outside
 the product's fixed resource directory.

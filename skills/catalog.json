@@ -40,6 +40,16 @@
     "scope": "full"
   },
   {
+    "id": "map-color",
+    "purpose": "Choose a palette for land cover, ordered rates or deviations around a reference and preview fixed classes.",
+    "positiveRequests": ["Which colors distinguish the land cover categories?", "How should vacancy rates be shaded across both years?", "Which palette shows changes from zero?", "Choose colors for land cover, vacancy rates and changes from zero."],
+    "contrastingRequests": ["Which choropleth presets fit Lakes?", "Make the lakes stand out.", "Will this still work in black and white?", "Set the lake fill to blue."],
+    "inputRoles": ["vector-layer", "thematic-binding"],
+    "outputRoles": ["thematic-key", "classification-preview"],
+    "inspectionTools": ["layer.tree.list", "style.thematic.get", "style.thematic.list", "style.thematic.preview"],
+    "scope": "full"
+  },
+  {
     "id": "compose-page",
     "purpose": "Fit the current map view on an A4 portrait or landscape page and reuse a suitable map frame at a verified scale.",
     "positiveRequests": ["Fit this map on an A4 portrait page", "Put my map on A4 landscape", "Create an A4 page with a map frame"],
