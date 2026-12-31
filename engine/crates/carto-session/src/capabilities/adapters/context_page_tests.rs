@@ -354,6 +354,10 @@ const TABLE: &[(&str, Template)] = &[
         "page.preflight.run",
         |i| json!({"profile":"proof","scope":{"type":"page","page_id":i.page}}),
     ),
+    (
+        "page.required_names.get",
+        |i| json!({"page_id":i.page, "art_id":i.frame, "expected_revision":i.revision, "names":["Town"]}),
+    ),
     ("page.tree.add", |_| json!({"name": "Inset", "size": "A5"})),
     // The page holds the locked stamp: removing it is refused (REFUSED).
     ("page.tree.remove", |i| json!({"page_id": i.page})),
@@ -840,6 +844,12 @@ fn required_names_checks_identity_limits_and_revision_without_edits() {
     let frame = i.frame.parse().unwrap();
     let inspect = |s: &Session, rev| s.required_names(page, frame, rev, vec!["Town".into()]);
     let report = inspect(&s, i.revision).unwrap();
+    assert_inspect_matches(
+        &mut s,
+        "page.required_names.get",
+        json!({"page_id":i.page, "art_id":i.frame, "expected_revision":i.revision, "names":["Town"]}),
+        report.clone(),
+    );
     assert_eq!(report["art_id"], i.frame);
     assert_eq!(report["names"][0]["query"], "Town");
     assert_eq!(report["names"][0]["count"], 0);
