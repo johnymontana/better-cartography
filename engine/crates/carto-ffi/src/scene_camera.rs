@@ -86,6 +86,16 @@ impl ScenePreviewRead {
 
 #[uniffi::export]
 impl SceneSurfaceRead {
+    pub fn project_scene_view(
+        &self,
+        pose: crate::SavedViewPose,
+        control: Arc<TerrainOperationControl>,
+    ) -> Result<Arc<ScenePreviewRead>, EngineError> {
+        let frame = self
+            .grid
+            .preview(PreviewPose::View(pose.into()), &control.control)?;
+        Ok(Arc::new(ScenePreviewRead { frame }))
+    }
     pub fn project_camera(
         &self,
         camera: SceneCamera,

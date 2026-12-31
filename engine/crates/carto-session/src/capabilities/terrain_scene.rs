@@ -75,6 +75,7 @@ pub(super) const ROWS: &[Capability] = &[
                 "ScenePreviewRead.navigate",
                 "ScenePreviewRead.pick",
                 "SceneSurfaceRead.project_camera",
+                "SceneSurfaceRead.project_scene_view",
             ],
             cli: &["scene preview", "capability invoke"],
             native: &["StudioScenePreview"],

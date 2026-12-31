@@ -12,6 +12,7 @@ pub enum PreviewPose {
     Overhead,
     Tilted,
     Custom(SceneCamera),
+    View(carto_core::scene_view::ScenePose),
 }
 
 pub struct SceneFrame {
@@ -25,6 +26,31 @@ impl SceneSurface {
         pose: PreviewPose,
         control: &TerrainReadControl,
     ) -> Result<SceneFrame, SessionError> {
+        // Filter a private copy for a saved crop. No source samples, cached
+        // pixels or other views are modified by a recall.
+        let mut values = std::borrow::Cow::Borrowed(self.heights_m.as_slice());
+        let mut colors = std::borrow::Cow::Borrowed(self.rgba.as_slice());
+        if let PreviewPose::View(view) = pose {
+            if let Some(bounds) = view.crop {
+                if !bounds.is_valid() {
+                    return Err(problem("/crop", "range", "Choose valid metre bounds."));
+                }
+                let step = self.resolution_m * f64::from(self.stride);
+                for (i, z) in values.to_mut().iter_mut().enumerate() {
+                    let e = self.easting_m + step * (i % self.width as usize) as f64;
+                    let n = self.northing_m - step * (i / self.width as usize) as f64;
+                    if e < bounds.min_x || e > bounds.max_x || n < bounds.min_y || n > bounds.max_y
+                    {
+                        *z = None;
+                    }
+                }
+            }
+            if !view.show_colors {
+                for p in colors.to_mut().chunks_exact_mut(4) {
+                    p[..3].fill(172);
+                }
+            }
+        }
         let grid = SurfaceGrid {
             baked: false,
             width: self.width,
@@ -32,11 +58,12 @@ impl SceneSurface {
             west_m: self.easting_m,
             north_m: self.northing_m,
             step_m: self.resolution_m * f64::from(self.stride),
-            elevations_m: &self.heights_m,
-            rgba: &self.rgba,
+            elevations_m: &values,
+            rgba: &colors,
         };
         let camera = match pose {
-            PreviewPose::Custom(camera) => {
+            PreviewPose::Custom(camera)
+            | PreviewPose::View(carto_core::scene_view::ScenePose { camera, .. }) => {
                 camera
                     .validate()
                     .map_err(|e| problem("/camera", "range", e))?;
