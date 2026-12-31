@@ -50,6 +50,45 @@ pub fn sample(id: &str) -> Option<&'static [u8]> {
     }
 }
 
+/// The installed basin and shoreline are a polygon and a multi-line string.
+/// Both contain one level of parts above the WGS84 coordinate pairs.
+fn read_sample(id: &str) -> Option<(String, GeographicBounds)> {
+    let bytes = sample(id)?;
+    let file: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    let parts = file["features"][0]["geometry"]["coordinates"].as_array()?;
+    let mut b = GeographicBounds {
+        west: 180.,
+        south: 90.,
+        east: -180.,
+        north: -90.,
+    };
+    for part in parts {
+        for point in part.as_array()? {
+            let (x, y) = (point[0].as_f64()?, point[1].as_f64()?);
+            b.west = b.west.min(x);
+            b.south = b.south.min(y);
+            b.east = b.east.max(x);
+            b.north = b.north.max(y);
+        }
+    }
+    if !b.is_valid() {
+        return None;
+    }
+    Some((format!("{:x}", Sha256::digest(bytes)), b))
+}
+
+fn sample_evidence(id: &str) -> Option<&'static (String, GeographicBounds)> {
+    type Evidence = OnceLock<Option<(String, GeographicBounds)>>;
+    static BASIN: Evidence = OnceLock::new();
+    static COAST: Evidence = OnceLock::new();
+    let cache = match id {
+        QC => &BASIN,
+        AU => &COAST,
+        _ => return None,
+    };
+    cache.get_or_init(|| read_sample(id)).as_ref()
+}
+
 fn words(s: &str) -> Vec<String> {
     // These six pilots use Latin names. Fold both NFC and decomposed
     // keyboard input before splitting, and keep dotted versions intact.
@@ -72,7 +111,7 @@ fn matches_request(row: &RegionalSource, tokens: &[String]) -> bool {
     let qualifiers = match row.dataset_id.as_str() {
         QC => "canadian basins watershed ckan geojson 2026",
         crate::swiss::ID => "swiss production stac survey surveys",
-        NZ => "geojson layer export 50327 448226 2026",
+        NZ => "geojson export 50327 448226 2026",
         AU => "australian digital earth shoreline coastline geojson nt02 1999 3.1.0",
         AFRICA => "african summary annual counts observation geotiff 2023",
         BRASIL => "brazilian cover classes class annual geotiff 11 2024",
@@ -86,6 +125,8 @@ fn matches_request(row: &RegionalSource, tokens: &[String]) -> bool {
             | "data" | "dataset" | "a" | "de" | "du" | "au" | "en" | "pour" | "do" | "no"
             | "em" => {}
             "collection" | "colecao" if row.dataset_id == BRASIL && it.next() == Some("11") => {}
+            // A version number or publication year cannot select a layer.
+            "layer" if row.dataset_id == NZ && it.next() == Some("50327") => {}
             "version" if row.dataset_id == NZ && it.next() == Some("448226") => {}
             "version" if row.dataset_id == AU && it.next() == Some("3.1.0") => {}
             "epsg" => {
@@ -205,6 +246,8 @@ fn regional_names_keep_the_requested_place_band_and_edition() {
         ("Find Ho\u{308}henmodell", crate::swiss::ID),
         ("Modèle numérique de terrain Suisse", crate::swiss::ID),
         ("Get LINZ layer 50327 version 448226", NZ),
+        ("LINZ 50327", NZ),
+        ("LINZ Layer 50327", NZ),
         ("Toitu Te Whenua awa", NZ),
         ("Digital Earth Australia Coastlines 1999", AU),
         ("DEA shorelines version 3.1.0", AU),
@@ -230,6 +273,10 @@ fn regional_names_keep_the_requested_place_band_and_edition() {
         "Get OSM shorelines",
         "Get Swiss rivers",
         "LINZ 50328",
+        "LINZ layer 448226",
+        "LINZ layer 2026 version 448226",
+        "LINZ layer 50327 layer 448226",
+        "LINZ layer",
         "LINZ version 50327",
         "LINZ 50327 version 448225",
         "NZ River Centrelines (Topo, 1:50k) https://example.invalid",
@@ -297,29 +344,74 @@ impl RegionalSource {
         })
     }
 
+    /// The host records the scope of the import in both the release and the
+    /// delivery. Editing a receipt cannot turn an excerpt into a full release.
+    pub fn vector_detail(&self) -> &'static str {
+        if self.dataset_id == NZ {
+            "Local export selected by the user. Provider identity and edition are user declarations."
+        } else {
+            "One feature excerpt. This is not complete regional coverage."
+        }
+    }
+
+    fn matches_vector(&self, snapshot: &crate::SourceSnapshot) -> bool {
+        let area = &snapshot.requested_area;
+        if snapshot.class_legend.is_some()
+            || snapshot.delivered_detail.as_deref() != Some(self.vector_detail())
+            || snapshot.release.note != snapshot.delivered_detail
+            || area.source_extent != area.bounds.to_bbox()
+            || snapshot.transformations.len() != 2
+            || snapshot.transformations[0] != self.limits
+        {
+            return false;
+        }
+        if self.dataset_id == NZ {
+            let count_ok = matches!(snapshot.delivered_count, Some(1..=2000));
+            return count_ok && self.matches_input(snapshot);
+        }
+        let Some((digest, b)) = sample_evidence(&self.dataset_id) else {
+            return false;
+        };
+        // Allow the last decimal places to round differently in GDAL and JSON.
+        let a = &area.bounds;
+        snapshot.delivered_count == Some(1)
+            && snapshot.plan_id == self.plan_id(digest)
+            && snapshot.transformations[1] == format!("{} · SHA-256 {}", self.host, digest)
+            && (a.west - b.west).abs() < 1e-10
+            && (a.south - b.south).abs() < 1e-10
+            && (a.east - b.east).abs() < 1e-10
+            && (a.north - b.north).abs() < 1e-10
+    }
+
     fn matches_delivery(&self, snapshot: &crate::SourceSnapshot) -> bool {
         let crs = if self.dataset_id == AFRICA {
             "EPSG:6933"
         } else {
             "EPSG:4326"
         };
-        if snapshot.requested_area.source_crs != crs {
+        let area = &snapshot.requested_area;
+        let crate::AreaKind::Place {
+            name,
+            provider,
+            bounds,
+        } = &area.kind
+        else {
+            return false;
+        };
+        let expected = match self.dataset_id.as_str() {
+            QC | AU | NZ => self.title.as_str(),
+            _ => "Local chip",
+        };
+        if area.source_crs != crs
+            || area.footprint.is_some()
+            || provider != "manual"
+            || name != expected
+            || *bounds != area.bounds
+        {
             return false;
         }
         match self.dataset_id.as_str() {
-            QC | AU => {
-                snapshot.delivered_count == Some(1)
-                    && snapshot.class_legend.is_none()
-                    && sample(&self.dataset_id).is_some_and(|bytes| {
-                        let digest = format!("{:x}", Sha256::digest(bytes));
-                        snapshot.plan_id == self.plan_id(&digest)
-                    })
-            }
-            NZ => {
-                self.matches_input(snapshot)
-                    && snapshot.class_legend.is_none()
-                    && matches!(snapshot.delivered_count, Some(1..=2000))
-            }
+            QC | AU | NZ => self.matches_vector(snapshot),
             BRASIL | AFRICA => {
                 self.matches_input(snapshot)
                     && snapshot.delivered_count.is_none()

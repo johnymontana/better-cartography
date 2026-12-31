@@ -113,11 +113,7 @@ impl RegionalVector {
             self.revision,
         )
         .ok_or_else(|| invalid("Invalid regional footprint."))?;
-        let detail = if r.dataset_id == regional::NZ {
-            "Local export selected by the user. Provider identity and edition are user declarations."
-        } else {
-            "One feature excerpt. This is not complete regional coverage."
-        };
+        let detail = r.vector_detail();
         let credit = Some(r.credit.clone());
         let snapshot = SourceSnapshot {
             firms: None,
@@ -288,8 +284,35 @@ pub(super) fn check_print(s: &mut Session, page: &str, dir: &Path, snapshot: &So
             local_sha256: "a".repeat(64),
         });
     });
-    if regional::sample(&snapshot.dataset_id).is_none() {
-        refused(|a| a.transformations.clear());
+    refused(|a| a.transformations.clear());
+    refused(|a| {
+        let AreaKind::Place { bounds, .. } = &mut a.requested_area.kind else {
+            panic!("expected regional place")
+        };
+        bounds.west += 0.00001;
+    });
+    if snapshot.delivered_count.is_some() {
+        refused(|a| a.transformations[0].clear());
+        refused(|a| a.transformations[1].push('0'));
+        refused(|a| a.release.note = None);
+        refused(|a| {
+            a.delivered_detail = Some("Full regional coverage".into());
+            a.release.note.clone_from(&a.delivered_detail);
+        });
+    }
+    if regional::sample(&snapshot.dataset_id).is_some() {
+        // An internally consistent but smaller envelope still cannot replace
+        // the bounds of the installed one-feature extract.
+        refused(|a| {
+            let b = &mut a.requested_area.bounds;
+            b.west += (b.east - b.west) / 2.;
+            let AreaKind::Place { bounds, .. } = &mut a.requested_area.kind else {
+                panic!("expected regional place")
+            };
+            *bounds = *b;
+            a.requested_area.source_extent = b.to_bbox();
+            a.delivered_area = Some(*b);
+        });
     }
     match snapshot.dataset_id.as_str() {
         regional::QC | regional::AU => refused(|a| a.delivered_count = Some(2)),

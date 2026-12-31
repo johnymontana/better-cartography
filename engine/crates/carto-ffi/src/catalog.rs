@@ -1365,6 +1365,7 @@ mod tests {
             "hydrographie",
             "Höhenmodell",
             "awa",
+            "LINZ layer 50327 version 448226",
             "shorelines",
             "maji",
             "cobertura",
@@ -1374,6 +1375,7 @@ mod tests {
                 serde_json::to_string(s.catalog_region(name).unwrap()).unwrap()
             );
         }
+        assert!(engine.catalog_region("LINZ layer 448226".into()).is_err());
         assert!(
             engine
                 .catalog_region("https://untrusted.invalid/?sig=hidden".into())
