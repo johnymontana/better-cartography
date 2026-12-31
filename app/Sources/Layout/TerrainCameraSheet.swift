@@ -40,8 +40,14 @@ struct TerrainCameraSheet: View {
                         }
                     }.pickerStyle(.segmented).labelsHidden()
                 }
-                ScrollView {
-                    comparison(result, cameras: compact ? [review.chosen].compactMap { $0 } : result.candidates)
+                ScrollViewReader { reader in
+                    ScrollView {
+                        comparison(result, cameras: compact ? [review.chosen].compactMap { $0 } : result.candidates)
+                            .id("terrain-camera-previews")
+                    }
+                    .onChange(of: review.focus) { _, feature in
+                        if feature != nil { reader.scrollTo("terrain-camera-previews", anchor: .top) }
+                    }
                 }
             } else if !review.stale {
                 featurePicker
@@ -124,9 +130,19 @@ struct TerrainCameraSheet: View {
             Grid(horizontalSpacing: 10, verticalSpacing: 8) {
                 GridRow {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("Required anchors").font(.headline)
-                        Text("Choose a feature to mark its projected position for review.")
-                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        if let id = review.focus, let item = review.features.first(where: { $0.featureId == id }) {
+                            Text(item.key).font(.headline).lineLimit(2)
+                            if compact, let camera = cameras.first {
+                                let status = camera.status(for: id)
+                                Label(status.title, systemImage: status.symbol).font(.callout.weight(.medium))
+                            }
+                            Text("The ring marks the projected point. Points outside the frame have no ring.")
+                                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text("Required anchors").font(.headline)
+                            Text("Choose a feature to mark its projected position for review.")
+                                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
                     }.frame(width: 148, alignment: .leading)
                     ForEach(cameras, id: \.name) { camera in
                         candidate(camera, report: report)
