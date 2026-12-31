@@ -735,6 +735,59 @@ fn controlled_proposal_sees_later_service_rows_without_promoting_titles() {
 }
 
 #[test]
+fn intake_checks_reported_collection_counts_across_pages() {
+    use serde_json::json;
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    for (first, last, partial) in [
+        (json!({}), json!({}), false),
+        (json!({"numberMatched":2}), json!({}), false),
+        (json!({"numberMatched":3}), json!({}), true),
+        (json!({"numberMatched":3}), json!({"numberMatched":2}), true),
+        (json!({"numberMatched":1}), json!({}), true),
+        (json!({"numberMatched":-1}), json!({}), true),
+        (json!({}), json!({"numberReturned":2}), true),
+        (
+            json!({"numberReturned":1}),
+            json!({"numberMatched":2}),
+            false,
+        ),
+    ] {
+        let page = |id: &str, mut counts: serde_json::Value, links| {
+            counts["collections"] = json!([{"id":id}]);
+            counts["links"] = links;
+            ok(serde_json::to_vec(&counts).unwrap(), "application/json")
+        };
+        server.set_resource(
+            "/ogc/collections",
+            page(
+                "a",
+                first.clone(),
+                json!([{"rel":"next","href":"?offset=1"}]),
+            ),
+        );
+        server.set_resource(
+            "/ogc/collections?offset=1",
+            page("b", last.clone(), json!([])),
+        );
+        let report = super::intake::inspect_service(
+            &base,
+            None,
+            &AcquisitionLimits::default(),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!(
+            !report.incomplete.is_empty(),
+            partial,
+            "{first} then {last}"
+        );
+        assert_eq!(report.uninspected.len(), 2);
+        assert!(report.description.datasets.is_empty());
+    }
+}
+
+#[test]
 fn intake_lists_forty_and_only_registers_collection_31_after_review() {
     use super::intake::inspect_service;
     let server = FaultServer::start();

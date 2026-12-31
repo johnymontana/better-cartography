@@ -32,6 +32,13 @@ struct CatalogProposalCard: View {
                     Text("“\(proposal.text)”").font(.callout).foregroundStyle(.secondary).lineLimit(2)
                         .help(proposal.text)
                     Text(Self.areaLine(proposal)).font(.caption).foregroundStyle(.secondary)
+                    if let data = model.data {
+                        Text(data.status).font(.caption.bold())
+                        if data.requested.contains(.trails) {
+                            Text("Transportation can include roads alone. Check path coverage and access before publication.")
+                                .font(.caption)
+                        }
+                    }
                     if let comparison = proposal.naturalEarth {
                         Text(comparison.rationale).font(.caption).fixedSize(horizontal: false, vertical: true)
                         if let edition = comparison.selected?.edition {
@@ -79,6 +86,8 @@ struct CatalogProposalCard: View {
                 Text(CatalogText.inArea(c.estimates)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     .help(CatalogText.inArea(c.estimates))
             }
+            Text(model.descriptions[c.datasetId] ?? (c.releaseId + " · " + (c.detail ?? "Coverage and resolution unknown")))
+                .font(.caption).fixedSize(horizontal: false, vertical: true)
             Text(Self.licence(c)).font(.caption)
                 .foregroundStyle(c.licenceStatus == .known ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
             if c.datasetId.hasPrefix("hydrosheds.") {

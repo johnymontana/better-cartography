@@ -26,6 +26,7 @@ enum StudioMode: Int, CaseIterable {
 @MainActor
 final class StudioPresentation {
     let renderer = StudioMapRenderer()
+    var review: StudioProofSession?
     var mode: StudioMode = .workbench
     var switching = false
     var restoreTable = false
@@ -152,10 +153,25 @@ extension MapWindowController {
         }
         if destination == .proof {
             model.cancelArtworkExchange()
-            let proof = StudioReview(model: model, pageID: isLayoutVisible ? model.selectedPage?.id : nil,
-                                     canvasSize: model.document.state.canvasSize, renderer: studio.renderer)
+            let session = StudioProofSession(origin: old, pageID: isLayoutVisible ? model.selectedPage?.id : nil,
+                frame: isLayoutVisible ? model.selectedFrameItem?.id : nil,
+                layoutAvailable: isLayoutAvailable, mapSize: model.document.state.canvasSize)
+            session.plates.hidden = model.document.proof.plates.hidden
+            session.plates.overprint = model.document.proof.plates.overprint
+            studio.review = session
+            let proof = StudioReview(model: model, session: session, renderer: studio.renderer, close: { [weak self] in
+                guard let self, studio.review === session else { return }
+                switchStudio(to: session.origin)
+            }, create: { [weak self] paper, landscape in
+                guard let self, studio.review === session, isLayoutAvailable,
+                      switchStudio(to: .workbench) else { return }
+                showLayout()
+                guard isLayoutVisible else { return }
+                model.addPage(paper, landscape: landscape)
+            })
             center.showReview(NSHostingController(rootView: proof))
         } else {
+            studio.review = nil
             center.showReview(nil)
         }
         applyShellLayout()
