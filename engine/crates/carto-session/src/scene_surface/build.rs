@@ -15,6 +15,8 @@ use std::{
 
 mod folder;
 mod recovery;
+pub(super) use folder::PrivateOutput;
+pub(super) use recovery::directory as stage_directory;
 pub(crate) use recovery::recover_on_open;
 
 const TEST_WRITER: &str = "scene-private-trial/1";

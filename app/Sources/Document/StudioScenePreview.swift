@@ -231,7 +231,7 @@ struct StudioScenePreview: View {
                     Text("Heading \(camera.headingDeg.formatted())° · Depression \(camera.depressionDeg.formatted())° · Height \(camera.exaggeration.formatted())×")
                         .monospacedDigit()
                     StudioSavedViews(document: document, sceneID: scene.sceneId, camera: camera,
-                        currentCrop: preview.crop, showColors: preview.showColors, apply: apply)
+                        currentCrop: preview.crop, showColors: preview.showColors, readOnly: model.preventsEdits, apply: apply)
                         .disabled(preview.displayedRevision != revision || preview.control != nil)
                     DisclosureGroup("Camera settings", isExpanded: $detailed) {
                         SceneCameraEditor(camera: camera) { render($0) }

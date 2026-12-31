@@ -12,6 +12,7 @@ struct StudioSavedViews: View {
     let camera: SceneCamera
     var currentCrop: TerrainSceneExtent? = nil
     var showColors = true
+    var readOnly = false
     let apply: (SceneCamera, TerrainSceneExtent?, Bool) -> Void
 
     @State private var selectedID = ""
@@ -43,7 +44,7 @@ struct StudioSavedViews: View {
                         HStack {
                             Button("Recall") { recall(selected) }
                             Button("Update…") { begin(.update) }
-                                .disabled(selected.locked || document.isLocked)
+                                .disabled(selected.locked || readOnly || document.isLocked)
                             Menu("Manage") {
                                 Button("Rename…") { begin(.rename) }.disabled(selected.locked)
                                 Button("Duplicate…") { begin(.duplicate) }
@@ -53,14 +54,14 @@ struct StudioSavedViews: View {
                                     .disabled(selected.locked || !selected.canReset)
                                 Divider()
                                 Button(selected.locked ? "Unlock View…" : "Lock View…") { begin(.lock) }
-                            }.disabled(document.isLocked).fixedSize()
+                            }.disabled(readOnly || document.isLocked).fixedSize()
                         }
                     } else {
                         Text("The first saved view becomes the destination for Reset Camera.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                     Button(snapshot.views.isEmpty ? "Save View…" : "Save As New View…") { begin(.save) }
-                        .disabled(document.isLocked)
+                        .disabled(readOnly || document.isLocked)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(6)
         }

@@ -110,7 +110,7 @@ private struct SceneFeatureSheet: View {
                 }
             }
             .frame(height: 318)
-            .disabled(model.document.isLocked || catalog == nil)
+            .disabled(model.preventsEdits || catalog == nil)
             Text("Draft symbols use map colors at the scene scale. Complex styles, labels and line widths are simplified.")
                 .font(.callout).foregroundStyle(.secondary)
             if let error {
@@ -243,7 +243,7 @@ private struct SceneFeatureSheet: View {
         error = nil
         let changed = model.document.performScopedEngineEdit("Edit Scene Layers", expectedHistory: owner,
             onError: { error = TerrainEditorError.message($0) }) { engine, _ in
-            guard model.active, model.selection == sceneID, !model.document.isLocked,
+            guard model.active, model.selection == sceneID, !model.preventsEdits,
                   !owner.isClosed(), owner.incarnationId() == engine.documentLifecycleControl().incarnationId() else {
                 throw EngineError.Failed(message: "The document changed. Reopen Scene Layers.")
             }

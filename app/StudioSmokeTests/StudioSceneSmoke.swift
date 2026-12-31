@@ -164,6 +164,48 @@ extension StudioSmokeTests {
         undo.undo()
         XCTAssertEqual(try document.engine.sceneReferences(sceneId: id).users.count, 1)
 
+        // Verify the selected page profile survives a fork without granting
+        // rights for any external delivery on behalf of the author.
+        let engine = document.engine
+        let profiles = try engine.sceneProfiles(sceneId: id)
+        let draftProfile = StudioProfileDraft(catalog: profiles, views: try engine.sceneViews(sceneId: id).views,
+                                              owner: owner, id: nil)
+        draftProfile.reset("page")
+        XCTAssertEqual(draftProfile.settings.viewId, savedID)
+        XCTAssertEqual(draftProfile.settings.ppi, 300)
+        var pageID: String?
+        let applied = step {
+            document.performScopedEngineEdit("Review Guide Page", expectedHistory: owner,
+                onError: { XCTFail(String(describing: $0)) }) { engine, _ in
+                pageID = try engine.editSceneProfile(sceneId: id, edit: .create(name: "Guide Page", settings: draftProfile.settings),
+                                                      expectedRevision: profiles.revision)
+                return pageID != nil
+            }
+        }
+        XCTAssertTrue(applied)
+        let profile = try XCTUnwrap(pageID)
+        let revision = engine.revision()
+        let build = SceneBuildModel()
+        await build.run(.validate, engine: engine, scene: id, profile: profile, revision: revision)?.value
+        let checked = try XCTUnwrap(build.validation, build.message ?? "Expected current guide profile")
+        let privateFolder = sample.output.appending(path: "Private Test", directoryHint: .isDirectory)
+        await build.run(.build(privateFolder), engine: engine, scene: id, profile: profile, revision: revision)?.value
+        XCTAssertEqual(build.report?.fingerprint, checked.fingerprint)
+        let plan = try engine.sceneTransferPlan(sceneId: id, profileId: profile, expectedRevision: revision)
+        XCTAssertThrowsError(try engine.checkSceneTransfer(sceneId: id, profileId: profile,
+                                                           expectedRevision: revision, approval: plan.template))
+        let sourceID = engine.documentId()
+        let protected = sample.output.appending(path: "Protected.bcarto", directoryHint: .isDirectory)
+        let verified = try await Task.detached(priority: .userInitiated) {
+            try engine.saveProtectedSceneCopy(documentId: sourceID, expectedRevision: revision, destination: protected.path)
+        }.value
+        XCTAssertTrue(verified.verified)
+        XCTAssertEqual(verified.parentId, sourceID)
+        XCTAssertEqual(verified.sceneIds, [id])
+        XCTAssertEqual(verified.profiles, 1)
+        XCTAssertEqual(engine.documentId(), sourceID)
+        XCTAssertEqual(engine.revision(), revision)
+        let savedRevision = try XCTUnwrap(try engine.terrainScenes().scenes.first).revision
         let copy = sample.output.appending(path: "Tetons Scene.bcarto", directoryHint: .isDirectory)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             document.save(to: copy, ofType: "com.bettercartography.bcarto.project", for: .saveToOperation) { error in
@@ -184,7 +226,12 @@ extension StudioSmokeTests {
         XCTAssertEqual(restored.sceneId, created.sceneId)
         XCTAssertEqual(restored.layerId, created.layerId)
         XCTAssertEqual(restored.name, created.name)
-        XCTAssertEqual(restored.revision, authored.revision)
+        XCTAssertGreaterThanOrEqual(savedRevision, authored.revision)
+        XCTAssertEqual(restored.revision, savedRevision)
+        let reopenedProfile = try XCTUnwrap(try map.engine.sceneProfiles(sceneId: id).profiles.first)
+        XCTAssertEqual(reopenedProfile.profileId, profile)
+        XCTAssertFalse(reopenedProfile.stale)
+        XCTAssertEqual(reopenedProfile.fingerprint, checked.fingerprint)
         XCTAssertTrue(restored.sourceCurrent && !restored.usesLinkedFiles)
         let saved = try XCTUnwrap(try map.engine.sceneViews(sceneId: id).views.first { $0.isDefault })
         XCTAssertEqual(saved.viewId, savedID)

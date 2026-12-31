@@ -115,7 +115,9 @@ pub mod registry;
 mod render;
 mod scene_appearance;
 mod scene_build;
+mod scene_compat;
 mod scene_feature;
+mod scene_handoff;
 mod scene_links;
 mod scene_profile;
 mod scene_repair;
@@ -619,6 +621,8 @@ pub fn manifest() -> &'static [Capability] {
             scene_profile::ROWS,
             scene_view::ROWS,
             scene_transfer::ROWS,
+            scene_compat::ROWS,
+            scene_handoff::ROWS,
             tile::ROWS,
             view::ROWS,
             visibility::ROWS,

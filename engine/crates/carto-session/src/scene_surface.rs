@@ -171,6 +171,8 @@ fn datum(scene: &Scene) -> Result<Option<String>, SessionError> {
 }
 
 pub mod build;
+#[path = "scene_handoff.rs"]
+pub mod handoff;
 mod preview;
 mod refinement;
 pub use preview::{PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewPose, SceneFrame};
@@ -179,6 +181,7 @@ enum SurfaceTask {
     Inspect { inline: bool },
     Preview,
     Build { clip: Bbox, probe: bool },
+    Handoff { clip: Bbox },
 }
 
 struct Proof {
@@ -295,7 +298,7 @@ impl Session {
             ));
         };
         let crop = match &task {
-            SurfaceTask::Build { clip, .. } => *clip,
+            SurfaceTask::Build { clip, .. } | SurfaceTask::Handoff { clip } => *clip,
             _ => scene.crop,
         };
         let (window, stride) = lattice(&scene.surface.grid, crop, window)?;
@@ -304,7 +307,10 @@ impl Session {
         // coordinates, ring storage and transient SQL/GeoJSON work.
         // Private trials consume the registered terrain and appearance planes
         // only. Never fetch a vector layer omitted from this build.
-        let vectors = !matches!(task, SurfaceTask::Build { .. });
+        let vectors = !matches!(
+            task,
+            SurfaceTask::Build { .. } | SurfaceTask::Handoff { .. }
+        );
         let objects = if vectors && scene.features.iter().any(|f| f.visible && !f.suppressed) {
             16 * 1024 * 1024
         } else {
@@ -341,6 +347,11 @@ impl Session {
                 "Test terrain model and guide proof",
                 false,
             ),
+            SurfaceTask::Handoff { .. } => (
+                "terrain.scene.export_handoff",
+                "Export static scene copy",
+                false,
+            ),
             SurfaceTask::Build { probe: false, .. } => (
                 "terrain.scene.run_test_build",
                 "Build private scene test",
@@ -352,7 +363,10 @@ impl Session {
             .labelled(label)
             .for_layer(layer)
             .on_cancel(move || cancel.cancel());
-        spec.kind = if matches!(task, SurfaceTask::Build { .. }) {
+        spec.kind = if matches!(
+            task,
+            SurfaceTask::Build { .. } | SurfaceTask::Handoff { .. }
+        ) {
             JobKind::Export
         } else {
             JobKind::Terrain

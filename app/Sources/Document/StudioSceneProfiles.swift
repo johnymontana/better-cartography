@@ -200,7 +200,7 @@ struct StudioSceneProfiles: View {
                     }
                 }
             }
-        }.formStyle(.grouped).disabled(model.document.isLocked)
+        }.formStyle(.grouped).disabled(model.preventsEdits)
         HStack {
             if let selected = draft.selected {
                 Button("Delete…", role: .destructive) { deleting = true }
@@ -216,7 +216,7 @@ struct StudioSceneProfiles: View {
                     commit(.create(name: draft.name, settings: draft.settings), draft)
                 }
             }.disabled(draft.name.isEmpty || (draft.needsView && draft.settings.viewId == nil))
-        }.disabled(model.document.isLocked)
+        }.disabled(model.preventsEdits)
     }
 
     private func reload(_ id: String? = nil) {
@@ -252,7 +252,7 @@ struct StudioSceneProfiles: View {
         error = nil
         let changed = model.document.performScopedEngineEdit("Edit Scene Publishing Profile",
             expectedHistory: current.owner, onError: { error = TerrainEditorError.message($0) }) { engine, _ in
-            guard !model.document.isLocked, !current.owner.isClosed(),
+            guard !model.preventsEdits, !current.owner.isClosed(),
                   current.owner.incarnationId() == engine.documentLifecycleControl().incarnationId() else {
                 throw EngineError.Failed(message: "The document is locked or has been replaced.")
             }

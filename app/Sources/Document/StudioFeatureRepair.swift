@@ -95,7 +95,7 @@ private struct RepairSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(action == .suppress ? "Suppress" : "Accept Link") { accept() }
-                    .disabled(model.document.isLocked || checking || reviewed?.canApply != true)
+                    .disabled(model.preventsEdits || checking || reviewed?.canApply != true)
             }
         }
         .padding(22).frame(width: 510)
@@ -155,7 +155,7 @@ private struct RepairSheet: View {
         let choice = request
         let result = model.document.performScopedEngineEdit("Repair Scene Feature", expectedHistory: owner,
             onError: { self.error = TerrainEditorError.message($0) }) { engine, _ in
-                guard !model.document.isLocked, !owner.isClosed(),
+                guard !model.preventsEdits, !owner.isClosed(),
                       owner.incarnationId() == engine.documentLifecycleControl().incarnationId() else {
                     throw EngineError.Failed(message: "The document was replaced or locked.")
                 }

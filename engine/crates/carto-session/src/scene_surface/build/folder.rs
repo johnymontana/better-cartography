@@ -12,11 +12,12 @@ use std::{
     path::Path,
 };
 
+pub(super) const HANDOFF: [&str; 2] = ["scene.png", "losses.json"];
 const RECEIPT: &str = "receipt.json";
 pub(super) const ALLOWED: [&str; 3] = ["measurement.json", "probe.glb", "proof.png"];
 const BLOCK: usize = 64 * 1024;
 
-pub(super) struct PrivateOutput {
+pub(in crate::scene_surface) struct PrivateOutput {
     pub stage: PublicationStage,
     _lease: Option<recovery::Lease>,
 }
@@ -79,6 +80,39 @@ impl PrivateOutput {
         }
         file.sync_all().map_err(io)?;
         Ok(format!("{:x}", hash.finalize()))
+    }
+    /// The standalone fallback never stages a receipt, project or source.
+    /// Keep its exact file set separate from the private writer allowlist.
+    pub(in crate::scene_surface) fn store_handoff(
+        &self,
+        image: &[u8],
+        report: &[u8],
+        control: &TerrainReadControl,
+    ) -> Result<(), SessionError> {
+        let path = self.stage.candidate();
+        require_space(path, (image.len() + report.len()) as u64)?;
+        let mut block = vec![0; BLOCK];
+        for (name, bytes) in HANDOFF.into_iter().zip([image, report]) {
+            self.write(name, bytes, control)?;
+            let (mut file, len) = open(&path.join(name), bytes.len() as u64)?;
+            if len != bytes.len() as u64 {
+                return Err(problem("Incomplete static handoff."));
+            }
+            for part in bytes.chunks(BLOCK) {
+                control.check_cancelled()?;
+                file.read_exact(&mut block[..part.len()]).map_err(io)?;
+                if &block[..part.len()] != part {
+                    return Err(problem("The staged static handoff changed."));
+                }
+            }
+        }
+        if fs::read_dir(path).map_err(io)?.take(3).count() != HANDOFF.len() {
+            return Err(problem("Unexpected file in static handoff."));
+        }
+        File::open(path)
+            .and_then(|dir| dir.sync_all())
+            .map_err(io)?;
+        self.stage.verify_basis()
     }
     pub fn store(
         &self,

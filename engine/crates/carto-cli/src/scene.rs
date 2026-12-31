@@ -69,6 +69,13 @@ pub(crate) enum SceneAction {
         #[command(subcommand)]
         action: crate::scene_transfer::TransferAction,
     },
+    /// Check compatibility or recover a protected copy into a new package.
+    Compatibility {
+        #[command(subcommand)]
+        action: crate::scene_compat::CompatibilityAction,
+    },
+    /// Write a static scene alternative with a loss report.
+    Handoff(crate::scene_handoff::Handoff),
     /// Inspect tint, shading, local water layer options and warnings.
     GetAppearance {
         package: PathBuf,
@@ -304,6 +311,8 @@ pub(crate) fn run(action: SceneAction, events: bool) -> Result<()> {
         SceneAction::Profile { action } => return crate::scene_profile::run(action, events),
         SceneAction::Links { action } => return crate::scene_links::run(action, events),
         SceneAction::Transfer { action } => return crate::scene_transfer::run(action),
+        SceneAction::Compatibility { action } => return crate::scene_compat::run(action),
+        SceneAction::Handoff(args) => return crate::scene_handoff::run(args),
         SceneAction::View { action } => return crate::scene_view::run(action, events),
         SceneAction::GetAppearance { package, scene_id } => {
             let session = open_cli_session(&package)?;

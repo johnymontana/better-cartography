@@ -19,7 +19,7 @@ struct StudioSceneLinks: View {
             Button("Delete Scene…") { begin(.delete) }
         }
         .fixedSize()
-        .disabled(model.document.isLocked)
+        .disabled(model.preventsEdits)
         .alert("Couldn’t review scene", isPresented: Binding(
             get: { error != nil }, set: { if !$0 { error = nil } }
         )) { Button("Reload") { model.refresh() } } message: { Text(error ?? "") }
@@ -53,7 +53,7 @@ struct StudioSceneLinks: View {
             viewID == nil ? current.action.rawValue : "Unlock 3D View", expectedHistory: current.owner,
             onError: { current.error = TerrainEditorError.message($0) }
         ) { engine, _ in
-            guard !model.document.isLocked, !current.owner.isClosed(),
+            guard !model.preventsEdits, !current.owner.isClosed(),
                   current.owner.incarnationId() == engine.documentLifecycleControl().incarnationId() else {
                 throw EngineError.Failed(message: "This document is locked or has changed. Review the scene again.")
             }
