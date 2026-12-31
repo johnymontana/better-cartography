@@ -894,7 +894,8 @@ fn transfer_honors_http_date_throttle_across_reopen() {
             Fault::Status {
                 code: 429,
                 headers: vec![("Retry-After".into(), "Fri, 06 Nov 2099 08:49:37 GMT".into())],
-                body: Vec::new(),
+                // The error body exceeds the second 500-byte range.
+                body: vec![b'x'; 501],
             },
         ],
     );
@@ -926,6 +927,9 @@ fn transfer_honors_http_date_throttle_across_reopen() {
     assert!(!status.can_resume && status.delivery.is_none());
     let attempt = status.attempt.unwrap();
     assert_eq!(attempt.retry_after_unix, Some(4_097_638_177));
+    assert_eq!(attempt.usage.reserved_body_bytes, 1_000);
+    assert_eq!(attempt.usage.observed_body_bytes, 1_000);
+    assert_eq!(attempt.usage.peak_buffer_bytes, 500);
     assert_eq!(attempt.usage.checkpoint_bytes, 500);
     assert_eq!(attempt.usage.requests, 3);
     assert_eq!(server.requests().len(), 3);

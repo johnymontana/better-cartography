@@ -10,7 +10,8 @@
 //! - `range` asks for `bytes=start-end` (inclusive); a server that ignores
 //!   it answers 200 with the whole body, which the caller sees as such.
 //! - `limit` bounds the body: the write callback aborts past it
-//!   ([`HttpError::TooLarge`]), so a lying server cannot fill memory.
+//!   ([`HttpError::TooLarge`]). On 429 only, the bounded body prefix and
+//!   headers survive the abort to charge the request and observe backoff.
 //! - `timeout` is a deadline checked in the progress callback, which libcurl
 //!   calls while it waits for headers too, so a server that never answers
 //!   ends in [`HttpError::Timeout`]. The shim's own 30 s cap still applies.
@@ -306,11 +307,14 @@ unsafe extern "C" fn write(
             return 0;
         }
         let mut bytes = transfer.bytes.borrow_mut();
-        if len > transfer.limit.saturating_sub(bytes.len()) {
+        let accepted = len.min(transfer.limit.saturating_sub(bytes.len()));
+        bytes.extend_from_slice(unsafe {
+            std::slice::from_raw_parts(buffer.cast::<u8>(), accepted)
+        });
+        if accepted < len {
             transfer.exceeded.set(true);
             return 0;
         }
-        bytes.extend_from_slice(unsafe { std::slice::from_raw_parts(buffer.cast::<u8>(), len) });
         len
     }))
     .unwrap_or(0)
@@ -694,11 +698,15 @@ fn perform_with_auth(
         return Err(HttpError::Timeout);
     }
     if transfer.exceeded.get() {
-        return Err(HttpError::TooLarge {
-            limit: request.limit,
-        });
-    }
-    if result.status != 0 {
+        // An error page can exceed even a one-byte probe. Only our own
+        // body limit may interrupt a 429 and still preserve Retry-After.
+        const CURLE_WRITE_ERROR: c_int = 23;
+        if http_status != 429 || result.status != CURLE_WRITE_ERROR {
+            return Err(HttpError::TooLarge {
+                limit: request.limit,
+            });
+        }
+    } else if result.status != 0 {
         // CURLE_OPERATION_TIMEDOUT (28): the shim's own transfer cap.
         if result.status == 28 {
             return Err(HttpError::Timeout);
@@ -1006,6 +1014,29 @@ mod tests {
         let r = fetch(&get(&server.url("/missing")), &never).unwrap();
         assert_eq!(r.status, 404);
         assert_eq!(r.bytes, b"no such route");
+    }
+
+    #[test]
+    fn oversized_429_keeps_the_deadline_and_only_the_reserved_body() {
+        let server = FaultServer::start();
+        server.script(
+            "/busy",
+            vec![Fault::Status {
+                code: 429,
+                headers: vec![("Retry-After".into(), "240".into())],
+                body: b"try later".to_vec(),
+            }],
+        );
+        let url = server.url("/busy");
+        let request = HttpRequest {
+            range: Some((0, 0)),
+            limit: 1,
+            ..get(&url)
+        };
+        let reply = partial_hop(&request, &AtomicBool::new(false)).unwrap();
+        assert_eq!(reply.status, 429);
+        assert_eq!(reply.retry_after_seconds(), Some(240));
+        assert_eq!(reply.bytes, b"t");
     }
 
     #[test]
