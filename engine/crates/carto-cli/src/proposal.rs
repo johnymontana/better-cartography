@@ -21,6 +21,15 @@ pub struct ProposalArgs {
     /// Destination for the alternative treatment on a two-layout comparison.
     #[arg(long)]
     alternative: Option<PathBuf>,
+    /// Render a registered detail of a staged page into the three preview paths.
+    #[arg(long, requires_all = ["detail", "detail_scale", "alternative"])]
+    detail_page: Option<String>,
+    /// Output pixels from top left, X,Y,WIDTH,HEIGHT (up to 2048 per side).
+    #[arg(long, value_delimiter = ',', requires = "detail_page")]
+    detail: Vec<u32>,
+    /// Pixels per page point (0.125 to 64).
+    #[arg(long, requires = "detail_page")]
+    detail_scale: Option<f64>,
     /// Explicit layout choice for --decision apply.
     #[arg(long, value_parser=["A","B"])]
     variant: Option<String>,
@@ -69,7 +78,7 @@ pub fn run(args: ProposalArgs, events: bool) -> Result<()> {
             );
         }
         s.begin_proposal(spec.clone())?;
-        let preview = s.preview_proposal(
+        let mut preview = s.preview_proposal(
             &spec.operation_id,
             ProposalPreviewOptions {
                 width: 640,
@@ -77,6 +86,24 @@ pub fn run(args: ProposalArgs, events: bool) -> Result<()> {
                 extent: None,
             },
         )?;
+        if let Some(page) = &args.detail_page {
+            let rect = <[u32; 4]>::try_from(args.detail.as_slice())
+                .context("Supply --detail x,y,width,height")?;
+            let scale = args
+                .detail_scale
+                .context("Supply --detail-scale in pixels per point")?;
+            let owner = s.agent_document_control().incarnation_id().to_string();
+            let control = carto_session::terrain::TerrainReadControl::new(128 << 20)?;
+            let render = |variant| -> Result<Vec<u8>> {
+                Ok(
+                    s.capture_page_detail(&owner, s.revision(), &spec.operation_id, page, variant)?
+                        .render_png(rect, scale, &control)?,
+                )
+            };
+            preview.before_png = render("Original")?;
+            preview.after_png = render("A")?;
+            preview.alternative_png = Some(render("B")?);
+        }
         if let Some(image) = preview.alternative_png.as_ref() {
             let path = args
                 .alternative
@@ -203,6 +230,9 @@ mod tests {
                     spec: serde_json::to_string(&spec).unwrap(),
                     before: dir.path().join("before.png"),
                     after: dir.path().join("after.png"),
+                    detail_page: None,
+                    detail: Vec::new(),
+                    detail_scale: None,
                     variant: None,
                     alternative: None,
                     decision,
@@ -253,6 +283,9 @@ mod tests {
                     spec: file.to_string_lossy().into_owned(),
                     before: dir.path().join("before.png"),
                     after: dir.path().join("after.png"),
+                    detail_page: None,
+                    detail: Vec::new(),
+                    detail_scale: None,
                     variant: None,
                     alternative: None,
                     decision: Decision::Apply,

@@ -23,6 +23,7 @@ final class ExportRunner {
         case recovery(message: String, files: [URL], directory: URL?)
     }
 
+    var formHeight: CGFloat = 480
     var options: ExportOptions {
         didSet { if options.format == oldValue.format { options.remember() } }
     }
@@ -37,6 +38,8 @@ final class ExportRunner {
     var customExtent: ViewExtent
     /// The view, as the project stores it.
     private(set) var viewExtent: ViewExtent
+    let mapCRS: String
+    let mapRevision: UInt64
     /// Every layer's extent (`Engine.dataExtent`), or `nil` without data.
     private(set) var allLayersExtent: ViewExtent?
     private var allLayersLoading = false
@@ -67,6 +70,8 @@ final class ExportRunner {
     init(engine: Engine, documentName: String, directory: URL?, canvasSize: CGSize,
          preflight: @escaping @MainActor () throws -> Void) {
         self.engine = engine
+        mapRevision = engine.revision()
+        mapCRS = engine.crs()
         self.documentName = documentName
         self.directory = directory
         self.canvasSize = canvasSize
@@ -117,11 +122,64 @@ final class ExportRunner {
             : (Int(max(1, canvasSize.width.rounded())), Int(max(1, canvasSize.height.rounded())))
     }
 
-    /// Map units per pixel (or, for SVG, per point) of the export.
+    var scaleUnit: String {
+        if options.format.isRaster { return "px" }
+        return !usesBoundedExport && options.svgUnit == .px ? "CSS px" : "pt"
+    }
+
+    /// Nonphysical SVG preserves the viewBox dimensions in px or pt.
+    /// Only mm converts the 72 pt/in drawing to a different numeric size.
+    var canvasSVGSize: String {
+        func dimension(_ value: Int) -> String {
+            guard options.svgUnit == .mm else { return String(value) }
+            return (Double(value) * 25.4 / 72).formatted(.number.precision(.fractionLength(0...3)))
+        }
+        return "\(dimension(pageSize.width)) × \(dimension(pageSize.height)) \(options.svgUnit.rawValue)"
+    }
+
+    var scopeSummary: String {
+        if !terrainLayerID.isEmpty { return "Final color relief only. Other map layers and lettering are excluded." }
+        return "Map artwork shows committed displacement within the output bounds. For source coordinates, use File → Export Geographic Data or Export GPX. For PDF, export a Layout page."
+    }
+
+    /// Map units per raster pixel, CSS pixel or drawing point.
     var unitsPerPageUnit: Double? {
         guard let extent = exportExtent else { return nil }
+        if usesBoundedExport {
+            guard let layout else { return nil }
+            if options.format == .svg {
+                return (layout.extent.maxX - layout.extent.minX) / layout.pageWidthPoints
+            }
+            return layout.pixelWidthMapUnits
+        }
         let size = pageSize
         return ExportOptions.unitsPerPageUnit(extent: extent, width: size.width, height: size.height)
+    }
+
+    /// The fitted footprint includes the padding added to preserve aspect.
+    var outputBounds: ViewExtent? {
+        if usesBoundedExport { return layout?.extent }
+        guard let box = exportExtent, unitsPerPageUnit != nil else { return nil }
+        return fitViewExtent(extent: box, width: Double(pageSize.width), height: Double(pageSize.height))
+    }
+
+    var fidelity: String {
+        if !terrainLayerID.isEmpty {
+            switch options.format {
+            case .svg: return options.linkImages ? "Relief is a linked image. Keep it beside the SVG." : "Relief is an embedded image."
+            case .jpeg: return "Relief is flattened with lossy compression on an opaque background."
+            default: return "Relief is exported as pixels without elevation values."
+            }
+        }
+        switch options.format {
+        case .svg:
+            let text = options.outlineText ? "Text is converted to outlines." : "Editable text depends on matching fonts."
+            let images = options.linkImages ? "Keep linked images beside the SVG." : "Raster content stays embedded as pixels."
+            return text + " " + images
+        case .png: return "Style and lettering become pixels. PNG keeps transparency when selected."
+        case .tiff: return "Georeferenced pixels preserve placement. Features are flattened."
+        case .jpeg: return "Lossy compression flattens lettering and artwork onto an opaque background."
+        }
     }
 
     /// Why the options or the extent cannot be exported, or `nil`.
@@ -274,15 +332,27 @@ final class ExportRunner {
         host.dismiss(nil)
     }
 
+    // Committed edits (including undo) advance the revision. Bracket each
+    // immutable snapshot with this check. A failed check precedes any write.
+    nonisolated static func checkReview(_ engine: Engine, revision: UInt64) throws {
+        do { try engine.checkRevision(expected: revision) }
+        catch { throw EngineError.Failed(message: "The map changed. Please reopen Export to review the current revision.") }
+    }
+
     func run(to url: URL) {
         guard !isDismissed, !isRunning else { return }
         do {
             // The save panel can stay open while another editor changes.
             // No await may separate this preflight from metadata capture.
             try preflight()
+            try Self.checkReview(engine, revision: mapRevision)
             terrainLayers = engine.listLayers().filter { $0.kind == "terrain" }
             if hasTerrain { options.requirePhysicalSvg(canvasSize: canvasSize) }
+            let reviewedExtent = exportExtent
             let coordinates = try coordinatesForCapture()
+            guard reviewedExtent == exportExtent else {
+                throw EngineError.Failed(message: "The view changed. Review the updated bounds before exporting.")
+            }
             if let problem { phase = .editing(message: problem); return }
             if usesBoundedExport {
                 try runMap(to: url, context: coordinates.context, mode: coordinates.mode, extent: coordinates.extent)
@@ -314,6 +384,7 @@ final class ExportRunner {
                 size: options.engineSize, options: options.svgExportOptions(extent: extent),
                 terrainLayer: selected, control: control, context: context, mode: mode)
         }
+        try Self.checkReview(engine, revision: mapRevision)
         guard let (id, relay) = beginOperation(status: "Preparing Final relief and map…", control: control, describe: { done, total in
             done >= total ? "Finishing publication…" : "Exporting \(done) of \(total)"
         }) else { return }
@@ -356,12 +427,14 @@ final class ExportRunner {
             return done >= total ? "Finishing…" : "Writing strip \(strip) of \(total)"
         }) else { return }
         let engine = self.engine
+        let revision = mapRevision
         Task.detached(priority: .userInitiated) { [weak self] in
             let outcome: Result<([URL], [String]), Error>
             do {
                 // The scene is built under the engine's lock; the strips are
                 // drawn without it, so the canvas keeps drawing meanwhile.
                 let job = try engine.prepareRasterExportWithContext(options: rasterOptions, context: context, mode: mode)
+                try Self.checkReview(engine, revision: revision)
                 let warnings = engine.lastRenderWarnings()
                 let result = try job.run(path: url.path, listener: relay)
                 outcome = .success((result.files.map { URL(fileURLWithPath: $0) }, warnings))
@@ -379,6 +452,7 @@ final class ExportRunner {
             return done + 1 < total ? "Writing image \(done) of \(total - 2)" : "Writing the SVG…"
         }) else { return }
         let engine = self.engine
+        let revision = mapRevision
         let width = UInt32(max(1, canvasSize.width.rounded()))
         let height = UInt32(max(1, canvasSize.height.rounded()))
         Task.detached(priority: .userInitiated) { [weak self] in
@@ -387,6 +461,7 @@ final class ExportRunner {
                 // As for a raster: the scene and its labels are built under
                 // the engine's lock, the SVG is written without it.
                 let job = try engine.prepareSvgExportWithContext(width: width, height: height, options: svgOptions, context: context, mode: mode)
+                try Self.checkReview(engine, revision: revision)
                 let warnings = engine.lastRenderWarnings()
                 let result = try job.run(path: url.path, listener: relay)
                 let files = [result.svg] + result.images

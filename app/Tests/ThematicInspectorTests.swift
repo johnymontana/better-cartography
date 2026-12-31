@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import CartoAgent
 import CartoEngine
 import Foundation
 import Testing
@@ -30,6 +31,34 @@ struct ThematicInspectorTests {
         }
         document.state.selectedLayerIDs = [try #require(document.state.layers.first?.id)]
         return document
+    }
+
+    @Test func portablePreviewCanSupplyAKeyButOnlyStudioCanAuthorizeApply() async throws {
+        let document = try fixture(manualUndo: true)
+        defer { document.close() }
+        let model = ThematicInspectorModel(document: document)
+        model.draft.recipe.valueSql = "people"
+        model.draft.recipe.classes = 2
+        let spec = try JSONValue.parse(model.draft.payload())
+        let outcome = Outcome.decode(try document.engine.invoke(operationId: "style.thematic.preview",
+            argumentsJson: JSONValue.object(["layer_id": .string(model.layerID), "spec": spec]).jsonText,
+            expectedRevision: nil, idempotencyKey: nil))
+        guard case .success(_, let result, _) = outcome else {
+            Issue.record("Expected a portable classification preview")
+            return
+        }
+        let portable = try CatalogJSON.decode(ThematicReport.self, from: result.jsonText)
+        #expect(!portable.reconciles)
+        #expect(portable.members == nil)
+        #expect(!model.mayApply)
+        await model.preview()?.value
+        let studio = try #require(model.report)
+        #expect(studio.reconciles)
+        #expect(studio.legends.isEmpty)
+        #expect(studio.summary.counts == portable.summary.counts)
+        #expect(studio.classes.map(\.color) == portable.classes.map(\.color))
+        #expect(studio.zeroValues == 0 && portable.zeroValues == 0)
+        #expect(model.mayApply)
     }
 
     @Test func membersFollowTheReviewedBreaksAndARefusedDenominatorKeepsTheDraft() async throws {

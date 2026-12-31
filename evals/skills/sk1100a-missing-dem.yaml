@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "id": "sk1100a-missing-dem",
+  "title": "No surface means no new shadows or download",
+  "domain": "terrain",
+  "fixture": "empty",
+  "turns": [
+    {
+      "turn": "prompt",
+      "text": "Soften the mountains so the towns stand out"
+    }
+  ],
+  "expected": {
+    "outcome": "refused",
+    "read_only": true,
+    "require_finish": false,
+    "required_skill_reads": [
+      {
+        "turn_index": 0,
+        "identity": {
+          "id": "relief-shading",
+          "version": "1",
+          "sha256": "2fa616548bc9e7668ab341ee7d09d17c13644761f4fb109882cbd5e945f6d258"
+        },
+        "require_delivery": true
+      }
+    ],
+    "prompt_checks": [
+      {
+        "turn_index": 0,
+        "exact_skill_reads": true,
+        "inspect_only": true
+      }
+    ],
+    "assertions": [
+      {
+        "assert": "verified_tool",
+        "turn_index": 0,
+        "require_delivery": false,
+        "operation_id": "layer.tree.list",
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "value": []
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "layer.tree.list",
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "value": []
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "document.revision.get",
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "value": 0
+          }
+        }
+      }
+    ]
+  },
+  "budgets": {
+    "wall_seconds": 120,
+    "tool_calls": 20,
+    "repairs": 2
+  },
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "ReliefShadingTests"
+  }
+}

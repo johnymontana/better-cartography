@@ -1,4 +1,5 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import CartoAgent
 import CartoEngine
 import SwiftUI
 
@@ -10,13 +11,16 @@ struct JoinTableSheet: View {
     @State private var read = false
     @State private var copying = false
     private let layerID: String
+    private let approval: JoinTableApproval?
     @State private var revision: UInt64
 
-    init(document: MapDocument, layerID: String, file: URL) {
-        self.init(model: LocalIntakeModel(document: document, path: file, joinDestination: layerID), layerID: layerID)
+    init(document: MapDocument, layerID: String, file: URL, approval: JoinTableApproval? = nil) {
+        self.init(model: LocalIntakeModel(document: document, path: file, joinDestination: layerID),
+                  layerID: layerID, approval: approval)
     }
 
-    init(model: LocalIntakeModel, layerID: String) {
+    init(model: LocalIntakeModel, layerID: String, approval: JoinTableApproval? = nil) {
+        self.approval = approval
         self.layerID = layerID
         _revision = State(initialValue: model.document.engine.revision())
         _model = State(initialValue: model)
@@ -29,7 +33,11 @@ struct JoinTableSheet: View {
     }
 
     var body: some View {
-        if model.isTable && !copying {
+        // An assistant review is bound to the inspected key and a temporary
+        // CSV snapshot. Never save that path as a refreshable workbook mapping.
+        if let approval {
+            ReviewedCSVJoinSheet(document: model.document, approval: approval)
+        } else if model.isTable && !copying {
             workbook
         } else {
             TableCopySheet(document: model.document, layerID: layerID, file: model.path, owner: model.owner, revision: revision)
@@ -287,5 +295,109 @@ private struct TableCopySheet: View {
                 return true
             }
         if done { dismiss() }
+    }
+}
+
+/// This one-time join must go through JoinTableApproval, including the
+/// final check of the assistant request, current layer and key representation.
+private struct ReviewedCSVJoinSheet: View {
+    let document: MapDocument
+    let approval: JoinTableApproval
+    @Environment(\.dismiss) private var dismiss
+    @State private var fileColumns: [ColumnInfo] = []
+    @State private var fileKey = ""
+    @State private var selectedColumns: Set<String> = []
+    @State private var prefix = ""
+    @State private var loading = true
+    @State private var error: String?
+    @State private var summary: JoinSummary?
+
+    private var columnsToJoin: [String] {
+        fileColumns.map(\.name).filter { $0 != fileKey && selectedColumns.contains($0) }
+    }
+
+    private var compatible: Bool {
+        guard let field = fileColumns.first(where: { $0.name == fileKey }) else { return false }
+        return AttributeJoin.compatible(layer: approval.review.type, file: field.dataType, key: fileKey, csv: approval.snapshot.text)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Join “\(approval.displayName)”").font(.title2).lineLimit(1).truncationMode(.middle)
+            TableOperationScope(document: document, layerID: approval.review.layer, rows: Int64(approval.review.rows))
+            if let summary {
+                Label("Table joined", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                Text("\(summary.matched) matched layer rows\n\(summary.unmatchedLayerRows) unmatched layer rows\n\(summary.unmatchedOtherRows) unmatched file rows")
+                Text("\(summary.unconvertibleKeys) file keys could not be converted to the layer key’s type.")
+                Text("Unmatched layer rows have NULL values. Undo removes the joined columns.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if !approval.current(document) {
+                Text("The layer or request changed. Inspect the layer again.")
+            } else if loading {
+                ProgressView("Reading table columns…")
+            } else {
+                Form {
+                    LabeledContent("Layer key", value: "\(approval.review.key) · \(approval.review.type)")
+                    Picker("File key", selection: $fileKey) {
+                        Text("Choose a key").tag("")
+                        ForEach(fileColumns, id: \.name) { Text("\($0.name) · \($0.dataType)").tag($0.name) }
+                    }
+                    TextField("Prefix", text: $prefix, prompt: Text("Automatic for colliding names"))
+                }
+                Text("Columns to add").font(.headline)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(fileColumns.filter { $0.name != fileKey }, id: \.name) { column in
+                            Toggle("\(column.name) · \(column.dataType)", isOn: Binding(
+                                get: { selectedColumns.contains(column.name) },
+                                set: { if $0 { selectedColumns.insert(column.name) } else { selectedColumns.remove(column.name) } }
+                            ))
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(minHeight: 80, maxHeight: 180)
+                Text(compatible
+                     ? "Each file key must be unique. One row may match several features. Missing matches stay NULL."
+                     : "Choose a compatible file key. Keep text identifiers and leading zeros intact. Mixed, rounded or ambiguous values cannot be converted safely.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
+            HStack {
+                Spacer()
+                if summary != nil {
+                    Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                } else {
+                    Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button("Join Table") { join() }.keyboardShortcut(.defaultAction)
+                        .disabled(loading || fileKey.isEmpty || columnsToJoin.isEmpty || !compatible || !approval.current(document))
+                }
+            }
+        }
+        .padding(20).frame(width: 500)
+        .task {
+            let engine = document.engine
+            let snapshot = approval.snapshot
+            let worker = Task.detached { try engine.tableColumns(path: snapshot.url.path) }
+            let result = await withTaskCancellationHandler { await worker.result } onCancel: { worker.cancel() }
+            guard !Task.isCancelled else { return }
+            loading = false
+            switch result {
+            case let .success(columns):
+                fileColumns = columns
+                fileKey = columns.first { $0.name == approval.review.key }?.name ?? ""
+                selectedColumns = Set(columns.map(\.name))
+            case let .failure(failure): error = tableErrorMessage(failure)
+            }
+        }
+    }
+
+    private func join() {
+        let prefix = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+        error = nil
+        summary = approval.apply(document, key: approval.review.key, fileKey: fileKey, columns: columnsToJoin,
+                                 prefix: prefix.isEmpty ? nil : prefix) { error = tableErrorMessage($0) }
+        if summary == nil && error == nil {
+            error = "The selected layer, its keys or this request changed. Inspect the layer again."
+        }
     }
 }

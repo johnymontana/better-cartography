@@ -251,7 +251,11 @@ struct SQLTextView: NSViewRepresentable {
             coordinator?.appearanceChanged()
         }
 
-        let scroll = NSScrollView()
+        let scroll = ExpressionScrollView()
+        scroll.restoreBorder = { [weak coordinator = context.coordinator, weak textView] in
+            guard let textView else { return }
+            coordinator?.drawBorder(focused: textView.window?.firstResponder === textView)
+        }
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = !singleLine
         scroll.autohidesScrollers = true
@@ -735,5 +739,17 @@ private struct CompletionList: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(candidate.spokenDescription)
         .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
+    }
+}
+
+/// AppKit may replace the scroll view's backing layer *after* the text
+/// view's appearance callback. Repair the newly installed layer before
+/// drawing, without moving first responder or touching the field editor.
+private final class ExpressionScrollView: NSScrollView {
+    var restoreBorder: (() -> Void)?
+
+    override func viewWillDraw() {
+        super.viewWillDraw()
+        if let layer, layer.borderWidth == 0 { restoreBorder?() }
     }
 }
