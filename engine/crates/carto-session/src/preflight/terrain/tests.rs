@@ -195,3 +195,95 @@ fn missing_terrain_is_a_finding_and_existing_print_errors_remain() {
     );
     assert_eq!(s.project(), &before);
 }
+
+#[test]
+fn terrain_draft_preserves_pdf_effect_diagnostics_without_enabling_export() {
+    use serde_json::json;
+    let (_dir, mut s, frame, _) = fixture();
+    s.set_page(
+        &frame.page_id,
+        serde_json::from_value(json!({"bleed_pt":12})).unwrap(),
+    )
+    .unwrap();
+    let rect = s
+        .add_rect(
+            &frame.page_id,
+            serde_json::from_value(json!({"at_pt":[16,18],"size_pt":[24,20],"fill":"#221144"}))
+                .unwrap(),
+        )
+        .unwrap();
+    s.art_effect_add(
+        &rect.node.id.to_string(),
+        crate::EffectSpec::new(crate::EffectKindName::DropShadow),
+    )
+    .unwrap();
+    let mut preset = carto_core::print_preset::ExportPreset::templates()["Multipage PDF"].clone();
+    preset.dpi = Some(300.);
+    preset.bleed = true;
+    let checked = s
+        .capture_print_inspection("", Some(preset.clone()))
+        .unwrap()
+        .inspect()
+        .unwrap();
+    let delivery = s.finish_print_inspection(checked).unwrap();
+    let layout = s
+        .preflight_snapshot()
+        .run(&delivery.preflight.request)
+        .unwrap();
+    for report in [&delivery.preflight, &layout] {
+        let effect = finding(report, FindingCode::RasterEffect);
+        assert_eq!(effect.severity, FindingSeverity::Note);
+        assert_eq!(effect.evidence["dpi"], 300.);
+        assert_eq!(effect.evidence["include_bleed"], true);
+        assert_eq!(
+            finding(report, FindingCode::TerrainPpi).severity,
+            FindingSeverity::Warning
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.evidence["reason"] == "terrain_frame_preview_only"
+                    && f.severity == FindingSeverity::Error)
+        );
+    }
+    assert!(s.prepare_reviewed_draft(preset, Some(&delivery)).is_err());
+    assert!(
+        carto_render::page::compile_page(
+            &s.project,
+            s.db.as_ref(),
+            s.project.pages[0].id,
+            &Default::default(),
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn terrain_draft_and_labeled_plan_inset_keep_both_missing_source_findings() {
+    let (_dir, mut s, frame, _) = fixture();
+    s.project.crs = Crs::Epsg { code: 2056 };
+    let plan = serde_json::from_value(serde_json::json!({
+        "at_pt":[250.,400.],"size_pt":[120.,80.],
+        "center":[2_600_050.,1_199_910.],"scale_denominator":2000.
+    }))
+    .unwrap();
+    s.add_frame(&frame.page_id, plan).unwrap();
+    let layer = s.scene_features(&frame.scene_id).unwrap().features[0]
+        .layer
+        .to_string();
+    s.set_style_json(
+        &layer,
+        r#"{"rules":[{"name":"Places","symbol":{"layers":[{"type":"label","text":{"sql":"code"}}]}}]}"#,
+    ).unwrap();
+    s.db = None;
+    let report = s.preflight_snapshot().run(&request()).unwrap();
+    assert_eq!(
+        finding(&report, FindingCode::Label).evidence["reason"],
+        "map_data_unavailable"
+    );
+    assert_eq!(
+        finding(&report, FindingCode::TerrainSource).severity,
+        FindingSeverity::Error
+    );
+}

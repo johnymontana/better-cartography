@@ -576,7 +576,7 @@ impl Session {
         scene.offline = true;
         let include_bleed = request.include_bleed;
         let compile = carto_render::page::PageCompileOptions { include_bleed };
-        let dl = carto_render::page::compile_page_with(
+        let dl = carto_render::page::compile_page_for_preflight(
             &self.project,
             database,
             page.id,
