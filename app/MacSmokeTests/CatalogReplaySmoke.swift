@@ -22,6 +22,7 @@ private struct ReplayClient: CatalogEngineClient, CatalogAcquisitionLauncher {
     func catalogDescribeService(url: String, control: ServiceDescribeControl) throws -> String { throw refusal }
     func catalogSetServiceLicence(requestJson: String) throws -> String { throw refusal }
     func catalogStacSearch(requestJson: String, control: ServiceDescribeControl) throws -> String { throw refusal }
+    func catalogSceneRead(requestJson: String, control: ServiceDescribeControl) throws -> String { throw refusal }
 }
 
 @MainActor

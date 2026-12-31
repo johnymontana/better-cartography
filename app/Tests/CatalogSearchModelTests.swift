@@ -12,12 +12,17 @@ final class RecordingCatalogClient: CatalogEngineClient {
     private let recorded = Mutex<[Call]>([])
     private let failPlans: Bool
     private let sceneReply: String?
+    private let pixelReply: (@Sendable (CatalogSceneRead) throws -> String)?
+    private let pixels = Mutex<[CatalogSceneRead]>([])
+    var pixelRequests: [CatalogSceneRead] { pixels.withLock { $0 } }
     private let planProfile: String?
     init(engine: Engine = Engine(), failPlans: Bool = false, sceneReply: String? = nil,
-         planProfile: String? = nil, sceneResponse: String? = nil) {
+         planProfile: String? = nil, sceneResponse: String? = nil,
+         pixelReply: (@Sendable (CatalogSceneRead) throws -> String)? = nil) {
         self.engine = engine
         self.failPlans = failPlans
         self.sceneReply = sceneReply ?? sceneResponse
+        self.pixelReply = pixelReply
         self.planProfile = planProfile
     }
     var calls: [Call] { recorded.withLock { $0 } }
@@ -54,6 +59,12 @@ final class RecordingCatalogClient: CatalogEngineClient {
         // Return even after cancellation to exercise stale reply rejection.
         if let sceneReply { return sceneReply }
         return try engine.catalogStacSearch(requestJson: requestJson, control: control)
+    }
+    func catalogSceneRead(requestJson: String, control: ServiceDescribeControl) throws -> String {
+        let request = try CatalogJSON.decode(CatalogSceneRead.self, from: requestJson)
+        pixels.withLock { $0.append(request) }
+        guard let pixelReply else { throw EngineError.Failed(message: "Unexpected pixel read.") }
+        return try pixelReply(request)
     }
 }
 

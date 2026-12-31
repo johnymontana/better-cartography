@@ -527,6 +527,12 @@ struct CatalogStacTests {
         #expect(model.add(approvedPlan: wrongScenes) == nil)
         #expect(launcher.planIds.isEmpty)
 
+        model.findScenes()
+        model.cancelSceneSearch()
+        await model.settle()
+        #expect(!model.canAdd && model.add(approvedPlan: reviewed) == nil)
+        #expect(launcher.approvedPayers.isEmpty && client.pixelRequests.isEmpty)
+
         model.chooseArea(.typedBounds(bounds: .init(west: -105.3, south: 40, east: -105.29, north: 40.01)))
         #expect(model.add(approvedPlan: reviewed) == nil)
         await model.settle()
@@ -546,6 +552,63 @@ struct CatalogStacTests {
         #expect(document.engine.jobList().isEmpty && document.engine.revision() == revision)
     }
 
+    @Test func cancelledSceneRefreshRequiresReviewBeforeAdd() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let reply = #"""
+        {"search_id":"summer","dataset_id":"stac.sentinel-2-c1-l2a-a7f9cdcd","requests":1,
+         "candidates":[{"item_id":"first"},{"item_id":"second"},{"item_id":"unusable","problem":"missing red"}]}
+        """#
+        let client = RecordingCatalogClient(engine: document.engine, sceneReply: reply)
+        let launcher = RecordingLauncher()
+        let model = CatalogSearchModel(document: document, client: client, launcher: launcher)
+        model.select(CatalogStac.sentinelC1ID)
+        model.chooseTypedBounds(.init(west: -105.3, south: 40, east: -105.28, north: 40.02))
+        await model.settle()
+        model.findScenes()
+        await model.settle()
+        model.setScenes(["second", "first"])
+        await model.settle()
+        let offer = try #require(model.offer())
+        #expect(model.isCurrent(offer))
+
+        // The recording client returns a result even after cancellation.
+        model.findScenes()
+        #expect(model.planJSON == nil && !model.canAdd)
+        model.cancelSceneSearch()
+        #expect(model.confirm(offer) == nil && model.add() == nil)
+        await model.settle()
+        #expect(model.sceneSearch == nil && model.planJSON == nil)
+        #expect(model.addDisabledReason?.contains("Find Scenes") == true)
+        model.setPriority(.newest)
+        await model.settle()
+        #expect(!model.canAdd && model.add() == nil && model.offer() == nil)
+
+        let other = CatalogSearchModel(document: document, client: client, launcher: RecordingLauncher())
+        other.select("natural-earth.ne_110m_admin_0_countries")
+        await other.settle()
+        let job = try #require(other.add())
+        guard case .dataset(let input) = document.studioActivity.review(for: job) else {
+            Issue.record("Missing Activity review")
+            return
+        }
+        model.review(input)
+        await model.settle()
+        model.restoreDraft()
+        await model.settle()
+        #expect(model.selectedDatasetId == CatalogStac.sentinelC1ID)
+        #expect(!model.canAdd && model.add() == nil && model.sceneSearch == nil)
+
+        // A fresh result can restore only usable IDs, in the user's order.
+        model.setScenes(["second", "unusable", "missing", "first"])
+        model.findScenes()
+        await model.settle()
+        #expect(model.imagery.scenes == ["second", "first"])
+        #expect(model.plan?.serviceOptions?.imagery?.scenes == ["second", "first"])
+        #expect(model.canAdd && !model.isCurrent(offer))
+        #expect(launcher.planIds.isEmpty && document.engine.jobList().isEmpty)
+    }
+
     @Test func sceneReviewRejectsLateSearchesAndStalePixelApprovals() async throws {
         let document = MapDocument()
         defer { document.close() }
@@ -556,7 +619,7 @@ struct CatalogStacTests {
         let client = RecordingCatalogClient(engine: document.engine, sceneReply: reply)
         let launcher = RecordingLauncher()
         let model = CatalogSearchModel(document: document, client: client, launcher: launcher)
-        model.select("stac.sentinel-2-c1-l2a-a7f9cdcd")
+        model.select(CatalogStac.sentinelC1ID)
         model.chooseArea(.typedBounds(bounds: .init(west: -110.85, south: 43.7, east: -110.75, north: 43.8)))
         await model.settle()
         #expect(!client.calls.contains { if case .stac = $0 { true } else { false } })

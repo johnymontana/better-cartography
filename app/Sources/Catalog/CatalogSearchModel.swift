@@ -620,6 +620,13 @@ final class CatalogSearchModel {
         return document.catalogJobs.notice(for: plan)
     }
 
+    // Keep checked IDs in mosaic order while refreshing, but do not let a
+    // cancelled or failed search turn a hidden selection back into an Add.
+    // A restored transfer can have explicit IDs without a picker search.
+    private var needsSceneReview: Bool {
+        sceneRevision != nil && sceneSearch == nil && !imagery.scenes.isEmpty
+    }
+
     var canAdd: Bool {
         if choosingACS, selectedDatasetId != acs.request.boundaryId || acs.loading || acs.preview != nil { return false }
         if comparingCensus, censusReview?.choices.contains(where: { $0.datasetId == selectedDatasetId }) != true {
@@ -630,7 +637,7 @@ final class CatalogSearchModel {
         // the reviewed evidence. Wait for the resulting plan before Add.
         guard collection != .projectFolder, !document.isLocked, !needsProductReview,
               let plan, plan.datasetId == selectedDatasetId, planJSON != nil,
-              planError == nil, !isPlanning, !isSearchingScenes, sceneRead == nil,
+              planError == nil, !isPlanning, !isSearchingScenes, !needsSceneReview, sceneRead == nil,
               plan.acquirable, plan.blockers.isEmpty else { return false }
         if plan.providerId == "osm", confirmedOSMPlan != plan.planId { return false }
         return terrainReviewReason(plan) == nil && launcher.availability == .available && transferNotice == nil
@@ -643,6 +650,7 @@ final class CatalogSearchModel {
         if document.isLocked { return "Unlock this map before adding data." }
         if isPlanning { return "Updating the plan for your inputs…" }
         if isSearchingScenes || sceneRead != nil { return "Finish or cancel the scene review before Add." }
+        if needsSceneReview { return "Use Find Scenes to review the selected scenes again, or clear the selection." }
         if let earthReviewReason { return earthReviewReason }
         if let planError { return planError }
         if needsProductReview { return "Find products and resolve conflicts before adding this release." }
@@ -1275,7 +1283,8 @@ final class CatalogSearchModel {
 
     private func reviewInputs(dataset: String?, area: CatalogAreaKind, jobID: String? = nil) -> Review {
         Review(jobID: jobID, dataset: dataset, area: area, name: layerName,
-               clip: clip, rule: areaRule, imagery: imagery, ogc: ogcImagery,
+               clip: clip, rule: areaRule, imagery: imagery,
+               pendingSceneRevision: needsSceneReview ? sceneRevision : nil, ogc: ogcImagery,
                collection: collection, query: query, category: categoryWords,
                filters: filters, manualCollection: manualCollection,
                terrain: terrainPreferences, earth: earth, overture: overture,
@@ -1292,6 +1301,7 @@ final class CatalogSearchModel {
         let clip: Bool
         let rule: CatalogAreaRule
         let imagery: CatalogImageryRequest
+        let pendingSceneRevision: UInt64?
         let ogc: CatalogOgcImageryRequest
         let collection: CatalogCollection
         let query: String
@@ -1398,6 +1408,8 @@ final class CatalogSearchModel {
         invalidateScenes()
         sceneNotice = nil
         imagery = inputs.imagery
+        // Restoring a draft must not approve a cancelled scene refresh.
+        sceneRevision = inputs.pendingSceneRevision
         ogcImagery = inputs.ogc
         surveyChoice = inputs.survey
         overture = inputs.overture
@@ -1542,12 +1554,12 @@ final class CatalogSearchModel {
         pixelControl = control
         sceneRead = request
         sceneSearchError = nil
-        let engine = document.engine
+        let client = client
         track { [weak self] in
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
                     let json = try CatalogJSON.encodeText(request)
-                    let text = try engine.catalogSceneRead(requestJson: json, control: control)
+                    let text = try client.catalogSceneRead(requestJson: json, control: control)
                     return try CatalogJSON.decode(CatalogSceneReadResult.self, from: text)
                 }.value
                 guard let self, self.pixelControl === control else { return }
@@ -1592,7 +1604,16 @@ final class CatalogSearchModel {
         sceneRevision = document.engine.revision()
         sceneSequence &+= 1
         sceneSearch = nil
+        scenePreviews.removeAll()
         sceneNotice = nil
+        endReview()
+        if needsSceneReview {
+            planSequence &+= 1
+            plan = nil
+            planJSON = nil
+            planError = nil
+            isPlanning = false
+        }
         let sequence = sceneSequence
         isSearchingScenes = true
         sceneSearchError = nil
@@ -1615,12 +1636,10 @@ final class CatalogSearchModel {
                     self.sceneSearchError = "The scenes belong to another source. Search again."
                     return
                 }
-                self.scenePreviews.removeAll()
                 self.sceneSearch = search
                 if !self.imagery.scenes.isEmpty {
-                    self.imagery.scenes = self.imagery.scenes.filter { id in
-                        search.candidates.contains { $0.itemId == id && $0.problem == nil }
-                    }
+                    let usable = Set(search.candidates.lazy.filter { $0.problem == nil }.map(\.itemId))
+                    self.imagery.scenes.removeAll { !usable.contains($0) }
                     self.replan()
                 }
             case .failure(let error):
