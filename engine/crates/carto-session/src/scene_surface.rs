@@ -170,6 +170,7 @@ fn datum(scene: &Scene) -> Result<Option<String>, SessionError> {
     }
 }
 
+pub mod build;
 mod preview;
 mod refinement;
 pub use preview::{PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewPose, SceneFrame};
@@ -177,6 +178,7 @@ pub use preview::{PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewPose, SceneFrame};
 enum SurfaceTask {
     Inspect { inline: bool },
     Preview,
+    Build { clip: Bbox },
 }
 
 struct Proof {
@@ -292,11 +294,18 @@ impl Session {
                 "Restore the scene's terrain layer first.",
             ));
         };
-        let (window, stride) = lattice(&scene.surface.grid, scene.crop, window)?;
+        let crop = match &task {
+            SurfaceTask::Build { clip } => *clip,
+            _ => scene.crop,
+        };
+        let (window, stride) = lattice(&scene.surface.grid, crop, window)?;
         let bytes = crate::terrain_render::snapshot_bytes(document, document, &[])?;
         // The selected paths are capped at 65,536 vertices. Include projected
         // coordinates, ring storage and transient SQL/GeoJSON work.
-        let objects = if scene.features.iter().any(|f| f.visible && !f.suppressed) {
+        // Private trials consume the registered terrain and appearance planes
+        // only. Never fetch a vector layer omitted from this build.
+        let vectors = !matches!(task, SurfaceTask::Build { .. });
+        let objects = if vectors && scene.features.iter().any(|f| f.visible && !f.suppressed) {
             16 * 1024 * 1024
         } else {
             0
@@ -313,7 +322,11 @@ impl Session {
         }
         let datum = datum(scene)?;
         let appearance = self.capture_scene_appearance(scene, document)?;
-        let features = self.capture_scene_features(scene)?;
+        let features = if vectors {
+            self.capture_scene_features(scene)?
+        } else {
+            None
+        };
         self.terrain_assets.require(&document.managed_files)?;
         let lease = self.terrain_read_guard()?.register(&control)?;
         let cancel = control.clone();
@@ -323,13 +336,22 @@ impl Session {
                 "Inspect scene coverage",
                 inline,
             ),
+            SurfaceTask::Build { .. } => (
+                "terrain.scene.run_test_build",
+                "Build private scene test",
+                false,
+            ),
             SurfaceTask::Preview => ("terrain.scene.preview", "Preview terrain scene", true),
         };
         let mut spec = JobSpec::import(operation, request)
             .labelled(label)
             .for_layer(layer)
             .on_cancel(move || cancel.cancel());
-        spec.kind = JobKind::Terrain;
+        spec.kind = if matches!(task, SurfaceTask::Build { .. }) {
+            JobKind::Export
+        } else {
+            JobKind::Terrain
+        };
         spec.inline = inline;
         let job =
             match self.register_job_with_read_cancellation(spec, control.cancellation_token())? {

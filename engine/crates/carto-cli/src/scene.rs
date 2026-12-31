@@ -19,6 +19,20 @@ pub(crate) enum SceneAction {
         #[command(subcommand)]
         action: crate::scene_repair::RepairAction,
     },
+    /// Check a profile. With --output create a NEW private test folder, never a production export.
+    TestBuild {
+        package: PathBuf,
+        #[arg(long)]
+        scene_id: String,
+        #[arg(long)]
+        profile_id: String,
+        #[arg(long)]
+        expected_revision: u64,
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
+    /// Check the lengths and SHA-256 of a private test build.
+    VerifyBuild { folder: PathBuf },
     /// Review terrain dependencies, duplicate and safely remove scenes and views.
     Links {
         #[command(subcommand)]
@@ -144,6 +158,37 @@ fn parse_window(text: &str) -> Result<carto_session::scene_surface::SceneWindow,
 
 pub(crate) fn run(action: SceneAction, events: bool) -> Result<()> {
     let session = match action {
+        SceneAction::TestBuild {
+            package,
+            scene_id,
+            profile_id,
+            expected_revision,
+            output,
+        } => {
+            let session = open_cli_session(&package)?;
+            if let Some(path) = output {
+                let control = carto_session::terrain::TerrainReadControl::new(128 << 20)?;
+                let capture = session.capture_scene_build(
+                    &scene_id,
+                    &profile_id,
+                    expected_revision,
+                    control,
+                )?;
+                let prepared = capture.prepare(&path)?;
+                let receipt = session.finish_scene_build(prepared)?.publish()?;
+                println!("{}", serde_json::to_string_pretty(&receipt)?);
+            } else {
+                let validation =
+                    session.validate_scene_build(&scene_id, &profile_id, expected_revision)?;
+                println!("{}", serde_json::to_string_pretty(&validation)?);
+            }
+            return Ok(());
+        }
+        SceneAction::VerifyBuild { folder } => {
+            let receipt = carto_session::scene_surface::build::verify_scene_build(&folder)?;
+            println!("{}", serde_json::to_string_pretty(&receipt)?);
+            return Ok(());
+        }
         SceneAction::Preview {
             package,
             scene_id,
