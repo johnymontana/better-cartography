@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import Foundation
+import Synchronization
 
 public enum ToolCatalogError: Error, Equatable {
     /// Two rows (or a row and a control tool) would get this tool name, so a call could
@@ -8,6 +9,68 @@ public enum ToolCatalogError: Error, Equatable {
     /// The engine could not describe a row its manifest lists, or described it without a
     /// parsable `argument_schema` object.
     case unknownOperation(String)
+}
+
+/// The exact inputs to SchemaBridge.generationSchema(argumentSchema:row:).
+/// Swift strings compare canonically equivalent Unicode as equal, even when the
+/// SDK would see different bytes. Keep the argument order and original text.
+struct ToolSchemaInput: Equatable, Sendable {
+    let id: Data
+    let description: Data
+    private let summary: Data
+    private let arguments: [Data]
+
+    init(row: CapabilityRow, description: String) {
+        id = Data(row.id.utf8)
+        self.description = Data(description.utf8)
+        summary = Data(row.summary.utf8)
+        arguments = row.arguments.map { Data($0.name.utf8) }
+    }
+
+    var sourceBytes: Int {
+        arguments.reduce(id.count + description.count + summary.count) { $0 + $1.count }
+    }
+}
+
+/// Repeated Assistant runs would otherwise decode the same large Catalog
+/// definitions and compile every SDK schema again. Only immutable schemas
+/// are reusable. The host still describes every permitted row on every run.
+private final class CachedToolSchema: Sendable {
+    private let input: ToolSchemaInput
+    private let bridged: BridgedSchema
+
+    private init(input: ToolSchemaInput, bridged: BridgedSchema) {
+        self.input = input
+        self.bridged = bridged
+    }
+
+    // One slot per operation. NSCache may evict under memory pressure. Cost
+    // measures source bytes, not the size of the SDK's compiled representation.
+    private static let entries: Mutex<NSCache<NSData, CachedToolSchema>> = {
+        let cache = NSCache<NSData, CachedToolSchema>()
+        cache.countLimit = 1_024
+        cache.totalCostLimit = 32 * 1_024 * 1_024
+        return Mutex(cache)
+    }()
+
+    static func resolve(row: CapabilityRow, description: String) throws -> BridgedSchema {
+        let input = ToolSchemaInput(row: row, description: description)
+        if let hit = entries.withLock({ $0.object(forKey: input.id as NSData) }), hit.input == input {
+            return hit.bridged
+        }
+
+        // Decode and compile outside the lock. Concurrent misses can build
+        // independently. A missing or malformed description always fails (#564).
+        guard let schema = (try? JSONDecoder().decode(JSONValue.self, from: input.description))?["argument_schema"],
+              case .object = schema else {
+            throw ToolCatalogError.unknownOperation(row.id)
+        }
+        let bridged = try SchemaBridge.generationSchema(argumentSchema: schema, row: row)
+        let entry = CachedToolSchema(input: input, bridged: bridged)
+        let cost = input.sourceBytes
+        entries.withLock { $0.setObject(entry, forKey: input.id as NSData, cost: cost) }
+        return bridged
+    }
 }
 
 /// One `ManifestTool` per manifest row (#502), unavailable and host-only rows included,
@@ -35,13 +98,7 @@ public struct ToolCatalog: Sendable {
             } catch {
                 throw ToolCatalogError.unknownOperation(row.id)
             }
-            // A description without an `argument_schema` object is an engine bug: say so,
-            // never bridge it as a row without arguments (#564).
-            guard let schema = (try? JSONValue.parse(description))?["argument_schema"], case .object = schema else {
-                throw ToolCatalogError.unknownOperation(row.id)
-            }
-            // Never refused for its shape: the last fallback is every argument as JSON text.
-            let bridged = try SchemaBridge.generationSchema(argumentSchema: schema, row: row)
+            let bridged = try CachedToolSchema.resolve(row: row, description: description)
             fallbacks += bridged.fallbacks.map { (row.id, $0.argument, $0.reason) }
             tools[name] = ManifestTool(row: row, bridged: bridged, invoker: invoker, turn: turn)
             names.append(name)

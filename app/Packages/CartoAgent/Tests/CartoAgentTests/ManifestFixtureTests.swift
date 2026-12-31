@@ -88,6 +88,8 @@ struct ManifestFixtureTests {
     ///   These dictionaries fall back individually inside the typed payload.
     /// - Local edits have layer-specific attribute dictionaries in create,
     ///   set_attributes and merge. The edit and its review stay typed.
+    /// - Raster preparation reports carry class legend tuples of code, color
+    ///   and label. Only the classes array needs JSON text.
     /// - Sheet reviews carry inferred field names and policies as tuples.
     ///   Only the inferred array needs JSON text.
     ///
@@ -109,6 +111,7 @@ struct ManifestFixtureTests {
         "catalog.refresh.apply mapping",
         "data.editable.apply review",
         "data.editable.preview request",
+        "data.raster.apply report",
         "data.sheet.apply report",
         "export.preset.run review",
         "host.context.set context",
@@ -148,6 +151,7 @@ struct ManifestFixtureTests {
         #expect(reviewedExport.bridged.nestedJSONTextSchemas["review"]?.isEmpty == false)
         try checkCatalogPreviewKeys(catalog)
         try checkEditableDictionaries(catalog)
+        try checkRasterLegendClasses(catalog)
         try checkInferredSheetColumns(catalog)
         // The SDK can still type the disposition and its action. Only the dictionary
         // with keys from this particular page's dependency report needs decoding.
@@ -199,6 +203,32 @@ struct ManifestFixtureTests {
             #expect(problems.first?.path == prefix + "/service_options/imagery/selection/preview_keys")
             #expect(problems.first?.code == "invalid_json")
         }
+    }
+
+    private func checkRasterLegendClasses(_ catalog: ToolCatalog) throws {
+        let tool = try #require(catalog.tool(named: "data_raster_apply"))
+        #expect(!tool.bridged.jsonTextProperties.contains("report"))
+        #expect(tool.bridged.nestedJSONTextSchemas["report"]?.count == 1)
+        let classes = JSONValue.array([
+            .array([.integer(10), .string("#006400"), .string("Tree cover")]),
+            .array([.integer(80), .string("#0064c8"), .string("Permanent water bodies")])
+        ])
+        func input(_ value: JSONValue) -> String {
+            let legend = JSONValue.object(["dataset_id": .string("worldcover.map-2021-v200"), "classes": value])
+            let recipe = JSONValue.object(["class_legend": legend])
+            return JSONValue.object(["report": .object(["revision": .integer(1), "recipe": recipe])]).jsonText
+        }
+        let expected = input(classes)
+        for text in [expected, input(.string(classes.jsonText))] {
+            #expect(ArgumentNormalizer.normalize(text, bridged: tool.bridged) == .arguments(expected))
+        }
+        let invalid = ArgumentNormalizer.normalize(input(.string("[")), bridged: tool.bridged)
+        guard case .invalid(let problems) = invalid else {
+            Issue.record("Malformed raster legend JSON accepted")
+            return
+        }
+        #expect(problems.first?.path == "/report/recipe/class_legend/classes")
+        #expect(problems.first?.code == "invalid_json")
     }
 
     private func checkInferredSheetColumns(_ catalog: ToolCatalog) throws {
