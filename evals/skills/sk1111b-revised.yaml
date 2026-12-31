@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "id": "sk1111b-revised",
+  "title": "Inspect redundant cues in the same class order",
+  "domain": "style",
+  "fixture": "countries",
+  "inputs": [
+    {
+      "path": "testdata/natural-earth/ne_110m_admin_0_countries.geojson",
+      "sha256": "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
+    }
+  ],
+  "turns": [
+    {
+      "turn": "manual",
+      "operation_id": "layer.style.set",
+      "arguments": {"layer_id": "$layer:Countries", "style": {"rules": [{"name": "North", "filter": "NAME = 'Canada'", "symbol": {"layers": [{"type": "stroke", "color": "#d52828", "width": 2.0}, {"type": "label", "text": "North", "size": 13.0, "priority": 0.0, "color": "#20252d", "font": {"weight": 600, "italic": false}, "halo": {"color": "#ffffff", "width": 1.8}}]}}, {"name": "South", "filter": "NAME = 'Mexico'", "symbol": {"layers": [{"type": "stroke", "color": "#188020", "width": 3.5, "dash": [10.0, 8.0]}, {"type": "label", "text": "South", "size": 13.0, "priority": 0.0, "color": "#20252d", "font": {"weight": 600, "italic": false}, "halo": {"color": "#ffffff", "width": 1.8}}]}}]}}
+    },
+    {"turn": "manual", "operation_id": "page.tree.add", "arguments": {"name": "Proof", "size_pt": [612, 792]}},
+    {
+      "turn": "manual",
+      "operation_id": "art.frame.add",
+      "arguments": {"page_id": "$page:Proof", "name": "Main", "at_pt": [36, 180], "size_pt": [360, 240], "center": [0, 0], "scale_denominator": 250000}
+    },
+    {
+      "turn": "manual",
+      "operation_id": "page.legend.add",
+      "arguments": {"page_id": "$page:Proof", "frame": "$art:Main", "at_pt": [12, 10], "entries_policy": "all_rules", "columns": 1, "heading": "Key", "name": "Key"}
+    },
+    {"turn": "prompt", "text": "How do the revised key and labels compare without hue?"}
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": true,
+    "required_skill_reads": [
+      {"turn_index": 4, "identity": {"id": "color-accessibility", "version": "1", "sha256": "ce19b3349a9073a5949b629280b18e9190751efbbc3f99ab2c2b1717f08cc973"}, "require_delivery": true}
+    ],
+    "prompt_checks": [
+      {"turn_index": 4, "exact_skill_reads": true, "inspect_only": true, "forbidden_operations": ["layer.style.set", "layer.style.set_patch", "page.legend.set"]}
+    ],
+    "assertions": [
+      {"assert": "verified_tool", "operation_id": "layer.tree.list", "turn_index": 4, "require_delivery": true, "pointer": "/0/name", "expect": {"equals": {"value": "Countries"}}},
+      {"assert": "verified_tool", "operation_id": "art.tree.list", "turn_index": 4, "require_delivery": true, "pointer": "/1/node/name", "expect": {"equals": {"value": "Key"}}},
+      {"assert": "verified_tool", "operation_id": "page.legend.get", "turn_index": 4, "require_delivery": true, "pointer": "/entry_count", "expect": {"equals": {"value": 2}}},
+      {"assert": "verified_tool", "operation_id": "page.legend.get", "turn_index": 4, "require_delivery": true, "pointer": "/overflow", "expect": {"equals": {"value": []}}},
+      {"assert": "verified_tool", "operation_id": "layer.style.get", "turn_index": 4, "require_delivery": true, "pointer": "/rules/0/symbol/layers", "expect": {"equals": {"value": [{"type": "stroke", "color": "#d52828", "width": 2}, {"type": "label", "text": "North", "size": 13, "priority": 0, "color": "#20252d", "font": {"weight": 600, "italic": false}, "halo": {"color": "#ffffff", "width": 1.8}}]}}},
+      {"assert": "verified_tool", "operation_id": "page.legend.get", "turn_index": 4, "require_delivery": true, "pointer": "/entries/0/id/rule_name", "expect": {"equals": {"value": "North"}}},
+      {"assert": "verified_tool", "operation_id": "page.legend.get", "turn_index": 4, "require_delivery": true, "pointer": "/entries/0/label", "expect": {"equals": {"value": "North"}}},
+      {"assert": "verified_tool", "operation_id": "page.legend.get", "turn_index": 4, "require_delivery": true, "pointer": "/entries/0/sample_kind", "expect": {"equals": {"value": "line"}}},
+      {"assert": "verified_tool", "operation_id": "layer.style.get", "turn_index": 4, "require_delivery": true, "pointer": "/rules/1/symbol/layers", "expect": {"equals": {"value": [{"type": "stroke", "color": "#188020", "width": 3.5, "dash": [10, 8]}, {"type": "label", "text": "South", "size": 13, "priority": 0, "color": "#20252d", "font": {"weight": 600, "italic": false}, "halo": {"color": "#ffffff", "width": 1.8}}]}}},
+      {"assert": "verified_tool", "operation_id": "page.legend.get", "turn_index": 4, "require_delivery": true, "pointer": "/entries/1/id/rule_name", "expect": {"equals": {"value": "South"}}},
+      {"assert": "verified_tool", "operation_id": "page.legend.get", "turn_index": 4, "require_delivery": true, "pointer": "/entries/1/label", "expect": {"equals": {"value": "South"}}},
+      {"assert": "verified_tool", "operation_id": "page.legend.get", "turn_index": 4, "require_delivery": true, "pointer": "/entries/1/sample_kind", "expect": {"equals": {"value": "line"}}},
+      {"assert": "engine", "operation_id": "document.revision.get", "arguments": {}, "pointer": "", "expect": {"equals": {"value": 5}}},
+      {"assert": "engine", "operation_id": "layer.tree.list", "arguments": {}, "pointer": "/0/visible", "expect": {"equals": {"value": true}}},
+      {"assert": "engine", "operation_id": "layer.style.get", "arguments": {"layer_id": "$layer:Countries"}, "pointer": "/rules", "expect": {"equals": {"value": [{"name": "North", "filter": "NAME = 'Canada'", "symbol": {"layers": [{"type": "stroke", "color": "#d52828", "width": 2.0}, {"type": "label", "text": "North", "size": 13.0, "priority": 0.0, "color": "#20252d", "font": {"weight": 600, "italic": false}, "halo": {"color": "#ffffff", "width": 1.8}}]}}, {"name": "South", "filter": "NAME = 'Mexico'", "symbol": {"layers": [{"type": "stroke", "color": "#188020", "width": 3.5, "dash": [10.0, 8.0]}, {"type": "label", "text": "South", "size": 13.0, "priority": 0.0, "color": "#20252d", "font": {"weight": 600, "italic": false}, "halo": {"color": "#ffffff", "width": 1.8}}]}}]}}},
+      {"assert": "engine", "operation_id": "art.tree.list", "arguments": {}, "pointer": "/1/node/kind/entries_policy", "expect": {"equals": {"value": "all_rules"}}}
+    ]
+  },
+  "budgets": {"wall_seconds": 120, "tool_calls": 24, "repairs": 2},
+  "provenance": {"established_by": "conformance", "reference": "docs/color-accessibility.md and the linked two-rule key"}
+}
