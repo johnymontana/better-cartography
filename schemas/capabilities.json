@@ -28033,6 +28033,70 @@
       }
     },
     {
+      "id": "terrain.scene.preview",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "job",
+      "summary": "Resolve an overhead or tilted draft of a local scene and report the projection and visible mesh. The image stays local. Host Stop cancels the job.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "tilted",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "True for 25 degrees, false or omitted for overhead."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision returned by terrain.scene.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Job ID, camera in metres and degrees, triangle count, backend and fallback warning. Replays return the original job record."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "file_read"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#1275",
+      "tests": [
+        "preview_presets_keep_the_project_and_map_unchanged"
+      ],
+      "bindings": {
+        "session": [
+          "Session.preview_terrain_scene"
+        ],
+        "ffi": [
+          "SceneSurfaceRead.preview",
+          "ScenePreviewRead.image"
+        ],
+        "cli": [
+          "scene preview",
+          "capability invoke"
+        ],
+        "native": [
+          "StudioScenePreview"
+        ]
+      }
+    },
+    {
       "id": "terrain.scene.rename",
       "version": 1,
       "domain": "terrain",

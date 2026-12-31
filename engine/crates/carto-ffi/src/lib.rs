@@ -30,6 +30,8 @@ mod context;
 mod contours;
 mod raster;
 mod terrain;
+mod scene_preview;
+pub use scene_preview::*;
 mod scene_surface;
 pub use scene_surface::*;
 mod terrain_scene;

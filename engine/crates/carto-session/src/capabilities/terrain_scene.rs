@@ -16,6 +16,44 @@ const REVISION: Parameter = arg(
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
+        id: "terrain.scene.preview",
+        version: 1,
+        domain: Domain::Terrain,
+        kind: Kind::Job,
+        summary: "Resolve an overhead or tilted draft of a local scene and report the projection and visible mesh. The image stays local. Host Stop cancels the job.",
+        arguments: &[
+            arg(
+                "scene_id",
+                ValueType::String,
+                Unit::None,
+                "Scene UUID from terrain.scene.list.",
+            ),
+            opt(
+                "tilted",
+                ValueType::Boolean,
+                Unit::None,
+                "True for 25 degrees, false or omitted for overhead.",
+            ),
+            REVISION,
+        ],
+        result: ValueType::Object {
+            doc: "Job ID, camera in metres and degrees, triangle count, backend and fallback warning. Replays return the original job record.",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::FileRead],
+        cancellable: true,
+        undoable: false,
+        owner: "#1275",
+        tests: &["preview_presets_keep_the_project_and_map_unchanged"],
+        bindings: Bindings {
+            session: &["Session.preview_terrain_scene"],
+            ffi: &["SceneSurfaceRead.preview", "ScenePreviewRead.image"],
+            cli: &["scene preview", "capability invoke"],
+            native: &["StudioScenePreview"],
+        },
+    },
+    Capability {
         id: "terrain.scene.get_surface",
         version: 1,
         domain: Domain::Terrain,

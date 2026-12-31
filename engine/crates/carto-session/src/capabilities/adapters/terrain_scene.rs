@@ -3,10 +3,40 @@ use crate::{Session, SessionError};
 
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("terrain.scene.list", list),
+    ("terrain.scene.preview", preview),
     ("terrain.scene.get_surface", surface),
     ("terrain.scene.add", add),
     ("terrain.scene.rename", rename),
 ];
+
+fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    use super::terrain::{existing, request_of};
+    use crate::scene_surface::{PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewPose};
+    let id = a.str("scene_id")?;
+    let pose = if a.opt_bool("tilted")?.unwrap_or(false) {
+        PreviewPose::Tilted
+    } else {
+        PreviewPose::Overhead
+    };
+    let rev = a.u64("expected_revision")?;
+    let (job, frame) = match s.preview_scene_job(&id, pose, rev, request_of(a))? {
+        crate::Started::Existing(record) => return existing(&record),
+        crate::Started::New(result) => result,
+    };
+    let image = &frame.image;
+    Ok(Reply::value(
+        serde_json::json!({
+            "job_id":job.as_str(), "scene_id":id, "revision":rev,
+            "width":PREVIEW_WIDTH,"height":PREVIEW_HEIGHT,"camera":frame.camera,
+            "triangles":image.triangles(),"backend":image.backend(),"warning":image.warning(),
+        }),
+        format!(
+            "{} triangles at {}°",
+            image.triangles(),
+            frame.camera.depression_deg
+        ),
+    ))
+}
 
 fn surface(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     use super::terrain::{existing, request_of};
@@ -104,6 +134,29 @@ mod tests {
         assert_eq!(result["valid_count"], 1);
         assert!((result["elevation_m"].as_f64().unwrap() - 34.).abs() < 0.01);
         assert_eq!(s.revision(), rev);
+    }
+
+    #[test]
+    fn preview_presets_keep_the_project_and_map_unchanged() {
+        let (_dir, mut s, layer) = terrain_session();
+        let scene = s
+            .create_terrain_scene(&layer, "Valley", None, None, s.revision())
+            .unwrap();
+        let before = s.project().clone();
+        let control = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+        for (tilted, angle) in [(true, 25.), (false, 90.)] {
+            let request = InvokeRequest::new(
+                "terrain.scene.preview",
+                json!({"scene_id":scene.scene_id, "expected_revision":s.revision(),"tilted":tilted}),
+            );
+            let outcome = s.invoke_agent_controlled(&control, request);
+            let Outcome::Success { result, .. } = outcome else {
+                panic!("{outcome:?}")
+            };
+            assert_eq!(result["camera"]["depression_deg"], angle);
+            assert!(result["triangles"].as_u64().unwrap() > 0);
+            assert_eq!(s.project(), &before);
+        }
     }
 
     fn add_request(layer: &str, revision: u64) -> InvokeRequest {

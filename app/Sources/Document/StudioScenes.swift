@@ -167,6 +167,7 @@ struct StudioScenes: View {
     @Bindable var model: StudioSceneModel
     let showMap: () -> Void
     let importTerrain: () -> Void
+    @State private var viewing = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -193,7 +194,21 @@ struct StudioScenes: View {
                         Label("Couldn’t read scenes", systemImage: "exclamationmark.triangle")
                     } description: { Text(error) } actions: { Button("Retry") { model.refresh() } }
                 } else if let scene = model.selected {
-                    summary(scene)
+                    VStack(spacing: 0) {
+                        HStack {
+                            Picker("Scene workspace", selection: $viewing) {
+                                Text("Summary & Surface").tag(false)
+                                Text("View").tag(true)
+                            }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 288)
+                            Spacer()
+                        }.padding(.horizontal, 16).padding(.top, 10)
+                        if viewing, model.active, scene.sourceCurrent, let catalog = model.catalog {
+                            StudioScenePreview(document: model.document, scene: scene, revision: catalog.revision)
+                                .id("\(scene.sceneId)-\(catalog.revision)")
+                        } else {
+                            summary(scene)
+                        }
+                    }
                 } else {
                     ContentUnavailableView("Select or create a 3D scene", systemImage: "cube",
                         description: Text("Use a prepared terrain layer. A scene can be saved without creating a page."))
@@ -245,7 +260,7 @@ struct StudioScenes: View {
                         LabeledContent("Source layer", value: scene.layerId)
                     }.textSelection(.enabled).font(.callout)
                 }
-                Text("Scene preview, drawing, Ask and publishing are unavailable in this build. Return to Map for map tools.")
+                Text("Drawing, Ask and publishing are unavailable in this build. Return to Map for map tools.")
                     .foregroundStyle(.secondary)
                 Button("Save a Copy…") { model.document.saveTo(nil) }
                     .help("Save a copy of the whole map document, including its scenes. The open document stays active.")

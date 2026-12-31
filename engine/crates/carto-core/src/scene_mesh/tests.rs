@@ -1,0 +1,274 @@
+use super::*;
+
+const RAMP: [Option<f32>; 9] = [
+    Some(3.),
+    Some(4.),
+    Some(5.),
+    Some(2.),
+    Some(3.),
+    Some(4.),
+    Some(1.),
+    Some(2.),
+    Some(3.),
+];
+fn ramp() -> SurfaceGrid<'static> {
+    SurfaceGrid {
+        baked: true,
+        width: 3,
+        height: 3,
+        west_m: 100.,
+        north_m: 202.,
+        step_m: 1.,
+        elevations_m: &RAMP,
+        rgba: &[255; 36],
+    }
+}
+fn camera() -> SceneCamera {
+    SceneCamera {
+        target_e_m: 101.,
+        target_n_m: 201.,
+        target_h_m: 3.,
+        width_m: 2.,
+        heading_deg: 0.,
+        depression_deg: 90.,
+        pivot_m: 0.,
+        exaggeration: 1.,
+    }
+}
+
+fn close(actual: f64, expected: f64) {
+    assert!((actual - expected).abs() < 1e-8, "{actual} != {expected}");
+}
+
+#[test]
+fn projection_matches_plan_cardinals_and_forward_foreshortening() {
+    for (heading, east, north) in [
+        (0., [1., 0.], [0., -1.]),
+        (90., [0., -1.], [-1., 0.]),
+        (180., [-1., 0.], [0., 1.]),
+        (270., [0., 1.], [1., 0.]),
+    ] {
+        let p = Projection::new(
+            SceneCamera {
+                heading_deg: heading,
+                ..camera()
+            },
+            200,
+            150,
+        )
+        .unwrap();
+        for (v, offset) in [
+            (p.project(1., 0., 35.).unwrap(), east),
+            (p.project(0., 1., 0.).unwrap(), north),
+        ] {
+            close(v.x, 100. + 100. * offset[0]);
+            close(v.y, 75. + 100. * offset[1]);
+        }
+    }
+    let p = Projection::new(
+        SceneCamera {
+            depression_deg: 25.,
+            ..camera()
+        },
+        200,
+        150,
+    )
+    .unwrap();
+    let lateral = p.project(1., 0., 3.).unwrap().x - 100.;
+    let forward = 75. - p.project(0., 1., 3.).unwrap().y;
+    close(forward / lateral, 25f64.to_radians().sin());
+}
+
+#[test]
+fn shared_edges_are_closed_and_equal_depth_keeps_the_first_primitive() {
+    let result = resolve_surface(ramp(), camera(), 101, 101, || false).unwrap();
+    assert_eq!(result.triangles, 8);
+    assert_eq!(result.pick(50, 50).unwrap().triangle_id, 0);
+    assert_eq!(result.pick(101, 101), None);
+    for y in 0..101 {
+        for x in 0..101 {
+            let hit = result.pick(x, y).unwrap();
+            close(hit.east_m, 100. + (f64::from(x) + 0.5) * 2. / 101.);
+            close(hit.north_m, 202. - (f64::from(y) + 0.5) * 2. / 101.);
+            close(hit.height_m, 3. + hit.east_m - 101. + hit.north_m - 201.);
+        }
+    }
+    assert!(result.rgba.iter().all(|&v| v == 255));
+}
+
+#[test]
+fn large_origins_and_exaggeration_preserve_physical_samples() {
+    let offset = 1_000_000_000.;
+    for exaggeration in [1., 2., 4.] {
+        let cam = SceneCamera {
+            depression_deg: 25.,
+            heading_deg: 27.,
+            exaggeration,
+            pivot_m: 2.4,
+            ..camera()
+        };
+        let near = resolve_surface(ramp(), cam, 123, 97, || false).unwrap();
+        let shifted = SurfaceGrid {
+            west_m: 100. + offset,
+            north_m: 202. + offset,
+            ..ramp()
+        };
+        let far = resolve_surface(
+            shifted,
+            SceneCamera {
+                target_e_m: 101. + offset,
+                target_n_m: 201. + offset,
+                ..cam
+            },
+            123,
+            97,
+            || false,
+        )
+        .unwrap();
+        assert_eq!(near.rgba, far.rgba);
+        assert_eq!(near.ids, far.ids);
+        assert_eq!(near.depth, far.depth);
+        let hit = near.pick(60, 41).unwrap();
+        close(hit.height_m, 3. + hit.east_m - 101. + hit.north_m - 201.);
+        close(far.pick(60, 41).unwrap().height_m, hit.height_m);
+    }
+}
+
+#[test]
+fn gap_removes_whole_cell_and_reveals_sky() {
+    let mut dem = RAMP;
+    dem[0] = None;
+    let grid = SurfaceGrid {
+        elevations_m: &dem,
+        ..ramp()
+    };
+    let result = resolve_surface(grid, camera(), 100, 100, || false).unwrap();
+    assert_eq!(result.triangles, 6);
+    assert_eq!(result.pick(30, 15), None);
+    assert_eq!(&result.rgba[(15 * 100 + 30) * 4..][..4], &[0; 4]);
+    assert_eq!(result.pick(15, 30), None);
+    assert!(result.pick(52, 30).is_some());
+}
+
+#[test]
+fn nearer_strip_wins_a_fold_with_original_height_and_appearance() {
+    let dem = [Some(0.), Some(0.), Some(0.), Some(0.), Some(2.), Some(2.)];
+    let colors = [
+        0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 255, 0, 0, 255, 255, 0, 0,
+        255,
+    ];
+    let grid = SurfaceGrid {
+        width: 2,
+        elevations_m: &dem,
+        rgba: &colors,
+        ..ramp()
+    };
+    let cam = SceneCamera {
+        target_e_m: 100.5,
+        target_n_m: 201.5,
+        target_h_m: 0.,
+        depression_deg: 45.,
+        ..camera()
+    };
+    let result = resolve_surface(grid, cam, 101, 101, || false).unwrap();
+    let hit = result.pick(50, 50).unwrap();
+    assert!(hit.triangle_id >= 2);
+    close(hit.north_m, 200.5);
+    close(hit.height_m, 1.);
+    assert!(result.rgba[(50 * 101 + 50) * 4] >= 127);
+    assert!(result.pick(0, 0).is_none());
+}
+
+#[test]
+fn bad_dimensions_values_and_cancellation_are_refused() {
+    assert!(resolve_surface(ramp(), camera(), 0, 1, || false).is_err());
+    assert!(resolve_surface(ramp(), camera(), 2048, 2048, || false).is_err());
+    assert!(resolve_surface(ramp(), camera(), 8, 8, || true).is_err());
+    assert!(
+        resolve_surface(
+            SurfaceGrid {
+                rgba: &[0; 4],
+                ..ramp()
+            },
+            camera(),
+            8,
+            8,
+            || false
+        )
+        .is_err()
+    );
+    assert!(
+        resolve_surface(
+            SurfaceGrid {
+                elevations_m: &[None; 9],
+                ..ramp()
+            },
+            camera(),
+            8,
+            8,
+            || false
+        )
+        .is_err()
+    );
+    assert!(ramp().fit_camera(800, 600, 25.).unwrap().validate().is_ok());
+    for bad in [
+        SceneCamera {
+            target_n_m: f64::NAN,
+            ..camera()
+        },
+        SceneCamera {
+            pivot_m: f64::INFINITY,
+            ..camera()
+        },
+        SceneCamera {
+            width_m: 0.,
+            ..camera()
+        },
+        SceneCamera {
+            heading_deg: 360.,
+            ..camera()
+        },
+        SceneCamera {
+            depression_deg: 9.,
+            ..camera()
+        },
+        SceneCamera {
+            exaggeration: 4.01,
+            ..camera()
+        },
+    ] {
+        assert!(resolve_surface(ramp(), bad, 8, 8, || false).is_err());
+    }
+}
+
+#[test]
+fn grid_light_changes_only_unlit_color_and_stays_fixed_when_heading_or_height_changes() {
+    let grid = SurfaceGrid {
+        baked: false,
+        ..ramp()
+    };
+    let unlit = resolve_surface(ramp(), camera(), 101, 101, || false).unwrap();
+    let lit = resolve_surface(grid, camera(), 101, 101, || false).unwrap();
+    assert_eq!(unlit.ids, lit.ids);
+    assert_eq!(unlit.depth, lit.depth);
+    assert_ne!(unlit.rgba, lit.rgba);
+    let other = resolve_surface(
+        grid,
+        SceneCamera {
+            heading_deg: 90.,
+            exaggeration: 2.,
+            ..camera()
+        },
+        101,
+        101,
+        || false,
+    )
+    .unwrap();
+    assert_eq!(other.rgba, lit.rgba);
+    assert_eq!(other.pick(50, 50).unwrap().height_m, 3.);
+    let flat = SurfaceGrid {
+        elevations_m: &[Some(50.); 9],
+        ..grid
+    };
+    assert_eq!(&*flat.colors(|| false).unwrap(), flat.rgba);
+}

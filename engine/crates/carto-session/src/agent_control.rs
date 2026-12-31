@@ -1081,6 +1081,7 @@ const SAFE_JOBS: &[&str] = &[
     "terrain.pipeline.run",
     "terrain.mask.verify",
     "terrain.scene.get_surface",
+    "terrain.scene.preview",
     "terrain.source.verify",
     "terrain.layer.import",
     "terrain.layer_url.import",

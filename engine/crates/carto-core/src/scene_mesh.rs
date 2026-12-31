@@ -1,0 +1,412 @@
+//! Orthographic camera and bounded, depth-resolved heightfield compiler.
+//! A camera lives in projected grid metres. No viewport pixels are persisted.
+mod light;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SceneCamera {
+    pub target_e_m: f64,
+    pub target_n_m: f64,
+    pub target_h_m: f64,
+    /// Direction of sight clockwise from grid north, including in plan.
+    #[schemars(extend("minimum" = 0, "exclusiveMaximum" = 360))]
+    pub heading_deg: f64,
+    #[schemars(range(min = 10, max = 90))]
+    pub depression_deg: f64,
+    #[schemars(extend("exclusiveMinimum" = 0))]
+    pub width_m: f64,
+    pub pivot_m: f64,
+    #[schemars(range(min = 0.5, max = 4.0))]
+    pub exaggeration: f64,
+}
+
+impl SceneCamera {
+    pub fn validate(&self) -> Result<(), String> {
+        if ![
+            self.target_e_m,
+            self.target_n_m,
+            self.target_h_m,
+            self.pivot_m,
+        ]
+        .iter()
+        .all(|v| v.is_finite())
+        {
+            return Err("Camera target and pivot must be finite grid metres.".into());
+        }
+        if !(0.0..360.0).contains(&self.heading_deg) {
+            return Err("Use a heading from 0° up to, but excluding, 360°.".into());
+        }
+        if !(10.0..=90.0).contains(&self.depression_deg) {
+            return Err("Use a depression of 10° through 90°.".into());
+        }
+        if !(0.5..=4.0).contains(&self.exaggeration) {
+            return Err("Use a vertical exaggeration of 0.5× through 4×.".into());
+        }
+        if !self.width_m.is_finite() || self.width_m <= 0. {
+            return Err("Camera width must be positive and finite in metres.".into());
+        }
+        Ok(())
+    }
+}
+
+const MAX_GRID_SIDE: u32 = 257;
+const MAX_VIEW_SIDE: u32 = 2048;
+const MAX_PIXELS: u32 = 2_097_152;
+const MAX_CANDIDATES: u64 = 64 * 1024 * 1024;
+
+/// One immutable, registered lattice. Coordinates identify sample centres.
+/// Rows run south from the north-west sample. Color is sRGB RGBA8 and is
+/// already lit if the chosen terrain appearance includes shading.
+#[derive(Debug, Clone, Copy)]
+pub struct SurfaceGrid<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub west_m: f64,
+    pub north_m: f64,
+    pub step_m: f64,
+    pub elevations_m: &'a [Option<f32>],
+    pub rgba: &'a [u8],
+    /// A shaded texture or orthophoto must never be lit a second time.
+    pub baked: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct SceneHit {
+    pub east_m: f64,
+    pub north_m: f64,
+    pub height_m: f64,
+    pub depth_m: f64,
+    /// Row-major cell ID times two plus the NW–SE half. Local to this lattice.
+    pub triangle_id: u32,
+}
+
+fn validate_view(width: u32, height: u32) -> Result<(), String> {
+    if !(1..=MAX_VIEW_SIDE).contains(&width)
+        || !(1..=MAX_VIEW_SIDE).contains(&height)
+        || width * height > MAX_PIXELS
+    {
+        return Err(
+            "Reduce the scene preview to at most 2048 per side and 2,097,152 pixels.".into(),
+        );
+    }
+    Ok(())
+}
+
+impl SurfaceGrid<'_> {
+    fn cell(&self, row: u32, col: u32) -> [usize; 4] {
+        let nw = (row * self.width + col) as usize;
+        let sw = nw + self.width as usize;
+        [nw, nw + 1, sw, sw + 1]
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if !(2..=MAX_GRID_SIDE).contains(&self.width)
+            || !(2..=MAX_GRID_SIDE).contains(&self.height)
+            || self.elevations_m.len() != (self.width * self.height) as usize
+            || self.rgba.len() != 4 * self.elevations_m.len()
+            || !self.west_m.is_finite()
+            || !self.north_m.is_finite()
+            || !self.step_m.is_finite()
+            || self.step_m <= 0.
+            || self.elevations_m.iter().flatten().any(|z| !z.is_finite())
+        {
+            return Err("Use a registered grid of 2–257 samples per side with finite metre heights or gaps.".into());
+        }
+        Ok(())
+    }
+
+    /// A conservative north-facing fit, leaving space for the corners of
+    /// the entire valid vertical interval even on an asymmetric surface.
+    pub fn fit_camera(
+        &self,
+        width: u32,
+        height: u32,
+        depression_deg: f64,
+    ) -> Result<SceneCamera, String> {
+        self.validate()?;
+        validate_view(width, height)?;
+        let mut z = self.elevations_m.iter().flatten().map(|h| f64::from(*h));
+        let first = z.next().ok_or("The surface contains only gaps.")?;
+        let (min, max) = z.fold((first, first), |(a, b), v| (a.min(v), b.max(v)));
+        let target_h_m = (min + max) * 0.5;
+        let (sin, cos) = depression_deg.to_radians().sin_cos();
+        let span_e = f64::from(self.width - 1) * self.step_m;
+        let span_n = f64::from(self.height - 1) * self.step_m;
+        let vertical = span_n * sin + (max - min) * cos;
+        let camera = SceneCamera {
+            target_e_m: self.west_m + span_e * 0.5,
+            target_n_m: self.north_m - span_n * 0.5,
+            target_h_m,
+            heading_deg: 0.,
+            depression_deg,
+            width_m: span_e.max(vertical * f64::from(width) / f64::from(height)) / 0.92,
+            pivot_m: target_h_m,
+            exaggeration: 1.,
+        };
+        camera.validate()?;
+        Ok(camera)
+    }
+
+    /// Conservative byte allowance for the projection, physical picking,
+    /// CPU output, retained display list and presentation/readback copies.
+    pub fn preview_bytes(&self, width: u32, height: u32) -> Result<u64, String> {
+        self.validate()?;
+        validate_view(width, height)?;
+        Ok(u64::from(width * height) * 40 + u64::from(self.width * self.height) * 64)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Projection {
+    camera: SceneCamera,
+    scale: f64,
+    center: [f64; 2],
+    sin: f64,
+    cos: f64,
+    down: f64,
+    forward: f64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Vertex {
+    x: f64,
+    y: f64,
+    depth: f64,
+}
+
+impl Projection {
+    fn new(camera: SceneCamera, width: u32, height: u32) -> Result<Self, String> {
+        camera.validate()?;
+        validate_view(width, height)?;
+        let (sin, cos) = camera.heading_deg.to_radians().sin_cos();
+        let (down, forward) = if camera.depression_deg == 90. {
+            (1., 0.)
+        } else {
+            camera.depression_deg.to_radians().sin_cos()
+        };
+        let scale = f64::from(width) / camera.width_m;
+        if !scale.is_finite() || scale == 0. {
+            return Err("Unsupported preview scale.".into());
+        }
+        Ok(Self {
+            camera,
+            scale,
+            center: [f64::from(width) * 0.5, f64::from(height) * 0.5],
+            sin,
+            cos,
+            down,
+            forward,
+        })
+    }
+
+    fn project(&self, east: f64, north: f64, height: f64) -> Result<Vertex, String> {
+        // Subtract the target (local origin) before rotation. Applying
+        // pivot + factor*(z-pivot) to both heights cancels the pivot exactly.
+        let h = (height - self.camera.target_h_m) * self.camera.exaggeration;
+        let r = east * self.cos - north * self.sin;
+        let f = east * self.sin + north * self.cos;
+        let x = self.center[0] + self.scale * r;
+        let y = self.center[1] - self.scale * (f * self.down + h * self.forward);
+        let depth = f * self.forward - h * self.down;
+        if !x.is_finite() || !y.is_finite() || !depth.is_finite() || x.abs() > 1e9 || y.abs() > 1e9
+        {
+            return Err("Camera projection is out of range. Reset or zoom out.".into());
+        }
+        Ok(Vertex { x, y, depth })
+    }
+
+    fn inverse(&self, x: f64, y: f64, depth_m: f64, triangle_id: u32) -> SceneHit {
+        let r = (x - self.center[0]) / self.scale;
+        let u = (self.center[1] - y) / self.scale;
+        let f = u * self.down + depth_m * self.forward;
+        let h = u * self.forward - depth_m * self.down;
+        SceneHit {
+            east_m: self.camera.target_e_m + r * self.cos + f * self.sin,
+            north_m: self.camera.target_n_m - r * self.sin + f * self.cos,
+            height_m: self.camera.target_h_m + h / self.camera.exaggeration,
+            depth_m,
+            triangle_id,
+        }
+    }
+}
+
+/// Geometry and appearance are resolved together once. Picks refer to exactly
+/// these sample centres even if the host has already staged another camera.
+#[derive(Debug)]
+pub struct ResolvedSurface {
+    projection: Projection,
+    width: u32,
+    height: u32,
+    depth: Vec<f64>,
+    ids: Vec<u32>,
+    pub triangles: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl ResolvedSurface {
+    pub fn pick(&self, x: u32, y: u32) -> Option<SceneHit> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        let i = (y * self.width + x) as usize;
+        let id = self.ids[i];
+        (id != u32::MAX).then(|| {
+            self.projection
+                .inverse(f64::from(x) + 0.5, f64::from(y) + 0.5, self.depth[i], id)
+        })
+    }
+}
+
+/// The canonical lower-index endpoint anchors both evaluations of a
+/// shared edge. Opposite traversal then negates exactly the same value.
+fn edge(vertices: &[Vertex], i: usize, j: usize, x: f64, y: f64) -> f64 {
+    let (a, b, sign) = if i < j {
+        (vertices[i], vertices[j], 1.)
+    } else {
+        (vertices[j], vertices[i], -1.)
+    };
+    sign * ((b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x))
+}
+
+fn span(a: f64, b: f64, c: f64, limit: u32) -> std::ops::Range<u32> {
+    let first = (a.min(b).min(c) - 0.5).ceil() as u32;
+    let last = ((a.max(b).max(c) - 0.5).floor() + 1.) as u32;
+    first.min(limit)..last.min(limit)
+}
+
+impl ResolvedSurface {
+    fn triangle(
+        &mut self,
+        vertices: &[Vertex],
+        colors: &[u8],
+        indices: [usize; 3],
+        id: u32,
+        budget: &mut u64,
+    ) -> Result<(), String> {
+        self.triangles += 1;
+        let [a, b, c] = indices.map(|i| vertices[i]);
+        let [ia, ib, ic] = indices;
+        let area = edge(vertices, ia, ib, c.x, c.y);
+        if area == 0. {
+            return Ok(());
+        }
+        let sign = area.signum();
+        let xs = span(a.x, b.x, c.x, self.width);
+        let ys = span(a.y, b.y, c.y, self.height);
+        *budget = budget
+            .checked_sub((xs.len() * ys.len()) as u64)
+            .ok_or("This tilt exceeds the preview work budget. Reduce preview size or height.")?;
+        for row in ys {
+            let y = f64::from(row) + 0.5;
+            for col in xs.clone() {
+                let x = f64::from(col) + 0.5;
+                let wa = sign * edge(vertices, ib, ic, x, y);
+                let wb = sign * edge(vertices, ic, ia, x, y);
+                let wc = sign * edge(vertices, ia, ib, x, y);
+                if wa < 0. || wb < 0. || wc < 0. {
+                    continue;
+                }
+                let total = wa + wb + wc;
+                if total == 0. {
+                    continue;
+                }
+                // Stable interpolation for constant planes and ties between
+                // adjacent coplanar triangles. The lower primitive ID wins.
+                let blend = |a: f64, b: f64, c: f64| a + ((b - a) * wb + (c - a) * wc) / total;
+                let depth = blend(a.depth, b.depth, c.depth);
+                let i = (row * self.width + col) as usize;
+                if !depth.is_finite()
+                    || depth > self.depth[i]
+                    || (depth == self.depth[i] && id >= self.ids[i])
+                {
+                    continue;
+                }
+                self.depth[i] = depth;
+                self.ids[i] = id;
+                for channel in 0..4 {
+                    let color = |v: usize| f64::from(colors[4 * v + channel]);
+                    self.rgba[i * 4 + channel] =
+                        blend(color(ia), color(ib), color(ic)).round() as u8;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Compile indexed triangles upstream of the display list. The same point
+/// index is used by all incident triangles, with one NW–SE diagonal per cell.
+/// A gap suppresses the entire cell, including its otherwise valid half.
+pub fn resolve_surface(
+    grid: SurfaceGrid<'_>,
+    camera: SceneCamera,
+    width: u32,
+    height: u32,
+    cancelled: impl Fn() -> bool,
+) -> Result<ResolvedSurface, String> {
+    grid.validate()?;
+    let projection = Projection::new(camera, width, height)?;
+    let colors = grid.colors(&cancelled)?;
+    let first_e = grid.west_m - camera.target_e_m;
+    let first_n = grid.north_m - camera.target_n_m;
+    let mut vertices = Vec::with_capacity(grid.elevations_m.len());
+    for row in 0..grid.height {
+        if cancelled() {
+            return Err("Scene preview cancelled.".into());
+        }
+        for col in 0..grid.width {
+            let z = grid.elevations_m[(row * grid.width + col) as usize];
+            // Placeholders for holes are never indexed by a triangle.
+            let vertex = match z {
+                Some(z) => projection.project(
+                    first_e + f64::from(col) * grid.step_m,
+                    first_n - f64::from(row) * grid.step_m,
+                    f64::from(z),
+                )?,
+                None => Vertex {
+                    x: 0.,
+                    y: 0.,
+                    depth: 0.,
+                },
+            };
+            vertices.push(vertex);
+        }
+    }
+    let count = (width * height) as usize;
+    let mut result = ResolvedSurface {
+        projection,
+        width,
+        height,
+        depth: vec![f64::INFINITY; count],
+        ids: vec![u32::MAX; count],
+        triangles: 0,
+        rgba: vec![0; count * 4],
+    };
+    let mut budget = MAX_CANDIDATES;
+    for row in 0..grid.height - 1 {
+        for col in 0..grid.width - 1 {
+            if cancelled() {
+                return Err("Scene preview cancelled.".into());
+            }
+            let [nw, ne, sw, se] = grid.cell(row, col);
+            if [nw, ne, sw, se]
+                .iter()
+                .any(|&i| grid.elevations_m[i].is_none())
+            {
+                continue;
+            }
+            let id = 2 * (row * (grid.width - 1) + col);
+            result.triangle(&vertices, &colors, [nw, ne, se], id, &mut budget)?;
+            result.triangle(&vertices, &colors, [nw, se, sw], id + 1, &mut budget)?;
+        }
+    }
+    if result.triangles == 0 {
+        return Err("No unbroken terrain cells in this crop. Choose a wider extent.".into());
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests;
