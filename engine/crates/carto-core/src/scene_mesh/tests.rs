@@ -415,6 +415,7 @@ fn saved_crop_clips_absolute_markers_and_routes_but_keeps_interior_gaps_crossabl
         SourcePath::MultiLineString(vec![vec![west, east], vec![north, south]]),
     ] {
         let item = FeatureOverlay {
+            dash_pt: None,
             feature_id: uuid::Uuid::new_v4(),
             path,
             height: SceneHeight::Absolute { metres: 12. },
