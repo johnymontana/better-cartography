@@ -117,4 +117,50 @@ struct RouteProfileTests {
         manager.redo()
         #expect(throws: (any Error).self) { try document.engine.describeRouteProfile(artId: item.id) }
     }
+
+    @Test func guidedProfileNeedsAnExactKeyAndRoomAndDoesNotBridgeParts() async throws {
+        _ = NSApplication.shared
+        let document = MapDocument()
+        defer { document.close() }
+        let dem = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../testdata/catalog-fixtures/raster/dem-nodata.tif").standardized
+        let route = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).geojson")
+        defer { try? FileManager.default.removeItem(at: route) }
+        try Data(#"""
+        {"type":"FeatureCollection","features":[{"type":"Feature","properties":{"code":"walk"},
+        "geometry":{"type":"MultiLineString","coordinates":[[[10.015,50.075],[10.025,50.075]],
+        [[10.055,50.075],[10.065,50.075]]]}}]}
+        """#.utf8).write(to: route)
+        let vector = document.performEngineEdit("Route", changesSchema: true, onError: { Issue.record($0) }) { engine in
+            _ = try engine.importVector(path: route.path, name: "Walk")
+            return true
+        }
+        let raster = document.performEngineEdit("DEM", changesSchema: true, onError: { Issue.record($0) }) { engine in
+            _ = try engine.importRaster(path: dem.path, name: "DEM")
+            return true
+        }
+        try #require(vector && raster)
+        let layout = LayoutWorkspaceModel(document: document)
+        let page = try #require(layout.addPage(.a4, landscape: false))
+        let layers = Set(document.state.layers.map(\.id))
+        let model = RouteProfileModel(layout: layout, pageID: page.id, reviewedLayers: layers, refresh: false)
+        #expect(!model.canPreview && model.request.source.key.isEmpty)
+        model.request.source.keyColumn = "code"
+        model.request.source.key = "walk"
+        model.request.source.missingUnit = "metres"
+        model.request.chart.showTotals = true
+        model.request.chart.sizePt[0] = page.width
+        #expect(!model.canPreview && model.placementProblem != nil)
+        model.request.chart.sizePt[0] = 360
+        await model.preview()
+        let sample = try #require(model.review, "\(model.errorMessage ?? "No sample")")
+        let metrics = sample.report.metrics
+        #expect(metrics.segments == 2 && metrics.lengthM > 1400 && metrics.lengthM < 1450)
+        let endpoints = try #require(zip(sample.positions, sample.positions.dropFirst()).first { $0.segment != $1.segment })
+        #expect(endpoints.0.distanceM == endpoints.1.distanceM)
+        #expect(endpoints.0.elevationM == 102 && endpoints.1.elevationM == 105)
+        #expect(metrics.ascentM == 2)
+        model.request.source.intervalM = 25
+        #expect(!model.canApply && model.review == nil)
+    }
 }
