@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use crate::{InvokeRequest, PdfxRequest, Session, SessionError};
 
 mod artwork;
+mod terrain;
 
 /// Shared by preflight and the publication check. Hidden or transparent
 /// artwork is filtered by the callers before measuring the actual text ink.
@@ -87,6 +88,20 @@ pub enum FindingCode {
     Attribution,
     #[serde(rename = "LABEL-01")]
     Label,
+    #[serde(rename = "TERRAIN-01")]
+    TerrainSource,
+    #[serde(rename = "TERRAIN-02")]
+    TerrainVisibility,
+    #[serde(rename = "TERRAIN-03")]
+    TerrainLabel,
+    #[serde(rename = "TERRAIN-04")]
+    TerrainRoute,
+    #[serde(rename = "TERRAIN-05")]
+    TerrainPpi,
+    #[serde(rename = "TERRAIN-06")]
+    TerrainRights,
+    #[serde(rename = "TERRAIN-07")]
+    TerrainEffect,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -297,6 +312,7 @@ impl PreflightReport {
 }
 
 pub struct PreflightSnapshot {
+    terrain: Option<terrain::Dependencies>,
     database: Result<Option<carto_data::DatabaseReadCapture>, String>,
     project: Project,
     assets: Assets,
@@ -306,6 +322,7 @@ pub struct PreflightSnapshot {
 /// A cheap identity check for publishing the result of detached inspection.
 /// Source observations can change while the saved project revision stays fixed.
 pub struct PreflightBasis {
+    terrain: Option<terrain::Dependencies>,
     document_id: DocumentId,
     revision: u64,
     instance: u64,
@@ -323,6 +340,9 @@ impl PreflightBasis {
             ));
         }
         session.check_revision(Some(self.revision))?;
+        if let Some(terrain) = &self.terrain {
+            terrain.verify(session)?;
+        }
         if !self.assets.same(&session.assets) {
             return Err(SessionError::Other(
                 "Image evidence changed during preflight. Run preflight again.".into(),
@@ -334,24 +354,26 @@ impl PreflightBasis {
 
 impl Session {
     pub fn preflight_snapshot(&self) -> PreflightSnapshot {
+        let terrain = terrain::Dependencies::capture(self);
         PreflightSnapshot {
             // Frame-backed effects and placement need the database. Clone its
             // connection under the lock and prepare the read on the worker.
-            database: if self.project.pages.iter().any(|page| {
-                let nodes = carto_core::art::group::visible_nodes(&page.items);
-                nodes
-                    .iter()
-                    .any(|n| matches!(n.kind, ArtKind::Frame { .. }))
-                    && (self
-                        .project
-                        .layers
+            database: if terrain.is_some()
+                || self.project.pages.iter().any(|page| {
+                    let nodes = carto_core::art::group::visible_nodes(&page.items);
+                    nodes
                         .iter()
-                        .any(carto_core::art::frame_overrides::layer_has_labels)
-                        || self.project.layers.iter().any(layer_has_effect)
-                        || nodes
+                        .any(|n| matches!(n.kind, ArtKind::Frame { .. }))
+                        && (self
+                            .project
+                            .layers
                             .iter()
-                            .any(|n| n.appearance.effects().iter().any(|e| e.enabled())))
-            }) {
+                            .any(carto_core::art::frame_overrides::layer_has_labels)
+                            || self.project.layers.iter().any(layer_has_effect)
+                            || nodes
+                                .iter()
+                                .any(|n| n.appearance.effects().iter().any(|e| e.enabled())))
+                }) {
                 self.db
                     .as_ref()
                     .map(carto_data::Database::capture_read_snapshot)
@@ -363,6 +385,7 @@ impl Session {
             project: self.project.clone(),
             assets: self.assets.clone(),
             instance: self.terrain_instance(),
+            terrain,
         }
     }
 
@@ -402,7 +425,7 @@ impl Session {
         &self,
         request: &PreflightRequest,
     ) -> Result<PreflightReport, SessionError> {
-        self.preflight_with_database(request, self.db.as_ref(), Some(true), true)
+        self.preflight_with_database(request, self.db.as_ref(), Some(true), true, None)
     }
 
     /// None is a screen proof with no press-bleed requirement. A false
@@ -418,6 +441,7 @@ impl Session {
             self.db.as_ref(),
             bleed,
             request.effect_dpi.is_some(),
+            None,
         )
     }
 
@@ -427,6 +451,7 @@ impl Session {
         database: Option<&carto_data::Database>,
         bleed: Option<bool>,
         pdf_effects: bool,
+        terrain: Option<&terrain::Dependencies>,
     ) -> Result<PreflightReport, SessionError> {
         let scoped = match &request.scope {
             PreflightScope::Document => None,
@@ -487,6 +512,7 @@ impl Session {
                 &mut report,
             )?;
             self.inspect_frame_regions(database, page, request, &mut report, pdf_effects)?;
+            terrain::inspect(self, page, terrain, &mut report)?;
         }
         Ok(report)
     }
@@ -633,6 +659,7 @@ fn inspect_map_labels(
 impl PreflightSnapshot {
     pub fn basis(&self) -> PreflightBasis {
         PreflightBasis {
+            terrain: self.terrain.clone(),
             document_id: self.project.document_id,
             revision: self.project.revision,
             instance: self.instance,
@@ -660,7 +687,8 @@ impl PreflightSnapshot {
     ) -> Result<PreflightReport, SessionError> {
         // The detached session shares the domain readers without holding a live lock.
         let mut reader = Session::new("Preflight snapshot");
-        let database = if pdf_effects
+        let database = if self.terrain.is_some()
+            || pdf_effects
             || self
                 .project
                 .layers
@@ -676,11 +704,15 @@ impl PreflightSnapshot {
         };
         reader.project = self.project;
         reader.assets = self.assets;
+        if let Some(terrain) = &self.terrain {
+            terrain.attach(&mut reader, database.as_ref().map(|db| db.database()))?;
+        }
         let report = reader.preflight_with_database(
             request,
             database.as_ref().map(|db| db.database()),
             bleed,
             pdf_effects,
+            self.terrain.as_ref(),
         )?;
         if let Some(snapshot) = database {
             snapshot.validate()?;

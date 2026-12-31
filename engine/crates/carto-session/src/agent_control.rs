@@ -957,6 +957,7 @@ const SAFE_ACTIONS: &[&str] = &[
     "art.terrain_frame.add",
     "art.terrain_frame.set",
     "art.terrain_frame.set_label",
+    "art.terrain_frame.set_requirements",
     "page.frame_grid.set",
     "page.scale_bar.add",
     "page.north_arrow.add",

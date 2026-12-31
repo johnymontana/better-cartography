@@ -21,6 +21,12 @@ struct StudioReview: View {
     private var pageError: String? { session.layoutAvailable ? model.pageListError : nil }
     private var pages: [LayoutPageSummary] { session.layoutAvailable ? model.pages : [] }
     private var page: LayoutPageSummary? { pages.first { $0.id == session.pageID } }
+    private var terrainDraft: Bool {
+        guard let page else { return false }
+        return model.terrainKey?.page == page.id || session.check?.report?.preflight.findings.contains {
+            $0.target.pageID == page.id && $0.previewOnly
+        } == true
+    }
     private var hasArtwork: Bool { page != nil || (session.pageID == nil && !document.state.layers.isEmpty) }
     private var subject: String {
         guard session.pageID != nil else { return "Map review" }
@@ -82,7 +88,7 @@ struct StudioReview: View {
             } else if session.printReview, let page {
                 HStack(spacing: 0) {
                     VStack(spacing: 0) {
-                        StudioSheetProof(model: model, page: page, session: session)
+                        printArtwork(page)
                             .background(Color(white: 0.28))
                             .environment(\.colorScheme, .dark)
                             .contentShape(Rectangle())
@@ -97,7 +103,7 @@ struct StudioReview: View {
                         HStack {
                             Label("Print review", systemImage: "printer").font(.headline)
                             Spacer()
-                            if !session.proofPair {
+                            if !session.proofPair && !terrainDraft {
                                 Button("Flip") { session.inspectDocument.toggle() }
                                     .help("Switch between document and output preview")
                             }
@@ -114,6 +120,35 @@ struct StudioReview: View {
         .onChange(of: session.layoutAvailable) { if !session.layoutAvailable { creating = false } }
     }
 
+    @ViewBuilder private func printArtwork(_ page: LayoutPageSummary) -> some View {
+        if terrainDraft {
+            // A terrain screen draft cannot be used for print capture or
+            // plate review. Never substitute a captured page from a prior visit.
+            VStack(alignment: .leading, spacing: 0) {
+                Label("Draft · Screen colors only · No separations", systemImage: "mountain.2")
+                    .font(.callout.weight(.medium)).padding(.horizontal, 14).frame(height: 34)
+                ZStack {
+                    if let key = model.terrainKey, key.page == page.id, model.pageTerrain.ready == key {
+                        let request = LayoutPageDrawRequest(page: page, pasteboard: session.pageCamera,
+                            generation: document.state.pageGeneration, mapGeneration: document.state.refreshGeneration,
+                            terrainGeneration: model.pageTerrain.generation)
+                        StudioPagePreview(engine: document.engine, request: request)
+                            .id(request.sceneKey)
+                    } else if model.pageTerrain.preparing && model.terrainKey?.page == page.id {
+                        ProgressView("Preparing terrain…")
+                    } else {
+                        ContentUnavailableView("Draft preview unavailable", systemImage: "mountain.2",
+                            description: Text("Locate this frame in Preflight to prepare its page on the Drawing Board."))
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { session.size = $0 }
+            }
+        } else {
+            StudioSheetProof(model: model, page: page, session: session)
+        }
+    }
+
     @ViewBuilder private var artwork: some View {
         ZStack {
             Color(white: 0.28)
@@ -127,6 +162,9 @@ struct StudioReview: View {
             }
         }
         .environment(\.colorScheme, .dark)
+        .overlay(alignment: .topTrailing) {
+            if terrainDraft { TerrainDraftBadge().padding(14) }
+        }
         .contentShape(Rectangle())
         .clipped()
         .onGeometryChange(for: CGSize.self) { $0.size } action: { session.size = $0 }

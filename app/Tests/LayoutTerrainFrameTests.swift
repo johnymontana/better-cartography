@@ -14,7 +14,8 @@ struct LayoutTerrainFrameTests {
         TerrainFrameInfo(artId: item.id, pageId: "page", sceneId: "scene", viewId: "west",
                          sceneName: "Range", viewName: missing ? nil : "West", width: 200, height: 100, revision: 1,
                          pose: missing ? nil : SavedViewPose(camera: camera, crop: nil, showColors: true),
-                         problem: missing ? "Choose a replacement view." : nil, viewLocked: locked, localCamera: false)
+                         problem: missing ? "Choose a replacement view." : nil, viewLocked: locked, localCamera: false,
+                         requiredFeatureIds: [])
     }
 
     @Test func rotatedDragAndPinchOnlyProposeLocalCameras() throws {

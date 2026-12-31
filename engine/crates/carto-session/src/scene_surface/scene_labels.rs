@@ -168,7 +168,7 @@ pub(crate) fn capture_label_context(
     })
 }
 
-fn target(grid: &SceneSurface, f: &SceneFeature) -> Option<[f64; 2]> {
+pub(super) fn target(grid: &SceneSurface, f: &SceneFeature) -> Option<[f64; 2]> {
     let overlay = grid
         .features
         .iter()

@@ -2,6 +2,7 @@
 //! link for repair. New links require the exact view in its owning scene.
 use super::{ArtError, ArtField, ArtKind, ArtNode, MAX_ART_EXTENT_PT, group};
 mod label;
+mod requirements;
 use crate::{
     Project, SceneId,
     command::CommandError,
@@ -9,6 +10,7 @@ use crate::{
     scene_view::{ScenePose, SceneView, SceneViewId},
 };
 pub use label::{LABEL_HALO, LABEL_HALO_PT, LABEL_INK, LABEL_SIZE_PT, LABEL_WEIGHT, TerrainLabel};
+pub use requirements::{MAX_REQUIRED_FEATURES, TerrainRequirement};
 
 pub(super) fn validate(
     w: f64,
@@ -17,6 +19,7 @@ pub(super) fn validate(
     view: SceneViewId,
     camera: Option<SceneCamera>,
     labels: &[TerrainLabel],
+    required_features: &[TerrainRequirement],
 ) -> Result<(), ArtError> {
     if ![w, h]
         .into_iter()
@@ -38,7 +41,9 @@ pub(super) fn validate(
             .validate()
             .map_err(|e| ArtError::new(ArtField::CameraOverride, e))?;
     }
-    label::validate(labels).map_err(|e| ArtError::new(ArtField::TerrainLabels, e))
+    label::validate(labels).map_err(|e| ArtError::new(ArtField::TerrainLabels, e))?;
+    requirements::validate(required_features)
+        .map_err(|e| ArtError::new(ArtField::RequiredFeatures, e))
 }
 
 fn saved<'a>(project: &'a Project, kind: &ArtKind) -> Result<&'a SceneView, String> {

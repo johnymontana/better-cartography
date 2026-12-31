@@ -19,6 +19,7 @@ fn frame(scene_id: SceneId, view_id: SceneViewId) -> ArtNode {
             view_id,
             camera_override: None,
             labels: Vec::new(),
+            required_features: Vec::new(),
         },
     )
 }

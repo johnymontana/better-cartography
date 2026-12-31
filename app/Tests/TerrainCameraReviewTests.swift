@@ -38,7 +38,7 @@ struct TerrainCameraReviewTests {
         let frame = TerrainFrameInfo(artId: "frame", pageId: "page", sceneId: "scene", viewId: "view",
             sceneName: "Range", viewName: "Valley", width: 300, height: 200, revision: revision,
             pose: SavedViewPose(camera: camera, crop: nil, showColors: true), problem: nil,
-            viewLocked: false, localCamera: false)
+            viewLocked: false, localCamera: false, requiredFeatureIds: [])
         func item(_ name: String, _ role: String = "Area", mode: String = "ground",
                   visible: Bool = true, suppressed: Bool = false) -> SceneFeatureSummary {
             SceneFeatureSummary(featureId: name, layerId: "lakes", keyColumn: "name", key: name,

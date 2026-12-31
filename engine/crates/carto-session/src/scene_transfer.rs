@@ -126,7 +126,7 @@ fn consequence(mode: TransferMode) -> &'static str {
     }
 }
 
-fn disposition(
+pub(crate) fn disposition(
     session: &Session,
     id: carto_core::LayerId,
     local_vector: bool,

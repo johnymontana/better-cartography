@@ -88,6 +88,59 @@ fn labels(p: &Project, id: ArtId) -> &[TerrainLabel] {
     labels
 }
 
+#[test]
+fn required_landmarks_use_a_conditional_reader_floor_and_follow_only_their_frame() {
+    let (mut p, mut h, id, other, label) = lettering();
+    set(&mut p, &mut h, other, &label);
+    assert_eq!(p.schema_version, 38);
+    let feature = label.feature_id;
+    assert!(SetTerrainFrame::require(&p, id, &[feature, feature]).is_err());
+    assert!(SetTerrainFrame::require(&p, id, &[Uuid::new_v4()]).is_err());
+    let cmd = SetTerrainFrame::require(&p, id, &[feature])
+        .unwrap()
+        .unwrap();
+    let before = p.pages.clone();
+    h.execute(&mut p, Box::new(cmd)).unwrap();
+    assert_eq!(p.schema_version, 39);
+    assert_eq!(p.art(other), before[0].art(other));
+    let value = serde_json::to_value(&p).unwrap();
+    let schema = jsonschema::validator_for(&crate::schema::project().to_value()).unwrap();
+    assert!(schema.is_valid(&value));
+    assert_eq!(
+        Project::from_json(&value.to_string()).unwrap().pages,
+        p.pages
+    );
+    let mut older = value.clone();
+    older["schema_version"] = json!(38);
+    assert!(!schema.is_valid(&older));
+    assert!(Project::from_json(&older.to_string()).is_err());
+    let path = "/pages/0/items/0/kind/children/0/kind/required_features";
+    let mut bad = value.clone();
+    let item = &value.pointer(path).unwrap()[0];
+    assert_eq!(item["feature_id"], json!(feature));
+    *bad.pointer_mut(path).unwrap() = json!([item, item]);
+    assert!(Project::from_json(&bad.to_string()).is_err());
+    for (key, invalid) in [
+        ("scene_id", json!(Uuid::nil())),
+        ("geometry_hash", json!("")),
+        ("extra", json!(true)),
+    ] {
+        let mut bad = value.clone();
+        bad.pointer_mut(path).unwrap()[0][key] = invalid;
+        assert!(Project::from_json(&bad.to_string()).is_err(), "{key}");
+    }
+    assert!(
+        SetTerrainFrame::require(&p, id, &[feature])
+            .unwrap()
+            .is_none()
+    );
+    h.undo(&mut p).unwrap();
+    assert_eq!(p.schema_version, 38);
+    assert_eq!(p.pages, before);
+    h.redo(&mut p).unwrap();
+    assert_eq!(p.schema_version, 39);
+}
+
 fn set(p: &mut Project, h: &mut History, id: ArtId, label: &TerrainLabel) {
     let cmd = SetTerrainLabel::prepare(p, id, label.clone())
         .unwrap()

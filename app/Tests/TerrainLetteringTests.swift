@@ -82,7 +82,7 @@ struct TerrainLetteringTests {
         let frame = TerrainFrameInfo(artId: item.id, pageId: "page", sceneId: "scene", viewId: "west",
                                      sceneName: "Range", viewName: "West", width: 200, height: 100, revision: 1,
                                      pose: SavedViewPose(camera: camera, crop: nil, showColors: true),
-                                     problem: nil, viewLocked: false, localCamera: false)
+                                     problem: nil, viewLocked: false, localCamera: false, requiredFeatureIds: [])
         let contents = try #require(LayoutFrameContents(terrain: frame, item: item, items: [item], epoch: "test"))
         let panel = LetteringGeometry(frame: contents, viewport: CGSize(width: 212, height: 412))
         let pixel = panel.view(CGPoint(x: 40, y: 20))
