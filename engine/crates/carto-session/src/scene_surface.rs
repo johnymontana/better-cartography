@@ -445,7 +445,11 @@ impl Session {
                 false,
             ),
             SurfaceTask::Preview => ("terrain.scene.preview", "Preview terrain scene", true),
-            SurfaceTask::Compare => ("art.terrain_frame.compare", "Compare terrain cameras", true),
+            SurfaceTask::Compare => (
+                "art.terrain_frame.preview_cameras",
+                "Compare terrain cameras",
+                true,
+            ),
         };
         let mut spec = JobSpec::import(operation, request)
             .labelled(label)

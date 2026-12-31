@@ -4,7 +4,7 @@ use crate::{Session, SessionError, terrain_frame::TerrainFrameSpec};
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("art.terrain_frame.add", add),
     ("art.terrain_frame.get", get),
-    ("art.terrain_frame.compare", compare),
+    ("art.terrain_frame.preview_cameras", compare),
     ("art.terrain_frame.set", set),
 ];
 

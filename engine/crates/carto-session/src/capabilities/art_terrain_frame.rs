@@ -94,7 +94,7 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
-        id: "art.terrain_frame.compare",
+        id: "art.terrain_frame.preview_cameras",
         version: 1,
         domain: Domain::Art,
         kind: Kind::Job,

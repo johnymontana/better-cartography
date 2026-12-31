@@ -124,7 +124,7 @@ fn fixture() -> (tempfile::TempDir, Session, TerrainFrameInfo, Vec<String>) {
 fn comparison_is_provisional_and_shares_the_agent_result() {
     let (_dir, mut s, frame, targets) = fixture();
     let revision = s.revision();
-    let before = s.project().clone();
+    let mut before = s.project().clone();
     s.take_change_events();
     let result = s
         .compare_terrain_frame(&frame.art_id, &targets, revision, read_control())
@@ -159,7 +159,7 @@ fn comparison_is_provisional_and_shares_the_agent_result() {
     }
     let run = s.begin_agent_run(&s.document_id().to_string()).unwrap();
     let request = InvokeRequest::new(
-        "art.terrain_frame.compare",
+        "art.terrain_frame.preview_cameras",
         json!({"art_id":frame.art_id,"feature_ids":targets,"expected_revision":revision}),
     );
     let answer = s.invoke_agent_controlled(&run, request);
@@ -183,6 +183,7 @@ fn comparison_is_provisional_and_shares_the_agent_result() {
     assert!(applied.local_camera);
     assert_eq!(applied.pose.unwrap().camera.heading_deg, 90.);
     s.undo().unwrap();
+    before.revision += 2; // Apply and Undo invalidate earlier comparisons.
     assert_eq!(s.project(), &before);
 }
 

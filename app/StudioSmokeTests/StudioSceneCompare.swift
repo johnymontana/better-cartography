@@ -5,12 +5,28 @@ import XCTest
 @testable import BetterCartography
 
 extension StudioSmokeTests {
+    /// The reprojected public sample has a NoData fringe. Explicitly crop
+    /// the study view inside surveyed coverage, as an author can do in
+    /// Saved Views. Do not infer coverage or discard gaps in the solver.
+    @MainActor
+    func setLandmarkStudyCrop(_ doc: MapDocument, scene: String, view: String) throws {
+        let views = try doc.engine.sceneViews(sceneId: scene)
+        var pose = try XCTUnwrap(views.views.first { $0.viewId == view }?.pose)
+        pose.crop = TerrainSceneExtent(minX: 500400, minY: 4812000, maxX: 539500, maxY: 4865900)
+        XCTAssertTrue(doc.performScopedEngineEdit("Crop to surveyed terrain",
+            onError: { XCTFail(String(describing: $0)) }) { engine, _ in
+            try engine.editSceneView(sceneId: scene, edit: .update(viewId: view, pose: pose),
+                                     expectedRevision: engine.revision()) != nil
+        })
+    }
+
     /// A fresh page in the private copy of the bundled USGS sample. The four
     /// NHD names are unique keys in this fixture. Use the actual displayed
     /// grid here, separately from the 25 m study grid in the engine test.
     @MainActor
     func checkSceneCompare(_ sample: StudioSample, scene: String, view: String, camera: SceneCamera) async throws {
         let doc = sample.document, host = sample.controller
+        try setLandmarkStudyCrop(doc, scene: scene, view: view)
         let engine = doc.engine, undo = try XCTUnwrap(doc.undoManager)
         let owner = engine.documentLifecycleControl()
         @MainActor func step<T>(_ body: () -> T) -> T {
@@ -145,6 +161,12 @@ extension StudioSmokeTests {
         try await close()
         undo.undo()
         try await sample.resize(1320, 854)
+        // Undo may clear the art selection. Reselect the frame just as
+        // an author would before asking for a new comparison.
+        layout.selectItems([id])
+        for _ in 0..<50 where !layout.canRequireFeatures { try await sample.settle() }
+        XCTAssertEqual(layout.selectedTerrainItem?.id, id)
+        XCTAssertEqual(layout.pageSnapshotRevision, engine.revision())
         let fresh = try await open()
         _ = try await run(fresh)
         fresh.choice = west.name

@@ -167,7 +167,7 @@ struct TerrainCameraSheet: View {
             Text("Anchor status tests one point. Area percentages count occluded sample centres at \(report.spacingM.formatted()) m spacing, including all classes in the total. All water uses the whole scene mask at half coverage or more.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             DisclosureGroup("How to read the results") {
-                Text("Clear means the anchor is visible. Occluded means nearer terrain hides it. Outside is beyond the frame or crop. Unknown lacks reliable surface data. Borderline means depth is too close to call.")
+                Text("Clear means the anchor is visible. Occluded means nearer terrain hides it. Outside is beyond the frame or crop. Unknown means the surface or sightline has a gap. For missing edge data, crop the saved view to surveyed terrain. Borderline means depth is too close to call.")
                     .fixedSize(horizontal: false, vertical: true)
                 if let chosen = review.chosen {
                     ForEach(review.features, id: \.featureId) { item in

@@ -91,8 +91,8 @@ pub(crate) fn context_args(s: &mut Session, page: &str, dir: &std::path::Path, r
         return insert_args(page, &spec, s.revision());
     }
     let frame = s.add_terrain_frame(page, spec, s.revision()).unwrap();
-    if row == "art.terrain_frame.compare" {
-        let feature = crate::scene_compare::tests::add_target(s, &frame.scene_id);
+    if row == "art.terrain_frame.preview_cameras" {
+        let feature = crate::scene_surface::scene_compare::tests::add_target(s, &frame.scene_id);
         return json!({"art_id":frame.art_id, "feature_ids":[feature], "expected_revision":s.revision()});
     }
     if row == "art.terrain_frame.get" {
