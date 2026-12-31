@@ -629,7 +629,6 @@
         "coast",
         "seafloor",
         "terrain",
-        "elevation",
         "marine"
       ],
       "estimate_basis": "Window size plus validation requests. A GeoTIFF archive alternative would require 4,241,629,269 bytes. This build never downloads archives or treats WMS colours as heights.",
@@ -713,7 +712,6 @@
         "coast",
         "seafloor",
         "terrain",
-        "elevation",
         "marine",
         "TID",
         "source types"
@@ -801,7 +799,6 @@
         "coast",
         "seafloor",
         "terrain",
-        "elevation",
         "marine"
       ],
       "estimate_basis": "Window size plus validation requests. A GeoTIFF archive alternative would require 4,394,854,287 bytes. This build never downloads archives or treats WMS colours as heights.",
@@ -885,7 +882,6 @@
         "coast",
         "seafloor",
         "terrain",
-        "elevation",
         "marine",
         "TID",
         "source types"
