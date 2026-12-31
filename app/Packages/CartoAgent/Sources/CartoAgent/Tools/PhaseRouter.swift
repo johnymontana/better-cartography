@@ -39,6 +39,17 @@ public struct PhaseRanking: Sendable {
         self.catalog = catalog
     }
 
+    func analysisTools(_ task: SpatialAnalysis, request: RoutingRequest) -> [ManifestTool] {
+        let allowed = task.inspections
+        let cited = citedRows(in: request.text).map(\.id).filter(allowed.contains)
+        let ids = cited + allowed.filter { !cited.contains($0) }
+        return Array(ids.compactMap { id -> ManifestTool? in
+            guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
+                  tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }
+            return tool
+        }.prefix(PhaseRouter.maximumDomainTools))
+    }
+
     /// Known operation IDs/tool names explicitly cited by the request, in text
     /// order. Whole tokens keep a longer unknown name from naming a real tool.
     func citedRows(in text: String) -> [CapabilityRow] {
@@ -199,6 +210,23 @@ public struct PhaseRanking: Sendable {
         let words = Self.words(of: text)
         var reads: [String] = []
         func add(_ id: String) { if !reads.contains(id) { reads.append(id) } }
+        for id in Self.literalTokens(of: text) where ["host.selection.get", "art.frame.get", "page.legend.get",
+            "page.scale_bar.get", "page.preflight.run"].contains(id) { add(id) }
+        if PageArrangement.matches(SkillDiscovery.intent(text)) {
+            add("page.tree.list"); add("art.tree.list"); add("host.selection.get")
+        }
+        // A phase switch can ask for a specific inspection before the three
+        // usual page slots fill up. No write is eligible on this route.
+        for id in Self.literalTokens(of: text) where ["host.selection.get", "art.text_layout.get",
+            "art.font_report.get", "page.preflight.run"].contains(id) { add(id) }
+        if hinted.contains("style.sql.check") { add("style.sql.check") }
+        for id in ["label.preview.render", "label.placed.list", "page.legend.get", "page.legend_override.list"] where hinted.contains(id) { add(id) }
+        if StyleRequest(text).symbols {
+            add("layer.style.get"); add("style.preset.list"); add("style.symbol_default.get")
+        }
+        if StyleRequest(text).typography || NamePlacement.matches(SkillDiscovery.intent(text)) {
+            add("layer.style.get"); add("label.override.list"); add("data.layer.describe")
+        }
         if StyleRequest(text).emphasis {
             add("style.simple.get"); add("layer.style.get"); add("label.override.list")
         }
@@ -657,6 +685,8 @@ extension PhaseRouter {
     }
     public static func collaborationRoute(for request: RoutingRequest) -> CollaborationRoute {
         let text = request.text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if PageArrangement.matches(SkillDiscovery.intent(text)) { return .proposal }
+        if PageTypography.matches(SkillDiscovery.intent(text)) { return .proposal }
         let readPrefixes = ["what ", "which ", "how ", "describe ", "list ", "inspect ", "explain ", "show me "]
         // Quoted arguments are names/values, not design intent. Match whole
         // descriptive words so a layer such as Betterton cannot match better.
@@ -664,7 +694,8 @@ extension PhaseRouter {
             .replacingOccurrences(of: #"`[^`]*`"#, with: " ", options: .regularExpression)
         let descriptive = " " + unquoted.split { !$0.isLetter && !$0.isNumber }.joined(separator: " ") + " "
         let subjective = ["title treatments", "layout variants", "two treatments", "two variants", "easier to read", "more readable", "improve", "better", "beautify", "polish", "clean up", "redesign", "looks good", "look good", "more professional", "design a", "restyle", "simplify the map", "nicer", "stand out", "clearer"]
-        if StyleRequest(text).emphasis || subjective.contains(where: { descriptive.contains(" " + $0 + " ") }) { return .proposal }
+        let style = StyleRequest(text)
+        if NamePlacement.matches(SkillDiscovery.intent(text)) || style.symbols || style.typography || style.emphasis || subjective.contains(where: { descriptive.contains(" " + $0 + " ") }) { return .proposal }
         if isLabelOverlapRequest(request) { return .proposal }
         if readPrefixes.contains(where: text.hasPrefix) { return .direct }
         if text.isEmpty || !request.requestedOperationIDs.isEmpty { return .direct }

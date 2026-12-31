@@ -264,6 +264,13 @@ final class MapCanvasViewController: NSViewController {
             document.state.labelClassRequest = LabelClassRequest(target: target, rule: rule, symbol: symbol,
                 incarnation: frame.incarnation, revision: frame.revision)
         }
+        v.setAccessibilityElement(true)
+        v.setAccessibilityRole(.group)
+        v.setAccessibilityLabel("Map canvas")
+        v.onFindLabel = { [weak self, weak editor] in
+            guard self?.acceptsToolKey == true else { return }
+            editor?.findLabel()
+        }
         v.onLabelKey = { [weak editor] code, step in
             guard let editor, !editor.hasActiveGesture else { return false }
             if code == 30 || code == 33 { return editor.cycle(forward: code == 30) }
@@ -592,6 +599,9 @@ final class MapCanvasViewController: NSViewController {
         anchorsMode = false; canvas?.anchorsMode = false; anchorBar?.isHidden = true; anchorEditor.retire()
         labelsMode = enabled
         canvas?.labelsMode = enabled
+        canvas?.setAccessibilityHelp(enabled
+            ? "F finds a label. Use left and right brackets to cycle, Return to edit or arrow keys to nudge."
+            : "L chooses Labels, A edits drawing anchors, H returns to Pan.")
         labelEditor?.enabled = enabled
         canvas?.toolTip = enabled
             ? "Click a label or use [ and ] to select. Return edits placement. Drag to move; drag its handle to rotate (Shift snaps 15°). Double-click to edit text. Restore hidden labels with Reset All Labels in the layer menu. L switches to Pan; Escape clears selection."
@@ -728,6 +738,7 @@ final class MapCanvasViewController: NSViewController {
     }
 
     @IBAction func zoomToFit(_ sender: Any?) {
+        if studioWindow?.routeProofZoom(0) == true { return }
         if let owner = studioWindow, !owner.allowsViewportCommand || owner.isLayoutVisible { return }
         guard !document.proposalModel.hasComparison else { resetComparisonViewport(); return }
         do {
@@ -777,12 +788,14 @@ final class MapCanvasViewController: NSViewController {
     }
 
     @IBAction func zoomIn(_ sender: Any?) {
+        if studioWindow?.routeProofZoom(1) == true { return }
         if let owner = studioWindow, !owner.allowsViewportCommand || owner.isLayoutVisible { return }
         zoom(factor: 0.5, at: CGPoint(x: view.bounds.midX, y: view.bounds.midY))
         commitExtent(actionName: "Zoom In")
     }
 
     @IBAction func zoomOut(_ sender: Any?) {
+        if studioWindow?.routeProofZoom(-1) == true { return }
         if let owner = studioWindow, !owner.allowsViewportCommand || owner.isLayoutVisible { return }
         zoom(factor: 2.0, at: CGPoint(x: view.bounds.midX, y: view.bounds.midY))
         commitExtent(actionName: "Zoom Out")

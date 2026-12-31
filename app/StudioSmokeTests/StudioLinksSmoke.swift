@@ -6,6 +6,31 @@ import XCTest
 
 extension StudioSmokeTests {
     @MainActor
+    func studioSurface(_ name: String, _ inverted: Bool, in output: URL) throws -> URL {
+        let w = 600, h = 400
+        let context = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let sea = CGColor(srgbRed: 0.16, green: 0.42, blue: 0.49, alpha: 1)
+        let land = CGColor(srgbRed: 0.88, green: 0.79, blue: 0.57, alpha: 1)
+        context.setFillColor(inverted ? sea : land)
+        context.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        context.setStrokeColor(inverted ? land : sea)
+        context.setLineWidth(9)
+        for i in 0..<21 {
+            let y = CGFloat(i * 26 - 70)
+            context.move(to: CGPoint(x: 0, y: y))
+            context.addCurve(to: CGPoint(x: 600, y: y - 10), control1: CGPoint(x: 240, y: y + 190),
+                             control2: CGPoint(x: 370, y: y - 150))
+            context.strokePath()
+        }
+        let image = try XCTUnwrap(context.makeImage())
+        let data = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+        let url = output.appending(path: name)
+        try data.write(to: url)
+        return url
+    }
+
+    @MainActor
     func testStudioLinks() async throws {
         let output = URL(fileURLWithPath: try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String))
         let doc = MapDocument()
@@ -24,31 +49,8 @@ extension StudioSmokeTests {
         let page = try XCTUnwrap(m.addPage(.a4, landscape: true))
         m.fitPage()
         m.unit = .points
-        func surface(_ name: String, _ inverted: Bool) throws -> URL {
-            let w = 600, h = 400
-            let context = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
-                bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
-            let sea = CGColor(srgbRed: 0.16, green: 0.42, blue: 0.49, alpha: 1)
-            let land = CGColor(srgbRed: 0.88, green: 0.79, blue: 0.57, alpha: 1)
-            context.setFillColor(inverted ? sea : land)
-            context.fill(CGRect(x: 0, y: 0, width: w, height: h))
-            context.setStrokeColor(inverted ? land : sea)
-            context.setLineWidth(9)
-            for i in 0..<21 {
-                let y = CGFloat(i * 26 - 70)
-                context.move(to: CGPoint(x: 0, y: y))
-                context.addCurve(to: CGPoint(x: 600, y: y - 10), control1: CGPoint(x: 240, y: y + 190),
-                                 control2: CGPoint(x: 370, y: y - 150))
-                context.strokePath()
-            }
-            let image = try XCTUnwrap(context.makeImage())
-            let data = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
-            let url = output.appending(path: name)
-            try data.write(to: url)
-            return url
-        }
-        let embedded = try surface("Ridge.png", false)
-        let linked = try surface("Channel.png", true)
+        let embedded = try studioSurface("Ridge.png", false, in: output)
+        let linked = try studioSurface("Channel.png", true, in: output)
         let store = LinkedImageGrantStore(directory: output.appending(path: "SampleGrants"))
         doc.linkedImages.stop()
         doc.linkedImages = LinkedImageCoordinator(document: doc, store: store)

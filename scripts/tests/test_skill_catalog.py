@@ -60,7 +60,7 @@ class SkillCatalog(unittest.TestCase):
         self.projection.unlink()
         for content, reason in [
             (original.replace("projection.crs.get", "projection_crs_get"), "unsupported operation"),
-            (original.replace('version: "1"', 'version: "0"'), "invalid version"),
+            (original.replace('version: "2"', 'version: "0"'), "invalid version"),
             (original.replace("tools:", "id: projection-selection\ntools:"), "duplicate field"),
             (original + "\n" * 150, "too many lines"),
             (original + "x" * 8192, "oversized playbook"),
