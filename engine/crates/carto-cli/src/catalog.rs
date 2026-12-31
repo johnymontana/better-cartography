@@ -5493,6 +5493,73 @@ mod tests {
     }
 
     #[test]
+    fn catalog_cli_add_preserves_a_concurrently_saved_package() {
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let server = FaultServer::start();
+        server.set_resource(
+            carto_session::FIXTURE_ASSET_PATH,
+            Resource::new(
+                carto_testkit::catalog::fixtures::read("vector/places-v1.geojson"),
+                "\"v1\"",
+                "application/geo+json",
+            ),
+        );
+        let base = server.base_url();
+        let dir = tempfile::tempdir().unwrap();
+        for json in [false, true] {
+            let package = dir.path().join(format!("map-{json}.bcarto"));
+            let project = package.join("project.json");
+            let mut session = Session::new("Original");
+            session.set_crs("EPSG:4326").unwrap();
+            session
+                .set_view_extent(Bbox::new(10.0, 50.0, 10.1, 50.08))
+                .unwrap();
+            session.save_package(&package).unwrap();
+
+            // A second command publishes between Add's open and its save.
+            let first = crate::open_cli_session_in(&package, None).unwrap();
+            let mut other = crate::open_cli_session_in(&package, None).unwrap();
+            other.set_crs("EPSG:3857").unwrap();
+            crate::save_cli_session(&mut other, &package, false).unwrap();
+            let changed = std::fs::read(&project).unwrap();
+            let stale = std::cell::RefCell::new(Some(first));
+            let mut args = vec![
+                "add",
+                package.to_str().unwrap(),
+                "fixture.places",
+                "--fixture-base-url",
+                &base,
+            ];
+            if json {
+                args.push("--json");
+            }
+            let lines = Arc::new(Mutex::new(Vec::new()));
+            let output = lines.clone();
+            let error = add(
+                action(&args),
+                |_| Ok(stale.borrow_mut().take().unwrap()),
+                false,
+                Arc::new(move |line| output.lock().unwrap().push(line)),
+            )
+            .unwrap_err();
+            assert!(
+                format!("{error:#}").contains("changed on disk"),
+                "{error:#}"
+            );
+            let lines = lines.lock().unwrap();
+            if json {
+                assert!(lines.is_empty(), "{lines:?}");
+            } else {
+                assert!(lines.iter().any(|l| l == "stage add_layer"), "{lines:?}");
+                assert!(!lines.iter().any(|l| l.starts_with("added ")), "{lines:?}");
+            }
+            assert_eq!(std::fs::read(&project).unwrap(), changed);
+            let reopened = Session::open_package(&package).unwrap();
+            assert!(reopened.project().layers.is_empty());
+        }
+    }
+
+    #[test]
     fn catalog_cli_add_runs_a_fixture_and_saves_once() {
         use carto_testkit::catalog::server::{FaultServer, Resource};
         let server = FaultServer::start();
