@@ -28666,6 +28666,131 @@
       }
     },
     {
+      "id": "terrain.scene_feature.get_match",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Review a potentially changed key, geometry and anchor without changing the project.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Stable scene UUID."
+        },
+        {
+          "name": "request",
+          "type": "object",
+          "shape": "feature_id and optionally suppress or replacement {layer_id,key_column,key}.",
+          "unit": "none",
+          "required": true,
+          "doc": "Check the original feature, choose a new key explicitly or suppress without dropping the anchor."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Review signature, revision, status, message, anchor, candidate location, views and whether the choice can be applied."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1286",
+      "tests": [
+        "repair_preserves_identity_and_manual_intent"
+      ],
+      "bindings": {
+        "session": [
+          "Session.review_scene_repair"
+        ],
+        "ffi": [
+          "Engine.review_scene_repair"
+        ],
+        "cli": [
+          "scene repair review"
+        ],
+        "native": [
+          "StudioFeatureRepair"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_feature.set_link",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Apply a reviewed replacement or suppression. Keep world anchors and height settings.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Stable scene UUID."
+        },
+        {
+          "name": "request",
+          "type": "object",
+          "shape": "feature_id and optionally suppress or replacement {layer_id,key_column,key}.",
+          "unit": "none",
+          "required": true,
+          "doc": "Check the original feature, choose a new key explicitly or suppress without dropping the anchor."
+        },
+        {
+          "name": "signature",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Exact review signature from terrain.scene_feature.get_match."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Reviewed document revision."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Changed flag and document revision."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1286",
+      "tests": [
+        "repair_preserves_identity_and_manual_intent"
+      ],
+      "bindings": {
+        "session": [
+          "Session.apply_scene_repair"
+        ],
+        "ffi": [
+          "Engine.apply_scene_repair"
+        ],
+        "cli": [
+          "scene repair apply"
+        ],
+        "native": [
+          "StudioFeatureRepair"
+        ]
+      }
+    },
+    {
       "id": "terrain.scene_view.add_copy",
       "version": 1,
       "domain": "terrain",
