@@ -86,6 +86,10 @@
       "sha256": "1bbdc3967ddb30cff1530e2afb8c431aa263abba70624eb0dda8809ddf7a062c"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/thematic-fill.md",
+      "sha256": "ae34baf503c0886d54a8e370d0461f41f35d5d881aefd7e9ba402d6eb6b622f7"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/visual-hierarchy.md",
       "sha256": "8b99509f4af8503ac5e17b7990de84d08962358ebec46ef5536e969196745be0"
     }

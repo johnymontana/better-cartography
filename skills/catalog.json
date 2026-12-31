@@ -40,6 +40,26 @@
     "scope": "full"
   },
   {
+    "id": "join-attributes",
+    "purpose": "Join figures or attributes from a table to vector features by a shared ID key.",
+    "positiveRequests": ["Join these figures by gnis_id", "Match this spreadsheet by district_id", "Link the table using code"],
+    "contrastingRequests": ["Join towns to the polygon that contains them", "Buffer roads by 5 km", "Style the joined rates"],
+    "inputRoles": ["vector-layer", "local-table"],
+    "outputRoles": ["joined-layer"],
+    "inspectionTools": ["layer.tree.list", "data.layer.describe", "data.join_file.describe"],
+    "scope": "full"
+  },
+  {
+    "id": "thematic-fill",
+    "purpose": "Shade district polygons with comparable rates, density or an explicitly chosen total.",
+    "positiveRequests": ["Shade these districts by vacancy rate", "Map population density by district", "Color counties by a rate"],
+    "contrastingRequests": ["Which choropleth presets fit Lakes?", "Size the town circles by the number of visitors", "What is a rate?"],
+    "inputRoles": ["vector-layer", "joined-layer"],
+    "outputRoles": ["classified-polygons"],
+    "inspectionTools": ["layer.tree.list", "data.layer.describe", "style.thematic.list", "style.thematic.get", "style.thematic.query_binding"],
+    "scope": "full"
+  },
+  {
     "id": "local-intake",
     "purpose": "Inspect and import a local file, GeoPackage sublayer or CSV coordinate table.",
     "positiveRequests": ["Import a local GeoPackage.", "Choose a local file to import.", "Map this CSV using coordinate columns.", "Inspect a GeoPackage before importing."],
@@ -77,16 +97,6 @@
     "inputRoles": ["page-artwork", "page"],
     "outputRoles": ["title-comparison"],
     "inspectionTools": ["page.tree.list", "art.tree.list", "host.selection.get", "art.text.get", "art.text_layout.get", "art.font_report.get", "page.preflight.run"],
-    "scope": "full"
-  },
-  {
-    "id": "join-attributes",
-    "purpose": "Join figures or attributes from a table to vector features by a shared ID key.",
-    "positiveRequests": ["Join these figures by gnis_id", "Match this spreadsheet by district_id", "Link the table using code"],
-    "contrastingRequests": ["Join towns to the polygon that contains them", "Buffer roads by 5 km", "Style the joined rates"],
-    "inputRoles": ["vector-layer", "local-table"],
-    "outputRoles": ["joined-layer"],
-    "inspectionTools": ["layer.tree.list", "data.layer.describe", "data.join_file.describe"],
     "scope": "full"
   },
   {

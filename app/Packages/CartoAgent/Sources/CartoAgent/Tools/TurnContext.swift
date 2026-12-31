@@ -51,6 +51,7 @@ public final class TurnContext: Sendable {
         var proposalRequired = false
         var pageTypography: PageTypography?
         var joinReview = false
+        var classificationReview = false
         var reliefRequired = false
         var reliefCandidate: String?
         var pageWorkflow: PageComposition.Workflow?
@@ -121,6 +122,9 @@ public final class TurnContext: Sendable {
         if let ids = PhaseRouter.catalogRightsInspections(request), !requiresCatalogPlan, !requiresProposal {
             state.withLock { $0.catalogRightsIDs = ids }
             return
+        }
+        if ThematicGoal.intent(SkillDiscovery.intent(request.text)) != nil {
+            state.withLock { $0.classificationReview = true }
         }
         if AttributeJoin.requestedKey(request.text) != nil {
             state.withLock { $0.joinReview = true }
@@ -333,6 +337,10 @@ public final class TurnContext: Sendable {
         if state.withLock({ $0.joinReview }), !["layer.tree.list", "data.layer.describe"].contains(row.id) {
             return .denied(reasonCode: "join.review_required", scope: row.id,
                 diagnostic: "Inspect the selected layer schema. The user chooses the table and confirms the keys in Join Table.")
+        }
+        if state.withLock({ $0.classificationReview }), row.kind != "inspect" {
+            return .denied(reasonCode: "classification.review_required", scope: row.id,
+                diagnostic: "Check the layer with data.layer.describe. Preview and Apply need native classification review.")
         }
         guard requiresProposal else { return nil }
         if row.kind != "inspect", let review = state.withLock({ $0.pageTypography }),

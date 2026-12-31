@@ -290,6 +290,8 @@ struct Journey {
         try await namePlacement()
         window.makeKeyAndOrderFront(nil)
         try await joinFigures(sample, controller: controller, window: window)
+        try await districtClassification()
+        window.makeKeyAndOrderFront(nil)
         window.setContentSize(initialSize)
         try await colorKeys()
         try await colorProof()
@@ -1135,6 +1137,83 @@ struct Journey {
         }
         try log("Conflicting keys refused, five matched, six unmatched, no conversion failures. Joined columns removed by Undo.")
         controller.showStyle(nil)
+    }
+
+    func classification(_ document: MapDocument, layer: String, prompt: String,
+                        skill: String, key: String) async throws -> (AgentChatModel, ThematicInspectorModel) {
+        let library = try BundledAgentSkills.load(manifest: CapabilityManifest(json: document.engine.capabilitiesJson()))
+        let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "smoke/thematic", revision: "pinned"),
+                                     runtime: "fake", weightsBytes: 0)
+        let provider = FakeModelProvider(model: FakeLanguageModel(script: [
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"\#(skill)"}"#)]),
+            .init(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"document_data","reason":"data.layer.describe"}"#)]),
+            .init(steps: [.toolCall(name: "data_layer_describe", argumentsJSON: #"{"layer_id":"\#(layer)"}"#)]),
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Check the measure and class counts in Review Classification.","outcome":"done"}"#)])
+        ], capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
+                                              thermal: FakeThermalStateSource())
+        let backend = NativeAgentChatBackend(document: document, coordinator: coordinator, prepareProfile: { resources in
+            try await resources.ensureProvider(provider, role: .text)
+            return ModelProfile(id: "thematic", name: "Scripted thematic", text: identity.reference, vision: nil)
+        }, skillLibrary: library)
+        let chat = AgentChatModel(backend: backend)
+        chat.composer = prompt
+        chat.submitComposer()
+        try await wait(key) { !chat.busy }
+        let goal = try XCTUnwrap(chat.thematicReview, chat.unavailable ?? "No current thematic inspection")
+        let guide = ThematicGuide(goal: goal, chat: chat)
+        XCTAssertTrue(guide.available(document))
+        let model = ThematicInspectorModel(document: document, guide: guide)
+        await model.loadFields().value
+        return (chat, model)
+    }
+
+    func districtClassification() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let url = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../evals/skills/data/district-rates.geojson").standardized
+        document.importFile(at: url)
+        let layer = try XCTUnwrap(document.state.layers.first?.id)
+        document.state.selectedLayerIDs = [layer]
+        let (chat, model) = try await classification(document, layer: layer,
+            prompt: "Shade these districts by vacancy rate", skill: "thematic-fill", key: "District rates")
+        defer { chat.invalidate(closing: true) }
+        let revision = document.engine.revision()
+        model.draft.recipe.valueSql = #""vacant""#
+        model.draft.recipe.method = "manual"
+        model.draft.recipe.classes = 3
+        model.draft.cuts = "0.2, 0.4"
+        model.draft.recipe.units = "ratio"
+        XCTAssertNil(model.preview())
+        XCTAssertFalse(model.commit())
+        model.draft.denominator = #""units""#
+        await model.preview()?.value
+        let actual = try XCTUnwrap(model.report, model.message ?? "Missing histogram")
+        XCTAssertEqual(actual.summary.counts, [2, 2, 2])
+        XCTAssertEqual(actual.zeroValues, 1)
+        XCTAssertEqual(actual.summary.nulls, 1)
+        XCTAssertEqual(actual.summary.zeroDenominators, 1)
+        XCTAssertEqual(document.engine.revision(), revision)
+        let sheet = NSWindow(contentViewController: NSHostingController(rootView: ThematicInspector(model: model)))
+        defer { sheet.orderOut(nil) }
+        sheet.makeKeyAndOrderFront(nil)
+        try await Task.sleep(for: .milliseconds(400))
+        if let scroll = sheet.contentView.flatMap({ find($0) { (_: NSScrollView) in true } }) {
+            scroll.documentView?.scrollToEndOfDocument(nil)
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        try capture(sheet, "district-preview")
+        XCTAssertTrue(model.commit())
+        XCTAssertTrue(model.verifiedBinding)
+        let reopened = ThematicInspectorModel(document: document)
+        XCTAssertEqual(reopened.saved?.counts, [2, 2, 2])
+        XCTAssertEqual(reopened.draft.denominator, #""units""#)
+        let preset = try SavedThematicPreset.read(reopened.savedPresetData())
+        XCTAssertEqual(preset.thematic.fixedDomain?.cuts, [0.2, 0.4])
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(sheet, "district-binding")
+        try log("Vacancy fractions have two features per class. Zero, NULL and zero divisor distinguished. Reopened binding matches.")
     }
 
     /// A ready job alone can describe a newer image than the one on screen.
