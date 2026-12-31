@@ -13,6 +13,8 @@ use carto_core::{
 use serde_json::json;
 use std::fs;
 
+mod materials;
+
 fn fixture() -> (tempfile::TempDir, Session, String, String) {
     let (dir, mut s, terrain) = terrain_session();
     let terrain_id = s.existing_layer(&terrain).unwrap();

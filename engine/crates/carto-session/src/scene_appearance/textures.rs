@@ -170,6 +170,7 @@ impl AppearanceCapture {
         s: &mut SceneSurface,
         native: &mut NativeElevationProvider,
         control: &TerrainReadControl,
+        separate_water: bool,
     ) -> Result<(), SessionError> {
         let stride = s.stride;
         let phase = [s.x % stride, s.y % stride];
@@ -277,12 +278,17 @@ impl AppearanceCapture {
         let mut land_albedo_rgba = Vec::with_capacity(s.rgba.len());
         let mut albedo_rgba = Vec::with_capacity(s.rgba.len());
         let mut shaded_rgba = Vec::with_capacity(s.rgba.len());
-        let lake = linear_premultiplied([0.205, 0.517, 0.684, 1.]);
+        let lake = linear_premultiplied(super::LAKE_SRGB);
         for (i, &mask) in water_mask.iter().enumerate() {
             if i.is_multiple_of(s.width as usize) {
                 control.check_cancelled()?;
             }
-            let water = f64::from(mask) / 255.;
+            // A swappable decal must leave no painted shoreline on the land.
+            let water = if separate_water {
+                0.
+            } else {
+                f64::from(mask) / 255.
+            };
             let pixel = |color: [f32; 4]| {
                 let mixed =
                     std::array::from_fn(|k| lake[k] * water + f64::from(color[k]) * (1. - water));

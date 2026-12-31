@@ -7,6 +7,8 @@ use carto_core::{
 use std::cell::Cell;
 use uuid::Uuid;
 
+mod textures;
+
 fn profile(g: &Grid<'_>) -> ProfileSettings {
     ProfileSettings {
         version: 1,

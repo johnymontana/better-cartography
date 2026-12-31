@@ -1,4 +1,4 @@
-//! Geometry-only delivery. The review covers the entire clip, including
+//! Portable GLB delivery. The review covers the entire clip, including
 //! slopes hidden from a saved camera. The registration stays in the receipt.
 use crate::{
     Session, SessionError,
@@ -26,6 +26,9 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 
 mod geometry;
+mod material;
+pub(crate) use material::MaterialSelection;
+pub use material::{GlbComponents, GlbMaterial};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,6 +45,7 @@ pub struct GlbMetrics {
 }
 
 pub struct GlbBuild {
+    selection: Option<MaterialSelection>,
     build: SceneBuild,
     approval: TransferApproval,
     credits: DistributionManifest,
@@ -130,9 +134,15 @@ impl Session {
         let transfer =
             self.authorize_scene_transfer(scene_id, profile_id, expected_revision, approval)?;
         let scratch = check_profile(target(&self.project, scene_id)?, &transfer.resolved)?;
-        let build =
-            self.capture_glb_surface(scene_id, expected_revision, control, transfer.resolved)?;
+        let build = self.capture_glb_surface(
+            scene_id,
+            expected_revision,
+            control,
+            transfer.resolved,
+            None,
+        )?;
         Ok(GlbBuild {
+            selection: None,
             build,
             approval: approval.clone(),
             credits: transfer.manifest,
@@ -147,25 +157,37 @@ impl GlbBuild {
             destination,
             self.scratch,
             serde_json::to_value(self.approval)?,
+            self.selection.as_ref(),
             |surface, resolved, control, job| {
                 control.check_cancelled()?;
-                if surface.textures.is_some() || !surface.features.is_empty() {
+                if let Some(selection) = &self.selection {
+                    selection.check_surface(surface)?;
+                } else if surface.textures.is_some() || !surface.features.is_empty() {
                     return Err(invalid(
                         "Unexpected appearance or feature data in the geometry build.",
                     ));
                 }
-                if !job.progress("encode terrain geometry", 2, Some(5)) {
+                if !job.progress("encode terrain model", 2, Some(5)) {
                     return Err(SessionError::Cancelled);
                 }
-                let model = geometry::encode(surface, &resolved.profile.settings, || {
-                    control.check_cancelled().is_err()
-                });
+                let cancelled = || control.check_cancelled().is_err();
+                let settings = &resolved.profile.settings;
+                let model = if let Some(selection) = &self.selection {
+                    geometry::encode_textured(surface, settings, selection.material, cancelled)
+                        .map(|(bytes, metrics, components)| (bytes, metrics, Some(components)))
+                        .map_err(|e| selection.writer_error(e))
+                } else {
+                    geometry::encode(surface, settings, cancelled)
+                        .map(|(bytes, metrics)| (bytes, metrics, None))
+                        .map_err(invalid)
+                };
                 control.check_cancelled()?;
-                let (bytes, metrics) = model.map_err(invalid)?;
+                let (bytes, metrics, components) = model?;
                 let credits = serde_json::to_vec_pretty(&self.credits)?;
                 Ok((
                     vec![("terrain.glb", bytes), ("credits.json", credits)],
                     metrics,
+                    components,
                 ))
             },
         )
@@ -188,11 +210,18 @@ impl GlbMetrics {
             geometry::model_origin(settings, [west, north], [cols, rows], step).map_err(invalid)?;
         let mismatch =
             || invalid("The geometry receipt is inconsistent. Keep the original and rebuild.");
-        let terrain = settings
-            .layers
-            .iter()
-            .find(|r| r.required)
-            .ok_or_else(mismatch)?;
+        if let Some(components) = &receipt.components {
+            components.check_receipt(receipt, self, settings, n)?;
+        } else {
+            let terrain = settings
+                .layers
+                .iter()
+                .find(|r| r.required)
+                .ok_or_else(mismatch)?;
+            if !geometry_only(settings, terrain.layer_id) || receipt.water_fingerprint.is_some() {
+                return Err(mismatch());
+            }
+        }
         let approval: TransferApproval =
             serde_json::from_value(receipt.decisions["approvals"].clone())?;
         if approval.layers.len() != settings.layers.len()
@@ -201,33 +230,32 @@ impl GlbMetrics {
         {
             return Err(mismatch());
         }
-        let mut attribution = Vec::new();
+        let mut attribution = std::collections::BTreeSet::new();
         for (rule, choice) in settings.layers.iter().zip(&approval.layers) {
             if rule.layer_id.to_string() != choice.layer_id || !choice.losses_confirmed {
                 return Err(mismatch());
             }
-            if rule.required {
+            if rule.mode != TransferMode::Omit {
                 if !choice.rights_confirmed
                     || !choice.site_reviewed
                     || choice.attribution.is_empty()
                 {
                     return Err(mismatch());
                 }
-                attribution.push(choice.attribution.clone());
+                attribution.insert(choice.attribution.clone());
             } else if !choice.attribution.is_empty() {
                 return Err(mismatch());
             }
         }
         let credits = serde_json::to_vec_pretty(&DistributionManifest {
             version: 1,
-            attribution,
+            attribution: attribution.into_iter().collect(),
         })?;
         let digest = format!("{:x}", Sha256::digest(credits));
-        if !geometry_only(settings, terrain.layer_id)
-            || !receipt
-                .artifacts
-                .iter()
-                .any(|a| a.name == "credits.json" && a.sha256 == digest)
+        if !receipt
+            .artifacts
+            .iter()
+            .any(|a| a.name == "credits.json" && a.sha256 == digest)
             || !receipt
                 .artifacts
                 .iter()
@@ -238,7 +266,6 @@ impl GlbMetrics {
             || self.height_factor != settings.height_factor
             || self.pivot_m != settings.pivot_m
             || self.origin_m != expected_origin
-            || receipt.water_fingerprint.is_some()
             || self.vertices < 4
             || u64::from(self.vertices) > n
             || self.triangles < 2

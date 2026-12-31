@@ -1,13 +1,16 @@
 //! Local, per-request transfer review. Distribution writers receive only a
 //! minimal credit manifest and cropped sample planes. A profile is never a grant.
 use crate::{
-    Session, SessionError, scene_profile::ResolvedProfile, scene_surface::SceneSurface,
+    Session, SessionError,
+    scene_glb::{GlbMaterial, MaterialSelection},
+    scene_profile::ResolvedProfile,
+    scene_surface::SceneSurface,
     scene_view::target,
 };
 use carto_catalog::UseDecision;
 use carto_core::{
     LayerKind, LayerSource,
-    scene_profile::{PublishTarget, PublishUnits, TransferMode},
+    scene_profile::{PublishProfile, PublishTarget, PublishUnits, TransferMode},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -126,7 +129,7 @@ fn consequence(mode: TransferMode) -> &'static str {
 fn disposition(
     session: &Session,
     id: carto_core::LayerId,
-    water: bool,
+    local_vector: bool,
     mode: TransferMode,
 ) -> Result<Option<String>, String> {
     let layer = session
@@ -136,7 +139,7 @@ fn disposition(
     // A local table is not evidence that all its inputs are local. Verify
     // editable masks again at admission, before issuing any external effect.
     if layer.derived_result.is_some() {
-        if water && mode == TransferMode::Bake {
+        if local_vector && mode == TransferMode::Bake {
             crate::derived::editable::verify_local_water(session, layer).map_err(|_| {
                 "Cannot verify this water layer. Use an editable copy made from an unchanged local polygon source in this build. Catalog and refreshed copies need separate rights review."
             })?;
@@ -178,10 +181,10 @@ fn disposition(
         LayerKind::Vector {
             source: carto_core::VectorSource::Table { derived: None, table, .. },
             ..
-        } if water
+        } if local_vector
             && !carto_data::derived_vector::is_generation_table(table)
             && matches!(layer.source, None | Some(LayerSource::LocalFileV1 { .. })) => {
-            // This is the author's own local polygon table. No provider
+            // This is the author's own local vector table. No provider
             // permission is inferred. Require an explicit statement AND
             // independently entered, reviewed credit, with no default text.
             Ok(None)
@@ -249,8 +252,16 @@ impl Session {
         scene_id: &str,
         resolved: &ResolvedProfile,
     ) -> Result<TransferPlan, SessionError> {
+        self.review_transfer(scene_id, &resolved.profile, None)
+    }
+
+    pub(crate) fn review_transfer(
+        &self,
+        scene_id: &str,
+        profile: &PublishProfile,
+        selection: Option<&MaterialSelection>,
+    ) -> Result<TransferPlan, SessionError> {
         let scene = target(&self.project, scene_id)?;
-        let profile = &resolved.profile;
         let geometry_only = crate::scene_glb::geometry_only(&profile.settings, scene.surface.layer);
         let water = scene
             .appearance
@@ -262,6 +273,7 @@ impl Session {
             let layer = self.project.layer(layer_id);
             let is_terrain = layer_id == scene.surface.layer;
             let is_water = water == Some(layer_id);
+            let is_route = selection.is_some_and(|s| s.routes.contains(&layer_id));
             let features = scene
                 .features
                 .iter()
@@ -270,6 +282,8 @@ impl Session {
                 "Terrain"
             } else if is_water && !features {
                 "Water mask"
+            } else if is_route {
+                "Route"
             } else {
                 "Scene features"
             };
@@ -285,7 +299,34 @@ impl Session {
                 credit: None,
                 blocker: None,
             };
-            if geometry_only && is_terrain {
+            if let Some(selection) = selection {
+                if is_terrain {
+                    let treatment = match selection.material {
+                        GlbMaterial::Baked => {
+                            "Bake relief into an unlit material. Viewers without KHR_materials_unlit may light the relief twice."
+                        }
+                        GlbMaterial::Relightable => {
+                            "Embed unshaded terrain tint for relighting in the receiving app."
+                        }
+                    };
+                    item.consequence = format!(
+                        "Export all slopes in the clip, including hidden faces, at {}× height about {} m. {treatment} Keep the location receipt private.",
+                        profile.settings.height_factor, profile.settings.pivot_m
+                    );
+                } else if is_route {
+                    let count = selection
+                        .routes
+                        .iter()
+                        .filter(|&&id| id == layer_id)
+                        .count();
+                    let noun = if count == 1 { "route" } else { "routes" };
+                    item.consequence = format!(
+                        "Export {count} visible ground {noun} as named ribbons clipped to valid terrain. Width is a quarter cell, raised 1 m. No attributes or source names."
+                    );
+                } else if is_water && rule.mode == TransferMode::Bake {
+                    item.consequence = "Rasterize water as a separate replaceable texture 0.5 m above the terrain for display. Lake levels remain unverified.".into();
+                }
+            } else if geometry_only && is_terrain {
                 item.consequence = format!(
                     "Export every terrain face in the full clip, including hidden slopes, at {}× height about {} m. The GLB omits water, colors, other objects and cameras. Keep the location receipt private.",
                     profile.settings.height_factor, profile.settings.pivot_m
@@ -298,10 +339,13 @@ impl Session {
                 }
             }
             if rule.mode == TransferMode::Omit {
-                if is_terrain || (is_water && !geometry_only) || rule.required {
+                if is_terrain
+                    || (is_water && !geometry_only && selection.is_none())
+                    || rule.required
+                {
                     item.blocker=Some("The current renderer consumes this layer. Disable its source first or include it explicitly.".into())
                 }
-            } else if features || !(is_water || is_terrain) {
+            } else if !is_route && (features || !(is_water || is_terrain)) {
                 item.blocker=Some("This writer cannot safely transfer features, labels, fonts or site data. Omit this layer or separate it from the water source.".into());
             } else if matches!(rule.mode, TransferMode::Approximate | TransferMode::Sidecar) {
                 item.blocker =
@@ -315,7 +359,7 @@ impl Session {
             {
                 item.blocker=Some("The terrain recipe consumes additional vector masks. Remove them before sharing.".into());
             } else {
-                match disposition(self, layer_id, is_water, rule.mode) {
+                match disposition(self, layer_id, is_water || is_route, rule.mode) {
                     Ok(credit) => {
                         item.credit = credit;
                         if layer.is_some_and(|l| l.derived_result.is_some()) {
@@ -335,6 +379,10 @@ impl Session {
         let revision = self.revision();
         let mut hash = Sha256::new();
         hash.update(b"scene-transfer-review/1\0");
+        if let Some(selection) = selection {
+            hash.update(b"scene-terrain-material/1\0");
+            serde_json::to_writer(&mut hash, selection)?;
+        }
         serde_json::to_writer(
             &mut hash,
             &(
@@ -342,7 +390,7 @@ impl Session {
                 scene_id,
                 profile.id,
                 profile.revision,
-                &resolved.fingerprint,
+                &profile.fingerprint,
                 revision,
                 &elements,
                 &excluded,
@@ -438,6 +486,35 @@ impl Session {
             revision: expected_revision,
             generation: scene.surface.generation.clone(),
             water,
+        })
+    }
+
+    pub fn authorize_scene_material(
+        &self,
+        scene_id: &str,
+        profile_id: &str,
+        expected_revision: u64,
+        material: GlbMaterial,
+        approval: &TransferApproval,
+    ) -> Result<AuthorizedTransfer, SessionError> {
+        if self.active_agent_run().is_some() {
+            return Err(refused(
+                "Only the author can approve a delivery in Studio or the CLI.",
+            ));
+        }
+        let (selection, plan) =
+            self.material_review(scene_id, profile_id, expected_revision, material)?;
+        let manifest = approve(&plan, approval)?;
+        let resolved = self.resolve_scene_profile(scene_id, profile_id, expected_revision)?;
+        let scene = target(&self.project, scene_id)?;
+        Ok(AuthorizedTransfer {
+            resolved,
+            manifest,
+            scene_id: scene.id.to_string(),
+            revision: expected_revision,
+            generation: scene.surface.generation.clone(),
+            water: selection.water.is_some(),
+            guide_modes: false,
         })
     }
 }

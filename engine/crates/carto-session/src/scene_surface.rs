@@ -196,11 +196,21 @@ mod refinement;
 pub use preview::{PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewPose, SceneFrame};
 
 enum SurfaceTask {
-    Inspect { inline: bool },
+    Inspect {
+        inline: bool,
+    },
     Preview,
-    Build { clip: Bbox, probe: bool },
-    Glb { clip: Bbox },
-    Handoff { clip: Bbox },
+    Build {
+        clip: Bbox,
+        probe: bool,
+    },
+    Glb {
+        clip: Bbox,
+        selection: Option<crate::scene_glb::MaterialSelection>,
+    },
+    Handoff {
+        clip: Bbox,
+    },
 }
 
 struct Proof {
@@ -214,6 +224,7 @@ struct Proof {
 }
 
 pub struct SceneSurfaceSnapshot {
+    separate_water: bool,
     appearance: Option<crate::scene_appearance::AppearanceCapture>,
     features: Option<crate::scene_feature::FeatureCapture>,
     proof: Proof,
@@ -318,22 +329,47 @@ impl Session {
         };
         let grid = &scene.surface.grid;
         let (window, stride) = match &task {
-            SurfaceTask::Glb { clip } => (crate::scene_glb::sample_window(grid, *clip)?.0, 1),
+            SurfaceTask::Glb { clip, .. } => (crate::scene_glb::sample_window(grid, *clip)?.0, 1),
             SurfaceTask::Build { clip, .. } | SurfaceTask::Handoff { clip } => {
                 lattice(grid, *clip, window)?
             }
             _ => lattice(grid, scene.crop, window)?,
         };
         let bytes = crate::terrain_render::snapshot_bytes(document, document, &[])?;
+        // Filter bindings before capturing a table, compiling SQL or obtaining
+        // a water mask request. Retain the original scene for admission.
+        let selected = if let SurfaceTask::Glb {
+            selection: Some(selection),
+            ..
+        } = &task
+        {
+            let mut inputs = scene.clone();
+            if let Some(style) = &mut inputs.appearance {
+                style.water_layer = selection.water;
+                style.water_visible = selection.water.is_some();
+            }
+            inputs
+                .features
+                .retain(|f| f.visible && !f.suppressed && selection.routes.contains(&f.layer));
+            Some(inputs)
+        } else {
+            None
+        };
+        let inputs = selected.as_ref().unwrap_or(scene);
         // The selected paths are capped at 65,536 vertices. Include projected
         // coordinates, ring storage and transient SQL/GeoJSON work.
         // Private trials consume the registered terrain and appearance planes
         // only. Never fetch a vector layer omitted from this build.
         let vectors = !matches!(
             task,
-            SurfaceTask::Build { .. } | SurfaceTask::Handoff { .. } | SurfaceTask::Glb { .. }
+            SurfaceTask::Build { .. }
+                | SurfaceTask::Handoff { .. }
+                | SurfaceTask::Glb {
+                    selection: None,
+                    ..
+                }
         );
-        let objects = if vectors && scene.features.iter().any(|f| f.visible && !f.suppressed) {
+        let objects = if vectors && inputs.features.iter().any(|f| f.visible && !f.suppressed) {
             16 * 1024 * 1024
         } else {
             0
@@ -351,13 +387,19 @@ impl Session {
         let datum = datum(scene)?;
         // Geometry-only transfers never read the scene palette, water or
         // vector masks. Only original, validity-aware heights reach the mesh.
-        let appearance = if matches!(task, SurfaceTask::Glb { .. }) {
+        let appearance = if matches!(
+            task,
+            SurfaceTask::Glb {
+                selection: None,
+                ..
+            }
+        ) {
             None
         } else {
-            self.capture_scene_appearance(scene, document)?
+            self.capture_scene_appearance(inputs, document)?
         };
         let features = if vectors {
-            self.capture_scene_features(scene)?
+            self.capture_scene_features(inputs)?
         } else {
             None
         };
@@ -375,9 +417,16 @@ impl Session {
                 "Test terrain model and guide proof",
                 false,
             ),
-            SurfaceTask::Glb { .. } => {
-                ("terrain.scene.export_glb", "Export terrain geometry", false)
-            }
+            SurfaceTask::Glb {
+                selection: Some(_), ..
+            } => (
+                "terrain.scene.export_material",
+                "Export terrain materials",
+                false,
+            ),
+            SurfaceTask::Glb {
+                selection: None, ..
+            } => ("terrain.scene.export_glb", "Export terrain geometry", false),
             SurfaceTask::Handoff { .. } => (
                 "terrain.scene.export_handoff",
                 "Export static scene copy",
@@ -409,6 +458,7 @@ impl Session {
                 JobTicket::Existing(record) => return Ok(Started::Existing(record)),
             };
         Ok(Started::New(SceneSurfaceSnapshot {
+            separate_water: selected.is_some(),
             appearance,
             features,
             proof: Proof {
@@ -578,7 +628,7 @@ impl SceneSurfaceSnapshot {
         };
         if let Some(appearance) = self.appearance.take() {
             self.job.progress("appearance", 0, None);
-            appearance.apply(&mut result, &mut provider, control)?;
+            appearance.apply(&mut result, &mut provider, control, self.separate_water)?;
         }
         if let Some(features) = self.features.take() {
             self.job.progress("features", 0, None);

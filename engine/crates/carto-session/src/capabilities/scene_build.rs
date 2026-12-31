@@ -14,7 +14,94 @@ const REVISION: Parameter = arg(
     Unit::Revision,
     "Revision of the reviewed profile.",
 );
+pub(super) const MATERIAL: Parameter = arg(
+    "material",
+    ValueType::Enum {
+        values: &["baked", "relightable"],
+    },
+    Unit::None,
+    "Choose baked for unlit relief or relightable for unshaded terrain color.",
+);
 pub(super) const ROWS: &[Capability] = &[
+    Capability {
+        id: "terrain.scene.check_material",
+        version: 1,
+        domain: Domain::Terrain,
+        kind: Kind::Inspect,
+        summary: "Check a model profile, selected terrain material, route and water restrictions for GLB export. Grants no permissions.",
+        arguments: &[SCENE, PROFILE, REVISION, MATERIAL],
+        result: ValueType::Object {
+            doc: "Revision, dependency count, profile fingerprint and artifact byte limit.",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#1302",
+        tests: &["material_review_binds_mode_and_requires_author_consent"],
+        bindings: Bindings {
+            session: &["Session.validate_scene_material"],
+            ffi: &["Engine.validate_scene_material"],
+            cli: &["scene export-glb", "capability invoke"],
+            native: &["StudioSceneBuild", "SceneGeometrySheet"],
+        },
+    },
+    Capability {
+        id: "terrain.scene.export_material",
+        version: 1,
+        domain: Domain::Terrain,
+        kind: Kind::Job,
+        summary: "Export a self-contained GLB with reviewed terrain colors, selected water and route ribbons, public credits and a private receipt.",
+        arguments: &[
+            SCENE,
+            PROFILE,
+            REVISION,
+            MATERIAL,
+            arg(
+                "approval",
+                ValueType::Object {
+                    doc: "Reviewed layer decisions, credits and transfer fingerprint.",
+                },
+                Unit::None,
+                "The author's completed transfer review.",
+            ),
+            arg(
+                "folder",
+                ValueType::Path,
+                Unit::None,
+                "New private build folder selected by the author.",
+            ),
+        ],
+        result: ValueType::Object {
+            doc: "Private receipt with material choice, texture bytes, terrain and route counts, geographic transform and artifact hashes.",
+        },
+        availability: Availability::HostOnly,
+        effect: Effect::FileOverwrite,
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::FileRead,
+            Prerequisite::FileWrite,
+            Prerequisite::UserConsent,
+        ],
+        cancellable: true,
+        undoable: false,
+        owner: "#1302",
+        tests: &[
+            "material_export_roundtrips_selected_water_and_routes",
+            "material_export_rejects_stop_and_missing_textures",
+        ],
+        bindings: Bindings {
+            session: &[
+                "Session.capture_scene_material",
+                "Session.finish_scene_build",
+                "verify_scene_build",
+            ],
+            ffi: &["Engine.export_scene_material", "Engine.verify_scene_build"],
+            cli: &["scene export-glb", "scene verify-build"],
+            native: &["StudioSceneBuild", "SceneGeometrySheet"],
+        },
+    },
     Capability {
         id: "terrain.scene.check_glb",
         version: 1,

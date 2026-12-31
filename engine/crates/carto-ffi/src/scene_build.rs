@@ -1,6 +1,7 @@
 //! Validate on the live document. Initialize sources, encode, verify and
 //! promote the private test folder on the caller's worker, off the engine lock.
 use crate::{Engine, EngineError, TerrainOperationControl};
+use carto_session::scene_glb::GlbMaterial;
 use carto_session::scene_surface::build::{BuildReceipt, BuildValidation};
 use std::{path::Path, sync::Arc};
 
@@ -42,6 +43,33 @@ pub struct SceneGlbMetrics {
     pub pivot_m: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SceneGlbMaterial {
+    Baked,
+    Relightable,
+}
+
+impl From<SceneGlbMaterial> for GlbMaterial {
+    fn from(material: SceneGlbMaterial) -> Self {
+        match material {
+            SceneGlbMaterial::Baked => Self::Baked,
+            SceneGlbMaterial::Relightable => Self::Relightable,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SceneGlbComponents {
+    pub material: SceneGlbMaterial,
+    pub water: bool,
+    pub water_vertices: u32,
+    pub water_triangles: u32,
+    pub routes: u32,
+    pub route_vertices: u32,
+    pub route_triangles: u32,
+    pub texture_bytes: u64,
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct SceneBuildReport {
     pub job_id: String,
@@ -57,6 +85,7 @@ pub struct SceneBuildReport {
     pub products: Vec<SceneBuildProduct>,
     pub warnings: Vec<String>,
     pub glb: Option<SceneGlbMetrics>,
+    pub components: Option<SceneGlbComponents>,
 }
 impl From<BuildReceipt> for SceneBuildReport {
     fn from(r: BuildReceipt) -> Self {
@@ -81,6 +110,19 @@ impl From<BuildReceipt> for SceneBuildReport {
                 origin_m: g.origin_m.to_vec(),
                 height_factor: g.height_factor,
                 pivot_m: g.pivot_m,
+            }),
+            components: r.components.map(|c| SceneGlbComponents {
+                material: match c.material {
+                    GlbMaterial::Baked => SceneGlbMaterial::Baked,
+                    GlbMaterial::Relightable => SceneGlbMaterial::Relightable,
+                },
+                water: c.water,
+                water_vertices: c.water_vertices,
+                water_triangles: c.water_triangles,
+                routes: c.routes,
+                route_vertices: c.route_vertices,
+                route_triangles: c.route_triangles,
+                texture_bytes: c.texture_bytes,
             }),
             products: r
                 .artifacts
@@ -184,6 +226,46 @@ impl Engine {
                 &scene_id,
                 &profile_id,
                 expected_revision,
+                &reviewed,
+                control.control.clone(),
+            )
+        })?;
+        let ready = capture.prepare(Path::new(&folder))?;
+        let issued = self.with(|s| s.finish_scene_build(ready))?;
+        Ok(issued.publish()?.into())
+    }
+
+    pub fn validate_scene_material(
+        &self,
+        scene_id: String,
+        profile_id: String,
+        expected_revision: u64,
+        material: SceneGlbMaterial,
+    ) -> Result<SceneBuildValidation, EngineError> {
+        self.with(|s| {
+            s.validate_scene_material(&scene_id, &profile_id, expected_revision, material.into())
+                .map(Into::into)
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn export_scene_material(
+        &self,
+        scene_id: String,
+        profile_id: String,
+        expected_revision: u64,
+        material: SceneGlbMaterial,
+        approval: crate::SceneTransferApproval,
+        folder: String,
+        control: Arc<TerrainOperationControl>,
+    ) -> Result<SceneBuildReport, EngineError> {
+        let reviewed = approval.into();
+        let capture = self.with(|s| {
+            s.capture_scene_material(
+                &scene_id,
+                &profile_id,
+                expected_revision,
+                material.into(),
                 &reviewed,
                 control.control.clone(),
             )

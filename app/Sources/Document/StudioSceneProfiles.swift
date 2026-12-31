@@ -2,6 +2,19 @@
 import CartoEngine
 import SwiftUI
 
+extension ProfileLayerChoice {
+    /// The transfer review checks visibility, feature height and permissions
+    /// for each selection. Reopening an older profile keeps its saved rule.
+    var modelChoices: [(mode: String, label: String)] {
+        switch role {
+        case "Terrain": [("preserve", "Preserve terrain")]
+        case "Water": [("omit", "Omit"), ("bake", "Bake as separate water overlay")]
+        case "Feature": [("omit", "Omit"), ("preserve", "Preserve ground routes as ribbons")]
+        default: [("omit", "Omit")]
+        }
+    }
+}
+
 /// The draft owns a particular catalog revision. Never silently apply a
 /// reviewed transfer rule to a replacement scene or a different saved view.
 @MainActor @Observable
@@ -171,7 +184,7 @@ struct StudioSceneProfiles: View {
                 }
             }
             if draft.settings.target == "model" {
-                Text("Portable GLB keeps the clipped terrain, including back slopes. The camera, water, colors, labels and features stay in Studio.")
+                Text("Portable GLB keeps all slopes inside the clip. Choose geometry only, relightable color or painted relief after saving. Cameras and labels stay in Studio.")
                     .font(.callout).foregroundStyle(.secondary)
                 HStack {
                     TextField("Height factor", value: $draft.settings.heightFactor, format: .number)
@@ -200,6 +213,10 @@ struct StudioSceneProfiles: View {
                 TextField("Maximum triangles", value: $draft.settings.triangleLimit, format: .number)
             }
             Section("Layer transfer") {
+                if draft.settings.target == "model" {
+                    Text("Geometry only needs all other layers omitted. With materials, you can add visible water and ground routes. Water draws the terrain twice and counts toward the triangle limit.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
                 if draft.layersChanged {
                     Text("The scene layers changed. Remove missing layers and review new layers, which start omitted.")
                     Button("Update Layer List") { draft.reconcileLayers() }
@@ -208,11 +225,20 @@ struct StudioSceneProfiles: View {
                     let layer = draft.catalog.layers.first { $0.layerId == rule.layerId }
                     HStack {
                         Picker(layer?.name ?? "Unavailable layer", selection: $rule.mode) {
-                            Text("Preserve").tag("preserve")
-                            Text("Bake").tag("bake")
-                            Text("Approximate").tag("approximate")
-                            Text("Sidecar").tag("sidecar")
-                            Text("Omit").tag("omit")
+                            if draft.settings.target == "model", let layer {
+                                ForEach(layer.modelChoices, id: \.mode) { choice in
+                                    Text(choice.label).tag(choice.mode)
+                                }
+                                if !layer.modelChoices.contains(where: { $0.mode == rule.mode }) {
+                                    Text("Review · \(rule.mode)").tag(rule.mode).disabled(true)
+                                }
+                            } else {
+                                Text("Preserve").tag("preserve")
+                                Text("Bake").tag("bake")
+                                Text("Approximate").tag("approximate")
+                                Text("Sidecar").tag("sidecar")
+                                Text("Omit").tag("omit")
+                            }
                         }
                         Toggle("Required", isOn: $rule.required).disabled(layer?.role == "Terrain")
                     }
