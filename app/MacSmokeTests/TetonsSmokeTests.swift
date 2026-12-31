@@ -586,8 +586,11 @@ struct Journey {
             .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"compose-page"}"#)]),
             .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"map-furniture"}"#)]),
             .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"map-furniture"}"#)]),
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"page-preflight"}"#)]),
             .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"source-credits"}"#)]),
-            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"source-credits"}"#)])
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"source-credits"}"#)]),
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"page-preflight"}"#)]),
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"page-preflight"}"#)])
         ], capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
                                               thermal: FakeThermalStateSource())
@@ -794,6 +797,16 @@ struct Journey {
         try await Task.sleep(for: .milliseconds(500))
         try capture(window, "furniture-layout")
         try await pageProof(document, pageID: frame.pageID, name: "furniture-proof")
+        controller.showAssistant(nil)
+        let withoutCredits = document.engine.revision()
+        chat.newConversation()
+        chat.composer = "Check this page proof"
+        chat.submitComposer()
+        try await wait("Find the missing terrain credit") { !chat.busy }
+        XCTAssertEqual(chat.pageResult?.preflight?.profile, "proof")
+        let finding = try XCTUnwrap(chat.rows.last { $0.kind == .status }?.text)
+        XCTAssertTrue(finding.contains("Missing credit") && finding.contains(reuse.frameID), finding)
+        XCTAssertEqual(document.engine.revision(), withoutCredits)
         try await credits(document, chat: chat, controller: controller, window: window, frame: reuse)
     }
 
@@ -847,7 +860,72 @@ struct Journey {
         try await Task.sleep(for: .milliseconds(500))
         try capture(window, "credits-layout")
         try await pageProof(document, pageID: frame.pageID, name: "credits-proof")
+        try await preflight(document, chat: chat, controller: controller, window: window, frame: frame)
         guard controller.leaveLayout() else { throw Failure("Could not return from Layout") }
+    }
+
+    func preflight(_ document: MapDocument, chat: AgentChatModel, controller: MapWindowController,
+                   window: NSWindow, frame: AgentPageResult) async throws {
+        let engine = document.engine
+        let items = try XCTUnwrap(JSONValue.parse(engine.artList(pageId: frame.pageID)).arrayValue)
+        let title = try XCTUnwrap(items.first { $0["node"]?["name"] == .string("Map title") }?["node"]?["id"]?.stringValue)
+        let args = JSONValue.object([
+            "art_id": .string(title), "frame": try JSONValue.parse(#"{"type":"area","w":230,"h":6,"inset":1,"valign":"top"}"#)
+        ])
+        guard document.performEngineEdit("Shorten title box", onError: { XCTFail(String(describing: $0)) }, { engine in
+            let raw = try engine.invoke(operationId: "art.text.set_frame", argumentsJson: args.jsonText,
+                                        expectedRevision: engine.revision(), idempotencyKey: nil)
+            guard case .success = Outcome.decode(raw) else { throw Failure(raw) }
+            return true
+        }) else { throw Failure("Could not seed an overset title") }
+        let revision = engine.revision()
+        try await wait("Inspect current title") { UInt64(document.state.revision) == revision }
+        let prompt = "Can I send this to print?"
+        controller.showAssistant(nil)
+        chat.newConversation()
+        chat.composer = prompt
+        chat.submitComposer()
+        try await wait("Inspect press readiness") { !chat.busy }
+        let result = try XCTUnwrap(chat.pageResult, chat.rows.last?.text ?? "Missing page review")
+        XCTAssertEqual(result.preflight?.profile, "pdfx4")
+        XCTAssertEqual(result.pageID, frame.pageID)
+        XCTAssertEqual(engine.revision(), revision)
+        let report = try XCTUnwrap(chat.rows.last { $0.kind == .status }?.text)
+        for fact in ["TXT-01", title, "Terrain", "cannot certify PDF/X"] { XCTAssertTrue(report.contains(fact), report) }
+        XCTAssertFalse(report.contains("Missing credit"))
+        let mounted = document.chatModel
+        mounted.reload(conversationID: try XCTUnwrap(chat.conversationID))
+        try await wait("Print review history") { !mounted.loadingHistory }
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "page-preflight")
+        result.open(document)
+        let review = document.printReview
+        try await wait("Same page in Preflight") {
+            controller.isLayoutVisible && review.result?.key == review.key(document)
+        }
+        let shown = try XCTUnwrap(review.result)
+        let row = try XCTUnwrap(shown.report.findings.firstIndex { $0.code == "TXT-01" && $0.target.artID == title })
+        let choice = try XCTUnwrap(shown.report.findings[row].remedies.firstIndex { $0.operationID == "art.text.set_frame" })
+        try await Task.sleep(for: .milliseconds(400))
+        try capture(window, "preflight-layout")
+        await review.apply(row: row, choice: choice, from: shown, in: document)
+        try await wait("Retire old report") { engine.revision() == revision + 1 && !result.isCurrent(document) }
+        controller.showAssistant(nil)
+        chat.newConversation()
+        chat.composer = prompt
+        chat.submitComposer()
+        try await wait("Recheck the revised page") { !chat.busy }
+        let fresh = try XCTUnwrap(chat.pageResult, chat.rows.last?.text ?? "Missing fresh review")
+        XCTAssertEqual(fresh.revision, revision + 1)
+        XCTAssertFalse(try XCTUnwrap(chat.rows.last { $0.kind == .status }?.text).contains("TXT-01"))
+        XCTAssertEqual(engine.revision(), revision + 1)
+        document.undoManager?.undo()
+        try await wait("Undo the correction") { engine.revision() == revision + 2 }
+        document.undoManager?.undo()
+        try await wait("Restore original title") { UInt64(document.state.revision) == revision + 3 }
+        XCTAssertEqual(try JSONValue.parse(engine.artList(pageId: frame.pageID)).arrayValue, items)
+        controller.showLayout()
+        try await wait("Back in Layout") { controller.isLayoutVisible }
     }
 
     func pageProof(_ document: MapDocument, pageID: String, name: String) async throws {

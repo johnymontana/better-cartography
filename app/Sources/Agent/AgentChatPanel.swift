@@ -75,7 +75,7 @@ struct AgentChatPanel: View {
             }
             if let result = model.pageResult, result.runID == model.rows.last?.runID,
                !model.busy, !model.loadingHistory, result.isCurrent(document) {
-                Button("Open in Layout") { result.open(document) }
+                Button(result.preflight == nil ? "Open in Layout" : "Review print findings") { result.open(document) }
             }
             if let unavailable = model.unavailable, model.rows.last?.text != unavailable {
                 Label(unavailable, systemImage: "exclamationmark.triangle").font(.callout).textSelection(.enabled)

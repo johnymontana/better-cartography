@@ -19,6 +19,7 @@ public actor AgentRunner {
     private nonisolated let stopGeneration = Mutex<UInt64>(0)
     private let host: any AgentRunHost
     private let skillLibrary: BundledSkillLibrary?
+    private let layoutTarget: LayoutTarget
     private let sourceNotices: [String: SourceNotice]
     private var skillReadPromptOrigins: SkillReadPromptOrigins?
     private let capabilityScope: AgentCapabilityScope
@@ -97,11 +98,12 @@ public actor AgentRunner {
     public init(documentID: String, host: any AgentRunHost, coordinator: ResourceCoordinator,
                 store: ConversationStore, conversationID: UUID, jobBridge: EngineJobBridge? = nil,
                 capabilityScope: AgentCapabilityScope = .full, skillLibrary: BundledSkillLibrary? = nil,
-                sourceNotices: [String: SourceNotice] = [:]) {
+                sourceNotices: [String: SourceNotice] = [:], layoutTarget: LayoutTarget = .init()) {
         self.documentID = documentID
         self.host = host
         self.skillLibrary = skillLibrary
         self.sourceNotices = sourceNotices
+        self.layoutTarget = layoutTarget
         self.capabilityScope = capabilityScope
         self.coordinator = coordinator
         self.store = store
@@ -979,7 +981,7 @@ public actor AgentRunner {
             if current.bridge.turn.requiresPageSetup, let setup = PageComposition.request(current.goal),
                let receipt = snapshot.skillReads.last, receipt.observedByModel,
                receipt.identity.id == setup.workflow.rawValue {
-                let status = await setup.inspect(bridge: current.bridge, monitor: current.monitor, notices: sourceNotices)
+                let status = await setup.inspect(bridge: current.bridge, monitor: current.monitor, notices: sourceNotices, layout: layoutTarget)
                 await reportPageSetup(status, runID: current.id)
                 return
             }

@@ -50,6 +50,10 @@
       "sha256": "56e4013bf5e8527854a6b184bc7758e8aa0d8d85b14ec38682df0ccfbc12a63e"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/page-preflight.md",
+      "sha256": "dab5940c75f083a997adc7982cbf3efb936e3cd50677d314486eda4c62b6bf97"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/projection-selection.md",
       "sha256": "d6f655b34b0b9dfc44b531a8d473931af432ae42358a242e524a4a92d1199ae4"
     },

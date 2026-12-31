@@ -18,7 +18,7 @@ final class NativeAgentChatBackend: AgentChatBackend {
     private var requiresBundledSkills = false
     var checksProfileBeforeSend: Bool { prepareProfile == nil }
     private let prepareProfile: (@Sendable (ResourceCoordinator) async throws -> ModelProfile)?
-    private var current: (conversationID: UUID, incarnation: UUID, scope: AgentCapabilityScope, runner: AgentRunner)?
+    private var current: (conversationID: UUID, incarnation: UUID, scope: AgentCapabilityScope, layout: LayoutTarget, runner: AgentRunner)?
 
     init(document: MapDocument, coordinator: ResourceCoordinator = AgentResources.coordinator,
          management: @escaping () throws -> ModelManagement = AgentResources.modelManagement,
@@ -171,7 +171,11 @@ final class NativeAgentChatBackend: AgentChatBackend {
         guard let synchronizedIdentity = acceptedIdentity, synchronizedIdentity.id == id,
               synchronizedIdentity.incarnation == incarnation else { throw AgentRunnerError.wrongDocument }
         guard !nativePreparationInFlight else { throw Self.nativePreparationError() }
-        if let current, current.conversationID == conversation, current.incarnation == incarnation, current.scope == scope {
+        let controller = document.windowForSheet?.windowController as? MapWindowController
+        let layout = LayoutTarget(pageID: attachSelection ? controller?.layoutWorkspace?.model.selectedPageID : nil,
+                                  outputIntent: document.printReview.request.outputIntent)
+        if let current, current.conversationID == conversation, current.incarnation == incarnation,
+           current.scope == scope, current.layout == layout {
             return (current.runner, conversation, profile, try await current.runner.continuationTranscript())
         }
         current?.runner.stop()
@@ -179,8 +183,8 @@ final class NativeAgentChatBackend: AgentChatBackend {
         let notices = document.sampleNotices.flatMap { $0.incarnation == incarnation ? $0.sources : nil } ?? [:]
         let runner = AgentRunner(documentID: id, host: adapter.router, coordinator: coordinator,
                                  store: store, conversationID: conversation, jobBridge: document.agentJobBridge,
-                                 capabilityScope: scope, skillLibrary: library, sourceNotices: notices)
-        current = (conversation, incarnation, scope, runner)
+                                 capabilityScope: scope, skillLibrary: library, sourceNotices: notices, layoutTarget: layout)
+        current = (conversation, incarnation, scope, layout, runner)
         return (runner, conversation, profile, try await runner.continuationTranscript())
     }
 

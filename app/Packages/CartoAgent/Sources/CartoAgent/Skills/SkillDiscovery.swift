@@ -117,7 +117,8 @@ enum SkillDiscovery {
         let roles = Set(focus.map(\.rawValue))
         var best = 0
         var result = Choice.none
-        for item in index where item.entry.id != "catalog-plans" && item.entry.id != "label-review" && PageComposition.Workflow(rawValue: item.entry.id) == nil {
+        for item in index where item.entry.id != "catalog-plans" && item.entry.id != "label-review"
+            && PageComposition.Workflow(rawValue: item.entry.id) == nil {
             // Strong anchors cover synonyms absent from a short example.
             // Examples and their counterexamples distinguish narrower skills.
             let overlap = item.terms.intersection(words)

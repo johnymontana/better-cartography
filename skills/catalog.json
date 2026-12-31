@@ -40,6 +40,36 @@
     "scope": "full"
   },
   {
+    "id": "compose-page",
+    "purpose": "Fit the current map view on an A4 portrait or landscape page and reuse a suitable map frame at a verified scale.",
+    "positiveRequests": ["Fit this map on an A4 portrait page", "Put my map on A4 landscape", "Create an A4 page with a map frame"],
+    "contrastingRequests": ["Save a PNG of the canvas", "Change the page title", "Zoom to the park"],
+    "inputRoles": ["map", "map-view", "page-artwork"],
+    "outputRoles": ["page", "map-frame"],
+    "inspectionTools": ["page.tree.list", "art.tree.list", "art.frame.get", "view.extent.get", "projection.crs.get"],
+    "scope": "full"
+  },
+  {
+    "id": "map-furniture",
+    "purpose": "Add and verify a title, symbol legend and metric scale on a page with an existing map frame.",
+    "positiveRequests": ["Add a title, legend and kilometre scale", "Place a title, a linked legend and a metric scale bar on this frame", "Put a title, legend, and km scale on the selected map frame"],
+    "contrastingRequests": ["Fit this map on an A4 portrait page", "Change the page title", "Zoom to 1:50000"],
+    "inputRoles": ["map-frame", "page-artwork", "styled-layer"],
+    "outputRoles": ["page-title", "linked-legend", "scale-bar"],
+    "inspectionTools": ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.style.get", "page.legend.get", "page.legend_override.list", "page.scale_bar.get", "art.text_layout.get"],
+    "scope": "full"
+  },
+  {
+    "id": "source-credits",
+    "purpose": "Review source notices and place verified attribution and courtesy credits for the visible map.",
+    "positiveRequests": ["Which sources should I credit?", "What attribution does this map need?", "Review the page credits", "Add source credits on this page"],
+    "contrastingRequests": ["Get data for this valley", "Hide the layer named Credits", "Change the title font"],
+    "inputRoles": ["map-frame", "page-artwork", "source-notice"],
+    "outputRoles": ["credit-review", "attribution-block"],
+    "inspectionTools": ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.tree.list", "catalog.source.list", "catalog.source.describe", "catalog.dataset.describe", "terrain.layer.get", "page.attribution.get", "page.preflight.run", "art.text_layout.get"],
+    "scope": "full"
+  },
+  {
     "id": "label-review",
     "purpose": "Diagnose missing, hidden, clipped or suppressed names and measured blockers in a view or frame.",
     "positiveRequests": ["Why is this town missing?", "Why are these labels clipped?", "Which names were suppressed on this page?", "Check label placement at this scale."],
@@ -47,6 +77,16 @@
     "inputRoles": ["vector-layer", "placed-label"],
     "outputRoles": ["label-diagnostics"],
     "inspectionTools": ["label.preview.render", "label.placed.list", "label.override.list", "layer.style.get", "view.scale.get", "host.selection.get", "table.page.query", "page.preflight.run"],
+    "scope": "full"
+  },
+  {
+    "id": "page-preflight",
+    "purpose": "Check a page at its current revision for print blockers, warnings and visual checks before delivery.",
+    "positiveRequests": ["Can I send this to print?", "Is this page print-ready?", "Check this page proof", "Preflight the selected page for PDF/X-4"],
+    "contrastingRequests": ["Export this whole page as a PDF", "Which sources should I credit?", "Why are these labels clipped?"],
+    "inputRoles": ["page", "map-frame", "page-artwork"],
+    "outputRoles": ["preflight-report"],
+    "inspectionTools": ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.tree.list", "projection.crs.get", "terrain.layer.check", "page.legend.get", "page.preflight.run"],
     "scope": "full"
   },
   {
@@ -90,26 +130,6 @@
     "scope": "full"
   },
   {
-    "id": "compose-page",
-    "purpose": "Fit the current map view on an A4 portrait or landscape page and reuse a suitable map frame at a verified scale.",
-    "positiveRequests": ["Fit this map on an A4 portrait page", "Put my map on A4 landscape", "Create an A4 page with a map frame"],
-    "contrastingRequests": ["Save a PNG of the canvas", "Change the page title", "Zoom to the park"],
-    "inputRoles": ["map", "map-view", "page-artwork"],
-    "outputRoles": ["page", "map-frame"],
-    "inspectionTools": ["page.tree.list", "art.tree.list", "art.frame.get", "view.extent.get", "projection.crs.get"],
-    "scope": "full"
-  },
-  {
-    "id": "map-furniture",
-    "purpose": "Add and verify a title, symbol legend and metric scale on a page with an existing map frame.",
-    "positiveRequests": ["Add a title, legend and kilometre scale", "Place a title, a linked legend and a metric scale bar on this frame", "Put a title, legend, and km scale on the selected map frame"],
-    "contrastingRequests": ["Fit this map on an A4 portrait page", "Change the page title", "Zoom to 1:50000"],
-    "inputRoles": ["map-frame", "page-artwork", "styled-layer"],
-    "outputRoles": ["page-title", "linked-legend", "scale-bar"],
-    "inspectionTools": ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.style.get", "page.legend.get", "page.legend_override.list", "page.scale_bar.get", "art.text_layout.get"],
-    "scope": "full"
-  },
-  {
     "id": "map-symbols",
     "purpose": "Distinguish route status, road importance and point categories with a consistent symbol key.",
     "positiveRequests": ["Distinguish open and seasonal trails, road classes and campsites.", "Review our campsite symbols.", "Plan a symbol key for this road network."],
@@ -117,16 +137,6 @@
     "inputRoles": ["vector-layer", "page-artwork"],
     "outputRoles": ["symbol-proposal"],
     "inspectionTools": ["layer.tree.list", "layer.style.get", "style.preset.list", "style.symbol_default.get", "page.legend.get"],
-    "scope": "full"
-  },
-  {
-    "id": "source-credits",
-    "purpose": "Review source notices and place verified attribution and courtesy credits for the visible map.",
-    "positiveRequests": ["Which sources should I credit?", "What attribution does this map need?", "Review the page credits", "Add source credits on this page"],
-    "contrastingRequests": ["Get data for this valley", "Hide the layer named Credits", "Change the title font"],
-    "inputRoles": ["map-frame", "page-artwork", "source-notice"],
-    "outputRoles": ["credit-review", "attribution-block"],
-    "inspectionTools": ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.tree.list", "catalog.source.list", "catalog.source.describe", "catalog.dataset.describe", "terrain.layer.get", "page.attribution.get", "page.preflight.run", "art.text_layout.get"],
     "scope": "full"
   },
   {
