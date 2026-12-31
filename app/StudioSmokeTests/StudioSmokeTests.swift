@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import MetalKit
 import CartoEngine
 import XCTest
 @testable import BetterCartography
@@ -295,6 +296,22 @@ struct StudioSample {
     let output: URL
 
     enum Failure: Error { case requiresIsolatedHost, terrainDidNotSettle }
+
+    // An admitted scene alone is insufficient. Each visible proof must
+    // have submitted real artwork, including when the first GPU lease
+    // was still in flight as the second pane attempted to draw.
+    static func printedPanes(_ view: NSView) -> Int {
+        let sizes = proofDrawables(view)
+        if sizes.count == 2 { XCTAssertEqual(sizes.first, sizes.last, "Compare the same backing pixels") }
+        return sizes.count
+    }
+
+    private static func proofDrawables(_ view: NSView) -> [CGSize] {
+        guard !view.isHidden else { return [] }
+        if let metal = view as? MTKView, let page = metal.delegate as? LayoutPageRenderer,
+           page.request?.plates != nil, page.presentedArtwork { return [metal.drawableSize] }
+        return view.subviews.flatMap { proofDrawables($0) }
+    }
 
     static func activateHost() async throws {
         if !NSApp.isActive {
