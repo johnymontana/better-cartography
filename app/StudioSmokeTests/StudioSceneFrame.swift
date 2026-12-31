@@ -14,10 +14,11 @@ extension StudioSmokeTests {
         let queue = try XCTUnwrap(device.makeCommandQueue())
         let renderer = LayoutPageRenderer(engine: layout.document.engine, queue: queue)
         renderer.request = layout.drawRequest
-        let size = CGSize(width: 1050, height: 800)
+        let size = CGSize(width: 1320, height: 854)
+        let scale: CGFloat = 2
         let geometry = try XCTUnwrap(layout.pasteboard.geometry(try XCTUnwrap(layout.selectedPage), in: size))
         let spec = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm,
-            width: Int(size.width), height: Int(size.height), mipmapped: false)
+            width: Int(size.width * scale), height: Int(size.height * scale), mipmapped: false)
         spec.storageMode = .shared
         spec.usage = [.renderTarget, .shaderRead]
         let texture = try XCTUnwrap(device.makeTexture(descriptor: spec))
@@ -28,7 +29,7 @@ extension StudioSmokeTests {
         XCTAssertEqual(fence.status, .completed)
         return centers.map { center in
             let point = geometry.viewPoint(center)
-            let rect = MTLRegionMake2D(Int(point.x) - 72, Int(point.y) - 40, 144, 80)
+            let rect = MTLRegionMake2D(Int(point.x * scale) - 72, Int(point.y * scale) - 40, 144, 80)
             var pixels = [UInt32](repeating: 0, count: 144 * 80)
             pixels.withUnsafeMutableBytes { buffer in
                 if let address = buffer.baseAddress {

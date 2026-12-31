@@ -86,7 +86,11 @@ pub(super) const ROWS: &[Capability] = &[
             session: &["Session.add_terrain_frame"],
             ffi: &["Engine.art_add_terrain_frame"],
             cli: &["art terrain-frame add"],
-            native: &["LayoutWorkspaceModel.addTerrainFrame", "TerrainFrameSheet"],
+            native: &[
+                "MapWindowController.insertTerrainFrame",
+                "LayoutWorkspaceModel.addTerrainFrame",
+                "TerrainFrameSheet",
+            ],
         },
     },
     Capability {

@@ -6602,6 +6602,242 @@
       }
     },
     {
+      "id": "art.terrain_frame.add",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Insert a terrain frame linked to a saved view. Optionally fit a map frame's current footprint once, as a local camera.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Page UUID from page.tree.list."
+        },
+        {
+          "name": "at_pt",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "points",
+          "required": true,
+          "doc": "Top-left [x, y] in trim-relative page points, y down."
+        },
+        {
+          "name": "size_pt",
+          "type": "array",
+          "of": {
+            "type": "number"
+          },
+          "unit": "points",
+          "required": true,
+          "doc": "Positive [width, height] in points."
+        },
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "view_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Saved view UUID from terrain.scene_view.list for this scene."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision reviewed before this edit."
+        },
+        {
+          "name": "copy_map_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Map frame UUID on this page. The saved view still controls crop and colours."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Frame and page UUIDs, dimensions, revision, scene/view IDs, effective pose or repair reason, view lock and local camera state."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1311",
+      "tests": [
+        "terrain_frame_rows_share_views_and_undo_one_gesture",
+        "terrain_frame_rejects_stale_locked_and_missing_links"
+      ],
+      "bindings": {
+        "session": [
+          "Session.add_terrain_frame"
+        ],
+        "ffi": [
+          "Engine.art_add_terrain_frame"
+        ],
+        "cli": [
+          "art terrain-frame add"
+        ],
+        "native": [
+          "MapWindowController.insertTerrainFrame",
+          "LayoutWorkspaceModel.addTerrainFrame",
+          "TerrainFrameSheet"
+        ]
+      }
+    },
+    {
+      "id": "art.terrain_frame.get",
+      "version": 1,
+      "domain": "art",
+      "kind": "inspect",
+      "summary": "Read a terrain frame's current camera, source IDs, lock and any missing link without changing its page or saved view.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Terrain frame UUID from art.tree.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Frame and page UUIDs, dimensions, revision, scene/view IDs, effective pose or repair reason, view lock and local camera state."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1311",
+      "tests": [
+        "terrain_frame_rows_share_views_and_undo_one_gesture",
+        "terrain_frame_rejects_stale_locked_and_missing_links"
+      ],
+      "bindings": {
+        "session": [
+          "Session.terrain_frame"
+        ],
+        "ffi": [
+          "Engine.art_terrain_frame_get"
+        ],
+        "cli": [
+          "art terrain-frame get"
+        ],
+        "native": [
+          "LayoutWorkspaceModel.enterTerrainFrame",
+          "LayoutTerrainFrameInspector"
+        ]
+      }
+    },
+    {
+      "id": "art.terrain_frame.set",
+      "version": 1,
+      "domain": "art",
+      "kind": "action",
+      "summary": "Apply one local terrain camera gesture, reset to the saved camera or relink this frame. Supply a complete camera override or explicitly inherit.",
+      "arguments": [
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Terrain frame UUID from art.tree.list."
+        },
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "view_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Saved view UUID from terrain.scene_view.list for this scene."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision reviewed before this edit."
+        },
+        {
+          "name": "camera_override",
+          "type": "object",
+          "shape": "SceneCamera with target, heading, depression, width, pivot and exaggeration.",
+          "unit": "none",
+          "required": false,
+          "doc": "Complete local camera in the terrain grid."
+        },
+        {
+          "name": "inherit",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "True to clear the local camera and follow the saved view."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Frame and page UUIDs, dimensions, revision, scene/view IDs, effective pose or repair reason, view lock and local camera state."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1311",
+      "tests": [
+        "terrain_frame_rows_share_views_and_undo_one_gesture",
+        "terrain_frame_rejects_stale_locked_and_missing_links"
+      ],
+      "bindings": {
+        "session": [
+          "Session.set_terrain_frame"
+        ],
+        "ffi": [
+          "Engine.art_terrain_frame_set",
+          "Engine.art_terrain_frame_navigate"
+        ],
+        "cli": [
+          "art terrain-frame set"
+        ],
+        "native": [
+          "LayoutWorkspaceModel.setTerrainFrame",
+          "LayoutWorkspaceModel.resetTerrainFrame"
+        ]
+      }
+    },
+    {
       "id": "art.text.add",
       "version": 1,
       "domain": "art",
@@ -17885,6 +18121,12 @@
         "session": [
           "Session.page_scene",
           "Session.render_page_into_texture",
+          "Session.begin_page_terrain",
+          "Session.finish_page_terrain",
+          "Session.begin_page_terrain_drag",
+          "Session.finish_page_terrain_drag",
+          "Session.clear_page_terrain_preview",
+          "Session.retire_page_terrain",
           "Session.page_proof_cube",
           "Session.capture_print_job",
           "Session.separation_job",
@@ -17893,6 +18135,10 @@
         "ffi": [
           "Engine.page_scene",
           "Engine.render_page_into_texture",
+          "Engine.prepare_page_terrain",
+          "Engine.preview_page_terrain",
+          "Engine.clear_page_terrain_preview",
+          "Engine.retire_page_terrain",
           "Engine.page_proof_cube",
           "Engine.page_separations",
           "Engine.capture_print_page",
