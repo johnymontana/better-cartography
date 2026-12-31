@@ -12,7 +12,8 @@ use carto_core::{
     scene_view::ScenePose,
     terrain::TerrainQuality,
 };
-use carto_render::page::TerrainImages;
+use carto_render::page::{TerrainArtwork, TerrainImages};
+mod routes;
 use carto_terrain::{TerrainMemoryReservation, TerrainReadControl};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -75,6 +76,7 @@ struct Frame {
     scene: SceneId,
     pose: ScenePose,
     size: [u32; 2],
+    size_pt: [f64; 2],
 }
 
 // Keep the destination aspect, including portrait compositions. A long
@@ -87,16 +89,22 @@ pub(crate) fn raster_size(w: f64, h: f64) -> [u32; 2] {
 
 struct Surface {
     grid: SceneSurface,
+    routes: Vec<carto_core::scene_mesh::features::FeatureOverlay>,
     _reservation: TerrainMemoryReservation,
 }
 
 impl Surface {
-    fn draw(&self, frame: &Frame, control: &TerrainReadControl) -> Result<ImageItem, SessionError> {
+    fn draw(
+        &self,
+        frame: &Frame,
+        control: &TerrainReadControl,
+    ) -> Result<TerrainArtwork, SessionError> {
         let [width, height] = frame.size;
         let solved = self
             .grid
             .preview_at(PreviewPose::View(frame.pose), width, height, control)?;
-        let size = solved.image.rgba().len() as u64;
+        let (overlays, bytes) = routes::overlay(&self.grid, &self.routes, frame, control)?;
+        let size = solved.image.rgba().len() as u64 + bytes;
         let lease = carto_terrain::process_terrain_budget()?
             .control()
             .reserve_bytes(size)?;
@@ -105,11 +113,14 @@ impl Surface {
             Arc::new(lease),
             TerrainQuality::Preview,
         );
-        Ok(ImageItem {
-            width,
-            height,
-            rgba,
-            dest: [0.; 4],
+        Ok(TerrainArtwork {
+            overlays: overlays.into(),
+            image: ImageItem {
+                width,
+                height,
+                rgba,
+                dest: [0.; 4],
+            },
         })
     }
 }
@@ -119,7 +130,7 @@ struct Ready {
     frames: BTreeMap<ArtId, Frame>,
     scenes: BTreeMap<SceneId, Arc<Surface>>,
     committed: TerrainImages,
-    drag: Option<(ArtId, ImageItem)>,
+    drag: Option<(ArtId, TerrainArtwork)>,
 }
 
 #[derive(Default)]
@@ -173,12 +184,33 @@ impl PageTerrainBuild {
     }
     pub fn render(
         &mut self,
-        grid: SceneSurface,
+        mut grid: SceneSurface,
         reservation: TerrainMemoryReservation,
     ) -> Result<(), SessionError> {
         self.control.check_cancelled()?;
         let scene = grid.scene_id.parse::<SceneId>().map_err(|_| stale())?;
+        // Never draw Workbench's illustrative raster route underneath a
+        // clipped vector. Keep area drapes and markers in the base image.
+        use carto_core::feature_override::SourcePath;
+        let (routes, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut grid.features)
+            .into_iter()
+            .partition(|f| {
+                matches!(
+                    &f.path,
+                    SourcePath::LineString(_) | SourcePath::MultiLineString(_)
+                )
+            });
+        grid.features = rest;
+        for route in &routes {
+            if !crate::scene_surface::scene_routes::supported(route) {
+                self.warnings.push(format!(
+                    "Route {} cannot be drawn. Review its ground height and style.",
+                    route.feature_id
+                ));
+            }
+        }
         let surface = Arc::new(Surface {
+            routes,
             grid,
             _reservation: reservation,
         });
@@ -219,7 +251,7 @@ pub struct PageTerrainDrag {
 
 pub struct PageTerrainImage {
     drag: PageTerrainDrag,
-    image: ImageItem,
+    image: TerrainArtwork,
 }
 
 impl PageTerrainDrag {
@@ -267,6 +299,7 @@ impl Session {
                             scene: *scene_id,
                             pose,
                             size,
+                            size_pt: [*w, *h],
                         },
                     );
                     pixels += count;
@@ -482,11 +515,14 @@ mod tests {
         let first = s.existing_art(&a.art_id).unwrap();
         let second = s.existing_art(&b.art_id).unwrap();
         assert_eq!(
-            [original[&first].width, original[&first].height],
+            [original[&first].image.width, original[&first].image.height],
             [400, 240]
         );
         assert_eq!(
-            [original[&second].width, original[&second].height],
+            [
+                original[&second].image.width,
+                original[&second].image.height
+            ],
             [190, 380]
         );
         let (_, dl) = s.compile_canvas_page(&page).unwrap();
@@ -522,8 +558,8 @@ mod tests {
         s.finish_page_terrain_drag(second_drag.render().unwrap())
             .unwrap();
         assert_ne!(
-            images(&s)[&first].rgba.cache_identity(),
-            original[&first].rgba.cache_identity()
+            images(&s)[&first].image.rgba.cache_identity(),
+            original[&first].image.rgba.cache_identity()
         );
         assert_eq!(images(&s)[&second], original[&second]);
         let pending = begin(&s);

@@ -93,7 +93,7 @@ final class LayoutWorkspaceModel {
     }
     let pageTerrain = LayoutPageTerrain()
     var terrainPicker: TerrainFrameChoice?
-    var terrainReview: TerrainCameraReview? {
+    var terrainReview: TerrainFrameReview? {
         didSet { if oldValue !== terrainReview { oldValue?.stop() } }
     }
     var terrainPlacement: TerrainPlacement?

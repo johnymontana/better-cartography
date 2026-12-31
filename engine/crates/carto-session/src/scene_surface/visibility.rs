@@ -124,14 +124,14 @@ pub(crate) fn polygon_samples(
     view.area(&mask.map_err(SessionError::Other)?, control)
 }
 
-struct View<'a> {
+pub(super) struct View<'a> {
     s: &'a SceneSurface,
     pose: ScenePose,
-    projection: Projection,
+    pub(super) projection: Projection,
     film: [f64; 2],
-    step: f64,
+    pub(super) step: f64,
     /// Inclusive limits of displayed sample centres, in cell units.
-    bounds: [f64; 4],
+    pub(super) bounds: [f64; 4],
     /// Unit horizontal direction towards the eye in east/south grid axes.
     ray: [f64; 2],
     /// Projected up metres per forward cell and per physical height metre.
@@ -140,7 +140,11 @@ struct View<'a> {
 }
 
 impl<'a> View<'a> {
-    fn new(s: &'a SceneSurface, pose: ScenePose, film: [f64; 2]) -> Result<Self, SessionError> {
+    pub(super) fn new(
+        s: &'a SceneSurface,
+        pose: ScenePose,
+        film: [f64; 2],
+    ) -> Result<Self, SessionError> {
         // The live page uses <=257 per side. A larger cardinal study grid
         // is also supported for direct comparison to the pinned experiment.
         let step = s.resolution_m * f64::from(s.stride);
@@ -208,7 +212,7 @@ impl<'a> View<'a> {
 
     // Requiring four valid corners, even on a diagonal, is intentional:
     // the renderer omits both half-cells when any vertex is missing.
-    fn cell(&self, x: f64, y: f64) -> Option<([usize; 4], [f64; 4])> {
+    pub(super) fn cell(&self, x: f64, y: f64) -> Option<([usize; 4], [f64; 4])> {
         let nw = y as usize * self.s.width as usize + x as usize;
         let sw = nw + self.s.width as usize;
         let ids = [nw, nw + 1, sw, sw + 1];
@@ -220,7 +224,7 @@ impl<'a> View<'a> {
         Some((ids, [a, b, c, d].map(f64::from)))
     }
 
-    fn sample(
+    pub(super) fn sample(
         &self,
         u: f64,
         v: f64,

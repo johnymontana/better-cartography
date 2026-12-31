@@ -50,6 +50,7 @@ pub struct SceneComparison {
     pub width: u32,
     pub height: u32,
     pub spacing_m: f64,
+    pub routes_omitted: bool,
     pub candidates: Vec<SceneCameraCandidate>,
 }
 
@@ -107,6 +108,7 @@ impl From<session::SceneComparison> for SceneComparison {
             width: v.width,
             height: v.height,
             spacing_m: v.spacing_m,
+            routes_omitted: v.routes_omitted,
             candidates: v.candidates.into_iter().map(Into::into).collect(),
         }
     }

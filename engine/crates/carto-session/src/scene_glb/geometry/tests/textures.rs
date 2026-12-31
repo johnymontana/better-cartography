@@ -210,6 +210,7 @@ fn baked_exposes_optional_unlit_and_a_complete_pbr_fallback() {
 
 fn route(path: SourcePath) -> FeatureOverlay {
     FeatureOverlay {
+        dash_pt: None,
         feature_id: Uuid::from_u128(998),
         path,
         height: SceneHeight::Ground,

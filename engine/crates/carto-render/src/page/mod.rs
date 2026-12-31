@@ -245,7 +245,12 @@ pub fn artwork_spot_inks(
 
 /// Reviewed draft images for exactly one page. The ordinary export compiler
 /// must never substitute them for a publication render.
-pub type TerrainImages = std::collections::BTreeMap<ArtId, ImageItem>;
+#[derive(Debug, Clone, PartialEq)]
+pub struct TerrainArtwork {
+    pub image: ImageItem,
+    pub overlays: std::sync::Arc<[Item]>,
+}
+pub type TerrainImages = std::collections::BTreeMap<ArtId, TerrainArtwork>;
 
 #[derive(Default)]
 struct Inputs<'a> {
@@ -439,8 +444,9 @@ fn compile_kind(
             use carto_core::art::frame::{background_items, neatline_items};
             let mut items = background_items(*w, *h, &node.appearance);
             if let Some(images) = context.terrain {
-                let mut image = if let Some(image) = images.get(&node.id) {
-                    image.clone()
+                let prepared = images.get(&node.id);
+                let mut image = if let Some(art) = prepared {
+                    art.image.clone()
                 } else {
                     warnings.push(format!(
                         "Terrain frame “{}” is waiting for a preview.",
@@ -454,9 +460,13 @@ fn compile_kind(
                     }
                 };
                 image.dest = [0., 0., *w as f32, *h as f32];
+                let mut artwork = vec![Item::Image(image)];
+                if let Some(art) = prepared {
+                    artwork.extend_from_slice(&art.overlays);
+                }
                 items.push(Item::Group(Group {
                     clip: Some(frame::box_path(*w, *h)),
-                    items: vec![Item::Image(image)],
+                    items: artwork,
                     ..Group::default()
                 }));
             } else if context.spots.is_none() {
