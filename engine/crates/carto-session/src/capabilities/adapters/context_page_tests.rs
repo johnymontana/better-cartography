@@ -549,6 +549,10 @@ const TABLE: &[(&str, Template)] = &[
         |i| json!({"page_id": i.page, "at_pt": [40.0, 40.0], "size_pt": [100.0, 80.0]}),
     ),
     ("art.frame.get", |i| json!({"art_id": i.frame})),
+    // The saved scene and view are prepared only for these rows.
+    ("art.terrain_frame.add", |i| json!({"page_id":i.page})),
+    ("art.terrain_frame.get", |i| json!({"page_id":i.page})),
+    ("art.terrain_frame.set", |i| json!({"page_id":i.page})),
     (
         "art.frame.set",
         |i| json!({"art_id": i.frame, "scale_denominator": 50000.0}),
@@ -719,6 +723,9 @@ fn every_page_and_art_row_is_reachable_from_the_selection() {
                 _dir.path(),
                 id,
             );
+        }
+        if id.starts_with("art.terrain_frame.") {
+            args = crate::terrain_frame::tests::context_args(&mut s, &ids.page, _dir.path(), id);
         }
         if *id == "art.freeze.apply" {
             let preview = ok(invoke_approved(

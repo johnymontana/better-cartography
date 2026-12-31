@@ -25,7 +25,7 @@ use std::sync::Arc;
 use carto_core::art::PageId;
 use carto_core::display_list::{DisplayList, Group, Item, PathCmd};
 use carto_render::metal::{MetalTarget, with_shared_renderer};
-use carto_render::page::{PageCompileError, PageCompileOptions, compile_page_with};
+use carto_render::page::{PageCompileError, compile_page_canvas};
 use carto_render::{SceneOptions, VERTEX_BUDGET, ViewTransform};
 use serde::Serialize;
 
@@ -174,6 +174,10 @@ impl PlateCanvas {
 impl Session {
     /// Offline page compilation and plate inspection use the same page snapshot.
     pub fn capture_print_job(&self, page_id: &str) -> Result<PrintPageCapture, SessionError> {
+        let id = self.existing_page(page_id)?;
+        if let Some(page) = self.project.page(id) {
+            crate::page_terrain::require_printable(page)?;
+        }
         let (id, list) = self.compile_canvas_page(page_id)?;
         let size = self
             .project
@@ -248,13 +252,8 @@ impl Session {
         {
             return Ok((id, Arc::clone(&compiled.dl)));
         }
-        let dl = compile_page_with(
-            &self.project,
-            self.db.as_ref(),
-            id,
-            &PageCompileOptions::default(),
-            &key.scene,
-        )
+        let images = self.page_terrain.borrow().images(self, id);
+        let dl = compile_page_canvas(&self.project,self.db.as_ref(),id,&key.scene,&images)
         .map_err(|e| match e {
             PageCompileError::PageNotFound(id) => SessionError::PageNotFound(id.to_string()),
             PageCompileError::Art {

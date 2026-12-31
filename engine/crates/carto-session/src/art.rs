@@ -38,7 +38,7 @@ pub use text::{
 };
 
 // Map frames (#844).
-mod frame;
+pub(crate) mod frame;
 mod page_lifecycle;
 pub use frame::{FramePatch, FrameRecord, FrameScalePolicy, FrameSpec};
 pub use page_lifecycle::{PageDependencies, PageDisposition};

@@ -408,6 +408,10 @@ impl PageCheck<'_> {
                         );
                     }
                 }
+                ArtKind::TerrainFrame { .. } => {
+                    self.report.push(FindingCode::Image, FindingSeverity::Error,target,
+                        json!({"reason":"terrain_frame_preview_only","message":"This Terrain Frame has no print render. Hide it or use a different page."}), None);
+                }
                 ArtKind::Frame { .. } => {
                     let trim = [0.0, 0.0, self.page.size_pt[0], self.page.size_pt[1]];
                     if clip

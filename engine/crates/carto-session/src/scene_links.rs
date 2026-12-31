@@ -21,6 +21,8 @@ pub struct SceneReferences {
     pub layer_id: String,
     pub layer_name: Option<String>,
     pub users: Vec<SceneLink>,
+    /// Page artwork bound to this scene, including local camera overrides.
+    pub frames: Vec<SceneLink>,
     pub replacements: Vec<SceneLink>,
 }
 
@@ -73,6 +75,10 @@ impl Session {
             layer_id: layer.to_string(),
             layer_name: self.project.layer(layer).map(|l| l.name.clone()),
             users,
+            frames: crate::terrain_frame::links(&self.project, scene.id)
+                .into_iter()
+                .map(|(_, frame)| frame)
+                .collect(),
             replacements,
         })
     }

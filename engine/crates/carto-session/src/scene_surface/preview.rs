@@ -38,7 +38,7 @@ impl SceneSurface {
         self.preview_at(pose, 1920, 1080, control)
     }
 
-    fn preview_at(
+    pub(crate) fn preview_at(
         &self,
         pose: PreviewPose,
         width: u32,

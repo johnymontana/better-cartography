@@ -171,6 +171,7 @@ pub fn clip_outline(node: &ArtNode) -> Option<display_list::Path> {
         // A scale bar (#853) or a north arrow (#865) is not a clip shape.
         ArtKind::Text { .. }
         | ArtKind::Frame { .. }
+        | ArtKind::TerrainFrame { .. }
         | ArtKind::Group { .. }
         | ArtKind::Image { .. }
         | ArtKind::ScaleBar { .. }
@@ -296,7 +297,10 @@ pub fn mask_child<'a>(children: &'a [ArtNode], mask: Option<&GroupMask>) -> Opti
 pub fn can_mask(node: &ArtNode) -> bool {
     let mut furniture = false;
     super::group::walk(node, &mut |n| {
-        furniture |= matches!(n.kind, ArtKind::Frame { .. } | ArtKind::ScaleBar { .. })
+        furniture |= matches!(
+            n.kind,
+            ArtKind::Frame { .. } | ArtKind::TerrainFrame { .. } | ArtKind::ScaleBar { .. }
+        )
     });
     !furniture
 }
@@ -331,8 +335,7 @@ pub(super) fn validate_mask(
         }
         Some(by) if !can_mask(by) => {
             return fail(format!(
-                "the group is masked by “{}”, a {} that is or holds a map frame or a scale \
-                 bar; a map frame cannot mask, nor a scale bar",
+                "Cannot use “{}” ({}) here. A terrain frame, a scale bar or a map frame cannot mask artwork, even inside a group.",
                 by.name,
                 by.kind.noun()
             ));

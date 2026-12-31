@@ -34,10 +34,10 @@ extension LayoutWorkspaceModel {
         guard let page = selectedPage else { return nil }
         // artList includes children of every group. A locked frame still
         // draws map layers, and a legend resolves the current layer styles.
-        let usesMap = pageItems.contains { $0.kind == .frame || $0.kind == .legend }
+        let usesMap = pageItems.contains { $0.kind == .frame || $0.kind == .terrainFrame || $0.kind == .legend }
         return LayoutPageDrawRequest(page: page, pasteboard: pasteboard, generation: document.state.pageGeneration,
                                      mapGeneration: usesMap ? document.state.refreshGeneration : nil,
-                                     proof: document.proof.cube)
+                                     proof: document.proof.cube, terrainGeneration: pageTerrain.generation)
     }
 
     /// What the canvas draws of the selected page. The accessibility summary

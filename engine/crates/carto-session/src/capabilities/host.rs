@@ -564,6 +564,11 @@ pub(super) const ROWS: &[Capability] = &[
             session: &[
                 "Session.page_scene",
                 "Session.render_page_into_texture",
+                "Session.begin_page_terrain",
+                "Session.finish_page_terrain",
+                "Session.begin_page_terrain_drag",
+                "Session.finish_page_terrain_drag",
+                "Session.clear_page_terrain_preview",
                 "Session.page_proof_cube",
                 "Session.capture_print_job",
                 "Session.separation_job",
@@ -572,6 +577,9 @@ pub(super) const ROWS: &[Capability] = &[
             ffi: &[
                 "Engine.page_scene",
                 "Engine.render_page_into_texture",
+                "Engine.prepare_page_terrain",
+                "Engine.preview_page_terrain",
+                "Engine.clear_page_terrain_preview",
                 "Engine.page_proof_cube",
                 "Engine.page_separations",
                 "Engine.capture_print_page",
