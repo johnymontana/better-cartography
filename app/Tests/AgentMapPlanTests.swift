@@ -107,6 +107,9 @@ struct AgentMapPlanTests {
                 #expect(chat.displayedWorkflow == nil)
                 chat.changeBriefOrientation("Portrait")
                 #expect(chat.mapBrief?.orientation == "Portrait")
+                chat.reload()
+                try await settle(chat)
+                #expect(chat.mapBrief?.orientation == "Portrait")
             }
             #expect(document.engine.revision() == revision)
             #expect(try document.engine.projectJson() == before)
@@ -149,6 +152,15 @@ struct AgentMapPlanTests {
         #expect(chat.mapBrief?.request == brief.request)
         #expect(chat.mapBrief?.plan == plan)
         #expect(chat.mapBrief?.corrections == brief.corrections)
+        // Dismissal queues a checkpoint. Reload waits for that write and
+        // the orientation correction before we release the history store.
+        chat.reload()
+        try await settle(chat)
+        #expect(chat.displayedWorkflow == nil)
+        #expect(chat.mapBrief?.request == brief.request)
+        let history = try await backend.history(conversationID: brief.conversationID)
+        #expect(history.events.contains { $0.kind == .briefCorrection })
+        #expect(history.checkpoint == nil)
         #expect(try document.engine.projectJson() == snapshot)
     }
 
