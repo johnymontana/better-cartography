@@ -618,7 +618,7 @@ impl Checkpoint {
         body: u64,
         metadata: u64,
         sent: u64,
-        retry: Option<u64>,
+        retry_after_unix: Option<u64>,
     ) -> io::Result<()> {
         let usage = &mut self.ledger.attempt.usage;
         if body > reserved || reserved > usage.reserved_body_bytes {
@@ -633,7 +633,7 @@ impl Checkpoint {
             .saturating_add(sent);
         usage.peak_buffer_bytes = usage.peak_buffer_bytes.max(body);
         self.sample_memory();
-        self.ledger.attempt.retry_after_unix = retry.map(|delay| now().saturating_add(delay));
+        self.ledger.attempt.retry_after_unix = retry_after_unix;
         if let Some(until) = self.ledger.attempt.retry_after_unix {
             self.ledger.attempt.retry_after_unix = Some(self.extend_throttle(host, until)?);
         }
@@ -1101,7 +1101,9 @@ mod tests {
         assert!(require_space(root, u64::MAX).is_err());
         assert!(transfer.begin_request("one", 9).is_err());
         transfer.begin_request("one", 8).unwrap();
-        transfer.response("one", 8, 2, 21, 14, Some(3600)).unwrap();
+        transfer
+            .response("one", 8, 2, 21, 14, Some(now() + 3600))
+            .unwrap();
         assert_eq!(transfer.ledger.attempt.usage.observed_body_bytes, 2);
         let mut restart = request(root, None);
         restart.review = Some(Review::Restart(transfer.ledger.attempt.job_id.clone()));
@@ -1134,8 +1136,10 @@ mod tests {
         // Both requests were in flight before either 429 arrived.
         first.begin_request("one", 8).unwrap();
         second.begin_request("one", 8).unwrap();
-        first.response("one", 8, 0, 0, 0, Some(3600)).unwrap();
-        second.response("one", 8, 0, 0, 0, Some(0)).unwrap();
+        first
+            .response("one", 8, 0, 0, 0, Some(now() + 3600))
+            .unwrap();
+        second.response("one", 8, 0, 0, 0, Some(now())).unwrap();
         let mut third = start("third");
         assert!(third.begin_request("one", 8).is_err());
         assert_eq!(third.ledger.attempt.usage.requests, 0);

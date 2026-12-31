@@ -26,6 +26,50 @@ struct TerrainVectorRecipeTests {
                                  replaceLayerId: replace ? id : nil, parentId: nil))
     }
 
+    @Test func contourPlansHonorIntervalsAndRejectUnsupportedRequests() throws {
+        let metric = try #require(ContourPlan("add 20 m contours with each fifth line emphasized"))
+        #expect(metric.indexInterval == 100 && metric.frequency == 5 && !metric.feet)
+        let feet = try #require(ContourPlan("generate 10 ft contours with every 4th emphasized"))
+        #expect(feet.feet && feet.indexInterval == 40)
+        #expect(ContourPlan("add 0 m contours") == nil)
+        #expect(ContourPlan("add 10 m or 20 m contours") == nil)
+        #expect(ContourPlan("add 20 m contours with every 0th emphasized") == nil)
+        #expect(ContourPlan("make index contours") == nil)
+    }
+
+    @Test func stoppedAndEmptyContoursNeverPublishAndShadingKeepsTheOriginalSurface() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let source = try addElevation(to: document)
+        let engine = document.engine
+        let before = engine.revision()
+        let stage = TerrainVectorRecipeRun()
+        let plan = try #require(ContourPlan("add 20 m contours with each fifth line emphasized"))
+        let recipe = TerrainVectorRecipe.contours(plan.options(source))
+        let task = try #require(stage.run(recipe, in: document))
+        stage.discard()
+        await task.value
+        #expect(stage.featureCount == nil && engine.revision() == before)
+        await stage.run(contours(source, interval: 1000), in: document)?.value
+        #expect(stage.featureCount == nil || stage.featureCount == 0)
+        stage.discard()
+        #expect(engine.revision() == before)
+        await stage.run(recipe, in: document)?.value
+        let count = try #require(stage.featureCount)
+        #expect(count > 0)
+        #expect(stage.add(to: document, name: "Surface contours", action: "Add contours"))
+        let target = try #require(document.state.selectedLayerID)
+        let check = try AgentContourReview.verify(engine, layer: target, source: source, plan: plan, count: count)
+        #expect(check.contains("contours verified"))
+        let old = try #require(try engine.terrainVectorLineage(layerId: target))
+        #expect(try engine.applyBuiltinTerrainPreset(layerId: source, name: "classic-generalization-v1-100000"))
+        #expect(try engine.terrainVectorLineage(layerId: target)?.fingerprint == old.fingerprint)
+        await stage.run(recipe, in: document)?.value
+        #expect(stage.featureCount == count)
+        stage.discard()
+        #expect(throws: (any Error).self) { _ = try AgentContourReview.evidence(source, plan: plan, engine: engine) }
+    }
+
     @Test func contoursPublishAndRegenerateOnlyOnAcceptance() async throws {
         _ = NSApplication.shared
         let document = MapDocument()

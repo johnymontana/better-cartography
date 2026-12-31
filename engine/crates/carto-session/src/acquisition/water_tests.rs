@@ -227,6 +227,74 @@ fn change_page(server: &FaultServer, pattern: &str, change: impl FnOnce(&mut ser
 }
 
 #[test]
+fn water_counts_distinct_station_ids_across_overlapping_pages() {
+    let server = FaultServer::start();
+    let mut s = setup(&server);
+    // The first page has A, the second A and B at the same coordinates.
+    change_page(&server, "monitoring-locations", |page| {
+        page["numberMatched"] = serde_json::json!(3);
+    });
+    let plan = s.catalog_plan(request(STATIONS)).unwrap();
+    let before = s.project_json().unwrap();
+    let error = add(&mut s, plan).unwrap_err().to_string();
+    assert!(error.contains("2 distinct records"), "{error}");
+    assert_eq!(server.requests().len(), 2);
+    assert_eq!(s.project_json().unwrap(), before);
+
+    change_page(&server, "monitoring-locations", |page| {
+        page["numberMatched"] = serde_json::json!(2);
+    });
+    let plan = s.catalog_plan(request(STATIONS)).unwrap();
+    assert_eq!(add(&mut s, plan).unwrap().snapshot.delivered_count, Some(2));
+}
+
+#[test]
+fn water_repeated_observation_cannot_hide_a_missing_measurement() {
+    let server = FaultServer::start();
+    let mut s = setup(&server);
+    let sites = s.catalog_plan(request(STATIONS)).unwrap();
+    add(&mut s, sites).unwrap();
+    let before = s.project_json().unwrap();
+    let overlap = |total: u64| {
+        change_page(&server, "/continuous/", |page| {
+            let repeated = page["features"][1].clone();
+            page["features"].as_array_mut().unwrap().push(repeated);
+            page["numberReturned"] = serde_json::json!(3);
+            page["numberMatched"] = serde_json::json!(total);
+        });
+    };
+    overlap(4);
+    let plan = s.catalog_plan(request(READINGS)).unwrap();
+    let error = add(&mut s, plan).unwrap_err().to_string();
+    assert!(error.contains("3 distinct records"), "{error}");
+    assert_eq!(server.requests().len(), 6);
+    assert_eq!(s.project_json().unwrap(), before);
+
+    overlap(3);
+    let plan = s.catalog_plan(request(READINGS)).unwrap();
+    assert_eq!(add(&mut s, plan).unwrap().snapshot.delivered_count, Some(3));
+}
+
+#[test]
+fn water_context_refuses_conflicting_page_metadata() {
+    let server = FaultServer::start();
+    let mut s = setup(&server);
+    change_page(&server, "wbd/MapServer", |page| {
+        page["exceededTransferLimit"] = serde_json::json!(false);
+        page["properties"] = serde_json::json!({"exceededTransferLimit":true});
+    });
+    let plan = s.catalog_plan(request(WBD)).unwrap();
+    assert!(add(&mut s, plan).is_err());
+    change_page(&server, "wbd/MapServer", |page| {
+        page["numberReturned"] = serde_json::json!(2);
+    });
+    let plan = s.catalog_plan(request(WBD)).unwrap();
+    assert!(add(&mut s, plan).is_err());
+    assert_eq!(server.requests().len(), 2);
+    assert!(s.list_layers().is_empty());
+}
+
+#[test]
 fn water_absent_station_reading_preserves_source_identity_and_window() {
     let server = FaultServer::start();
     let mut s = setup(&server);
@@ -237,6 +305,7 @@ fn water_absent_station_reading_preserves_source_identity_and_window() {
         page["features"][0]["id"] = serde_json::json!("gap-USGS-00000002");
         page["features"].as_array_mut().unwrap().truncate(1);
         page["numberReturned"] = serde_json::json!(1);
+        page["numberMatched"] = serde_json::json!(1);
         page["links"] = serde_json::json!([]);
     });
     let plan = s.catalog_plan(request(READINGS)).unwrap();

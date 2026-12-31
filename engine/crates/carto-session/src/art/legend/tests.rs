@@ -911,6 +911,44 @@ fn check_local_cover(
 }
 
 #[test]
+fn controlled_legend_label_respects_scope_stop_revision_and_undo() {
+    use crate::{InvokeRequest, Outcome};
+    let (mut s, page, frame, _, _, _) = session();
+    let legend = s.add_legend(&page, spec(&frame)).unwrap();
+    let id = legend.record.node.id.to_string();
+    let rows = s.legend_overrides(&id).unwrap();
+    let request = InvokeRequest::new(
+        "page.legend_override.apply",
+        serde_json::json!({
+            "art_id":id,"expected_revision":rows.revision,
+            "action":{"op":"set","entry_id":rows.list.entries[0].entry_id,"label":"Park boundary"}
+        }),
+    );
+    let document = s.document_id().to_string();
+    let preview = s
+        .begin_agent_run_scoped(&document, Some(vec!["page.legend.get".into()]), true)
+        .unwrap();
+    let full = s.begin_agent_run(&document).unwrap();
+    let before = content(&s);
+    assert!(matches!(
+        s.invoke_agent_controlled(&preview, request.clone()),
+        Outcome::Unavailable { .. }
+    ));
+    assert_eq!(content(&s), before);
+    assert!(s.invoke_agent_controlled(&full, request.clone()).is_ok());
+    assert_eq!(s.revision(), rows.revision + 1);
+    assert_eq!(labels(&s.legend_get(&id).unwrap())[0], "Park boundary");
+    assert!(!s.invoke_agent_controlled(&full, request.clone()).is_ok());
+    full.stop();
+    assert!(matches!(
+        s.invoke_agent_controlled(&full, request),
+        Outcome::Cancelled { .. }
+    ));
+    s.undo().unwrap();
+    assert_eq!(content(&s), before);
+}
+
+#[test]
 fn manual_legend_entries_follow_their_rule_or_require_reconciliation() {
     use crate::LegendOverrideAction::{Reconcile, Reorder, Set};
     let (mut s, page, frame, _, _, layer) = session();
