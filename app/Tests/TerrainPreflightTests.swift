@@ -8,6 +8,24 @@ import Testing
 struct TerrainPreflightTests {
     private let target = PrintFindingTarget(type: "artwork", documentID: nil, pageID: "page", artID: "range")
 
+    @Test func navigatorClassifiesTheReviewedPageBeforePreflight() throws {
+        let session = StudioProofSession(origin: .drawing, pageID: "plan", frame: nil,
+                                         layoutAvailable: true, mapSize: .zero)
+        let parked = StudioSheetArtwork.Key(pageID: "plan", generation: 2)
+        let plan = StudioSheetArtwork(key: parked, items: [])
+        session.choose("ridge")
+        #expect(session.check == nil && session.entryPage == "plan")
+        let current = StudioSheetArtwork.Key(pageID: try #require(session.pageID), generation: 2)
+        #expect(plan.kind(for: current) == .checking)
+        let frame = LayoutArtItem(id: "terrain", name: "Terrain", boundsPt: [0, 0, 200, 100], kind: .terrainFrame)
+        let draft = StudioSheetArtwork(key: current, items: [frame])
+        #expect(draft.kind(for: current) == .terrain)
+        #expect(draft.kind(for: .init(pageID: "ridge", generation: 3)) == .checking)
+        #expect(StudioSheetArtwork(key: current, items: nil).kind(for: current) == .unavailable)
+        session.choose("plan")
+        #expect(draft.kind(for: parked) == .checking && plan.kind(for: parked) == .plan)
+    }
+
     @Test func hiddenTerrainDoesNotMarkAnIndependentMapSheetAsDraft() {
         let frame = LayoutArtItem(id: "terrain", name: "Terrain", boundsPt: [0, 0, 200, 100],
                                   kind: .terrainFrame, parentID: "group")
