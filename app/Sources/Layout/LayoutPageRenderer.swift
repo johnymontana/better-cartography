@@ -15,6 +15,7 @@ struct LayoutPageDrawRequest: Equatable {
     let mapGeneration: Int?
     var proof: Data?
     var plates: LayoutPlateDraw?
+    var vision: StudioVision = .normal
 
     var sceneKey: String {
         "\(page.id)#\(generation)#\(mapGeneration.map { String($0) } ?? "-")"
@@ -38,7 +39,13 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
     /// What to draw; `nil` clears the view. Setting a different request asks
     /// for one frame.
     var request: LayoutPageDrawRequest? {
-        didSet { if request != oldValue { requestDisplay?() } }
+        didSet {
+            if request != oldValue {
+                retryingPlate = false
+                presentedArtwork = false
+                requestDisplay?()
+            }
+        }
     }
     /// Asks the view for a frame; set by the view.
     var requestDisplay: (() -> Void)?
@@ -48,6 +55,8 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
     /// diagnostics.
     private(set) var framesDrawn = 0
     private var lastError: String?
+    private var retryingPlate = false
+    private(set) var presentedArtwork = false
 
     private static let log = Logger(subsystem: "com.bettercartography.app", category: "layout-canvas")
 
@@ -62,6 +71,7 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
 
     func draw(in view: MTKView) {
         guard view.bounds.width >= 1, view.bounds.height >= 1 else { return }
+        presentedArtwork = false
         guard let queue, let drawable = view.currentDrawable else {
             onRenderFailure?("The Metal drawing surface is unavailable.")
             return
@@ -73,7 +83,24 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
                 return
             }
             lastError = nil
+            retryingPlate = false
         } catch {
+            // Both proof panes can submit a large relief in the same frame.
+            // Wait asynchronously for the preceding submission to release its
+            // lease, then make one fresh attempt under the same budget.
+            if let request, request.plates != nil, !retryingPlate,
+               let fence = queue.makeCommandBuffer() {
+                retryingPlate = true
+                clear(drawable, queue: queue)
+                fence.addCompletedHandler { [weak self] _ in
+                    Task { @MainActor in
+                        guard let self, self.retryingPlate, self.request == request else { return }
+                        self.requestDisplay?()
+                    }
+                }
+                fence.commit()
+                return
+            }
             // Nothing stale stays on the page: an undrawable page is blank,
             // and its failure is logged once.
             let message = String(describing: error)
@@ -92,6 +119,7 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
         commands.present(drawable)
         commands.commit()
         framesDrawn += 1
+        presentedArtwork = true
     }
 
     /// Draw the current request with the same page-to-view transform as its guides.
@@ -102,7 +130,7 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
         // Render once into a private target for proofing. The unproofed
         // path retains the original direct-to-drawable render.
         let target: any MTLTexture
-        if request.proof != nil {
+        if request.proof != nil || request.vision != .normal {
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: texture.pixelFormat,
                 width: texture.width, height: texture.height, mipmapped: false)
             descriptor.storageMode = .private
@@ -125,9 +153,9 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
                 texture: Self.handle(target), width: UInt32(texture.width), height: UInt32(texture.height),
                 zoom: zoom, offsetX: Double(offset.x), offsetY: Double(offset.y))
         }
-        if let cube = request.proof {
+        if request.proof != nil || request.vision != .normal {
             let trim = CGRect(origin: offset, size: CGSize(width: request.page.width * zoom, height: request.page.height * zoom))
-            try proof(target, into: texture, on: queue, trim: trim, cube: cube)
+            try proof(target, into: texture, on: queue, trim: trim, cube: request.proof, vision: request.vision)
         }
         return true
     }
@@ -138,12 +166,12 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
     /// the press, preserving transparency outside the page and leaving
     /// SwiftUI guides, text handles and inspector chrome untouched.
     private func proof(_ source: any MTLTexture, into destination: any MTLTexture,
-                       on queue: any MTLCommandQueue, trim: CGRect, cube: Data) throws {
+                       on queue: any MTLCommandQueue, trim: CGRect, cube: Data?, vision: StudioVision) throws {
         // The lookup table consumes and produces encoded sRGB. Keep the
         // image, working space and Metal destination in that same space.
         guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
               let image = CIImage(mtlTexture: source, options: [.colorSpace: sRGB]),
-              let commands = queue.makeCommandBuffer(), cube.count == 33 * 33 * 33 * 16 else {
+              let commands = queue.makeCommandBuffer() else {
             throw ProofFailure.composition
         }
         let context = proofContext ?? CIContext(mtlCommandQueue: queue, options: [
@@ -151,9 +179,17 @@ final class LayoutPageRenderer: NSObject, MTKViewDelegate {
         ])
         proofContext = context
         let paper = CIImage(color: .white).cropped(to: trim)
-        let preview = image.composited(over: paper).cropped(to: image.extent)
-            .applyingFilter("CIColorCube", parameters: ["inputCubeDimension": 33, "inputCubeData": cube])
-        context.render(preview, to: destination, commandBuffer: commands, bounds: image.extent, colorSpace: sRGB)
+        var preview = image.composited(over: paper).cropped(to: image.extent)
+        if let cube {
+            guard cube.count == 33 * 33 * 33 * 16 else { throw ProofFailure.composition }
+            preview = preview.applyingFilter("CIColorCube", parameters: ["inputCubeDimension": 33, "inputCubeData": cube])
+        }
+        // Core Image can choose different defaults for a drawable and
+        // a readback texture. The first row here is always page top.
+        let output = CIRenderDestination(mtlTexture: destination, commandBuffer: commands)
+        output.isFlipped = false
+        output.colorSpace = sRGB
+        _ = try context.startTask(toRender: vision.apply(to: preview), to: output)
         commands.commit()
     }
 
