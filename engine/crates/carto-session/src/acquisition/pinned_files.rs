@@ -527,8 +527,10 @@ impl Client<'_> {
                 cx.bytes(done, total)?;
                 continue;
             }
-            // An unapproved full file is never a fallback on a tracked job.
-            let limit = if cx.checkpoint.is_some() {
+            // A reviewed body limit can span several files. Reserve only
+            // this interval against the buffer and remaining body budget.
+            let bounded = cx.checkpoint.is_some() || cx.local_budget.get().is_some();
+            let limit = if bounded {
                 requested as usize
             } else if done == 0 {
                 usize::try_from(cap).unwrap_or(usize::MAX)
@@ -604,7 +606,7 @@ impl Client<'_> {
                         total = Some(done);
                     }
                 }
-                200 if done == 0 && (cx.checkpoint.is_none() || total == Some(requested)) => {
+                200 if done == 0 && (!bounded || total == Some(requested)) => {
                     if etag.is_some() && served_etag.is_some() && served_etag != etag {
                         return Err(Fetch::Changed);
                     }
