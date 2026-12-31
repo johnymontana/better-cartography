@@ -116,6 +116,70 @@ fn thin_ridge_tie_missing_height_and_clipping_are_never_clear() {
 }
 
 #[test]
+fn ground_markers_need_the_same_cell_as_the_cropped_preview() {
+    let s = terrain(5, 5);
+    let mut p = pose();
+    p.camera.depression_deg = 90.;
+    p.crop = Some(Bbox::new(0., -3., 3., 0.));
+    let mut cropped = s.heights_m.clone();
+    for (i, z) in cropped.iter_mut().enumerate() {
+        if i % 5 > 3 || i / 5 > 3 {
+            *z = None;
+        }
+    }
+    let grid = SurfaceGrid {
+        width: s.width,
+        height: s.height,
+        west_m: s.easting_m,
+        north_m: s.northing_m,
+        step_m: 1.,
+        elevations_m: &cropped,
+        rgba: &s.rgba,
+        baked: true,
+    };
+    for point in [[3., -0.5], [0.5, -3.], [3., -3.]] {
+        assert_eq!(grid.feature_height(point, SceneHeight::Ground), None);
+        assert_eq!(anchor(&s, p, point), Visibility::Unknown);
+    }
+    assert_eq!(anchor(&s, p, [2.9, -2.9]), Visibility::Clear);
+    p.crop = None;
+    assert_eq!(anchor(&s, p, [4., -4.]), Visibility::Clear);
+}
+
+#[test]
+fn cardinal_profiles_do_not_count_an_isolated_height_as_a_ridge() {
+    let c = control();
+    for (heading, target, peak, lateral) in [
+        (90., 13, 11, 5),
+        (270., 11, 13, 5),
+        (180., 17, 7, 1),
+        (0., 7, 17, 1),
+    ] {
+        let mut s = terrain(5, 5);
+        s.heights_m[peak] = Some(3.);
+        let mut p = pose();
+        p.camera.heading_deg = heading;
+        let point = [(target % 5) as f64, -((target / 5) as f64)];
+        let mut mask = [0; 25];
+        mask[target] = 255;
+        let area = |surface: &SceneSurface| {
+            View::new(surface, p, [400., 320.])
+                .unwrap()
+                .area(&mask, &c)
+                .unwrap()
+        };
+        assert_eq!(anchor(&s, p, point), Visibility::Occluded);
+        assert_eq!(area(&s).occluded, 1);
+        // All elevations directly along the sightline remain valid.
+        // Erasing the two lateral vertices removes every face of the peak.
+        s.heights_m[peak - lateral] = None;
+        s.heights_m[peak + lateral] = None;
+        assert_eq!(anchor(&s, p, point), Visibility::Unknown);
+        assert_eq!(area(&s).unknown, 1);
+    }
+}
+
+#[test]
 fn diagonal_crossing_hides_anchor_even_when_both_grid_edges_are_low() {
     let mut s = terrain(3, 3);
     s.heights_m[0] = Some(2.);

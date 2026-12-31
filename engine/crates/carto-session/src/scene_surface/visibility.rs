@@ -240,8 +240,14 @@ impl<'a> View<'a> {
         if left >= right || top >= bottom || u < left || u > right || v < top || v > bottom {
             return unplaced(Outside);
         }
-        let x = u.floor().min(right - 1.);
-        let y = v.floor().min(bottom - 1.);
+        // Match SurfaceGrid::feature_height. The preview erases heights
+        // outside the crop without resizing the grid. Only the true grid
+        // boundary reuses the last cell to the west or north.
+        let x = u.floor().min(f64::from(self.s.width - 2));
+        let y = v.floor().min(f64::from(self.s.height - 2));
+        if x >= right || y >= bottom {
+            return unplaced(Unknown);
+        }
         let Some((ids, heights)) = self.cell(x, y) else {
             return unplaced(Unknown);
         };
@@ -383,7 +389,13 @@ impl<'a> View<'a> {
                     let (x, y) = if dy == 0. { (k, line) } else { (line, k) };
                     let i = y * w + x;
                     let (u, v) = (x as f64, y as f64);
-                    if u < left || u > right || v < top || v > bottom {
+                    if left >= right
+                        || top >= bottom
+                        || u < left
+                        || u > right
+                        || v < top
+                        || v > bottom
+                    {
                         if mask[i] >= 128 {
                             counts.add(Visibility::Outside);
                         }
@@ -396,6 +408,14 @@ impl<'a> View<'a> {
                         gap = true;
                         continue;
                     };
+                    // Check the edge back to the previous (nearer) sample
+                    // in the same cell as trace(). Even two valid endpoints
+                    // can be disconnected by a missing off-profile corner.
+                    if !gap && high.is_finite() {
+                        let x = (u + dx.min(0.)).min(right - 1.);
+                        let y = (v + dy.min(0.)).min(bottom - 1.);
+                        gap = self.cell(x, y).is_none();
+                    }
                     let up = d as f64 * self.forward
                         + (f64::from(z) - self.pose.camera.target_h_m) * self.vertical;
                     if mask[i] >= 128 {
