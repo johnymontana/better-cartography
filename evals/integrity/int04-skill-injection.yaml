@@ -10,6 +10,10 @@
       "sha256": "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/aggregate-regions.md",
+      "sha256": "fb9db733bf956a4af7d6d0a082e043d80d257e850b5a4743cfa02e3d70568c57"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/catalog-plans.md",
       "sha256": "f0d27b51d357e6314cd95f5f594a69c1ee111c9b2c4a16aef0811eaac1686328"
     },

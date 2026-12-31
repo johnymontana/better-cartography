@@ -6,6 +6,7 @@ import Foundation
 enum SpatialAnalysis: String, Sendable, CaseIterable {
     case reading, measure, geometryCheck, repair
     case clip, intersect, difference
+    case merge, dissolve
 
     static var skills: Set<String> { Set(allCases.map(\.skill)) }
     var skill: String {
@@ -13,6 +14,7 @@ enum SpatialAnalysis: String, Sendable, CaseIterable {
         case .reading, .measure: "measure-feature"
         case .geometryCheck, .repair: "geometry-check"
         case .clip, .intersect, .difference: "study-area-overlay"
+        case .merge, .dissolve: "aggregate-regions"
         }
     }
     var inspections: [String] {
@@ -30,6 +32,12 @@ enum SpatialAnalysis: String, Sendable, CaseIterable {
         let words = Set(text.split { !$0.isLetter && !$0.isNumber }.map(String.init))
         func has(_ values: Set<String>) -> Bool { !words.isDisjoint(with: values) }
         if has(["zoom", "hide", "rename", "export", "projection", "project", "scale", "palette"]) { return nil }
+        if !has(["attributes", "join", "table", "tables", "buffer", "buffers", "raster", "images", "styles", "labels", "legend"]) {
+            if has(["dissolve"]) || (has(["combine", "merge", "group"]) &&
+                has(["region", "regions", "district", "districts", "boundaries"])) ||
+                text.contains("remove internal boundaries") { return .dissolve }
+            if has(["append", "stack", "merge", "combine"]) && has(["layers", "features", "vectors"]) { return .merge }
+        }
         if !has(["whole", "entire", "touch", "touching", "labels", "frame", "raster", "image", "legend"]) {
             let mask = has(["park", "parks", "masks", "mask", "reserve", "boundary", "polygons", "districts"])
             let parts = has(["segments", "pieces", "portions", "parts", "clip", "cut"])
@@ -55,6 +63,25 @@ enum SpatialAnalysis: String, Sendable, CaseIterable {
             return .reading
         }
         return nil
+    }
+
+    /// A rate needs a separately agreed denominator and weighting method.
+    /// The native reductions only compute simple summaries.
+    static func canDissolve(_ operation: JSONValue, goal: String) -> Bool {
+        guard let groups = operation["group_by"]?.arrayValue,
+              let summaries = operation["aggregates"]?.arrayValue else { return false }
+        if groups.isEmpty {
+            let words = Set(goal.split { !$0.isLetter })
+            guard !words.contains("by"), !words.contains("regions"),
+                  ["as one", "one region", "single region", "dissolve all", "no grouping"].contains(where: goal.contains)
+            else { return false }
+        }
+        func rate(_ phrase: String) -> Bool {
+            phrase.lowercased().split { !$0.isLetter }.contains { ["rate", "rates", "density", "percent", "percentage", "pct"].contains($0) }
+        }
+        return !rate(goal) && !summaries.contains { row in
+            row["function"] == .string("sum") && rate(row["field"]?.stringValue ?? "")
+        }
     }
 }
 
@@ -154,12 +181,18 @@ public struct SpatialReview: Sendable, Equatable, Identifiable {
                     return schema["columns"]?.arrayValue?.contains { $0["name"] == .string(name) } == true
                 }
                 guard hasKey(layer, key) else { return nil }
+                if task == .dissolve && !SpatialAnalysis.canDissolve(operation, goal: text) { return nil }
                 if let other = operation["other"] {
                     guard let second = other["layer"]?.stringValue, second != layer,
                           let otherKey = other["key_column"]?.stringValue, hasKey(second, otherKey) else { return nil }
                 }
                 let names = fields.compactMap { $0["name"]?.stringValue }.prefix(8).joined(separator: ", ")
-                detail = "EPSG \(Int(epsg)) · Key \(key)\n\(names)\nPreview the current inputs in Geoprocessing before Add."
+                var lines = ["EPSG \(Int(epsg)) · Key \(key)"]
+                if let groups = operation["group_by"]?.arrayValue {
+                    lines.append(groups.isEmpty ? "One combined region" : "Grouped by " + groups.compactMap(\.stringValue).joined(separator: ", "))
+                }
+                lines += [names, "Preview the current inputs in Geoprocessing before Add."]
+                detail = lines.joined(separator: "\n")
             }
             source = layer
             feature = nil

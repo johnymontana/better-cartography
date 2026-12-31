@@ -84,7 +84,11 @@ extension SpatialOptions {
             otherKey = second.keyColumn
         }
         switch kind {
-        case "clip", "difference": break
+        case "clip", "difference", "merge": break
+        case "dissolve":
+            guard let fields = op.groupBy, let summaries = op.aggregates else { return nil }
+            groups = fields
+            aggregates = summaries
         case "intersect":
             guard let fieldPrefix = op.prefix else { return nil }
             prefix = fieldPrefix

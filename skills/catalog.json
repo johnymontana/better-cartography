@@ -70,6 +70,16 @@
     "scope": "full"
   },
   {
+    "id": "aggregate-regions",
+    "purpose": "Append compatible vector layers or dissolve internal boundaries by grouping fields and summarizing members.",
+    "positiveRequests": ["Combine these counties into their regions", "Append two county layers", "Dissolve the parcels by district"],
+    "contrastingRequests": ["Join my table to counties", "List the regions", "Check for gaps between polygons"],
+    "inputRoles": ["vector-layer", "stable-key"],
+    "outputRoles": ["merged-layer", "dissolved-regions"],
+    "inspectionTools": ["host.selection.get", "layer.tree.list", "data.layer.describe", "data.projection.describe", "data.derived.describe", "data.derived.preview"],
+    "scope": "full"
+  },
+  {
     "id": "map-diagnostics",
     "purpose": "Explain a missing layer using the live view, parent visibility, scale, source coverage and rendering evidence.",
     "positiveRequests": ["Where did the rivers go?", "Why is this layer missing?", "Why are my trails invisible?"],

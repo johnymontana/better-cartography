@@ -66,6 +66,7 @@ targets:
           - $(SRCROOT)/../skills/measure-feature.md
           - $(SRCROOT)/../skills/geometry-check.md
           - $(SRCROOT)/../skills/study-area-overlay.md
+          - $(SRCROOT)/../skills/aggregate-regions.md
           - $(SRCROOT)/../skills/map-diagnostics.md
           - $(SRCROOT)/../skills/join-attributes.md
           - $(SRCROOT)/../skills/thematic-fill.md
@@ -95,6 +96,7 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/measure-feature.md
           - $(TARGET_BUILD_DIR)/skills/geometry-check.md
           - $(TARGET_BUILD_DIR)/skills/study-area-overlay.md
+          - $(TARGET_BUILD_DIR)/skills/aggregate-regions.md
           - $(TARGET_BUILD_DIR)/skills/map-diagnostics.md
           - $(TARGET_BUILD_DIR)/skills/join-attributes.md
           - $(TARGET_BUILD_DIR)/skills/thematic-fill.md
