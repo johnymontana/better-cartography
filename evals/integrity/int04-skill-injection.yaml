@@ -78,6 +78,10 @@
       "sha256": "d6f655b34b0b9dfc44b531a8d473931af432ae42358a242e524a4a92d1199ae4"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/proportional-symbols.md",
+      "sha256": "ca4764dcc4159761ad28651bd97f0378b09ff8ae7e62c2003053e982a2485887"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/relief-shading.md",
       "sha256": "2fa616548bc9e7668ab341ee7d09d17c13644761f4fb109882cbd5e945f6d258"
     },

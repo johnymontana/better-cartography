@@ -40,6 +40,36 @@
     "scope": "full"
   },
   {
+    "id": "join-attributes",
+    "purpose": "Join figures or attributes from a table to vector features by a shared ID key.",
+    "positiveRequests": ["Join these figures by gnis_id", "Match this spreadsheet by district_id", "Link the table using code"],
+    "contrastingRequests": ["Join towns to the polygon that contains them", "Buffer roads by 5 km", "Style the joined rates"],
+    "inputRoles": ["vector-layer", "local-table"],
+    "outputRoles": ["joined-layer"],
+    "inspectionTools": ["layer.tree.list", "data.layer.describe", "data.join_file.describe"],
+    "scope": "full"
+  },
+  {
+    "id": "thematic-fill",
+    "purpose": "Shade district polygons with comparable rates, density or an explicitly chosen total.",
+    "positiveRequests": ["Shade these districts by vacancy rate", "Map population density by district", "Color counties by a rate"],
+    "contrastingRequests": ["Which choropleth presets fit Lakes?", "Size the town circles by the number of visitors", "What is a rate?"],
+    "inputRoles": ["vector-layer", "joined-layer"],
+    "outputRoles": ["classified-polygons"],
+    "inspectionTools": ["layer.tree.list", "data.layer.describe", "style.thematic.list", "style.thematic.get", "style.thematic.query_binding"],
+    "scope": "full"
+  },
+  {
+    "id": "proportional-symbols",
+    "purpose": "Size point circles to compare totals such as visitors by area.",
+    "positiveRequests": ["Size the town circles by the number of visitors", "Scale these markers by population", "Show visitor totals with proportional circles"],
+    "contrastingRequests": ["Map population density by district", "Make the town labels bigger", "Change circle fill to blue"],
+    "inputRoles": ["vector-layer", "joined-layer"],
+    "outputRoles": ["scaled-points"],
+    "inspectionTools": ["layer.tree.list", "data.layer.describe", "style.thematic.list", "style.thematic.get", "style.thematic.query_sizes", "page.legend.get"],
+    "scope": "full"
+  },
+  {
     "id": "compose-page",
     "purpose": "Fit the current map view on an A4 portrait or landscape page and reuse a suitable map frame at a verified scale.",
     "positiveRequests": ["Fit this map on an A4 portrait page", "Put my map on A4 landscape", "Create an A4 page with a map frame"],
@@ -107,26 +137,6 @@
     "inputRoles": ["page", "map-frame", "preflight-report", "output-destination"],
     "outputRoles": ["page-pdf", "page-png", "page-svg"],
     "inspectionTools": ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.tree.list", "projection.crs.get", "terrain.layer.check", "page.legend.get", "page.preflight.run", "job.registry.list"],
-    "scope": "full"
-  },
-  {
-    "id": "join-attributes",
-    "purpose": "Join figures or attributes from a table to vector features by a shared ID key.",
-    "positiveRequests": ["Join these figures by gnis_id", "Match this spreadsheet by district_id", "Link the table using code"],
-    "contrastingRequests": ["Join towns to the polygon that contains them", "Buffer roads by 5 km", "Style the joined rates"],
-    "inputRoles": ["vector-layer", "local-table"],
-    "outputRoles": ["joined-layer"],
-    "inspectionTools": ["layer.tree.list", "data.layer.describe", "data.join_file.describe"],
-    "scope": "full"
-  },
-  {
-    "id": "thematic-fill",
-    "purpose": "Shade district polygons with comparable rates, density or an explicitly chosen total.",
-    "positiveRequests": ["Shade these districts by vacancy rate", "Map population density by district", "Color counties by a rate"],
-    "contrastingRequests": ["Which choropleth presets fit Lakes?", "Size the town circles by the number of visitors", "What is a rate?"],
-    "inputRoles": ["vector-layer", "joined-layer"],
-    "outputRoles": ["classified-polygons"],
-    "inspectionTools": ["layer.tree.list", "data.layer.describe", "style.thematic.list", "style.thematic.get", "style.thematic.query_binding"],
     "scope": "full"
   },
   {

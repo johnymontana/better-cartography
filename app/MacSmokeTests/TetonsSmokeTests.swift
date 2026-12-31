@@ -292,6 +292,7 @@ struct Journey {
         window.makeKeyAndOrderFront(nil)
         try await joinFigures(sample, controller: controller, window: window)
         try await districtClassification()
+        try await visitorCircles()
         try await visitorPage()
         window.makeKeyAndOrderFront(nil)
         window.setContentSize(initialSize)
@@ -1230,6 +1231,63 @@ struct Journey {
         let model = ThematicInspectorModel(document: document, guide: guide)
         await model.loadFields().value
         return (chat, model)
+    }
+
+    func visitorCircles() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let source = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../evals/skills/data/visitor-points.geojson").standardized
+        document.importFile(at: source)
+        let layer = try XCTUnwrap(document.state.layers.first?.id)
+        let engine = document.engine
+        let page = try JSONValue.parse(engine.pageAdd(specJson: #"{"name":"Key","size_pt":[612,792]}"#))
+        let pageID = try XCTUnwrap(page["id"]?.stringValue)
+        let frame = try JSONValue.parse(engine.artAddFrame(pageId: pageID,
+            specJson: #"{"name":"Main","at_pt":[46,36],"size_pt":[520,495],"center":[260,260],"scale_denominator":6000}"#))
+        let frameID = try XCTUnwrap(frame["node"]?["id"]?.stringValue)
+        let legend = try JSONValue.parse(engine.pageLegendAdd(pageId: pageID,
+            specJson: #"{"name":"Visitors","frame":"\#(frameID)","at_pt":[46,555],"heading":"Fictional visitor counts"}"#))
+        let key = try XCTUnwrap(legend["node"]?["id"]?.stringValue)
+        document.state.refresh(from: engine)
+        document.state.activePageID = pageID
+        document.state.selectedLayerIDs = [layer]
+        let (chat, model) = try await classification(document, layer: layer,
+            prompt: "Size the town circles by the number of visitors", skill: "proportional-symbols", key: "Visitor totals")
+        defer { chat.invalidate(closing: true) }
+        XCTAssertTrue(model.draft.magnitude.enabled)
+        XCTAssertEqual(model.draft.magnitude.mapping, "area")
+        model.draft.recipe.valueSql = #""visitors""#
+        model.draft.recipe.method = "manual"
+        model.draft.recipe.classes = 2
+        model.draft.cuts = "4"
+        model.draft.recipe.units = "visitors"
+        model.draft.magnitude.samples = "1,4"
+        await model.preview()?.value
+        let sizes = try XCTUnwrap(model.report?.sizes, model.message ?? "Missing size samples")
+        XCTAssertEqual(sizes.omitted, 3)
+        XCTAssertEqual(sizes.capped, 1)
+        XCTAssertEqual(sizes.zero, 1)
+        XCTAssertEqual(sizes.entries.prefix(2).map(\.diameterPt), [6,12])
+        let sheet = NSWindow(contentViewController: NSHostingController(rootView: ThematicInspector(model: model)))
+        defer { sheet.orderOut(nil) }
+        sheet.makeKeyAndOrderFront(nil)
+        try await Task.sleep(for: .milliseconds(450))
+        if let scroll = sheet.contentView.flatMap({ find($0) { (_: NSScrollView) in true } }) {
+            scroll.documentView?.scrollToEndOfDocument(nil)
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        try capture(sheet, "visitor-circles")
+        XCTAssertTrue(model.commit())
+        XCTAssertTrue(model.verifiedBinding)
+        XCTAssertEqual(model.measured.prefix(2).map(\.diameterPt), [6,12])
+        let linked = try JSONValue.parse(engine.pageLegendGet(artId: key))
+        let entries = try XCTUnwrap(linked["entries"]?.arrayValue)
+        XCTAssertEqual(entries.prefix(2).compactMap { $0["label"]?.stringValue }, sizes.entries.prefix(2).map(\.label))
+        XCTAssertEqual(linked["overflow"], .array([]))
+        try await Task.sleep(for: .milliseconds(300))
+        try capture(sheet, "visitor-size-check")
+        try log("Area scaling verified at 1 and 4 visitors with linked key, three omissions and one cap.")
     }
 
     func districtClassification() async throws {
