@@ -74,8 +74,3 @@ opt-level = 2
 # world view takes ~136 ms in the app's debug engine; optimized, ~15 ms
 # (`cargo run -p carto-session --example label_pass_time`). Debug info stays.
 opt-level = 2
-
-[profile.dev.package.carto-cli]
-# The generated root and Catalog parsers together exceed the default
-# Rust test thread stack without stack slot reuse in debug builds.
-opt-level = 1
