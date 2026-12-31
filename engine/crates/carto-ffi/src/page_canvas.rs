@@ -192,6 +192,16 @@ impl Engine {
         self.with(|s| s.finish_page_terrain_drag(rendered))
     }
 
+    pub fn retire_page_terrain(
+        &self,
+        control: Arc<crate::TerrainOperationControl>,
+    ) -> Result<(), EngineError> {
+        self.with(|s| {
+            s.retire_page_terrain(&control.control);
+            Ok(())
+        })
+    }
+
     pub fn clear_page_terrain_preview(&self, page_id: String) -> Result<(), EngineError> {
         self.with(|s| s.clear_page_terrain_preview(&page_id))
     }

@@ -30,7 +30,7 @@ final class LayoutPageTerrain {
     private(set) var ready: Key?
     private(set) var preparing = false
     private(set) var warnings: [String] = []
-    private var preparation: TerrainOperationControl?
+    private var owner: (engine: Engine, control: TerrainOperationControl)?
     private var ticket = UUID()
     private var preview: Preview?
     private var pending: Preview?
@@ -46,11 +46,14 @@ final class LayoutPageTerrain {
         let id = ticket
         preparing = true
         defer {
-            if ticket == id { preparation = nil; preparing = false }
+            if ticket == id {
+                preparing = false
+                if Task.isCancelled { retire() }
+            }
         }
         do {
             let control = try TerrainOperationControl.forSceneMaterial()
-            preparation = control
+            owner = (engine, control)
             let notices = try await withTaskCancellationHandler {
                 try await Task.detached(priority: .userInitiated) {
                     try engine.preparePageTerrain(pageId: key.page, expectedRevision: key.revision, control: control)
@@ -118,9 +121,15 @@ final class LayoutPageTerrain {
 
     func retire() {
         ticket = UUID()
-        preparation?.cancel()
-        preparation = nil
-        clear()
+        pending = nil
+        preview = nil
+        active?.cancel()
+        if let owner {
+            owner.control.cancel()
+            try? owner.engine.retirePageTerrain(control: owner.control)
+            self.owner = nil
+            generation &+= 1
+        }
         preparing = false
         warnings = []
         ready = nil

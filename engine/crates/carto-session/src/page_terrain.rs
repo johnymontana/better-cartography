@@ -19,7 +19,7 @@ use std::{
     sync::Arc,
 };
 
-fn visible(items: &[ArtNode], visit: &mut impl FnMut(&ArtNode)) {
+pub(crate) fn visible(items: &[ArtNode], visit: &mut impl FnMut(&ArtNode)) {
     for item in items.iter().filter(|n| n.visible) {
         match &item.kind {
             ArtKind::TerrainFrame { .. } => visit(item),
@@ -124,6 +124,7 @@ struct Ready {
 
 #[derive(Default)]
 pub(crate) struct PageTerrain {
+    owner: Option<TerrainReadControl>,
     request: Arc<()>,
     gesture: Arc<()>,
     ready: Option<Ready>,
@@ -278,6 +279,7 @@ impl Session {
         }
         let request = Arc::new(());
         self.page_terrain.replace(PageTerrain {
+            owner: Some(control.clone()),
             request: request.clone(),
             ..Default::default()
         });
@@ -356,6 +358,20 @@ impl Session {
         ready.drag = Some((drag.art, image));
         self.page_canvas.take();
         Ok(())
+    }
+
+    /// Releasing a view can race a newer preparation, including one of the
+    /// same page and revision. Only the owner may retire the cached surfaces.
+    pub fn retire_page_terrain(&self, control: &TerrainReadControl) {
+        let mut current = self.page_terrain.borrow_mut();
+        if current
+            .owner
+            .as_ref()
+            .is_some_and(|owner| owner.same_job(control))
+        {
+            *current = PageTerrain::default();
+            self.page_canvas.take();
+        }
     }
 
     pub fn clear_page_terrain_preview(&self, page: &str) -> Result<(), SessionError> {
@@ -446,7 +462,10 @@ mod tests {
         let key = s.existing_page(&page).unwrap();
         let rev = s.revision();
         let earlier = s.begin_page_terrain(&page, rev, control()).unwrap();
-        let mut batch = s.begin_page_terrain(&page, rev, control()).unwrap();
+        let older_owner = earlier.control.clone();
+        let owner = control();
+        let mut batch = s.begin_page_terrain(&page, rev, owner.clone()).unwrap();
+        s.retire_page_terrain(&older_owner);
         assert!(s.finish_page_terrain(earlier).is_err());
         let ids = batch.scenes();
         assert_eq!(ids.len(), 1, "two frames share one surface");
@@ -522,5 +541,59 @@ mod tests {
                 .is_err()
         );
         assert!(images(&s).is_empty());
+        assert!(s.page_terrain.borrow().ready.is_some());
+        s.retire_page_terrain(&owner);
+        assert!(s.page_terrain.borrow().ready.is_none());
+        assert!(s.page_canvas.borrow().is_none());
+        let in_flight = s
+            .begin_page_terrain(&page, s.revision(), control())
+            .unwrap();
+        s.retire_page_terrain(&in_flight.control);
+        assert!(s.finish_page_terrain(in_flight).is_err());
+
+        // Even outside a group clip the node still participates in the
+        // publication gate. A hidden group disables both checks.
+        let items = &mut s.project.page_mut(key).unwrap().items;
+        let child = items.pop().unwrap();
+        let clip = ArtNode::new(
+            "Clip",
+            ArtKind::Rect {
+                w: 1.,
+                h: 1.,
+                corner: 0.,
+            },
+        );
+        let group = ArtNode::new(
+            "Clipped",
+            ArtKind::Group {
+                clip: Some(clip.id),
+                mask: None,
+                children: vec![clip, child],
+            },
+        );
+        items.push(group);
+        for visible in [true, false] {
+            s.project.page_mut(key).unwrap().items[0].visible = visible;
+            let report = s
+                .preflight_run(&crate::PreflightRequest {
+                    profile: crate::PreflightProfile::Proof,
+                    scope: crate::PreflightScope::Page { page_id: key },
+                    output_intent: None,
+                    effect_dpi: None,
+                    include_bleed: false,
+                })
+                .unwrap();
+            assert_eq!(
+                report
+                    .findings
+                    .iter()
+                    .any(|f| f.evidence["reason"] == "terrain_frame_preview_only"),
+                visible
+            );
+            assert_eq!(
+                require_printable(s.project.page(key).unwrap()).is_err(),
+                visible
+            );
+        }
     }
 }
