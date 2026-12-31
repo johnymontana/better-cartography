@@ -85,7 +85,8 @@ struct CatalogStacTests {
             let reopened = Engine()
             try reopened.openPackage(path: package.path)
             #expect(reopened.listLayers().count == 1)
-            let json = try #require(reopened.layerSource(layerId: saved.layerId))
+            let source = try reopened.layerSource(layerId: saved.layerId)
+            let json = try #require(source)
             let report = try CatalogJSON.decode(CatalogLayerSourceReport.self, from: json)
             #expect(report.snapshot == saved.snapshot)
             #expect(report.snapshot.datasetId == dataset)
@@ -140,7 +141,8 @@ struct CatalogStacTests {
             defer { edit.finish() }
             layer = try engine.commitRegionNative(admission: edit, review: review)
         }
-        let json = try #require(engine.layerSource(layerId: layer))
+        let source = try engine.layerSource(layerId: layer)
+        let json = try #require(source)
         let report = try CatalogJSON.decode(CatalogLayerSourceReport.self, from: json)
         #expect(report.layerId == layer)
         #expect(report.snapshot.datasetId == item.datasetId)
