@@ -40,6 +40,26 @@
     "scope": "full"
   },
   {
+    "id": "label-review",
+    "purpose": "Diagnose missing, hidden, clipped or suppressed names and measured blockers in a view or frame.",
+    "positiveRequests": ["Why is this town missing?", "Why are these labels clipped?", "Which names were suppressed on this page?", "Check label placement at this scale."],
+    "contrastingRequests": ["Make the town labels larger.", "Fix overlapping labels.", "Why is this layer missing?", "Give rivers more presence and leave the town names where I put them"],
+    "inputRoles": ["vector-layer", "placed-label"],
+    "outputRoles": ["label-diagnostics"],
+    "inspectionTools": ["label.preview.render", "label.placed.list", "label.override.list", "layer.style.get", "view.scale.get", "host.selection.get", "table.page.query", "page.preflight.run"],
+    "scope": "full"
+  },
+  {
+    "id": "name-placement",
+    "purpose": "Place full, abbreviated and local names in disjoint detail and overview scale ranges.",
+    "positiveRequests": ["Use full trail names in the detail map and shorter ones on the overview.", "Use abbreviated names on the overview.", "Use local names in the detail frame and short names on the overview."],
+    "contrastingRequests": ["Check label placement at this scale.", "Why is this town missing?", "Increase the town label size."],
+    "inputRoles": ["vector-layer", "placed-label"],
+    "outputRoles": ["scale-dependent-names"],
+    "inspectionTools": ["layer.tree.list", "layer.style.get", "data.layer.describe", "label.override.list", "style.sql.check"],
+    "scope": "full"
+  },
+  {
     "id": "relief-shading",
     "purpose": "Reduce hillshade contrast behind towns and rivers without changing elevations.",
     "positiveRequests": ["Soften the mountains so the towns stand out", "Make the shaded relief less intense.", "Lighten the hillshade behind the rivers."],
@@ -107,16 +127,6 @@
     "inputRoles": ["map-frame", "page-artwork", "source-notice"],
     "outputRoles": ["credit-review", "attribution-block"],
     "inspectionTools": ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.tree.list", "catalog.source.list", "catalog.source.describe", "catalog.dataset.describe", "terrain.layer.get", "page.attribution.get", "page.preflight.run", "art.text_layout.get"],
-    "scope": "full"
-  },
-  {
-    "id": "label-review",
-    "purpose": "Diagnose missing, hidden, clipped or suppressed names and measured blockers in a view or frame.",
-    "positiveRequests": ["Why is this town missing?", "Why are these labels clipped?", "Which names were suppressed on this page?", "Check label placement at this scale."],
-    "contrastingRequests": ["Make the town labels larger.", "Fix overlapping labels.", "Why is this layer missing?", "Give rivers more presence and leave the town names where I put them"],
-    "inputRoles": ["vector-layer", "placed-label"],
-    "outputRoles": ["label-diagnostics"],
-    "inspectionTools": ["label.preview.render", "label.placed.list", "label.override.list", "layer.style.get", "view.scale.get", "host.selection.get", "table.page.query", "page.preflight.run"],
     "scope": "full"
   },
   {

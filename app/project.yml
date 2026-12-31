@@ -63,6 +63,8 @@ targets:
           - $(SRCROOT)/../skills/style-labels.md
           - $(SRCROOT)/../skills/export.md
           - $(SRCROOT)/../skills/catalog-plans.md
+          - $(SRCROOT)/../skills/label-review.md
+          - $(SRCROOT)/../skills/name-placement.md
           - $(SRCROOT)/../skills/relief-shading.md
           - $(SRCROOT)/../skills/map-typography.md
           - $(SRCROOT)/../skills/visual-hierarchy.md
@@ -70,7 +72,6 @@ targets:
           - $(SRCROOT)/../skills/map-furniture.md
           - $(SRCROOT)/../skills/map-symbols.md
           - $(SRCROOT)/../skills/source-credits.md
-          - $(SRCROOT)/../skills/label-review.md
           - $(SRCROOT)/../skills/map-color.md
           - $(SRCROOT)/../skills/color-accessibility.md
         outputFiles:
@@ -78,6 +79,8 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/style-labels.md
           - $(TARGET_BUILD_DIR)/skills/export.md
           - $(TARGET_BUILD_DIR)/skills/catalog-plans.md
+          - $(TARGET_BUILD_DIR)/skills/label-review.md
+          - $(TARGET_BUILD_DIR)/skills/name-placement.md
           - $(TARGET_BUILD_DIR)/skills/relief-shading.md
           - $(TARGET_BUILD_DIR)/skills/map-typography.md
           - $(TARGET_BUILD_DIR)/skills/visual-hierarchy.md
@@ -85,7 +88,6 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/map-furniture.md
           - $(TARGET_BUILD_DIR)/skills/map-symbols.md
           - $(TARGET_BUILD_DIR)/skills/source-credits.md
-          - $(TARGET_BUILD_DIR)/skills/label-review.md
           - $(TARGET_BUILD_DIR)/skills/map-color.md
           - $(TARGET_BUILD_DIR)/skills/color-accessibility.md
         # End generated skills

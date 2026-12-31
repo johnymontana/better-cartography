@@ -287,6 +287,8 @@ struct Journey {
         try await visualHierarchy(sample, controller: controller, window: window)
         try await mapSymbols()
         window.makeKeyAndOrderFront(nil)
+        try await namePlacement()
+        window.makeKeyAndOrderFront(nil)
         window.setContentSize(initialSize)
         try await colorKeys()
         try await colorProof()

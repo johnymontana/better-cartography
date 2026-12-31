@@ -98,6 +98,9 @@ public struct ManifestTool: Tool, Sendable {
         if representation.delivery.status == .complete {
             turn.noteStyleRead(row.id, arguments: normalizedJSON, outcome: outcome)
         }
+        if representation.delivery.status == .complete || row.id == "style.sql.check" {
+            turn.observePlacement(row.id, arguments: normalizedJSON, outcome: outcome)
+        }
         observer?.preparedPresentation(representation)
         return representation
     }
