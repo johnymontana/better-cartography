@@ -168,6 +168,11 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
             });
         }
         blockers.extend(provider.extra_blockers(descriptor, &area));
+        if descriptor.id == crate::PROJECT_1M && !request.clip {
+            blockers.push(Blocker::AreaUnsupported {
+                reason: "3DEP 1 m reads native windows only. Crop to the area or choose a coarser product.".into(),
+            });
+        }
         // Listed for discovery only (#835): no plan of it can be added.
         if let Some(reason) = &descriptor.unavailable {
             blockers.push(Blocker::ProviderUnavailable {

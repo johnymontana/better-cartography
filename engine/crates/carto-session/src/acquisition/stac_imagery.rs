@@ -189,7 +189,7 @@ fn composite_grid(area: &GeographicBounds, resolution: f64) -> Result<Grid, Sess
 
 /// The exact envelope of `rect` (in `from`) mapped into `to`: 33 points on
 /// each edge, unpadded. `None` when a point does not map.
-fn envelope(rect: Bbox, from: &str, to: &str) -> Option<Bbox> {
+pub(crate) fn envelope(rect: Bbox, from: &str, to: &str) -> Option<Bbox> {
     const N: usize = 32;
     let mut points = Vec::with_capacity(4 * (N + 1));
     for i in 0..=N {

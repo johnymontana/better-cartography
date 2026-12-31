@@ -47,6 +47,7 @@ mod stac;
 mod terrain_options;
 mod transfer;
 mod usgs;
+mod usgs_project;
 mod xyz;
 
 use schemars::JsonSchema;
@@ -114,6 +115,7 @@ pub use transfer::*;
 pub use xyz::*;
 // USGS 3DEP through The National Map (#354).
 pub use usgs::*;
+pub use usgs_project::*;
 // WFS 2.0.0 and OGC API Features service descriptors (#349).
 pub use service::*;
 // STAC collections and the imagery a plan asks of them (#347).

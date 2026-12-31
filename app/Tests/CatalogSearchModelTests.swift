@@ -332,7 +332,7 @@ struct CatalogSearchModelTests {
         model.removeChip(.data)
         await model.settle()
         #expect(model.visibleHits.first?.datasetId == "usgs.3dep-1m")
-        #expect(model.visibleHits.first?.listing == "blocked")
+        #expect(model.visibleHits.first?.listing == "supported")
     }
 
     @Test func collectionsFilterBeforePagingAndChipsEdit() async throws {

@@ -213,6 +213,11 @@ final class CatalogSearchModel {
         }
     }
 
+    private(set) var surveySearch: CatalogElevationProductSearch?
+    private(set) var surveyError: String?
+    private(set) var findingSurveys = false
+    @ObservationIgnored private var surveyControl: ServiceDescribeControl?
+
     /// A WMS/WMTS dataset's options (#348); each change plans again.
     var ogcImagery = CatalogOgcImageryRequest() { didSet { if ogcImagery != oldValue { replan() } } }
 
@@ -399,6 +404,14 @@ final class CatalogSearchModel {
         }
     }
 
+    private var requiresSurveyChoice: Bool {
+        guard selectedDatasetId == CatalogSurveyChoice.dataset else { return false }
+        guard !findingSurveys, surveyError == nil, let found = surveySearch, found.stored,
+              let selection = found.selection, let plan, found.area.bounds == plan.area.bounds,
+              plan.release.id == selection.release.id else { return true }
+        return false
+    }
+
     var reviewingTransfer: StudioTransferOffer?
     private(set) var reviewRequest = 0
     private var issuedPlan: (id: UUID, sequence: UInt64, document: String, revision: Int)?
@@ -437,6 +450,7 @@ final class CatalogSearchModel {
     }
 
     var canAdd: Bool {
+        guard !requiresSurveyChoice else { return false }
         guard collection != .projectFolder, !document.isLocked, !needsProductReview,
               let plan, plan.datasetId == selectedDatasetId, planJSON != nil,
               planError == nil, !isPlanning, plan.acquirable, plan.blockers.isEmpty else { return false }
@@ -451,6 +465,7 @@ final class CatalogSearchModel {
         if isPlanning { return "Updating the plan for your inputs…" }
         if let planError { return planError }
         if needsProductReview { return "Find products and resolve conflicts before adding this release." }
+        if requiresSurveyChoice { return "Find surveys and choose a project for this area." }
         guard let plan else { return nil }
         if let blocker = plan.blockers.first { return blocker.reason }
         if let reason = terrainReviewReason(plan) { return reason }
@@ -647,6 +662,7 @@ final class CatalogSearchModel {
             choices[previous] = ProductInputs(name: layerName, imagery: imagery, ogc: ogcImagery,
                                               search: sceneSearch, areaVersion: areaVersion)
         }
+        resetSurvey()
         if datasetId != selectedDatasetId { terrainChoice = nil; terrainCrossing = nil }
         selectedDatasetId = datasetId
         selectSequence &+= 1
@@ -717,6 +733,7 @@ final class CatalogSearchModel {
 
     func chooseArea(_ kind: CatalogAreaKind) {
         guard kind != areaKind else { return }
+        resetSurvey()
         terrainChoice = nil
         terrainCrossing = nil
         areaKind = kind
@@ -727,6 +744,7 @@ final class CatalogSearchModel {
     /// Current view: a snapshot of what the map shows now, kept until chosen
     /// again; panning later never changes it.
     func chooseCurrentView() {
+        resetSurvey()
         let e = document.state.extent
         terrainChoice = nil
         terrainCrossing = nil
@@ -1023,6 +1041,65 @@ final class CatalogSearchModel {
             return jobID
         }
         catch { addError = CatalogText.message(error); return nil }
+    }
+
+    // MARK: USGS 1 m project selection
+
+    /// Find and Choose are separate authorized searches. Recheck metadata
+    /// for the exact chosen id and zone, then preview the returned selection.
+    func findSurveys(choosing choice: CatalogSurveyChoice? = nil) {
+        guard selectedDatasetId == CatalogSurveyChoice.dataset, !findingSurveys else { return }
+        if let choice {
+            guard choice.blocker == nil, surveySearch?.surveys?.contains(choice) == true else { return }
+        }
+        let previous = surveySearch
+        let control = ServiceDescribeControl()
+        surveyControl = control
+        surveyError = nil
+        findingSurveys = true
+        surveySearch = nil
+        let query = CatalogElevationProductQuery(datasetId: CatalogSurveyChoice.dataset, area: areaKind,
+                                                 accept: [], projectId: choice?.projectId, utmZone: choice?.utmZone)
+        let engine = document.engine
+        track { [weak self] in
+            let reply: Result<(CatalogElevationProductSearch, CatalogDatasetDescriptor), Error>
+            do {
+                let json = try CatalogJSON.encodeText(query)
+                let (text, details) = try await Task.detached {
+                    let text = try engine.catalogQueryElevationProducts(requestJson: json, control: control)
+                    return (text, try engine.catalogDescribe(datasetId: query.datasetId))
+                }.value
+                reply = .success((try CatalogJSON.decode(CatalogElevationProductSearch.self, from: text),
+                                  try CatalogJSON.decode(CatalogDatasetDescriptor.self, from: details)))
+            } catch { reply = .failure(error) }
+            guard let self, !control.isCancelled(), self.surveyControl === control,
+                  self.selectedDatasetId == query.datasetId, self.areaKind == query.area else { return }
+            self.surveyControl = nil
+            self.findingSurveys = false
+            switch reply {
+            case .success(let (found, descriptor)):
+                self.surveySearch = found
+                self.descriptor = descriptor
+                if let choice, let previous, !found.confirms(choice, from: previous) {
+                    self.surveyError = "The survey changed. Review the updated records and choose again."
+                }
+                await self.performPlan()
+            case .failure(let error):
+                self.surveyError = CatalogText.message(error)
+            }
+        }
+    }
+
+    func cancelSurveySearch() {
+        surveyControl?.cancel()
+        surveyControl = nil
+        findingSurveys = false
+    }
+
+    private func resetSurvey() {
+        cancelSurveySearch()
+        surveySearch = nil
+        surveyError = nil
     }
 
     // MARK: STAC scenes (#347)

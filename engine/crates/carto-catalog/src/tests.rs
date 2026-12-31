@@ -2595,11 +2595,11 @@ fn catalog_pages_filter_before_ranking_and_reject_stale_cursors() {
 }
 
 #[test]
-fn catalog_ranking_keeps_exact_blocked_resolution_and_supported_imagery() {
+fn catalog_ranking_keeps_exact_resolution_and_supported_imagery() {
     for phrase in ["1m DEM", "1 m DEM", "1 metre DEM", "1 meter DEM"] {
         let page = search(phrase);
         assert_eq!(page.hits[0].dataset_id, "usgs.3dep-1m");
-        assert_eq!(page.hits[0].listing, ListingStatus::Blocked);
+        assert_eq!(page.hits[0].listing, ListingStatus::Supported);
         assert!(
             page.hits[0]
                 .matched

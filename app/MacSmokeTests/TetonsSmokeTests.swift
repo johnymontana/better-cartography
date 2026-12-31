@@ -379,12 +379,12 @@ struct Journey {
         sample.makeWindowControllers()
         let window = try XCTUnwrap(sample.windowForSheet)
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
-        let preview = try XCTUnwrap(controller.catalogWorkspace?.preview)
         controller.showCatalog()
         XCTAssertTrue(controller.isCatalogVisible)
         window.setContentSize(NSSize(width: 1440, height: 960))
         sample.showWindows()
         window.makeKeyAndOrderFront(nil)
+        let coverage = try XCTUnwrap(controller.catalogWorkspace?.preview)
         do {
             // Inspect a real bundled product with no live provider contact.
             let beforeRegistry = sample.engine.revision()
@@ -405,7 +405,7 @@ struct Journey {
                 try capture(window, "catalog-health-failure")
                 throw error
             }
-            await preview.settle()
+            await coverage.settle()
             try capture(window, "catalog-health")
         }
 
@@ -426,13 +426,13 @@ struct Journey {
                 throw Failure("The replacement plan was unavailable or changed the map")
             }
             try await Task.sleep(for: .milliseconds(500))
-            await preview.settle()
+            await coverage.settle()
             try capture(window, "catalog-overture")
             // Restore the Tetons extent before searching for independent DEM coverage.
             catalog.select(nil)
             catalog.chooseArea(.mapExtent)
             await catalog.settle()
-            await preview.settle()
+            await coverage.settle()
         }
 
         do {
@@ -444,16 +444,18 @@ struct Journey {
             await catalog.settleInterpretation()
             let first = try XCTUnwrap(catalog.visibleHits.first)
             XCTAssertEqual(first.datasetId, "usgs.3dep-1m")
-            XCTAssertEqual(first.listing, "blocked")
+            XCTAssertEqual(first.listing, "supported")
             catalog.select(first.datasetId)
             await catalog.settle()
             XCTAssertEqual(catalog.plan?.datasetId, first.datasetId)
             XCTAssertEqual(catalog.plan?.area.kind, .mapExtent)
             XCTAssertEqual(catalog.plan?.acquirable, false)
+            XCTAssertFalse(catalog.canAdd)
+            XCTAssertTrue(catalog.addDisabledReason?.contains("Find surveys") == true)
             XCTAssertEqual(sample.engine.revision(), beforeSearch)
-            try await wait("Catalog coverage map", timeout: .seconds(300)) { preview.image != nil || preview.error != nil }
-            XCTAssertNil(preview.error)
-            _ = try XCTUnwrap(preview.image)
+            try await wait("Catalog coverage map", timeout: .seconds(300)) { coverage.image != nil || coverage.error != nil }
+            XCTAssertNil(coverage.error)
+            _ = try XCTUnwrap(coverage.image)
             try await Task.sleep(for: .milliseconds(250))
             try capture(window, "catalog-search")
             try await verifyOfflineCatalogPaging(sample)

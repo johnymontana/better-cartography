@@ -96,25 +96,33 @@ for mode in ("before", "before-metal", "workbench", "drawing-board", "map-review
         sys.exit(f"Missing or invalid capture: {image.name}")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 24
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 25
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly 24 passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly 25 passed Mac smoke tests, with no failures or skips")
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
              "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-connections", "catalog-terrain",
              "iceland-advice", "compose-page", "compose-layout",
              "projection-skill", "projection-paraphrase", "direct-hide-lakes", "river-style", "map-color", "color-accessibility",
+             "relief-before", "relief-before-metal", "join-inspection",
+             "join-review", "district-preview", "district-binding",
+             "visitor-circles", "visitor-size-check", "design-sample",
+             "design-sample-metal", "relief-review", "softened",
+             "softened-metal", "geometry-coverage", "geometry-repair",
+             "geometry-preview", "overlay-clip", "overlay-intersect",
+             "overlay-preview", "regions-merge", "regions-dissolve",
+             "regions-preview", "buffer-trail", "buffer-trail-preview",
+             "buffer-feet", "buffer-feet-preview", "join-within",
+             "join-covered", "join-preview", "measure-trail",
+             "measure-parcel", "page-composition", "route-portrait",
+             "route-landscape", "page-typography", "page-typography-A",
+             "page-typography-B", "map-typography", "visual-hierarchy",
+             "visual-hierarchy-small", "map-type-before-Original", "map-type-before-Grayscale",
+             "map-type-after-Original", "map-type-after-Grayscale", "map-symbols",
+             "symbols-key-before", "symbols-key-after", "symbols-key-grayscale",
+             "name-placement", "name-frames",
              "visitor-plan", "visitor-plan-needs-elevation",
              "workflow-catalog", "workflow-review", "workflow-continued",
-             "relief-before", "relief-before-metal", "join-inspection", "join-review", "district-preview",
-             "district-binding", "visitor-circles", "visitor-size-check", "design-sample", "design-sample-metal",
-             "relief-review", "softened", "softened-metal", "geometry-coverage", "geometry-repair",
-             "geometry-preview", "overlay-clip", "overlay-intersect", "overlay-preview", "regions-merge",
-             "regions-dissolve", "regions-preview", "buffer-trail", "buffer-trail-preview", "buffer-feet",
-             "buffer-feet-preview", "join-within", "join-covered", "join-preview", "measure-trail",
-             "measure-parcel", "page-composition", "route-portrait", "route-landscape", "page-typography",
-             "page-typography-A", "page-typography-B", "map-typography", "visual-hierarchy", "visual-hierarchy-small",
-             "map-type-before-Original", "map-type-before-Grayscale", "map-type-after-Original", "map-type-after-Grayscale", "map-symbols",
-             "symbols-key-before", "symbols-key-after", "symbols-key-grayscale", "name-placement", "name-frames"):
+             "catalog-3dep-surveys", "catalog-3dep-review"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")
 PY

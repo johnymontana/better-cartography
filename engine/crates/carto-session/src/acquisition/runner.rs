@@ -219,6 +219,7 @@ impl StageContext<'_> {
     fn same_origin_only(&self) -> bool {
         self.local_budget.get().is_some()
             || self.checkpoint.is_some()
+            || self.provider_id == carto_catalog::USGS_PROVIDER_ID
             || matches!(
                 carto_catalog::TransferUnit::for_provider(self.provider_id),
                 carto_catalog::TransferUnit::CogWindow | carto_catalog::TransferUnit::ParquetGroup

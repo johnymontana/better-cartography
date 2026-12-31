@@ -112,6 +112,67 @@ fn facts_of(ds: gdal::Dataset) -> Result<GridFacts, DataError> {
     })
 }
 
+/// Read a bounded 3DEP native 1 m COG window. Freeze the affine grid and
+/// spectral interpretation before RasterIO, use source pixels rather than
+/// a warp, and never let an untrusted header dictate the allocation size.
+pub fn read_project_window(
+    path: &Path,
+    epsg: u32,
+    origin: [i32; 2],
+    offset: [usize; 2],
+    size: [usize; 2],
+) -> Result<Vec<f32>, DataError> {
+    use gdal::Metadata;
+    const SIDE: usize = 10_012;
+    let invalid = || {
+        DataError::Other("Expected a 10012 × 10012 north-up 3DEP 1 m Float32 COG, matching NAD83 / UTM zone, metre heights and NoData −999999".into())
+    };
+    if size.contains(&0)
+        || (0..2).any(|i| offset[i].saturating_add(size[i]) > SIDE)
+        || size[0] * size[1] > 16 * 1024 * 1024
+    {
+        return Err(invalid());
+    }
+    let ds = crate::raster::open_geotiff_only(path)?;
+    let band = ds.rasterband(1)?;
+    let crs = ds.spatial_ref()?;
+    let gt = ds.geo_transform()?;
+    let (bw, bh) = band.block_size();
+    if ds.metadata_item("LAYOUT", "IMAGE_STRUCTURE").as_deref() != Some("COG")
+        || ds.metadata_item("AREA_OR_POINT", "").as_deref() != Some("Area")
+        || ds.raster_count() != 1
+        || ds.raster_size() != (SIDE, SIDE)
+        || !(128..=1024).contains(&bw)
+        || !(128..=1024).contains(&bh)
+        || crs.is_compound()
+        || crs.axes_count() != 2
+        || crs.auth_name().as_deref() != Some("EPSG")
+        || crs.auth_code()? as u32 != epsg
+        || !gt.iter().all(|v| v.is_finite())
+        || (gt[0] - f64::from(origin[0])).abs() > 0.001
+        || (gt[3] - f64::from(origin[1])).abs() > 0.001
+        || [gt[1], gt[2], gt[4], gt[5]] != [1.0, 0.0, 0.0, -1.0]
+        || band.band_type() != gdal::raster::GdalDataType::Float32
+        || band.no_data_value() != Some(-999_999.0)
+        || !band.mask_flags()?.is_nodata()
+        || band.scale().unwrap_or(1.0) != 1.0
+        || band.offset().unwrap_or(0.0) != 0.0
+        || !matches!(
+            band.unit().trim().to_ascii_lowercase().as_str(),
+            "" | "m" | "meter" | "meters" | "metre" | "metres"
+        )
+    {
+        return Err(invalid());
+    }
+    let size = (size[0], size[1]);
+    let pixels = band.read_as::<f32>((offset[0] as isize, offset[1] as isize), size, size, None)?;
+    let (_, data) = pixels.into_shape_and_vec();
+    if !data.iter().all(|v| v.is_finite()) {
+        return Err(invalid());
+    }
+    Ok(data)
+}
+
 /// Write the part of `src`'s first band inside `bounds` (in `src`'s CRS:
 /// lon/lat for a Copernicus tile) to `dst` as a Float32, tiled,
 /// DEFLATE-compressed GeoTIFF. The window is snapped outward to whole

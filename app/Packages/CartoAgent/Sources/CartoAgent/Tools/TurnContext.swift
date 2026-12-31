@@ -83,6 +83,7 @@ public final class TurnContext: Sendable {
         var catalogHealth = false
         var catalogTransfer = false
         var catalogLibrary = false
+        var catalogSurvey = false
         var catalogTerrain = false
         var catalogBareEarth = false
         var catalogPlanRequired = false
@@ -114,6 +115,7 @@ public final class TurnContext: Sendable {
     var catalogHealth: Bool { state.withLock { $0.catalogHealth } }
     var catalogTerrain: Bool { state.withLock { $0.catalogTerrain } }
     var catalogTransfer: Bool { state.withLock { $0.catalogTransfer } }
+    var catalogSurvey: Bool { state.withLock { $0.catalogSurvey } }
 
     func requireCatalogPlan(forGoal request: RoutingRequest, ranking: PhaseRanking) {
         guard PhaseRouter.isCatalogDataRequest(request), ranking.catalog.manifest.row(id: "catalog.proposal.get") != nil else { return }
@@ -130,6 +132,7 @@ public final class TurnContext: Sendable {
                 $0.catalogBareEarth = $0.catalogBareEarth || PhaseRouter.asksForBareEarth(words)
                 $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
                 $0.catalogLibrary = $0.catalogLibrary || PhaseRouter.asksForLibrary(words)
+                $0.catalogSurvey = $0.catalogSurvey || PhaseRouter.asksForSurvey(words)
             }
         }
     }
@@ -357,7 +360,7 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "workflow.review_required", scope: row.id,
                 diagnostic: "Choose the local file and confirm the import in native review.")
         }
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, terrain: catalogTerrain).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             return .denied(reasonCode: "catalog.plan_only", scope: row.id,
@@ -370,7 +373,7 @@ public final class TurnContext: Sendable {
                     diagnostic: "The user requested ground heights. Set bare_earth to true. Do not substitute a surface model.")
             }
         }
-        if requiresCatalogPlan, ["catalog.proposal.get", "catalog.comparison.get", "catalog.terrain.get"].contains(row.id),
+        if requiresCatalogPlan, ["catalog.proposal.get", "catalog.comparison.get", "catalog.elevation_products.query", "catalog.terrain.get"].contains(row.id),
            state.withLock({ $0.catalogNamedArea }) {
             let args = try? JSONValue.parse(argumentsJSON)
             let usesMap = row.id == "catalog.terrain.get"

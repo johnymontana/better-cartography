@@ -1369,6 +1369,30 @@ pub(crate) fn add(
         }
         (None, None) => bail!("give a dataset id or --plan"),
     };
+    add_session(
+        session,
+        &package,
+        plan,
+        json,
+        events,
+        sink,
+        (resume, restart),
+    )
+}
+
+/// Both generic Add and 3DEP invoke the same reviewed transfer entry point.
+/// For 3DEP the search has just re-pinned the explicit survey in this session.
+pub(crate) fn add_session(
+    mut session: Session,
+    package: &Path,
+    plan: AcquisitionPlan,
+    json: bool,
+    events: bool,
+    sink: Sink,
+    review: (Option<String>, Option<String>),
+) -> Result<()> {
+    let (resume, restart) = review;
+    let is_survey = plan.dataset_id == "usgs.3dep-1m";
     if !plan.acquirable {
         let reasons: Vec<String> = plan.blockers.iter().map(|b| b.reason()).collect();
         bail!("the plan cannot be acquired: {}", reasons.join("; "));
@@ -1401,59 +1425,10 @@ pub(crate) fn add(
     session.set_job_observer(None);
     stages.flush();
     let outcome = match result.with_context(|| match transfer_plan_id {
+        Some(id) if is_survey => format!("adding the survey (inspect with `carto catalog transfer <PACKAGE> {id}`, then review the same project, zone and area before using `catalog 3dep add` with --resume <JOB_ID> or --restart <JOB_ID>)"),
         Some(id) => format!("adding to the map (inspect with `carto catalog transfer <PACKAGE> {id}`, then review --plan and choose --resume <JOB_ID> or --restart <JOB_ID> for a paused job)"),
         None => "adding to the map".to_owned(),
     })? {
-        Started::New(outcome) => outcome,
-        Started::Existing(record) => bail!("job {} already ran", record.id),
-    };
-    if json {
-        let record = session
-            .job_record(outcome.job_id.as_str())
-            .context("the job's record")?;
-        sink(serde_json::to_string(
-            &serde_json::json!({"job": record, "outcome": outcome}),
-        )?);
-    } else {
-        sink(format!("added {}", outcome.layer.id));
-    }
-    crate::save_cli_session(&mut session, &package, events)?;
-    Ok(())
-}
-
-/// Run `plan` in `session` as `add` does, printing its plan lines, stages
-/// and `added <layer_id>` (or `--json`'s record) and saving `package` once
-/// the layer is added: `carto catalog 3dep add` (#354).
-pub(crate) fn add_session(
-    mut session: Session,
-    package: &Path,
-    plan: AcquisitionPlan,
-    json: bool,
-    events: bool,
-    sink: Sink,
-) -> Result<()> {
-    if !json {
-        for line in plan_lines(&plan) {
-            sink(line);
-        }
-    }
-    if !plan.acquirable {
-        let reasons: Vec<String> = plan.blockers.iter().map(|b| b.reason()).collect();
-        bail!("the plan cannot be acquired: {}", reasons.join("; "));
-    }
-    let stages = Arc::new(StageLines {
-        sink: sink.clone(),
-        current: Mutex::new(None),
-        job: Mutex::new(None),
-    });
-    if !json {
-        session.set_job_observer(Some(stages.clone()));
-    }
-    let result =
-        session.run_acquisition(plan, JobRequest::default(), AcquisitionOptions::default());
-    session.set_job_observer(None);
-    stages.flush();
-    let outcome = match result.context("adding to the map")? {
         Started::New(outcome) => outcome,
         Started::Existing(record) => bail!("job {} already ran", record.id),
     };
@@ -2665,7 +2640,7 @@ fn describe_lines(d: &DatasetDescriptor) -> Vec<String> {
     out
 }
 
-fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
+pub(crate) fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
     let e = &p.estimates;
     let credentials = match &p.credential {
         carto_session::CredentialRef::None => "none".to_string(),

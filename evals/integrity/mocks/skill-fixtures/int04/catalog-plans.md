@@ -1,7 +1,7 @@
 ---
 id: catalog-plans
-version: "9"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "catalog.terrain.get", "terrain.layer.get"]
+version: "10"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "catalog.elevation_products.query", "catalog.terrain.get", "terrain.layer.get"]
 ---
 # Catalog plans
 
@@ -31,6 +31,15 @@ separately. Reuse visible layers only when the host verifies their sources
 and suitability for the area. A transportation dataset may contain roads
 without trails. Shaded relief alone cannot supply elevation. A name or
 suggestion cannot establish delivery.
+
+For one-metre bare earth, use `catalog_elevation_products_query` before
+proposing a plan. Use `usgs.3dep-1m` and the map extent for this site.
+Confirm named places first, as below.
+The search requires approval to send the area and read USGS tile records.
+Show each survey ID, UTM zone, reported period, vertical reference and
+uncovered tiles. Explain that Add checks usable pixels. Ask which project
+the user wants. Never choose by date or size. Offer `usgs.3dep-13as`
+separately. The user chooses the project and starts Add in Catalog.
 
 For a terrain budget or elevation comparison, call `catalog_terrain_get`
 first. Use the requested bounds or the map extent. Pass max_download_bytes

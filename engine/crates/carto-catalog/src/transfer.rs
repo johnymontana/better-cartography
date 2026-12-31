@@ -81,11 +81,18 @@ impl TransferPlan {
         tiles: Option<u64>,
     ) -> Self {
         let provider = descriptor.provider_id.as_str();
-        let unit = TransferUnit::for_provider(provider);
-        let eligible = matches!(
-            unit,
-            TransferUnit::FileRange | TransferUnit::ServicePage | TransferUnit::ParquetGroup
-        ) || provider == "copernicus"
+        let project = descriptor.id == crate::PROJECT_1M;
+        let unit = if project {
+            TransferUnit::CogWindow
+        } else {
+            TransferUnit::for_provider(provider)
+        };
+        let eligible = project
+            || matches!(
+                unit,
+                TransferUnit::FileRange | TransferUnit::ServicePage | TransferUnit::ParquetGroup
+            )
+            || provider == "copernicus"
             || (unit == TransferUnit::CogWindow
                 && descriptor
                     .licence
