@@ -218,7 +218,7 @@ pub fn measure_frame(
 }
 
 /// Grid north on the page of a frame placed by `world` showing `view`.
-fn grid_north(world: &Affine, view: &FrameView) -> f64 {
+pub fn grid_north(world: &Affine, view: &FrameView) -> f64 {
     normalized(rotation_of(world) + view.rotation_deg)
 }
 

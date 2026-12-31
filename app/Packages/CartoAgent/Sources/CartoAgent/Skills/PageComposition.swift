@@ -8,6 +8,7 @@ struct PageComposition: Sendable {
     static let cancel = "Cancel"
     static let frameName = "Main map"
     enum Workflow: String, Sendable {
+        case orientation = "frame-orientation"
         case fit = "compose-page"
         case furniture = "map-furniture"
         case legend = "legend-review"
@@ -17,6 +18,7 @@ struct PageComposition: Sendable {
 
         var edits: Set<String> {
             switch self {
+            case .orientation: ["page.frame_grid.set", "page.north_arrow.add"]
             case .fit: ["page.tree.add", "art.frame.add"]
             case .credits: ["page.attribution.add", "art.text.add"]
             case .preflight: []
@@ -28,6 +30,7 @@ struct PageComposition: Sendable {
     }
     let workflow: Workflow
     let landscape: Bool
+    var orientation: FrameOrientation.Request?
     var proof = false
     var legendOnly = false
     var legendRequest: LegendReview.Request?
@@ -40,6 +43,9 @@ struct PageComposition: Sendable {
     /// quoted names or trailing qualifications to turn another goal into this one.
     static func request(_ goal: String) -> Self? {
         let text = goal.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if let orientation = FrameOrientation.Request(text) {
+            return Self(workflow: .orientation, landscape: false, orientation: orientation)
+        }
         if let request = PageExport.Request(text) {
             return Self(workflow: .export, landscape: false, exportRequest: request)
         }
@@ -65,6 +71,7 @@ struct PageComposition: Sendable {
         let revision: UInt64
         let pageID: String?
         let question: PendingQuestion
+        var orientation: FrameOrientation?
         var furniture: MapFurniture?
         var legend: LegendReview?
         var credits: SourceCredits?
@@ -208,6 +215,13 @@ struct PageComposition: Sendable {
                     }
                 }
                 switch workflow {
+                case .orientation:
+                    guard let orientation else { throw Block("Choose a grid or an orientation check.") }
+                    if let confirmed {
+                        guard let plan = confirmed.orientation else { return .cancelled }
+                        return try plan.answer(reply, session: &session)
+                    }
+                    return try FrameOrientation.inspect(orientation, layout: layout, session: &session)
                 case .export:
                     if let export = confirmed?.export {
                         guard let destination else { return .cancelled }
