@@ -105,6 +105,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "projection-skill", "projection-paraphrase", "direct-hide-lakes", "river-style", "map-color", "color-accessibility",
              "relief-before", "relief-before-metal", "join-inspection",
              "join-review", "district-preview", "district-binding",
+             "legend-review", "legend-restore", "legend-proof",
              "visitor-circles", "visitor-size-check", "design-sample",
              "design-sample-metal", "relief-review", "softened",
              "softened-metal", "geometry-coverage", "geometry-repair",

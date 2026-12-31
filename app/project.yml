@@ -82,6 +82,7 @@ targets:
           - $(SRCROOT)/../skills/proportional-symbols.md
           - $(SRCROOT)/../skills/compose-page.md
           - $(SRCROOT)/../skills/map-furniture.md
+          - $(SRCROOT)/../skills/legend-review.md
           - $(SRCROOT)/../skills/page-composition.md
           - $(SRCROOT)/../skills/source-credits.md
           - $(SRCROOT)/../skills/label-review.md
@@ -119,6 +120,7 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/proportional-symbols.md
           - $(TARGET_BUILD_DIR)/skills/compose-page.md
           - $(TARGET_BUILD_DIR)/skills/map-furniture.md
+          - $(TARGET_BUILD_DIR)/skills/legend-review.md
           - $(TARGET_BUILD_DIR)/skills/page-composition.md
           - $(TARGET_BUILD_DIR)/skills/source-credits.md
           - $(TARGET_BUILD_DIR)/skills/label-review.md

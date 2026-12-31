@@ -118,7 +118,10 @@ final class TetonsSmokeTests: XCTestCase {
 
     @MainActor
     func testDistrictClassification() async throws {
-        try await exercise("District classification") { try await $0.districtClassification() }
+        try await exercise("District classification") {
+            try await $0.districtClassification()
+            try await $0.legendReview()
+        }
     }
 
     @MainActor
@@ -1372,7 +1375,7 @@ struct Journey {
 
     // These fixture documents have no windows. Report a failed import
     // directly to XCTest instead of waiting for a modal error to be closed.
-    private func importThematicLayer(_ file: URL, in document: MapDocument) throws -> String {
+    func importThematicLayer(_ file: URL, in document: MapDocument) throws -> String {
         try log("Importing \(file.lastPathComponent)")
         let imported = document.performEngineEdit("Import", changesSchema: true, onError: { XCTFail(String(describing: $0)) }) {
             _ = try $0.importVector(path: file.path, name: file.deletingPathExtension().lastPathComponent)

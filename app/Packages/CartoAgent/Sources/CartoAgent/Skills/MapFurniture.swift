@@ -92,6 +92,11 @@ struct MapFurniture: Sendable {
     typealias Status = PageComposition.Status
     static let confirm = "Add furniture"
 
+    static func addKey(_ text: String) -> Bool {
+        let pattern = #"^(?:(?:can|could|would) you )?(?:please )?(?:add|place|put) (?:a |the )?(?:new )?(?:linked )?(?:key|legend)(?: (?:on|to|for) (?:this|the|my|the selected) (?:map |page )?frame)?[.!?]?$"#
+        return text.range(of: pattern, options: .regularExpression) != nil
+    }
+
     static func matches(_ text: String) -> Bool {
         let list = #"(?:(?:a |the )?title,? (?:a |the )?(?:linked )?legend,? and (?:a )?(?:km|kilometre|kilometer|metric) scale(?: bar)?)"#
         let pattern = #"^(?:(?:can|could|would) you )?(?:please )?(?:add|place|put) "# + list
@@ -110,6 +115,7 @@ struct MapFurniture: Sendable {
     private let target: PageComposition.Target
     private let mappings: [String: Mapping]
     private let existingTitle, legend, bar: Art?
+    private let legendOnly: Bool
     private var title: String?
     private var width: Double { target.page.sizePt[0] }
     private var height: Double { target.page.sizePt[1] }
@@ -120,7 +126,7 @@ struct MapFurniture: Sendable {
     private var pageID: String { target.page.id }
     private var labels: [String] { mappings.values.compactMap(\.label).sorted() }
 
-    static func inspect(session: inout Session) throws -> Status {
+    static func inspect(session: inout Session, legendOnly: Bool = false) throws -> Status {
         let target = try PageComposition.Target.read(&session)
         guard !target.frame.node.locked else { throw Block("The frame is locked. Its artwork was preserved.") }
         func one(_ type: String) throws -> Art? {
@@ -136,9 +142,9 @@ struct MapFurniture: Sendable {
             }
             return matches.first
         }
-        let existing = try one("text")
+        let existing = legendOnly ? nil : try one("text")
         let legend = try one("legend")
-        let bar = try one("scale_bar")
+        let bar = legendOnly ? nil : try one("scale_bar")
         var mappings: [String: Mapping] = [:]
         for layer in target.layers where layer.kind == "vector" {
             let style: Style = try session.call("layer.style.get", .object(["layer_id": .string(layer.layerId)]))
@@ -149,16 +155,16 @@ struct MapFurniture: Sendable {
         guard !mappings.isEmpty || target.layers.contains(where: { $0.kind == "raster" }) else {
             throw Block("No visible symbols to list. Choose a frame with mapped layers.")
         }
-        let plan = Self(target: target, mappings: mappings, existingTitle: existing, legend: legend, bar: bar)
+        let plan = Self(target: target, mappings: mappings, existingTitle: existing, legend: legend, bar: bar, legendOnly: legendOnly)
         if let existing { try plan.verifyTitle(existing, session: &session) }
         if let legend { try plan.verifyLegend(legend, session: &session) }
         if let bar { try plan.verifyBar(bar, session: &session) }
-        if existing != nil && legend != nil && bar != nil { return try plan.finish(&session, reused: true) }
+        if legend != nil && (legendOnly || existing != nil && bar != nil) { return try plan.finish(&session, reused: true) }
 
         guard plan.width >= 420, plan.height >= 200,
-              existing != nil || target.clear(plan.titleBox),
+              legendOnly || existing != nil || target.clear(plan.titleBox),
               legend != nil || target.clear(plan.legendBox),
-              bar != nil || target.clear(plan.barBox) else {
+              legendOnly || bar != nil || target.clear(plan.barBox) else {
             throw Block("The page needs free header and footer space. Move overlapping artwork or place furniture manually.")
         }
         let ruleCount = mappings.values.reduce(0) { $0 + $1.rules.count }
@@ -178,7 +184,7 @@ struct MapFurniture: Sendable {
         let scale = target.frame.scaleDenominator.formatted(.number.precision(.fractionLength(0)))
         let targetText = "Frame \(frameID), 1∶\(scale)."
         let question: PendingQuestion
-        if existingTitle == nil && title == nil {
+        if !legendOnly && existingTitle == nil && title == nil {
             question = PendingQuestion(question: "\(targetText) What short page title should readers see? Type one line, up to 32 characters, then review the additions.", options: [PageComposition.cancel])
         } else {
             var changes: [String] = []
@@ -187,7 +193,7 @@ struct MapFurniture: Sendable {
                 let note = labels.isEmpty ? "" : " (use layer names for \(labels.count) default labels)"
                 changes.append("Linked legend of visible symbols in the header" + note)
             }
-            if bar == nil { changes.append("Metric scale at the frame centre in the footer") }
+            if !legendOnly && bar == nil { changes.append("Metric scale at the frame centre in the footer") }
             let prompt = "\(targetText) Keep existing items and add these?\n" + changes.joined(separator: "\n")
             question = PendingQuestion(question: prompt, options: [Self.confirm, PageComposition.cancel])
         }
@@ -196,14 +202,14 @@ struct MapFurniture: Sendable {
     }
 
     func answer(_ reply: String, session: inout Session) throws -> Status {
-        if existingTitle == nil && title == nil {
+        if !legendOnly && existingTitle == nil && title == nil {
             guard Self.safeLabel(reply), reply != Self.confirm else { throw Block("Supply a short, single-line title.") }
             var plan = self
             plan.title = reply
             return plan.review(session)
         }
         guard reply == Self.confirm else { return .cancelled }
-        let additions = [existingTitle, legend, bar].filter { $0 == nil }.count
+        let additions = legendOnly ? 1 : [existingTitle, legend, bar].filter { $0 == nil }.count
         let overrides = legend == nil && !labels.isEmpty ? labels.count + 1 : 0
         guard session.monitor.remainingWorkflowCalls >= additions * 2 + overrides + 1 else {
             throw Block("Too many operations for one verified edit. Add these items in Layout.")
@@ -217,7 +223,7 @@ struct MapFurniture: Sendable {
             if !labels.isEmpty { try labelDefaults(item, session: &session) }
             try verifyLegend(item, session: &session)
         }
-        if bar == nil {
+        if !legendOnly && bar == nil {
             let item: Art = try session.add("page.scale_bar.add", .object([
                 "page_id": .string(pageID), "frame": .string(frameID), "name": .string("Map scale"),
                 "at_pt": .array([.integer(28), .number(height - 26)]), "units": .string("metric"),
@@ -346,6 +352,7 @@ struct MapFurniture: Sendable {
     private func finish(_ session: inout Session, reused: Bool) throws -> Status {
         try target.verify(&session)
         let verb = reused ? "Reused" : "Verified"
+        if legendOnly { return .done("\(verb) the linked legend for frame \(frameID). Check the key in a page proof.") }
         let orientation = target.frame.rotationDeg == 0 ? "" : " The frame is rotated. Check orientation in Layout."
         return .done("\(verb) the page title, linked legend and kilometre scale for frame \(frameID). Scale is measured at the frame centre. Check the page proof for readability.\(orientation)")
     }

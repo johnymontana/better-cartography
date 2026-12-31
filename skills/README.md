@@ -29,7 +29,7 @@ dependent steps. A proposed download cannot stand in for an imported layer.
 | Describe terrain at the intended scale | [Generalization](scale-representation.md), [relief](relief-shading.md), [contours](contours.md), [route profile](route-profile.md) |
 | Direct attention | [Hierarchy](visual-hierarchy.md), [styles](style-labels.md), [symbols](map-symbols.md), [color](map-color.md), [accessibility](color-accessibility.md) |
 | Keep names legible | [Map type](map-typography.md), [placement](name-placement.md), [label review](label-review.md) |
-| Compose a page | [Page and frame](compose-page.md), [composition](page-composition.md), [furniture](map-furniture.md), [page type](page-typography.md), [credits](source-credits.md) |
+| Compose a page | [Page and frame](compose-page.md), [composition](page-composition.md), [furniture](map-furniture.md), [legend review](legend-review.md), [page type](page-typography.md), [credits](source-credits.md) |
 | Revisit a map | [Diagnostics](map-diagnostics.md), [derived data](derived-refresh.md), [offline review](offline-review.md) |
 | Deliver the artifact | [Map export](export.md), [page preflight](page-preflight.md), [page export](page-export.md) |
 

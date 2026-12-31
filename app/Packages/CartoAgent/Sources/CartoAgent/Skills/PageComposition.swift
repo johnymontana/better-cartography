@@ -10,6 +10,7 @@ struct PageComposition: Sendable {
     enum Workflow: String, Sendable {
         case fit = "compose-page"
         case furniture = "map-furniture"
+        case legend = "legend-review"
         case credits = "source-credits"
         case preflight = "page-preflight"
         case export = "page-export"
@@ -20,6 +21,7 @@ struct PageComposition: Sendable {
             case .credits: ["page.attribution.add", "art.text.add"]
             case .preflight: []
             case .export: [PageExport.operation]
+            case .legend: ["page.legend_override.apply"]
             case .furniture: ["art.text.add", "page.legend.add", "page.scale_bar.add", "page.legend_override.apply"]
             }
         }
@@ -27,6 +29,8 @@ struct PageComposition: Sendable {
     let workflow: Workflow
     let landscape: Bool
     var proof = false
+    var legendOnly = false
+    var legendRequest: LegendReview.Request?
     var exportRequest: PageExport.Request?
     var pageName: String { landscape ? "A4 landscape" : "A4 portrait" }
     var trim: String { landscape ? "297 × 210 mm" : "210 × 297 mm" }
@@ -43,6 +47,10 @@ struct PageComposition: Sendable {
             return Self(workflow: .preflight, landscape: false, proof: text.contains("proof"))
         }
         if SourceCredits.matches(text) { return Self(workflow: .credits, landscape: false) }
+        if let request = LegendReview.Request(text) {
+            return Self(workflow: .legend, landscape: false, legendRequest: request)
+        }
+        if MapFurniture.addKey(text) { return Self(workflow: .furniture, landscape: false, legendOnly: true) }
         if MapFurniture.matches(text) { return Self(workflow: .furniture, landscape: false) }
         let paper = #"(?:an? |the )?(?:(?:portrait|landscape) a4|a4(?: portrait| landscape)?)"#
         let fit = #"(?:fit|place|put) (?:this |the |my )?(?:current )?(?:map|view|map view) (?:on|onto|in|to) "# + paper + #"(?: page| sheet)?"#
@@ -58,6 +66,7 @@ struct PageComposition: Sendable {
         let pageID: String?
         let question: PendingQuestion
         var furniture: MapFurniture?
+        var legend: LegendReview?
         var credits: SourceCredits?
         var export: PageExport?
     }
@@ -216,11 +225,15 @@ struct PageComposition: Sendable {
                 case .credits:
                     if let plan = confirmed?.credits { return try plan.answer(reply, session: &session) }
                     return try SourceCredits.inspect(notices: notices, session: &session)
+                case .legend:
+                    if let plan = confirmed?.legend { return try plan.answer(reply, session: &session) }
+                    guard let legendRequest else { throw Block("Request a fresh legend review.") }
+                    return try LegendReview.inspect(layout, request: legendRequest, session: &session)
                 case .furniture:
                     if let confirmed, let plan = confirmed.furniture {
                         return try plan.answer(reply, session: &session)
                     }
-                    return try MapFurniture.inspect(session: &session)
+                    return try MapFurniture.inspect(session: &session, legendOnly: legendOnly)
                 }
             } catch {
                 let reason = (error as? Block)?.reason ?? "A page or frame could not be verified."
