@@ -65,7 +65,7 @@ fn only_the_author_approves_a_visible_endpoint_and_camera_changes_require_review
     let (_dir, mut s, frame, ids) = fixture();
     overhead(&mut s, &frame);
     let revision = s.revision();
-    let before = s.project().clone();
+    let mut before = s.project().clone();
     let read = review(&s, &frame);
     let run = s.begin_agent_run(&s.document_id().to_string()).unwrap();
     let request = InvokeRequest::new(
@@ -129,7 +129,7 @@ fn only_the_author_approves_a_visible_endpoint_and_camera_changes_require_review
     let accepted = stored(&review(&s, &frame));
     assert!(accepted.approved);
     assert_eq!(accepted.approved_anchor_pt, accepted.anchor_pt);
-    let pinned = s.project().clone();
+    let mut pinned = s.project().clone();
     let reopened: Project = serde_json::from_value(json!(pinned)).unwrap();
     assert_eq!(reopened.pages, pinned.pages);
     let mut camera = frame.pose.unwrap().camera;
@@ -150,9 +150,11 @@ fn only_the_author_approves_a_visible_endpoint_and_camera_changes_require_review
     assert_ne!(stale.anchor_pt, accepted.anchor_pt);
     assert_eq!(stale.baseline_pt, accepted.baseline_pt);
     s.undo().unwrap();
+    pinned.revision += 2;
     assert_eq!(s.project(), &pinned);
     s.undo().unwrap();
     s.undo().unwrap();
+    before.revision += 6;
     assert_eq!(s.project(), &before);
 }
 
@@ -246,7 +248,7 @@ fn pin_survives_a_hidden_or_replaced_target_and_relink_is_explicit() {
     let suppressed = stored(&review(&s, &frame));
     assert!(suppressed.suppressed && suppressed.bounds_pt.is_none());
     s.undo().unwrap();
-    let pinned = s.project().clone();
+    let mut pinned = s.project().clone();
     s.set_terrain_label(
         &frame.art_id,
         TerrainLabelEdit::Reset { id: id.clone() },
@@ -256,6 +258,7 @@ fn pin_survives_a_hidden_or_replaced_target_and_relink_is_explicit() {
     let reset = stored(&review(&s, &frame));
     assert!(!reset.pinned && reset.bend_pt.is_none() && !reset.approved);
     s.undo().unwrap();
+    pinned.revision += 2;
     assert_eq!(s.project(), &pinned);
     s.set_terrain_label(&frame.art_id, TerrainLabelEdit::Detach { id }, s.revision())
         .unwrap();
@@ -267,6 +270,7 @@ fn pin_survives_a_hidden_or_replaced_target_and_relink_is_explicit() {
             .all(|r| r.id.is_none())
     );
     s.undo().unwrap();
+    pinned.revision += 2;
     assert_eq!(s.project(), &pinned);
 }
 
@@ -322,7 +326,7 @@ fn missing_view_keeps_text_recoverable_without_using_a_substitute() {
         unreachable!()
     };
     *view_id = carto_core::scene_view::SceneViewId(Uuid::new_v4());
-    let before = s.project().clone();
+    let mut before = s.project().clone();
     let read = review(&s, &frame);
     assert_eq!(read.report().labels.len(), 1);
     let row = stored(&read);
@@ -342,5 +346,6 @@ fn missing_view_keeps_text_recoverable_without_using_a_substitute() {
         .unwrap()
     );
     s.undo().unwrap();
+    before.revision += 2;
     assert_eq!(s.project(), &before);
 }
