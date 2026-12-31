@@ -1022,6 +1022,9 @@ const SAFE_ACTIONS: &[&str] = &[
     "terrain.operation.cancel",
     // #990: a revision-checked, bounded settings command; no external effect.
     "terrain.visibility.set",
+    // #1269: revision-checked scene metadata edits through History only.
+    "terrain.scene.add",
+    "terrain.scene.rename",
     "terrain.editor.preview",
     "terrain.baseline.revert",
     "terrain.builtin_preset.apply",

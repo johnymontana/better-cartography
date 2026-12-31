@@ -143,6 +143,7 @@ mod shared_tests;
 mod stac;
 mod style;
 mod terrain;
+mod terrain_scene;
 mod thematic;
 mod tile;
 mod view;
@@ -163,6 +164,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     changeset::HANDLERS,
     proposal::HANDLERS,
     terrain::HANDLERS,
+    terrain_scene::HANDLERS,
     style::HANDLERS,
     label::HANDLERS,
     data::HANDLERS,

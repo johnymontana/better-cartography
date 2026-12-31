@@ -25,8 +25,11 @@ struct LayerListView: View {
     @State private var lostRename = false
     @Environment(\.inspectorPresentationContext) private var presentation
 
-    init(state: DocumentState, document: MapDocument, initialRenameID: String? = nil) {
+    let showScenes: (() -> Void)?
+
+    init(state: DocumentState, document: MapDocument, initialRenameID: String? = nil, showScenes: (() -> Void)? = nil) {
         self.state = state; self.document = document
+        self.showScenes = showScenes
         _renamingID = State(initialValue: initialRenameID)
     }
 
@@ -126,6 +129,12 @@ struct LayerListView: View {
                 }
                 LayerSourcesList(state: state, document: document, visibleIDs: shown)
                     .disabled(renamingID != nil)
+                if let showScenes {
+                    Divider()
+                    Button("3D Scenes", systemImage: "cube", action: showScenes)
+                        .buttonStyle(.borderless).disabled(renamingID != nil)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                }
             }.background(.bar)
         }
         .modifier(StudioPanel())

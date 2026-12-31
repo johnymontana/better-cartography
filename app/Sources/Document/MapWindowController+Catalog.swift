@@ -64,6 +64,15 @@ extension MapWindowController {
     func showMap() {
         if studio.mode == .proof, !switchStudio(to: .workbench) { return }
         defer { updateStudioTools() }
+        if isSceneVisible {
+            guard canChangeStudioPresentation() else { return }
+            preparePanelFocusMove()
+            sceneModel?.deactivate()
+            catalogWorkspace?.mapCenter?.show(.map)
+            applyShellLayout()
+            if let view = canvas?.view { window?.makeFirstResponder(view) }
+            return
+        }
         if isProcessingVisible {
             guard leaveProcessing() else { return }
             if let canvas = canvas?.view, canvas.window != nil { window?.makeFirstResponder(canvas) }
@@ -104,7 +113,11 @@ extension MapWindowController {
     func updateAddDataItem() {
         let visible = isCatalogVisible || isProcessingVisible
         let addDataItem = catalogWorkspace?.addDataItem, addDataButton = catalogWorkspace?.addDataButton
-        let title = visible ? (studio.taskOrigin?.layout == true && isLayoutAvailable ? "Show Layout" : "Show Map") : "Add Data"
+        let title: String
+        if !visible { title = "Add Data" }
+        else if studio.taskOrigin?.workspace == .scenes { title = "Show 3D Scenes" }
+        else if studio.taskOrigin?.workspace == .layout && isLayoutAvailable { title = "Show Layout" }
+        else { title = "Show Map" }
         let symbol = visible ? "chevron.backward" : "plus.rectangle.on.folder"
         addDataButton?.imagePosition = visible ? .imageLeading : .imageOnly
         addDataButton?.title = visible ? title : ""
