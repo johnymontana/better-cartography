@@ -79,6 +79,8 @@ final class LocalIntakeModel {
     private let catalogAccess: CatalogFolderAccess?
     let request = MetadataRequest()
     @ObservationIgnored weak var host: NSViewController?
+    @ObservationIgnored var reviewIsCurrent: (() -> Bool)?
+    @ObservationIgnored var published: ((String) -> Void)?
     var message: String?
     private struct SheetFailure: Error {
         let underlying: Error
@@ -86,7 +88,7 @@ final class LocalIntakeModel {
     }
     private var retry: (report: LocalInspection, drafts: [LocalSelectionDraft])?
     var canPublish: Bool {
-        !document.isLocked && !owner.isClosed() &&
+        reviewIsCurrent?() != false && !document.isLocked && !owner.isClosed() &&
             owner.incarnationId() == document.engine.documentLifecycleControl().incarnationId()
     }
 
@@ -109,7 +111,10 @@ final class LocalIntakeModel {
     var join = JoinDraft()
     var joinResult: SheetJoinResult?
     var joined = false
-    let destination: String?
+    // A guided import creates new layers. It cannot switch to a join
+    // or revise an existing selected layer during the same review.
+    private let originalDestination: String?
+    var destination: String? { reviewIsCurrent == nil ? originalDestination : nil }
     var isWorkbook: Bool { path.pathExtension.lowercased() == "xlsx" }
     var isTable: Bool { isWorkbook || ["csv", "tsv"].contains(path.pathExtension.lowercased()) }
 
@@ -118,7 +123,7 @@ final class LocalIntakeModel {
         self.document = document
         self.path = path
         access = StudioFileAccess(path)
-        destination = joinDestination ?? document.state.selectedLayerID
+        originalDestination = joinDestination ?? document.state.selectedLayerID
         owner = document.engine.documentLifecycleControl()
     }
 
@@ -247,7 +252,10 @@ final class LocalIntakeModel {
             }
             return prepared
         }, apply: { [self] prepared in
-            guard canPublish else { return }
+            guard canPublish else {
+                message = "The map or conversation changed. Review the file again."
+                return
+            }
             var id: String?
             let changed = document.performScopedEngineEdit("Link GeoPackage Raster", changesSchema: true,
                 expectedHistory: owner, onError: { [self] in message = tableErrorMessage($0) }) { engine, admission in
@@ -256,6 +264,7 @@ final class LocalIntakeModel {
                 }
             if changed, let id {
                 document.state.selectedLayerIDs = [id]
+                published?(id)
                 host?.dismiss(nil)
             }
         }, failure: { [self] in message = tableErrorMessage($0) })
@@ -281,7 +290,10 @@ final class LocalIntakeModel {
                 defer { withExtendedLifetime(access) {} }
                 return try job.prepare()
             }, apply: { [self] _ in
-                guard canPublish else { return }
+                guard canPublish else {
+                    message = "The map or conversation changed. Review the file again."
+                    return
+                }
                 var id: String?
                 let title = prior == nil ? "Import Local Data" : "Refresh KML"
                 let changed = document.performScopedEngineEdit(title, changesSchema: true,
@@ -291,6 +303,7 @@ final class LocalIntakeModel {
                     }
                 if changed, let id {
                     document.state.selectedLayerIDs = [id]
+                    published?(id)
                     host?.dismiss(nil)
                 }
             }, failure: { [self] error in message = tableErrorMessage(error) })
@@ -320,7 +333,11 @@ struct IntakeLayerView: View {
             if draft.include {
                 if let mapping { KMLDetails(mapping: mapping) }
                 ForEach(layer.bands.indices, id: \.self) { i in Text(layer.bands[i]) }
-                if layer.geometry == nil && !joining { coordinates }
+                if layer.geometry == nil && !joining {
+                    coordinates
+                    Text("For points choose X (longitude or easting), Y (latitude or northing) and the source CRS. Without coordinates the table needs a join to appear on the map.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if layer.driver == "DuckDB Parquet" {
                     ParquetControls(layer: layer, draft: $draft.parquet)
                 }
@@ -518,13 +535,25 @@ struct LocalIntakeView: View {
 }
 
 extension MapDocument {
+    static func localDataPanel() -> NSOpenPanel {
+        let panel = NSOpenPanel()
+        panel.title = "Inspect and Import Local Data"
+        panel.message = "Choose a .gdb folder, .gdb.zip, GeoPackage, GeoJSON, shapefile, shapefile ZIP, CSV, TSV, XLSX, GPX, KML, KMZ, Parquet or GeoTIFF."
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        return panel
+    }
+
     @IBAction func inspectLocalData(_ sender: Any?) {
         chooseLocalInput(inspect: true)
     }
 
     func inspectLocalFile(_ file: URL, catalogAccess: CatalogFolderAccess? = nil) {
-        guard let presenter = windowForSheet?.contentViewController else { return }
-        let model = LocalIntakeModel(document: self, path: file, catalogAccess: catalogAccess)
+        presentLocalIntake(LocalIntakeModel(document: self, path: file, catalogAccess: catalogAccess))
+    }
+
+    func presentLocalIntake(_ model: LocalIntakeModel) {
+        guard model.document === self, let presenter = windowForSheet?.contentViewController else { return }
         let sheet = NSHostingController(rootView: LocalIntakeView(model: model))
         sheet.sizingOptions = .preferredContentSize
         model.host = sheet

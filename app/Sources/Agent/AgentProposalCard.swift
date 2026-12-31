@@ -19,6 +19,7 @@ struct AgentProposalResumeButton: View {
 /// the live canvas and manual editing available (boards 01/08, COLLAB-003/005).
 struct AgentProposalOverlay: View {
     @Bindable var model: AgentProposalModel
+    @State private var compareSizes = false
     var bottomInset: CGFloat = 0
     @State private var confirming: ProposalRefreshReview?
     var body: some View {
@@ -54,6 +55,13 @@ struct AgentProposalOverlay: View {
                                     .labelStyle(.titleOnly).controlSize(.small).disabled(model.applying)
                                     .help("Return to the map without discarding this review")
                             }
+                            if model.hasComparison, !record.isLayout, !model.comparesVariants,
+                               let before = model.beforeImage, let after = model.afterImage {
+                                Button("Compare at two sizes…") { compareSizes = true }
+                                    .sheet(isPresented: $compareSizes) {
+                                        AgentMapScaleComparison(before: before, after: after, targets: record.targets.sorted())
+                                    }
+                            }
                             ScrollView {
                                 VStack(alignment: .leading, spacing: 8) {
                                     Text(record.rationale).font(.callout).fixedSize(horizontal: false, vertical: true)
@@ -64,22 +72,15 @@ struct AgentProposalOverlay: View {
                                             treatment("B", b)
                                         }.disabled(model.isBusy)
                                     }
-                                    if model.hasAppliedCard, let status = model.status {
-                                        VStack(alignment: .leading, spacing: 8) {
-                                            ForEach(status.rows) { row in
-                                                VStack(alignment: .leading, spacing: 4) {
-                                                    CartoProposalChangeTable(changes: [CartoProposalChange(id: String(row.rowID), label: AgentProposalRecord.layoutLabel(row.path) ?? row.path,
-                                                        before: row.before.stringValue ?? row.before.jsonText,
-                                                        after: row.after?.stringValue ?? row.after?.jsonText ??
-                                                            (row.operation == "label.override.remove" && row.before != .null ? "Removed" : "Unchanged"))])
-                                                    HStack {
-                                                        Text(row.revertState == "conflict" ? "Keep current — later edit conflicts" : row.revertState.capitalized).font(.caption)
-                                                        Spacer()
-                                                        Button("Revert change") { Task { await model.revert(rowID: row.rowID) } }
-                                                            .disabled(model.isBusy || row.revertState != "available")
-                                                    }
-                                                }
+                                    if model.hasAppliedCard {
+                                        if let status = model.status {
+                                            if status.record.steps.count == 1, status.record.steps.first?.operation == "terrain.pipeline.set" {
+                                                Button("Check relief") { Task { await model.checkRelief() } }
+                                                    .disabled(model.isBusy)
                                             }
+                                            AppliedProposalHistory(model: model, status: status)
+                                        } else {
+                                            Text("Change details are unavailable. Refresh status to check the original receipt.")
                                         }
                                     } else {
                                         CartoProposalChangeTable(changes: model.shownChanges.map {
@@ -87,7 +88,7 @@ struct AgentProposalOverlay: View {
                                         })
                                     }
                                 }
-                            }.frame(minHeight: 44, maxHeight: 190)
+                            }.frame(minHeight: 44, maxHeight: model.hasAppliedCard ? 272 : 190)
                             if model.isBusy { ProgressView(model.applying ? "Applying proposal…" : "Updating preview and change status…").controlSize(.small) }
                             if model.locked && model.hasProposal {
                                 Label("Unlock the document to apply.", systemImage: "lock").font(.callout)
