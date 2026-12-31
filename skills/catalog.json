@@ -40,6 +40,16 @@
     "scope": "full"
   },
   {
+    "id": "map-diagnostics",
+    "purpose": "Explain a missing layer using the live view, parent visibility, scale, source coverage and rendering evidence.",
+    "positiveRequests": ["Where did the rivers go?", "Why is this layer missing?", "Why are my trails invisible?"],
+    "contrastingRequests": ["Why is this town missing?", "Hide the Rivers layer", "Make the rivers wider"],
+    "inputRoles": ["map-view", "vector-layer", "raster-layer", "elevation-surface"],
+    "outputRoles": ["visibility-diagnosis"],
+    "inspectionTools": ["host.context.get", "layer.tree.list", "view.extent.get", "view.fitted_extent.get", "projection.crs.get", "view.scale.get", "view.scale_hidden.list", "data.layer.describe", "view.feature.query", "table.page.query", "view.feature_extent.get", "view.data_extent.get", "render.warnings.list"],
+    "scope": "full"
+  },
+  {
     "id": "measure-feature",
     "purpose": "Report a selected feature's horizontal length, perimeter or area in ground units, or review a measured copy.",
     "positiveRequests": ["How long is this in miles?", "What is the area of this parcel in hectares?", "Create a layer with length fields for the selected trails"],

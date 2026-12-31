@@ -43,6 +43,16 @@ extension SkillCatalog {
             inspectionTools: ["catalog.proposal.get", "host.selection.get", "catalog.dataset.describe", "catalog.dataset.query", "catalog.registry.get"],
             scope: .full),
         Entry(
+            identity: SkillIdentity(id: "map-diagnostics", version: "1",
+                sha256: "17a1c2f7b3efeeff92a040479e0b5d9a76b6a5abcaaa24dc5dc627f04a8788e9"),
+            purpose: "Explain a missing layer using the live view, parent visibility, scale, source coverage and rendering evidence.",
+            positiveRequests: ["Where did the rivers go?", "Why is this layer missing?", "Why are my trails invisible?"],
+            contrastingRequests: ["Why is this town missing?", "Hide the Rivers layer", "Make the rivers wider"],
+            inputRoles: ["map-view", "vector-layer", "raster-layer", "elevation-surface"],
+            outputRoles: ["visibility-diagnosis"],
+            inspectionTools: ["host.context.get", "layer.tree.list", "view.extent.get", "view.fitted_extent.get", "projection.crs.get", "view.scale.get", "view.scale_hidden.list", "data.layer.describe", "view.feature.query", "table.page.query", "view.feature_extent.get", "view.data_extent.get", "render.warnings.list"],
+            scope: .full),
+        Entry(
             identity: SkillIdentity(id: "measure-feature", version: "1",
                 sha256: "21e822f94a418577cd5d52c2facfd4486dfba7723b26f06195fb4d402246f13a"),
             purpose: "Report a selected feature's horizontal length, perimeter or area in ground units, or review a measured copy.",

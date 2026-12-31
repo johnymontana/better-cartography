@@ -67,6 +67,7 @@ enum SkillDiscovery {
     /// selection alone never trigger a skill. Keep the proposal and catalog
     /// decisions in the existing host latches.
     static func choose(_ goal: String, focus: Set<SkillFocus> = []) -> Choice {
+        if let check = MapCheck.route(goal) { return .playbook(check.rawValue) }
         if let request = PageComposition.request(goal) { return .playbook(request.workflow.rawValue) }
         let text = intent(goal)
         if PageArrangement.matches(text) { return .playbook(PageArrangement.skill) }
@@ -124,7 +125,8 @@ enum SkillDiscovery {
         let roles = Set(focus.map(\.rawValue))
         var best = 0
         var result = Choice.none
-        for item in index where item.entry.id != "catalog-plans" && !SpatialAnalysis.skills.contains(item.entry.id)
+        for item in index where item.entry.id != "catalog-plans" && MapCheck(rawValue: item.entry.id) == nil
+            && !SpatialAnalysis.skills.contains(item.entry.id)
             && ![PageArrangement.skill, PageTypography.skill, "thematic-fill", "proportional-symbols", "join-attributes", "label-review"].contains(item.entry.id)
             && GuidedImport.Kind(rawValue: item.entry.id) == nil && PageComposition.Workflow(rawValue: item.entry.id) == nil {
             // Strong anchors cover synonyms absent from a short example.

@@ -86,6 +86,7 @@ public actor AgentRunner {
         var task: Task<Void, Never>?
         var nativeAction: Task<Outcome, Never>?
         var questionID: UUID?
+        var mapReview: MapCheck.Review?
         var pageReview: PageComposition.Review?
         var pageDelivery: PageExport.Delivery?
         var userEventID: Int64?
@@ -310,6 +311,11 @@ public actor AgentRunner {
             jobRelay.register(monitor)
             context?.userEventID = userAuthoredGoal ? userEvent : nil
             send(.limits(limits), runID: id)
+            if let check = bridge.turn.mapCheck,
+               !userAuthoredGoal || bridge.skillState?.pendingID != check.rawValue {
+                await finish(stage: .failed, message: "Start a new check in Full Agent with the bundled playbook.")
+                return id
+            }
             if bridge.turn.requiresPageSetup,
                !userAuthoredGoal || bridge.skillState?.pendingID != bridge.turn.pageWorkflow?.rawValue {
                 await finish(stage: .failed, message: "Start a fresh page request in Full Agent with the bundled page skill, or use Layout.")
@@ -485,6 +491,14 @@ public actor AgentRunner {
         current.questionID = nil
         current.userEventID = event
         current.monitor.clearPending()
+        if let review = current.mapReview {
+            current.mapReview = nil
+            let run = current.id
+            setStage(.preparing, runID: run)
+            current.task = Task { await self.runMapCheck(run, review: review, reply: text) }
+            context = current
+            return
+        }
         if let review = current.pageReview, let setup = PageComposition.request(current.goal) {
             current.pageReview = nil
             let id = current.id, monitor = current.monitor, bridge = current.bridge
@@ -1002,6 +1016,10 @@ public actor AgentRunner {
         if current.monitor.consumeSkillBoundary() {
             current.bridge.skillState?.completeBoundary()
             context = current
+            if current.bridge.turn.mapCheck != nil {
+                await runMapCheck(current.id)
+                return
+            }
             if current.bridge.turn.requiresPageSetup, let setup = PageComposition.request(current.goal),
                let receipt = snapshot.skillReads.last, receipt.observedByModel,
                receipt.identity.id == setup.workflow.rawValue {
@@ -1039,6 +1057,10 @@ public actor AgentRunner {
         }
         if let failure = current.monitor.skillReadFailure {
             await finish(stage: .failed, message: failure); return
+        }
+        if current.bridge.turn.mapCheck != nil {
+            await finish(stage: .failed, message: "The check needs its verified playbook read. Start a new check.")
+            return
         }
         if current.bridge.turn.requiresPageSetup {
             await finish(stage: .failed, message: "Page setup was not verified. Ask again or open Layout to inspect the map.")
@@ -1119,6 +1141,38 @@ public actor AgentRunner {
             await finish(stage: .completed, message: "The assistant ended without calling finish; its text is an unverified summary.")
         } else {
             await finish(stage: .completed, message: "The turn finished. Model text does not establish that every requested part was completed.")
+        }
+    }
+
+    private func runMapCheck(_ id: UUID, review: MapCheck.Review? = nil, reply: String = "") async {
+        guard let active = context, active.id == id, let check = active.bridge.turn.mapCheck else { return }
+        let monitor = active.monitor
+        guard monitor.snapshot.skillReads.contains(where: { $0.observedByModel && $0.identity.id == check.rawValue }) else {
+            await finish(stage: .failed, message: "The playbook read could not be verified.")
+            return
+        }
+        monitor.beginCompute()
+        let result = await check.run(goal: active.goal, bridge: active.bridge, monitor: monitor, review: review, reply: reply)
+        monitor.endCompute()
+        guard var current = context, current.id == id, !current.finishing else { return }
+        let snapshot = monitor.snapshot
+        if snapshot.stopped {
+            await finish(stage: Self.haltedStage(snapshot), message: snapshot.reason ?? "Stopped.")
+            return
+        }
+        switch result {
+        case .done(let summary): await finish(stage: .completed, message: summary)
+        case .blocked(let summary): await finish(stage: .failed, message: summary)
+        case .ask(let next):
+            current.questionID = await recordQuestion(next.question.question, runID: id)
+            guard current.questionID != nil else {
+                await finish(stage: .failed, message: "The review question could not be stored.")
+                return
+            }
+            current.mapReview = next
+            context = current
+            setStage(.waitingForInput, runID: id)
+            send(.question(next.question), runID: id)
         }
     }
 

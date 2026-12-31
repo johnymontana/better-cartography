@@ -1,0 +1,99 @@
+// Better Cartography — proprietary, see app/LICENSE.
+import Foundation
+
+/// A check starts only from the complete human goal and a delivered bundled
+/// playbook. The model cannot grant authority by naming a skill or operation.
+enum MapCheck: String, Sendable {
+    case diagnostics = "map-diagnostics"
+
+    static func route(_ goal: String) -> Self? {
+        if MapDiagnostics.target(goal) != nil { return .diagnostics }
+        return nil
+    }
+
+    func allows(_ id: String) -> Bool {
+        switch self {
+        case .diagnostics: id == "layer.scale_range.set"
+        }
+    }
+
+    struct Review: Sendable {
+        let revision: UInt64
+        let question: PendingQuestion
+        var diagnostics: MapDiagnostics.Plan?
+    }
+
+    enum Result: Sendable {
+        case done(String)
+        case blocked(String)
+        case ask(Review)
+    }
+
+    struct Block: Error {
+        let message: String
+        init(_ message: String) { self.message = message }
+    }
+
+    struct Action: Sendable {
+        let id: String
+        let revision: UInt64
+        let arguments: JSONValue
+        fileprivate init(_ id: String, revision: UInt64, arguments: JSONValue) {
+            self.id = id
+            self.revision = revision
+            self.arguments = arguments
+        }
+    }
+
+    struct Session {
+        let bridge: ToolBridge
+        let monitor: AgentRunMonitor
+        var revision: UInt64
+
+        func read(_ id: String, _ args: JSONValue = .object([:])) throws -> JSONValue {
+            guard let tool = bridge.catalog.tool(named: CapabilityManifest.toolName(for: id)),
+                  tool.row.kind == "inspect", tool.row.isImplemented, revision == monitor.currentRevision(),
+                  monitor.reserveWorkflowCall() else { throw Block("The map moved, a read is unavailable or the check reached its limit.") }
+            let result = tool.run(argumentsJSON: args.jsonText, expectedRevision: nil)
+            guard case .success(let current, let value, _) = result.outcome, current == revision else {
+                throw Block("\(id) returned \(result.outcome.tag). The check is incomplete.")
+            }
+            return value
+        }
+
+        mutating func edit(_ id: String, _ args: JSONValue) throws -> JSONValue {
+            guard let tool = bridge.catalog.tool(named: CapabilityManifest.toolName(for: id)),
+                  tool.row.kind == "action", tool.row.isImplemented, revision == monitor.currentRevision(),
+                  monitor.reserveWorkflowCall() else { throw Block("The reviewed change is no longer available.") }
+            let action = Action(id, revision: revision, arguments: args)
+            let result = bridge.turn.withReviewedAction(action) {
+                tool.run(argumentsJSON: args.jsonText, expectedRevision: revision)
+            }
+            guard case .success(let current, let value, _) = result.outcome, current == revision + 1 else {
+                throw Block("\(id) returned \(result.outcome.tag). Check History before trying again.")
+            }
+            revision = current
+            return value
+        }
+    }
+
+    func run(goal: String, bridge: ToolBridge, monitor: AgentRunMonitor, review: Review?, reply: String) async -> Result {
+        await bridge.turn.withActionSlot { revision in
+            var session = Session(bridge: bridge, monitor: monitor, revision: revision)
+            do {
+                guard bridge.turn.mapCheck == self, review == nil || review?.revision == revision,
+                      monitor.currentRevision() == revision else { throw Block("The map changed. Start a new check.") }
+                let result: Result
+                switch self {
+                case .diagnostics:
+                    result = try MapDiagnostics.inspect(goal, plan: review?.diagnostics, reply: reply, session: &session)
+                }
+                guard monitor.currentRevision() == session.revision else { throw Block("The map changed. Start a new check.") }
+                return result
+            } catch {
+                let reason = (error as? Block)?.message ?? "The check could not be verified."
+                return .blocked(reason + (session.revision > revision ? " A change remains. Use Undo to revert it." : ""))
+            }
+        }
+    }
+}

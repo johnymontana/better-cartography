@@ -49,6 +49,8 @@ public final class TurnContext: Sendable {
     struct State {
         var lastKnownRevision: UInt64
         var proposalRequired = false
+        var mapCheck: MapCheck?
+        var reviewedAction: MapCheck.Action?
         var spatialAnalysis: SpatialAnalysis?
         var pageTypography: PageTypography?
         var joinReview = false
@@ -85,7 +87,7 @@ public final class TurnContext: Sendable {
     /// Only host request routing may tighten this latch. Phase-switch text and
     /// discovery never loosen it for an already admitted run.
     func requireProposal(for request: RoutingRequest, ranking: PhaseRanking) {
-        if state.withLock({ $0.catalogPlanRequired || $0.pageWorkflow != nil || $0.catalogRightsIDs != nil }) { return }
+        if state.withLock({ $0.catalogPlanRequired || $0.pageWorkflow != nil || $0.catalogRightsIDs != nil || $0.mapCheck != nil }) { return }
         if ranking.collaborationRoute(for: request) == .proposal {
             state.withLock {
                 $0.proposalRequired = true
@@ -125,6 +127,11 @@ public final class TurnContext: Sendable {
         if let ids = PhaseRouter.catalogRightsInspections(request), !requiresCatalogPlan, !requiresProposal {
             state.withLock { $0.catalogRightsIDs = ids }
             return
+        }
+        if let check = MapCheck.route(request.text) {
+            state.withLock {
+                if $0.mapCheck == nil && !$0.proposalRequired && !$0.catalogPlanRequired { $0.mapCheck = check }
+            }
         }
         if let task = SpatialAnalysis.match(SkillDiscovery.intent(request.text)) {
             state.withLock { if $0.spatialAnalysis == nil { $0.spatialAnalysis = task } }
@@ -241,6 +248,16 @@ public final class TurnContext: Sendable {
             guard $0.catalogNamedArea else { return }
             $0.catalogMapConfirmed = ["map extent", "use map extent", "use the map extent"].contains(answer)
         }
+    }
+
+    var mapCheck: MapCheck? { state.withLock { $0.mapCheck } }
+
+    /// Scoped to one synchronous call in the serial action slot. The model
+    /// cannot set this value or queue another call inside the slot.
+    func withReviewedAction<T>(_ action: MapCheck.Action, _ body: () -> T) -> T {
+        state.withLock { $0.reviewedAction = action }
+        defer { state.withLock { $0.reviewedAction = nil } }
+        return body()
     }
 
     func requireWorkflowStep(_ step: WorkflowRunStep) {
@@ -368,6 +385,13 @@ public final class TurnContext: Sendable {
         if let task = spatialAnalysis, !task.inspections.contains(row.id) || row.kind != "inspect" {
             return .denied(reasonCode: "analysis.review_required", scope: row.id,
                 diagnostic: "Inspect only. Review any new output in Geoprocessing before adding it.")
+        }
+        if let mapCheck, row.kind != "inspect" {
+            guard let action = state.withLock({ $0.reviewedAction }), mapCheck.allows(action.id),
+                  action.id == row.id, action.revision == lastKnownRevision,
+                  action.arguments.jsonText == (try? JSONValue.parse(argumentsJSON))?.jsonText else {
+                return .denied(reasonCode: "map.check_review_required", scope: row.id)
+            }
         }
         guard requiresProposal else { return nil }
         if row.kind != "inspect", let review = state.withLock({ $0.arrangement }),

@@ -282,6 +282,8 @@ struct Journey {
         let initialSize = try XCTUnwrap(window.contentView).bounds.size
         window.setContentSize(NSSize(width: 1320, height: 1260))
         try await projectionSkill(sample, controller: controller, window: window)
+        try await diagnoseRivers(sample, controller: controller, window: window)
+        window.makeKeyAndOrderFront(nil)
         try await riverWeight(sample, controller: controller, window: window)
         try await missingTown(sample, controller: controller, window: window)
         try await mapTypography(sample, controller: controller, window: window)
@@ -1979,6 +1981,71 @@ struct Journey {
 }
 
 private extension Journey {
+    /// The scripted model may only request its bundled playbook. All
+    /// diagnostics and changes use the live document's native backend.
+    func checkChat(_ document: MapDocument, skill: String) throws -> AgentChatModel {
+        let library = try BundledAgentSkills.load(manifest: CapabilityManifest(json: document.engine.capabilitiesJson()))
+        let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "smoke/\(skill)", revision: "pinned"),
+                                     runtime: "fake", weightsBytes: 0)
+        let args = JSONValue.object(["id": .string(skill)]).jsonText
+        let provider = FakeModelProvider(model: FakeLanguageModel(script: [
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: args)])
+        ], capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
+                                              thermal: FakeThermalStateSource())
+        let backend = NativeAgentChatBackend(document: document, coordinator: coordinator, prepareProfile: { resources in
+            try await resources.ensureProvider(provider, role: .text)
+            return ModelProfile(id: "smoke", name: "Scripted smoke", text: identity.reference, vision: nil)
+        }, skillLibrary: library)
+        return AgentChatModel(backend: backend)
+    }
+
+    func captureCheck(_ chat: AgentChatModel, document: MapDocument, window: NSWindow, name: String) async throws {
+        let mounted = document.chatModel
+        mounted.reload(conversationID: try XCTUnwrap(chat.conversationID))
+        try await wait("Reload \(name)") { !mounted.loadingHistory }
+        XCTAssertTrue(mounted.rows.contains { $0.kind == .skill && $0.text.hasPrefix(name + " v1") })
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, name)
+    }
+
+    func diagnoseRivers(_ document: MapDocument, controller: MapWindowController, window: NSWindow) async throws {
+        let engine = document.engine
+        let id = try XCTUnwrap(engine.listLayers().first { $0.name == "Rivers" }?.id)
+        controller.showAssistant(nil)
+        try await Task.sleep(for: .milliseconds(250))
+        let size = document.state.canvasSize
+        let scale = engine.viewScaleDenominator(width: UInt32(size.width.rounded()), height: UInt32(size.height.rounded()))
+        let maxScale = (scale * 1.25).rounded()
+        guard document.performEngineEdit("Limit river scale", onError: { XCTFail(String(describing: $0)) }, { engine in
+            try engine.setLayerScaleRange(id: id, minScale: nil, maxScale: maxScale)
+        }) else { throw Failure("Could not set a test river scale") }
+        let canvas = try XCTUnwrap(controller.canvas)
+        try await Task.sleep(for: .milliseconds(250))
+        let before = engine.revision()
+        canvas.zoomOut(nil)
+        try await wait("Zoom beyond the visible river scale") { UInt64(document.state.revision) == before + 1 }
+        let original = try engine.projectJson()
+        let chat = try checkChat(document, skill: "map-diagnostics")
+        defer { chat.invalidate(closing: true) }
+        chat.composer = "Where did the rivers go?"
+        chat.submitComposer()
+        try await wait("Explain the scale range") { chat.question != nil || !chat.busy }
+        let question = try XCTUnwrap(chat.question, chat.rows.last?.text ?? "No diagnosis")
+        XCTAssertTrue(question.question.contains(id))
+        XCTAssertTrue(question.question.contains("maximum 1:\(Int(maxScale))"), question.question)
+        XCTAssertEqual(try engine.projectJson(), original)
+        AgentQuestionOptions(model: chat, question: question).choose("Keep unchanged")
+        try await wait("Decline the scale adjustment") { !chat.busy }
+        XCTAssertEqual(chat.stage, .completed)
+        XCTAssertEqual(try engine.projectJson(), original)
+        try await captureCheck(chat, document: document, window: window, name: "map-diagnostics")
+        document.undoManager?.undo()
+        try await wait("Undo test zoom") { engine.revision() == before + 2 }
+        document.undoManager?.undo()
+        try await wait("Restore visible river range") { UInt64(document.state.revision) == before + 3 }
+    }
+
     func captureStudio(_ window: NSWindow, _ name: String) async throws {
         try await write(StudioWindowCapture.capture(window), name)
     }
