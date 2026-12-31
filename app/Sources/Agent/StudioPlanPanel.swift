@@ -19,7 +19,7 @@ extension AgentMapBrief {
 extension MapWorkflowReview {
     func needsRecheck(at liveRevision: Int) -> Bool {
         switch phase {
-        case .suggested, .dataReady, .waitingForApply, .applied, .reviewed:
+        case .suggested, .dataReady, .waitingForApply, .applied, .reviewed, .currentDesign:
             revision != UInt64(clamping: liveRevision)
         default:
             false
@@ -28,11 +28,14 @@ extension MapWorkflowReview {
 
     func checkpoint(at liveRevision: Int) -> String {
         if needsRecheck(at: liveRevision) { return "Map changed · Check the current sources and review again" }
+        if needsCheck { return "Saved workflow · Recheck the map before continuing" }
         return switch phase {
         case .suggested: "Source suggested · Awaiting review"
         case .adding: "Waiting for the selected import"
         case .dataReady: "Verified input · \(layers.count) layer(s) at revision \(revision)"
         case .designing: "Preparing the design"
+        case .currentDesign: "Review the current design and any manual edits"
+        case .coverage: "Area changed · Check source coverage"
         case .waitingForApply: "Design staged · Awaiting review"
         case .applied: "Applied at revision \(revision) · Check the map"
         case .reviewed: "Review recorded · Choose destination"
@@ -52,7 +55,7 @@ struct StudioPlanPanel: View {
     @State private var transcript = false
 
     private var canShowPlan: Bool {
-        (model.mapBrief != nil || model.workflow != nil) && model.approval == nil &&
+        (model.mapBrief != nil || model.displayedWorkflow != nil) && model.approval == nil &&
         model.nativeInput == nil && model.question == nil
     }
 
@@ -72,8 +75,8 @@ struct StudioPlanPanel: View {
                         if let message = model.unavailable {
                             Label(message, systemImage: "exclamationmark.triangle").font(.callout)
                         }
-                        if let review = model.workflow, !model.busy {
-                            MapWorkflowReviewView(review: review, model: model, document: document)
+                        if let review = model.displayedWorkflow, !model.busy {
+                            MapWorkflowReviewView(review: review, model: model, document: document).id(review.id)
                         }
                         if let brief = model.mapBrief {
                             AgentMapBriefView(model: model, brief: brief, revision: document.state.revision, document: document)

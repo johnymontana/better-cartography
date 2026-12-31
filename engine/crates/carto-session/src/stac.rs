@@ -128,6 +128,32 @@ pub struct SearchTraversal {
     pub truncated: Option<String>,
 }
 
+// Overlapping pages can contain enough rows to meet the publisher's total
+// while omitting a scene. Count identities before applying local filters.
+// The raw item count still limits paging, including repeats.
+fn distinct_matches(items: &[Object], collections: &[String]) -> usize {
+    let mut seen = BTreeSet::new();
+    for item in items {
+        let Some(id) = item
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        else {
+            continue;
+        };
+        let collection = match item.get("collection") {
+            Some(Value::String(name)) if collections.is_empty() || collections.contains(name) => {
+                name.as_str()
+            }
+            None if collections.len() == 1 => &collections[0],
+            _ => continue,
+        };
+        seen.insert((collection, id));
+    }
+    seen.len()
+}
+
 /// A STAC API or static catalog, read through `fetch`.
 pub(crate) struct StacClient<'a> {
     /// The API root, or the static catalog's `catalog.json`.
@@ -439,12 +465,33 @@ impl<'a> StacClient<'a> {
         let Some(Value::Array(features)) = page.remove("features") else {
             return Err(malformed());
         };
-        if features.iter().any(|v| !v.is_object())
-            || page
-                .get("numberReturned")
-                .is_some_and(|n| n.as_u64() != Some(features.len() as u64))
+        if page
+            .get("numberReturned")
+            .is_some_and(|n| n.as_u64() != Some(features.len() as u64))
+            || [
+                page.get("numberMatched"),
+                page.get("context").and_then(|c| c.get("matched")),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|n| !n.is_null() && n.as_u64().is_none())
         {
-            return Err(malformed());
+            return Err(ServiceFault::Malformed {
+                location: without_query(at),
+                what: "The page has an invalid scene count. Retry Find Scenes or narrow the dates."
+                    .into(),
+            });
+        }
+        // A placeholder ID must never enter automatic scene selection.
+        if features.iter().any(|v| {
+            v.get("id")
+                .and_then(Value::as_str)
+                .is_none_or(|id| id.trim().is_empty())
+        }) {
+            return Err(ServiceFault::Malformed {
+                location: without_query(at),
+                what: "A scene has no usable ID. Retry Find Scenes or narrow the dates.".into(),
+            });
         }
         Ok((page, features, response))
     }
@@ -509,11 +556,21 @@ impl<'a> StacClient<'a> {
                 Err(e) => return Err(e),
             };
             out.pages.push(document_asset(&at, &response));
-            if out.matched.is_none() {
-                out.matched = page
-                    .get("numberMatched")
-                    .and_then(Value::as_u64)
-                    .or_else(|| page.get("context")?.get("matched")?.as_u64());
+            let matched = page.get("numberMatched").and_then(Value::as_u64);
+            let legacy = page
+                .get("context")
+                .and_then(|v| v.get("matched"))
+                .and_then(Value::as_u64);
+            if let Some(total) = matched.or(legacy) {
+                if out.matched.is_some_and(|prior| prior != total)
+                    || legacy.is_some_and(|other| other != total)
+                {
+                    out.truncated = Some(
+                        "The reported scene count changed or disagrees across the search results. Retry Find Scenes or narrow the dates.".into(),
+                    );
+                    break;
+                }
+                out.matched = Some(total);
             }
             for feature in features {
                 if out.items.len() >= max_items {
@@ -527,13 +584,13 @@ impl<'a> StacClient<'a> {
                 }
             }
             let Some(link) = links(&page, "next").into_iter().next() else {
-                if let Some(total) = out.matched
-                    && total > out.items.len() as u64
-                {
-                    out.truncated = Some(format!(
-                        "The service returned {} of {total} scenes without a next link. Retry Find Scenes or narrow the dates.",
-                        out.items.len()
-                    ));
+                if let Some(total) = out.matched {
+                    let distinct = distinct_matches(&out.items, &q.collections);
+                    if total != distinct as u64 {
+                        out.truncated = Some(format!(
+                            "The service reported {total} matches but returned {distinct} distinct scenes. Retry Find Scenes or narrow the dates."
+                        ));
+                    }
                 }
                 break;
             };

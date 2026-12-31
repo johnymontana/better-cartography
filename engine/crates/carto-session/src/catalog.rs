@@ -32,7 +32,6 @@
 use carto_catalog::{
     AREA_CRS, Area, AreaKind, CatalogError, CredentialRef, GeographicBounds, PLACE_PROVIDERS,
 };
-use carto_data::Database;
 
 use crate::{
     AcquisitionPlan, Bbox, CatalogSearchPage, DatasetDescriptor, Estimates, PlanRequest, Session,
@@ -263,15 +262,7 @@ impl Session {
         if crs == AREA_CRS {
             return Ok(Some(extent));
         }
-        let scratch;
-        let db = match self.database() {
-            Some(db) => db,
-            None => {
-                scratch = Database::open_in_memory()?;
-                &scratch
-            }
-        };
-        let Some(world) = db.world_extent(crs)? else {
+        let Some(world) = self.with_area_db(|db| db.world_extent(crs))? else {
             return Ok(None);
         };
         let (pad_x, pad_y) = (extent.width() / 32.0, extent.height() / 32.0);
@@ -402,15 +393,7 @@ impl Session {
     /// Earth world map). Asked only of a view that reaches beyond the
     /// outline.
     fn view_holds_the_world(&self, extent: Bbox, crs: &str) -> Result<bool, SessionError> {
-        let scratch;
-        let db = match self.database() {
-            Some(db) => db,
-            None => {
-                scratch = Database::open_in_memory()?;
-                &scratch
-            }
-        };
-        let Some(world) = db.world_extent(crs)? else {
+        let Some(world) = self.with_area_db(|db| db.world_extent(crs))? else {
             return Ok(false);
         };
         let tolerance = world.width().max(world.height()) * 1e-6;
@@ -896,6 +879,64 @@ mod tests {
         north: 43.51,
     };
 
+    /// Isolate DuckDB's extension directory without changing HOME for
+    /// other tests. INSTALL would create .duckdb even if its request failed.
+    #[test]
+    fn catalog_planning_never_installs_spatial() {
+        const CHILD: &str = "CARTO_CATALOG_FRESH_HOME";
+        let thread = std::thread::current();
+        let name = thread.name().unwrap();
+        if std::env::var(CHILD).as_deref() != Ok(name) {
+            let home = tempfile::tempdir().unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", name])
+                .env(CHILD, name)
+                .env("HOME", home.path())
+                .env("CARTO_CONFIG_DIR", home.path())
+                .env("PROJ_NETWORK", "OFF")
+                .env("http_proxy", "http://127.0.0.1:1")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success()
+                    && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+                "{} {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(!home.path().join(".duckdb").exists());
+            return;
+        }
+
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("Offline Catalog");
+        let missing = |s: &Session, area| {
+            let error = plan(s, "overture.places", area).unwrap_err().to_string();
+            assert!(error.contains("DuckDB spatial extension"), "{error}");
+            assert!(!error.contains(".duckdb") && error.len() < 160, "{error}");
+        };
+        let place = jackson("Jackson", "gnis", JACKSON_WY);
+        missing(&s, place.clone());
+        missing(&s, AreaKind::TypedBounds { bounds: JACKSON_WY });
+        missing(
+            &s,
+            AreaKind::RouteCorridor {
+                line: vec![[-110.75, 43.4], [-110.70, 43.5]],
+                distance_m: 500.0,
+                feature: None,
+            },
+        );
+        // Set up the view directly so changing CRS does not open a database.
+        s.project.crs = carto_core::Crs::Epsg { code: 8857 };
+        s.project.view.extent = Bbox::new(-20e6, -11e6, 20e6, 11e6);
+        missing(&s, AreaKind::MapExtent);
+
+        // An unprojected place needs no spatial extension.
+        s.project.crs = carto_core::Crs::WGS84;
+        let p = plan(&s, "overture.places", place).unwrap();
+        assert_eq!(p.area.bounds, JACKSON_WY);
+    }
+
     fn refused_at(result: Result<AcquisitionPlan, SessionError>) -> (String, String) {
         match result {
             Err(SessionError::Validation(problems)) => {
@@ -1022,7 +1063,7 @@ mod tests {
     }
 
     fn world_extent(crs: &str) -> Bbox {
-        Database::open_in_memory()
+        carto_data::Database::open_in_memory()
             .unwrap()
             .world_extent(crs)
             .unwrap()
