@@ -131,9 +131,15 @@ struct SceneKitSheet: View {
     }
 
     private func location(_ options: SceneKitOptions) -> some View {
-        Label(options.locationDisclosure, systemImage: options.geographic ? "location.fill" : "location.slash")
-            .font(.callout).foregroundStyle(options.geographic ? Color.orange : Color.secondary)
-            .fixedSize(horizontal: false, vertical: true)
+        Label {
+            Text(options.locationDisclosure)
+                .foregroundStyle(options.geographic ? Color.primary : Color.secondary)
+        } icon: {
+            Image(systemName: options.geographic ? "location.fill" : "location.slash")
+                .foregroundStyle(options.geographic ? Color.orange : Color.secondary)
+        }
+        .font(.callout)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder private func summary(_ report: SceneKitReport) -> some View {

@@ -18,7 +18,7 @@ extension SceneKitOptions {
             return height ? "The manifest and height GeoTIFF reveal the exact location."
                           : "The manifest reveals the exact location."
         }
-        return "Local coordinates only. Terrain shapes may still identify this place."
+        return "Local coordinates only. Public credits and terrain shapes may still identify this place."
     }
 
     var includedExtras: String {

@@ -9,6 +9,7 @@ struct SceneKitTests {
         var options = SceneKitOptions.localOnly
         #expect(!options.geographic && !options.height && !options.camera && !options.annotations)
         #expect(!options.normals && !options.occlusion)
+        #expect(options.locationDisclosure.contains("Public credits"))
         options.shareLocation(true)
         #expect(options.geographic && !options.height)
         options.height = true
