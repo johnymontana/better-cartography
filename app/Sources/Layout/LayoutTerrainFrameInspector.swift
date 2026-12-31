@@ -144,6 +144,11 @@ struct LayoutTerrainFrameInspector: View {
             Button("Require Features…", systemImage: "scope") { model.requireFeatures() }
                 .disabled(!model.canRequireFeatures)
                 .help("Compare cameras against required anchors before applying a local camera.")
+            Button("Review Routes…", systemImage: "point.topleft.down.to.point.bottomright.curvepath") {
+                model.requireFeatures(.routes)
+            }
+            .disabled(!model.canRequireFeatures)
+            .help("Inspect visible runs and gaps in routes draped on this terrain frame.")
             Text("The frame clips its terrain. Resize to change the visible height while keeping the camera width.")
                 .font(.callout).foregroundStyle(.secondary)
         }

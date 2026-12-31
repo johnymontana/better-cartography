@@ -1,5 +1,6 @@
 //! Horizontal ground measurements. Numerical results are evaluated through one
 //! fixed, local, traditional-XY PROJ operation. The geometry stays in its source CRS.
+mod routes;
 mod topology;
 use crate::terrain::projection::{self, Projection};
 use carto_core::{
@@ -16,6 +17,7 @@ use gdal::vector::{
     geometry_type_has_z,
 };
 use geographiclib_rs::{Geodesic, InverseGeodesic, PolygonArea, Winding};
+pub use routes::{RouteSource, route_segments_m};
 
 #[derive(Debug, thiserror::Error)]
 #[error("{code}: {message}")]
@@ -348,6 +350,27 @@ struct Metric<'a> {
     units: f64,
 }
 impl Metric<'_> {
+    fn point(&self, position: [f64; 2]) -> Result<[f64; 2]> {
+        let [x, y] = self
+            .transform
+            .processing_to_source(position)
+            .map_err(|e| error("coordinate_domain", e))?;
+        if self.geoid.is_some() && (x.abs() > 180. || y.abs() > 90.) {
+            return Err(error(
+                "coordinate_domain",
+                "longitude or latitude outside its angular domain",
+            ));
+        }
+        Ok([x, y])
+    }
+
+    fn distance(&self, [px, py]: [f64; 2], [x, y]: [f64; 2]) -> f64 {
+        match &self.geoid {
+            None => (x - px).hypot(y - py) * self.units,
+            Some(g) => g.inverse(py, px, y, x),
+        }
+    }
+
     fn path(&self, geometry: &Geometry, ring: bool) -> Result<(f64, f64)> {
         let mut length = 0.;
         let mut twice_area = 0.;
@@ -360,27 +383,14 @@ impl Metric<'_> {
         let mut previous: Option<[f64; 2]> = None;
         for i in 0..geometry.point_count() {
             let (x, y, _) = geometry.get_point(i as i32);
-            let xy = self
-                .transform
-                .processing_to_source([x, y])
-                .map_err(|e| error("coordinate_domain", e))?;
+            let xy = self.point([x, y])?;
             let [x, y] = xy;
-            if self.geoid.is_some() && (x.abs() > 180. || y.abs() > 90.) {
-                return Err(error(
-                    "coordinate_domain",
-                    "longitude or latitude outside its angular domain",
-                ));
-            }
             let [ox, oy] = *first.get_or_insert(xy);
             if let Some(poly) = &mut polygon {
                 poly.add_point(y, x);
             }
             if let Some([px, py]) = previous {
-                let segment: f64 = match &self.geoid {
-                    None => (x - px).hypot(y - py) * self.units,
-                    Some(g) => g.inverse(py, px, y, x),
-                };
-                length += segment;
+                length += self.distance([px, py], xy);
                 // Shift the origin before taking cross products so small parts
                 // retain their area at large projected eastings/northings.
                 if ring && self.geoid.is_none() {
@@ -497,12 +507,16 @@ impl MeasurementBatch {
         })
     }
 
-    fn values(&self, geom: &Geometry) -> Result<(f64, f64)> {
-        let metric = Metric {
+    fn metric(&self) -> Metric<'_> {
+        Metric {
             transform: &self.transform,
             geoid: self.planar.is_none().then(Geodesic::wgs84),
             units: self.planar.as_ref().map_or(1., |p| p.metres_per_unit),
-        };
+        }
+    }
+
+    fn values(&self, geom: &Geometry) -> Result<(f64, f64)> {
+        let metric = self.metric();
         topology::measured_polygons(geom, &metric)?;
         let (length_m, area_m2) = metric.measure(geom)?;
         if !length_m.is_finite() || !area_m2.is_finite() {
@@ -532,21 +546,29 @@ fn validate_geometry(geom: &Geometry, projected: bool) -> Result<()> {
     Ok(())
 }
 
-fn measure_geometry(
-    geom: Geometry,
+fn metric_for_geometry(
+    geom: &Geometry,
     source: &str,
-    policy: MeasurementPolicy,
-) -> Result<Measurement> {
+    policy: &MeasurementPolicy,
+) -> Result<(SpatialRef, MeasurementBatch)> {
     policy.validate().map_err(|m| error("invalid_policy", m))?;
     let sr = spatial_ref(source)?;
-    validate_geometry(&geom, sr.is_projected())?;
+    validate_geometry(geom, sr.is_projected())?;
     // A geometry's Z/M values and compound vertical datum are metadata only.
     // In particular, even the preliminary AOI transform must never request a
     // vertical geoid grid that horizontal measurement does not use.
     let horizontal = projection::horizontal(&Crs::parse_auth_string(source))
         .map_err(|e| error("invalid_horizontal_crs", e))?;
-    let aoi = geographic_extent(&geom, &horizontal)?;
-    let batch = MeasurementBatch::new(source, aoi, &policy)?;
+    let aoi = geographic_extent(geom, &horizontal)?;
+    Ok((sr, MeasurementBatch::new(source, aoi, policy)?))
+}
+
+fn measure_geometry(
+    geom: Geometry,
+    source: &str,
+    policy: MeasurementPolicy,
+) -> Result<Measurement> {
+    let (sr, batch) = metric_for_geometry(&geom, source, &policy)?;
     let (length_m, area_m2) = batch.values(&geom)?;
     let MeasurementBatch {
         operation, planar, ..

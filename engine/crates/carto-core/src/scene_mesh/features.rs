@@ -6,6 +6,9 @@ use crate::{Bbox, Color, feature_override::SourcePath, scene_feature::SceneHeigh
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct FeatureOverlay {
     pub feature_id: uuid::Uuid,
+    /// Line dash lengths in page points from the resolved scene stroke.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dash_pt: Option<Vec<f64>>,
     pub path: SourcePath,
     pub height: SceneHeight,
     pub color: Color,

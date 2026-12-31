@@ -48,7 +48,7 @@ struct TerrainCameraReviewTests {
                        item("tower", "Marker", mode: "relative")]
         let available = [item("point", "Marker")] + (1...8).map { item("area \($0)") }
         let catalog = SceneFeatureCatalog(revision: revision, candidates: [], features: blocked + available)
-        let review = TerrainCameraReview(frame: frame, catalog: catalog, owner: document.engine.documentLifecycleControl())
+        let review = TerrainFrameReview(frame: frame, catalog: catalog, owner: document.engine.documentLifecycleControl())
         for feature in blocked + [item("different scene")] { review.require(feature, selected: true) }
         #expect(review.required.isEmpty)
         for feature in available { review.require(feature, selected: true) }

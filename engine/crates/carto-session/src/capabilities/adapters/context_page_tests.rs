@@ -552,6 +552,10 @@ const TABLE: &[(&str, Template)] = &[
     // The saved scene and view are prepared only for these rows.
     ("art.terrain_frame.add", |i| json!({"page_id":i.page})),
     (
+        "art.terrain_frame.check_routes",
+        |i| json!({"page_id":i.page}),
+    ),
+    (
         "art.terrain_frame.preview_cameras",
         |i| json!({"page_id":i.page}),
     ),

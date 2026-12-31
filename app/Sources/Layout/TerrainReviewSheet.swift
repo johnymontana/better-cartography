@@ -4,13 +4,18 @@ import CartoEngine
 import SwiftUI
 
 @MainActor
-struct TerrainCameraSheet: View {
+struct TerrainReviewSheet: View {
     let model: LayoutWorkspaceModel
-    @Bindable var review: TerrainCameraReview
+    @Bindable var review: TerrainFrameReview
 
     private var compact: Bool { (model.document.windowForSheet?.contentLayoutRect.width ?? 800) < 990 }
+    private var routes: Bool { review.purpose == .routes }
+    private var title: String {
+        if routes { return review.hasReport ? "Route Visibility" : "Review Routes" }
+        return review.hasReport ? "Compare Cameras" : "Require Features"
+    }
     private var sheetHeight: CGFloat {
-        min(review.result == nil ? 475 : 662,
+        min(review.hasReport ? 662 : 475,
             max(322, (model.document.windowForSheet?.contentLayoutRect.height ?? 510) - 62))
     }
 
@@ -18,21 +23,27 @@ struct TerrainCameraSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(review.result == nil ? "Require Features" : "Compare Cameras").font(.title2.bold())
+                    Text(title).font(.title2.bold())
                     Text([review.frame.sceneName, review.frame.viewName].compactMap { $0 }.joined(separator: "  /  "))
                         .foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
                 if review.running {
                     ProgressView().controlSize(.small)
-                    Text(review.stopping ? "Stopping…" : "Comparing cameras…")
+                    Text(review.stopping ? "Stopping…" : (routes ? "Checking routes…" : "Comparing cameras…"))
                     Button("Stop") { review.stop() }.disabled(review.stopping)
-                } else if review.result != nil {
-                    Button("Change Features…") { review.reviewFeatures() }
+                } else if review.hasReport {
+                    Button(routes ? "Change Routes…" : "Change Features…") { review.reviewFeatures() }
                 }
             }
             Divider()
-            if let result = review.result {
+            if let report = review.routeReport {
+                TerrainRouteReview(model: model, review: review, report: report, compact: compact)
+            } else if let result = review.result {
+                if result.routesOmitted {
+                    Label("Camera drafts omit route strokes. Use Review Routes on the page to inspect visible sections.",
+                          systemImage: "info.circle").font(.callout)
+                }
                 if compact {
                     Picker("Camera", selection: $review.choice) {
                         ForEach(result.candidates, id: \.name) { camera in
@@ -52,7 +63,7 @@ struct TerrainCameraSheet: View {
             Divider()
             footer
         }
-        .padding(20).frame(width: review.result == nil || compact ? 644 : 940, height: sheetHeight)
+        .padding(20).frame(width: !review.hasReport || compact ? 644 : 940, height: sheetHeight)
         .onChange(of: model.document.state.refreshGeneration) { _, _ in review.validate(in: model) }
         .onChange(of: model.document.state.selectedArtIDs) { _, _ in review.validate(in: model) }
         .onChange(of: model.selectedPage?.id) { _, _ in review.validate(in: model) }
@@ -60,15 +71,20 @@ struct TerrainCameraSheet: View {
     }
 
     @ViewBuilder private var featurePicker: some View {
-        if review.catalog.features.isEmpty {
+        if routes, review.available.isEmpty {
+            ContentUnavailableView("No scene routes", systemImage: "point.topleft.down.to.point.bottomright.curvepath",
+                description: Text("In 3D Scenes → Scene Layers, add a line by its unique key and choose Ground. Bridges, tunnels and elevated lines need separate height information."))
+        } else if review.available.isEmpty {
             ContentUnavailableView("No scene features", systemImage: "scope", description: Text(
                 "Open 3D Scenes → Scene Layers. Add a marker or area with a unique key and set its elevation to Ground."))
         } else {
-            Text("Choose up to eight ground features. Each area gets one suggested interior anchor. Only clear anchors count as visible.")
+            Text(routes
+                 ? "Choose up to eight ground routes. Each is required for this review. A hidden, uncertain or clipped section leaves a gap."
+                 : "Choose up to eight ground features. Each area gets one suggested interior anchor. Only clear anchors count as visible.")
                 .fixedSize(horizontal: false, vertical: true)
-            List(review.catalog.features, id: \.featureId) { item in
+            List(review.available, id: \.featureId) { item in
                 let selected = review.required.contains(item.featureId)
-                let blocked = TerrainCameraReview.restriction(item)
+                let blocked = review.restriction(item)
                 let source = review.catalog.candidates.first { $0.layerId == item.layerId }?.name ?? "Missing layer"
                 Toggle(isOn: Binding(get: { selected }, set: { review.require(item, selected: $0) })) {
                     HStack {
@@ -84,16 +100,22 @@ struct TerrainCameraSheet: View {
                 .disabled(blocked != nil || (!selected && review.required.count == 8))
                 .padding(.vertical, 4)
             }
-            .accessibilityLabel("Required anchors")
+            .accessibilityLabel(routes ? "Required routes" : "Required anchors")
             .disabled(review.running)
-            Text("Add more features in 3D Scenes → Scene Layers. These requirements last until you close this sheet.")
+            Text(routes
+                 ? "Bridges, tunnels and elevated lines need separate height information. Route requirements last until you close this sheet."
+                 : "Add more features in 3D Scenes → Scene Layers. These requirements last until you close this sheet.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private var footer: some View {
         HStack {
-            if let camera = review.chosen {
+            if let report = review.routeReport {
+                let count = report.routes.filter(\.requiredGap).count
+                Label(count == 0 ? "All required routes visible" : "\(count) of \(report.routes.count) required routes have gaps",
+                      systemImage: count == 0 ? "checkmark.circle" : "exclamationmark.triangle")
+            } else if let camera = review.chosen {
                 let count = camera.anchors.count - camera.clearCount
                 VStack(alignment: .leading, spacing: 3) {
                     Text(count == 0 ? "All required anchors clear" : "\(count) of \(camera.anchors.count) anchors need review")
@@ -111,8 +133,8 @@ struct TerrainCameraSheet: View {
                     .accessibilityHint("Replace the selected frame’s camera in one undoable step.")
                     .disabled(!review.canApply)
                     .keyboardShortcut(.return, modifiers: .command)
-            } else if !review.stale {
-                Button("Compare Cameras") { review.compare(in: model) }
+            } else if !review.stale, !review.hasReport {
+                Button(routes ? "Inspect Visible Runs" : "Compare Cameras") { review.compare(in: model) }
                     .disabled(review.required.isEmpty || review.running)
                     .keyboardShortcut(.defaultAction)
             }

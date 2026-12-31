@@ -134,8 +134,54 @@ pub(super) const ROWS: &[Capability] = &[
             cli: &["art terrain-frame compare"],
             native: &[
                 "MapWindowController.requireTerrainFeatures",
-                "TerrainCameraReview.compare",
-                "TerrainCameraSheet",
+                "TerrainFrameReview.compare",
+                "TerrainReviewSheet",
+            ],
+        },
+    },
+    Capability {
+        id: "art.terrain_frame.check_routes",
+        version: 1,
+        domain: Domain::Art,
+        kind: Kind::Job,
+        summary: "Inspect visible runs and gaps for required ground routes in this Terrain Frame. Source geometry stays unchanged.",
+        arguments: &[
+            ART,
+            arg(
+                "feature_ids",
+                ValueType::Array {
+                    of: &ValueType::String,
+                },
+                Unit::None,
+                "One to eight distinct scene feature UUIDs for visible ground routes.",
+            ),
+            REV,
+        ],
+        result: ValueType::Object {
+            doc: "Job ID and report with frame ID, revision, sample spacing, measurement method, original ground lengths, visible, hidden, clipped and unknown lengths, required gaps and visible run offsets. Replays return the original job record.",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::FileRead],
+        cancellable: true,
+        undoable: false,
+        owner: "#1313",
+        tests: &[
+            "route_inspection_preserves_original_lengths_and_reports_clipped_required_gaps",
+            "route_dash_phase_survives_a_hidden_join_and_never_spans_a_gap",
+        ],
+        bindings: Bindings {
+            session: &[
+                "Session.inspect_terrain_routes",
+                "Session.snapshot_scene_routes",
+                "Session.finish_scene_routes",
+            ],
+            ffi: &["Engine.inspect_terrain_routes"],
+            cli: &["art terrain-frame routes"],
+            native: &[
+                "MapWindowController.reviewTerrainRoutes",
+                "TerrainFrameReview.compare",
+                "TerrainRouteReview",
             ],
         },
     },

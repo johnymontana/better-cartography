@@ -362,7 +362,7 @@ struct LayoutPageCanvas: View {
             TerrainFrameSheet(model: model, draft: draft)
         }
         .sheet(item: $model.terrainReview, onDismiss: { model.focusPageCanvas?() }) { review in
-            TerrainCameraSheet(model: model, review: review)
+            TerrainReviewSheet(model: model, review: review)
         }
         .sheet(item: $model.artworkDialog) { LayoutArtworkSheet(model: model, dialog: $0) }
         .sheet(isPresented: $addingCustom) { LayoutCustomPageSheet(model: model) }

@@ -56,7 +56,7 @@ pub(crate) fn add_target(s: &mut Session, scene_id: &str) -> String {
         .to_string()
 }
 
-fn fixture() -> (tempfile::TempDir, Session, TerrainFrameInfo, Vec<String>) {
+pub(crate) fn fixture() -> (tempfile::TempDir, Session, TerrainFrameInfo, Vec<String>) {
     let (dir, mut s, layer) = terrain_session();
     let scene_id = s
         .create_terrain_scene(&layer, "Guide", None, None, s.revision())
