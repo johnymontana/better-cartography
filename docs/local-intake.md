@@ -10,6 +10,12 @@ Acknowledge each selected layer's warnings, then choose **Import**. All the new 
 
 A raster-only GeoPackage uses a separate link path. If vector inspection fails, choose **Inspect as Linked Raster**, verify the raster dimensions, bands and coordinate system, then choose **Link Raster**. The map will still need the original file. This path requires a readable GeoPackage raster with no vector layers.
 
+In Assistant, ask “Import a local GeoPackage” and choose **Choose local file**.
+The assistant checks the current layers. Your native file panel and the review
+sheet handle the file. When several tables are available, select the tables
+you want. The assistant checks the published layer IDs and row counts after
+Import. A filename or field value never acts as a command.
+
 ## Compatibility matrix 4
 
 The actual driver must open the isolated snapshot. A filename extension alone is insufficient. The fixture paths below are relative to [the CC0 intake set](../testdata/intake/README.md), except for the linked terrain fixture. These are development checks for #72 and #405. A release package must repeat the checks using its own bundled build.

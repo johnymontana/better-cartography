@@ -8,6 +8,11 @@ struct StyleRequestTests {
     private let goal = "Give rivers more presence and leave the town names where I put them"
     private let layers = [(id: "1", name: "Rivers"), (id: "2", name: "Towns")]
 
+    @Test func aReliefComparisonDoesNotBindTheTownsItIsMeantToEmphasize() {
+        let request = StyleRequest("Soften the mountains so the towns stand out")
+        #expect(request.targets(layers: layers, selection: ["2"]) == nil)
+    }
+
     @Test func onlyNamedOrAttachedTargetsAreReused() {
         let request = StyleRequest(goal)
         #expect(request.targets(layers: layers, selection: ["2"]) == ["1"])
