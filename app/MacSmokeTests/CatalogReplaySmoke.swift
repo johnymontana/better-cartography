@@ -118,7 +118,11 @@ enum CatalogReplaySmoke {
         let host = controller.catalogWorkspace?.center.view
         let search = try await CatalogReplayAccessibility.control(
             "Search the catalog", role: .textField, host: host, in: window)
-        let keyboard = try await CatalogReplayAccessibility.keyLoop(prompt: prompt, host: host, in: window)
+        let keyboard = try await CatalogReplayAccessibility.keyLoop(prompt: prompt, host: host, in: window) {
+            guard let candidate = proposal.candidates.first else { return false }
+            return catalog.query == prompt && catalog.selectedDatasetId == candidate.datasetId
+                && catalog.plan?.planId == candidate.planId
+        }
         XCTAssertTrue(document.engine.jobList().isEmpty)
         XCTAssertEqual(try document.engine.projectJson(), before)
         controller.showMap()
