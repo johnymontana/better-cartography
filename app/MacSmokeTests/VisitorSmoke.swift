@@ -189,12 +189,17 @@ extension Journey {
         let items = try XCTUnwrap(JSONValue.parse(engine.artList(pageId: frame.pageID)).arrayValue)
         let title = try XCTUnwrap(items.first { $0["node"]?["name"] == .string("Map title") }?["node"]?["id"])
         let args = JSONValue.object(["art_id": title, "content": .string("Grand Teton · Visitor guide")])
-        XCTAssertTrue(document.performEngineEdit("Edit visitor title", onError: { XCTFail(String(describing: $0)) }, { engine in
-            let raw = try engine.invoke(operationId: "art.text.set", argumentsJson: args.jsonText,
-                                        expectedRevision: engine.revision(), idempotencyKey: nil)
-            guard case .success = Outcome.decode(raw) else { return false }
-            return true
-        }))
+        // The script can reach the later frame edit in this same AppKit
+        // event. Commit the manual title as a separate Undo step.
+        let edited = try nativeEdit(document) {
+            document.performEngineEdit("Edit visitor title", onError: { XCTFail(String(describing: $0)) }) { engine in
+                let raw = try engine.invoke(operationId: "art.text.set", argumentsJson: args.jsonText,
+                                            expectedRevision: engine.revision(), idempotencyKey: nil)
+                guard case .success = Outcome.decode(raw) else { return false }
+                return true
+            }
+        }
+        guard edited else { return XCTFail("Could not revise the visitor title") }
         try await wait("Updated title") { UInt64(document.state.revision) == revision + 1 }
         chat.nextVisitor(id, document: document)
         XCTAssertFalse(chat.busy, "The first proof is stale")
@@ -293,7 +298,12 @@ extension Journey {
         XCTAssertEqual(try LayoutFrameRecord.decode(engine.artFrameGet(artId: frame.frameID))?.crs, "EPSG:4326")
         let omitted = try await proof(at: revision + 1)
         XCTAssertTrue(omitted.contains("Terrain \(relief) omitted in frame \(frame.frameID)"))
+        XCTAssertEqual(undo.groupingLevel, 0)
+        XCTAssertTrue(undo.canUndo)
         undo.undo()
+        guard engine.revision() == revision + 2 else {
+            return XCTFail("Undo must restore only the frame. Expected revision \(revision + 2), got \(engine.revision()).")
+        }
         let restored = try await proof(at: revision + 2)
         XCTAssertEqual(try engine.artFrameGet(artId: frame.frameID), original)
         XCTAssertFalse(restored.contains("omitted in frame"))
