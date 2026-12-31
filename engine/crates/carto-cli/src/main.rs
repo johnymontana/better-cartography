@@ -4752,6 +4752,11 @@ mod capability_coverage {
 
     use super::Cli;
 
+    #[test]
+    fn command_tree_has_no_argument_or_group_collisions() {
+        Cli::command().debug_assert();
+    }
+
     /// Collects every subcommand path into `all`, and into `needed` the ones
     /// that need a row: each leaf, and each node that also runs on its own
     /// (`carto crs <package>`, `carto layer <package> <layer> --opacity …`).

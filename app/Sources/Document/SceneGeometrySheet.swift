@@ -24,6 +24,7 @@ struct SceneGeometrySheet: View {
     let scene: TerrainSceneSummary
     let profile: PublishedSceneProfile
     let revision: UInt64
+    private let includesLayers: Bool
     @State private var build: SceneBuildModel
     @State private var material: SceneGlbMaterial?
     @State private var approval: SceneTransferApproval?
@@ -38,6 +39,7 @@ struct SceneGeometrySheet: View {
         self.revision = revision
         _build = State(initialValue: build)
         let components = profile.settings.layers.contains { $0.layerId != scene.layerId && $0.mode != "omit" }
+        self.includesLayers = components
         _material = State(initialValue: build.report?.components?.material ?? (components ? .relightable : nil))
     }
 
@@ -108,6 +110,11 @@ struct SceneGeometrySheet: View {
                         }
                     } else if changed || model.catalog?.revision != revision {
                         Label("The scene changed. Close this sheet and reload the profile.", systemImage: "arrow.clockwise")
+                    } else if material == nil && includesLayers && !ready {
+                        Label("This profile includes other layers.", systemImage: "square.3.layers.3d")
+                            .fontWeight(.semibold)
+                        Text("Choose Relightable or Painted to keep them. For geometry only, click Done, set every layer except terrain to Omit in Layer transfer, then save the profile.")
+                            .fixedSize(horizontal: false, vertical: true)
                     } else {
                         if let message = build.message {
                             Label(message, systemImage: build.failed ? "exclamationmark.triangle" : "info.circle")
