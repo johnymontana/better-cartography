@@ -63,9 +63,10 @@ targets:
           - $(SRCROOT)/../skills/style-labels.md
           - $(SRCROOT)/../skills/export.md
           - $(SRCROOT)/../skills/catalog-plans.md
+          - $(SRCROOT)/../skills/compose-page.md
+          - $(SRCROOT)/../skills/page-typography.md
           - $(SRCROOT)/../skills/join-attributes.md
           - $(SRCROOT)/../skills/local-intake.md
-          - $(SRCROOT)/../skills/compose-page.md
           - $(SRCROOT)/../skills/map-furniture.md
           - $(SRCROOT)/../skills/source-credits.md
           - $(SRCROOT)/../skills/label-review.md
@@ -82,9 +83,10 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/style-labels.md
           - $(TARGET_BUILD_DIR)/skills/export.md
           - $(TARGET_BUILD_DIR)/skills/catalog-plans.md
+          - $(TARGET_BUILD_DIR)/skills/compose-page.md
+          - $(TARGET_BUILD_DIR)/skills/page-typography.md
           - $(TARGET_BUILD_DIR)/skills/join-attributes.md
           - $(TARGET_BUILD_DIR)/skills/local-intake.md
-          - $(TARGET_BUILD_DIR)/skills/compose-page.md
           - $(TARGET_BUILD_DIR)/skills/map-furniture.md
           - $(TARGET_BUILD_DIR)/skills/source-credits.md
           - $(TARGET_BUILD_DIR)/skills/label-review.md
