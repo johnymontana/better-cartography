@@ -139,4 +139,62 @@ mod tests {
         assert_eq!(parsed["release"]["id"], release);
         assert_eq!(parsed["acquirable"], true, "{plan}");
     }
+    #[test]
+    fn catalog_ffi_boulder_project_choice_and_refusal() {
+        use carto_testkit::catalog::usgs_project as fx;
+        let server = FaultServer::start();
+        let [west, south, east, north] = fx::NEAR;
+        let bounds = GeographicBounds {
+            west,
+            south,
+            east,
+            north,
+        };
+        fx::serve(
+            &server,
+            &tnm_products_url("/api/v1/products", fx::TNM, &bounds, 0),
+            true,
+            false,
+        );
+        let engine = Engine::new();
+        engine
+            .set_catalog_usgs_base_url(Some(server.base_url()))
+            .unwrap();
+        let request = json!({"dataset_id":fx::DATASET,
+            "area":{"kind":"place","name":"Boulder","provider":"manual","bounds":bounds}});
+        let mut query = request.clone();
+        let mut plan = request.clone();
+        plan["clip"] = true.into();
+        let search = |query: &serde_json::Value| -> ElevationProductSearch {
+            serde_json::from_str(
+                &engine
+                    .catalog_query_elevation_products(query.to_string())
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+        assert_eq!(search(&query).surveys.len(), 2);
+        let preview = || -> serde_json::Value {
+            serde_json::from_str(&engine.catalog_plan(plan.to_string()).unwrap()).unwrap()
+        };
+        assert_eq!(preview()["acquirable"], false);
+        query["project_id"] = fx::PROJECT.into();
+        query["utm_zone"] = 14.into();
+        assert!(!search(&query).stored);
+        query["utm_zone"] = 13.into();
+        let selected = search(&query).selection.unwrap();
+        let tile = selected.assets[0]
+            .item
+            .as_ref()
+            .unwrap()
+            .survey
+            .as_ref()
+            .unwrap();
+        assert_eq!(tile.acquired_from, "2023-07-26");
+        assert_eq!(tile.footprint.project_id, fx::PROJECT);
+        let n = server.requests().len();
+        assert_eq!(preview()["release"]["id"], selected.release.id);
+        assert_eq!(preview()["transfer"]["unit"], "cog_window");
+        assert_eq!(server.requests().len(), n);
+    }
 }

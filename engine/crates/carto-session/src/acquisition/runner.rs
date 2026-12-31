@@ -54,6 +54,7 @@ pub(crate) struct Delivered {
 /// The job, cancel flag, staging directory and limits a runner works with.
 /// Every stage boundary and every chunk checks for cancel.
 pub(crate) struct StageContext<'a> {
+    pub(super) local_budget: std::cell::Cell<Option<u64>>,
     pub(super) provider_id: &'a str,
     pub(super) checkpoint: Option<&'a std::cell::RefCell<super::checkpoint::Checkpoint>>,
     pub(super) job: &'a JobHandle,
@@ -149,6 +150,30 @@ impl StageContext<'_> {
     ) -> Result<HttpResponse, SessionError> {
         self.check()?;
         let Some(cache) = self.checkpoint else {
+            // Explicit terrain ceilings also apply without a journal, including
+            // redirects and error bodies. Never truncate a requested range.
+            if let Some(left) = self.local_budget.get() {
+                if request.limit > 0 && request.range.is_none() {
+                    request.limit = request.limit.min(left as usize);
+                    if request.limit == 0 {
+                        return Err(super::transfer::failure(std::io::Error::other(
+                            "download budget exhausted",
+                        )));
+                    }
+                }
+                if request.limit as u64 > left {
+                    return Err(AcquisitionFailure::SizeCap {
+                        bytes: self.limits.max_download_bytes - left + request.limit as u64,
+                        cap: self.limits.max_download_bytes,
+                    }
+                    .into());
+                }
+                let reply =
+                    fetch(&request, self.cancel).map_err(|e| self.http_error(&request, e))?;
+                self.local_budget
+                    .set(Some(left.saturating_sub(reply.bytes.len() as u64)));
+                return Ok(reply);
+            }
             return fetch(&request, self.cancel).map_err(|e| self.http_error(&request, e));
         };
         let url = url::Url::parse(request.url)
@@ -192,7 +217,9 @@ impl StageContext<'_> {
     // a journal (including authenticated sessions). Apply the same rule
     // to HEAD and to the one-byte fallback as to the later range GETs.
     fn same_origin_only(&self) -> bool {
-        self.checkpoint.is_some()
+        self.local_budget.get().is_some()
+            || self.checkpoint.is_some()
+            || self.provider_id == carto_catalog::USGS_PROVIDER_ID
             || matches!(
                 carto_catalog::TransferUnit::for_provider(self.provider_id),
                 carto_catalog::TransferUnit::CogWindow | carto_catalog::TransferUnit::ParquetGroup
@@ -211,18 +238,35 @@ impl StageContext<'_> {
         &self,
         request: HttpRequest<'_>,
     ) -> Result<HttpResponse, SessionError> {
-        self.follow_same_origin(request, false)
+        self.follow_same_origin(request, false, false)
+    }
+
+    pub(super) fn fetch_partial(
+        &self,
+        request: HttpRequest<'_>,
+    ) -> Result<HttpResponse, SessionError> {
+        self.follow_same_origin(request, false, true)
     }
 
     fn follow_same_origin(
         &self,
         request: HttpRequest<'_>,
         head_only: bool,
+        strict: bool,
     ) -> Result<HttpResponse, SessionError> {
         carto_data::http::fetch_same_origin_with(
             request,
             head_only,
-            |hop, send| self.bounded(hop, send),
+            |hop, send| {
+                self.bounded(
+                    hop,
+                    if strict {
+                        carto_data::http::partial_hop
+                    } else {
+                        send
+                    },
+                )
+            },
             |error| self.http_error(&request, error),
         )
     }
@@ -246,7 +290,7 @@ impl StageContext<'_> {
 
     pub(crate) fn head(&self, request: HttpRequest<'_>) -> Result<HttpResponse, SessionError> {
         if self.same_origin_only() {
-            return self.follow_same_origin(request, true);
+            return self.follow_same_origin(request, true, false);
         }
         self.bounded(request, carto_data::http::head)
     }

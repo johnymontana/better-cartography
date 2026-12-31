@@ -11901,7 +11901,9 @@ pub use carto_catalog::{EditionRights, PublicationReview, UseDecision};
 pub use catalog::CatalogSearchRequest;
 // Compare up to three catalog datasets for one area, offline (#779).
 mod catalog_compare;
+mod catalog_terrain;
 pub use carto_catalog::{CompareRequest, Comparison, ComparisonEntry};
+pub use carto_catalog::{TerrainChoice, TerrainOptions, TerrainOptionsRequest};
 // The assistant's catalog plan proposal, offline (#362, CAT-07).
 mod catalog_proposal;
 mod catalog_registry;

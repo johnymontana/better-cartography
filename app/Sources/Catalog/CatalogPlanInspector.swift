@@ -163,6 +163,9 @@ struct CatalogPlanForm: View {
                 }
             } else if plan.transfer != nil {
                 Section("Transfer") {
+                    if let limit = plan.transfer?.maxDownloadBytes {
+                        LabeledContent("Download limit", value: CatalogText.bytes(limit))
+                    }
                     Text("Saved ranges are unavailable for this plan. After Stop, Add starts a new download.")
                         .font(.caption).foregroundStyle(.secondary)
                 }

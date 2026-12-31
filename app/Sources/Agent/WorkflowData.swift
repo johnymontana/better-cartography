@@ -66,8 +66,8 @@ struct WorkflowData: Codable, Equatable, Sendable {
     static func role(for datasetID: String) -> Role? {
         switch datasetID {
         case "overture.transportation": .trails
-        case "copernicus.glo-30", "aws.terrain-tiles", "usgs.3dep-1as", "usgs.3dep-13as",
-             "usgs.3dep-1m", "usgs.3dep-1as-tetons": .elevation
+        case _ where CatalogTerrainOptions.includes(datasetID): .elevation
+        case "usgs.3dep-1as", "usgs.3dep-13as", "usgs.3dep-1m", "usgs.3dep-1as-tetons": .elevation
         default: nil
         }
     }

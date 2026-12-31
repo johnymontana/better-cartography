@@ -112,6 +112,12 @@
     "area_outline": {
       "$ref": "#/$defs/AreaOutline"
     },
+    "terrain_options_request": {
+      "$ref": "#/$defs/TerrainOptionsRequest"
+    },
+    "terrain_options": {
+      "$ref": "#/$defs/TerrainOptions"
+    },
     "compare_request": {
       "$ref": "#/$defs/CompareRequest"
     },
@@ -168,6 +174,8 @@
     "area_footprint",
     "area_rule",
     "area_outline",
+    "terrain_options_request",
+    "terrain_options",
     "compare_request",
     "comparison",
     "library_page",
@@ -930,11 +938,103 @@
             "string",
             "null"
           ]
+        },
+        "survey": {
+          "description": "Native survey identity and FGDC time period of a 3DEP 1 m tile.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SurveyTile"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
       "required": [
         "id"
+      ]
+    },
+    "SurveyTile": {
+      "description": "Per-tile FGDC time period, distinct from TNM publication and retrieval.\nPreserve the reported interval, never invent a day of capture.",
+      "type": "object",
+      "properties": {
+        "footprint": {
+          "$ref": "#/$defs/ProjectFootprint"
+        },
+        "acquired_from": {
+          "type": "string"
+        },
+        "acquired_through": {
+          "type": "string"
+        },
+        "time_basis": {
+          "type": "string"
+        },
+        "metadata_location": {
+          "type": "string"
+        },
+        "metadata_sha256": {
+          "type": "string"
+        },
+        "vertical_reference": {
+          "type": "string"
+        },
+        "vertical_unit": {
+          "type": "string"
+        },
+        "object_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "footprint",
+        "acquired_from",
+        "acquired_through",
+        "time_basis",
+        "metadata_location",
+        "metadata_sha256",
+        "vertical_reference",
+        "vertical_unit",
+        "object_bytes"
+      ]
+    },
+    "ProjectFootprint": {
+      "description": "The tile's nominal north-west corner in 10 km units of its native grid.",
+      "type": "object",
+      "properties": {
+        "project_id": {
+          "type": "string"
+        },
+        "utm_zone": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "x": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "y": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "project_id",
+        "utm_zone",
+        "x",
+        "y"
       ]
     },
     "XyzTiles": {
@@ -3055,6 +3155,15 @@
       "properties": {
         "unit": {
           "$ref": "#/$defs/TransferUnit"
+        },
+        "max_download_bytes": {
+          "description": "A lower terrain download cap applies with or without a job journal.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
         },
         "checkpoint_budget": {
           "anyOf": [
@@ -5474,6 +5583,18 @@
             "$ref": "#/$defs/ElevationCandidate"
           }
         },
+        "surveys": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SurveyChoice"
+          }
+        },
+        "coarser_alternative": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "excluded": {
           "type": "array",
           "items": {
@@ -5580,8 +5701,19 @@
         "native_resolution": {
           "type": "string"
         },
+        "survey": {
+          "description": "The project tile when its path, grid and metadata agree.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SurveyTile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "selected": {
-          "description": "The newest publication of its cell: what an add reads.",
+          "description": "The publication or explicit project choice an add reads.",
           "type": "boolean"
         },
         "superseded_by": {
@@ -5602,6 +5734,70 @@
         "horizontal_crs",
         "native_resolution",
         "selected"
+      ]
+    },
+    "SurveyChoice": {
+      "description": "An explicit choice in a products search. Source ids join to candidates\nfor each footprint, object length, publication and reported time period.",
+      "type": "object",
+      "properties": {
+        "project_id": {
+          "type": "string"
+        },
+        "utm_zone": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "horizontal_crs": {
+          "type": "string"
+        },
+        "vertical_reference": {
+          "type": "string"
+        },
+        "vertical_unit": {
+          "type": "string"
+        },
+        "acquired_from": {
+          "type": "string"
+        },
+        "acquired_through": {
+          "type": "string"
+        },
+        "source_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "uncovered": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "overlap_priority": {
+          "type": "string"
+        },
+        "blocker": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "project_id",
+        "utm_zone",
+        "horizontal_crs",
+        "vertical_reference",
+        "vertical_unit",
+        "acquired_from",
+        "acquired_through",
+        "source_ids",
+        "uncovered",
+        "overlap_priority"
       ]
     },
     "ExcludedProduct": {
@@ -5694,6 +5890,155 @@
         "release",
         "assets",
         "accepted"
+      ]
+    },
+    "TerrainOptionsRequest": {
+      "type": "object",
+      "properties": {
+        "area": {
+          "$ref": "#/$defs/AreaKind"
+        },
+        "max_download_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "default": null
+        },
+        "zoom": {
+          "description": "None chooses the finest Terrarium zoom within the tile and byte budgets.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "default": null
+        },
+        "bare_earth": {
+          "type": "boolean",
+          "default": false
+        },
+        "require_known_datum": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "area"
+      ]
+    },
+    "TerrainOptions": {
+      "type": "object",
+      "properties": {
+        "frozen_at_revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "max_download_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "parts": {
+          "description": "A crossing yields two separately reviewable rectangles.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GeographicBounds"
+          }
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TerrainChoice"
+          }
+        },
+        "recommended_dataset_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notice": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "frozen_at_revision",
+        "max_download_bytes",
+        "parts",
+        "choices",
+        "notice"
+      ]
+    },
+    "TerrainChoice": {
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "surface": {
+          "$ref": "#/$defs/Surface"
+        },
+        "vertical_reference": {
+          "type": "string"
+        },
+        "spacing": {
+          "type": "string"
+        },
+        "zoom": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "tiles": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "missing_cells": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "download_bytes": {
+          "$ref": "#/$defs/Estimate"
+        },
+        "eligible": {
+          "type": "boolean"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dataset_id",
+        "title",
+        "surface",
+        "vertical_reference",
+        "spacing",
+        "tiles",
+        "missing_cells",
+        "download_bytes",
+        "eligible",
+        "reasons"
       ]
     },
     "CompareRequest": {
