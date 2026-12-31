@@ -29575,8 +29575,8 @@
       "id": "terrain.scene.verify_kit",
       "version": 1,
       "domain": "terrain",
-      "kind": "inspect",
-      "summary": "Compare the artist kit contents and every file checksum to the public manifest without a source project.",
+      "kind": "action",
+      "summary": "Choose a local folder and compare the artist kit contents and every file checksum to the public manifest without a source project.",
       "arguments": [
         {
           "name": "folder",
@@ -29593,7 +29593,7 @@
       "availability": {
         "state": "host-only"
       },
-      "effect": "inspect",
+      "effect": "host_mediated",
       "prerequisites": [
         "file_read",
         "user_consent"
