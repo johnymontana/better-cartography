@@ -29,6 +29,35 @@ chip = tiff(12, 12, codes, [step, step, 0], [0, 0, 0, -105 - 6 * step, 40 + 6 * 
 Path(sys.argv[1]).write_bytes(chip)
 PY
 
+# Only the public metadata for the recorded Boulder item enters the app.
+python3 - "$root/landsat-review.json" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+item = json.loads(Path("../testdata/landsat/boulder.json").read_text())
+properties = item["properties"]
+if item["collection"] != "landsat-c2-l2" or not all(
+    asset.get("storage:requester_pays") is True and asset["href"].startswith("s3://usgs-landsat/")
+    for asset in item["assets"].values()
+):
+    sys.exit("Expected a recorded Requester Pays scene")
+west, south, east, north = item["bbox"]
+if not (west <= -105.3 < -105.28 <= east and south <= 40 < 40.02 <= north):
+    sys.exit("Expected Boulder inside the scene bounds")
+candidate = {
+    "item_id": item["id"], "collection": item["collection"], "datetime": properties["datetime"],
+    "cloud_cover": properties["eo:cloud_cover"], "covers_area": True, "epsg": properties["proj:epsg"],
+    "landsat": {"platform": properties["platform"], "level": properties["landsat:correction"],
+                "processed": properties["landsat:product_generated"],
+                "product_id": item["assets"]["red"]["href"].split("/")[-2],
+                "footprint": item["geometry"]["coordinates"][0]},
+}
+Path(sys.argv[1]).write_text(json.dumps({
+    "dataset_id": "stac.landsat-c2-l2-4f81f7d4", "requests": 0, "candidates": [candidate],
+}))
+PY
+
 cp ../testdata/overture-district.json "$root/overture-district.json"
 # Seed one public, immutable source without accessing any user cache.
 name=ne_110m_rivers_lake_centerlines.geojson
@@ -185,6 +214,8 @@ if (summary.get("result") != "Passed" or summary.get("passedTests") != 37
 def require_capture(filename):
     if not (evidence / filename).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {filename}")
+
+require_capture("catalog-landsat-review.png")
 
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
              "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-places", "catalog-connections", "catalog-terrain",

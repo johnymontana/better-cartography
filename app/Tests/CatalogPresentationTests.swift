@@ -34,6 +34,85 @@ struct CatalogPresentationTests {
         return host
     }
 
+    /// Replay the Swift presentation of the two Collection 1 review fixtures
+    /// in stac_imagery/review.rs. No test evidence enters the engine cache.
+    @Test func collectionOneMaskAndStyledPreviewRenderOffline() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let engine = document.engine
+        let before = engine.revision()
+        let id = "stac.sentinel-2-c1-l2a-a7f9cdcd"
+        let july = "2026-07-01T00:00:00Z/2026-07-31T23:59:59Z"
+        let metadata = #"""
+        {"dataset_id":"\#(id)","search_id":"July","requests":2,"candidates":[
+          {"item_id":"earlier","datetime":"2026-07-02T12:00:00Z","cloud_cover":2,
+           "assets":[{"key":"scl","role":"info","href":"https://example.invalid/earlier/SCL.tif"}]},
+          {"item_id":"later","datetime":"2026-07-22T12:00:00Z","cloud_cover":78,
+           "assets":[{"key":"scl","role":"info","href":"https://example.invalid/later/SCL.tif"}]},
+          {"item_id":"missing","cloud_cover":0}]}
+        """#
+        let client = RecordingCatalogClient(engine: engine, sceneReply: metadata)
+        let launcher = RecordingLauncher()
+        let model = CatalogSearchModel(document: document, client: client, launcher: launcher)
+        model.select(id)
+        model.chooseTypedBounds(.init(west: -105.3, south: 40, east: -105.28, north: 40.02))
+        await model.settle()
+        model.setSceneDates(july)
+        await model.settle()
+        model.findScenes()
+        await model.settle()
+        let search = try #require(model.sceneSearch)
+        #expect(search.candidates.allSatisfy { $0.coverage == nil })
+        let token = try #require(search.searchId)
+        func read(_ item: String, _ purpose: CatalogScenePurpose, _ fields: String) throws -> CatalogSceneReadResult {
+            let request = CatalogSceneRead(searchId: token, itemId: item, purpose: purpose, area: model.areaKind)
+            let text = #"{"request":\#(try CatalogJSON.encodeText(request)),"bytes_read":32,\#(fields)}"#
+            let reply = try CatalogJSON.decode(CatalogSceneReadResult.self, from: text)
+            #expect(reply.request == request)
+            return reply
+        }
+        var earlier = try #require(search.candidates.first { $0.itemId == "earlier" })
+        var later = try #require(search.candidates.first { $0.itemId == "later" })
+        let missing = try #require(search.candidates.first { $0.itemId == "missing" })
+        earlier.coverage = try read(earlier.itemId, .mask,
+            #""coverage":{"observed":4,"inside":4,"clear":1,"clear_percent":25}"#).coverage
+        later.coverage = try read(later.itemId, .mask,
+            #""coverage":{"observed":4,"inside":4,"clear":3,"clear_percent":75}"#).coverage
+        let rows = [earlier, later, missing]
+        #expect(rows.map { $0.coverage?.clearPercent } == [25, 75, nil])
+        // The two RGBA samples from sentinel_c1_preview_uses_export_scaling_before_stretch.
+        let preview = try read(later.itemId, .preview, #"""
+        "preview_png":"iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAD0lEQVR4nGMIZVj1nwEIAAuoAf9S7KHMAAAAAElFTkSuQmCC",
+        "band_ranges":[[0.1,0.1],[0,0],[0.2,0.2]]
+        """#)
+        let png = try #require(preview.previewPng)
+        let bytes = try #require(Data(base64Encoded: png))
+        let image = try #require(NSBitmapImageRep(data: bytes))
+        #expect(image.pixelsWide == 2 && image.pixelsHigh == 1)
+        #expect(preview.bandRanges == [[0.1, 0.1], [0, 0], [0.2, 0.2]])
+        func review(_ result: CatalogSceneReadResult?) -> some View {
+            VStack(alignment: .leading) {
+                ForEach(rows) { row in
+                    CatalogSceneRow(candidate: row, position: nil, toggle: {})
+                    CatalogSceneActions(candidate: row, preview: row.itemId == result?.request.itemId ? result : nil,
+                                        request: { _ in Issue.record("Unexpected pixel read") }, use: {})
+                }
+            }
+        }
+        let masks = try render(review(nil), width: 420, name: "sentinel-mask-fixture")
+        let styled = try render(review(preview), width: 420, name: "sentinel-rgb-fixture")
+        #expect(styled.bounds.height > masks.bounds.height)
+        #expect(!model.canAdd && model.scenePreviews.isEmpty)
+        model.setStretch(.fixed(min: 0, max: 0.3))
+        model.setScenes([later.itemId])
+        await model.settle()
+        let imagery = try #require(model.plan?.serviceOptions?.imagery)
+        #expect(imagery.datetime == july && imagery.scenes == [later.itemId])
+        #expect(imagery.stretch == .fixed(min: 0, max: 0.3))
+        #expect(try engine.catalogSceneEvidence(offset: 0).contains(#""scenes":[]"#))
+        #expect(launcher.planIds.isEmpty && engine.jobList().isEmpty && engine.revision() == before)
+    }
+
     @Test func areaAndTransferActionsWrapBesideTheInspector() async throws {
         _ = NSApplication.shared
         let document = MapDocument()
