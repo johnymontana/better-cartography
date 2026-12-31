@@ -30,7 +30,7 @@ struct LetteringPoint: Equatable {
             if let source, Self.display(source) == field { return source }
             return LayoutFrameRecord.parseCoordinate(field)
         }
-        guard let x = coordinate(self.x, source: original?.x), let y = coordinate(self.y, source: original?.y) else { return nil }
+        guard let x = coordinate(self.x, source: original.map { Double($0.x) }), let y = coordinate(self.y, source: original.map { Double($0.y) }) else { return nil }
         return CGPoint(x: x, y: y)
     }
 

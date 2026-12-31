@@ -107,7 +107,7 @@ fn full_size_print_tile_crossing_matches_dense_depth_color_and_marker() {
         let mut dense =
             resolve_scene_tile(reference, cam, FILM, [x - 16, y - 16, 32, 32], || false).unwrap();
         dense
-            .draw_features(reference, &features, &|| false)
+            .draw_features(reference, &features, None, &|| false)
             .unwrap();
         if cam.depression_deg == 90. {
             assert_eq!(&dense.rgba[(15 * 32 + 15) * 4..][..4], &[231, 23, 8, 255]);
