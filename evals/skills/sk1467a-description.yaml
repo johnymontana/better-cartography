@@ -17,6 +17,7 @@
   "expected": {
     "outcome": "completed",
     "read_only": true,
+    "read_only_turns": [3],
     "require_finish": false,
     "required_skill_reads": [
       {"turn_index":3,"identity":{"id":"map-description","version":"1","sha256":"01913de0f0d715a7bd4553e7096d8f74c70cec8e1eb09f7ab8f8617a9e726f9f"},"require_delivery":true}
