@@ -185,6 +185,7 @@ final class AgentChatModel {
     private(set) var loadingHistory = false
     private(set) var selectedCapabilityScopeName: String?
     private(set) var retainedConstraints = false
+    private(set) var imageReview: AgentImageReview?
     private(set) var spatialReview: SpatialReview?
     private var spatialSelection = false
     private(set) var projectionReview: AgentProjectionReview?
@@ -491,7 +492,13 @@ final class AgentChatModel {
                     invalidate()
                     return
                 }
-                if step != nil, conversation != workflow?.origin.conversationID {
+                if case .mapImage = step {
+                    guard conversation == imageReview?.conversation else {
+                        prepared.stop()
+                        invalidate()
+                        return
+                    }
+                } else if step != nil, conversation != workflow?.origin.conversationID {
                     prepared.stop()
                     invalidate()
                     return
@@ -628,6 +635,11 @@ final class AgentChatModel {
                 perform { try await runner.denyApproval(message: "The page changed. Review it again before exporting.") }
                 return
             }
+        }
+        if case .mapImage(let revision, _, _) = workflowStep {
+            guard currentRunID == approval.key.runID, approval.expectedRevision == revision,
+                  workflowStep?.admits(approval.operationID, arguments: approval.arguments.jsonText, revision: revision) == true else { return }
+            approvedExport = approval.key
         }
         if case .png(_, let path) = workflowStep {
             guard approval.key.runID == workflow?.runID, approval.operationID == "export.raster.run",
@@ -1269,6 +1281,19 @@ extension AgentChatModel {
         return WorkflowData.Request(human) == nil
     }
 
+    func canReviewImage(_ review: AgentImageReview) -> Bool {
+        canResume && !retainedConstraints && fullCapabilityScope && backend.capabilityScope.isFull &&
+            backend.incarnation == boundIncarnation && backend.documentID == boundDocumentID &&
+            review.request.id == currentRunID && imageReview === review && conversationID == review.conversation
+    }
+
+    func startImage(_ review: AgentImageReview, operation: String, arguments: JSONValue) {
+        guard canReviewImage(review), review.submitted, backend.capabilityScope.allows(operation) else { return }
+        let step = WorkflowRunStep.mapImage(revision: review.request.revision, operation: operation, arguments: arguments)
+        let goal = "Request \(operation) once with these exact arguments. Stop if denied. " + arguments.jsonText
+        beginAction(goal: goal, recovery: nil, attachSelection: false, step: step)
+    }
+
     func canReviewProjection(_ review: AgentProjectionReview) -> Bool {
         canResume && !retainedConstraints && fullCapabilityScope && backend.capabilityScope.isFull &&
             backend.incarnation == boundIncarnation && backend.documentID == boundDocumentID &&
@@ -1282,6 +1307,7 @@ extension AgentChatModel {
     }
 
     private func clearWorkflow() {
+        imageReview = nil
         projectionReview = nil
         importReview = nil
         areaQuestion = nil
@@ -1295,6 +1321,10 @@ extension AgentChatModel {
 
     private func finishWorkflowRun(_ summary: AgentRunSummary, runID: UUID) {
         defer { workflowStep = nil; approvedExport = nil }
+        if let step = workflowStep, case .mapImage = step {
+            imageReview?.settle(summary, run: runID, approved: approvedExport, step: step)
+            return
+        }
         if stopping, workflow?.phase == .exporting {
             for job in summary.jobs { workflow?.observeExport(job) }
             if workflow?.phase == .exporting {
@@ -1313,6 +1343,10 @@ extension AgentChatModel {
             if !transitioning, fullCapabilityScope, !retainedConstraints,
                proposalRequests[runID]?.human == summary.goal, let request = ProjectionAdvice(summary: summary, run: runID) {
                 projectionReview = AgentProjectionReview(request)
+            }
+            if !transitioning, fullCapabilityScope, !retainedConstraints,
+               proposalRequests[runID]?.human == summary.goal, let request = GuidedMapExport(summary: summary, run: runID) {
+                imageReview = AgentImageReview(request, conversation: conversationID)
             }
             if summary.catalogPlan != nil {
                 guard let result = summary.toolCompletions.compactMap({ CatalogPlanProposal.decode($0) }).last,

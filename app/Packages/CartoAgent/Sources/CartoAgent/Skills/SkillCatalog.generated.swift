@@ -23,14 +23,14 @@ extension SkillCatalog {
             inspectionTools: ["layer.tree.list", "layer.style.get", "style.simple.get", "label.simple.get", "label.override.list", "style.thematic.list"],
             scope: .full),
         Entry(
-            identity: SkillIdentity(id: "export", version: "1",
-                sha256: "96156c6bcb9efbd6f245955dcffc3b7d8d05ed062e3039f1ad132a1e8bbd4a58"),
+            identity: SkillIdentity(id: "export", version: "2",
+                sha256: "18a9e7fe8132b556ed8eb274a06ac5397ad824f0f21be8bd9f95c81f1fe4d810"),
             purpose: "Export the map view or a specified map extent as a raster image or SVG.",
-            positiveRequests: ["Export this view as PNG.", "Save all the map data as a vector drawing."],
+            positiveRequests: ["Export this view as PNG.", "Save what I see as an 800 × 1000 PNG.", "Save all the map data as a vector drawing."],
             contrastingRequests: ["Save my project.", "Print the layout as a PDF."],
             inputRoles: ["map", "output-destination"],
             outputRoles: ["raster-map", "svg-map"],
-            inspectionTools: ["view.extent.get", "view.data_extent.get", "export.terrain.check", "job.registry.list"],
+            inspectionTools: ["export.terrain.check", "view.extent.get", "view.data_extent.get", "job.registry.list"],
             scope: .full),
         Entry(
             identity: SkillIdentity(id: "catalog-plans", version: "8",

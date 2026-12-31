@@ -96,6 +96,10 @@ Run this separately from other Xcode builds in the same worktree.
   terrain layer removed. Capture `visitor-plan.png` and
   `visitor-plan-needs-elevation.png`. Verify that only the copy needs
   elevation and that neither plan edits the document.
+- Zoom a disposable sample and ask to save the visible view as an 800 × 1000
+  PNG. Capture `visible-map-export.png`. Cancel and deny replacement first,
+  then approve the visible and all-data jobs. Compare both images, relief
+  tones and the unchanged map, revision and Undo history.
 - Open the Iceland study polygon. Ask which projection fits Iceland and choose
   **Compare areas**. Capture `iceland-area-comparison.png`. Apply the equal-area
   display, check the feature measurement and source CRS, then Undo.

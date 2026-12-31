@@ -68,6 +68,9 @@ struct AgentChatPanel: View {
             if returnToAsk == nil, let review = model.displayedWorkflow, !model.busy {
                 MapWorkflowReviewView(review: review, model: model, document: document).id(review.id)
             }
+            if let review = model.imageReview, !model.busy {
+                AgentImageReviewView(review: review, document: document, chat: model)
+            }
             if let review = model.projectionReview, !model.busy {
                 AgentProjectionReviewView(review: review, chat: model, document: document)
             }

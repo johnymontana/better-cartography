@@ -49,11 +49,16 @@ public struct ToolBridge: Sendable {
         // The latched overlap route has fixed engine-enforced tools; the whole
         // style skill would push its 4096-token request over budget (#47).
         guard let skillState, !turn.requiresLabelOverlap else { return }
+        // The export handoff already delivered the playbook. This run
+        // submits only the exact reviewed request for ordinary approval.
+        if case .mapImage = turn.workflowStep { return }
         if turn.requiresCatalogRights || turn.requiresCatalogPlan { skillState.request("catalog-plans"); return }
         switch SkillDiscovery.choose(trustedGoal, focus: focus) {
         case .playbook(let id):
             skillState.request(id)
-            if skillState.pendingID == id, id == "projection-selection", ProjectionAdvice.isAdvice(trustedGoal) {
+            if skillState.pendingID == id, turn.workflowStep == nil,
+               (id == "projection-selection" && ProjectionAdvice.isAdvice(trustedGoal)) ||
+               (id == "export" && GuidedMapExport.intent(trustedGoal) != nil) {
                 turn.requireInspectionOnly()
             }
             if skillState.pendingID == id, GuidedImport.Kind(rawValue: id) != nil { turn.requireImportReview() }

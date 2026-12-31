@@ -5,6 +5,7 @@ import FoundationModels
 import MetalKit
 import PDFKit
 import SwiftUI
+import Synchronization
 import XCTest
 @testable import BetterCartography
 
@@ -490,6 +491,7 @@ struct Journey {
         // Wait for the resized terrain preview before allocating export tiles.
         try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
         try await reviewBrief(reopened)
+        try await reviewImageExport()
         try await reviewDisplayProjection()
         try await reviewLocalIntake()
         try await reviewElevation()
@@ -1401,13 +1403,14 @@ struct Journey {
         return (chat, window)
     }
 
-    func prepareReview(_ document: MapDocument, goal: String, script: [FakeTurn]) async throws -> (AgentChatModel, NSWindow) {
+    func prepareReview(_ document: MapDocument, goal: String, script: [FakeTurn],
+                       resolve: FakeToolArgumentsResolver? = nil) async throws -> (AgentChatModel, NSWindow) {
         let engine = document.engine
         let library = try BundledAgentSkills.load(manifest: CapabilityManifest(json: engine.capabilitiesJson()))
         let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "smoke/local", revision: "pinned"),
                                      runtime: "fake", weightsBytes: 0)
         let provider = FakeModelProvider(model: FakeLanguageModel(script: script,
-            capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
+            capabilities: [.toolCalling, .guidedGeneration], resolveToolArguments: resolve), identity: identity)
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
                                               thermal: FakeThermalStateSource())
         let backend = NativeAgentChatBackend(document: document, coordinator: coordinator, prepareProfile: { resources in
@@ -1461,6 +1464,102 @@ struct Journey {
         try await Task.sleep(for: .milliseconds(350))
         try capture(window, "terrain-intake-result")
         try log("Reviewed an elevation GeoTIFF in feet and verified the managed grid and source.")
+    }
+
+    func reviewImageExport() async throws {
+        let document = try await BundledSampleLoader.makeDocument()
+        defer { document.close() }
+        let engine = document.engine
+        let data = try XCTUnwrap(engine.dataExtent())
+        let dx = (data.maxX - data.minX) * 0.35, dy = (data.maxY - data.minY) * 0.35
+        try engine.setViewExtent(extent: .init(minX: data.minX + dx, minY: data.minY + dy,
+                                               maxX: data.maxX - dx, maxY: data.maxY - dy))
+        document.state.refresh(from: engine)
+        let before = try engine.projectJson(), revision = engine.revision(), undo = document.undoManager?.undoActionName
+        let goal = "Save what I see as an 800 × 1000 PNG"
+        let reviewTurns: [FakeTurn] = [
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"export"}"#)]),
+            .init(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"output","reason":"export.terrain.check"}"#)]),
+            .init(steps: [.toolCall(name: "export_terrain_check", argumentsJSON: "{}")]),
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Check the view and terrain before choosing the PNG destination.","outcome":"done"}"#)]),
+            .init(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"output","reason":"export.raster.run"}"#)]),
+            .init(steps: [.toolCall(name: "export_raster_run", argumentsJSON: "{}")])
+        ]
+        let finish = FakeTurn(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Check the job receipt.","outcome":"done"}"#)])
+        let arguments = Mutex("{}")
+        let (chat, window) = try await prepareReview(document, goal: goal,
+            script: reviewTurns + reviewTurns + [finish] + reviewTurns + [finish], resolve: { tool, other in
+                tool == "export_raster_run" ? arguments.withLock { $0 } : other
+            })
+        let url = root.appending(path: "Reviewed.png")
+        let original = Data("Do not replace without approval.".utf8)
+        try original.write(to: url)
+        var exports: [Data] = []
+        for index in 0...2 {
+            if index > 0 {
+                chat.composer = index == 1 ? goal : "Export all data as an 800 × 1000 PNG"
+                chat.submitComposer()
+                try await wait("Fresh export review") { !chat.busy }
+            }
+            let card = try XCTUnwrap(chat.imageReview, chat.unavailable ?? chat.activity)
+            XCTAssertEqual(card.draft.mode, index == 2 ? .all : .view)
+            await card.prepare(document: document, chat: chat)
+            let checked = try XCTUnwrap(card.prepared, card.message ?? "Missing export plan")
+            XCTAssertFalse(checked.terrain.isEmpty)
+            XCTAssertEqual((checked.fit.maxX - checked.fit.minX) / (checked.fit.maxY - checked.fit.minY), 0.8, accuracy: 0.00001)
+            if index < 2 {
+                XCTAssertLessThan(checked.source.maxX - checked.source.minX, data.maxX - data.minX)
+                let view = engine.viewExtent()
+                XCTAssertLessThanOrEqual(checked.source.minX, view.minX + 0.00001)
+                XCTAssertGreaterThanOrEqual(checked.source.maxY, view.maxY - 0.00001)
+            } else {
+                XCTAssertEqual(checked.source.minX, data.minX, accuracy: 0.00001)
+            }
+            if index == 0 {
+                card.destination(nil, document: document, chat: chat)
+                XCTAssertFalse(card.submitted)
+                XCTAssertEqual(try Data(contentsOf: url), original)
+            }
+            if index == 1 {
+                try await Task.sleep(for: .milliseconds(350))
+                try capture(window, "visible-map-export")
+            }
+            let target = index == 2 ? root.appending(path: "AllLayers.png") : url
+            let args = try XCTUnwrap(card.arguments(target))
+            arguments.withLock { $0 = args.jsonText }
+            card.destination(target, document: document, chat: chat)
+            try await wait("Exact export approval") { chat.approval != nil || !chat.busy }
+            let approval = try XCTUnwrap(chat.approval, chat.unavailable ?? chat.activity)
+            XCTAssertEqual(approval.arguments.jsonText, args.jsonText)
+            if index == 0 { chat.deny() } else { chat.allow() }
+            try await wait("Terminal export receipt", timeout: .seconds(300)) { !chat.busy }
+            if index == 0 {
+                XCTAssertEqual(try Data(contentsOf: url), original)
+                XCTAssertNil(card.jobID)
+                continue
+            }
+            let job = try XCTUnwrap(card.jobID, card.message ?? "No job")
+            XCTAssertEqual(engine.jobRecord(jobId: job)?.state, .completed)
+            let bytes = try Data(contentsOf: target)
+            let image = try XCTUnwrap(NSBitmapImageRep(data: bytes))
+            XCTAssertEqual(image.pixelsWide, 800)
+            XCTAssertEqual(image.pixelsHigh, 1000)
+            var colors = Set<Int>()
+            for y in stride(from: 0, to: 1000, by: 20) {
+                for x in stride(from: 0, to: 800, by: 20) {
+                    if let color = image.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) {
+                        colors.insert(Int(color.redComponent * 255))
+                    }
+                }
+            }
+            XCTAssertGreaterThan(colors.count, 16, "Expected varied relief tones")
+            exports.append(bytes)
+        }
+        XCTAssertFalse(exports[0] == exports[1])
+        XCTAssertEqual(try engine.projectJson(), before)
+        XCTAssertEqual(engine.revision(), revision)
+        XCTAssertEqual(document.undoManager?.undoActionName, undo)
+        try log("Declined a replacement, then approved distinct visible and all-data 800 × 1000 PNG jobs with relief.")
     }
 
     func reviewDisplayProjection() async throws {

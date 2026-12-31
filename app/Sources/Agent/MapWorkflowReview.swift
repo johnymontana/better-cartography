@@ -222,6 +222,7 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable, Codable {
             }
             designProposalID = record.operationID
             phase = .waitingForApply
+        case .mapImage: return // Standalone export has its own receipt, outside this plan.
         case .png(_, let path):
             // An export is inline. Its real receipt includes the final registry
             // record, even if the job event relay has not caught up yet.

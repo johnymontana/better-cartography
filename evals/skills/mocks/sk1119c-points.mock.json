@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "export"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "export.terrain.check"}}],
+    [{"tool": "export_terrain_check", "arguments": {}}],
+    [
+      {"tool": "ask_user", "arguments": {"question": "Do you want an SVG sized in points or a raster sized in pixels?", "options": ["SVG points", "PNG pixels"]}}
+    ]
+  ]
+}
