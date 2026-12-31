@@ -18,7 +18,7 @@ use std::{
 };
 
 mod folder;
-pub(crate) mod kit;
+pub mod kit;
 mod recovery;
 pub(super) use folder::PrivateOutput;
 pub(super) use recovery::directory as stage_directory;
