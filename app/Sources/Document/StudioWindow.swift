@@ -34,16 +34,20 @@ final class StudioPresentation {
     var restoreOverlay: MapShellOverlay?
     var restoreLayout = false
     weak var restoreFocus: NSView?
-    var taskOrigin: (layout: Bool, mode: StudioMode)?
+    var taskOrigin: (workspace: MapWorkspace, mode: StudioMode)?
     weak var item: NSToolbarItem?
     let segments = NSSegmentedControl(labels: StudioMode.allCases.map(\.title), trackingMode: .selectOne,
                                        target: nil, action: nil)
     let popup = NSPopUpButton(frame: .zero, pullsDown: true)
 
-    func updateToolbar(width: CGFloat, task: Bool) {
+    func updateToolbar(width: CGFloat, task: Bool, scene: Bool = false) {
         guard let item else { return }
         let compact = width < MapShellLayout.inspectorCollapseWidth
         let desired: NSView = compact ? popup : segments
+        for choice in StudioMode.allCases where choice != .workbench {
+            segments.setEnabled(!scene, forSegment: choice.rawValue)
+            popup.menu?.item(withTag: choice.rawValue)?.isEnabled = !scene
+        }
         segments.selectedSegment = task ? -1 : mode.rawValue
         let title = task ? "Studio" : mode.title
         if popup.title != title {
@@ -83,6 +87,30 @@ extension MapWindowController {
         return item
     }
 
+    var isSceneVisible: Bool { catalogWorkspace?.mapCenter?.workspace == .scenes }
+    var targetsScene: Bool {
+        isSceneVisible || ((isCatalogVisible || isProcessingVisible) && studio.taskOrigin?.workspace == .scenes)
+    }
+
+    @IBAction func toggleScenes(_ sender: Any?) {
+        if isSceneVisible { showMap() } else { showScenes() }
+    }
+
+    func showScenes() {
+        guard !isSceneVisible, let sceneModel, let center = catalogWorkspace?.mapCenter,
+              canChangeStudioPresentation() else { return }
+        if isCatalogVisible || isProcessingVisible { showMap() }
+        guard !isCatalogVisible, !isProcessingVisible, switchStudio(to: .workbench),
+              !isLayoutVisible || leaveLayout() else { return }
+        clearRefusal()
+        preparePanelFocusMove()
+        setOverlay(nil)
+        composerPresentation.hide()
+        center.show(.scenes)
+        sceneModel.activate()
+        applyShellLayout()
+    }
+
     @IBAction func chooseStudioMode(_ sender: Any?) {
         let tag = (sender as? NSSegmentedControl)?.selectedSegment ?? (sender as? NSMenuItem)?.tag
         guard let tag, let choice = StudioMode(rawValue: tag) else { return }
@@ -113,14 +141,21 @@ extension MapWindowController {
     func switchStudio(to destination: StudioMode) -> Bool {
         defer { updateStudioTools() }
         let task = isCatalogVisible || isProcessingVisible
+        // S01 supplies only a summary. Never let a scene shortcut reach
+        // the parked map's Drawing Board or Proof Room.
+        guard !targetsScene || destination == .workbench else { return false }
         if !task && studio.mode == destination { return true }
         guard canChangeStudioPresentation(), let model = layoutWorkspace?.model,
               let center = catalogWorkspace?.mapCenter else { return false }
         if task {
-            let layout = studio.taskOrigin?.layout == true && isLayoutAvailable
+            let origin = studio.taskOrigin?.workspace
             showMap()
             guard !isCatalogVisible && !isProcessingVisible else { return false }
-            if layout { showLayout() }
+            if origin == .scenes {
+                showScenes()
+                return isSceneVisible
+            }
+            if origin == .layout && isLayoutAvailable { showLayout() }
         }
         clearRefusal()
         let old = studio.mode
@@ -190,9 +225,11 @@ extension MapWindowController {
     /// target until a deliberate choice of Map, Layout or a Studio mode.
     func prepareStudioTask() -> Bool {
         if isProcessingVisible || isCatalogVisible { return canChangeStudioPresentation() }
-        let origin = (isLayoutVisible, studio.mode)
+        guard let origin = catalogWorkspace?.mapCenter?.workspace else { return false }
+        let mode = studio.mode
         guard canChangeStudioPresentation(), switchStudio(to: .workbench) else { return false }
-        studio.taskOrigin = origin
+        if isSceneVisible { showMap() }
+        studio.taskOrigin = (origin, mode)
         return true
     }
 

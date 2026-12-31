@@ -667,9 +667,40 @@ impl NativeElevationProvider {
             _worker_staging: worker_staging,
         })
     }
+    /// Return original, decoded metre samples in row order, before optional
+    /// void filling or retouch. Width and height count samples, while x and y
+    /// are indices on the original grid. Striding skips centres without
+    /// changing the sampling footprint or reading a full-resolution mosaic.
+    pub fn read_original_samples(
+        &mut self,
+        window: GridWindow,
+        stride: u32,
+        control: &TerrainReadControl,
+    ) -> Result<impl ExactSizeIterator<Item = Option<f32>> + use<>> {
+        if !self.control.same_job(control) || stride == 0 {
+            return Err(invalid(
+                "original elevation requires its registered control and positive stride",
+            ));
+        }
+        let tile = self.unfilled_lattice(window, stride, control)?;
+        Ok((0..tile.valid.len()).map(move |i| {
+            let TerrainValues::Elevation(values) = &tile.values else {
+                unreachable!("unfilled lattice contains elevation only")
+            };
+            tile.valid[i].then_some(values[i])
+        }))
+    }
     fn unfilled(
         &mut self,
         window: GridWindow,
+        control: &TerrainReadControl,
+    ) -> Result<BudgetedTerrainTile> {
+        self.unfilled_lattice(window, 1, control)
+    }
+    fn unfilled_lattice(
+        &mut self,
+        window: GridWindow,
+        stride: u32,
         control: &TerrainReadControl,
     ) -> Result<BudgetedTerrainTile> {
         control.check_cancelled()?;
@@ -701,12 +732,20 @@ impl NativeElevationProvider {
                 control.check_cancelled()?;
                 let y = window
                     .y
-                    .checked_add(i64::from(row))
+                    .checked_add(
+                        i64::from(row)
+                            .checked_mul(i64::from(stride))
+                            .ok_or_else(|| invalid("terrain row overflow"))?,
+                    )
                     .ok_or_else(|| invalid("terrain row overflow"))?;
                 for col in 0..window.width {
                     let x = window
                         .x
-                        .checked_add(i64::from(col))
+                        .checked_add(
+                            i64::from(col)
+                                .checked_mul(i64::from(stride))
+                                .ok_or_else(|| invalid("terrain column overflow"))?,
+                        )
                         .ok_or_else(|| invalid("terrain column overflow"))?;
                     if x < 0 || y < 0 || x as u64 >= grid.width || y as u64 >= grid.height {
                         continue;

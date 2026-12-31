@@ -11,7 +11,7 @@ the same definitions the engine uses:
 | `ArtGradientStop.swatch` | Optional global sRGB swatch ID. Version 19 is required only while a stop follows a swatch. Its saved color must match the swatch. Unlinked stops retain their previous reader requirements (#880). |
 | `coverage.schema.json` | Named polygon [scale representations](../docs/scale-representations.md), coverage checks and review receipts (#448) |
 | `editable.schema.json` | Geographic edit operations, review receipts, lineage and [source comparisons](../docs/geographic-editing.md) (#446) |
-| `project.schema.json` | `project.json` in a `.bcarto` package |
+| `project.schema.json` | `project.json` in a `.bcarto` package. 3D scenes without saved views require reader version 32. A saved view registry requires reader version 33. It stores orthographic camera parameters in grid metres and degrees, crop and color visibility, plus the original pose for restoration. Projects without scenes omit the registry and retain their existing reader requirements. Scene appearance overrides require reader 34. Ordered scene feature bindings require reader 35. Publishing profiles require reader 36. Reviewed fingerprints exclude output locations and build history. Scene crops use metres in the bound terrain grid, independent of the map projection and any page. |
 | `style.schema.json` | a vector layer's style, as `carto style get|set` reads and writes it |
 | `preset.schema.json` | a style preset file, `engine/crates/carto-core/assets/presets/*.json` |
 | `capabilities.json` | the capability manifest (#321, [ADR 0012](../docs/adr/0012-capability-registry-and-operation-contract.md)): every app operation with its stable id, arguments, units, availability, effect class and bindings |

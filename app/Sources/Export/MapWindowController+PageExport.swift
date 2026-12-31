@@ -11,13 +11,13 @@ import SwiftUI
 extension MapWindowController {
     /// Where File › Export… goes: the page export sheet while the Layout
     /// workspace is shown, the map's export sheet otherwise.
-    enum FileExportRoute { case map, pages }
+    enum FileExportRoute { case map, pages, unavailable }
 
     private var exportingPages: Bool {
         if let proof = studio.review { return proof.layoutAvailable && proof.pageID != nil }
         return isLayoutVisible
     }
-    var fileExportRoute: FileExportRoute { exportingPages ? .pages : .map }
+    var fileExportRoute: FileExportRoute { targetsScene ? .unavailable : exportingPages ? .pages : .map }
 
     /// Enabled while the Layout workspace shows a document with pages.
     var canExportPages: Bool { exportingPages && layoutWorkspace?.model.pages.isEmpty == false }
@@ -65,6 +65,7 @@ extension MapWindowController {
     /// otherwise (`MapDocument.exportMap`, unchanged).
     @IBAction func exportMap(_ sender: Any?) {
         switch fileExportRoute {
+        case .unavailable: return
         case .pages: exportPages(sender)
         case .map: (inspector?.document ?? document as? MapDocument)?.exportMap(sender)
         }
@@ -74,6 +75,7 @@ extension MapWindowController {
     /// `MapDocument.validateMenuItem`).
     var canExportMapOrPages: Bool {
         switch fileExportRoute {
+        case .unavailable: return false
         case .pages: return canExportPages
         case .map: return (inspector?.document ?? document as? MapDocument)?.state.layers.isEmpty == false
         }

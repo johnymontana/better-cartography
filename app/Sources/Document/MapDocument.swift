@@ -954,6 +954,18 @@ class MapDocument: DraftAwareDocument {
     /// preset matches); enables Export… and Copy as SVG only with layers to
     /// draw.
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        // Map-only commands can reach the document directly, bypassing
+        // window validation. Never apply them to a parked map from Scenes.
+        if (windowForSheet?.windowController as? MapWindowController)?.isSceneVisible == true,
+           let action = menuItem.action,
+           [#selector(chooseProjection(_:)), #selector(setProjection(_:)),
+            #selector(copyAsSVG(_:)), #selector(exportMap(_:)), #selector(exportGPX(_:)),
+            #selector(exportGeographicData(_:)), #selector(showMeasurementInspector(_:)),
+            #selector(showThematicInspector(_:)), #selector(showScaleRepresentations(_:)),
+            #selector(showVisibilitySettings(_:)), #selector(generateContours(_:)),
+            #selector(generateTerrainClasses(_:))].contains(action) {
+            return false
+        }
         if menuItem.action == #selector(copyAsSVG(_:)) {
             return !state.layers.isEmpty && copySVGTask == nil
         }

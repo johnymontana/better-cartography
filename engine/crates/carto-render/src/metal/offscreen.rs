@@ -144,7 +144,9 @@ impl Offscreen {
 
     /// Fallible readback, retaining texture/buffer owners until actual GPU
     /// completion. Cancellation may discard the result, never those owners early.
-    pub fn try_read_png(&self, texture: &Texture) -> Result<Vec<u8>, crate::RenderError> {
+    /// The result is premultiplied RGBA8 (identical to straight RGBA for
+    /// a surface with binary alpha and transparent black in uncovered pixels).
+    pub fn try_read_rgba(&self, texture: &Texture) -> Result<Vec<u8>, crate::RenderError> {
         let (w, h) = (texture.width(), texture.height());
         let len = w
             .checked_mul(h)
@@ -185,6 +187,13 @@ impl Offscreen {
         for pixel in rgba.chunks_exact_mut(4) {
             pixel.swap(0, 2);
         }
+        Ok(rgba)
+    }
+
+    /// Encode an opaque canvas after fallible, completion-ordered readback.
+    pub fn try_read_png(&self, texture: &Texture) -> Result<Vec<u8>, crate::RenderError> {
+        let (w, h) = (texture.width(), texture.height());
+        let rgba = self.try_read_rgba(texture)?;
         let info = skia_safe::ImageInfo::new(
             (w as i32, h as i32),
             skia_safe::ColorType::RGBA8888,

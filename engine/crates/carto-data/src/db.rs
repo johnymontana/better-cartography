@@ -58,6 +58,17 @@ pub struct Database {
     file_owner: Option<Arc<tempfile::TempDir>>,
 }
 
+/// A private connection and directory lease. Worker SQL and extension
+/// initialization must complete before the connection can be used.
+pub struct PendingDatabase(Database);
+
+impl PendingDatabase {
+    pub fn initialize(self) -> Result<Database, DataError> {
+        Database::initialize_connection(&self.0.conn)?;
+        Ok(self.0)
+    }
+}
+
 #[derive(Clone)]
 struct ProjectCatalog {
     name: String,
@@ -274,10 +285,16 @@ impl Database {
     /// other connections committed, and have the helper macros registered:
     /// those are `TEMP`, so they belong to a connection.
     pub fn try_clone(&self) -> Result<Self, DataError> {
+        self.pending_clone()?.initialize()
+    }
+
+    /// Capture the connection while holding the session lock, leaving spatial
+    /// extension loading and macro registration to the worker.
+    pub fn pending_clone(&self) -> Result<PendingDatabase, DataError> {
         let conn = self.conn.try_clone()?;
-        let mut clone = Self::init_with_catalog(conn, self.id, self.project_catalog.clone())?;
+        let mut clone = Self::initialized(conn, self.id, self.project_catalog.clone());
         clone.file_owner = self.file_owner.clone();
-        Ok(clone)
+        Ok(PendingDatabase(clone))
     }
 
     /// Retain a private database directory for this connection and every worker

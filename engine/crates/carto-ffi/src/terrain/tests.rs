@@ -46,6 +46,43 @@ fn import(engine: &Engine, options: TerrainImportOptions) -> String {
     );
     layer.id
 }
+
+#[test]
+fn typed_scene_edits_keep_the_same_terrain_and_scene_through_history() {
+    let (_dir, path) = fixture();
+    let engine = Engine::new();
+    let layer = import(&engine, options(&path));
+    std::fs::remove_file(path).unwrap();
+    let initial = engine.terrain_scenes().unwrap();
+    let source = &initial.sources[0];
+    assert_eq!(source.layer_id, layer);
+    let scene = engine
+        .create_terrain_scene(
+            layer,
+            "Tetons".into(),
+            Some(source.extent),
+            Some(50_000.),
+            initial.revision,
+        )
+        .unwrap();
+    assert!(scene.source_current && !scene.uses_linked_files);
+    assert_eq!(scene.crop, source.extent);
+    assert_eq!(scene.style_scale_denominator, 50_000.);
+    let created = engine.terrain_scenes().unwrap();
+    assert!(
+        engine
+            .rename_terrain_scene(scene.scene_id.clone(), "East face".into(), created.revision)
+            .unwrap()
+    );
+    let renamed = engine.terrain_scenes().unwrap();
+    assert_eq!(renamed.scenes[0].scene_id, scene.scene_id);
+    assert_eq!(renamed.scenes[0].name, "East face");
+    engine.undo().unwrap();
+    assert_eq!(engine.terrain_scenes().unwrap().scenes, [scene]);
+    engine.redo().unwrap();
+    assert_eq!(engine.terrain_scenes().unwrap().scenes, renamed.scenes);
+}
+
 fn manifest_paths(value: &Value, paths: &mut BTreeSet<String>) {
     match value {
         Value::Object(values) => {

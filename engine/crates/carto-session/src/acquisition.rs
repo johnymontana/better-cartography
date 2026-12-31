@@ -66,7 +66,7 @@ use crate::{
     TerrainSourceOwnership, ValidationProblem, VectorImportSnapshot,
 };
 
-mod checkpoint;
+pub(crate) mod checkpoint;
 mod copernicus;
 #[cfg(test)]
 mod copernicus_tests;

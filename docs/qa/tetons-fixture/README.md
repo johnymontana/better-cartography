@@ -145,6 +145,57 @@ terrain scene source and draws the map without the relief (warning "layer “Rel
 requires a prepared terrain scene source"). `carto export` runs the shared
 terrain-aware export (#315). Filed as #512.
 
+## Save a named 3D scene without a page
+
+Open the bundled Tetons sample in Studio. If using a saved project from the
+recipe, choose **File › Duplicate** first. Studio can autosave edits, and a
+scene requires reader version 32, or 33 once you save a named view.
+
+1. Choose **View › 3D Scenes**, then **New 3D Scene…**. Select **Relief**, name the
+   scene **Tetons · East face** and keep the full grid and 1:100,000 scale.
+2. Choose **Create Scene**. In the summary, expand **Identifiers**. Rename
+   the scene, then undo and redo the rename. The scene and layer IDs should
+   stay the same.
+3. Choose **Save a Copy…**. Open the copy offline and return to **View › 3D Scenes**.
+   Check the saved name, IDs, crop in EPSG:26912 metres and
+   scale. The copy should have its own document ID and still have zero pages.
+
+The summary describes the saved composition. The existing 2D map exports
+and their golden images are unchanged. On a Mac with the sample built, run
+`scripts/studio-ui-smoke.sh --scenes` to capture the creation sheet and
+summary and check the reopened copy.
+
+For CLI testing, use a separate copy. Both edits write the named package in
+place. Read `revision` from the latest result after each edit. Use the
+document revision at the top level, distinct from a scene's revision.
+
+```sh
+carto scene list Guide.bcarto
+carto scene create Guide.bcarto --layer-id "$RELIEF_ID" --name "Tetons" --expected-revision "$REVISION"
+carto scene rename Guide.bcarto --scene-id "$SCENE_ID" --name "East face" --expected-revision "$NEW_REVISION"
+```
+
+## Save and recall two views of the Tetons
+
+1. In the 3D scene, set the camera heading to 90° and depression to 25°.
+   Choose **Save View…** and name it **Valley**. The first view becomes the
+   destination for **Reset Camera**.
+2. Change heading to 270°. Choose **Save As New View…**, name the view
+   **Opposite** and turn off **Show surface colors**. Resize the window.
+3. Select **Valley** and choose **Recall**. Check that the heading, visible
+   width in grid metres and colors match the first pose. Recall leaves the
+   document revision unchanged.
+4. Change the camera and choose **Update…**. Review the affected Reset Camera
+   destination and confirm. Undo once. **Opposite** should be unchanged.
+5. Choose **Manage › Lock View…**. Confirm that **Update…** and **Rename…**
+   are disabled. Save a copy, reopen it and recall both poses. Inspect the
+   IDs, locks, current camera settings and reset destination
+   with `carto scene view list Guide.bcarto --scene-id "$SCENE_ID"`.
+
+Use **Manage › Restore Original View…** to undo all updates to that view’s
+camera, crop and color visibility. The view name stays unchanged. A duplicate
+gets its own ID and starts its own reset history at the copied pose.
+
 ## Golden and tests
 
 - Golden: [`engine/crates/carto-render/tests/golden/tetons-relief.png`](../../../engine/crates/carto-render/tests/golden/tetons-relief.png),

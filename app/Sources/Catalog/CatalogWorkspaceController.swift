@@ -6,7 +6,7 @@ import SwiftUI
 /// window opens on the map. `layout` is offered only while
 /// `LayoutWorkspacePreference` allows it (#841, D-7).
 enum MapWorkspace: String, Sendable {
-    case map, catalog, layout, processing
+    case map, catalog, layout, processing, scenes
 }
 
 /// The Catalog workspace of one map window (#52, D4): the collections in the
@@ -154,6 +154,7 @@ final class MapSidebarController: NSViewController {
             case .catalog: "Catalog"
             case .layout: "Layout"
             case .processing: "Tools"
+            case .scenes: "3D Scenes"
             }
         }
         control.segmentCount = labels.count
@@ -198,7 +199,11 @@ final class MapCenterController: NSViewController {
     let processing: NSViewController?
     private(set) var workspace: MapWorkspace = .map
 
-    init(map: NSViewController, catalog: NSViewController, layout: NSViewController? = nil, processing: NSViewController? = nil) {
+    let scenes: NSViewController?
+
+    init(map: NSViewController, catalog: NSViewController, layout: NSViewController? = nil,
+         processing: NSViewController? = nil, scenes: NSViewController? = nil) {
+        self.scenes = scenes
         self.processing = processing
         self.map = map; self.catalog = catalog; self.layout = layout
         super.init(nibName: nil, bundle: nil)
@@ -207,7 +212,7 @@ final class MapCenterController: NSViewController {
 
     override func loadView() {
         let root = NSView()
-        for child in [map, catalog] + [layout, processing].compactMap({ $0 }) {
+        for child in [map, catalog] + [layout, processing, scenes].compactMap({ $0 }) {
             addChild(child)
             child.view.frame = root.bounds; child.view.autoresizingMask = [.width, .height]
             root.addSubview(child.view)
@@ -219,7 +224,7 @@ final class MapCenterController: NSViewController {
     func show(_ workspace: MapWorkspace) {
         self.workspace = workspace
         loadViewIfNeeded()
-        for (space, child) in [(MapWorkspace.map, map), (.catalog, catalog), (.layout, layout), (.processing, processing)] {
+        for (space, child) in [(MapWorkspace.map, map), (.catalog, catalog), (.layout, layout), (.processing, processing), (.scenes, scenes)] {
             let hidden = review != nil || workspace != space
             child?.view.isHidden = hidden
             child?.view.setAccessibilityHidden(hidden)

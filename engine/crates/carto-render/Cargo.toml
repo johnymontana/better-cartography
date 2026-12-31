@@ -56,8 +56,7 @@ objc2-metal = { version = "0.3", optional = true }
 
 [features]
 # `metal::offscreen`: render into offscreen Metal textures and read them back,
-# for `carto render --gpu`, tests, examples and benchmarks. The app passes its
-# own MTKView textures and does not need it.
+# for Studio scene previews, `carto render --gpu`, tests and benchmarks.
 offscreen = ["dep:objc2", "dep:objc2-metal"]
 
 [dev-dependencies]

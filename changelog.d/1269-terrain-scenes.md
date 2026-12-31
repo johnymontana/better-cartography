@@ -1,0 +1,1 @@
+Create and rename 3D scenes from prepared terrain in Studio or with `carto scene`. Save a copy and reopen the scene summary offline, including its crop, scale and terrain link, even in a map with no pages (#1269).
