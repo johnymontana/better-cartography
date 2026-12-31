@@ -104,7 +104,7 @@ struct TerrainLetteringCanvas: View {
         }
         if let baseline = fields.baseline.position {
             let point = g.view(baseline)
-            let size = max(10, 11 * g.scale)
+            let size = CGFloat(max(10, 11 * g.scale))
             let ascent = NSFont(name: "Helvetica", size: size)?.ascender ?? size
             let draft = editor.changed || label.id == nil || label.visibility != .clear || label.problem != nil
             if let bounds = label.boundsPt, bounds.count == 4,
