@@ -160,7 +160,9 @@ pub(crate) fn run(action: Action, events: bool) -> Result<()> {
             expected_revision,
         } => {
             let session = open_cli_session(&package)?;
-            let control = carto_session::terrain::TerrainReadControl::new(256 << 20)?;
+            let control = carto_session::terrain::TerrainReadControl::new(
+                carto_session::terrain_proof::PROOF_MEMORY_BYTES,
+            )?;
             let review = session.review_terrain_labels(&art_id, expected_revision, control)?;
             println!("{}", serde_json::to_string_pretty(&review)?);
             return Ok(());

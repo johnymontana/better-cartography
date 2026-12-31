@@ -1,0 +1,1 @@
+Inspect a high-resolution terrain draft in Proof Room. Review the full sheet, estimate physical size, or pan at one output pixel per display pixel. Studio reports reserved memory and temporary disk use, and invalidates the draft when its source changes.

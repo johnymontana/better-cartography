@@ -52,7 +52,7 @@ final class LayoutPageTerrain {
             }
         }
         do {
-            let control = try TerrainOperationControl.forSceneMaterial()
+            let control = try TerrainOperationControl.forTerrainProof()
             owner = (engine, control)
             let notices = try await withTaskCancellationHandler {
                 try await Task.detached(priority: .userInitiated) {

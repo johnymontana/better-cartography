@@ -101,22 +101,25 @@ impl super::PreparedSceneSurface {
     pub fn reserve_cache(
         self,
     ) -> Result<(Self, carto_terrain::TerrainMemoryReservation), crate::SessionError> {
-        match self.cache_grant() {
+        let grid = &self.result;
+        match super::SceneSurface::cache_grant([grid.width, grid.height], grid.features.iter()) {
             Ok(retained) => Ok((self, retained)),
             Err(error) => self.job.finish(Err(error), Vec::new(), None),
         }
     }
+}
 
-    fn cache_grant(&self) -> Result<carto_terrain::TerrainMemoryReservation, crate::SessionError> {
+impl super::SceneSurface {
+    pub(crate) fn cache_grant<'a>(
+        [width, height]: [u32; 2],
+        features: impl Iterator<Item = &'a carto_core::scene_mesh::features::FeatureOverlay>,
+    ) -> Result<carto_terrain::TerrainMemoryReservation, crate::SessionError> {
         // Allow for multipart paths, rings and vector capacity, in addition
         // to the surface and texture passes.
-        let paths: u64 = self
-            .result
-            .features
-            .iter()
+        let paths: u64 = features
             .map(|item| 256 + 128 * item.path.vertex_count() as u64)
             .sum();
-        let bytes = u64::from(self.result.width) * u64::from(self.result.height) * 25 + paths;
+        let bytes = u64::from(width) * u64::from(height) * 25 + paths;
         let budget = carto_terrain::process_terrain_budget()?;
         Ok(budget
             .control()

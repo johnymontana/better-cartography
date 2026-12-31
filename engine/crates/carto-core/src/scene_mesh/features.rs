@@ -1,6 +1,6 @@
 //! Planar objects resolved against the exact northwest–southeast triangle
 //! split used by the draft. No screen or depth data becomes a durable key.
-use super::{ResolvedSurface, SurfaceGrid};
+use super::{ResolvedSurface, SurfaceGrid, Vertex};
 use crate::{Bbox, Color, feature_override::SourcePath, scene_feature::SceneHeight};
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -81,8 +81,17 @@ impl SurfaceGrid<'_> {
         cancel: &dyn Fn() -> bool,
     ) -> Result<Vec<u8>, String> {
         self.validate()?;
+        self.validated_drape(items, cancel, 24_000_000)
+    }
+
+    pub(super) fn validated_drape(
+        &self,
+        items: &[FeatureOverlay],
+        cancel: &dyn Fn() -> bool,
+        edge_budget: usize,
+    ) -> Result<Vec<u8>, String> {
         let mut rgba = self.rgba.to_vec();
-        self.visit_areas(items, cancel, |i, item| {
+        self.visit_areas(items, cancel, edge_budget, |i, item| {
             if self.elevations_m[i].is_some() {
                 blend(&mut rgba[i * 4..][..4], item.color);
             }
@@ -99,7 +108,9 @@ impl SurfaceGrid<'_> {
     ) -> Result<Vec<u8>, String> {
         self.validate()?;
         let mut mask = vec![0; self.elevations_m.len()];
-        self.visit_areas(std::slice::from_ref(item), cancel, |i, _| mask[i] = 255)?;
+        self.visit_areas(std::slice::from_ref(item), cancel, 24_000_000, |i, _| {
+            mask[i] = 255
+        })?;
         Ok(mask)
     }
 
@@ -107,10 +118,11 @@ impl SurfaceGrid<'_> {
         &self,
         items: &[FeatureOverlay],
         cancel: &dyn Fn() -> bool,
+        mut remaining: usize,
         mut visit: impl FnMut(usize, &FeatureOverlay),
     ) -> Result<(), String> {
         let mut crossings = Vec::new();
-        let mut remaining = 24_000_000usize;
+        let mut fill_budget = 256 * 1024 * 1024_usize;
         for item in items {
             let polygons: &[Vec<Vec<[f64; 2]>>] = match &item.path {
                 SourcePath::Polygon(rings) => std::slice::from_ref(rings),
@@ -139,7 +151,11 @@ impl SurfaceGrid<'_> {
                     }
                     crossings.sort_unstable();
                     for pair in crossings.chunks_exact(2) {
-                        for x in pair[0]..pair[1].min(self.width) {
+                        let span = pair[0]..pair[1].min(self.width);
+                        fill_budget = fill_budget
+                            .checked_sub(span.len())
+                            .ok_or("Reduce the number of overlapping polygon fills.")?;
+                        for x in span {
                             let i = (y * self.width + x) as usize;
                             visit(i, item);
                         }
@@ -152,6 +168,39 @@ impl SurfaceGrid<'_> {
 }
 
 impl ResolvedSurface {
+    /// Apply the same depth and coverage test to a complete preview or a
+    /// guarded plate window. Coordinates are quantized on the global film.
+    pub(super) fn plot(&mut self, vertex: Vertex, color: Color, ground: bool, r: i32) {
+        let x = vertex.x.floor() as i32 - self.origin[0] as i32;
+        let y = vertex.y.floor() as i32 - self.origin[1] as i32;
+        if x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 {
+            return;
+        }
+        let center = (y as u32 * self.width + x as u32) as usize;
+        // Half-pixel rounding at an oblique angle should not bury a
+        // ground symbol. Never paint a marker behind a nearer ridge.
+        let tolerance = 1. / (self.projection.scale * self.projection.down);
+        if vertex.depth > self.depth[center] + tolerance {
+            return;
+        }
+        for dy in -r..=r {
+            for dx in -r..=r {
+                if dx * dx + dy * dy > r * r {
+                    continue;
+                }
+                let (px, py) = ((x + dx) as u32, (y + dy) as u32);
+                if px >= self.width || py >= self.height {
+                    continue;
+                }
+                let i = (py * self.width + px) as usize;
+                if vertex.depth <= self.depth[i] + tolerance && (self.ids[i] != u32::MAX || !ground)
+                {
+                    blend(&mut self.rgba[i * 4..][..4], color);
+                }
+            }
+        }
+    }
+
     /// Densify routes at a half sample or half display pixel, whichever is
     /// smaller. No segment connects across unresolved heights. Do not change
     /// terrain picking, which always reports original, physical measurements.
@@ -183,35 +232,7 @@ impl ResolvedSurface {
                 };
                 let vertex =
                     projection.project(p[0] - camera.target_e_m, p[1] - camera.target_n_m, z)?;
-                let x = vertex.x.floor() as i32;
-                let y = vertex.y.floor() as i32;
-                if x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 {
-                    return Ok(());
-                }
-                let center = (y as u32 * self.width + x as u32) as usize;
-                // Half-pixel rounding at an oblique angle should not bury
-                // a ground symbol. Never paint a marker behind a nearer ridge.
-                let tolerance = 1. / (projection.scale * projection.down);
-                if vertex.depth > self.depth[center] + tolerance {
-                    return Ok(());
-                }
-                for dy in -r..=r {
-                    for dx in -r..=r {
-                        if dx * dx + dy * dy > r * r {
-                            continue;
-                        }
-                        let (px, py) = ((x + dx) as u32, (y + dy) as u32);
-                        if px >= self.width || py >= self.height {
-                            continue;
-                        }
-                        let i = (py * self.width + px) as usize;
-                        if vertex.depth <= self.depth[i] + tolerance
-                            && (self.ids[i] != u32::MAX || item.height != SceneHeight::Ground)
-                        {
-                            blend(&mut self.rgba[i * 4..][..4], item.color);
-                        }
-                    }
-                }
+                self.plot(vertex, item.color, item.height == SceneHeight::Ground, r);
                 Ok(())
             };
             let lines: &[Vec<[f64; 2]>] = match &item.path {

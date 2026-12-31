@@ -199,7 +199,7 @@ final class TerrainLettering: Identifiable {
     func refresh(in layout: LayoutWorkspaceModel, saved: String? = nil, feature: String? = nil) -> Task<Void, Never>? {
         guard !loading, !changed, validate(in: layout) else { return nil }
         let operation: TerrainOperationControl
-        do { operation = try TerrainOperationControl.forSceneMaterial() }
+        do { operation = try TerrainOperationControl.forTerrainProof() }
         catch { self.error = tableErrorMessage(error); return nil }
         control = operation
         stopping = false

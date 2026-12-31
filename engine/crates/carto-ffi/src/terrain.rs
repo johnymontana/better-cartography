@@ -174,6 +174,16 @@ impl TerrainOperationControl {
         }))
     }
 
+    #[uniffi::constructor]
+    pub fn for_terrain_proof() -> Result<Arc<Self>, EngineError> {
+        Ok(Arc::new(Self {
+            control: core::TerrainReadControl::new(
+                carto_session::terrain_proof::PROOF_MEMORY_BYTES,
+            )
+            .map_err(failed)?,
+        }))
+    }
+
     /// Material encoding retains the native mesh, textures and optional
     /// ribbons together. Keep the ordinary terrain budget unchanged.
     #[uniffi::constructor]

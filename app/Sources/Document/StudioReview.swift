@@ -83,25 +83,38 @@ struct StudioReview: View {
                         .help("Frame " + frame)
                 }
                 Spacer(minLength: 6)
-                if page != nil {
-                    if session.printReview {
-                        Button("Close Print Review") {
-                            if !session.cancelPan() { session.endPrintReview() }
+                if let page {
+                    if session.terrainProof.open {
+                        Button("Back to Draft") {
+                            if !session.cancelPan() { session.terrainProof.close() }
                         }.keyboardShortcut(.cancelAction)
-                    } else if session.comparing {
-                        // NSWindow can remain first responder while the editor
-                        // is parked. Give this visible action the cancel key.
-                        Button("Close Comparison") {
-                            if !session.cancelPan() { session.comparing = false }
+                    } else if !session.comparing && terrainDraft {
+                        Button("Prepare 300 ppi") {
+                            session.endPan()
+                            session.terrainProof.prepare(pageID: page.id, engine: document.engine)
                         }
-                            .keyboardShortcut(.cancelAction)
-                            .help("Return to page review. Keep the treatments for later.")
-                    } else {
-                        Button("Print Review") { session.printReview = true }
-                            .help("Compare document colors with an output profile and inspect plates")
-                        Button("Compare…") { session.comparing = true }
-                            .disabled(sheetKind != .plan && !(terrainDraft && draftReady))
-                            .help("Compare manual title treatments or review a staged page proposal")
+                        .help("Prepare \(page.dimensions(in: .inches)) at 300 ppi in private temporary storage. Review detail without exporting.")
+                    }
+                    if !session.terrainProof.open {
+                        if session.printReview {
+                            Button("Close Print Review") {
+                                if !session.cancelPan() { session.endPrintReview() }
+                            }.keyboardShortcut(.cancelAction)
+                        } else if session.comparing {
+                            // NSWindow can remain first responder while the editor
+                            // is parked. Give this visible action the cancel key.
+                            Button("Close Comparison") {
+                                if !session.cancelPan() { session.comparing = false }
+                            }
+                                .keyboardShortcut(.cancelAction)
+                                .help("Return to page review. Keep the treatments for later.")
+                        } else {
+                            Button("Print Review") { session.printReview = true }
+                                .help("Compare document colors with an output profile and inspect plates")
+                            Button("Compare…") { session.comparing = true }
+                                .disabled(sheetKind != .plan && !(terrainDraft && draftReady))
+                                .help("Compare manual title treatments or review a staged page proposal")
+                        }
                     }
                 } else if model.titlePreview.hasProposal {
                     Button("Discard Title Comparison") {
@@ -113,7 +126,9 @@ struct StudioReview: View {
                     .fixedSize()
             }
             .padding(.horizontal, 14).padding(.vertical, 9).background(.bar)
-            if session.comparing, let page {
+            if session.terrainProof.open, let page {
+                StudioTerrainReview(model: model, session: session, page: page, proof: session.terrainProof)
+            } else if session.comparing, let page {
                 StudioTreatments(model: model, page: page, session: session)
                     .id(page.id)
                     .overlay(alignment: .topLeading) {
@@ -162,6 +177,14 @@ struct StudioReview: View {
             inspectedSheet = StudioSheetArtwork(key: key, items: items)
         }
         .onChange(of: session.layoutAvailable) { if !session.layoutAvailable { creating = false } }
+        .onChange(of: document.state.refreshGeneration) {
+            if let key = session.terrainProof.key, !key.matches(document.engine) { session.terrainProof.changed() }
+        }
+        .onChange(of: document.state.sourceGeneration) { session.terrainProof.changed() }
+        .onChange(of: page?.id) {
+            if session.terrainProof.key?.page != page?.id { session.terrainProof.close() }
+        }
+        .onDisappear { session.terrainProof.close() }
     }
 
     @ViewBuilder private func draftPreview(_ page: LayoutPageSummary) -> some View {

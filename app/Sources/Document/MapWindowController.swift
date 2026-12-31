@@ -701,6 +701,10 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
             chat.hidePermissionQuestion(); return
         }
         if overlay != nil { dismissOverlay(); return }
+        if let proof = studio.review?.terrainProof, proof.open {
+            proof.close()
+            return
+        }
         if let review = studio.review, review.printReview {
             review.endPrintReview()
             return

@@ -1109,6 +1109,7 @@ const SAFE_JOBS: &[&str] = &[
     "terrain.scene.preview",
     "art.terrain_frame.preview_cameras",
     "art.terrain_frame.check_routes",
+    "page.terrain_proof.preview",
     "art.terrain_frame.check_labels",
     "terrain.source.verify",
     "terrain.layer.import",

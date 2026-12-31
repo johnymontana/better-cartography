@@ -105,7 +105,7 @@ pub fn solve(
             outer_width_pt,
             segment_lengths_m,
         },
-        32,
+        film[0].max(film[1]).div_ceil(128).max(32),
         control,
     )
 }
@@ -155,9 +155,9 @@ fn solve_tiled(
         ));
     }
     feature.path.validate().map_err(SessionError::Other)?;
-    if surface.width > 257
-        || surface.height > 257
-        || film.iter().any(|n| !(1..=1024).contains(n))
+    if surface.width > 2048
+        || surface.height > 2048
+        || film.iter().any(|n| !(1..=32_768).contains(n))
         || size_pt.iter().any(|n| !n.is_finite() || *n <= 0.)
         || !outer_width_pt.is_finite()
         || outer_width_pt <= 0.
@@ -180,7 +180,8 @@ fn solve_tiled(
     }
     // One bounded silhouette index, row-major vertices and cell facings,
     // crossing scratch plus 16,384 retained points in at most 2,048 runs.
-    let _reservation = control.reserve_bytes(16 * 1024 * 1024)?;
+    let extra = (u64::from(surface.width) * u64::from(surface.height)).saturating_sub(257 * 257);
+    let _reservation = control.reserve_bytes(16 * 1024 * 1024 + extra * 16)?;
     let view = View::new(surface, pose, film.map(f64::from))?;
     let scale = [
         size_pt[0] / f64::from(film[0]),

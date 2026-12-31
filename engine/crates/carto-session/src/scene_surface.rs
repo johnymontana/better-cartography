@@ -20,7 +20,7 @@ use carto_terrain::{
 };
 use serde::{Deserialize, Serialize};
 
-const LIMIT: u32 = 257;
+pub(crate) const LIMIT: u32 = 257;
 
 /// Full-resolution sample indices from the north-west corner of the prepared
 /// grid. Two adjacent 257-sample windows can share their boundary at index 256.
@@ -196,6 +196,7 @@ mod refinement;
 pub(crate) mod route;
 pub mod scene_compare;
 pub mod scene_labels;
+pub(crate) mod scene_plate;
 pub mod scene_routes;
 pub(crate) mod visibility;
 pub use preview::{PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewPose, SceneFrame};
@@ -208,7 +209,10 @@ enum SurfaceTask {
     Compare,
     Routes,
     Labels,
-    Page,
+    Page {
+        lettering: bool,
+    },
+    Plate,
     Preflight(Option<std::sync::Arc<crate::JobRegistry>>),
     Build {
         clip: Bbox,
@@ -359,6 +363,25 @@ impl Session {
         };
         let grid = &scene.surface.grid;
         let (window, stride) = match &task {
+            SurfaceTask::Plate
+            | SurfaceTask::Labels
+            | SurfaceTask::Preflight(_)
+            | SurfaceTask::Page { lettering: true } => {
+                let native = native_window(grid, scene.crop)?;
+                if (2..=2048).contains(&native.width) && (2..=2048).contains(&native.height) {
+                    (native, 1)
+                } else if matches!(task, SurfaceTask::Plate) {
+                    return Err(problem(
+                        "/scene_id",
+                        "limit",
+                        "Choose a scene crop between 2 and 2,048 native samples on each side for a terrain proof.",
+                    ));
+                } else {
+                    // Preserve the ordinary draft and repair actions, but
+                    // never approve a projected target on a thinned mesh.
+                    lattice(grid, scene.crop, window)?
+                }
+            }
             SurfaceTask::Glb { clip, .. } => (crate::scene_glb::sample_window(grid, *clip)?.0, 1),
             SurfaceTask::Build { clip, .. } | SurfaceTask::Handoff { clip } => {
                 lattice(grid, *clip, window)?
@@ -430,7 +453,7 @@ impl Session {
         };
         let features = if vectors {
             let held = match &task {
-                SurfaceTask::Labels | SurfaceTask::Page | SurfaceTask::Preflight(_) => {
+                SurfaceTask::Labels | SurfaceTask::Page { .. } | SurfaceTask::Preflight(_) => {
                     scene_labels::held_features(&self.project, scene)
                 }
                 _ => Default::default(),
@@ -492,7 +515,14 @@ impl Session {
                 "Review terrain lettering",
                 true,
             ),
-            SurfaceTask::Page => ("terrain.scene.get_surface", "Prepare terrain frame", false),
+            SurfaceTask::Page { .. } => {
+                ("terrain.scene.get_surface", "Prepare terrain frame", false)
+            }
+            SurfaceTask::Plate => (
+                "terrain.scene.get_surface",
+                "Prepare native terrain plate",
+                true,
+            ),
             SurfaceTask::Preflight(_) => ("page.preflight.run", "Check terrain frame", true),
         };
         let mut spec = JobSpec::import(operation, request)

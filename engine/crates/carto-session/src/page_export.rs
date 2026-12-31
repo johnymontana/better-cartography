@@ -165,7 +165,7 @@ fn refuse(path: &str, message: impl Into<String>) -> SessionError {
 }
 
 /// The image of `size_pt` at `dpi`: `round(pt × dpi / 72)` pixels a side.
-fn pixels(size_pt: [f64; 2], dpi: f64) -> Result<(u32, u32), SessionError> {
+pub(crate) fn pixels(size_pt: [f64; 2], dpi: f64) -> Result<(u32, u32), SessionError> {
     if !(dpi.is_finite() && dpi > 0.0 && dpi <= MAX_PAGE_EXPORT_DPI) {
         return Err(refuse(
             "/dpi",
