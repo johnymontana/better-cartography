@@ -23,6 +23,7 @@ Usage (from the repository root):
 """
 import argparse
 import base64
+import functools
 import hashlib
 import hmac
 import http.server
@@ -43,6 +44,15 @@ PROJECTS = "/StagedProducts/Elevation/1m/Projects/"
 SEAMLESS = PACK.parent / "terrain" / "usgs-seamless"
 S1M_PATH = "/StagedProducts/Elevation/S1M/"
 S1M_INDEX = "/s1m/index"
+
+
+WORLD_COVER = "/v200/2021/map/ESA_WorldCover_10m_2021_v200_N39W108_Map.tif"
+
+
+@functools.lru_cache(maxsize=1)
+def worldcover_fixture():
+    """Generate one sparse synthetic tile on the first loopback request only."""
+    return runpy.run_path(str(Path(__file__).with_name("catalog-fixtures.py")))["worldcover_smoke_tile"]()
 
 
 def seamless_fixture(route, port):
@@ -128,6 +138,12 @@ def handler(rate: int, key, census=None, water=None, refresh=False, swiss=None, 
             # One HTTP/1.1 connection may alternate archives and JSON pages.
             self.archive = self.survey = False
             self.water = water is not None and self.path in water
+            if self.path.split("?", 1)[0] == WORLD_COVER:
+                if self.path != WORLD_COVER or "Authorization" in self.headers:
+                    self.send_error(404)
+                    return None
+                self.survey = True
+                return worldcover_fixture()
             if self.water:
                 return water[self.path]
             route = self.path.split("?", 1)[0]
@@ -201,7 +217,9 @@ def handler(rate: int, key, census=None, water=None, refresh=False, swiss=None, 
                 return False
             self.send_response(status)
             mime = "application/vnd.apache.parquet" if self.path.endswith(".parquet") else "application/geo+json"
-            if self.archive:
+            if self.path == WORLD_COVER:
+                mime = "image/tiff"
+            elif self.archive:
                 mime = "application/zip"
             if swiss and self.path.split("?", 1)[0] in swiss:
                 mime = "image/tiff" if self.path.endswith(".tif") else "application/json"
