@@ -40,6 +40,26 @@
     "scope": "full"
   },
   {
+    "id": "local-intake",
+    "purpose": "Inspect and import a local file, GeoPackage sublayer or CSV coordinate table.",
+    "positiveRequests": ["Import a local GeoPackage.", "Choose a local file to import.", "Map this CSV using coordinate columns.", "Inspect a GeoPackage before importing."],
+    "contrastingRequests": ["Get trails for this valley.", "Join figures to towns by gnis_id.", "Import a local elevation GeoTIFF."],
+    "inputRoles": ["local-file"],
+    "outputRoles": ["vector-layer", "attribute-table", "raster-layer"],
+    "inspectionTools": ["layer.tree.list", "data.local.describe", "data.layer.describe"],
+    "scope": "full"
+  },
+  {
+    "id": "terrain-intake",
+    "purpose": "Prepare a verified local elevation surface from a numeric GeoTIFF.",
+    "positiveRequests": ["Import a local elevation GeoTIFF.", "Prepare a DEM from this file.", "Choose a local terrain raster."],
+    "contrastingRequests": ["Import a local GeoPackage.", "Get elevation for this valley.", "Create a hillshade."],
+    "inputRoles": ["local-file", "elevation-surface"],
+    "outputRoles": ["prepared-terrain"],
+    "inspectionTools": ["layer.tree.list", "terrain.source.describe", "terrain.layer.get"],
+    "scope": "full"
+  },
+  {
     "id": "compose-page",
     "purpose": "Fit the current map view on an A4 portrait or landscape page and reuse a suitable map frame at a verified scale.",
     "positiveRequests": ["Fit this map on an A4 portrait page", "Put my map on A4 landscape", "Create an A4 page with a map frame"],
@@ -67,16 +87,6 @@
     "inputRoles": ["vector-layer", "local-table"],
     "outputRoles": ["joined-layer"],
     "inspectionTools": ["layer.tree.list", "data.layer.describe", "data.join_file.describe"],
-    "scope": "full"
-  },
-  {
-    "id": "local-intake",
-    "purpose": "Inspect and import a local file, GeoPackage sublayer or CSV coordinate table.",
-    "positiveRequests": ["Import a local GeoPackage.", "Choose a local file to import.", "Map this CSV using coordinate columns.", "Inspect a GeoPackage before importing."],
-    "contrastingRequests": ["Get trails for this valley.", "Join figures to towns by gnis_id.", "Import a local elevation GeoTIFF."],
-    "inputRoles": ["local-file"],
-    "outputRoles": ["vector-layer", "attribute-table", "raster-layer"],
-    "inspectionTools": ["layer.tree.list", "data.local.describe", "data.layer.describe"],
     "scope": "full"
   },
   {

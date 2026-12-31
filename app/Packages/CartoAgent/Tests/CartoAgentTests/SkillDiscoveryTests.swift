@@ -88,6 +88,12 @@ struct SkillDiscoveryTests {
 }
 
 extension SkillDiscoveryTests {
+    @Test func metadataInspectionRetainsTheSourceRead() {
+        let inspect = "Inspect the local DEM at /maps/heights.tif. Report its driver and pixel dimensions without changing this map."
+        #expect(SkillDiscovery.choose(inspect) == .none)
+        #expect(SkillDiscovery.choose("Inspect the DEM metadata before import") == .playbook("terrain-intake"))
+    }
+
     @Test func aGuidedImportCannotDispatchAPathOrAWrite() throws {
         let request = RoutingRequest(text: "Import a local GeoPackage")
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: SkillTestFixtures.library())

@@ -6,6 +6,7 @@ import Foundation
 public struct GuidedImport: Equatable, Identifiable, Sendable {
     public enum Kind: String, Sendable {
         case local = "local-intake"
+        case terrain = "terrain-intake"
     }
 
     public let id: UUID
@@ -14,9 +15,19 @@ public struct GuidedImport: Equatable, Identifiable, Sendable {
 
     static func intent(_ text: String) -> Kind? {
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
-        guard let verb = words.first, ["import", "inspect", "choose", "load", "open", "map", "add"].contains(verb),
+        guard let verb = words.first, ["import", "inspect", "choose", "load", "open", "map", "add", "prepare"].contains(verb),
               !words.contains("join"), !words.contains("download") else { return nil }
         let terms = Set(words)
+        if !terms.isDisjoint(with: ["dem", "terrain", "elevation"]),
+           !terms.isDisjoint(with: ["local", "file", "geotiff", "tiff", "tif", "raster", "dem"]) {
+            // A source metadata read needs terrain.source.describe. The
+            // intake workflow only lists layers before native file review.
+            if verb == "inspect", terms.isDisjoint(with: ["import", "prepare", "load"]),
+               !terms.isDisjoint(with: ["driver", "pixel", "pixels", "dimensions", "metadata", "bands"]) {
+                return nil
+            }
+            return .terrain
+        }
         guard terms.isDisjoint(with: ["dem", "terrain", "elevation", "relief"]) else { return nil }
         if !terms.isDisjoint(with: ["geopackage", "gpkg", "geojson", "csv", "shapefile", "xlsx", "kml",
                                     "kmz", "tsv", "geoparquet", "parquet", "gpx", "filegdb"]) ||

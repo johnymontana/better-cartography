@@ -99,6 +99,9 @@ Run this separately from other Xcode builds in the same worktree.
 - Ask to import a local GeoPackage. Review the fixture in the native sheet,
   select only `sites` and verify its two rows against the resulting layer ID.
   Capture `local-intake.png` and `local-intake-result.png`.
+- Request a local elevation GeoTIFF and inspect the 8 × 8 feet fixture.
+  Prepare a 250 m grid in EPSG:32632, then add and verify its managed source.
+  Capture `terrain-intake.png` and `terrain-intake-result.png`.
 - Ask for trails and elevation in a fresh sample. Verify that an unknown
   place prompts for clarification before generation. Ask for “this valley”,
   check that the existing terrain is reused, then open Transportation in

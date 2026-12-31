@@ -482,6 +482,7 @@ struct Journey {
         try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
         try await reviewBrief(reopened)
         try await reviewLocalIntake()
+        try await reviewElevation()
         try await reviewMissingSources()
         try await reviewWorkflow()
         reopened.windowForSheet?.makeKeyAndOrderFront(nil)
@@ -1219,6 +1220,36 @@ struct Journey {
         XCTAssertEqual(engine.revision(), revision)
         XCTAssertEqual(chat.importReview?.request.kind.rawValue, skill)
         return (chat, window)
+    }
+
+    func reviewElevation() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let (chat, window) = try await prepareImport(document, goal: "Import a local elevation GeoTIFF", skill: "terrain-intake")
+        let review = try XCTUnwrap(chat.importReview, chat.unavailable ?? chat.activity)
+        let file = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../testdata/catalog-fixtures/raster/dem-3857-ft.tif").standardized
+        let model = try XCTUnwrap(review.presentTerrain(file, document: document, chat: chat))
+        try await wait("Elevation source metadata") { model.inspection != nil || model.problem != nil }
+        let info = try XCTUnwrap(model.inspection?.info, model.problem ?? "No elevation metadata")
+        XCTAssertEqual(info.verticalUnit, .internationalFeet)
+        model.processingCRS = "EPSG:32632"
+        model.resolution = "250"
+        model.confirmed = true
+        let preparation = try XCTUnwrap(model.prepare())
+        await preparation.value
+        XCTAssertNotNil(model.prepared, model.problem ?? "No elevation preview")
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(try XCTUnwrap(window.attachedSheet), "terrain-intake")
+        XCTAssertTrue(document.engine.listLayers().isEmpty)
+        let publication = try XCTUnwrap(model.add())
+        await publication.value
+        try await wait("Verified terrain") { !review.layers.isEmpty && window.attachedSheet == nil }
+        XCTAssertEqual(review.layers.map(\.id), document.engine.listLayers().map(\.id))
+        XCTAssertTrue(review.layers.first?.detail.contains("international feet") == true)
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "terrain-intake-result")
+        try log("Reviewed an elevation GeoTIFF in feet and verified the managed grid and source.")
     }
 
     func reviewLocalIntake() async throws {
