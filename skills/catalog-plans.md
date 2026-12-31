@@ -1,7 +1,7 @@
 ---
 id: catalog-plans
-version: "8"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "terrain.layer.get"]
+version: "10"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "catalog.elevation_products.query", "catalog.terrain.get", "terrain.layer.get"]
 ---
 # Catalog plans
 
@@ -32,7 +32,25 @@ and suitability for the area. A transportation dataset may contain roads
 without trails. Shaded relief alone cannot supply elevation. A name or
 suggestion cannot establish delivery.
 
-For a data request such as "Get trails and huts for this valley", call
+For one-metre bare earth, use `catalog_elevation_products_query` before
+proposing a plan. Use `usgs.3dep-1m` and the map extent for this site.
+Confirm named places first, as below.
+The search requires approval to send the area and read USGS tile records.
+Show each survey ID, UTM zone, reported period, vertical reference and
+uncovered tiles. Explain that Add checks usable pixels. Ask which project
+the user wants. Never choose by date or size. Offer `usgs.3dep-13as`
+separately. The user chooses the project and starts Add in Catalog.
+
+For a terrain budget or elevation comparison, call `catalog_terrain_get`
+first. Use the requested bounds or the map extent. Pass max_download_bytes
+and Terrarium zoom only when supplied. When a budget is missing, state the
+default and ask for the intended limit. Set bare_earth to true for ground
+heights and require_known_datum to true for a known vertical reference.
+Report surfaces, spacing, vertical reference, zoom, estimated download
+bytes, gaps and refusals. Estimates are uncertain. Never substitute a
+surface model for bare earth. The user reviews the choice and starts Add.
+
+For other data requests such as "Get trails and huts for this valley", call
 `catalog_proposal_get` once with text set to the user's request, verbatim.
 Use map_extent for "this valley", "this map" or "here". Use current_view
 with the host's view_extent only when the user says the current view.

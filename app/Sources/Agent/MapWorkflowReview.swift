@@ -124,14 +124,21 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable, Codable {
         let candidate = Candidate(planID: plan.planId, datasetID: plan.datasetId)
         if let data {
             guard data.needs(plan.datasetId), data.covers(plan.area) else { return }
-            // A prior Add changed the revision. Only a fresh, user-reviewed
-            // plan for the same missing source and area may replace its ID.
-            if !candidates.contains(candidate) {
-                guard data.bindings.contains(where: { $0.jobID != nil }),
-                      let index = candidates.firstIndex(where: { $0.datasetID == plan.datasetId }) else { return }
+        }
+        if !candidates.contains(candidate) {
+            guard let index = candidates.firstIndex(where: { $0.datasetID == plan.datasetId }) else { return }
+            // After an earlier Add, a freshly reviewed plan for the same
+            // missing source and area can replace the previous revision's ID.
+            if let data, data.bindings.contains(where: { $0.jobID != nil }) {
                 candidates[index] = candidate
+            } else {
+                // A changed terrain budget alone is a separate Catalog Add.
+                if plan.transfer?.maxDownloadBytes != nil, CatalogTerrainOptions.includes(plan.datasetId) {
+                    block("The terrain plan changed. Check the Add job in Catalog. Once the layer is ready, ask for a new design.")
+                }
+                return
             }
-        } else if !candidates.contains(candidate) { return }
+        }
         planID = plan.planId
         acquisitionSnapshotID = nil
         acquisitionJobID = jobID

@@ -410,6 +410,10 @@ struct CatalogQueryInterpretationTests {
         let table: [(String, String?)] = [
             ("Find rivers", "rivers"),
             ("Find my saved station collection", nil),
+            ("Find my saved 1m DEM", nil),
+            ("Find my paused 1 m survey", nil),
+            ("Find 1m DEM", "1m DEM"),
+            ("Find “my saved 1m DEM”", "“my saved 1m DEM”"),
             ("Find My Sources…", nil),
             ("FIND my paused download", nil),
             ("Find “My Sources”", "“My Sources”"),

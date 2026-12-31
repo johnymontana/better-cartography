@@ -102,6 +102,9 @@ impl TerrainRunner for ThreeDepRunner {
                 listed.len()
             )));
         }
+        if descriptor.id == carto_catalog::PROJECT_1M {
+            return super::usgs_project::run(plan, descriptor, cx);
+        }
         let n = listed.len() as u64;
 
         cx.enter(Stage::ListTiles)?;
@@ -255,6 +258,7 @@ impl TerrainRunner for ThreeDepRunner {
                 )));
             }
             tiles.push(StagedTerrainTile {
+                cropped: false,
                 path: file.clone(),
                 cell_bounds: cell,
                 location: asset.location.clone(),
