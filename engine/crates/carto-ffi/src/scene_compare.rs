@@ -1,7 +1,7 @@
 //! The scene worker builds drafts outside the session lock. Returning them
 //! grants no mutation permission. Apply uses the ordinary frame edit.
 use crate::{Engine, EngineError, SceneCamera, TerrainOperationControl};
-use carto_session::scene_compare as session;
+use carto_session::scene_surface::scene_compare as session;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, uniffi::Enum)]
