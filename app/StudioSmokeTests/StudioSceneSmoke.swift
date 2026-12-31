@@ -20,8 +20,15 @@ extension StudioSmokeTests {
             menu.update()
             let item = try XCTUnwrap(menu.item(withTitle: "3D Scenes"))
             let action = try XCTUnwrap(item.action)
-            XCTAssertTrue(item.isEnabled)
-            XCTAssertTrue(NSApp.sendAction(action, to: item.target, from: item))
+            if NSApp.isActive {
+                XCTAssertTrue(item.isEnabled)
+                XCTAssertTrue(NSApp.sendAction(action, to: item.target, from: item))
+            } else {
+                // A long sample load can outlast the host's foreground time.
+                // Target only this test window without reclaiming focus.
+                XCTAssertTrue(host.validateMenuItem(item))
+                XCTAssertTrue(NSApp.sendAction(action, to: host, from: item))
+            }
             XCTAssertTrue(host.isSceneVisible && !host.isLayoutAvailable)
             XCTAssertEqual(host.studio.mode, .workbench)
             XCTAssertFalse(host.hasMapCommandTarget || host.canExportMapOrPages)
@@ -219,7 +226,8 @@ extension StudioSmokeTests {
         XCTAssertGreaterThan(coverage.stride, 1)
         let native = coverage.resolutionM
         let overview = native * Double(coverage.stride)
-        let centre = try XCTUnwrap(terrain.sample(x: coverage.width / 2, y: coverage.height / 2))
+        // Frame the range instead of the flat valley for the seam check.
+        let centre = try XCTUnwrap(terrain.sample(x: coverage.width * 27 / 100, y: coverage.height * 39 / 100))
         var camera = initial
         camera.targetEM = centre.eastingM
         camera.targetNM = centre.northingM
@@ -246,6 +254,7 @@ extension StudioSmokeTests {
             let elapsed = start.duration(to: .now)
             let frame = try XCTUnwrap(live.frame)
             XCTAssertFalse(frame === before, live.notice ?? "No replacement preview")
+            XCTAssertFalse(live.notice?.contains("memory budget exceeded") == true, live.notice ?? "")
             XCTAssertEqual(frame.camera(), camera)
             let info = frame.image()
             XCTAssertNotNil(frame.pick(x: info.width / 2, y: info.height / 2))
@@ -257,9 +266,11 @@ extension StudioSmokeTests {
         }
 
         try await check("native overhead")
+        try await sample.settle()
         try await sample.capture("scene-detail")
         camera.depressionDeg = 25
         try await check("first mixed read")
+        try await sample.settle()
         try await sample.capture("scene-focus")
         for run in 1...10 {
             camera.headingDeg += 2

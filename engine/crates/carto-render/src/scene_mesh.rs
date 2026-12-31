@@ -202,7 +202,9 @@ fn present(list: &DisplayList, width: u32, height: u32) -> Result<Vec<u8>, Rende
     let (device, queue) = gpu.handles();
     // SAFETY: The dedicated queue and device outlive this renderer. The main
     // canvas keeps its own context, in-flight commands and picture cache.
-    let mut renderer = unsafe { MetalRenderer::new(device, queue) }?;
+    // One image, one submission and no cross-frame cache reuse. Keep the
+    // full submission grant and fence, with a small one-shot Skia cache.
+    let mut renderer = unsafe { MetalRenderer::with_cache_limit(device, queue, 4 << 20) }?;
     // The preallocated fence also drains the queue if a submission fails.
     let mut fence = gpu.completion_fence()?;
     // SAFETY: This live texture belongs to the same device and matches the

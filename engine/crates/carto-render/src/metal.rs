@@ -74,6 +74,7 @@ pub struct MetalRenderer {
     // as the native context and its soft cache. In-flight work has separate
     // completion-owned reservations in the same process ledger.
     terrain_cache: Option<carto_terrain::TerrainMemoryReservation>,
+    cache_allowance: usize,
 }
 
 /// Renderers created so far, for [`MetalRenderer::id`].
@@ -97,6 +98,17 @@ impl MetalRenderer {
     /// `id<MTLCommandQueue>` pointers, the queue created by the device. Both
     /// are retained until the renderer is dropped.
     pub unsafe fn new(device: Handle, queue: Handle) -> Result<Self, RenderError> {
+        // SAFETY: forwarded from the caller.
+        unsafe { Self::with_cache_limit(device, queue, submission::CACHE_ALLOWANCE) }
+    }
+
+    /// # Safety
+    /// The same live device and queue contract as [Self::new].
+    pub(crate) unsafe fn with_cache_limit(
+        device: Handle,
+        queue: Handle,
+        cache_allowance: usize,
+    ) -> Result<Self, RenderError> {
         carto_terrain::mark_native_runtime_started();
         if device.is_null() || queue.is_null() {
             return Err(RenderError::Gpu("null Metal device or queue".into()));
@@ -111,6 +123,7 @@ impl MetalRenderer {
             contexts_created: 0,
             id: RENDERERS_CREATED.fetch_add(1, Ordering::Relaxed) + 1,
             terrain_cache: None,
+            cache_allowance,
         };
         // Create the context now so a bad device fails here, not mid-frame.
         let context = renderer.take_context()?;
@@ -188,7 +201,7 @@ impl MetalRenderer {
                         budget
                             .control()
                             .with_resource_context(carto_terrain::NativeResourceContext::preview())
-                            .reserve_bytes(submission::CACHE_ALLOWANCE as u64)
+                            .reserve_bytes(self.cache_allowance as u64)
                     })
                     .map_err(submission::resource_error)?,
             );
@@ -211,7 +224,7 @@ impl MetalRenderer {
             .ok_or_else(|| RenderError::Gpu("could not create a Metal context".into()))?;
         // Pinned/in-flight resources may exceed this soft cache limit. Their
         // app-owned workload allowance is retained through native completion.
-        context.set_resource_cache_limit(submission::CACHE_ALLOWANCE);
+        context.set_resource_cache_limit(self.cache_allowance);
         self.contexts_created += 1;
         Ok(context)
     }

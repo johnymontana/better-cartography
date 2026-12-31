@@ -24,7 +24,7 @@ xcodebuild test -project BetterCartographySmoke.xcodeproj -scheme StudioSmoke \
   -configuration Debug -destination 'platform=macOS' -derivedDataPath build \
   -resultBundlePath "$root/Studio.xcresult" -parallel-testing-enabled NO \
   CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES \
-  CARTO_SMOKE_ROOT="$root" CARTO_SMOKE_ID="$(uuidgen)" "$@"
+  CARTO_SMOKE_ROOT="$root" CARTO_SMOKE_ID="${CARTO_SMOKE_ID:-$(uuidgen)}" "$@"
 xcrun xcresulttool get test-results summary --path "$root/Studio.xcresult" > "$root/summary.json"
 python3 - "$root" <<'PY'
 import json
