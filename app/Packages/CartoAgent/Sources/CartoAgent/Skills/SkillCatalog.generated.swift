@@ -193,6 +193,16 @@ extension SkillCatalog {
             inspectionTools: ["layer.tree.list", "data.layer.describe", "data.join_file.describe"],
             scope: .full),
         Entry(
+            identity: SkillIdentity(id: "estimate-reliability", version: "1",
+                sha256: "9febecbb80d922c208952de0d27e9e6ead5808b0719a5ebfad30867101dadd62"),
+            purpose: "Review survey reliability and count suppressed, missing, uncertain and usable estimates against a documented rule.",
+            positiveRequests: ["Which vacancy estimates need a warning under our survey’s published reliability rule?", "Check reliability of the selected survey estimates.", "Review the margins of error for these estimates."],
+            contrastingRequests: ["Check whether these colors work in grayscale.", "Shade districts by vacancy rate.", "Join survey values by district code."],
+            inputRoles: ["vector-layer"],
+            outputRoles: ["estimate-reliability-review"],
+            inspectionTools: ["host.selection.get", "layer.tree.list", "data.layer.describe", "table.filter.check", "table.page.query"],
+            scope: .full),
+        Entry(
             identity: SkillIdentity(id: "thematic-fill", version: "1",
                 sha256: "ae34baf503c0886d54a8e370d0461f41f35d5d881aefd7e9ba402d6eb6b622f7"),
             purpose: "Shade district polygons with comparable rates, density or an explicitly chosen total.",

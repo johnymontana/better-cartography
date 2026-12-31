@@ -110,7 +110,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "visitor-circles", "visitor-size-check", "design-sample",
              "design-sample-metal", "relief-review", "softened",
              "softened-metal", "geometry-coverage", "geometry-repair",
-             "geometry-preview", "overlay-clip", "overlay-intersect",
+             "estimate-reliability", "geometry-preview", "overlay-clip", "overlay-intersect",
              "overlay-preview", "regions-merge", "regions-dissolve",
              "regions-preview", "buffer-trail", "buffer-trail-preview",
              "buffer-feet", "buffer-feet-preview", "join-within",

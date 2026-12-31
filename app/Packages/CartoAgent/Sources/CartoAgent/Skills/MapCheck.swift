@@ -5,12 +5,14 @@ import Foundation
 /// playbook. The model cannot grant authority by naming a skill or operation.
 enum MapCheck: String, Sendable {
     case comparison = "map-comparison"
+    case reliability = "estimate-reliability"
     case diagnostics = "map-diagnostics"
     case refresh = "derived-refresh"
     case offline = "offline-review"
 
     static func route(_ goal: String) -> Self? {
         if MapComparison.matches(goal) { return .comparison }
+        if EstimateReliability.matches(goal) { return .reliability }
         if OfflineReview.matches(goal) { return .offline }
         if MapDiagnostics.target(goal) != nil { return .diagnostics }
         if DerivedRefresh.matches(goal) { return .refresh }
@@ -20,6 +22,9 @@ enum MapCheck: String, Sendable {
     func allows(_ id: String) -> Bool {
         switch self {
         case .comparison: id == "style.thematic.apply"
+        case .reliability:
+            ["host.selection.get", "layer.tree.list", "data.layer.describe", "table.filter.check",
+             "table.page.query", "style.thematic.preview"].contains(id)
         case .offline: id == "terrain.source.verify"
         case .diagnostics: id == "layer.scale_range.set"
         case .refresh: id == "data.derived.apply"
@@ -30,6 +35,7 @@ enum MapCheck: String, Sendable {
         let revision: UInt64
         let question: PendingQuestion
         var comparison: MapComparison.Plan?
+        var reliability: EstimateReliability.Plan?
         var diagnostics: MapDiagnostics.Plan?
         var refresh: DerivedRefresh.Plan?
     }
@@ -65,7 +71,13 @@ enum MapCheck: String, Sendable {
             guard let tool = bridge.catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.kind == "inspect", tool.row.isImplemented, revision == monitor.currentRevision(),
                   monitor.reserveWorkflowCall() else { throw Block("The map moved, a read is unavailable or the check reached its limit.") }
-            let result = tool.run(argumentsJSON: args.jsonText, expectedRevision: nil)
+            // Survey data can include suppressed values. Only the host can
+            // issue this workflow's exact, revision-bound aggregate reads.
+            let result = bridge.turn.mapCheck == .reliability
+                ? bridge.turn.withReviewedAction(Action(id, revision: revision, arguments: args)) {
+                    tool.run(argumentsJSON: args.jsonText, expectedRevision: nil)
+                }
+                : tool.run(argumentsJSON: args.jsonText, expectedRevision: nil)
             guard case .success(let current, let value, _) = result.outcome, current == revision else {
                 throw Block("\(id) returned \(result.outcome.tag). The check is incomplete.")
             }
@@ -118,6 +130,8 @@ enum MapCheck: String, Sendable {
                 switch self {
                 case .comparison:
                     result = try MapComparison.inspect(plan: review?.comparison, reply: reply, session: &session)
+                case .reliability:
+                    result = try EstimateReliability.inspect(plan: review?.reliability, reply: reply, session: session)
                 case .offline:
                     result = try OfflineReview.inspect(session)
                 case .refresh:

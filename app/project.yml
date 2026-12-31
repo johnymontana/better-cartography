@@ -78,6 +78,7 @@ targets:
           - $(SRCROOT)/../skills/distance-buffer.md
           - $(SRCROOT)/../skills/spatial-relationships.md
           - $(SRCROOT)/../skills/join-attributes.md
+          - $(SRCROOT)/../skills/estimate-reliability.md
           - $(SRCROOT)/../skills/thematic-fill.md
           - $(SRCROOT)/../skills/proportional-symbols.md
           - $(SRCROOT)/../skills/compose-page.md
@@ -119,6 +120,7 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/distance-buffer.md
           - $(TARGET_BUILD_DIR)/skills/spatial-relationships.md
           - $(TARGET_BUILD_DIR)/skills/join-attributes.md
+          - $(TARGET_BUILD_DIR)/skills/estimate-reliability.md
           - $(TARGET_BUILD_DIR)/skills/thematic-fill.md
           - $(TARGET_BUILD_DIR)/skills/proportional-symbols.md
           - $(TARGET_BUILD_DIR)/skills/compose-page.md
