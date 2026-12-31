@@ -94,7 +94,6 @@ impl Session {
             revision,
             control.clone(),
             request,
-            true,
             SurfaceTask::Preview,
         )? {
             Started::Existing(record) => return Ok(Started::Existing(record)),
