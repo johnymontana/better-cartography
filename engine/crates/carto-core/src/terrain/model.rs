@@ -248,7 +248,7 @@ pub struct ProcessingGrid {
     pub height: u64,
 }
 impl ProcessingGrid {
-    pub(super) fn extent_unchecked(&self) -> Bbox {
+    pub(crate) fn extent_unchecked(&self) -> Bbox {
         Bbox::new(
             self.origin[0],
             self.origin[1] - self.height as f64 * self.resolution_m,

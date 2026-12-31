@@ -234,8 +234,9 @@ impl Key {
             view: _,
             layers,
             terrain_presets: _,
-            // Pages never change the map scene (#837).
+            // Page and 3D scene metadata never change the map scene.
             pages: _,
+            scenes: _,
             // Neither do the swatches artwork is painted from (#854).
             swatches: _,
             // Nor the document's colour profiles, which only pages use (#860).
@@ -274,8 +275,9 @@ fn same_project(a: &Project, b: &Project) -> bool {
         view,
         layers,
         terrain_presets,
-        // Pages never change the map scene (#837).
+        // Page and 3D scene metadata never change the map scene.
         pages: _,
+        scenes: _,
         // Neither do the swatches artwork is painted from (#854).
         swatches: _,
         // Nor the document's colour profiles, which only pages use (#860).

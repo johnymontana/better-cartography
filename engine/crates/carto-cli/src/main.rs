@@ -68,6 +68,7 @@ mod page_north_arrow;
 mod page_scale_bar;
 mod print_delivery;
 mod proposal;
+mod scene;
 mod terrain;
 
 #[derive(Parser)]
@@ -105,6 +106,11 @@ enum Command {
         include_bleed: bool,
         #[arg(long)]
         json: bool,
+    },
+    /// List, create or rename 3D terrain scenes independently of page layouts.
+    Scene {
+        #[command(subcommand)]
+        action: scene::SceneAction,
     },
     /// Inspect physical elevation sources without changing a project.
     Terrain {
@@ -2471,6 +2477,7 @@ fn main() -> Result<()> {
         Command::Derived { action } => derived::run(action, events)?,
         Command::RasterPrepare { action } => raster_prepare::run(action, events)?,
         Command::Color { action } => color::run(action, events)?,
+        Command::Scene { action } => scene::run(action, events)?,
         Command::Visibility { action } => visibility::run(action, events)?,
         Command::Feature { action } => feature::run(action, events)?,
         Command::Preflight {
