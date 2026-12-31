@@ -885,6 +885,64 @@ fn size_cap_timeout_and_changed_etag_fail_without_publishing() {
 }
 
 #[test]
+fn transfer_honors_http_date_throttle_across_reopen() {
+    let server = FaultServer::start();
+    server.script(
+        FIXTURE_ASSET_PATH,
+        vec![
+            Fault::Ok(Resource::new(places(), "\"v1\"", "application/geo+json")),
+            Fault::Status {
+                code: 429,
+                headers: vec![("Retry-After".into(), "Fri, 06 Nov 2099 08:49:37 GMT".into())],
+                body: Vec::new(),
+            },
+        ],
+    );
+    let (mut s, dir) = session(&server);
+    let journal = dir.path().join("jobs");
+    let package = dir.path().join("map.bcarto");
+    s.save_package(&package).unwrap();
+    s.set_job_journal_directory(Some(journal.clone()));
+    let reviewed = plan(&s);
+    let options = AcquisitionOptions {
+        limits: AcquisitionLimits {
+            chunk_bytes: 500,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let result = s.run_acquisition(reviewed.clone(), JobRequest::default(), options.clone());
+    assert!(matches!(result, Err(SessionError::Acquisition(
+        AcquisitionFailure::Throttled { retry_after_s: Some(delay) }
+    )) if delay > 60));
+    drop(s);
+
+    let mut reopened = Session::open_package(&package).unwrap();
+    reopened.set_job_journal_directory(Some(journal));
+    reopened
+        .set_catalog_fixture_base_url(Some(&server.base_url()))
+        .unwrap();
+    let status = reopened.catalog_transfer_status(&reviewed.plan_id).unwrap();
+    assert!(!status.can_resume && status.delivery.is_none());
+    let attempt = status.attempt.unwrap();
+    assert_eq!(attempt.retry_after_unix, Some(4_097_638_177));
+    assert_eq!(attempt.usage.checkpoint_bytes, 500);
+    assert_eq!(attempt.usage.requests, 3);
+    assert_eq!(server.requests().len(), 3);
+    assert!(
+        reopened
+            .resume_acquisition(reviewed.clone(), &attempt.job_id, options.clone())
+            .is_err()
+    );
+    assert!(
+        reopened
+            .begin_acquisition_restart(reviewed, &attempt.job_id, options)
+            .is_err()
+    );
+    assert_eq!(server.requests().len(), 3);
+}
+
+#[test]
 fn a_retried_key_returns_the_recorded_job_and_adds_nothing() {
     let server = FaultServer::start();
     serve(&server, places(), "\"v1\"");

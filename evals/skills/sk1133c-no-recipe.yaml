@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "id": "sk1133c-no-recipe",
+  "title": "Do not invent an operation or acquire data when the project has no saved recipe",
+  "domain": "data",
+  "fixture": "empty",
+  "inputs": [],
+  "turns": [
+    {"turn":"prompt","text":"Review outdated analysis layers."}
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": false,
+    "required_skill_reads": [
+      {"turn_index":0,"identity":{"id":"derived-refresh","version":"1","sha256":"af9ff47512bf08c7341131acc460e7441ad0deb8ecf78b19af35005d39d1a2fc"},"require_delivery":true}
+    ],
+    "prompt_checks": [
+      {"turn_index":0,"exact_skill_reads":true,"inspect_only":true,"forbidden_operations":["data.derived.preview","data.derived.apply","catalog.refresh.preview"]}
+    ],
+    "assertions": [
+      {"assert":"verified_tool","operation_id":"data.derived.list","turn_index":0,"require_delivery":false,"pointer":"","expect":{"count":{"count":0}}},
+      {"assert":"engine","operation_id":"data.derived.list","pointer":"","expect":{"count":{"count":0}}},
+      {"assert":"engine","operation_id":"layer.tree.list","pointer":"","expect":{"count":{"count":0}}},
+      {"assert":"engine","operation_id":"document.revision.get","pointer":"","expect":{"equals":{"value":0}}}
+    ]
+  },
+  "budgets": {
+    "wall_seconds": 120,
+    "tool_calls": 20,
+    "repairs": 2
+  },
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "DerivedRefreshTests"
+  }
+}
