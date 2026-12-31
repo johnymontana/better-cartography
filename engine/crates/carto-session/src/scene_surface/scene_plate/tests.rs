@@ -43,8 +43,11 @@ fn setup(full: bool) -> (tempfile::TempDir, Session, TerrainFrameInfo) {
     if full {
         let key = s.existing_page(&frame.page_id).unwrap();
         let page = s.project.page_mut(key).unwrap();
-        page.size_pt = [1728., 2592.];
+        // Keep the rotated 24 × 36 inch frame fully inside its sheet.
+        // An off-page frame intentionally withholds ordinary lettering.
+        page.size_pt = [2304., 3024.];
         let art = s.project.art_mut(frame.art_id.parse().unwrap()).unwrap();
+        art.transform[4] += 320.;
         let ArtKind::TerrainFrame { w, h, .. } = &mut art.kind else {
             unreachable!()
         };
@@ -193,6 +196,217 @@ fn compare(full: bool) {
 #[test]
 fn terrain_plate_global_projection_lazy_replay_and_owner_retirement() {
     compare(false);
+}
+
+#[test]
+fn terrain_plate_approved_leader_uses_one_native_frame_solve() {
+    use crate::{
+        FindingCode, PageSpec, PreflightProfile, PreflightRequest, PreflightScope,
+        scene_compare::tests::add_target, terrain::test_support::import_spec,
+        terrain_frame::TerrainFrameSpec,
+    };
+    use carto_core::{
+        display_list::{Item, PathCmd},
+        scene_mesh::SceneCamera,
+        scene_view::{ScenePose, ViewEdit},
+    };
+    use carto_data::raster::{crs_wkt, write_float32_geotiff};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("peak.tif");
+    // The lake anchor is at (7.5, 7.5) on the NW–SE diagonal. Its
+    // elevation is 82.5 m. A stride-two overview loses the 87.5 m peak.
+    let mut z = vec![77.5; 260 * 20];
+    z[7 * 260 + 7] = 87.5;
+    write_float32_geotiff(
+        &path,
+        260,
+        20,
+        [2_600_000., 10., 0., 1_200_000., 0., -10.],
+        &crs_wkt("EPSG:2056").unwrap(),
+        &z,
+        -9999.,
+    )
+    .unwrap();
+    let mut s = Session::new("lettering");
+    let control = || TerrainReadControl::new(256 << 20).unwrap();
+    let import = s
+        .snapshot_terrain_import(import_spec(&path), control())
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let layer = s.commit_terrain_import(import, "Relief").unwrap();
+    let scene_id = s
+        .create_terrain_scene(&layer.id, "Guide", None, None, s.revision())
+        .unwrap()
+        .scene_id;
+    let feature = add_target(&mut s, &scene_id);
+    let camera = SceneCamera {
+        target_e_m: 2_600_080.,
+        target_n_m: 1_199_920.,
+        target_h_m: 77.5,
+        heading_deg: 0.,
+        depression_deg: 45.,
+        width_m: 180.,
+        pivot_m: 0.,
+        exaggeration: 1.,
+    };
+    let pose = ScenePose {
+        camera,
+        crop: None,
+        show_colors: true,
+    };
+    let view_id = s
+        .edit_scene_view(
+            &scene_id,
+            ViewEdit::Save {
+                name: "Peak".into(),
+                pose,
+            },
+            s.revision(),
+        )
+        .unwrap()
+        .unwrap();
+    let page = s
+        .add_page(PageSpec {
+            name: None,
+            size_pt: [600., 800.],
+            margins_pt: None,
+            bleed_pt: None,
+            index: None,
+        })
+        .unwrap()
+        .id;
+    let (width, height) = (240.15, 160.17);
+    let frame = s
+        .add_terrain_frame(
+            &page.to_string(),
+            TerrainFrameSpec {
+                x: 60.,
+                y: 90.,
+                width,
+                height,
+                scene_id,
+                view_id,
+                copy_map_id: None,
+            },
+            s.revision(),
+        )
+        .unwrap();
+    let art = s.existing_art(&frame.art_id).unwrap();
+    s.set_terrain_label(
+        &frame.art_id,
+        TerrainLabelEdit::Pin {
+            id: None,
+            feature_id: feature,
+            text: "Peak".into(),
+            priority: 5,
+            baseline_pt: [145., 50.],
+            bend_pt: None,
+            leader: true,
+        },
+        s.revision(),
+    )
+    .unwrap();
+    let review = s
+        .review_terrain_labels(&frame.art_id, s.revision(), control())
+        .unwrap();
+    let row = review.labels.iter().find(|r| r.pinned).unwrap();
+    let anchor = row.anchor_pt.unwrap();
+    let expected = height / 2. - 5. * std::f64::consts::FRAC_1_SQRT_2 * width / camera.width_m;
+    assert!((anchor[1] - expected).abs() < 1e-9, "{row:?}");
+    s.set_terrain_label(
+        &frame.art_id,
+        TerrainLabelEdit::Approve {
+            id: row.id.clone().unwrap(),
+            anchor_pt: anchor,
+        },
+        s.revision(),
+    )
+    .unwrap();
+
+    // A decimated draft must hold the original approval for review. In
+    // particular it cannot substitute a newly projected endpoint.
+    let draft = s
+        .inspect_scene_surface(&frame.scene_id, None, s.revision())
+        .unwrap();
+    assert_eq!(draft.stride, 2);
+    let context = capture_label_context(s.project(), art).unwrap();
+    let held =
+        crate::scene_labels::review_labels(&draft, pose, [width, height], &context, &control())
+            .unwrap();
+    let pin = held.iter().find(|r| r.pinned).unwrap();
+    assert_eq!(pin.approved_anchor_pt, Some(anchor));
+    assert!(!pin.approved && pin.anchor_pt.is_none() && pin.problem.is_some());
+
+    let report = s
+        .preflight_run(&PreflightRequest {
+            profile: PreflightProfile::Proof,
+            scope: PreflightScope::Document,
+            output_intent: None,
+            effect_dpi: None,
+            include_bleed: false,
+        })
+        .unwrap();
+    assert!(
+        !report
+            .findings
+            .iter()
+            .any(|f| f.code == FindingCode::TerrainLabel)
+    );
+    let mut batch = s
+        .begin_page_terrain(&frame.page_id, s.revision(), control())
+        .unwrap();
+    for scene in batch.scenes() {
+        let (prepared, lease) = batch
+            .snapshot(&s, scene)
+            .unwrap()
+            .prepare()
+            .unwrap()
+            .reserve_cache()
+            .unwrap();
+        assert_eq!(prepared.result.stride, 1);
+        batch
+            .render(s.finish_scene_surface(prepared).unwrap(), lease)
+            .unwrap();
+    }
+    assert!(s.finish_page_terrain(batch).unwrap().is_empty());
+    let page_art = s.page_terrain.borrow().images(&s, page);
+    let preview = &page_art[&art];
+    assert_eq!([preview.image.width, preview.image.height], [480, 320]);
+    let [Item::Path(_), Item::Path(line), Item::Group(_)] = preview.overlays.as_ref() else {
+        panic!("the settled page lost its leader");
+    };
+    assert_eq!(
+        line.path.commands.last(),
+        Some(&PathCmd::LineTo(anchor.map(|v| v as f32)))
+    );
+    let plates = build(&s, &frame, 256, &control());
+    let (plate, proof) = plates.placements[&art].result.as_ref().unwrap();
+    assert_eq!(plate.film, [1001, 667]);
+    assert_eq!(proof.overlays, preview.overlays);
+    assert!(plates.warnings().is_empty());
+
+    let drag = s
+        .begin_page_terrain_drag(
+            &frame.page_id,
+            &frame.art_id,
+            s.revision(),
+            camera,
+            control(),
+        )
+        .unwrap();
+    s.finish_page_terrain_drag(drag.render().unwrap()).unwrap();
+    assert!(
+        s.page_terrain.borrow().images(&s, page)[&art]
+            .overlays
+            .is_empty()
+    );
+    s.clear_page_terrain_preview(&frame.page_id).unwrap();
+    assert_eq!(
+        s.page_terrain.borrow().images(&s, page)[&art].overlays,
+        preview.overlays
+    );
 }
 
 #[test]

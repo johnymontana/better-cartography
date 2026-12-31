@@ -9,6 +9,7 @@ extension StudioSmokeTests {
     /// the project and measurements next to the screenshots for repeat runs.
     @MainActor
     func checkSceneProof(_ sample: StudioSample, scene: String, view: String, camera: SceneCamera) async throws {
+        try setLandmarkStudyCrop(sample.document, scene: scene, view: view)
         let document = sample.document, host = sample.controller, engine = document.engine
         let owner = engine.documentLifecycleControl(), history = try XCTUnwrap(document.undoManager)
         @MainActor func step<T>(_ action: () -> T) -> T {
@@ -168,6 +169,10 @@ extension StudioSmokeTests {
         XCTAssertEqual(first, second)
         XCTAssertTrue(pixels.elementsEqual(other), "Different pixels across tile sizes")
         for usage in [a, b] {
+            XCTAssertFalse(usage.warnings.contains { message in
+                let warning = message.lowercased()
+                return warning.contains("leader") || warning.contains("anchor") || warning.contains("leigh")
+            }, usage.warnings.joined(separator: " "))
             XCTAssertGreaterThan(usage.peakMemoryBytes, 0)
             XCTAssertLessThanOrEqual(usage.peakMemoryBytes, 1 << 30)
         }

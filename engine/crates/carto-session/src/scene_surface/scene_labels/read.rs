@@ -1,9 +1,9 @@
-use super::super::{PreparedSceneSurface, SceneSurfaceSnapshot, SceneWindow, SurfaceTask};
+use super::super::{PreparedSceneSurface, SceneSurfaceSnapshot, SurfaceTask};
 use super::{LabelContext, TerrainLabelReport, capture_label_context, review_labels, solve_labels};
 use crate::{
     AgentDocumentControl, AgentRunControl, DataVersion, JobHandle, JobId, JobKind, JobRequest,
-    JobSpec, JobTicket, Session, SessionError, Started, page_terrain::raster_size,
-    terrain_assets::PreparedTerrainSources, terrain_source::problem,
+    JobSpec, JobTicket, Session, SessionError, Started, terrain_assets::PreparedTerrainSources,
+    terrain_source::problem,
 };
 use carto_core::scene_view::ScenePose;
 use carto_terrain::TerrainReadControl;
@@ -76,17 +76,17 @@ impl Session {
     pub(crate) fn snapshot_page_surface(
         &self,
         scene_id: &str,
-        window: Option<SceneWindow>,
+        lettering: bool,
         expected_revision: u64,
         control: TerrainReadControl,
     ) -> Result<SceneSurfaceSnapshot, SessionError> {
         self.capture_scene_surface(
             scene_id,
-            window,
+            None,
             expected_revision,
             control,
             JobRequest::default(),
-            SurfaceTask::Page,
+            SurfaceTask::Page { lettering },
         )?
         .into_new()
     }
@@ -110,7 +110,7 @@ impl Session {
         let snapshot = match self.capture_labels(
             art_id,
             expected_revision,
-            TerrainReadControl::new(256 * 1024 * 1024)?,
+            TerrainReadControl::new(crate::terrain_proof::PROOF_MEMORY_BYTES)?,
             request,
         )? {
             Started::Existing(record) => return Ok(Started::Existing(record)),
@@ -234,14 +234,7 @@ impl SceneLabelsSnapshot {
             Source::Grid(input) => {
                 let (snapshot, pose) = *input;
                 let surface = snapshot.prepare()?;
-                let rows = review_labels(
-                    &surface.result,
-                    pose,
-                    raster_size(width_pt, height_pt),
-                    self.size,
-                    &self.context,
-                    control,
-                );
+                let rows = review_labels(&surface.result, pose, self.size, &self.context, control);
                 let labels = match rows {
                     Ok(rows) => rows,
                     Err(e) => return surface.job.finish(Err(e), Vec::new(), None),

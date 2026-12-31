@@ -1,6 +1,6 @@
 //! Check the durable landmark brief against one freshly prepared page
 //! surface. No comparison drafts, alternate poses or area estimates here.
-use super::{Visibility, check_frame_clip, classify, raster_size};
+use super::{Visibility, check_frame_clip, classify};
 use crate::{
     SessionError, scene_labels::target, scene_surface::SceneSurface, terrain_source::problem,
 };
@@ -63,7 +63,6 @@ pub(crate) fn required_visibility(
         return Ok(rows);
     }
     let clipped = check_frame_clip(project, art, *w, *h).is_err();
-    let film = raster_size(*w, *h).map(f64::from);
     for item in required_features {
         control.check_cancelled()?;
         let feature = scene.features.iter().find(|f| item.matches(*scene_id, f));
@@ -88,8 +87,10 @@ pub(crate) fn required_visibility(
             })
             .and_then(|f| target(surface, f));
         let status = match point {
-            Some(point) => classify(surface, pose, film, &[point], control)?[0].status,
-            None => Visibility::Unknown,
+            Some(point) if surface.stride == 1 => {
+                classify(surface, pose, [*w, *h], &[point], control)?[0].status
+            }
+            _ => Visibility::Unknown,
         };
         if status != Visibility::Clear {
             rows.push(VisibilityFailure {

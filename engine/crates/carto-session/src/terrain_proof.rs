@@ -10,6 +10,8 @@ use carto_terrain::{TerrainMemoryReservation, TerrainReadControl};
 use serde::Serialize;
 use std::sync::Mutex;
 
+mod admission;
+
 pub const PROOF_MEMORY_BYTES: u64 = 1 << 30;
 const DISK_LIMIT: u64 = 1 << 30;
 const MAX_VIEW_PIXELS: u64 = 2_097_152;
@@ -45,6 +47,7 @@ struct PlateContext {
     plates: PagePlates,
     control: TerrainReadControl,
     _memory: TerrainMemoryReservation,
+    _artwork: Vec<TerrainMemoryReservation>,
 }
 
 pub struct TerrainProofSnapshot {
@@ -162,6 +165,7 @@ impl Session {
                 plates,
                 control,
                 _memory: memory,
+                _artwork: vec![],
             };
             Ok((source, context))
         })();
@@ -213,6 +217,11 @@ impl TerrainProofSnapshot {
                 inputs,
             } = source;
             let total = inputs.len() as u64 + 1;
+            let sheet = shadow
+                .project
+                .page(page)
+                .ok_or_else(|| SessionError::PageNotFound(page.to_string()))?;
+            context._artwork = admission::admit(&shadow, sheet, control)?;
             context.plates.prepare_labels(&shadow.project, control)?;
             for (index, input) in inputs.into_iter().enumerate() {
                 control.check_cancelled()?;
@@ -330,7 +339,9 @@ impl TerrainPageProof {
             .map_err(|_| fail("Prepare the proof again."))?;
         // RGBA readback, draw surface, encoded PNG, encoder workspace and
         // the host bridge's copy. Plate windows hold their own reservations.
-        let _memory = control.reserve_bytes(n * 24 + (2 << 20))?;
+        let _memory = control.reserve_bytes(
+            (n * 24 + (2 << 20)).saturating_add(admission::surface_bytes(&list.root, n)),
+        )?;
         let strip = self
             .context
             .plates

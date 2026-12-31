@@ -187,6 +187,11 @@ impl PreparedPlate {
             };
             for &p in points {
                 check(&cancelled)?;
+                // An absolute marker may span an interior elevation void.
+                // A saved view crop still excludes the marker altogether.
+                if crop.is_some_and(|b| !b.contains_point(p)) {
+                    continue;
+                }
                 if let Some(z) = grid.feature_height(p, item.height) {
                     plate.markers.push(Marker {
                         vertex: projection.project(

@@ -240,3 +240,21 @@ fn plate_admission_and_cancellation_do_not_return_partial_tiles() {
     assert!(stopped.unwrap_err().contains("cancelled"));
     assert!(plate.resolve([0, 0, 64, 64], || false).is_ok());
 }
+
+#[test]
+fn absolute_markers_can_span_interior_voids_but_never_cross_a_view_crop() {
+    let mut z = vec![Some(0.); 32 * 32];
+    z[16 * 32 + 16] = None;
+    let rgba = [87, 108, 119, 255].repeat(z.len());
+    let g = grid(&z, &rgba, 32);
+    let mut mark = item(
+        SourcePath::MultiPoint(vec![[WEST + 2., NORTH - 16.], [WEST + 16., NORTH - 16.]]),
+        Color::rgb(231, 23, 8),
+    );
+    mark.height = SceneHeight::Absolute { metres: 10. };
+    let crop = Bbox::new(WEST + 5., NORTH - 29., WEST + 29., NORTH - 1.);
+    let plate =
+        PreparedPlate::new_with_features(g, camera(), [120, 120], &[mark], Some(crop), || false)
+            .unwrap();
+    assert_eq!(plate.markers.len(), 1);
+}

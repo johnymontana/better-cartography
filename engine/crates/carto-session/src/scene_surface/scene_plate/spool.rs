@@ -18,6 +18,83 @@ fn disk(e: std::io::Error) -> SessionError {
     ))
 }
 
+impl SceneSurface {
+    /// Settled page frames with lettering and print proofs need identical
+    /// heights and coverage. Only the raster film and marker size differ.
+    pub(crate) fn prepare_page_mesh(
+        &self,
+        frame: &Frame,
+        ppi: f64,
+        tile: [u32; 2],
+        control: &TerrainReadControl,
+    ) -> Result<(PreparedPlate, carto_terrain::TerrainMemoryReservation), SessionError> {
+        control.check_cancelled()?;
+        let cells = u64::from(self.width) * u64::from(self.height);
+        let scratch = PreparedPlate::scratch_bytes(cells, tile).map_err(invalid)?;
+        let neutral = if frame.pose.show_colors { 0 } else { 4 * cells };
+        let hold = control.reserve_bytes(scratch + neutral)?;
+        let rgba = if frame.pose.show_colors {
+            Cow::Borrowed(self.rgba.as_slice())
+        } else {
+            let mut pixels = Vec::with_capacity(self.heights_m.len() * 4);
+            for row in self.heights_m.chunks(self.width as usize) {
+                control.check_cancelled()?;
+                for z in row {
+                    pixels.extend_from_slice(if z.is_some() {
+                        &[172, 172, 172, 255]
+                    } else {
+                        &[0; 4]
+                    });
+                }
+            }
+            Cow::Owned(pixels)
+        };
+        let grid = SurfaceGrid {
+            width: self.width,
+            height: self.height,
+            west_m: self.easting_m,
+            north_m: self.northing_m,
+            step_m: self.resolution_m * f64::from(self.stride),
+            elevations_m: &self.heights_m,
+            rgba: &rgba,
+            baked: self.textures.is_some() && frame.pose.show_colors,
+        };
+        let cancelled = || control.check_cancelled().is_err();
+        let failed = |e: String| {
+            if cancelled() {
+                SessionError::Cancelled
+            } else {
+                invalid(e)
+            }
+        };
+        let marker_radius = if self
+            .features
+            .iter()
+            .any(|f| matches!(f.path, SourcePath::Point(_) | SourcePath::MultiPoint(_)))
+        {
+            (ppi * 2.5 / 72.).round().max(1.) as u32
+        } else {
+            1
+        };
+        let plate = PreparedPlate::new_with_features(
+            grid,
+            frame.pose.camera,
+            frame.size,
+            &self.features,
+            frame.pose.crop,
+            cancelled,
+        )
+        .and_then(|p| p.with_marker_radius(marker_radius))
+        .map_err(failed)?;
+        if plate.triangles() == 0 {
+            return Err(invalid(
+                "No supported terrain triangles in the approved crop.",
+            ));
+        }
+        Ok((plate, hold))
+    }
+}
+
 impl Plate {
     pub(super) fn build(
         surface: &SceneSurface,
@@ -34,37 +111,8 @@ impl Plate {
         crate::acquisition::checkpoint::require_space(&root, bytes).map_err(disk)?;
         let file = tempfile::tempfile_in(root).map_err(disk)?;
         file.set_len(bytes).map_err(disk)?;
-        let cells = u64::from(surface.width) * u64::from(surface.height);
-        let scratch =
-            PreparedPlate::scratch_bytes(cells, [tile + 2 * GUARD; 2]).map_err(invalid)?;
-        let neutral = if frame.pose.show_colors { 0 } else { 4 * cells };
-        let _hold = control.reserve_bytes(scratch + neutral)?;
-        let rgba = if frame.pose.show_colors {
-            Cow::Borrowed(surface.rgba.as_slice())
-        } else {
-            let mut pixels = Vec::with_capacity(surface.heights_m.len() * 4);
-            for row in surface.heights_m.chunks(surface.width as usize) {
-                control.check_cancelled()?;
-                for z in row {
-                    pixels.extend_from_slice(if z.is_some() {
-                        &[172, 172, 172, 255]
-                    } else {
-                        &[0; 4]
-                    });
-                }
-            }
-            Cow::Owned(pixels)
-        };
-        let grid = SurfaceGrid {
-            width: surface.width,
-            height: surface.height,
-            west_m: surface.easting_m,
-            north_m: surface.northing_m,
-            step_m: surface.resolution_m,
-            elevations_m: &surface.heights_m,
-            rgba: &rgba,
-            baked: surface.textures.is_some() && frame.pose.show_colors,
-        };
+        let (plate, _hold) =
+            surface.prepare_page_mesh(frame, ppi, [tile + 2 * GUARD; 2], control)?;
         let cancelled = || control.check_cancelled().is_err();
         let failed = |e: String| {
             if cancelled() {
@@ -73,30 +121,6 @@ impl Plate {
                 invalid(e)
             }
         };
-        let marker_radius = if surface
-            .features
-            .iter()
-            .any(|f| matches!(f.path, SourcePath::Point(_) | SourcePath::MultiPoint(_)))
-        {
-            (ppi * 2.5 / 72.).round().max(1.) as u32
-        } else {
-            1
-        };
-        let plate = PreparedPlate::new_with_features(
-            grid,
-            frame.pose.camera,
-            frame.size,
-            &surface.features,
-            frame.pose.crop,
-            cancelled,
-        )
-        .and_then(|p| p.with_marker_radius(marker_radius))
-        .map_err(failed)?;
-        if plate.triangles() == 0 {
-            return Err(invalid(
-                "No supported terrain triangles in the approved crop.",
-            ));
-        }
         let total = u64::from(w.div_ceil(tile)) * u64::from(h.div_ceil(tile));
         let mut count = 0;
         let mut painted = false;

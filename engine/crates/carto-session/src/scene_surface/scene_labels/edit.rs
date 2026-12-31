@@ -108,7 +108,7 @@ impl Session {
         let snapshot = self.snapshot_scene_labels(
             art_id,
             expected_revision,
-            TerrainReadControl::new(256 * 1024 * 1024)?,
+            TerrainReadControl::new(crate::terrain_proof::PROOF_MEMORY_BYTES)?,
         )?;
         let read = self.finish_scene_labels(snapshot.prepare()?)?;
         self.set_terrain_label_from_review(&read, edit)

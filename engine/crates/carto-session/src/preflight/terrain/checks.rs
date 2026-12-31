@@ -223,16 +223,8 @@ impl Frame<'_> {
         if !labels.iter().any(|l| !l.suppressed) {
             return Ok(());
         }
-        let rows = capture_label_context(&s.project, self.node.id).and_then(|ctx| {
-            review_labels(
-                self.grid,
-                self.pose,
-                self.film,
-                self.size,
-                &ctx,
-                self.control,
-            )
-        });
+        let rows = capture_label_context(&s.project, self.node.id)
+            .and_then(|ctx| review_labels(self.grid, self.pose, self.size, &ctx, self.control));
         let rows = match rows {
             Ok(rows) => rows,
             Err(e) => {
