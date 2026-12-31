@@ -5,12 +5,22 @@ cd "$(dirname "$0")/../app"
 umask 077
 root=$(mktemp -d /private/tmp/cartography-studio.XXXXXXXX)
 echo "Studio evidence: $root"
+# Keep a real installed-profile attempt separate from manual and scripted
+# journeys. The marker is private to this QA root and this one invocation.
+case ${1:-} in
+  "") ;;
+  --installed-local)
+    touch "$root/RunInstalledLocal"
+    set -- -only-testing:StudioSmokeTests/StudioSmokeTests/testStudioPublication
+    ;;
+  *) echo "Usage: $0 [--installed-local]" >&2; exit 2 ;;
+esac
 xcodegen generate --spec project-smoke.yml
 xcodebuild test -project BetterCartographySmoke.xcodeproj -scheme StudioSmoke \
   -configuration Debug -destination 'platform=macOS' -derivedDataPath build \
   -resultBundlePath "$root/Studio.xcresult" -parallel-testing-enabled NO \
   CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES \
-  CARTO_SMOKE_ROOT="$root" CARTO_SMOKE_ID="$(uuidgen)"
+  CARTO_SMOKE_ROOT="$root" CARTO_SMOKE_ID="$(uuidgen)" "$@"
 xcrun xcresulttool get test-results summary --path "$root/Studio.xcresult" > "$root/summary.json"
 python3 - "$root" <<'PY'
 import json
@@ -19,14 +29,18 @@ import sys
 
 root = Path(sys.argv[1])
 summary = json.loads((root / "summary.json").read_text())
-if (summary["result"] != "Passed" or summary["passedTests"] < 13
+installed = (root / "RunInstalledLocal").exists()
+if (summary["result"] != "Passed" or summary["passedTests"] < (1 if installed else 16)
         or summary["failedTests"] or summary["skippedTests"]):
     sys.exit("Studio checks did not pass")
-for state in ("draft-800", "draft-1100", "draft-1280", "stroke-light", "stroke-dark", "stroke-contrast", "stroke-compact",
+states = ("publication-local",) if installed else (
+              "district-rates", "district-legend", "district-proof", "trail-grid", "trail-contours", "trail-mask", "trail-plate", "trail-print",
+              "publication-parked", "publication-title", "publication-preflight", "draft-800", "draft-1100", "draft-1280", "stroke-light", "stroke-dark", "stroke-contrast", "stroke-compact",
               "welcome", "welcome-compact", "help", "missing-recent", "file-original", "file-copy", "command-labels",
               "activity-detail", "activity-proof", "layers", "layers-compact", "map-selection", "map-compact",
               "table-filter", "table-clear", "symbol-refusal", "symbol-passes", "scope-name", "scope-selected",
-              "calculate", "join-duplicate", "join-review"):
+              "calculate", "join-duplicate", "join-review")
+for state in states:
     path = root / f"studio-{state}.png"
     if not path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Invalid screenshot {path}")

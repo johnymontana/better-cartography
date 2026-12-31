@@ -80,6 +80,68 @@ fn date(s: &str) -> Option<String> {
     carto_catalog::valid_survey_date(&value).then_some(value)
 }
 
+// Node::text() alone would accept the leading part of a mixed declaration.
+fn plain_text<'a>(node: roxmltree::Node<'a, '_>) -> Option<&'a str> {
+    let text = node.first_child()?;
+    if !text.is_text() || text.next_sibling().is_some() {
+        return None;
+    }
+    text.text().map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// The Boulder records declare heights in the standard USGS abstract only.
+/// If FGDC also supplies a vertical definition it must independently agree.
+fn check_heights(spref: roxmltree::Node<'_, '_>) -> Option<()> {
+    fn group<'a, 'i>(
+        node: roxmltree::Node<'a, 'i>,
+        allowed: &[&str],
+    ) -> Option<BTreeMap<&'i str, roxmltree::Node<'a, 'i>>> {
+        let mut fields = BTreeMap::new();
+        for child in node.children() {
+            if child.is_comment() || (child.is_text() && child.text()?.trim().is_empty()) {
+                continue;
+            }
+            let tag = child.tag_name();
+            if tag.namespace().is_some()
+                || !allowed.contains(&tag.name())
+                || fields.insert(tag.name(), child).is_some()
+            {
+                return None;
+            }
+        }
+        Some(fields)
+    }
+
+    let spatial = group(spref, &["horizsys", "vertdef"])?;
+    let Some(&vertical) = spatial.get("vertdef") else {
+        return Some(());
+    };
+    let definition = group(vertical, &["altsys"])?;
+    let fields = group(
+        *definition.get("altsys")?,
+        &["altdatum", "altres", "altunits", "altenc"],
+    )?;
+    let mut values = BTreeMap::new();
+    for (name, node) in fields {
+        let value = plain_text(node)?
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        values.insert(name, value.to_ascii_lowercase());
+    }
+    let datum = values.get("altdatum")?.as_str();
+    let units = values.get("altunits")?.as_str();
+    (matches!(
+        datum,
+        "navd88"
+            | "navd 88"
+            | "north american vertical datum of 1988"
+            | "north american vertical datum of 1988 (navd88)"
+            | "north american vertical datum of 1988 (navd 88)"
+    ) && matches!(units, "m" | "meter" | "meters" | "metre" | "metres"))
+    .then_some(())
+}
+
 fn parse_record(
     c: &ElevationCandidate,
     tile: ProjectFootprint,
@@ -101,7 +163,7 @@ fn parse_record(
         },
     )
     .ok()?;
-    let field = |path: &str| {
+    let element = |path: &str| {
         let mut node = xml.root_element();
         if !node.has_tag_name("metadata") {
             return None;
@@ -113,8 +175,10 @@ fn parse_record(
                 return None;
             }
         }
-        node.text().map(str::trim)
+        Some(node)
     };
+    check_heights(element("spref")?)?;
+    let field = |path: &str| plain_text(element(path)?);
     let description = field("idinfo/descript/abstract")?
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -259,4 +323,77 @@ pub(super) fn choices(
         });
     }
     Ok(choices)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use carto_testkit::catalog::usgs_project as fx;
+
+    fn accepts(y: u16, project: &str, declaration: &str) -> bool {
+        let tile = ProjectFootprint {
+            project_id: project.into(),
+            utm_zone: 13,
+            x: 47,
+            y,
+        };
+        let candidate: ElevationCandidate = serde_json::from_value(serde_json::json!({
+            "source_id": "fixture", "title": tile.title(),
+            "publication_date": if project == fx::OTHER { "2022-02-10" } else { "2026-03-20" },
+            "download_url": fx::route(y, project, false), "size_bytes": 1024,
+            "bounds": {"west": -105.35, "south": 39.92, "east": -105.23, "north": 40.12},
+            "format": "GeoTIFF", "horizontal_crs": tile.crs(),
+            "native_resolution": "1 m", "selected": false
+        }))
+        .unwrap();
+        let xml = fx::metadata(y, project).replace("</spref>", &format!("{declaration}</spref>"));
+        parse_record(
+            &candidate,
+            tile,
+            fx::route(y, project, true),
+            xml.as_bytes(),
+        )
+        .is_some()
+    }
+
+    const ALT: &str = "<altsys><altdatum>NAVD88</altdatum><altunits>meters</altunits></altsys>";
+
+    #[test]
+    fn boulder_fgdc_with_and_without_structured_heights() {
+        for (y, project) in [(443, fx::PROJECT), (444, fx::PROJECT), (443, fx::OTHER)] {
+            assert!(accepts(y, project, ""));
+        }
+        for system in [
+            ALT,
+            "<altsys><altdatum>North American Vertical Datum of 1988</altdatum>
+                <altres>0.01</altres><altunits>Metres</altunits><altenc>Attribute values</altenc></altsys>",
+        ] {
+            assert!(accepts(444, fx::PROJECT, &format!("<vertdef>{system}</vertdef>")));
+        }
+    }
+
+    #[test]
+    fn boulder_fgdc_vertical_conflicts_override_the_standard_abstract() {
+        let valid = format!("<vertdef>{ALT}</vertdef>");
+        for declaration in [
+            valid.replace("NAVD88", "NGVD29"),
+            valid.replace("meters", "feet"),
+            valid.replace("NAVD88", "NAVD88 or NGVD29"),
+            valid.replace("meters", "meters or feet"),
+            valid.replace("NAVD88", "NAVD88<note>NGVD29</note>"),
+            valid.replace("meters", "meters<!-- or -->feet"),
+            valid.replace("<altdatum>NAVD88</altdatum>", ""),
+            valid.replace("<altunits>meters</altunits>", ""),
+            valid.replace("</altsys>", "<altunits>meters</altunits></altsys>"),
+            valid.replace("</altsys>", "<altdatum>NGVD29</altdatum></altsys>"),
+            format!("<vertdef>{ALT}{ALT}</vertdef>"),
+            format!("<vertdef>{ALT}<depthsys/></vertdef>"),
+            format!("<vertdef>ambiguous{ALT}</vertdef>"),
+            "<vertdef><depthsys/></vertdef>".into(),
+            "<vertdef/>".into(),
+            valid.repeat(2),
+        ] {
+            assert!(!accepts(444, fx::PROJECT, &declaration), "{declaration}");
+        }
+    }
 }

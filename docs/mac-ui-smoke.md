@@ -95,17 +95,37 @@ Run this separately from other Xcode builds in the same worktree.
   Verify a nonblank Metal frame with Final terrain and placed labels both before leaving
   Workbench and after returning. The three mode comparisons use ScreenCaptureKit
   restricted to this test host’s own sample window, including its native toolbar.
-- Read the bundled projection skill through a scripted provider. Reopen its conversation
+- In a separate sample, compare the lighting before and after softening, then Undo.
+  Read the bundled projection skill through a scripted provider. Reopen its conversation
   in Assistant, compare the observed ID, version, hash and operation key, and capture
   `projection-skill.png`. Check that the revision and Undo availability stay unchanged.
   Reopen the projection advice for Iceland and capture `iceland-advice.png`.
   Verify that the CRS and Undo state remain unchanged.
   The script exercises delivery and history. Local-model quality requires separate testing.
+- Inspect the bundled Overture Buildings source in Catalog. Confirm that
+  **Check for Updates…** is visible and enabled in Source Health, capture
+  `catalog-health.png` and leave the map revision unchanged.
+- Compare the map typography before and after the proposed changes in color
+  and grayscale. Inspect the printed symbols and linked key together in
+  `symbols-key-grayscale.png`. Check individual labels and symbols at print size.
 - Open **View → Geoprocessing** and use the mounted **Build Terrain Surface** model to run
   100 m contours. Check for a preview without document changes before adding the group.
   Set Lakes opacity to 50% with the same document edit the inspector uses.
 - Save a new package through NSDocument, close it, reopen it through Welcome’s Recent maps and NSDocumentController
   and verify identity, persisted contour group, interval, opacity and rendering.
+  Verify the two saved Overture references in the project folder and capture
+  `catalog-library.png` before returning to the map.
+- Export from the settled reopened canvas before resizing it for the brief.
+  Open **File → Export…** and use the sheet's runner for an 800 × 1,000 px PNG and a
+  physical SVG at the default canvas size and 144 dpi. Log the SVG sample dimensions.
+  Verify the PNG signature and dimensions and the presence of raster and vector
+  content in the SVG. Both relief surfaces remain visible. The SVG writer reserves
+  memory as the XML grows. Exports still have to fit the shared terrain budget.
+- Ask Assistant for [the documented walk](route-profile.md#native-verification)
+  from an A4 Layout page. Inspect `route-profile.png` and `route-profile.pdf`.
+  The script checks the first height, distance, preview invalidation, editable
+  paths and text, Undo/Redo, PDFKit title and page width and the reopened recipe.
+  Inspect the plotted trace and typography at final size separately.
 - In the reopened map's Assistant, request an A4 visitor map, change its orientation
   and pin a placed label in the brief. Capture `map-brief.png` and verify that the
   document stays clean with the same revision and Undo availability.
@@ -113,22 +133,55 @@ Run this separately from other Xcode builds in the same worktree.
   terrain layer removed. Capture `visitor-plan.png` and
   `visitor-plan-needs-elevation.png`. Verify that only the copy needs
   elevation and that neither plan edits the document.
+- Prepare the synthetic 1-arc-second DEM and ask for 20 m contours. Inspect
+  `contours-ready.png` and `contours-hierarchy.png`. Check the 1,600 m index
+  contour, the source lineage and the two stroke weights after Add.
+- Ask for an overview at 0.3 mm and 1∶10,000 on the projected shared seam.
+  Compare `coverage-detail.png` and `coverage-overview.png`, verify 18 and 10
+  vertices, protect west, reject an overlap and export the original coordinates.
+- Zoom a disposable sample and ask to save the visible view as an 800 × 1000
+  PNG. Capture `visible-map-export.png`. Cancel and deny replacement first,
+  then approve the visible and all-data jobs. Compare both images, relief
+  tones and the unchanged map, revision and Undo history.
+- Open the Iceland study polygon. Ask which projection fits Iceland and choose
+  **Compare areas**. Capture `iceland-area-comparison.png`. Apply the equal-area
+  display, check the feature measurement and source CRS, then Undo.
+- Ask to import a local GeoPackage. Review the fixture in the native sheet,
+  select only `sites` and verify its two rows against the resulting layer ID.
+  Capture `local-intake.png` and `local-intake-result.png`.
+- Request a local elevation GeoTIFF and inspect the 8 × 8 feet fixture.
+  Prepare a 250 m grid in EPSG:32632, then add and verify its managed source.
+  Capture `terrain-intake.png` and `terrain-intake-result.png`.
+- Ask for trails and elevation in a fresh sample. Verify that an unknown
+  place prompts for clarification before generation. Ask for “this valley”,
+  check that the existing terrain is reused, then open Transportation in
+  Catalog without starting a public download. Capture `workflow-sources.png`
+  and `workflow-source-catalog.png`.
 - Request places in a separate disposable map. Open the suggestion in Catalog
   and use Add to Map against the committed GeoJSON on a temporary loopback
   server. Compare the proposed design, Apply, and explicitly review the map.
   Capture `workflow-catalog.png`, `workflow-review.png` and `workflow-continued.png`.
   Check that the assistant made no export request.
-- Open **File → Export…** and use the sheet's runner for an 800 × 1,000 px PNG and a
-  physical SVG at the default canvas size and 144 dpi. Log the SVG sample dimensions.
-  Verify the PNG signature and dimensions and the presence of raster and vector
-  content in the SVG. Both relief surfaces remain visible. The SVG writer reserves
-  memory as the XML grows. Exports still have to fit the shared terrain budget.
+- Revise a working title and Continue without downloading the source again.
+  Capture `workflow-title.png`. Start an Add for a different area, Stop,
+  wait for its actual terminal result, save and reopen the test map.
+  Capture `workflow-reopened.png` with the paused checkpoint in Assistant.
+
+The Catalog coverage test opens its own Tetons sample in Catalog. It waits
+for each area preview before changing the area, keeping those reads separate
+from the Studio mode checks and the two-surface export.
 
 The test uses controllers for recipe buttons, selection, opacity and export choices.
 It supplies private temporary paths in place of Save and Open dialogs. It does not
 test mouse hit targets, keyboard shortcuts, sandbox file grants or perceived display
 quality. It requires a graphical session and Metal. Missing prerequisites, failed
 exports, missing captures, skipped tests and zero tests fail the run.
+
+The app runs 23 XCTest cases serially on one display. Color, typography, layout,
+district classification, proportional circles and the spatial operations have
+separate cases so a failed review does not prevent later checks. The test step
+allows two hours including Xcode compilation. Each test retains its 1,500-second
+limit.
 
 Reopening rebuilds both relief surfaces. Both the original and the new shaded
 relief must have reached Final quality. Each checked render and export has a
