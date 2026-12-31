@@ -926,6 +926,53 @@ impl Session {
             }
             request.dataset_ids = vec![id];
         }
+        // Trail names describe the target area for a clear-scene request.
+        // Keep the proposal on the same collection as catalog.scene.get.
+        let landsat = has(&["landsat"]);
+        let sentinel = has(&["sentinel"]);
+        let quality = has(&["image", "images", "imagery", "scene", "scenes"])
+            && has(&["clearest", "clear", "cloud", "clouds", "cloudless", "mask"]);
+        if (landsat || sentinel || quality)
+            && !has(&[
+                "saved", "library", "paused", "editable", "wms", "wmts", "wfs", "arcgis", "feed",
+                "aerial", "naip",
+            ])
+        {
+            // Keep a specifically selected legacy Sentinel-2 recipe when
+            // the goal requires neither Collection 1 nor local masks.
+            const LEGACY: &str = "stac.sentinel-2-l2a-01fccd95";
+            let optical = if sentinel
+                && !quality
+                && !has(&["c1", "collection"])
+                && request
+                    .dataset_ids
+                    .iter()
+                    .chain(&request.filters.dataset_ids)
+                    .any(|d| d == LEGACY)
+            {
+                LEGACY
+            } else {
+                carto_catalog::SENTINEL_C1_DATASET
+            };
+            let wanted = match (landsat, sentinel) {
+                (true, true) => vec![carto_catalog::LANDSAT_DATASET, optical],
+                (true, false) => vec![carto_catalog::LANDSAT_DATASET],
+                (false, _) => vec![optical],
+            };
+            if request.dataset_ids.is_empty() {
+                request.dataset_ids = wanted.into_iter().map(String::from).collect();
+            } else if request
+                .dataset_ids
+                .iter()
+                .any(|id| !wanted.contains(&id.as_str()))
+            {
+                return Err(invalid(
+                    "/dataset_ids",
+                    "conflict",
+                    "Use the requested scene collection. Compare Landsat and Sentinel explicitly to review both.",
+                ));
+            }
+        }
         let mut seen = BTreeSet::new();
         for (i, id) in request.dataset_ids.iter().enumerate() {
             if !seen.insert(id.as_str()) {
@@ -1708,6 +1755,45 @@ mod tests {
             )))
             .unwrap();
         assert!(title.natural_earth.is_some());
+        assert!(s.job_list().is_empty());
+    }
+
+    #[test]
+    fn scene_proposals_preserve_the_reviewed_collection() {
+        use carto_catalog::{LANDSAT_DATASET as LANDSAT, SENTINEL_C1_DATASET as C1};
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let s = Session::new("Scene review");
+        for (goal, wanted, other) in [
+            ("Get the clearest image over my trail in July", C1, LANDSAT),
+            ("Find Sentinel-2 scenes in July", C1, LANDSAT),
+            ("Show Landsat here last summer", LANDSAT, C1),
+        ] {
+            let mut r = request(goal);
+            let p = s.catalog_propose(r.clone()).unwrap();
+            assert_eq!(p.candidates.len(), 1);
+            assert_eq!(p.candidates[0].dataset_id, wanted);
+            r.dataset_ids = vec![wanted.into()];
+            assert!(s.catalog_propose(r.clone()).is_ok());
+            r.dataset_ids = vec![other.into()];
+            assert!(s.catalog_propose(r).is_err());
+            let mut filtered = request(goal);
+            filtered.filters.dataset_ids = vec![other.into()];
+            assert!(s.catalog_propose(filtered).is_err());
+        }
+        let mut legacy = request("Get Sentinel-2 L2A");
+        legacy.dataset_ids = vec!["stac.sentinel-2-l2a-01fccd95".into()];
+        assert!(s.catalog_propose(legacy.clone()).is_ok());
+        legacy.text = "Get Sentinel-2 Collection 1".into();
+        assert!(s.catalog_propose(legacy).is_err());
+        let mut both = request("Compare Landsat and Sentinel scenes");
+        let p = s.catalog_propose(both.clone()).unwrap();
+        assert_eq!(p.candidates.len(), 2);
+        assert_eq!(p.candidates[0].dataset_id, LANDSAT);
+        assert_eq!(p.candidates[1].dataset_id, C1);
+        both.dataset_ids = vec![C1.into(), LANDSAT.into()];
+        assert_eq!(s.catalog_propose(both.clone()).unwrap().candidates.len(), 2);
+        both.dataset_ids = vec!["overture.transportation".into()];
+        assert!(s.catalog_propose(both).is_err());
         assert!(s.job_list().is_empty());
     }
 
