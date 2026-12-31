@@ -892,7 +892,7 @@ public actor AgentRunner {
             let instructions = Self.instructions(documentID: documentID, revision: current.bridge.turn.lastKnownRevision,
                 skillHint: current.bridge.skillHint + (current.bridge.turn.requiresLabelOverlap ? Self.labelOverlapInstruction : ""),
                 goal: current.goal, constraints: constraints, priorFacts: priorFacts,
-                catalogInspection: current.bridge.turn.requiresCatalogPlan || current.bridge.turn.requiresCatalogRights)
+                catalogInspection: current.bridge.turn.requiresCatalogPlan || current.bridge.turn.sourceInspection != nil)
             let controls = current.bridge.controls
             let profile = GenerationProfile(willCall: { call in
                 if controls.pendingQuestion != nil || controls.completion != nil || controls.pendingPhaseSwitch != nil

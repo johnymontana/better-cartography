@@ -52,7 +52,10 @@ public struct ToolBridge: Sendable {
         // The export handoff already delivered the playbook. This run
         // submits only the exact reviewed request for ordinary approval.
         if case .mapImage = turn.workflowStep { return }
-        if turn.requiresCatalogRights || turn.requiresCatalogPlan { skillState.request("catalog-plans"); return }
+        // Acquisition guidance would ask to search TNM for today's tiles.
+        // This question is strictly about the saved grid.
+        if turn.sourceInspection == .seamless { return }
+        if turn.sourceInspection != nil || turn.requiresCatalogPlan { skillState.request("catalog-plans"); return }
         switch SkillDiscovery.choose(trustedGoal, focus: focus) {
         case .playbook(let id):
             skillState.request(id)
@@ -68,6 +71,16 @@ public struct ToolBridge: Sendable {
         }
     }
     var skillHint: String {
+        if turn.sourceInspection == .seamless {
+            return """
+            Inspect the saved USGS Seamless 1 m grid offline. Call host_selection_get.
+            Ask for one current layer if the selection is missing, stale or ambiguous.
+            Call catalog_source_describe with its layer_id and selected_s1m_only true.
+            Report seamless_evidence by tile, class, count and example region, including blends, fills,
+            backfill and unknown areas. A 1 m posting cannot establish source resolution or accuracy.
+            Never substitute a fresh search or another product.
+            """
+        }
         guard let skillState else { return "" }
         if skillState.needsClarification { return "Use ask_user to clarify the intended result before editing." }
         guard let id = skillState.pendingID else { return "" }
@@ -88,7 +101,7 @@ public struct ToolBridge: Sendable {
     /// The tools a `switch_phase` answer promised: their names equal
     /// `phaseSwitch.toolNames`, ranked for the same request (#564).
     public func generationTools(for phaseSwitch: PhaseSwitch) -> [any Tool] {
-        if let id = SkillReadState.requestedID(reason: phaseSwitch.reason) { skillState?.request(id) }
+        if turn.sourceInspection != .seamless, let id = SkillReadState.requestedID(reason: phaseSwitch.reason) { skillState?.request(id) }
         // A phase request may tighten, never loosen, the host-goal latch.
         turn.requireProposal(for: phaseSwitch.request, ranking: router.ranking)
         return routedTools(phase: phaseSwitch.phase, request: phaseSwitch.request)
@@ -96,7 +109,7 @@ public struct ToolBridge: Sendable {
 
     private func routedTools(phase: ToolPhase, request: RoutingRequest) -> [any Tool] {
         if skillState?.pendingID != nil, let skillTool { return router.controlTools + [skillTool as any Tool] }
-        if let inspections = turn.catalogRightsTools(router.ranking) {
+        if let inspections = turn.sourceInspectionTools(router.ranking) {
             return router.controlTools + inspections.map { $0 as any Tool }
         }
         if turn.inspectionOnly {

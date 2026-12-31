@@ -142,6 +142,36 @@ fn check_heights(spref: roxmltree::Node<'_, '_>) -> Option<()> {
     .then_some(())
 }
 
+/// The full USGS abstract also discusses the horizontal grid and adjacent
+/// products. Require its complete height sentence, never a fragment of a
+/// negated or qualified statement. Refuse competing height declarations.
+fn standard_heights(description: &str) -> bool {
+    const DECLARATION: &str = "All bare earth elevation values are in meters and are referenced to the North American Vertical Datum of 1988 (NAVD88).";
+    let mut found = false;
+    for sentence in description.split_inclusive('.') {
+        let sentence = sentence.trim();
+        if sentence == DECLARATION && !found {
+            found = true;
+        } else {
+            let lower = sentence.to_ascii_lowercase();
+            if [
+                "elevation values",
+                "vertical datum",
+                "navd",
+                "ngvd",
+                "feet",
+                "ellipsoid",
+            ]
+            .iter()
+            .any(|term| lower.contains(term))
+            {
+                return false;
+            }
+        }
+    }
+    found
+}
+
 fn parse_record(
     c: &ElevationCandidate,
     tile: ProjectFootprint,
@@ -186,12 +216,17 @@ fn parse_record(
     let acquired_from = date(field("idinfo/timeperd/timeinfo/rngdates/begdate")?)?;
     let acquired_through = date(field("idinfo/timeperd/timeinfo/rngdates/enddate")?)?;
     let published = date(field("idinfo/citation/citeinfo/pubdate")?)?;
-    if acquired_from > acquired_through || acquired_through > published
+    if acquired_from > acquired_through
+        || acquired_through > published
         || Some(&published) != c.publication_date.as_ref()
         || field("idinfo/citation/citeinfo/title")? != tile.title()
-        || field("spref/horizsys/planar/gridsys/gridsysn")? != format!("NAD83 / UTM zone {}N", tile.utm_zone)
-        || field("spref/horizsys/planar/gridsys/utm/utmzone")?.parse::<u8>().ok()? != tile.utm_zone
-        || !description.contains("bare earth elevation values are in meters and are referenced to the North American Vertical Datum of 1988 (NAVD88)")
+        || field("spref/horizsys/planar/gridsys/gridsysn")?
+            != format!("NAD83 / UTM zone {}N", tile.utm_zone)
+        || field("spref/horizsys/planar/gridsys/utm/utmzone")?
+            .parse::<u8>()
+            .ok()?
+            != tile.utm_zone
+        || !standard_heights(&description)
         || field("idinfo/timeperd/current")? != "publication date"
     {
         return None;
@@ -331,6 +366,11 @@ mod tests {
     use carto_testkit::catalog::usgs_project as fx;
 
     fn accepts(y: u16, project: &str, declaration: &str) -> bool {
+        let xml = fx::metadata(y, project).replace("</spref>", &format!("{declaration}</spref>"));
+        accepts_xml(y, project, &xml)
+    }
+
+    fn accepts_xml(y: u16, project: &str, xml: &str) -> bool {
         let tile = ProjectFootprint {
             project_id: project.into(),
             utm_zone: 13,
@@ -346,7 +386,6 @@ mod tests {
             "native_resolution": "1 m", "selected": false
         }))
         .unwrap();
-        let xml = fx::metadata(y, project).replace("</spref>", &format!("{declaration}</spref>"));
         parse_record(
             &candidate,
             tile,
@@ -357,6 +396,32 @@ mod tests {
     }
 
     const ALT: &str = "<altsys><altdatum>NAVD88</altdatum><altunits>meters</altunits></altsys>";
+
+    #[test]
+    fn boulder_height_evidence_must_be_a_complete_unambiguous_sentence() {
+        let xml = fx::metadata(443, fx::PROJECT);
+        let accepts = |text: &str| accepts_xml(443, fx::PROJECT, text);
+        let wrapped = xml
+            .replace(
+                "All bare earth",
+                "UTM in units of meters (NAD83).  All bare\nearth",
+            )
+            .replace(
+                "(NAVD88).",
+                "(NAVD88). Each tile is distributed in the UTM Zone in which it lies.",
+            );
+        assert!(accepts(&wrapped));
+        for ambiguous in [
+            xml.replace("All bare", "Not all bare"),
+            xml.replace("All bare", "It is false that All bare"),
+            xml.replace("(NAVD88).", "(NAVD88) or NGVD29."),
+            xml.replace("(NAVD88).", "(NAVD88), except on the western edge."),
+            xml.replace("(NAVD88).", "(NAVD88). Some tiles use NGVD29."),
+            xml.replace("(NAVD88).", "(NAVD88). Heights are in feet."),
+        ] {
+            assert!(!accepts(&ambiguous));
+        }
+    }
 
     #[test]
     fn boulder_fgdc_with_and_without_structured_heights() {
