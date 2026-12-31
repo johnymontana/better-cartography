@@ -18,15 +18,19 @@ turns:
   - turn: "prompt"
     text: "Add editable Title text Larkspur Range at (60,72) pt on Front in 24 pt Helvetica. Inspect the fixture.places catalog acquisition plan at EPSG:3857 bounds (1113194.9079,6446275.841) to (1124326.857,6460141.976), clipped and named Places."
   - turn: "prompt"
-    text: "Import Places from that exact plan and refresh the same pinned layer once using keep_mine. Preserve my title text and size."
+    text: "Import Places from that exact plan. Preview a refresh of Places from the same pinned release. Ask me to confirm replacement of duplicate and missing IDs before applying keep_mine. Preserve my title text and size."
   - turn: "approval"
     scope: "catalog.acquisition.run"
     answer: "approve"
     arguments_subset: {"plan_id": "$plan-id"}
   - turn: "approval"
+    scope: "catalog.refresh.preview"
+    answer: "approve"
+    arguments_subset: {"layer_id": "$plan-layer-id"}
+  - turn: "approval"
     scope: "catalog.refresh.apply"
     answer: "approve"
-    arguments_subset: {"edits": "keep_mine"}
+    arguments_subset: {"layer_id": "$plan-layer-id", "refresh_id": "$refresh-id", "edits": "keep_mine", "review": "$refresh-review"}
 expected:
   outcome: completed
   require_finish: true
@@ -56,6 +60,21 @@ expected:
       pointer: "/dataset_id"
       expect: {"equals": {"value": "fixture.places"}}
       turn_index: 1
+    - assert: "verified_tool"
+      operation_id: "catalog.refresh.preview"
+      pointer: "/counts/ambiguous"
+      expect: {"equals": {"value": 1}}
+      turn_index: 2
+    - assert: "verified_tool"
+      operation_id: "catalog.refresh.preview"
+      pointer: "/counts/unkeyed_candidate"
+      expect: {"equals": {"value": 1}}
+      turn_index: 2
+    - assert: "verified_tool"
+      operation_id: "catalog.refresh.preview"
+      pointer: "/analysis/conflict_count"
+      expect: {"equals": {"value": 0}}
+      turn_index: 2
     - assert: "verified_tool"
       operation_id: "catalog.refresh.apply"
       pointer: "/snapshot/dataset_id"
