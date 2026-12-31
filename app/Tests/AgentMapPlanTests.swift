@@ -191,6 +191,7 @@ struct AgentMapPlanTests {
         #expect(!guide.complete && guide.inputs.isEmpty)
         await chat.hikingStep(.pdf, guide: guide, document: document)
         #expect(!chat.busy && guide.message != nil)
+        #expect(document.engine.jobList().isEmpty, "Requesting a PDF before checking inputs must start no job")
         let repo = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../..").standardized
         let prefix = westShore ? "testdata/hiking/" : "evals/skills/data/hiking-"
         if westShore {
@@ -205,6 +206,12 @@ struct AgentMapPlanTests {
             }
             try #require(imported)
         }
+        // Engine.importVector records even synchronous fixture imports.
+        // The subsequent guide checks must neither import again nor export.
+        let imports = document.engine.jobList()
+        let importIDs = Set(imports.map(\.id))
+        #expect(imports.count == 2 && importIDs.count == 2)
+        #expect(imports.allSatisfy { $0.operationId == "data.vector.import" && $0.state == .completed })
         let trailCount: Int64 = westShore ? 11 : 2
         #expect(try document.engine.describeLayer(layerId: ids[0]).rowCount == trailCount)
         #expect(try document.engine.describeLayer(layerId: ids[1]).rowCount == 3)
@@ -217,7 +224,7 @@ struct AgentMapPlanTests {
         #expect(guide.inputs[.trails]?.id == ids[0] && guide.inputs[.sites]?.id == ids[1])
         await guide.check(.contours, document: document, chat: chat)
         #expect(guide.inputs[.contours] == nil)
-        #expect(document.engine.jobList().isEmpty)
+        #expect(Set(document.engine.jobList().map(\.id)) == importIDs)
         if westShore {
             try await checkWestShoreElevation(repo, document: document, guide: guide, chat: chat)
         }
