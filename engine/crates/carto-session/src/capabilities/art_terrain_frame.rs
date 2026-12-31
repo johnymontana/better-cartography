@@ -132,7 +132,11 @@ pub(super) const ROWS: &[Capability] = &[
             ],
             ffi: &["Engine.compare_terrain_frame"],
             cli: &["art terrain-frame compare"],
-            native: &["TerrainCameraReview.compare", "TerrainCameraSheet"],
+            native: &[
+                "MapWindowController.requireTerrainFeatures",
+                "TerrainCameraReview.compare",
+                "TerrainCameraSheet",
+            ],
         },
     },
     Capability {
