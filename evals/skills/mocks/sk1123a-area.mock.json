@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "measure-feature"}}],
+    [{"tool": "host_selection_get", "arguments": {}}],
+    [{"tool": "projection_measurement_policy_get", "arguments": {}}],
+    [
+      {"tool": "projection_measurement_get", "arguments": {"request": {"source": {"type": "feature", "layer_id": "$layer:Countries", "feature_id": 1}}}}
+    ],
+    [
+      {"tool": "finish", "arguments": {"outcome": "done", "summary": "The selected feature was measured horizontally on the ellipsoid. Convert square metres to hectares by dividing by 10,000."}}
+    ]
+  ]
+}

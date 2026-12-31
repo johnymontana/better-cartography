@@ -140,7 +140,7 @@ struct LabelActions: View {
                         Label("\(item.angle, format: .number.precision(.fractionLength(0...2)))°", systemImage: "rotate.right")
                             .monospacedDigit().frame(maxWidth: .infinity)
                     }.help("Set X, Y and rotation for this label. Arrow keys nudge one point on the map.")
-                        .accessibilityLabel("Position and rotation, \(item.angle) degrees").disabled(item.locked)
+                        .accessibilityLabel("Position and rotation, \(item.angle.formatted(.number.precision(.fractionLength(0...2)))) degrees").disabled(item.locked)
                     Button { panel.editor?.togglePin() } label: {
                         Label(item.pinned ? "Unpin" : "Pin", systemImage: item.pinned ? "pin.slash" : "pin")
                     }.help("Pin fixes position. Layer locks and Assistant protection are separate.").disabled(item.locked)
@@ -184,9 +184,9 @@ struct LabelNumberForm: View {
         let value = canEdit ? draft.applying(to: item.value, followsPath: item.label.followsPath) : nil
         VStack(alignment: .leading, spacing: 9) {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
-                GridRow { Text("X"); TextField("Baseline X", text: $draft.x) }
-                GridRow { Text("Y"); TextField("Baseline Y", text: $draft.y) }
-                GridRow { Text("Clockwise °"); TextField("Rotation", text: $draft.angle) }
+                GridRow { Text("X"); TextField("Baseline X", text: $draft.x).accessibilityLabel("Baseline X, layer coordinates") }
+                GridRow { Text("Y"); TextField("Baseline Y", text: $draft.y).accessibilityLabel("Baseline Y, layer coordinates") }
+                GridRow { Text("Clockwise °"); TextField("Rotation", text: $draft.angle).accessibilityLabel("Clockwise rotation in degrees") }
             }.monospacedDigit().textFieldStyle(.roundedBorder)
             .onChange(of: value, initial: true) { _, value in validate(value) }
             Text(!canEdit ? "Waiting for the same label. Copy your draft before cancelling if the map changed." :
