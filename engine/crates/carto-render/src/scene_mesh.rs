@@ -274,8 +274,14 @@ mod tests {
     use super::*;
     use crate::metal::offscreen::Offscreen;
 
+    // These two tests exercise the public, nonblocking one-slot queue.
+    // A competing test would exercise the busy fallback instead of the
+    // chosen device failure or numerical edge case.
+    static PREVIEW_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn overhead_and_tilt_present_the_resolved_image_without_filling_sky() {
+        let _guard = PREVIEW_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let grid = SurfaceGrid {
             baked: true,
             width: 3,
@@ -348,6 +354,7 @@ mod tests {
 
     #[test]
     fn grazing_face_never_returns_an_unreliable_finite_pick() {
+        let _guard = PREVIEW_TEST.lock().unwrap_or_else(|e| e.into_inner());
         if Offscreen::for_test("grazing scene picks").is_none() {
             return;
         }

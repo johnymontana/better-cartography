@@ -131,6 +131,36 @@ Stopping during mesh and proof preparation returned the worker within
 writer admission, released the surface and permitted a smaller retry.
 These checks do not simulate machine-wide exhaustion.
 
+The revised Studio debug build uses Metal compute for the preview. One
+initial run fell back to the CPU for all 72 HD frames. The old frame
+pinned transient memory and the offscreen context requested a full map
+cache. The revised grants separate temporary work and limit that context
+to a single-use cache. The Swift bridge copies a contiguous byte sequence.
+
+In a repeat on the same M4 Max, all 1,943 standard and 1,041 HD requests
+used Metal during two 30 s orbits. The 960 × 640 p50/p95 was 15.39/17.56 ms.
+At 1920 × 1080 with four enabled Towns markers it was 28.77/31.50 ms,
+including image creation and a centre pick. The renderer alone measured
+21.20/23.64 ms at HD. The ten warm reads plus standard renders measured
+1.377/1.429 s. The app sampled up to 859 MiB RSS. HD frame and solver
+admission reached 125,092,608 bytes before separate presentation grants.
+These are sequential requests through the Studio model without an
+inference workload. They exclude compositing and display latency. The ordinary viewport
+still requests 960 × 640. Both versions of the model and proof matched
+the previous CPU publication bytes. A separate hidden map draw exhausted
+its admission during a proof, prompting a guard on hidden canvases.
+
+After that fix the same 30 s runs used Metal for all 1,990 standard
+requests (14.99/16.34 ms) and 1,054 HD requests (28.42/30.19 ms).
+The HD renderer alone took 20.83/22.38 ms. Ten warm reads and renders
+measured 1.459/1.576 s. Sampled app RSS reached 923 MiB. The hidden map
+failure did not recur. Returning to the map restored its vector layers.
+The original and both revised test pairs matched all six previous files
+byte for byte. All 604 changed proof pixels still matched the four changed
+texture samples on visible faces. This supports proceeding to bounded
+model geometry and linked terrain frames on this Mac. Large mosaics,
+full native presentation and inference contention remain separate checks.
+
 Reproduce the private journey with `scripts/studio-ui-smoke.sh --measure-scenes`
 after preparing the sample and bindings with the audited runtime.
 Use the resulting Before and After folders with

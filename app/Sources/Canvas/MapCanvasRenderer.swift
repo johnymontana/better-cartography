@@ -130,6 +130,10 @@ final class MapCanvasRenderer: NSObject, MTKViewDelegate {
     }
 
     func draw(in view: MTKView) {
+        // The map stays mounted behind Scenes. A document change can
+        // invalidate it during a proof, when no map frame is visible.
+        // Never compete for a drawable or terrain grant while hidden.
+        guard !view.isHiddenOrHasHiddenAncestor else { return }
         guard view.bounds.width >= 1, view.bounds.height >= 1 else { onUnsettledFrame?(); return }
         guard let device = view.device, let queue, let drawable = view.currentDrawable else {
             onUnsettledFrame?()
