@@ -17,6 +17,17 @@ struct LayerRefreshTextTests {
         try CatalogJSON.decode(CatalogRefreshPreview.self, from: text)
     }
 
+    @Test func savedGridsAllowReviewWithoutAFeatureKey() {
+        for kind in ["raster", "terrain"] {
+            #expect(LayerSourceText.reviewTitle(kind: kind, hasFeatureKey: false) == "Compare Saved Versions…")
+            #expect(LayerSourceText.reviewTitle(kind: kind, hasFeatureKey: true) == "Compare Saved Versions…")
+        }
+        #expect(LayerSourceText.reviewTitle(kind: "vector", hasFeatureKey: true) == "Preview Refresh…")
+        #expect(LayerSourceText.reviewTitle(kind: "vector", hasFeatureKey: false) == nil)
+        #expect(LayerSourceText.reviewTitle(kind: "group", hasFeatureKey: true) == nil)
+        #expect(LayerSourceText.reviewTitle(kind: nil, hasFeatureKey: true) == nil)
+    }
+
     @Test func thePreviewDecodesAndTheTilesAreTheEngineCounts() throws {
         let p = try preview()
         #expect(p.layerName == "Fixture Places")

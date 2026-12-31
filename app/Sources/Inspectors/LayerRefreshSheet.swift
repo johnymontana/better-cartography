@@ -16,10 +16,15 @@ struct LayerRefreshSheet: View {
 
     init(model: StudioRefreshReview) { _model = State(initialValue: model) }
 
+    private var reviewingSavedGrids: Bool {
+        if case .request(let info) = model.phase { return info.raster }
+        return false
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                StudioHeading("Refresh · \(model.report.layerName)", isTarget: true)
+                StudioHeading("\(reviewingSavedGrids ? "Saved versions" : "Refresh") · \(model.report.layerName)", isTarget: true)
                     .focusable().focused($heading).accessibilityFocused($reading)
                 Spacer()
                 if case .ready(let p) = model.phase {
@@ -287,7 +292,7 @@ struct LayerRefreshSheet: View {
                 Button(model.stopping ? "Stopping…" : "Stop") { model.stop() }
                     .disabled(model.stopping).keyboardShortcut(".", modifiers: .command)
             } else {
-                Button("Cancel") { model.close(); dismiss() }.keyboardShortcut(.cancelAction)
+                Button(reviewingSavedGrids ? "Done" : "Cancel") { model.close(); dismiss() }.keyboardShortcut(.cancelAction)
                 switch model.phase {
                 case .request(let info) where info.canCompare:
                     Button("Compare…") { Task { await model.compare() } }

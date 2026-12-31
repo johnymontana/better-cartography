@@ -117,6 +117,24 @@ final class CatalogMapServiceSmoke: XCTestCase {
         XCTAssertEqual(source.snapshot.ogcImagery?.plan, image)
         XCTAssertEqual(source.snapshot.completeness, .complete)
         XCTAssertNil(source.snapshot.featureKey)
+        // Compare Saved Versions reads the delivered image without a provider job.
+        let beforeReview = engine.revision()
+        let priorJobs = Set(engine.jobList().map(\.id))
+        let reviewKind = document.state.layers.first { $0.id == layer }?.kind
+        XCTAssertEqual(LayerSourceText.reviewTitle(kind: reviewKind, hasFeatureKey: false), "Compare Saved Versions…")
+        let versions = StudioRefreshReview(document: document, report: source)
+        await versions.inspect()
+        guard case .request(let inspection) = versions.phase else {
+            return XCTFail("Unable to inspect the saved display image")
+        }
+        XCTAssertTrue(inspection.raster)
+        XCTAssertEqual(inspection.grid?.width, 256)
+        XCTAssertEqual(inspection.grid?.height, 256)
+        XCTAssertEqual(inspection.grid?.crs, image.crs.code)
+        XCTAssertFalse(inspection.canCompare || versions.canCompare || versions.canApply)
+        versions.close()
+        XCTAssertEqual(engine.revision(), beforeReview)
+        XCTAssertEqual(Set(engine.jobList().map(\.id)), priorJobs)
         let report = try CatalogJSON.decode(CatalogOfflineReport.self,
             from: engine.catalogOfflineReadiness(layerId: layer))
         XCTAssertTrue(report.ready)
