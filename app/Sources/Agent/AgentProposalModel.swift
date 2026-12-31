@@ -23,6 +23,7 @@ struct AgentProposalRecord: Decodable, Sendable, Equatable {
     let steps: [Step]
     let alternativeSteps: [Step]?
     let chosenVariant: String?
+    var committedRevision: UInt64? = nil
     var allSteps: [Step] { steps + (alternativeSteps ?? []) }
     var isLayout: Bool { steps.first?.path.hasPrefix("/pages/") == true }
     var targets: Set<String> { Self.targets(of: allSteps) }
@@ -40,6 +41,7 @@ struct AgentProposalRecord: Decodable, Sendable, Equatable {
     }
     enum CodingKeys: String, CodingKey {
         case title, rationale, state, steps
+        case committedRevision = "committed_revision"
         case alternativeSteps = "alternative_steps", chosenVariant = "chosen_variant"
         case operationID = "operation_id", documentID = "document_id", baseRevision = "base_revision"
     }
@@ -141,6 +143,30 @@ final class AgentProposalModel {
     private var request = UUID()
     private var task: Task<Void, Never>?
     private var control: AgentRunControl?
+    private var labelBaseline: JSONValue?
+    private var titlePreparation: AgentRunControl?
+    private(set) var stoppingTitle = false
+
+    // A manual comparison has its own read operation. Never stop the
+    // conversation, a discard, or an admitted Apply from this button.
+    var canStopTitle: Bool {
+        isBusy && !applying && !stoppingTitle && titlePreparation != nil && titlePreparation === control
+    }
+    func stopTitlePreview() {
+        guard canStopTitle, let titlePreparation else { return }
+        stoppingTitle = true
+        titlePreparation.stop()
+    }
+
+    private func finishTitleRead(_ owned: AgentRunControl) {
+        guard titlePreparation === owned else { return }
+        titlePreparation = nil
+        if stoppingTitle {
+            beforeImage = nil; afterImage = nil; alternativeImage = nil
+            message = "Preview stopped. Your title is unchanged. Retry or discard the comparison."
+            stoppingTitle = false
+        }
+    }
     private(set) var requiredTargetsMismatch = false
 
     func blockConflictingReply(run: UUID) {
@@ -150,6 +176,7 @@ final class AgentProposalModel {
     }
     private var revertRequests: [UInt32: String] = [:]
     private(set) var originalNames: [String: String] = [:]
+    private(set) var manualTitle: ProofTitleTarget?
 
     init(document: MapDocument) {
         self.document = document
@@ -241,6 +268,8 @@ final class AgentProposalModel {
     func invalidate() {
         request = UUID(); control?.stop(); control = nil; task?.cancel(); task = nil
         lastApplyFailure = nil; refreshReview = nil; originalNames.removeAll()
+        manualTitle = nil; titlePreparation = nil; stoppingTitle = false
+        labelBaseline = nil
         record = nil; status = nil; requestContext = nil; beforeImage = nil; afterImage = nil; alternativeImage = nil
         isCardVisible = false; isBusy = false; applying = false; message = nil; requiredTargetsMismatch = false; revertRequests = [:]
     }
@@ -255,15 +284,71 @@ final class AgentProposalModel {
             invalidate(); return
         }
         guard ["agent.proposal.begin", "agent.proposal.begin_labels"].contains(completion.operationID), next.state == "previewing" else { return }
+        let baseline: JSONValue?
+        if completion.operationID == "agent.proposal.begin_labels",
+           case .success(_, let payload, _) = completion.outcome {
+            baseline = payload["preview"]
+        } else { baseline = nil }
+        adoptPreview(next, context: context?.runID == completion.key.runID ? context : nil,
+                     title: nil, baseline: baseline)
+    }
+
+    /// This is a user-authored preview on the local engine, with no runner,
+    /// model, transcript or synthetic assistant turn.
+    func compareTitle(_ target: ProofTitleTarget, pair: ProofTitlePair) async {
+        guard !hasProposal, !isBusy, let document, !document.proposalModel.hasProposal else { return }
+        guard !document.isLocked, !document.hasRegisteredDrafts else {
+            message = document.isLocked ? "Unlock the document to compare titles." : "Finish the current edit before comparing titles."
+            return
+        }
+        let engine = document.engine
+        let lifecycle = engine.documentLifecycleControl()
+        guard !lifecycle.isClosed(), lifecycle.incarnationId() == target.owner,
+              engine.revision() == target.revision else {
+            message = "The page changed. Select the title again."
+            return
+        }
+        let id = UUID().uuidString.lowercased()
+        let arguments = pair.request(for: target, operation: id).jsonText
+        let token = request
+        isBusy = true
+        message = nil
+        defer { if request == token { isBusy = false } }
+        do {
+            let result = try await Task.detached(priority: .userInitiated) {
+                try engine.invoke(operationId: "agent.proposal.begin", argumentsJson: arguments,
+                                  expectedRevision: target.revision, idempotencyKey: nil)
+            }.value
+            guard request == token, !lifecycle.isClosed(),
+                  engine.documentLifecycleControl().incarnationId() == target.owner else { return }
+            let outcome = Outcome.decode(result)
+            guard case .success(_, let value, _) = outcome else { message = Self.description(outcome); return }
+            let next = try JSONDecoder().decode(AgentProposalRecord.self, from: Data(value.jsonText.utf8))
+            guard next.operationID == id, next.targets == ["art:" + target.id], next.isLayout,
+                  next.documentID == lifecycle.documentId(), next.baseRevision == target.revision else {
+                message = "The comparison does not match this title."
+                return
+            }
+            adoptPreview(next, context: nil, title: target)
+            await task?.value
+        } catch { if request == token { message = error.localizedDescription } }
+    }
+
+    private func adoptPreview(_ next: AgentProposalRecord, context: ProposalRequestContext?,
+                              title: ProofTitleTarget?, baseline: JSONValue? = nil) {
+        guard let document else { return }
+        let lifecycle = document.engine.documentLifecycleControl()
+        manualTitle = title; titlePreparation = nil; stoppingTitle = false
         control?.stop(); control = nil; task?.cancel(); task = nil; request = UUID()
         // The retired task cannot clear busy after its request token changes.
         // Reset that presentation ownership before starting the accepted refresh.
         isBusy = false; applying = false; lastApplyFailure = nil; refreshReview = nil
         selectedVariant = "A"
         record = next; status = nil; incarnation = lifecycle.incarnationId(); showingAfter = true; isCardVisible = true
+        labelBaseline = baseline
         beforeImage = nil; afterImage = nil; alternativeImage = nil; message = nil; revertRequests = [:]
         requestContext = context.flatMap { value in
-            value.runID == completion.key.runID && value.documentID == next.documentID && value.incarnation == incarnation ? value : nil
+            value.documentID == next.documentID && value.incarnation == incarnation ? value : nil
         }
         let actual = next.targets
         originalNames.removeAll()
@@ -314,20 +399,58 @@ final class AgentProposalModel {
         message = refreshReview?.summary ?? next.reason ?? lastApplyFailure
         if next.validity != "current" || next.record.state != "previewing" { beforeImage = nil; afterImage = nil; alternativeImage = nil }
     }
+    /// Inspect the same frozen region after Apply. Never present the search's
+    /// prediction as a measurement or rely on the last interactive canvas.
+    private func compareAppliedLabels(_ engine: Engine, _ owned: AgentRunControl, token: UUID,
+                                      id: String, revision: UInt64, baseline: JSONValue) async throws {
+        guard let width = baseline["width"], let height = baseline["height"],
+              let extent = baseline["extent"], let previous = baseline["collision_count"] else { return }
+        let args: JSONValue = .object(["width": width, "height": height, "extent": extent])
+        let preview = try await Self.invoke(engine, owned, "label.preview.render", args)
+        guard isCurrent(token, id) else { return }
+        guard case .success(revision, let value, _) = preview,
+              let record = value["preview"], let previewID = record["preview_id"],
+              record["extent"] == extent, record["crs"] == baseline["crs"],
+              record["width"] == width, record["height"] == height else {
+            message = "Labels applied. Check a fresh preview to confirm the result."
+            return
+        }
+        let report = try await Self.invoke(engine, owned, "label.placed.list", .object(["preview_id": previewID]))
+        guard isCurrent(token, id) else { return }
+        guard case .success(revision, let result, _) = report, result["preview"] == record,
+              let measured = record["collision_count"], let unplaced = result["placement"]?["unplaced"],
+              UInt64(clamping: document?.state.revision ?? 0) == revision else {
+            message = "The map changed or the new report is unavailable. Check labels again."
+            return
+        }
+        message = "Measured glyph overlaps \(previous.jsonText) → \(measured.jsonText). \(unplaced.jsonText) unplaced at \(width.jsonText) × \(height.jsonText)."
+    }
+
     func refreshStatus() {
         guard !isBusy, let document, let record else { return }
         let engine = document.engine; let id = record.operationID; let token = request
         guard isCurrent(token, id) else { invalidate(); return }
-        let scope = ["agent.proposal.check", "agent.proposal.retry", "agent.proposal.preview"] + record.allSteps.map(\.operation)
+        var scope = ["agent.proposal.check", "agent.proposal.retry", "agent.proposal.preview"] + record.allSteps.map(\.operation)
+        if labelBaseline != nil { scope += ["label.preview.render", "label.placed.list"] }
         do {
             let owned = try newControl(scope); control = owned; isBusy = true
             if hasProposal { beforeImage = nil; afterImage = nil; alternativeImage = nil }
+            if manualTitle != nil && hasProposal { titlePreparation = owned }
             task = Task { [weak self] in
-                defer { owned.stop() }
+                defer { self?.finishTitleRead(owned); owned.stop() }
                 do {
                     let status = try Self.decodeStatus(await Self.invoke(engine, owned, "agent.proposal.check", .object(["operation_id": .string(id)])))
                     guard let self, isCurrent(token, id) else { return }
                     adopt(status)
+                    if hasAppliedCard, let baseline = labelBaseline {
+                        labelBaseline = nil
+                        if status.currentRevision == record.baseRevision + 1 {
+                            try await compareAppliedLabels(engine, owned, token: token, id: id,
+                                                           revision: status.currentRevision, baseline: baseline)
+                        } else {
+                            message = "Map revision changed. Check labels again."
+                        }
+                    }
                     if status.validity == "refresh_required", !requiredTargetsMismatch {
                         beforeImage = nil; afterImage = nil; alternativeImage = nil
                         let replacementID = UUID().uuidString.lowercased()
@@ -389,6 +512,12 @@ final class AgentProposalModel {
             }
             alternativeImage = image
         }
+        if record?.isLayout == true {
+            var seen = Set<String>()
+            let notes = (payload["warnings"]?.arrayValue ?? []).compactMap { $0.stringValue }
+                .filter { seen.insert($0).inserted }
+            message = notes.isEmpty ? nil : notes.joined(separator: "\n")
+        }
         self.beforeImage = beforeImage; self.afterImage = afterImage
     }
     func apply() async {
@@ -419,15 +548,33 @@ final class AgentProposalModel {
             try engine.setTerrainWritable(writable: !document.isLocked)
             guard !document.isLocked else { throw EngineError.Failed(message: "Unlock the document before applying the proposal.") }
             let variant = comparesVariants ? selectedVariant : nil
+            let manual = manualTitle
+            if let manual {
+                guard manual.owner == lifecycle.incarnationId(), record.targets == ["art:" + manual.id] else {
+                    throw EngineError.Failed(message: "Select the original title and compare again.")
+                }
+            }
+            if manual != nil { document.pendingTitleOperation = id }
+            defer { if manual != nil { document.pendingTitleOperation = nil } }
             let text = try await Task.detached {
-                try engine.applyProposalVariant(admission: admission, operationId: id, variant: variant)
+                if let manual {
+                    guard let variant else { throw EngineError.Failed(message: "Choose a title treatment.") }
+                    return try engine.applyManualTitleVariant(admission: admission, operationId: id,
+                        variant: variant, titleId: manual.id, revision: record.baseRevision)
+                }
+                return try engine.applyProposalVariant(admission: admission, operationId: id, variant: variant)
             }.value
             guard isCurrent(token, id) else { return }
             applying = false
-            document.consumeNativeHistory()
             let outcome = Outcome.decode(text)
-            if case .success = outcome {
-                document.inspectorHistory.noteApplied(id, originalNames: originalNames)
+            if manual != nil, case .success = outcome {
+                document.consumeNativeHistory()
+                document.changed()
+            } else {
+                document.consumeNativeHistory()
+                if case .success = outcome {
+                    document.inspectorHistory.noteApplied(id, originalNames: originalNames)
+                }
             }
             isBusy = false
             if outcome.tag != "success" && outcome.tag != "unchanged" {
@@ -450,6 +597,41 @@ final class AgentProposalModel {
             }
         }
     }
+    /// Read the current engine pipeline and actual displayed quality together.
+    /// The comparison images and completed jobs are not final-canvas receipts.
+    func checkRelief() async {
+        guard !isBusy, hasAppliedCard, let document, let record, record.steps.count == 1,
+              let step = record.steps.first, step.operation == "terrain.pipeline.set",
+              let layer = step.layerID, let expected = step.after?["pipeline"] else { return }
+        let token = request, id = record.operationID, engine = document.engine
+        guard isCurrent(token, id) else { invalidate(); return }
+        do {
+            let owned = try newControl(["terrain.pipeline.get", "terrain.render_status.get"])
+            isBusy = true
+            control = owned
+            defer {
+                owned.stop()
+                if isCurrent(token, id) { isBusy = false; control = nil }
+            }
+            let read = try await Self.invoke(engine, owned, "terrain.pipeline.get", .object(["layer_id": .string(layer)]))
+            let report = try await Self.invoke(engine, owned, "terrain.render_status.get", .object([:]))
+            guard isCurrent(token, id) else { return }
+            guard case .success(let revision, let pipeline, _) = read,
+                  revision == UInt64(clamping: document.state.revision),
+                  case .success(revision, let rows, _) = report, expected == pipeline else {
+                message = "The current pipeline could not be matched to this treatment. Review Terrain."
+                return
+            }
+            guard ReliefShading.ready(rows, layer: layer), !engine.lastFrameWasStale() else {
+                message = "The new relief is not confirmed on the canvas. Wait for Final and check again."
+                return
+            }
+            message = "Final relief matches the applied pipeline. Check river edges and town names at output size."
+        } catch {
+            if isCurrent(token, id) { message = "Relief could not be verified. Check the render in Terrain." }
+        }
+    }
+
     /// Read an earlier applied receipt into a separate sheet model. Never
     /// replace the document’s current candidate, its selection, or its run.
     func openEarlier(_ entry: MapHistoryEntry) async {
@@ -645,9 +827,13 @@ struct AgentProposalDisplayChange: Identifiable {
     let after: String
 }
 extension AgentProposalRecord {
-    static func layoutLabel(_ path: String) -> String? {
+    static func layoutLabel(_ path: String, names: [String: String]) -> String? {
         let parts = path.split(separator: "/")
         guard parts.count >= 4, parts[0] == "pages" else { return nil }
+        if parts[1] == "art", let name = names[String(parts[2])], !name.isEmpty {
+            if path.hasSuffix("/font/size_pt") { return name + " · Type size" }
+            if path.hasSuffix("/fill") { return name + " · Ink" }
+        }
         let object = parts[1] == "art" ? "Artwork" : "Page"
         let field = parts.dropFirst(3).joined(separator: " · ").replacingOccurrences(of: "_", with: " ").capitalized
         return "\(object) \(parts[2].prefix(8)) · \(field)"
@@ -658,7 +844,7 @@ extension AgentProposalRecord {
     func displayChanges(variant: String) -> [AgentProposalDisplayChange] {
         Self.differences(in: displayedSteps(variant))
     }
-    static func differences(in steps: [Step]) -> [AgentProposalDisplayChange] {
+    static func differences(in steps: [Step], names: [String: String] = [:]) -> [AgentProposalDisplayChange] {
         var rows: [AgentProposalDisplayChange] = []
         var omitted = 0
         func walk(_ before: JSONValue, _ after: JSONValue, path: String, depth: Int) {
@@ -686,7 +872,7 @@ extension AgentProposalRecord {
                 }
                 let label = path.split(separator: "/").filter { !["constant", "value"].contains(String($0)) }
                     .joined(separator: " · ").replacingOccurrences(of: "_", with: " ").capitalized
-                rows.append(.init(id: "\(rows.count):\(path)", label: strokeWidth ? "Stroke width" : Self.layoutLabel(path) ?? label, before: value(before), after: value(after)))
+                rows.append(.init(id: "\(rows.count):\(path)", label: strokeWidth ? "Stroke width" : Self.layoutLabel(path, names: names) ?? label, before: value(before), after: value(after)))
             }
         }
         for step in steps {
@@ -696,7 +882,7 @@ extension AgentProposalRecord {
                 guard rows.count < 64 else { omitted += 1; continue }
                 rows.append(.init(id: "\(rows.count):\(step.path)", label: removedLabel
                     ? "Label override · Feature \(step.path.split(separator: "/").last ?? "unknown")"
-                    : Self.layoutLabel(step.path) ?? "Fill",
+                    : Self.layoutLabel(step.path, names: names) ?? "Fill",
                     before: step.before.stringValue ?? step.before.jsonText, after: "Removed"))
             } else {
                 walk(step.before, step.after ?? step.before, path: step.path, depth: 0)
