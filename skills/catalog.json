@@ -40,6 +40,26 @@
     "scope": "full"
   },
   {
+    "id": "map-typography",
+    "purpose": "Preview a consistent type system for place names, hydrography and regions at final scale.",
+    "positiveRequests": ["Give the towns, rivers and lakes a consistent type system.", "Plan a type hierarchy for place names.", "Which map typography fits this house guide?"],
+    "contrastingRequests": ["Increase the town label size.", "Hide only the selected country label.", "Make the lakes stand out."],
+    "inputRoles": ["vector-layer", "placed-label"],
+    "outputRoles": ["typography-proposal"],
+    "inspectionTools": ["layer.tree.list", "layer.style.get", "label.override.list", "data.layer.describe", "label.preview.render"],
+    "scope": "full"
+  },
+  {
+    "id": "visual-hierarchy",
+    "purpose": "Emphasize the subject and keep supporting features readable at two sizes.",
+    "positiveRequests": ["Make the rivers the first thing I see, but retain the mountains.", "Which features should readers notice first?", "Let the background recede."],
+    "contrastingRequests": ["Give rivers more presence and leave the town names where I put them.", "Give the map a type hierarchy.", "Make the lakes stand out."],
+    "inputRoles": ["vector-layer", "elevation-surface"],
+    "outputRoles": ["figure-ground-comparison"],
+    "inspectionTools": ["layer.tree.list", "style.simple.get", "layer.style.get", "label.override.list", "terrain.layer.get"],
+    "scope": "full"
+  },
+  {
     "id": "compose-page",
     "purpose": "Fit the current map view on an A4 portrait or landscape page and reuse a suitable map frame at a verified scale.",
     "positiveRequests": ["Fit this map on an A4 portrait page", "Put my map on A4 landscape", "Create an A4 page with a map frame"],
@@ -60,6 +80,16 @@
     "scope": "full"
   },
   {
+    "id": "map-symbols",
+    "purpose": "Distinguish route status, road importance and point categories with a consistent symbol key.",
+    "positiveRequests": ["Distinguish open and seasonal trails, road classes and campsites.", "Review our campsite symbols.", "Plan a symbol key for this road network."],
+    "contrastingRequests": ["Set Rivers stroke width to 2 points.", "Add a title, legend and kilometre scale.", "Make the rivers the first thing I see."],
+    "inputRoles": ["vector-layer", "page-artwork"],
+    "outputRoles": ["symbol-proposal"],
+    "inspectionTools": ["layer.tree.list", "layer.style.get", "style.preset.list", "style.symbol_default.get", "page.legend.get"],
+    "scope": "full"
+  },
+  {
     "id": "source-credits",
     "purpose": "Review source notices and place verified attribution and courtesy credits for the visible map.",
     "positiveRequests": ["Which sources should I credit?", "What attribution does this map need?", "Review the page credits", "Add source credits on this page"],
@@ -67,26 +97,6 @@
     "inputRoles": ["map-frame", "page-artwork", "source-notice"],
     "outputRoles": ["credit-review", "attribution-block"],
     "inspectionTools": ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.tree.list", "catalog.source.list", "catalog.source.describe", "catalog.dataset.describe", "terrain.layer.get", "page.attribution.get", "page.preflight.run", "art.text_layout.get"],
-    "scope": "full"
-  },
-  {
-    "id": "map-typography",
-    "purpose": "Preview a consistent type system for place names, hydrography and regions at final scale.",
-    "positiveRequests": ["Give the towns, rivers and lakes a consistent type system.", "Plan a type hierarchy for place names.", "Which map typography fits this house guide?"],
-    "contrastingRequests": ["Increase the town label size.", "Hide only the selected country label.", "Make the lakes stand out."],
-    "inputRoles": ["vector-layer", "placed-label"],
-    "outputRoles": ["typography-proposal"],
-    "inspectionTools": ["layer.tree.list", "layer.style.get", "label.override.list", "data.layer.describe", "label.preview.render"],
-    "scope": "full"
-  },
-  {
-    "id": "visual-hierarchy",
-    "purpose": "Emphasize the subject and keep supporting features readable at two sizes.",
-    "positiveRequests": ["Make the rivers the first thing I see, but retain the mountains.", "Which features should readers notice first?", "Let the background recede."],
-    "contrastingRequests": ["Give rivers more presence and leave the town names where I put them.", "Give the map a type hierarchy.", "Make the lakes stand out."],
-    "inputRoles": ["vector-layer", "elevation-surface"],
-    "outputRoles": ["figure-ground-comparison"],
-    "inspectionTools": ["layer.tree.list", "style.simple.get", "layer.style.get", "label.override.list", "terrain.layer.get"],
     "scope": "full"
   },
   {

@@ -12,7 +12,7 @@ struct VisualHierarchy: Sendable {
     let request: StyleRequest
     private var revision: UInt64?
     private var eligible: Set<String> = []
-    private var inspected: Set<String> = []
+    private var inspected: [String: JSONValue] = [:]
 
     init(request: StyleRequest) { self.request = request }
 
@@ -20,7 +20,7 @@ struct VisualHierarchy: Sendable {
         if revision != current {
             revision = current
             eligible = []
-            inspected = []
+            inspected = [:]
         }
         switch operation {
         case "layer.tree.list":
@@ -36,7 +36,7 @@ struct VisualHierarchy: Sendable {
             })
         case "layer.style.get", "terrain.layer.get":
             if let id = (try? JSONValue.parse(arguments))?["layer_id"]?.stringValue {
-                inspected.insert(id)
+                inspected[id] = result
             }
         default: break
         }
@@ -48,7 +48,11 @@ struct VisualHierarchy: Sendable {
         let alternatives = proposal["alternative_steps"]?.arrayValue ?? []
         return (steps + alternatives).allSatisfy { step in
             guard let fields = step["arguments"]?.objectValue, let id = fields["layer_id"]?.stringValue,
-                  eligible.contains(id), inspected.contains(id) else { return false }
+                  eligible.contains(id), let style = inspected[id] else { return false }
+            if request.symbols {
+                return step["operation"] == .string("layer.style.set_patch")
+                    && MapSymbols.permits(fields["patch"], style: style)
+            }
             let keys = Set(fields.keys).subtracting(["layer_id"])
             switch step["operation"]?.stringValue {
             case "style.simple.set": return !keys.isEmpty && keys.isSubset(of: ["stroke", "width", "fill"])

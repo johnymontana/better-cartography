@@ -128,7 +128,7 @@ public final class TurnContext: Sendable {
             $0.labelEvidence = $0.labelEvidence || diagnostics
             $0.adviceOnly = $0.adviceOnly || style.adviceOnly || diagnostics || keepPins
             $0.paintOnly = $0.paintOnly || (style.emphasis && style.preserveLabels)
-            if style.hierarchy && $0.hierarchy == nil { $0.hierarchy = VisualHierarchy(request: style) }
+            if (style.hierarchy || style.symbols) && $0.hierarchy == nil { $0.hierarchy = VisualHierarchy(request: style) }
             if style.typography && $0.typography == nil { $0.typography = MapTypography() }
             $0.typography?.retainGuide(SkillDiscovery.intent(request.text))
         }
@@ -222,6 +222,10 @@ public final class TurnContext: Sendable {
         }
         if row.kind != "inspect", let priority = state.withLock({ $0.hierarchy }),
            row.id != "agent.proposal.begin" || !priority.permits(argumentsJSON, at: lastKnownRevision) {
+            if priority.request.symbols {
+                return .denied(reasonCode: "style.symbols", scope: row.id,
+                    diagnostic: "Inspect named symbols before proposing constant widths, dashes, marker shapes or sizes. Keep classes and geometry unchanged.")
+            }
             return .denied(reasonCode: "style.hierarchy", scope: row.id,
                 diagnostic: "Inspect the visible, unlocked subjects and propose paint, nonzero opacity or blend only. Confirm any missing target.")
         }

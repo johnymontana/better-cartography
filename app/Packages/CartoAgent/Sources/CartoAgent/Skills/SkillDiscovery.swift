@@ -98,6 +98,7 @@ enum SkillDiscovery {
         }
         if asksForLabelEvidence(text) { return .playbook("label-review") }
         if words == ["population"] || words == ["rate"] { return .clarify }
+        if MapSymbols.matches(text) { return .playbook("map-symbols") }
         if VisualHierarchy.matches(text) { return .playbook("visual-hierarchy") }
         if MapTypography.matches(text) { return .playbook("map-typography") }
         let thematicColors = !words.isDisjoint(with: ["palette", "color", "hue", "shade", "shaded", "ramp"])
