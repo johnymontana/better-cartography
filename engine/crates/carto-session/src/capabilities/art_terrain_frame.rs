@@ -121,14 +121,13 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: false,
         owner: "#1312",
         tests: &[
-            "terrain_frame_compare_requires_targets_and_revision",
+            "comparison_is_provisional_and_shares_the_agent_result",
             "tetons_reference",
         ],
         bindings: Bindings {
             session: &[
                 "Session.compare_terrain_frame",
                 "Session.snapshot_scene_comparison",
-                "SceneComparisonSnapshot.prepare",
                 "Session.finish_scene_comparison",
             ],
             ffi: &["Engine.compare_terrain_frame"],
