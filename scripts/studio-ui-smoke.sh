@@ -53,13 +53,28 @@ if not installed:
     states = scene_states if scenes else states + scene_states
 if (root / "MeasureOrbit").exists():
     times = json.loads((root / "preview-times.json").read_text())
-    for phase in ("warmReadAndRenderMS", "sequentialOrbitMS"):
-        samples = sorted(times[phase])
-        if not samples or (phase == "warmReadAndRenderMS" and len(samples) != 10):
-            sys.exit(f"Incomplete preview timings for {phase}")
+    def summarize(label, values):
+        samples = sorted(values)
+        if not samples or not all(isinstance(x, (int, float)) and x > 0 for x in samples):
+            sys.exit(f"Incomplete preview timings for {label}")
         p50 = samples[(len(samples) - 1) // 2]
         p95 = samples[(95 * len(samples) - 1) // 100]
-        print(f"Debug 960 × 640 {phase}  n={len(samples)}  p50={p50:.2f} ms  p95={p95:.2f} ms")
+        print(f"Debug {label}  n={len(samples)}  p50={p50:.2f} ms  p95={p95:.2f} ms")
+
+    if len(times["warmReadAndRenderMS"]) != 10:
+        sys.exit("Expected ten warm scene reads")
+    summarize("960 × 640 read and render", times["warmReadAndRenderMS"])
+    for phase, key, size in (("sequentialOrbitMS", "orbit", "960 × 640"),
+                             ("hdOrbitMS", "hdOrbit", "1920 × 1080 with four markers")):
+        measurements = times[key]
+        samples = times[phase]
+        if (len(measurements["rendererMS"]) != len(samples)
+                or measurements["framesByBackend"] != {"Metal compute": len(samples)}
+                or measurements["warnings"] or measurements["peakFrameAndSolveBytes"] <= 0):
+            sys.exit(f"Missing or mixed Metal measurements for {size}")
+        summarize(f"{size} orbit through image and pick", samples)
+        summarize(f"{size} renderer", measurements["rendererMS"])
+        print(f"Frame and solve budget {measurements['peakFrameAndSolveBytes']:,} bytes, excluding presentation")
 for state in states:
     path = root / f"studio-{state}.png"
     if not path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):

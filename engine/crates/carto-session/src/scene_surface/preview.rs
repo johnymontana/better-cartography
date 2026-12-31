@@ -26,6 +26,26 @@ impl SceneSurface {
         pose: PreviewPose,
         control: &TerrainReadControl,
     ) -> Result<SceneFrame, SessionError> {
+        self.preview_at(pose, PREVIEW_WIDTH, PREVIEW_HEIGHT, control)
+    }
+
+    /// Bounded HD preview for testing the interactive viewport budget.
+    pub fn preview_hd(
+        &self,
+        pose: PreviewPose,
+        control: &TerrainReadControl,
+    ) -> Result<SceneFrame, SessionError> {
+        self.preview_at(pose, 1920, 1080, control)
+    }
+
+    fn preview_at(
+        &self,
+        pose: PreviewPose,
+        width: u32,
+        height: u32,
+        control: &TerrainReadControl,
+    ) -> Result<SceneFrame, SessionError> {
+        control.check_cancelled()?;
         // Filter a private copy for a saved crop. No source samples, cached
         // pixels or other views are modified by a recall.
         let mut values = std::borrow::Cow::Borrowed(self.heights_m.as_slice());
@@ -76,8 +96,8 @@ impl SceneSurface {
             }
             _ => grid
                 .fit_camera(
-                    PREVIEW_WIDTH,
-                    PREVIEW_HEIGHT,
+                    width,
+                    height,
                     if matches!(pose, PreviewPose::Tilted) {
                         25.
                     } else {
@@ -86,14 +106,9 @@ impl SceneSurface {
                 )
                 .map_err(|e| problem("/scene_id", "coverage", e))?,
         };
-        let image = render_preview_features(
-            grid,
-            camera,
-            PREVIEW_WIDTH,
-            PREVIEW_HEIGHT,
-            &self.features,
-            || control.check_cancelled().is_err(),
-        );
+        let image = render_preview_features(grid, camera, width, height, &self.features, || {
+            control.check_cancelled().is_err()
+        });
         control.check_cancelled()?;
         Ok(SceneFrame {
             camera,

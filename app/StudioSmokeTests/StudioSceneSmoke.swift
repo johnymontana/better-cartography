@@ -86,6 +86,7 @@ extension StudioSmokeTests {
             await preview.render(grid, document: doc, revision: revision, camera: camera)?.value
             let frame = try XCTUnwrap(preview.frame, preview.notice ?? "No projected scene")
             XCTAssertEqual(preview.displayedRevision, revision)
+            try checkRenderer(preview)
             let pick = try XCTUnwrap(frame.pick(x: 480, y: 320), "Expected terrain at the centre of the Tetons frame")
             if camera == nil {
                 let explored = try frame.navigate(panRight: 0, panDown: 0, orbitDeg: 20, pitchDeg: 5, zoom: 1.1)
@@ -157,9 +158,22 @@ extension StudioSmokeTests {
         XCTAssertEqual(live.displayedRevision, document.engine.revision(), live.notice ?? "Preview did not settle")
         XCTAssertEqual(live.camera?.headingDeg, camera.headingDeg)
         XCTAssertEqual(live.camera?.depressionDeg, camera.depressionDeg)
+        try checkRenderer(live)
         try await sample.capture("scene-orbit")
+        // A stopped replacement leaves the previous image and pick map together.
+        let previous = try XCTUnwrap(live.frame.map(ObjectIdentifier.init))
+        let turn = try XCTUnwrap(live.frame).navigate(panRight: 0, panDown: 0, orbitDeg: 15, pitchDeg: 0, zoom: 1)
+        let pending = live.render(styled, document: document, revision: document.engine.revision(), camera: turn)
+        live.stop(byUser: true)
+        await pending?.value
+        XCTAssertTrue(live.stopped && !live.stopping)
+        XCTAssertEqual(live.frame.map(ObjectIdentifier.init), previous)
+        XCTAssertEqual(live.camera, camera)
+        try checkRenderer(live)
         model.viewing = false
         try await sample.settle()
+        XCTAssertNil(live.frame)
+        XCTAssertNil(live.image)
 
         var alternativeID: String?
         let duplicated = step {
@@ -265,11 +279,9 @@ extension StudioSmokeTests {
         XCTAssertEqual(recalled.camera, camera)
         XCTAssertEqual(recalled.height, colored.height)
         if FileManager.default.fileExists(atPath: sample.output.appending(path: "MeasureOrbit").path) {
-            // Native 960 × 640 debug preview. The first read here is already warm.
-            // Time read + preview separately from sequential orbit frames.
+            // Time warm read + preview separately from two loaded-surface orbits.
             let clock = ContinuousClock()
             var warm = [Double]()
-            var orbit = [Double]()
             func elapsed(_ start: ContinuousClock.Instant) -> Double {
                 let t = start.duration(to: clock.now).components
                 return Double(t.seconds) * 1000 + Double(t.attoseconds) / 1e15
@@ -280,20 +292,98 @@ extension StudioSmokeTests {
                 _ = try await render(map, grid, camera)
                 warm.append(elapsed(start))
             }
-            let began = clock.now
-            while began.duration(to: clock.now) < .seconds(30) {
-                var pose = camera
-                pose.headingDeg = (camera.headingDeg + elapsed(began) * 0.012).truncatingRemainder(dividingBy: 360)
-                let start = clock.now
-                _ = try await render(map, reread, pose)
-                orbit.append(elapsed(start))
+            let standard = try await measureOrbit(map, grid: reread, camera: camera, hd: false)
+
+            // Only this unsaved copy gets the four Towns markers. Neither
+            // guide profile nor the paired shoreline proofs use these edits.
+            let marked = MapDocument()
+            defer { marked.close() }
+            try DocumentPackageIO.read(engine: marked.engine, from: protected)
+            let catalog = try marked.engine.sceneFeatures(sceneId: id)
+            let towns = try XCTUnwrap(catalog.candidates.first { $0.name == "Towns" })
+            for key in ["1591745", "1597064", "1597217", "1609183"] {
+                let add = SceneFeatureAction.add(layerId: towns.layerId, keyColumn: "gnis_id", key: key, height: .ground)
+                XCTAssertTrue(try marked.engine.editSceneFeature(sceneId: id, edit: add,
+                                                                expectedRevision: marked.engine.revision()))
             }
-            let timings = try JSONEncoder().encode(["warmReadAndRenderMS": warm, "sequentialOrbitMS": orbit])
+            let markers = try marked.engine.sceneFeatures(sceneId: id).features
+            XCTAssertEqual(markers.filter { $0.role == "Marker" && $0.visible && !$0.suppressed }.count, 4)
+            let markedGrid = try await read(marked)
+            let hd = try await measureOrbit(marked, grid: markedGrid, camera: camera, hd: true)
+            struct Timings: Encodable {
+                let warmReadAndRenderMS, sequentialOrbitMS, hdOrbitMS: [Double]
+                let orbit, hdOrbit: OrbitDiagnostics
+            }
+            let timings = try JSONEncoder().encode(Timings(warmReadAndRenderMS: warm, sequentialOrbitMS: standard.wall,
+                hdOrbitMS: hd.wall, orbit: standard.diagnostics, hdOrbit: hd.diagnostics))
             try timings.write(to: sample.output.appending(path: "preview-times.json"), options: .withoutOverwriting)
+            for run in [standard, hd] {
+                XCTAssertFalse(run.wall.isEmpty)
+                XCTAssertEqual(run.diagnostics.framesByBackend, ["Metal compute": run.wall.count],
+                               "GPU measurements require Metal throughout. \(run.diagnostics.warnings)")
+            }
         }
         XCTAssertEqual(map.engine.pageList(), "[]")
         XCTAssertFalse(map.isDocumentEdited)
         try await checkGuideRevision(document: map, output: sample.output, scene: id, profile: profile,
                                      water: lakes.layerId, camera: camera)
+    }
+
+    @MainActor
+    private func checkRenderer(_ preview: StudioPreviewModel) throws {
+        let diagnostics = try XCTUnwrap(preview.metrics, preview.notice ?? "Missing preview metrics")
+        XCTAssertEqual(preview.image?.width, 960)
+        XCTAssertEqual(preview.image?.height, 640)
+        XCTAssertGreaterThan(diagnostics.reservedBytes, 0)
+        if diagnostics.backend == "CPU reference" {
+            XCTAssertFalse(try XCTUnwrap(diagnostics.warning).isEmpty)
+        } else {
+            XCTAssertEqual(diagnostics.backend, "Metal compute")
+            XCTAssertNil(diagnostics.warning)
+        }
+    }
+
+    private struct OrbitDiagnostics: Encodable {
+        var rendererMS = [Double]()
+        var framesByBackend = [String: Int]()
+        var warnings = [String: Int]()
+        var peakFrameAndSolveBytes: UInt64 = 0
+    }
+
+    /// Exercise the production camera mailbox, FFI, image creation and pick.
+    /// The interval ends before SwiftUI compositing or display refresh.
+    @MainActor
+    private func measureOrbit(_ document: MapDocument, grid: SceneSurfaceRead, camera: SceneCamera,
+                              hd: Bool) async throws -> (wall: [Double], diagnostics: OrbitDiagnostics) {
+        let preview = hd ? StudioPreviewModel { try $0.projectSceneViewHd(pose: $1, control: $2) } : StudioPreviewModel()
+        defer { preview.retire() }
+        let revision = document.engine.revision()
+        let (width, height) = hd ? (1920, 1080) : (960, 640)
+        await preview.render(grid, document: document, revision: revision, camera: camera, debounce: true)?.value
+        XCTAssertEqual(preview.image?.width, width, preview.notice ?? "Missing orbit frame")
+        XCTAssertEqual(preview.image?.height, height)
+        var wall = [Double]()
+        var diagnostics = OrbitDiagnostics()
+        let began = ContinuousClock.now
+        while began.duration(to: .now) < .seconds(30) {
+            let start = ContinuousClock.now
+            let t = began.duration(to: start).components
+            let heading = camera.headingDeg + (Double(t.seconds) + Double(t.attoseconds) / 1e18) * 12
+            let turn = heading - (try XCTUnwrap(preview.camera)).headingDeg
+            let pose = try XCTUnwrap(preview.frame).navigate(panRight: 0, panDown: 0, orbitDeg: turn, pitchDeg: 0, zoom: 1)
+            await preview.render(grid, document: document, revision: revision, camera: pose, debounce: true)?.value
+            let hit = preview.frame?.pick(x: UInt32(width / 2), y: UInt32(height / 2))
+            let duration = start.duration(to: .now).components
+            guard preview.camera == pose, preview.displayedRevision == revision, preview.notice == nil,
+                  let metrics = preview.metrics, hit != nil else {
+                throw EngineError.Failed(message: preview.notice ?? "Orbit did not return the requested pose and depth.")
+            }
+            wall.append(Double(duration.seconds) * 1000 + Double(duration.attoseconds) / 1e15)
+            diagnostics.rendererMS.append(Double(metrics.renderMicros) / 1000)
+            diagnostics.framesByBackend[metrics.backend, default: 0] += 1
+            diagnostics.peakFrameAndSolveBytes = max(diagnostics.peakFrameAndSolveBytes, metrics.reservedBytes)
+            if let warning = metrics.warning { diagnostics.warnings[warning, default: 0] += 1 }
+        }
+        return (wall, diagnostics)
     }
 }
