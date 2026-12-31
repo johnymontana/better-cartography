@@ -283,7 +283,7 @@ extension NativeAgentChatBackend: MapBriefProviding {
         guard brief.incarnation == incarnation, brief.context.documentId == documentID else {
             throw AgentRunnerError.wrongDocument
         }
-        let (context, labels, evidence) = try await briefSnapshot(attachSelection: attachSelection)
+        let (context, labels, evidence) = try await briefSnapshot(attachSelection: attachSelection, mapForm: brief.request.asksAboutForm)
         guard brief.pins.allSatisfy(labels.contains) else { throw AgentMapBrief.BriefError.missingPin }
         return AgentMapBrief(incarnation: brief.incarnation, conversationID: brief.conversationID,
                              originalEventID: brief.originalEventID, context: context, labels: labels,
@@ -291,7 +291,7 @@ extension NativeAgentChatBackend: MapBriefProviding {
                              pins: brief.pins, corrections: brief.corrections)
     }
 
-    private func briefSnapshot(attachSelection: Bool) async throws
+    private func briefSnapshot(attachSelection: Bool, mapForm: Bool) async throws
         -> (AgentMapBrief.Context, [AgentMapBrief.Label], AgentMapBrief.PlanEvidence) {
         guard let document, let owner = acceptedIdentity,
               capabilityScope.allows("agent.context.get"), capabilityScope.allows("agent.context.list") else {
@@ -306,7 +306,7 @@ extension NativeAgentChatBackend: MapBriefProviding {
         let settled = canvas?.settledLabelFrame
         let result = try await Self.offMain {
             let (context, labels) = try AgentMapBrief.read(engine, documentID: owner.id)
-            let evidence = try AgentMapBrief.PlanEvidence.read(context, from: engine, scope: scope)
+            let evidence = try AgentMapBrief.PlanEvidence.read(context, from: engine, scope: scope, mapForm: mapForm)
             let info = engine.documentInfo()
             let current = engine.documentLifecycleControl()
             guard !current.isClosed(), current.incarnationId() == owner.incarnation.uuidString.lowercased(),
@@ -329,7 +329,7 @@ extension NativeAgentChatBackend: MapBriefProviding {
     func prepareBrief(_ request: MapBriefRequest, conversationID: UUID?, attachSelection: Bool)
         async throws -> (AgentMapBrief, ConversationStore) {
         guard let document, let owner = acceptedIdentity else { throw AgentRunnerError.wrongDocument }
-        let (context, labels, evidence) = try await briefSnapshot(attachSelection: attachSelection)
+        let (context, labels, evidence) = try await briefSnapshot(attachSelection: attachSelection, mapForm: request.asksAboutForm)
         let engine = document.engine
         let session = session
         let path = document.fileURL?.path

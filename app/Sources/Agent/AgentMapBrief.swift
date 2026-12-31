@@ -72,6 +72,7 @@ struct AgentMapBrief: Sendable {
     let labels: [Label]
     let evidence: PlanEvidence
     var request: MapBriefRequest
+    var form: MapForm.Recommendation?
     var suggestedFormat: MapBriefRequest.Format?
     var manualSteps: Set<MapWorkflowPlan.Role> = []
     var pins: [Label] = []

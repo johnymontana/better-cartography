@@ -139,6 +139,10 @@ public final class TurnContext: Sendable {
     /// The trusted host goal's routes: the catalog route first, then the
     /// map-proposal route, which the catalog latch excludes.
     func requireRoute(forGoal request: RoutingRequest, ranking: PhaseRanking) {
+        if MapForm.matches(request.text) {
+            requireInspectionOnly()
+            return
+        }
         if requiresCatalogRights { return }
         if let ids = PhaseRouter.catalogRightsInspections(request), !requiresCatalogPlan, !requiresProposal {
             state.withLock { $0.catalogRightsIDs = ids }

@@ -418,5 +418,15 @@
     "outputRoles": ["alternative-text", "detailed-description"],
     "inspectionTools": ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.tree.list", "page.legend.get", "style.thematic.get", "data.layer.describe", "table.page.query"],
     "scope": "full"
+  },
+  {
+    "id": "map-form",
+    "purpose": "Help a reader choose a map form after confirming geometry, fields, units and the comparison to make.",
+    "positiveRequests": ["I have neighborhood boundaries, total housing units and vacant units. What kind of map should I make for renters?", "Which representation fits point totals?", "What map type works for regional shares?"],
+    "contrastingRequests": ["Shade districts by vacant units divided by all housing units", "Size the town circles by the number of visitors", "Hide the layer named Map Type"],
+    "inputRoles": ["vector-layer", "confirmed-measure"],
+    "outputRoles": ["map-form-review"],
+    "inspectionTools": ["host.selection.get", "layer.tree.list", "data.layer.describe", "style.thematic.list"],
+    "scope": "full"
   }
 ]

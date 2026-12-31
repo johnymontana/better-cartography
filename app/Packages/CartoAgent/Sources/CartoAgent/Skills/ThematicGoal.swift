@@ -26,6 +26,7 @@ public struct ThematicGoal: Sendable, Equatable, Identifiable {
               words.isDisjoint(with: ["hide", "export", "label", "labels", "preset", "presets", "buffer"]) else { return nil }
         let density = words.contains("density")
         let rate = !words.isDisjoint(with: ["rate", "rates", "ratio", "fraction", "share"])
+            || text.contains(" divided by ")
         if density && rate { return .undecided }
         if density { return .density }
         if rate { return .rate }
