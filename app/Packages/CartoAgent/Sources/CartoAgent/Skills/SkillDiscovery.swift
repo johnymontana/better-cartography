@@ -69,6 +69,7 @@ enum SkillDiscovery {
     static func choose(_ goal: String, focus: Set<SkillFocus> = []) -> Choice {
         if let request = PageComposition.request(goal) { return .playbook(request.workflow.rawValue) }
         let text = intent(goal)
+        if PageArrangement.matches(text) { return .playbook(PageArrangement.skill) }
         if PageTypography.matches(text) { return .playbook(PageTypography.skill) }
         var words = tokens(text)
         guard !words.isEmpty else { return .none }
@@ -121,7 +122,7 @@ enum SkillDiscovery {
         let roles = Set(focus.map(\.rawValue))
         var best = 0
         var result = Choice.none
-        for item in index where item.entry.id != "catalog-plans" && ![PageTypography.skill, "thematic-fill", "join-attributes", "label-review"].contains(item.entry.id)
+        for item in index where item.entry.id != "catalog-plans" && ![PageArrangement.skill, PageTypography.skill, "thematic-fill", "join-attributes", "label-review"].contains(item.entry.id)
             && GuidedImport.Kind(rawValue: item.entry.id) == nil && PageComposition.Workflow(rawValue: item.entry.id) == nil {
             // Strong anchors cover synonyms absent from a short example.
             // Examples and their counterexamples distinguish narrower skills.

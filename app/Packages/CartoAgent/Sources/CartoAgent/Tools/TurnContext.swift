@@ -55,6 +55,7 @@ public final class TurnContext: Sendable {
         var reliefRequired = false
         var reliefCandidate: String?
         var pageWorkflow: PageComposition.Workflow?
+        var arrangement: PageArrangement?
         var workflowStep: WorkflowRunStep?
         var issuedWorkflowAction = false
         var adviceOnly = false
@@ -167,6 +168,15 @@ public final class TurnContext: Sendable {
                 if $0.proposalRequired && $0.pageTypography == nil { $0.pageTypography = PageTypography() }
             }
         }
+        if PageArrangement.matches(SkillDiscovery.intent(request.text)) {
+            state.withLock {
+                if $0.proposalRequired && $0.arrangement == nil { $0.arrangement = PageArrangement() }
+            }
+        }
+    }
+    func notePageArrangementRead(_ id: String, outcome: Outcome) {
+        guard case let .success(revision, result, _) = outcome else { return }
+        state.withLock { $0.arrangement?.note(id, result: result, at: revision) }
     }
     func notePageTypographyRead(_ id: String, arguments: String, outcome: Outcome) {
         guard case let .success(revision, result, _) = outcome else { return }
@@ -343,6 +353,11 @@ public final class TurnContext: Sendable {
                 diagnostic: "Check the layer with data.layer.describe. Preview and Apply need native classification review.")
         }
         guard requiresProposal else { return nil }
+        if row.kind != "inspect", let review = state.withLock({ $0.arrangement }),
+           row.id != "agent.proposal.begin" || !review.permits(argumentsJSON, at: lastKnownRevision) {
+            return .denied(reasonCode: "page.placement_review", scope: row.id,
+                diagnostic: "Inspect both frames, legend, scale, selection, margins and preflight. Propose translations only, clear of all other artwork. Resolve missing links or an unsuitable inset in Layout.")
+        }
         if row.kind != "inspect", let review = state.withLock({ $0.pageTypography }),
            row.id != "agent.proposal.begin" || !review.permits(argumentsJSON, at: lastKnownRevision) {
             return .denied(reasonCode: "page.typography_review", scope: row.id,

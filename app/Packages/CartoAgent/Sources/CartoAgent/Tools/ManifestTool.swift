@@ -96,6 +96,7 @@ public struct ManifestTool: Tool, Sendable {
                            expectedRevision: expectedRevision, key: key, outcome: outcome)
         let representation = OutcomeRepresentation(operationID: row.id, toolName: name, outcome: outcome, operationKey: key)
         if representation.delivery.status == .complete {
+            turn.notePageArrangementRead(row.id, outcome: outcome)
             turn.notePageTypographyRead(row.id, arguments: normalizedJSON, outcome: outcome)
             turn.noteStyleRead(row.id, arguments: normalizedJSON, outcome: outcome)
         }

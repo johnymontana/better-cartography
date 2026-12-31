@@ -60,6 +60,16 @@
     "scope": "full"
   },
   {
+    "id": "page-composition",
+    "purpose": "Arrange an existing locator and mapped legend in clear space without obscuring the main map.",
+    "positiveRequests": ["Fit this legend and locator on the visitor map without hiding the route", "Balance the overview map and legend on this page", "Move my legend and inset into the side column"],
+    "contrastingRequests": ["Add a title, legend and kilometre scale", "Show the route length", "Zoom to the inset"],
+    "inputRoles": ["page", "page-artwork", "map-frame"],
+    "outputRoles": ["layout-comparison"],
+    "inspectionTools": ["page.tree.list", "art.tree.list", "host.selection.get", "art.frame.get", "page.legend.get", "page.scale_bar.get", "page.preflight.run"],
+    "scope": "full"
+  },
+  {
     "id": "source-credits",
     "purpose": "Review source notices and place verified attribution and courtesy credits for the visible map.",
     "positiveRequests": ["Which sources should I credit?", "What attribution does this map need?", "Review the page credits", "Add source credits on this page"],

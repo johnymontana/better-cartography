@@ -199,6 +199,11 @@ public struct PhaseRanking: Sendable {
         let words = Self.words(of: text)
         var reads: [String] = []
         func add(_ id: String) { if !reads.contains(id) { reads.append(id) } }
+        for id in Self.literalTokens(of: text) where ["host.selection.get", "art.frame.get", "page.legend.get",
+            "page.scale_bar.get", "page.preflight.run"].contains(id) { add(id) }
+        if PageArrangement.matches(SkillDiscovery.intent(text)) {
+            add("page.tree.list"); add("art.tree.list"); add("host.selection.get")
+        }
         // A phase switch can ask for a specific inspection before the three
         // usual page slots fill up. No write is eligible on this route.
         for id in Self.literalTokens(of: text) where ["host.selection.get", "art.text_layout.get",
@@ -533,6 +538,7 @@ extension PhaseRouter {
     }
     public static func collaborationRoute(for request: RoutingRequest) -> CollaborationRoute {
         let text = request.text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if PageArrangement.matches(SkillDiscovery.intent(text)) { return .proposal }
         if PageTypography.matches(SkillDiscovery.intent(text)) { return .proposal }
         let readPrefixes = ["what ", "which ", "how ", "describe ", "list ", "inspect ", "explain ", "show me "]
         // Quoted arguments are names/values, not design intent. Match whole

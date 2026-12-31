@@ -292,6 +292,7 @@ struct Journey {
         window.makeKeyAndOrderFront(nil)
         try await joinFigures(sample, controller: controller, window: window)
         try await districtClassification()
+        try await visitorPage()
         window.makeKeyAndOrderFront(nil)
         window.setContentSize(initialSize)
         try await colorKeys()
