@@ -64,6 +64,10 @@ struct AgentProposalOverlay: View {
                                     }
                                     if model.hasAppliedCard {
                                         if let status = model.status {
+                                            if status.record.steps.count == 1, status.record.steps.first?.operation == "terrain.pipeline.set" {
+                                                Button("Check relief") { Task { await model.checkRelief() } }
+                                                    .disabled(model.isBusy)
+                                            }
                                             AppliedProposalHistory(model: model, status: status)
                                         } else {
                                             Text("Change details are unavailable. Refresh status to check the original receipt.")

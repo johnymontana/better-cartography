@@ -40,6 +40,16 @@
     "scope": "full"
   },
   {
+    "id": "relief-shading",
+    "purpose": "Reduce hillshade contrast behind towns and rivers without changing elevations.",
+    "positiveRequests": ["Soften the mountains so the towns stand out", "Make the shaded relief less intense.", "Lighten the hillshade behind the rivers."],
+    "contrastingRequests": ["Give rivers more presence and leave the town names where I put them", "Hide Relief.", "Create elevation contours."],
+    "inputRoles": ["elevation-surface", "map"],
+    "outputRoles": ["shaded-relief"],
+    "inspectionTools": ["layer.tree.list", "terrain.layer.get", "terrain.pipeline.get", "terrain.builtin_preset.list", "terrain.render_status.get", "view.scale.get"],
+    "scope": "full"
+  },
+  {
     "id": "map-typography",
     "purpose": "Preview a consistent type system for place names, hydrography and regions at final scale.",
     "positiveRequests": ["Give the towns, rivers and lakes a consistent type system.", "Plan a type hierarchy for place names.", "Which map typography fits this house guide?"],

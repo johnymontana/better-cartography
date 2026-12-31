@@ -597,6 +597,41 @@ final class AgentProposalModel {
             }
         }
     }
+    /// Read the current engine pipeline and actual displayed quality together.
+    /// The comparison images and completed jobs are not final-canvas receipts.
+    func checkRelief() async {
+        guard !isBusy, hasAppliedCard, let document, let record, record.steps.count == 1,
+              let step = record.steps.first, step.operation == "terrain.pipeline.set",
+              let layer = step.layerID, let expected = step.after?["pipeline"] else { return }
+        let token = request, id = record.operationID, engine = document.engine
+        guard isCurrent(token, id) else { invalidate(); return }
+        do {
+            let owned = try newControl(["terrain.pipeline.get", "terrain.render_status.get"])
+            isBusy = true
+            control = owned
+            defer {
+                owned.stop()
+                if isCurrent(token, id) { isBusy = false; control = nil }
+            }
+            let read = try await Self.invoke(engine, owned, "terrain.pipeline.get", .object(["layer_id": .string(layer)]))
+            let report = try await Self.invoke(engine, owned, "terrain.render_status.get", .object([:]))
+            guard isCurrent(token, id) else { return }
+            guard case .success(let revision, let pipeline, _) = read,
+                  revision == UInt64(clamping: document.state.revision),
+                  case .success(revision, let rows, _) = report, expected == pipeline else {
+                message = "The current pipeline could not be matched to this treatment. Review Terrain."
+                return
+            }
+            guard ReliefShading.ready(rows, layer: layer), !engine.lastFrameWasStale() else {
+                message = "The new relief is not confirmed on the canvas. Wait for Final and check again."
+                return
+            }
+            message = "Final relief matches the applied pipeline. Check river edges and town names at output size."
+        } catch {
+            if isCurrent(token, id) { message = "Relief could not be verified. Check the render in Terrain." }
+        }
+    }
+
     /// Read an earlier applied receipt into a separate sheet model. Never
     /// replace the document’s current candidate, its selection, or its run.
     func openEarlier(_ entry: MapHistoryEntry) async {

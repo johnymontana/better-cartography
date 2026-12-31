@@ -43,6 +43,16 @@ extension SkillCatalog {
             inspectionTools: ["catalog.proposal.get", "host.selection.get", "catalog.dataset.describe", "catalog.dataset.query"],
             scope: .full),
         Entry(
+            identity: SkillIdentity(id: "relief-shading", version: "1",
+                sha256: "2fa616548bc9e7668ab341ee7d09d17c13644761f4fb109882cbd5e945f6d258"),
+            purpose: "Reduce hillshade contrast behind towns and rivers without changing elevations.",
+            positiveRequests: ["Soften the mountains so the towns stand out", "Make the shaded relief less intense.", "Lighten the hillshade behind the rivers."],
+            contrastingRequests: ["Give rivers more presence and leave the town names where I put them", "Hide Relief.", "Create elevation contours."],
+            inputRoles: ["elevation-surface", "map"],
+            outputRoles: ["shaded-relief"],
+            inspectionTools: ["layer.tree.list", "terrain.layer.get", "terrain.pipeline.get", "terrain.builtin_preset.list", "terrain.render_status.get", "view.scale.get"],
+            scope: .full),
+        Entry(
             identity: SkillIdentity(id: "map-typography", version: "1",
                 sha256: "d0f9ef63d2e446cc43ed2d3d0647c304276d728313448f6f0052dfe751de5c54"),
             purpose: "Preview a consistent type system for place names, hydrography and regions at final scale.",

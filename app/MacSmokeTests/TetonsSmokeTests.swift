@@ -275,6 +275,7 @@ struct Journey {
         try await rendered(sample, "studio-before", terrainIDs: [relief.id])
         try await studioRoundTrip(sample, controller: controller, window: window)
         try await rendered(sample, "sample", terrainIDs: [relief.id])
+        try await soften(sample, layer: relief.id, controller: controller, window: window)
         // GitHub's display can open an 800 × 500 document. Give the live
         // inspector room for the question, Skill receipt and engine result.
         let initialSize = try XCTUnwrap(window.contentView).bounds.size
@@ -486,6 +487,75 @@ struct Journey {
     /// Exercise the signed app resources and native history through a scripted
     /// SDK provider. The mounted inspector then reads the same stored receipt
     /// using its regular backend, without a second generation or model install.
+    func soften(_ document: MapDocument, layer: String, controller: MapWindowController, window: NSWindow) async throws {
+        let engine = document.engine
+        let revision = engine.revision()
+        let town = try XCTUnwrap(document.state.layers.first { $0.name == "Towns" }).id
+        let river = try XCTUnwrap(document.state.layers.first { $0.name == "Rivers" }).id
+        func read(_ id: String, _ target: String) throws -> JSONValue {
+            let args: JSONValue = .object(["layer_id": .string(target)])
+            let raw = try engine.invoke(operationId: id, argumentsJson: args.jsonText, expectedRevision: nil, idempotencyKey: nil)
+            guard case .success(_, let result, _) = Outcome.decode(raw) else { throw Failure("No \(id) result") }
+            return result
+        }
+        let old = try read("terrain.layer.get", layer)
+        let overrides = try read("label.override.list", town)
+        let style = try read("layer.style.get", river)
+        let library = try BundledAgentSkills.load(manifest: CapabilityManifest(json: engine.capabilitiesJson()))
+        let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "smoke/relief", revision: "pinned"),
+                                     runtime: "fake", weightsBytes: 0)
+        let provider = FakeModelProvider(model: FakeLanguageModel(script: [
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"relief-shading"}"#)]),
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"relief-shading"}"#)])
+        ], capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
+        let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
+                                              thermal: FakeThermalStateSource())
+        let backend = NativeAgentChatBackend(document: document, coordinator: coordinator, prepareProfile: { resources in
+            try await resources.ensureProvider(provider, role: .text)
+            return ModelProfile(id: "smoke", name: "Scripted smoke", text: identity.reference, vision: nil)
+        }, skillLibrary: library)
+        let chat = AgentChatModel(backend: backend)
+        defer { chat.invalidate(closing: true) }
+        let model = document.proposalModel
+        for discard in [true, false] {
+            chat.newConversation()
+            chat.composer = "Soften the mountains so the towns stand out"
+            chat.submitComposer()
+            try await wait("Compare active shading branches", timeout: .seconds(240)) { !chat.busy && !model.isBusy }
+            XCTAssertEqual(chat.stage, .completed)
+            XCTAssertEqual(engine.revision(), revision)
+            guard model.canApply, model.record?.targets == [layer] else { throw Failure("No relief comparison") }
+            if discard {
+                await model.discard()
+                XCTAssertEqual(try read("terrain.layer.get", layer)["document"], old["document"])
+                XCTAssertEqual(engine.revision(), revision)
+            } else {
+                controller.showAssistant(nil)
+                document.chatModel.reload(conversationID: try XCTUnwrap(chat.conversationID))
+                try await wait("Display relief comparison") { !document.chatModel.loadingHistory }
+                try await Task.sleep(for: .milliseconds(350))
+                try capture(window, "relief-review")
+                await model.apply()
+            }
+        }
+        XCTAssertEqual(engine.revision(), revision + 1)
+        let new = try read("terrain.layer.get", layer)
+        for key in ["sources", "preprocessing", "processing", "map_scale_denominator"] {
+            XCTAssertEqual(new["document"]?[key], old["document"]?[key])
+        }
+        XCTAssertNotEqual(new["document"]?["pipeline"], old["document"]?["pipeline"])
+        XCTAssertEqual(try read("label.override.list", town), overrides)
+        XCTAssertEqual(try read("layer.style.get", river), style)
+        try await rendered(document, "softened", terrainIDs: [layer])
+        await model.checkRelief()
+        XCTAssertTrue(model.message?.contains("Final relief matches") == true)
+        document.undoManager?.undo()
+        try await wait("Undo relief") { engine.revision() == revision + 2 }
+        XCTAssertEqual(try read("terrain.layer.get", layer)["document"], old["document"])
+        controller.showStyle(nil)
+        try log("Discard kept elevations and overlays intact. Verified Final shading, then undid the single pipeline edit.")
+    }
+
     func projectionSkill(_ document: MapDocument, controller: MapWindowController, window: NSWindow) async throws {
         let revision = document.engine.revision()
         let canUndo = document.engine.canUndo()

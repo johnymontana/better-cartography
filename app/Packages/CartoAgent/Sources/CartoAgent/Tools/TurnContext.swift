@@ -49,6 +49,8 @@ public final class TurnContext: Sendable {
     struct State {
         var lastKnownRevision: UInt64
         var proposalRequired = false
+        var reliefRequired = false
+        var reliefCandidate: String?
         var pageWorkflow: PageComposition.Workflow?
         var workflowStep: WorkflowRunStep?
         var issuedWorkflowAction = false
@@ -116,6 +118,12 @@ public final class TurnContext: Sendable {
             state.withLock { $0.catalogRightsIDs = ids }
             return
         }
+        if ReliefShading.matches(SkillDiscovery.intent(request.text)) {
+            state.withLock {
+                $0.reliefRequired = true
+                $0.proposalRequired = true
+            }
+        }
         let style = StyleRequest(request.text)
         let intent = SkillDiscovery.intent(request.text)
         let overlap = PhaseRouter.isLabelOverlapRequest(request)
@@ -142,6 +150,18 @@ public final class TurnContext: Sendable {
         requireCatalogPlan(forGoal: request, ranking: ranking)
         requireProposal(for: request, ranking: ranking)
     }
+    var requiresRelief: Bool { state.withLock { $0.reliefRequired } }
+
+    /// While holding the serialized engine slot, allow only the exact
+    /// proposal computed by the host. No model turn receives this grant.
+    func withReliefCandidate<T>(_ proposed: JSONValue, body: () -> T) -> T {
+        dispatchPrecondition(condition: .onQueue(queue))
+        let json = proposed.jsonText
+        state.withLock { $0.reliefCandidate = json }
+        defer { state.withLock { $0.reliefCandidate = nil } }
+        return body()
+    }
+
     var pageWorkflow: PageComposition.Workflow? { state.withLock { $0.pageWorkflow } }
     var requiresPageSetup: Bool { pageWorkflow != nil }
     var requiresCatalogRights: Bool { state.withLock { $0.catalogRightsIDs != nil } }
@@ -266,6 +286,13 @@ public final class TurnContext: Sendable {
                   }) else {
                 return .denied(reasonCode: "workflow.review_required", scope: row.id,
                     diagnostic: "The action is outside this reviewed step or already issued. Return to the user.")
+            }
+        }
+        if requiresRelief, row.kind != "inspect" {
+            guard row.id == "agent.proposal.begin", let candidate = state.withLock({ $0.reliefCandidate }),
+                  (try? JSONValue.parse(argumentsJSON))?.jsonText == candidate else {
+                return .denied(reasonCode: "terrain.relief_review", scope: row.id,
+                    diagnostic: "Only a verified relief comparison can be staged. Do not change other layers.")
             }
         }
         guard requiresProposal else { return nil }

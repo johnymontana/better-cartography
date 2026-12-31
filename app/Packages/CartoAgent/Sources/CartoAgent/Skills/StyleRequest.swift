@@ -62,6 +62,9 @@ public struct StyleRequest: Sendable {
     /// empty submitted selection cannot be replaced by a later one. For named
     /// emphasis requests, bind only complete, unique layer names.
     public func targets(layers: [(id: String, name: String)], selection: Set<String>?) -> [String]? {
+        // In “soften the mountains so the towns stand out”, the towns
+        // benefit from the change. The verified relief layer is its target.
+        if ReliefShading.matches(subject) { return nil }
         guard symbols || emphasis || preserveLabels || typography else { return nil }
         if selected { return selection?.sorted() ?? [] }
         let matches = layers.filter { layer in

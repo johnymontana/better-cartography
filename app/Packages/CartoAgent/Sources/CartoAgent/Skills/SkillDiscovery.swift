@@ -97,6 +97,7 @@ enum SkillDiscovery {
             words.insert("export")
         }
         if asksForLabelEvidence(text) { return .playbook("label-review") }
+        if ReliefShading.matches(text) { return .playbook("relief-shading") }
         if words == ["population"] || words == ["rate"] { return .clarify }
         if MapSymbols.matches(text) { return .playbook("map-symbols") }
         if VisualHierarchy.matches(text) { return .playbook("visual-hierarchy") }
