@@ -133,6 +133,54 @@ fn two_pages() -> (tempfile::TempDir, Session, [String; 2]) {
     (dir, s, [poster, relief])
 }
 
+#[test]
+fn page_comparison_prepares_relief_without_replacing_the_canvas_or_project() {
+    let (_dir, session, [_, relief]) = two_pages();
+    let (page, cached) = session.compile_canvas_page(&relief).unwrap();
+    let revision = session.revision();
+    assert!(
+        cached
+            .warnings
+            .iter()
+            .any(|w| w.contains("requires a prepared terrain"))
+    );
+    let control = carto_terrain::TerrainReadControl::new(256 << 20).unwrap();
+    let mut cache = crate::page_export::ComparisonTerrain::default();
+    let render = |cache: &mut crate::page_export::ComparisonTerrain| {
+        crate::map_export::MapPreview::layout_page(
+            &session,
+            page,
+            true,
+            400,
+            480,
+            &control,
+            Some(cache),
+        )
+    };
+    let preview = render(&mut cache).unwrap();
+    let identities = cache.identities();
+    assert_eq!(identities.len(), 1);
+    let second = render(&mut cache).unwrap();
+    assert_eq!(second.png(), preview.png());
+    assert_eq!(cache.identities(), identities);
+    let print = session
+        .capture_print_job(&relief)
+        .unwrap()
+        .prepare(&control)
+        .unwrap();
+    assert_eq!(images(&print.artwork().0.root).len(), 1);
+    let stopped = session.capture_print_job(&relief).unwrap();
+    control.cancel();
+    assert!(stopped.prepare(&control).is_err());
+    assert!(render(&mut cache).is_err());
+    assert!(!preview.png().unwrap().is_empty());
+    assert!(preview.warnings.is_empty());
+    assert!(preview.detail.is_some());
+    let (_, again) = session.compile_canvas_page(&relief).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&cached, &again));
+    assert_eq!(revision, session.revision());
+}
+
 fn pages_export(
     s: &Session,
     ids: Option<&[String]>,
