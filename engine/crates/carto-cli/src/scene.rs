@@ -32,6 +32,12 @@ pub(crate) enum SceneAction {
         /// Look down at 25° instead of overhead.
         #[arg(long)]
         tilted: bool,
+        /// Explicit orthographic camera record in metres and degrees (JSON).
+        #[arg(long, conflicts_with = "tilted")]
+        camera: Option<String>,
+        /// Return JSON with the winning physical sample at preview pixel x,y instead of PNG.
+        #[arg(long)]
+        pick: Option<String>,
     },
     /// Add a named scene to this package using an existing terrain layer.
     Create {
@@ -91,10 +97,14 @@ pub(crate) fn run(action: SceneAction, events: bool) -> Result<()> {
             scene_id,
             expected_revision,
             tilted,
+            camera,
+            pick,
         } => {
             use carto_session::scene_surface::{PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewPose};
             let session = open_cli_session(&package)?;
-            let pose = if tilted {
+            let pose = if let Some(camera) = camera {
+                PreviewPose::Custom(serde_json::from_str(&camera)?)
+            } else if tilted {
                 PreviewPose::Tilted
             } else {
                 PreviewPose::Overhead
@@ -107,6 +117,14 @@ pub(crate) fn run(action: SceneAction, events: bool) -> Result<()> {
             );
             if let Some(message) = frame.image.warning() {
                 eprintln!("{message}");
+            }
+            if let Some(pixel) = pick {
+                let (x, y) = pixel
+                    .split_once(',')
+                    .ok_or_else(|| anyhow::anyhow!("Supply x,y in preview pixels"))?;
+                let hit = frame.image.pick(x.trim().parse()?, y.trim().parse()?);
+                println!("{}", serde_json::json!({"camera":frame.camera,"hit":hit}));
+                return Ok(());
             }
             let mut encoder =
                 png::Encoder::new(std::io::stdout().lock(), PREVIEW_WIDTH, PREVIEW_HEIGHT);

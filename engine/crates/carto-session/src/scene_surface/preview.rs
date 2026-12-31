@@ -11,6 +11,7 @@ pub const PREVIEW_HEIGHT: u32 = 640;
 pub enum PreviewPose {
     Overhead,
     Tilted,
+    Custom(SceneCamera),
 }
 
 pub struct SceneFrame {
@@ -34,13 +35,25 @@ impl SceneSurface {
             elevations_m: &self.heights_m,
             rgba: &self.rgba,
         };
-        let depression = match pose {
-            PreviewPose::Overhead => 90.,
-            PreviewPose::Tilted => 25.,
+        let camera = match pose {
+            PreviewPose::Custom(camera) => {
+                camera
+                    .validate()
+                    .map_err(|e| problem("/camera", "range", e))?;
+                camera
+            }
+            _ => grid
+                .fit_camera(
+                    PREVIEW_WIDTH,
+                    PREVIEW_HEIGHT,
+                    if matches!(pose, PreviewPose::Tilted) {
+                        25.
+                    } else {
+                        90.
+                    },
+                )
+                .map_err(|e| problem("/scene_id", "coverage", e))?,
         };
-        let camera = grid
-            .fit_camera(PREVIEW_WIDTH, PREVIEW_HEIGHT, depression)
-            .map_err(|e| problem("/scene_id", "coverage", e))?;
         let image = render_preview(grid, camera, PREVIEW_WIDTH, PREVIEW_HEIGHT, || {
             control.check_cancelled().is_err()
         });

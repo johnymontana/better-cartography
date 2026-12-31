@@ -34,10 +34,30 @@ pub(super) const ROWS: &[Capability] = &[
                 Unit::None,
                 "True for 25 degrees, false or omitted for overhead.",
             ),
+            opt(
+                "camera",
+                ValueType::Object {
+                    doc: "target_e_m, target_n_m, target_h_m, heading_deg, depression_deg, width_m, pivot_m, exaggeration. Omit tilted when supplied.",
+                },
+                Unit::None,
+                "Explicit orthographic camera, transient only.",
+            ),
+            opt(
+                "pick_x",
+                ValueType::Integer,
+                Unit::Pixels,
+                "Horizontal preview pixel, zero-based from left. Supply pick_y too.",
+            ),
+            opt(
+                "pick_y",
+                ValueType::Integer,
+                Unit::Pixels,
+                "Vertical preview pixel, zero-based from top. Supply pick_x too.",
+            ),
             REVISION,
         ],
         result: ValueType::Object {
-            doc: "Job ID, camera in metres and degrees, triangle count, backend and fallback warning. Replays return the original job record.",
+            doc: "Job ID, camera in metres and degrees, optional original-metre terrain hit, triangle count, backend and fallback warning. Replays return the original job record.",
         },
         availability: Availability::Implemented,
         effect: Effect::Inspect,
@@ -48,7 +68,14 @@ pub(super) const ROWS: &[Capability] = &[
         tests: &["preview_presets_keep_the_project_and_map_unchanged"],
         bindings: Bindings {
             session: &["Session.preview_terrain_scene"],
-            ffi: &["SceneSurfaceRead.preview", "ScenePreviewRead.image"],
+            ffi: &[
+                "SceneSurfaceRead.preview",
+                "ScenePreviewRead.image",
+                "ScenePreviewRead.camera",
+                "ScenePreviewRead.navigate",
+                "ScenePreviewRead.pick",
+                "SceneSurfaceRead.project_camera",
+            ],
             cli: &["scene preview", "capability invoke"],
             native: &["StudioScenePreview"],
         },

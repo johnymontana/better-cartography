@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 #[derive(uniffi::Object)]
 pub struct ScenePreviewRead {
-    frame: SceneFrame,
+    pub(crate) frame: SceneFrame,
 }
 
 #[derive(uniffi::Record, Debug, Clone)]
