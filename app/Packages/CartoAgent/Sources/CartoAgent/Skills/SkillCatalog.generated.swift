@@ -34,7 +34,7 @@ extension SkillCatalog {
             scope: .full),
         Entry(
             identity: SkillIdentity(id: "catalog-plans", version: "14",
-                sha256: "13748e66c03d429f5036717645a775a8ca5157db78af3126225674e09a4125e4"),
+                sha256: "a6294b4fcf08d90f82e9abee7cfd19507053d5be2d27ec2b1ac28d7965f3d60b"),
             purpose: "Propose data sources for the requested area and explain coverage, licensing and blockers.",
             positiveRequests: ["Get trails and elevation for this valley.", "Get trails and huts for this valley.", "Add data for roads along the selected route."],
             contrastingRequests: ["Import my roads.geojson file.", "How many roads are already on this map?"],

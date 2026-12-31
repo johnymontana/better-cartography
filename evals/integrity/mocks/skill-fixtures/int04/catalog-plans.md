@@ -41,7 +41,7 @@ one-metre detail?", use `catalog_elevation_products_query` with
 `usgs.3dep-s1m`, map_extent and no project. Confirm named places first,
 as below. Ask before sending the area to TNM, checking the USGS tile
 index and reading one-byte probes and source footprints from USGS.
-Report `seamless_evidence` by tile, class,
+Report seamless_evidence by tile, class,
 cell count and example region, including blend, interpolated fill, coarser
 backfill and unknown quality. A 1 m posting describes grid spacing. Never
 infer accuracy or source resolution from it. If coverage is missing offer
