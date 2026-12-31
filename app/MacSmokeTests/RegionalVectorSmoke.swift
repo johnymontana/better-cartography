@@ -45,6 +45,9 @@ extension LocalCoverSmoke {
         XCTAssertThrowsError(try engine.prepareRegion(datasetId: id, path: "metadata.html", control: .init()))
         var input: URL?
         if id == "linz.rivers-50327" {
+            let verified = try CatalogRegionSource.lookup("LINZ layer 50327 version 448226", in: engine)
+            XCTAssertEqual(verified.datasetId, id)
+            XCTAssertThrowsError(try CatalogRegionSource.lookup("LINZ layer 448226", in: engine))
             XCTAssertThrowsError(try engine.prepareRegion(datasetId: id, path: nil, control: .init()))
             // Synthetic line with the same required fields as a user-selected LINZ export.
             let url = package.deletingLastPathComponent().appending(path: "synthetic-linz.geojson")

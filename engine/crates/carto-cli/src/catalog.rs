@@ -4079,6 +4079,7 @@ mod tests {
             "Get hydrographie in Québec",
             "Höhenmodell",
             "awa",
+            "LINZ layer 50327 version 448226",
             "shorelines",
             "maji",
             "cobertura",
@@ -4089,6 +4090,8 @@ mod tests {
             );
         }
         let private = "https://untrusted.invalid?sig=private";
+        let mismatch = action(&["region", "LINZ layer 448226"]);
+        assert!(lines(mismatch, |_| unreachable!()).is_err());
         let error = lines(action(&["region", private]), |_| unreachable!()).unwrap_err();
         assert!(!format!("{error:#}").contains("private"));
         for pilot in carto_catalog::regional::sources() {
