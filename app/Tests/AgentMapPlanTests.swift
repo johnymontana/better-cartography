@@ -36,7 +36,8 @@ struct AgentMapPlanTests {
             let undo = document.undoManager?.undoActionName
             let session = DocumentConversationSession(service: ConversationService(rootDirectory: root), jobs: NoJobOutcomes())
             scope.whenQuiescent { session.forget() }
-            let backend = NativeAgentChatBackend(document: document, session: session, settings: settings)
+            let backend = NativeAgentChatBackend(document: document, session: session, settings: settings,
+                                                  prepareProfile: { _ in throw CocoaError(.fileReadNoSuchFile) })
             let chat = AgentChatModel(backend: backend)
             defer { chat.invalidate(closing: true) }
             chat.composer = prompt
@@ -74,11 +75,81 @@ struct AgentMapPlanTests {
             } else {
                 #expect(plan.stop == .missing(.elevation))
                 #expect(plan.steps.map(\.id) == [.map, .catalogProposal])
+                let fetch = try #require(plan.steps.last)
+                chat.toggleManualStep(fetch)
+                chat.refreshBrief(plan.origin)
+                try await settle(chat)
+                let brief = try #require(chat.mapBrief)
+                #expect(brief.plan?.stop == .missing(.elevation))
+                #expect(brief.manualSteps == [.catalogProposal])
+                #expect(brief.nextStep(at: Int(revision)).contains("declined"))
+                #expect(brief.nextStep(at: Int(revision) + 1).contains("changed"))
+                #expect(chat.workflow == nil)
+                let history = try await backend.history(conversationID: plan.origin.conversationID)
+                #expect(history.runs.isEmpty)
+                #expect(history.events.filter { $0.kind == .userPrompt }.count == 1)
+
+                // Retry from the same corrected brief with no model installed.
+                chat.toggleManualStep(try #require(brief.plan?.steps.last))
+                chat.changeBriefOrientation("Landscape")
+                chat.reload()
+                try await settle(chat)
+                let corrected = try #require(chat.mapBrief)
+                chat.composer = "Keep this unsent draft"
+                chat.requestBriefData(corrected)
+                let deadline = ContinuousClock.now + .seconds(20)
+                while chat.busy && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+                #expect(!chat.busy && chat.stage == .failed && chat.unavailable != nil)
+                #expect(chat.mapBrief?.origin == corrected.origin)
+                #expect(chat.mapBrief?.corrections == corrected.corrections)
+                #expect(chat.mapBrief?.orientation == "Landscape")
+                #expect(chat.composer == "Keep this unsent draft")
+                #expect(chat.displayedWorkflow == nil)
+                chat.changeBriefOrientation("Portrait")
+                #expect(chat.mapBrief?.orientation == "Portrait")
             }
             #expect(document.engine.revision() == revision)
             #expect(try document.engine.projectJson() == before)
             #expect(document.undoManager?.undoActionName == undo)
         }
+    }
+
+    @Test func failedDesignPreparationLeavesTheCorrectedPlanAndManualEditsAvailable() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Plan-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let scope = try #require(ConversationFixtureScope.current)
+        scope.own(root)
+        let document = try await BundledSampleLoader.makeDocument(bundle: Bundle(for: MapDocument.self))
+        defer { document.close() }
+        let settings = AgentChatSettings(defaults: try #require(UserDefaults(suiteName: "Plan-\(UUID())")))
+        settings.mode = .full
+        let session = DocumentConversationSession(service: ConversationService(rootDirectory: root), jobs: NoJobOutcomes())
+        scope.whenQuiescent { session.forget() }
+        let backend = NativeAgentChatBackend(document: document, session: session, settings: settings,
+                                              prepareProfile: { _ in throw CocoaError(.fileReadNoSuchFile) })
+        let chat = AgentChatModel(backend: backend)
+        defer { chat.invalidate(closing: true) }
+        chat.composer = "Make a visitor map without terrain as PNG"
+        chat.requestBrief()
+        try await settle(chat)
+        chat.changeBriefOrientation("Landscape")
+        let brief = try #require(chat.mapBrief)
+        let plan = try #require(brief.plan)
+        let review = try #require(MapWorkflowReview(plan: plan))
+        #expect(!review.needsRecheck(at: Int(plan.origin.revision)))
+        #expect(review.needsRecheck(at: Int(plan.origin.revision) + 1))
+        let snapshot = try document.engine.projectJson()
+        chat.startBriefDesign(plan, document: document)
+        let deadline = ContinuousClock.now + .seconds(20)
+        while chat.busy && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        let blocked = try #require(chat.workflow)
+        #expect(blocked.phase == .blocked)
+        #expect(chat.unavailable != nil)
+        chat.dismissWorkflow(blocked.id)
+        #expect(chat.mapBrief?.request == brief.request)
+        #expect(chat.mapBrief?.plan == plan)
+        #expect(chat.mapBrief?.corrections == brief.corrections)
+        #expect(try document.engine.projectJson() == snapshot)
     }
 
     private func settle(_ chat: AgentChatModel) async throws {

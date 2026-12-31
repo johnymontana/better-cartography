@@ -94,7 +94,7 @@ private struct ReviewedPageExportResult: Decodable {
     }
 }
 
-struct LayoutRasterTarget: Decodable, Identifiable {
+struct LayoutRasterTarget: Decodable, Sendable, Identifiable {
     let page_id: String
     let page_name: String
     let frame_id: String
@@ -109,7 +109,7 @@ private struct FrameRasterBasis: Codable, Sendable {
     let instance: UInt64
 }
 
-private struct FrameRasterTargets: Decodable {
+private struct FrameRasterTargets: Decodable, Sendable {
     let basis: FrameRasterBasis
     let frames: [LayoutRasterTarget]
 }
@@ -170,23 +170,37 @@ final class PageExportRunner {
     /// The engine's nominal sampling resolution of terrain in a PDF.
     static let pdfImageDPI = 300
     static let dpiPresets: [Double] = [150, 300, 600]
-    static let onePagePerFile = "PNG, GeoTIFF and SVG write one page per file. Choose PDF for several pages."
+    nonisolated static let onePagePerFile = "PNG, GeoTIFF and SVG write one page per file. Choose PDF for several pages."
     static let cancelledMessage = "The export was cancelled; nothing was written and an existing file was preserved."
 
-    var choices = PageExportChoices()
+    private let studio: StudioPreflight?
+    private let openingPrint: (PageExportChoices, String?)?
+    private var localChoices = PageExportChoices()
+    var choices: PageExportChoices {
+        get { studio?.choices ?? localChoices }
+        set {
+            if let studio { studio.choices = newValue }
+            else { localChoices = newValue }
+        }
+    }
     let review: PagePrintReview
     var activeFormat: PageExportFormat { review.chosen.flatMap { PageExportFormat(rawValue: $0.preset.format) } ?? choices.format }
     var usesGeographicExport: Bool { review.selected == nil && choices.isGeographic }
-    var canExport: Bool { !checkingDestination && destinationAdmission != nil }
+    var canExport: Bool { !isRunning && !checkingDestination && destinationAdmission != nil }
     var destinationAdmission: DestinationAdmission? {
         let key = review.current(choices)
-        if usesGeographicExport { return problem == nil ? .geographic(key) : nil }
+        if usesGeographicExport {
+            guard !loadingFrames, !review.owner.isClosed(), problem == nil, frameBasis != nil,
+                  frameTargets.contains(where: { $0.visible && (choices.frameID == nil || $0.frame_id == choices.frameID) })
+            else { return nil }
+            return .geographic(key)
+        }
         guard readyForReviewedExport, let raw = review.raw else { return nil }
         return .reviewed(key, raw)
     }
     var readyForReviewedExport: Bool {
         guard let shown = review.report, review.key == review.current(choices), !review.loading,
-              !review.owner.isClosed(), shown.preflight.revision == engine.revision() else { return false }
+              !review.owner.isClosed(), shown.preflight.revision == review.current(choices).documentRevision else { return false }
         return shown.gate == nil
     }
     func editCopy(_ p: PagePrintSettings) {
@@ -201,11 +215,16 @@ final class PageExportRunner {
     }
     private(set) var phase: Phase = .editing(message: nil)
     /// The document's page count when the sheet opened, for its subtitle.
-    let frameTargets: [LayoutRasterTarget]
-    private let frameBasis: FrameRasterBasis?
+    private(set) var frameTargets: [LayoutRasterTarget] = []
+    private var frameBasis: FrameRasterBasis?
     private(set) var rasterFootprint: String?
-    let pageCount: Int
+    private(set) var pageCount: Int?
+    private(set) var pageNames = [String: String]()
+    private(set) var loadingFrames = true
+    private(set) var frameProblem: String?
     let documentName: String
+    var formHeight: CGFloat = 396
+    let timing = PageExportTiming()
 
     @ObservationIgnored private let engine: Engine
     @ObservationIgnored private let directory: URL?
@@ -215,23 +234,50 @@ final class PageExportRunner {
     /// Whether the current operation's prepare returned: a failure after it
     /// with Cancel requested is the cancel; one before it is a refusal.
     @ObservationIgnored private var operationPrepared = false
-    private var checkingDestination = false
+    private(set) var checkingDestination = false
+    private(set) var cancellingCheck = false
     @ObservationIgnored private var isDismissed = false
     /// The sheet, which hosts the save panel and is dismissed by Done.
     @ObservationIgnored weak var host: NSViewController?
 
     init(engine: Engine, documentName: String, directory: URL?,
-         preflight: @escaping @MainActor () throws -> Void) {
+         studio: StudioPreflight? = nil, preflight: @escaping @MainActor () throws -> Void) {
         self.engine = engine
-        review = PagePrintReview(engine: engine)
+        self.studio = studio
+        openingPrint = studio.map { ($0.choices, $0.review.selected) }
+        studio?.delivering = true
+        review = studio?.review ?? PagePrintReview(engine: engine)
         self.documentName = documentName
         self.directory = directory
         self.preflight = preflight
-        let pages = try? JSONSerialization.jsonObject(with: Data(engine.pageList().utf8)) as? [Any]
-        pageCount = pages?.count ?? 0
-        let targets = try? JSONDecoder().decode(FrameRasterTargets.self, from: Data(engine.frameRasterTargets().utf8))
-        frameTargets = targets?.frames ?? []
-        frameBasis = targets?.basis
+    }
+
+    func loadGeometry() async {
+        let engine = self.engine
+        loadingFrames = true
+        frameProblem = nil
+        let inspections = review.document?.printInspections
+        inspections?.begin()
+        defer { inspections?.finish(); loadingFrames = false }
+        let (pages, targets) = await Task.detached(priority: .userInitiated) {
+            let list = LayoutPageSummary.decodeList(engine.pageList()).0
+            let targets = Result {
+                try JSONDecoder().decode(FrameRasterTargets.self, from: Data(engine.frameRasterTargets().utf8))
+            }
+            return (list, targets)
+        }.value
+        guard !Task.isCancelled, !isDismissed, !review.owner.isClosed() else { return }
+        pageCount = pages.count
+        pageNames = Dictionary(uniqueKeysWithValues: pages.map { ($0.id, "\($0.index + 1) · \($0.name)") })
+        switch targets {
+        case let .success(value):
+            frameTargets = value.frames
+            frameBasis = value.basis
+        case let .failure(error):
+            frameProblem = ExportRunner.message(of: error)
+            frameTargets = []
+            frameBasis = nil
+        }
     }
 
     deinit { relay?.cancel() }
@@ -282,10 +328,16 @@ final class PageExportRunner {
     func destinationChosen(_ url: URL?, admission: DestinationAdmission) async {
         guard !isDismissed, !isRunning, !checkingDestination, let url else { return }
         checkingDestination = true
-        defer { checkingDestination = false }
+        cancellingCheck = false
+        defer { checkingDestination = false; cancellingCheck = false }
         do {
             if case .reviewed = admission, let document = review.document {
                 try await document.linkedImages.refresh(force: true)
+            }
+            guard !isDismissed else { return }
+            guard !cancellingCheck else {
+                phase = .editing(message: Self.cancelledMessage)
+                return
             }
             run(to: url, confirming: admission)
         } catch {
@@ -348,7 +400,7 @@ final class PageExportRunner {
                 draft = nil
             } else {
                 geographic = nil
-                if review.selected == nil, validatedPages() == nil { return }
+                if review.raw == nil, review.selected == nil, validatedPages() == nil { return }
                 let wanted = review.current(choices)
                 if let shown = review.report, let problem = shown.gate {
                     phase = .editing(message: problem); return
@@ -356,7 +408,7 @@ final class PageExportRunner {
                 if review.raw != nil && review.key != wanted {
                     phase = .editing(message: "The export settings changed. Refresh preflight."); return
                 }
-                draft = try review.draftJSON(choices)
+                draft = review.raw == nil ? try review.draftJSON(choices) : review.reviewedDraft
             }
         } catch { phase = .editing(message: ExportRunner.message(of: error)); return }
         let reviewed = review.raw, owner = review.owner
@@ -391,6 +443,7 @@ final class PageExportRunner {
 
     /// The writer checks the relay between PDF effect tiles and before publication.
     func cancel() {
+        if checkingDestination { cancellingCheck = true }
         relay?.cancel()
     }
 
@@ -398,6 +451,12 @@ final class PageExportRunner {
     func dismissed() {
         guard !isDismissed else { return }
         isDismissed = true
+        // A world file or a frame belongs to the geographic export only.
+        if usesGeographicExport, let openingPrint {
+            choices = openingPrint.0
+            review.selected = openingPrint.1
+        }
+        studio?.delivering = false
         cancel()
         operationID = nil
     }

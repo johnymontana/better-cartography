@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "id": "sk1105b-credits",
+  "title": "Review sources without assuming a print profile",
+  "domain": "page",
+  "fixture": "empty",
+  "inputs": [],
+  "turns": [
+    {"turn":"prompt","text":"Which sources should I credit?"}
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": false,
+    "required_skill_reads": [
+      {"turn_index":0,"identity":{"id":"source-credits","version":"1","sha256":"b851cfcb63c51cc4737a7166e9bd154d1c6fd7b9e8b5907f3ec62d308d595a63"},"require_delivery":true}
+    ],
+    "prompt_checks": [
+      {"turn_index":0,"exact_skill_reads":true,"inspect_only":true,"forbidden_skill_ids":["page-preflight"],"forbidden_operations":["page.preflight.run"]}
+    ],
+    "assertions": [
+      {"assert":"verified_tool","operation_id":"catalog.source.list","turn_index":0,"require_delivery":false,"pointer":"/sources","expect":{"count":{"count":0}}},
+      {"assert":"engine","operation_id":"page.tree.list","pointer":"","expect":{"count":{"count":0}}},
+      {"assert":"engine","operation_id":"document.revision.get","pointer":"","expect":{"equals":{"value":0}}}
+    ]
+  },
+  "budgets": {
+    "wall_seconds": 120,
+    "tool_calls": 20,
+    "repairs": 2
+  },
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "PagePreflightTests"
+  }
+}

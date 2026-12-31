@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "sk1115a-valley",
+  "title": "Propose two sources for one valley without acquiring either",
+  "domain": "catalog",
+  "fixture": "empty",
+  "turns": [{"turn": "prompt", "text": "Get trails and elevation for this valley"}],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": false,
+    "prompt_checks": [
+      {"turn_index": 0, "exact_skill_reads": true, "inspect_only": true, "forbidden_operations": ["catalog.acquisition.run", "catalog.recipe.run"]}
+    ],
+    "assertions": [
+      {"assert": "verified_tool", "operation_id": "catalog.proposal.get", "turn_index": 0, "require_delivery": false, "pointer": "/candidates/0/dataset_id", "expect": {"equals": {"value": "overture.transportation"}}, "arguments_subset": {"text": "Get trails and elevation for this valley", "area": "map_extent", "dataset_ids": ["overture.transportation", "copernicus.glo-30"]}},
+      {"assert": "verified_tool", "operation_id": "catalog.proposal.get", "turn_index": 0, "require_delivery": false, "pointer": "/candidates/1/dataset_id", "expect": {"equals": {"value": "copernicus.glo-30"}}, "arguments_subset": {"text": "Get trails and elevation for this valley", "area": "map_extent", "dataset_ids": ["overture.transportation", "copernicus.glo-30"]}},
+      {"assert": "verified_tool", "operation_id": "catalog.proposal.get", "turn_index": 0, "require_delivery": false, "pointer": "/unmatched", "expect": {"equals": {"value": ["valley"]}}, "arguments_subset": {"text": "Get trails and elevation for this valley", "area": "map_extent", "dataset_ids": ["overture.transportation", "copernicus.glo-30"]}},
+      {"assert": "engine", "operation_id": "layer.tree.list", "pointer": "", "expect": {"equals": {"value": []}}},
+      {"assert": "engine", "operation_id": "document.revision.get", "pointer": "", "expect": {"equals": {"value": 0}}}
+    ],
+    "required_skill_reads": [
+      {"turn_index": 0, "identity": {"id": "catalog-plans", "version": "9", "sha256": "7930b64ec51af56e5f9d129c6a0de0b5277531c89efa1f442366153fb6bbd1ec"}, "require_delivery": true}
+    ]
+  },
+  "budgets": {"wall_seconds": 120, "tool_calls": 20, "repairs": 2},
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "catalog-plans playbook with empty fixture and native review checks"
+  }
+}

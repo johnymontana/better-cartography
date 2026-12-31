@@ -73,7 +73,8 @@ public struct ManifestTool: Tool, Sendable {
         } else { switch ArgumentNormalizer.normalize(argumentsJSON, bridged: bridged) {
         case .invalid(let problems):
             outcome = .validationError(problems)
-        case .arguments(let json):
+        case .arguments(let input):
+            let json = turn.reviewArguments(for: row.id, json: input)
             normalizedJSON = json
             if let refusal = observer?.beforeInvocation(operationID: row.id, argumentsJSON: json,
                                                         expectedRevision: expectedRevision, key: key) {
@@ -94,6 +95,14 @@ public struct ManifestTool: Tool, Sendable {
         observer?.resolved(operationID: row.id, argumentsJSON: normalizedJSON,
                            expectedRevision: expectedRevision, key: key, outcome: outcome)
         let representation = OutcomeRepresentation(operationID: row.id, toolName: name, outcome: outcome, operationKey: key)
+        if representation.delivery.status == .complete {
+            turn.notePageArrangementRead(row.id, outcome: outcome)
+            turn.notePageTypographyRead(row.id, arguments: normalizedJSON, outcome: outcome)
+            turn.noteStyleRead(row.id, arguments: normalizedJSON, outcome: outcome)
+        }
+        if representation.delivery.status == .complete || row.id == "style.sql.check" {
+            turn.observePlacement(row.id, arguments: normalizedJSON, outcome: outcome)
+        }
         observer?.preparedPresentation(representation)
         return representation
     }

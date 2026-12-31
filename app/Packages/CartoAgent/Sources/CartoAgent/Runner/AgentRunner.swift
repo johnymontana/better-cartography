@@ -19,6 +19,8 @@ public actor AgentRunner {
     private nonisolated let stopGeneration = Mutex<UInt64>(0)
     private let host: any AgentRunHost
     private let skillLibrary: BundledSkillLibrary?
+    private let layoutTarget: LayoutTarget
+    private let sourceNotices: [String: SourceNotice]
     private var skillReadPromptOrigins: SkillReadPromptOrigins?
     private let capabilityScope: AgentCapabilityScope
     private let coordinator: ResourceCoordinator
@@ -84,7 +86,9 @@ public actor AgentRunner {
         var task: Task<Void, Never>?
         var nativeAction: Task<Outcome, Never>?
         var questionID: UUID?
+        var mapReview: MapCheck.Review?
         var pageReview: PageComposition.Review?
+        var pageDelivery: PageExport.Delivery?
         var userEventID: Int64?
         var awaitingJobs = false
         var finishing = false
@@ -95,10 +99,13 @@ public actor AgentRunner {
 
     public init(documentID: String, host: any AgentRunHost, coordinator: ResourceCoordinator,
                 store: ConversationStore, conversationID: UUID, jobBridge: EngineJobBridge? = nil,
-                capabilityScope: AgentCapabilityScope = .full, skillLibrary: BundledSkillLibrary? = nil) {
+                capabilityScope: AgentCapabilityScope = .full, skillLibrary: BundledSkillLibrary? = nil,
+                sourceNotices: [String: SourceNotice] = [:], layoutTarget: LayoutTarget = .init()) {
         self.documentID = documentID
         self.host = host
         self.skillLibrary = skillLibrary
+        self.sourceNotices = sourceNotices
+        self.layoutTarget = layoutTarget
         self.capabilityScope = capabilityScope
         self.coordinator = coordinator
         self.store = store
@@ -153,16 +160,18 @@ public actor AgentRunner {
     @discardableResult
     public nonisolated func start(goal: String, profile: ModelProfile, phase: ToolPhase? = nil,
                       limits: AgentRunLimits? = nil, history: Transcript? = nil,
-                      skillFocus: Set<SkillFocus> = [], workflowStep: WorkflowRunStep? = nil) async throws -> UUID {
+                      skillFocus: Set<SkillFocus> = [], workflowStep: WorkflowRunStep? = nil,
+                      requestSelection: AgentRequestSelection? = nil) async throws -> UUID {
         let generation = stopGeneration.withLock { $0 }
         return try await begin(goal: goal, profile: profile, phase: phase, limits: limits, history: history,
                                userAuthoredGoal: workflowStep == nil, expectedStopGeneration: generation,
-                               skillFocus: skillFocus, workflowStep: workflowStep)
+                               skillFocus: skillFocus, workflowStep: workflowStep, requestSelection: requestSelection)
     }
 
     private func begin(goal: String, profile: ModelProfile, phase: ToolPhase? = nil,
                        limits: AgentRunLimits? = nil, history: Transcript? = nil, userAuthoredGoal: Bool,
-                       expectedStopGeneration: UInt64, skillFocus: Set<SkillFocus> = [], workflowStep: WorkflowRunStep? = nil) async throws -> UUID {
+                       expectedStopGeneration: UInt64, skillFocus: Set<SkillFocus> = [], workflowStep: WorkflowRunStep? = nil,
+                       requestSelection: AgentRequestSelection? = nil) async throws -> UUID {
         guard stopGeneration.withLock({ $0 == expectedStopGeneration }) else { throw CancellationError() }
         guard context == nil && !starting else { throw AgentRunnerError.busy }
         let limits = limits ?? profile.runLimits ?? AgentRunLimits()
@@ -224,7 +233,13 @@ public actor AgentRunner {
         let model = ModelIdentity(reference: reference, runtime: "awaiting local provider")
         let id: UUID
         let userEvent: Int64
-        do { id = try store.beginRun(conversationID: conversationID, model: model, goal: goal, baseRevision: revision) }
+        // Record the restriction with the run itself, even if interruption
+        // prevents the later workflowStep event from reaching the store.
+        let requiresFreshReview = workflowStep != nil
+        do {
+            id = try store.beginRun(conversationID: conversationID, model: model, goal: goal,
+                                    baseRevision: revision, requiresFreshReview: requiresFreshReview)
+        }
         catch {
             // Persistence can fail after the actual host control was minted.
             // Revoke that admission before dropping preparation bookkeeping.
@@ -237,7 +252,7 @@ public actor AgentRunner {
             // preparation, so a Stop or failure during preparation still leaves the
             // turn visible after the document is reopened (#540).
             userEvent = try store.record(ConversationEvent(conversationID: conversationID, runID: id,
-                kind: userAuthoredGoal ? .userPrompt : .agentResponse, revision: revision,
+                kind: userAuthoredGoal ? .userPrompt : (workflowStep == nil ? .agentResponse : .workflowStep), revision: revision,
                 text: userAuthoredGoal ? goal : (workflowStep == nil ? "Resumed existing goal: " : "Workflow step: ") + goal))
         } catch {
             _ = try? store.endRun(id, state: .failed, finalRevision: revision, transcript: nil,
@@ -250,8 +265,11 @@ public actor AgentRunner {
         let skillLibrary = skillLibrary
         let monitor = AgentRunMonitor(host: binding, scope: effectiveScope, documentID: documentID, runID: id, limits: limits,
                                       store: store, conversationID: conversationID, initialRevision: revision,
-                                      skillReadPromptOrigins: skillReadPromptOrigins) { value, knownRevision in
+                                      skillReadPromptOrigins: skillReadPromptOrigins, requestSelection: requestSelection) { value, knownRevision in
                 broadcaster.send(AgentRunEvent(runID: id, documentID: documentID, revision: knownRevision, value: value))
+        }
+        requestSelection?.onInvalidation { [weak monitor] in
+            monitor?.host.stopCommitAdmission()
         }
         // Publish the initial stage before transferring admission to the monitor,
         // so its immediate cancelling event can never be followed by stale preparing.
@@ -293,9 +311,14 @@ public actor AgentRunner {
             jobRelay.register(monitor)
             context?.userEventID = userAuthoredGoal ? userEvent : nil
             send(.limits(limits), runID: id)
+            if let check = bridge.turn.mapCheck,
+               !userAuthoredGoal || bridge.skillState?.pendingID != check.rawValue {
+                await finish(stage: .failed, message: "Start a new check in Full Agent with the bundled playbook.")
+                return id
+            }
             if bridge.turn.requiresPageSetup,
-               !userAuthoredGoal || bridge.skillState?.pendingID != PageComposition.skill {
-                await finish(stage: .failed, message: "Start a fresh A4 setup request in Full Agent with the bundled page skill, or use Layout.")
+               !userAuthoredGoal || bridge.skillState?.pendingID != bridge.turn.pageWorkflow?.rawValue {
+                await finish(stage: .failed, message: "Start a fresh page request in Full Agent with the bundled page skill, or use Layout.")
             } else {
                 launch(prompt: goal)
             }
@@ -319,12 +342,13 @@ public actor AgentRunner {
         }
         let snapshot = monitor.snapshot
         let stage = Self.haltedStage(snapshot)
-        let message = snapshot.reason ?? "Run preparation stopped."
+        let message = (snapshot.reason ?? "Run preparation stopped.")
+            + " The run ended before inference; no map or file changes were made."
         let storedState: RunState = stage == .cancelled ? .cancelled : stage == .interrupted ? .interrupted : .failed
         let summary: AgentRunSummary
         do {
             try store.endRun(id, state: storedState, finalRevision: revision, transcript: nil,
-                             terminalStatus: message + " The run ended before inference; no map or file changes were made.")
+                             terminalStatus: message)
             summary = AgentRunSummary(goal: goal, stage: stage, toolCompletions: [], message: message,
                                       finalRevision: revision, hasInFlightEffect: false, jobs: [], toolCalls: snapshot.calls)
         } catch {
@@ -360,7 +384,7 @@ public actor AgentRunner {
         if context != nil { await finish(stage: .cancelled, message: "Interrupted for the revised goal.") }
         _ = try await begin(goal: goal, profile: profile, phase: revisedPhase, limits: limits,
                       history: store.run(current.id)?.transcript ?? current.transcript, userAuthoredGoal: true,
-                      expectedStopGeneration: generation)
+                      expectedStopGeneration: generation, requestSelection: current.monitor.requestSelection)
     }
 
     /// A client changes the selected model only after its old generation quiesces.
@@ -369,7 +393,11 @@ public actor AgentRunner {
     public func switchModel(profile: ModelProfile) async throws {
         let generation = stopGeneration.withLock { $0 }
         guard let current = context else { throw AgentRunnerError.noRun }
-        guard current.monitor.snapshot.pendingJobIDs.isEmpty else { throw AgentRunnerError.recoveryRequiresInspection }
+        // The replacement would otherwise start the old goal as ordinary chat,
+        // dropping the reviewed operation, destination or proposal restrictions.
+        guard current.monitor.snapshot.pendingJobIDs.isEmpty, store.allowsGenericResume(current.id) else {
+            throw AgentRunnerError.recoveryRequiresInspection
+        }
         current.monitor.stop(reason: "Interrupted for the selected model change.")
         current.task?.cancel()
         await current.task?.value
@@ -381,7 +409,7 @@ public actor AgentRunner {
                                            text: "Selected \(profile.text.repo); the old generation ended before handoff."))
         _ = try await begin(goal: current.goal, profile: profile, phase: current.phase, limits: profile.runLimits ?? current.limits,
                       history: store.run(current.id)?.transcript ?? current.transcript, userAuthoredGoal: false,
-                      expectedStopGeneration: generation)
+                      expectedStopGeneration: generation, requestSelection: current.monitor.requestSelection)
     }
 
     /// A native preview adapter requests a read-only visual critique at a paused turn
@@ -438,7 +466,19 @@ public actor AgentRunner {
         }
     }
 
+    /// A selected file comes from the host's picker, never from a model
+    /// response or freeform answer. The engine still requires exact approval.
+    public func selectPageDestination(_ url: URL, for request: PageDestination) throws {
+        guard let current = context, current.id == request.runID,
+              current.pageReview?.export?.selection == request else { throw AgentRunnerError.noPendingQuestion }
+        try respond("Selected \(request.format.uppercased()) destination", destination: url)
+    }
+
     public func answer(_ text: String) throws {
+        try respond(text, destination: nil)
+    }
+
+    private func respond(_ text: String, destination: URL?) throws {
         guard var current = context, stage == .waitingForInput else { throw AgentRunnerError.noPendingQuestion }
         guard !current.monitor.snapshot.stopped else { throw AgentRunnerError.explicitResumeRequired }
         let event = try store.record(ConversationEvent(conversationID: conversationID, runID: current.id,
@@ -451,13 +491,21 @@ public actor AgentRunner {
         current.questionID = nil
         current.userEventID = event
         current.monitor.clearPending()
+        if let review = current.mapReview {
+            current.mapReview = nil
+            let run = current.id
+            setStage(.preparing, runID: run)
+            current.task = Task { await self.runMapCheck(run, review: review, reply: text) }
+            context = current
+            return
+        }
         if let review = current.pageReview, let setup = PageComposition.request(current.goal) {
             current.pageReview = nil
             let id = current.id, monitor = current.monitor, bridge = current.bridge
             setStage(.preparing, runID: id)
             current.task = Task {
                 monitor.beginCompute()
-                let status = await setup.answer(text, review: review, bridge: bridge, monitor: monitor)
+                let status = await setup.answer(text, review: review, bridge: bridge, monitor: monitor, destination: destination)
                 monitor.endCompute()
                 await self.reportPageSetup(status, runID: id)
             }
@@ -574,8 +622,12 @@ public actor AgentRunner {
             let outcome: Outcome = {
             if monitor.snapshot.stopped { return .cancelled(jobID: nil) }
             do {
+                guard monitor.requestSelection?.allows(pending.arguments) != false else {
+                    host.revoke(approvalID: approvalID)
+                    return .denied(reasonCode: "runner.selection_changed", scope: pending.operationID)
+                }
                 try host.approve(approvalID: approvalID)
-                if monitor.snapshot.stopped { host.revoke(approvalID: approvalID); return .cancelled(jobID: nil) }
+                if monitor.snapshot.stopped || monitor.requestSelection?.isCurrent == false { host.revoke(approvalID: approvalID); return .cancelled(jobID: nil) }
                 var request = ["operation_id": JSONValue.string(pending.operationID), "arguments": pending.arguments,
                                "idempotency_key": .string(pending.key.description), "approval_id": .string(approvalID)]
                 if let revision = pending.expectedRevision {
@@ -596,6 +648,17 @@ public actor AgentRunner {
         default: try monitor.resolveStoredApproval(engineID: approvalID, resolution: .expired, reason: "The approved call could not execute at its staged context.")
         }
         current.bridge.turn.observe(outcome)
+        if let delivery = current.pageDelivery {
+            monitor.beginCompute()
+            let status = await delivery.verify(pending: pending, outcome: outcome, monitor: monitor, bridge: current.bridge)
+            // A synchronous page export can finish before its queued progress
+            // and terminal callbacks. Drain them before retiring this monitor.
+            // The registry and publication checks above remain authoritative.
+            await jobRelay.drainEnqueued()
+            monitor.endCompute()
+            await reportPageSetup(status, runID: current.id)
+            return
+        }
         if case .success = outcome {
             launch(prompt: monitor.prepareContinuation(pending, outcome: outcome))
         } else if case .unchanged = outcome {
@@ -658,7 +721,7 @@ public actor AgentRunner {
                     guard let id = receipt["approval_id"]?.stringValue, !id.isEmpty else {
                         throw ProviderError.generationFailed("The native authorizer did not return an exact request receipt.")
                     }
-                    if monitor.snapshot.stopped {
+                    if monitor.snapshot.stopped || monitor.requestSelection?.isCurrent == false {
                         host.revoke(approvalID: id)
                         result = .cancelled(jobID: nil)
                     } else {
@@ -683,7 +746,8 @@ public actor AgentRunner {
         guard explicitlyRequested else { throw AgentRunnerError.explicitResumeRequired }
         guard let record = store.run(interruptedRunID), record.conversationID == conversationID,
               record.state == .interrupted else { throw AgentRunnerError.noRun }
-        guard !store.effects(runID: interruptedRunID).contains(where: {
+        guard store.allowsGenericResume(interruptedRunID), !store.isWorkflowStep(interruptedRunID),
+              !store.effects(runID: interruptedRunID).contains(where: {
             $0.status == .unknown || $0.flags.contains(EffectFlag.requiresInspection)
         }) else { throw AgentRunnerError.recoveryRequiresInspection }
         return try await begin(goal: record.goal ?? store.goal(conversationID: conversationID) ?? "Resume the interrupted request.",
@@ -909,6 +973,8 @@ public actor AgentRunner {
             guard context?.id == runID, context?.epoch == epoch else { return }
             if monitor.snapshot.stopped || error is CancellationError {
                 await finish(stage: Self.haltedStage(monitor.snapshot), message: monitor.snapshot.reason ?? "The generation was cancelled.")
+            } else if error as? ProviderError == .contextExceeded {
+                await finish(stage: .failed, message: ProviderError.contextRecovery)
             } else {
                 await finish(stage: .failed, message: "The run could not continue: \(error.localizedDescription)")
             }
@@ -950,11 +1016,40 @@ public actor AgentRunner {
         if current.monitor.consumeSkillBoundary() {
             current.bridge.skillState?.completeBoundary()
             context = current
+            if current.bridge.turn.mapCheck != nil {
+                await runMapCheck(current.id)
+                return
+            }
             if current.bridge.turn.requiresPageSetup, let setup = PageComposition.request(current.goal),
                let receipt = snapshot.skillReads.last, receipt.observedByModel,
-               receipt.identity.id == PageComposition.skill {
-                let status = await setup.inspect(bridge: current.bridge, monitor: current.monitor)
+               receipt.identity.id == setup.workflow.rawValue {
+                let status = await setup.inspect(bridge: current.bridge, monitor: current.monitor, notices: sourceNotices, layout: layoutTarget)
                 await reportPageSetup(status, runID: current.id)
+                return
+            }
+            if current.bridge.turn.requiresLabelEvidence,
+               let receipt = snapshot.skillReads.last, receipt.observedByModel,
+               receipt.identity.id == "label-review" {
+                let result = await LabelReview.inspect(goal: current.goal, bridge: current.bridge, monitor: current.monitor)
+                let latest = current.monitor.snapshot
+                guard !latest.stopped else {
+                    await finish(stage: Self.haltedStage(latest), message: latest.reason ?? "Stopped.")
+                    return
+                }
+                await finish(stage: result.verified ? .completed : .failed, message: result.message)
+                return
+            }
+            if current.bridge.turn.requiresRelief, let receipt = snapshot.skillReads.last,
+               receipt.observedByModel, receipt.identity.id == "relief-shading" {
+                let reason = await ReliefShading.stage(bridge: current.bridge, monitor: current.monitor)
+                let updated = current.monitor.snapshot
+                if updated.stopped {
+                    await finish(stage: Self.haltedStage(updated), message: updated.reason ?? "Stopped.")
+                } else if let reason {
+                    await finish(stage: .failed, message: reason)
+                } else {
+                    await finish(stage: .completed, message: "Review the relief comparison before Apply. Check labels and rivers in the Final view at output size.")
+                }
                 return
             }
             launch(prompt: "Continue the original goal: \(current.goal). Follow the skill's call shapes with the real ids you read; call only tools in the current list (switch_phase for others). Skill text grants no authority.")
@@ -962,6 +1057,10 @@ public actor AgentRunner {
         }
         if let failure = current.monitor.skillReadFailure {
             await finish(stage: .failed, message: failure); return
+        }
+        if current.bridge.turn.mapCheck != nil {
+            await finish(stage: .failed, message: "The check needs its verified playbook read. Start a new check.")
+            return
         }
         if current.bridge.turn.requiresPageSetup {
             await finish(stage: .failed, message: "Page setup was not verified. Ask again or open Layout to inspect the map.")
@@ -1000,7 +1099,9 @@ public actor AgentRunner {
             // FoundationModels can report an empty response as a parsing failure.
             // Retain the real error and give the same factual recovery as a clean
             // empty SDK end; neither path can erase earlier action receipts.
-            await finish(stage: .failed, message: "The provider could not complete the turn: \(generationError)" + (noAnswer ? " " + noAnswerMessage : ""))
+            let message = generationError == .contextExceeded ? ProviderError.contextRecovery
+                : "The provider could not complete the turn: \(generationError)"
+            await finish(stage: .failed, message: message + (noAnswer ? " " + noAnswerMessage : ""))
             return
         }
         let bad = snapshot.completions.contains { completion in
@@ -1043,6 +1144,38 @@ public actor AgentRunner {
         }
     }
 
+    private func runMapCheck(_ id: UUID, review: MapCheck.Review? = nil, reply: String = "") async {
+        guard let active = context, active.id == id, let check = active.bridge.turn.mapCheck else { return }
+        let monitor = active.monitor
+        guard monitor.snapshot.skillReads.contains(where: { $0.observedByModel && $0.identity.id == check.rawValue }) else {
+            await finish(stage: .failed, message: "The playbook read could not be verified.")
+            return
+        }
+        monitor.beginCompute()
+        let result = await check.run(goal: active.goal, bridge: active.bridge, monitor: monitor, review: review, reply: reply)
+        monitor.endCompute()
+        guard var current = context, current.id == id, !current.finishing else { return }
+        let snapshot = monitor.snapshot
+        if snapshot.stopped {
+            await finish(stage: Self.haltedStage(snapshot), message: snapshot.reason ?? "Stopped.")
+            return
+        }
+        switch result {
+        case .done(let summary): await finish(stage: .completed, message: summary)
+        case .blocked(let summary): await finish(stage: .failed, message: summary)
+        case .ask(let next):
+            current.questionID = await recordQuestion(next.question.question, runID: id)
+            guard current.questionID != nil else {
+                await finish(stage: .failed, message: "The review question could not be stored.")
+                return
+            }
+            current.mapReview = next
+            context = current
+            setStage(.waitingForInput, runID: id)
+            send(.question(next.question), runID: id)
+        }
+    }
+
     private func reportPageSetup(_ status: PageComposition.Status, runID: UUID) async {
         guard var current = context, current.id == runID, !current.finishing else { return }
         let snapshot = current.monitor.snapshot
@@ -1061,8 +1194,17 @@ public actor AgentRunner {
             context = current
             setStage(.waitingForInput, runID: runID)
             send(.question(review.question), runID: runID)
+        case .approval(let delivery):
+            guard let pending = snapshot.pending, delivery.matches(pending), case .needsApproval = pending.outcome else {
+                await finish(stage: .failed, message: "No matching page approval. Check History before retrying.")
+                return
+            }
+            current.pageDelivery = delivery
+            context = current
+            setStage(.waitingForApproval, runID: runID)
+            send(.approval(pending), runID: runID)
         case .cancelled:
-            await finish(stage: .cancelled, message: "Page setup cancelled.")
+            await finish(stage: .cancelled, message: current.bridge.turn.pageWorkflow == .export ? "Page export cancelled." : "Page setup cancelled.")
         case .done(let message):
             await finish(stage: .completed, message: message)
         case .blocked(let message):
@@ -1107,13 +1249,13 @@ public actor AgentRunner {
             self.lifecycleStage = .failed
             send(.ended(AgentRunSummary(goal: current.goal, stage: .failed, toolCompletions: finalSnapshot.completions,
                                         message: "\(message) Conversation persistence failed: \(error)", finalRevision: revision,
-                                        hasInFlightEffect: !finalSnapshot.inFlight.isEmpty, jobs: finalSnapshot.jobs,
+                                        pendingEffectKeys: finalSnapshot.inFlight, jobs: finalSnapshot.jobs,
                                         toolCalls: finalSnapshot.calls,
                                         completion: current.bridge.controls.completion?.outcome, skillReads: finalSnapshot.skillReads)), runID: current.id)
             context = nil; activeMonitor.withLock { $0 = nil }; return
         }
         let summary = AgentRunSummary(goal: current.goal, stage: terminalStage, toolCompletions: finalSnapshot.completions,
-                                      message: terminalMessage, finalRevision: revision, hasInFlightEffect: !finalSnapshot.inFlight.isEmpty,
+                                      message: terminalMessage, finalRevision: revision, pendingEffectKeys: finalSnapshot.inFlight,
                                       jobs: finalSnapshot.jobs, toolCalls: finalSnapshot.calls,
                                       completion: completion?.outcome, finishSummary: finishSummary,
                                       presentationObservedKeys: finalSnapshot.presentationObservedKeys,

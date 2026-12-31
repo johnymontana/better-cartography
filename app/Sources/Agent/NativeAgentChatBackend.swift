@@ -16,8 +16,9 @@ final class NativeAgentChatBackend: AgentChatBackend {
     private let settings: AgentChatSettings
     private let skillLibrary: BundledSkillLibrary?
     private var requiresBundledSkills = false
+    var checksProfileBeforeSend: Bool { prepareProfile == nil }
     private let prepareProfile: (@Sendable (ResourceCoordinator) async throws -> ModelProfile)?
-    private var current: (conversationID: UUID, incarnation: UUID, scope: AgentCapabilityScope, runner: AgentRunner)?
+    private var current: (conversationID: UUID, incarnation: UUID, scope: AgentCapabilityScope, layout: LayoutTarget, runner: AgentRunner)?
 
     init(document: MapDocument, coordinator: ResourceCoordinator = AgentResources.coordinator,
          management: @escaping () throws -> ModelManagement = AgentResources.modelManagement,
@@ -48,7 +49,25 @@ final class NativeAgentChatBackend: AgentChatBackend {
     var documentName: String { document?.displayName ?? "Closed map" }
     var incarnation: UUID? { acceptedIdentity?.incarnation }
     var nativePreparationInFlight: Bool { AgentNativePreparationActivity.shared.isPreparing(documentID: documentID) }
+    var workflowHost: WorkflowHost? {
+        guard let document else { return nil }
+        return WorkflowHost(engine: document.engine, session: session, packagePath: document.fileURL?.path)
+    }
     var capabilityScope: AgentCapabilityScope { settings.capabilityScope }
+    func blockConflictingReply(run: UUID) {
+        document?.proposalModel.blockConflictingReply(run: run)
+    }
+
+    func validateForAsk(_ subject: StudioAskSubject, tracking: AgentRequestSelection?) throws {
+        guard let document, subject.matches(document), subject.payload.revision == document.engine.revision() else {
+            throw EngineError.Failed(message: "The selection changed. Check the current selection and ask again.")
+        }
+        guard !document.hasRegisteredDrafts else {
+            throw EngineError.Failed(message: "Finish or cancel the pending edit before asking. Your request is still here.")
+        }
+        if let tracking { subject.track(document.state, for: tracking) }
+    }
+
     func styleTargets(for goal: String, attachSelection: Bool) -> [String]? {
         guard let state = document?.state else { return nil }
         let request = StyleRequest(goal)
@@ -87,11 +106,19 @@ final class NativeAgentChatBackend: AgentChatBackend {
             guard let selected else { return AgentChatHistory(conversations: conversations) }
             return AgentChatHistory(conversations: conversations, selected: selected,
                                     events: store.recentEvents(conversationID: selected),
-                                    runs: store.runs(conversationID: selected))
+                                    runs: store.runs(conversationID: selected).filter {
+                                        $0.state != .interrupted || !store.isWorkflowStep($0.id)
+                                    }, checkpoint: WorkflowCheckpoint.load(store: store, documentID: info.documentId,
+                                                                         conversation: selected))
         }
     }
 
     func prepare(conversationID: UUID?, title: String, attachSelection: Bool) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
+        try await prepare(conversationID: conversationID, title: title, attachSelection: attachSelection) { _ in }
+    }
+
+    func prepare(conversationID: UUID?, title: String, attachSelection: Bool,
+                 opened: (UUID) -> Void) async throws -> (AgentRunner, UUID, ModelProfile, Transcript?) {
         // Snapshot the host preference before suspending. Settings changes affect
         // the next request, never the authority of an already preparing/running one.
         let scope = capabilityScope
@@ -114,6 +141,12 @@ final class NativeAgentChatBackend: AgentChatBackend {
             else { conversation = try store.createConversation(title: String(title.prefix(160))) }
             return (store, conversation)
         }
+        // An empty conversation is already durable if subsequent model
+        // preparation fails. Keep that exact identity for recovery and deletion.
+        guard acceptedIdentity?.id == id, acceptedIdentity?.incarnation == incarnation else {
+            throw AgentRunnerError.wrongDocument
+        }
+        opened(conversation)
         // Resolve signed resources before any provider preparation. Nil remains
         // source-compatible trusted injection; the actual product factory requires them.
         let library: BundledSkillLibrary?
@@ -138,15 +171,20 @@ final class NativeAgentChatBackend: AgentChatBackend {
         guard let synchronizedIdentity = acceptedIdentity, synchronizedIdentity.id == id,
               synchronizedIdentity.incarnation == incarnation else { throw AgentRunnerError.wrongDocument }
         guard !nativePreparationInFlight else { throw Self.nativePreparationError() }
-        if let current, current.conversationID == conversation, current.incarnation == incarnation, current.scope == scope {
+        let controller = document.windowForSheet?.windowController as? MapWindowController
+        let layout = LayoutTarget(pageID: attachSelection ? controller?.layoutWorkspace?.model.selectedPageID : nil,
+                                  outputIntent: document.printReview.request.outputIntent)
+        if let current, current.conversationID == conversation, current.incarnation == incarnation,
+           current.scope == scope, current.layout == layout {
             return (current.runner, conversation, profile, try await current.runner.continuationTranscript())
         }
         current?.runner.stop()
         let adapter = try await document.prepareNativeAgentHost(expectedIncarnation: incarnation.uuidString.lowercased())
+        let notices = document.sampleNotices.flatMap { $0.incarnation == incarnation ? $0.sources : nil } ?? [:]
         let runner = AgentRunner(documentID: id, host: adapter.router, coordinator: coordinator,
                                  store: store, conversationID: conversation, jobBridge: document.agentJobBridge,
-                                 capabilityScope: scope, skillLibrary: library)
-        current = (conversation, incarnation, scope, runner)
+                                 capabilityScope: scope, skillLibrary: library, sourceNotices: notices, layoutTarget: layout)
+        current = (conversation, incarnation, scope, layout, runner)
         return (runner, conversation, profile, try await runner.continuationTranscript())
     }
 
@@ -182,6 +220,15 @@ final class NativeAgentChatBackend: AgentChatBackend {
         return AgentApprovalDetails(reasonCode: reason,
                                     targets: row["targets"]?.arrayValue?.compactMap(\.stringValue) ?? [],
                                     summary: row["summary"]?.stringValue ?? "")
+    }
+
+    func pageIsCurrent(_ id: String, revision: UInt64) -> Bool {
+        guard let document, let current, current.incarnation == incarnation,
+              UInt64(clamping: document.state.revision) == revision,
+              document.engine.revision() == revision else { return false }
+        let controller = document.windowForSheet?.windowController as? MapWindowController
+        let selected = controller?.layoutWorkspace?.model.selectedPageID
+        return current.layout.stillTargets(id, selection: selected)
     }
 
     func hasNativeRequest(_ completion: AgentToolCompletion) -> Bool {
@@ -231,8 +278,21 @@ extension NativeAgentChatBackend: MapBriefProviding {
         return suggestion
     }
 
-    func prepareBrief(_ request: MapBriefRequest, conversationID: UUID?, attachSelection: Bool)
-        async throws -> (AgentMapBrief, ConversationStore) {
+    /// Refresh never records another user event, starts a model or replays an operation.
+    func refreshBrief(_ brief: AgentMapBrief, attachSelection: Bool) async throws -> AgentMapBrief {
+        guard brief.incarnation == incarnation, brief.context.documentId == documentID else {
+            throw AgentRunnerError.wrongDocument
+        }
+        let (context, labels, evidence) = try await briefSnapshot(attachSelection: attachSelection)
+        guard brief.pins.allSatisfy(labels.contains) else { throw AgentMapBrief.BriefError.missingPin }
+        return AgentMapBrief(incarnation: brief.incarnation, conversationID: brief.conversationID,
+                             originalEventID: brief.originalEventID, context: context, labels: labels,
+                             evidence: evidence, request: brief.request, manualSteps: brief.manualSteps,
+                             pins: brief.pins, corrections: brief.corrections)
+    }
+
+    private func briefSnapshot(attachSelection: Bool) async throws
+        -> (AgentMapBrief.Context, [AgentMapBrief.Label], AgentMapBrief.PlanEvidence) {
         guard let document, let owner = acceptedIdentity,
               capabilityScope.allows("agent.context.get"), capabilityScope.allows("agent.context.list") else {
             throw AgentRunnerError.wrongDocument
@@ -241,15 +301,42 @@ extension NativeAgentChatBackend: MapBriefProviding {
         try Task.checkCancellation()
         guard acceptedIdentity?.incarnation == owner.incarnation else { throw AgentRunnerError.wrongDocument }
         let engine = document.engine
-        let session = session
-        let path = document.fileURL?.path
         let scope = capabilityScope
+        let canvas = (document.windowForSheet?.windowController as? MapWindowController)?.canvas
+        let settled = canvas?.settledLabelFrame
         let result = try await Self.offMain {
             let (context, labels) = try AgentMapBrief.read(engine, documentID: owner.id)
             let evidence = try AgentMapBrief.PlanEvidence.read(context, from: engine, scope: scope)
             let info = engine.documentInfo()
             let current = engine.documentLifecycleControl()
             guard !current.isClosed(), current.incarnationId() == owner.incarnation.uuidString.lowercased(),
+                  info.documentId == owner.id, info.revision == context.revision else { throw AgentMapBrief.BriefError.changed }
+            return (context, labels, evidence)
+        }
+        guard acceptedIdentity?.incarnation == owner.incarnation,
+              UInt64(clamping: document.state.revision) == result.0.revision else { throw AgentMapBrief.BriefError.changed }
+        // placedLabels is the last drawing, which can lag a hide, pan or
+        // resize. Never carry those identities into a refreshed brief.
+        guard let settled, settled == canvas?.settledLabelFrame,
+              settled.incarnation == owner.incarnation.uuidString.lowercased(),
+              UInt64(clamping: settled.revision) == result.0.revision else {
+            return (result.0, [], result.2)
+        }
+        let visible = Set(result.0.layers.filter(\.visible).map(\.id))
+        return (result.0, result.1.filter { visible.contains($0.layerID) }, result.2)
+    }
+
+    func prepareBrief(_ request: MapBriefRequest, conversationID: UUID?, attachSelection: Bool)
+        async throws -> (AgentMapBrief, ConversationStore) {
+        guard let document, let owner = acceptedIdentity else { throw AgentRunnerError.wrongDocument }
+        let (context, labels, evidence) = try await briefSnapshot(attachSelection: attachSelection)
+        let engine = document.engine
+        let session = session
+        let path = document.fileURL?.path
+        let result = try await Self.offMain {
+            let info = engine.documentInfo()
+            let lifecycle = engine.documentLifecycleControl()
+            guard !lifecycle.isClosed(), lifecycle.incarnationId() == owner.incarnation.uuidString.lowercased(),
                   info.documentId == owner.id, info.revision == context.revision else { throw AgentMapBrief.BriefError.changed }
             guard let store = try session.store(documentID: owner.id, parentDocumentID: info.parentDocumentId,
                                                 currentRevision: context.revision, packagePath: path, create: true)

@@ -263,6 +263,14 @@ struct NativeAgentChatTests {
     }
 
     @Test func reprepareRunsTheTrustedGoalAgainAndReadsTheActualManualWidth() async throws {
+        try await repeatWidth(sameProperty: true)
+    }
+
+    @Test func reprepareKeepsOtherInkAndManualLabelThroughApplyAndUndo() async throws {
+        try await repeatWidth(sameProperty: false)
+    }
+
+    private func repeatWidth(sameProperty: Bool) async throws {
         let root = try directory()
         let document = MapDocument(); defer { document.close() }
         let defaultsName = "ProposalReprepareScope-\(UUID())"
@@ -276,12 +284,13 @@ struct NativeAgentChatTests {
         document.state.refresh(from: document.engine)
         let originalRevision = document.engine.revision()
         func proposal(_ id: String, revision: UInt64) -> String {
-            JSONValue.object(["operation_id": .string(id), "title": .string("Readable trail"),
+            var fields: [String: JSONValue] = ["layer_id": .string(layer), "width": .number(2)]
+            if !sameProperty && id == "original-width" { fields["stroke"] = .string("#0050b4") }
+            return JSONValue.object(["operation_id": .string(id), "title": .string("Readable trail"),
                 "rationale": .string("Compare a stronger stroke before applying."), "base_revision": .integer(Int64(revision)),
                 // The real SDK schema represents this nested free-form value as JSON text;
                 // ArgumentNormalizer still decodes it before the engine validates the step.
-                "steps": .array([.object(["operation": .string("style.simple.set"), "arguments": .string(JSONValue.object([
-                    "layer_id": .string(layer), "width": .number(2)]).jsonText)])])]).jsonText
+                "steps": .array([.object(["operation": .string("style.simple.set"), "arguments": .string(JSONValue.object(fields).jsonText)])])]).jsonText
         }
         let chat = try await model(document: document, root: root.appendingPathComponent("history"), script: [
             FakeTurn(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
@@ -289,7 +298,7 @@ struct NativeAgentChatTests {
             FakeTurn(steps: [.toolCall(name: "agent_proposal_begin", argumentsJSON: proposal("original-width", revision: originalRevision))]),
             FakeTurn(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"style_labels","reason":"Read style.simple.get for the original trail before proposing"}"#)]),
             FakeTurn(steps: [.toolCall(name: "style_simple_get", argumentsJSON: JSONValue.object(["layer_id": .string(layer)]).jsonText)]),
-            FakeTurn(steps: [.toolCall(name: "agent_proposal_begin", argumentsJSON: proposal("current-width", revision: originalRevision + 1))]),
+            FakeTurn(steps: [.toolCall(name: "agent_proposal_begin", argumentsJSON: proposal("current-width", revision: originalRevision + (sameProperty ? 1 : 2)))]),
         ], settings: settings)
         #expect(document.installChatPresentationForTesting(chat))
         let goal = "Make this trail easier to read"
@@ -298,12 +307,22 @@ struct NativeAgentChatTests {
         let oldContext = try #require(document.proposalModel.requestContext)
         #expect(oldContext.humanRequest == goal && oldContext.targetLayerIDs == [layer])
         #expect(document.engine.revision() == originalRevision)
+        document.proposalModel.hideCard()
+        let ink = sameProperty ? UInt8(0) : 117
+        let width = sameProperty ? 1.4 : 1.0
         document.undoManager?.beginUndoGrouping()
-        #expect(document.performEngineEdit("Manual stroke width") {
+        #expect(document.performEngineEdit("Manual stroke") {
             try $0.setSimpleStyle(layerId: layer, style: .init(
-                fill: nil, stroke: .init(r: 0, g: 80, b: 180, a: 255), strokeWidth: 1.4))
+                fill: nil, stroke: .init(r: ink, g: 80, b: 180, a: 255), strokeWidth: width))
         })
+        if !sameProperty {
+            #expect(document.performEngineEdit("Place label") {
+                try $0.setLabelOverride(layerId: layer, featureId: 0, labelOverride:
+                    LabelOverride(position: MapPoint(x: 0.4, y: 0.7), rotationDeg: nil, hidden: false, text: "River"))
+            })
+        }
         document.undoManager?.endUndoGrouping()
+        document.proposalModel.showCard()
         document.proposalModel.refreshStatus()
         try await eventually { !document.proposalModel.isBusy && document.proposalModel.isOutOfDate }
         let manualProject = try document.engine.projectJson()
@@ -311,17 +330,41 @@ struct NativeAgentChatTests {
             argumentsJson: JSONValue.object(["layer_id": .string(layer)]).jsonText, expectedRevision: nil, idempotencyKey: nil))
         guard case .success(_, let actualStyle, _) = style else { Issue.record("Actual current style read failed"); return }
         chat.composer = "Unrelated latest composer text"
-        await document.proposalModel.reprepare()
+        let prior = try #require(document.proposalModel.refreshReview)
+        document.proposalModel.refreshStatus()
+        try await eventually { !document.proposalModel.isBusy }
+        await document.proposalModel.reprepare(confirming: prior)
+        #expect(!chat.busy && document.proposalModel.record?.operationID == "original-width")
+        let review = try #require(document.proposalModel.refreshReview)
+        #expect(review.requiresDecision == sameProperty, "\(review.summary)")
+        if sameProperty {
+            await document.proposalModel.reprepare()
+            #expect(document.proposalModel.record?.operationID == "original-width" && !chat.busy)
+        }
+        await document.proposalModel.reprepare(confirming: sameProperty ? review : nil)
         try await eventually(model: chat) { !chat.busy && document.proposalModel.record?.operationID == "current-width" && document.proposalModel.hasComparison }
         let current = try #require(document.proposalModel.record)
         let context = try #require(document.proposalModel.requestContext)
         #expect(context.humanRequest == goal && context.targetLayerIDs == [layer] && context.runID != oldContext.runID)
-        #expect(current.baseRevision == originalRevision + 1 && current.steps.first?.before == actualStyle)
+        #expect(current.baseRevision == review.revision && current.steps.first?.before == actualStyle)
         #expect(chat.rows.contains { $0.kind == .verified && $0.runID == context.runID && $0.text.contains("style.simple.get") })
-        #expect(try document.engine.simpleStyle(layerId: layer)?.strokeWidth == 1.4)
+        #expect(try document.engine.simpleStyle(layerId: layer)?.strokeWidth == width)
         #expect(try document.engine.projectJson() == manualProject, "both fresh runs stage without applying")
-        #expect(document.undoManager?.undoActionName == "Manual stroke width")
-        await document.proposalModel.discard()
+        if sameProperty {
+            #expect(document.undoManager?.undoActionName == "Manual stroke")
+            await document.proposalModel.discard()
+        } else {
+            let labels = try document.engine.labelOverrides(layerId: layer)
+            #expect(labels.count == 1)
+            await document.proposalModel.apply()
+            let applied = try #require(try document.engine.simpleStyle(layerId: layer))
+            #expect(applied.strokeWidth == 2 && applied.stroke?.r == ink)
+            #expect(try document.engine.labelOverrides(layerId: layer) == labels)
+            document.undoManager?.undo()
+            let restored = try #require(try document.engine.simpleStyle(layerId: layer))
+            #expect(restored.strokeWidth == 1 && restored.stroke?.r == ink)
+            #expect(try document.engine.labelOverrides(layerId: layer) == labels)
+        }
     }
 
     /// #504 must deliver the actual Agent-origin commit to dirty/Undo state;
@@ -363,6 +406,96 @@ struct NativeAgentChatTests {
         #expect(try document.engine.simpleStyle(layerId: layer) == initial)
         #expect(document.isDocumentEdited, "Chronological Undo away from the saved edit is dirty")
         #expect(other.engine.revision() == otherRevision)
+    }
+
+    @Test func generatedLakesAnswerCannotSupplyTheTargetForTheNextEdit() async throws {
+        let root = try directory()
+        let doc = MapDocument()
+        defer { doc.close() }
+        _ = try lineFixture(document: doc, root: root)
+        let path = root.appendingPathComponent("river.geojson").path
+        let rivers = try doc.engine.importVector(path: path, name: "Rivers")
+        _ = try doc.engine.importVector(path: path, name: "Lakes")
+        doc.state.refresh(from: doc.engine)
+        doc.state.selectedLayerIDs = [rivers.id]
+        let subject = StudioAskSubject(document: doc, layout: nil)
+        #expect(subject.conflictingName(in: "Lakeside") == nil)
+        #expect(subject.conflictingName(in: "Lakes is selected, not Rivers.") == "Lakes")
+        let boundary = subject.boundary()
+        subject.track(doc.state, for: boundary)
+        #expect(boundary.allows(.object(["layer_id": .string(rivers.id)])))
+        #expect(!boundary.allows(.object(["layer_id": .string("foreign")])))
+        doc.state.selectedLayerIDs = []
+        #expect(!boundary.isCurrent)
+        doc.state.selectedLayerIDs = [rivers.id]
+        let revision = doc.engine.revision()
+        let chat = try await model(document: doc, root: root.appendingPathComponent("history"), script: [
+            FakeTurn(steps: [.toolCall(name: "host_selection_get", argumentsJSON: "{}")]),
+            FakeTurn(steps: [.text("The selected layer is Lakes.")]),
+        ])
+        chat.composer = "What is selected?"
+        chat.send(subject: subject)
+        try await eventually { !chat.busy }
+        #expect(chat.targetWarning?.message.contains("Lakes") == true)
+        #expect(chat.targetWarning?.message.contains("Rivers") == true)
+        chat.composer = "Make it blue"
+        chat.send(subject: subject)
+        #expect(!chat.busy && chat.composer == "Make it blue")
+        #expect(doc.engine.revision() == revision && doc.state.selectedLayerIDs == [rivers.id])
+        chat.acknowledgeTargetWarning()
+        #expect(chat.targetWarning == nil)
+    }
+
+    @Test func keepingAProtectedLayerDeclinesOnlyTheDisplayedRequest() async throws {
+        let root = try directory()
+        let doc = MapDocument()
+        defer { doc.close() }
+        let river = try lineFixture(document: doc, root: root)
+        _ = try doc.engine.setLayerAssistantProtected(id: river, protected: true)
+        doc.state.refresh(from: doc.engine)
+        doc.state.selectedLayerIDs = [river]
+        let subject = StudioAskSubject(document: doc, layout: nil)
+        let before = try doc.engine.projectJson()
+        let chat = try await model(document: doc, root: root.appendingPathComponent("history"), script: [
+            FakeTurn(steps: [.toolCall(name: "style_simple_set", argumentsJSON: #"{"layer_id":"\#(river)","width":0.25}"#)]),
+            FakeTurn(steps: [.text("Request complete")])
+        ])
+        chat.composer = "Give the selected river a stroke width of 0.25 pt."
+        chat.send(subject: subject)
+        try await eventually(model: chat) { chat.approval != nil || !chat.busy }
+        let request = try #require(chat.approval)
+        #expect(chat.protectionQuestion?.layerIDs == [river])
+        chat.hidePermissionQuestion()
+        #expect(chat.approval == request && chat.canStop)
+        chat.showPermissionQuestion()
+        #expect(chat.isPermissionQuestionVisible)
+        chat.respond(to: request, decision: .keepProtected)
+        chat.respond(to: request, decision: .allow)
+        try await eventually(model: chat) { !chat.busy }
+        #expect(chat.approval == nil)
+        #expect(try doc.engine.projectJson() == before)
+        #expect(chat.rows.contains { $0.text.contains("Kept protected") })
+    }
+
+    @Test func attachedSelectionRefusesADirectEditToAnotherLayer() async throws {
+        let root = try directory()
+        let doc = MapDocument()
+        defer { doc.close() }
+        let river = try lineFixture(document: doc, root: root)
+        let lakes = try doc.engine.importVector(path: root.appendingPathComponent("river.geojson").path, name: "Lakes")
+        doc.state.refresh(from: doc.engine)
+        doc.state.selectedLayerIDs = [river]
+        let subject = StudioAskSubject(document: doc, layout: nil)
+        let before = try doc.engine.projectJson()
+        let chat = try await model(document: doc, root: root.appendingPathComponent("history"), script: [
+            FakeTurn(steps: [.toolCall(name: "style_simple_set", argumentsJSON: #"{"layer_id":"\#(lakes.id)","width":0.25}"#)]),
+            FakeTurn(steps: [.text("Attempted wrong target")])
+        ])
+        chat.composer = "Make this river's stroke thinner"
+        chat.send(subject: subject)
+        try await eventually { !chat.busy }
+        #expect(try doc.engine.projectJson() == before)
+        #expect(chat.rows.contains { $0.text.contains("different target") || $0.text.contains("selection_mismatch") })
     }
 
     @Test func firstNativeChatToolReadsTheFlushedActualSelection() async throws {
@@ -606,7 +739,7 @@ struct NativeAgentChatTests {
         #expect(controller.inspector?.selectedTab == .style)
         try pressActivityButton(try activityButton("Show Assistant", in: host))
         try await settleActivityToolbar(host)
-        #expect(controller.inspector?.selectedTab == .assistant)
+        #expect(controller.inspector?.selectedTab == .style && controller.composerPresentation.isPresented)
         #expect(model.question?.question == question && model.composer == "Unsent answer" && model.rows == rows)
         #expect(probe.provider?.model.turnsPlayed == turns && model.stage == .waitingForInput)
         #expect(document.engine.revision() == revision && controller.window?.isVisible == false)
@@ -785,7 +918,7 @@ struct NativeAgentChatTests {
 /// Test-only wrapper: drain entered backend reads/preparations and record the
 /// actual returned runner/store. It never fabricates a response or starts a run.
 @MainActor
-private final class FixtureBackend: AgentChatBackend {
+private final class FixtureBackend: AgentChatBackend, MapBriefProviding {
     let backend: NativeAgentChatBackend
     let session: DocumentConversationSession
     let coordinator: ResourceCoordinator
@@ -799,6 +932,9 @@ private final class FixtureBackend: AgentChatBackend {
     var documentName: String { backend.documentName }
     var capabilityScope: AgentCapabilityScope { backend.capabilityScope }
     var incarnation: UUID? { backend.incarnation }
+    func approvalDetails(approvalID: String) -> AgentApprovalDetails? {
+        backend.approvalDetails(approvalID: approvalID)
+    }
     var nativePreparationInFlight: Bool { backend.nativePreparationInFlight }
     func proposalStaged(_ completion: AgentToolCompletion) { backend.proposalStaged(completion) }
     func proposalStaged(_ completion: AgentToolCompletion, humanRequest: String, runID: UUID, requiredTargets: [String]?) {
@@ -827,6 +963,25 @@ private final class FixtureBackend: AgentChatBackend {
         scope.settle(task)
         return try await task.value
     }
+    func prepareBrief(_ request: MapBriefRequest, conversationID: UUID?, attachSelection: Bool)
+        async throws -> (AgentMapBrief, ConversationStore) {
+        guard !closed else { throw CancellationError() }
+        let task = Task { try await backend.prepareBrief(request, conversationID: conversationID, attachSelection: attachSelection) }
+        scope.settle(task)
+        let result = try await task.value
+        scope.track(result.1)
+        return result
+    }
+    func refreshBrief(_ brief: AgentMapBrief, attachSelection: Bool) async throws -> AgentMapBrief {
+        guard !closed else { throw CancellationError() }
+        let task = Task { try await backend.refreshBrief(brief, attachSelection: attachSelection) }
+        scope.settle(task)
+        return try await task.value
+    }
+    func suggestFormat(for brief: AgentMapBrief) async throws -> MapBriefRequest.Format {
+        guard !closed else { throw CancellationError() }
+        return try await backend.suggestFormat(for: brief)
+    }
     private func trackStore(_ id: String) throws {
         if let store = try session.store(documentID: id, parentDocumentID: nil, currentRevision: 0, packagePath: nil) {
             scope.track(store)
@@ -840,6 +995,54 @@ private final class FixtureBackend: AgentChatBackend {
 
 
 extension NativeAgentChatTests {
+    @Test(arguments: ["join-attributes", "thematic-fill"])
+    func mapBriefRetiresEarlierActionsOnTheSameLayer(_ skill: String) async throws {
+        let root = try directory()
+        let document = MapDocument()
+        defer { document.close() }
+        let repo = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../..").standardized
+        let file = repo.appending(path: "evals/skills/data/district-rates.geojson")
+        let layer = try document.engine.importVector(path: file.path, name: "Districts").id
+        document.state.refresh(from: document.engine)
+        document.state.selectedLayerIDs = [layer]
+        let revision = document.engine.revision()
+        let library = try BundledSkillLibrary.packaged(directory: repo.appending(path: "skills"),
+            manifest: CapabilityManifest(json: document.engine.capabilitiesJson()))
+        let name = "BriefHandoff-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = AgentChatSettings(defaults: defaults)
+        settings.mode = .full
+        let chat = try await model(document: document, root: root.appending(path: "history"), script: [
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"\#(skill)"}"#)]),
+            .init(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"document_data","reason":"data.layer.describe"}"#)]),
+            .init(steps: [.toolCall(name: "data_layer_describe", argumentsJSON: #"{"layer_id":"\#(layer)"}"#)]),
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Review the district fields.","outcome":"done"}"#)])
+        ], settings: settings, skillLibrary: library)
+        chat.composer = skill == "join-attributes" ? "Join these figures by district_id" : "Shade these districts by vacancy rate"
+        chat.submitComposer()
+        try await eventually(model: chat) { !chat.busy }
+        let join = chat.joinReview, measure = chat.thematicReview
+        if skill == "join-attributes" {
+            let review = try #require(join)
+            try #require(chat.canReviewJoin(review))
+        } else {
+            let review = try #require(measure)
+            try #require(chat.canReviewMeasure(review))
+        }
+        let conversation = try #require(chat.conversationID)
+
+        chat.composer = "Make an A4 visitor map for families"
+        chat.submitComposer()
+        try await eventually(model: chat) { !chat.busy }
+        let brief = try #require(chat.mapBrief)
+        #expect(brief.conversationID == conversation)
+        #expect(document.engine.revision() == revision && document.state.selectedLayerID == layer)
+        #expect(chat.joinReview == nil && chat.thematicReview == nil)
+        if let join { #expect(!chat.canReviewJoin(join)) }
+        if let measure { #expect(!chat.canReviewMeasure(measure)) }
+    }
+
     /// A composer request reads the bundled skill, asks a real question and,
     /// after the answer, inspects the live selection the host published.
     @Test func actualBundledSkillAndQuestionKeepComposerContextAndOriginalHistory() async throws {
@@ -943,7 +1146,8 @@ extension NativeAgentChatTests {
             let defaults = try #require(UserDefaults(suiteName: "507-parity-\(UUID())"))
             let controller = MapWindowController(document: document, preferences: defaults); document.addWindowController(controller)
             if floating { controller.askAssistant(nil) } else { controller.showAssistant(nil) }
-            let host = try #require(floating ? controller.canvas?.assistantOverlay as NSView? : controller.inspector?.hosts[.assistant]?.view)
+            let host = try #require(controller.canvas?.assistantOverlay)
+            #expect(controller.composerPresentation.isPresented && controller.inspector?.selectedTab == .style)
             try await settleActivityToolbar(host)
             try await eventually(model: chat) { !chat.loadingHistory }
             let field = try #require(composerFields(host).first)

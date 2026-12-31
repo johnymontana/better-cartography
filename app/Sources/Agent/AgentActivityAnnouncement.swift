@@ -39,7 +39,7 @@ struct AgentActivityAnnouncementGate {
     mutating func takePending(at now: TimeInterval) -> String? {
         guard now.isFinite, let pending, lastTime.map({ now - $0 >= minimumInterval }) ?? true else { return nil }
         self.pending = nil; emitted = Key(pending); lastTime = now
-        return String((pending.title == pending.detail ? pending.title : "\(pending.title). \(pending.detail)").prefix(512))
+        return String(pending.spokenStatus.prefix(512))
     }
     mutating func reset() {
         lastTime = nil; emitted = nil; offered = nil; pending = nil

@@ -26,6 +26,7 @@ enum StudioMode: Int, CaseIterable {
 @MainActor
 final class StudioPresentation {
     let renderer = StudioMapRenderer()
+    var review: StudioProofSession?
     var mode: StudioMode = .workbench
     var switching = false
     var restoreTable = false
@@ -90,7 +91,7 @@ extension MapWindowController {
 
     /// Dismissing a task must not submit a draft, finish a pointer edit or
     /// accept a partial IME composition as a side effect of resigning focus.
-    func canChangeStudioPresentation() -> Bool {
+    func canChangeStudioPresentation(revealingTextInspector: Bool = false) -> Bool {
         guard let window, window.attachedSheet == nil, let document = inspector?.document,
               !document.engine.documentLifecycleControl().isClosed() else { return false }
         if (window.firstResponder as? NSTextView)?.hasMarkedText() == true { refuse("text"); return false }
@@ -100,7 +101,8 @@ extension MapWindowController {
         if document.terrainEdits.hasPendingEdits { refuse("terrain"); return false }
         if canvas?.hasActiveCanvasGesture == true { refuse("canvas"); return false }
         if isLayoutVisible, let page = layoutWorkspace?.model,
-           page.hasPreflightGesture || page.textDraft != nil || page.typographyDraftPending ||
+           page.hasPreflightGesture || page.textDraft?.composing == true ||
+           (!revealingTextInspector && (page.textDraft != nil || page.typographyDraftPending)) ||
            page.guideDrag != nil || page.activeFrameAnchorEditor?.hasDrag == true {
             refuse("Layout"); return false
         }
@@ -150,10 +152,26 @@ extension MapWindowController {
             if !isLayoutVisible { composerPresentation.isPresented = studio.restoreComposer }
         }
         if destination == .proof {
-            let proof = StudioReview(model: model, pageID: isLayoutVisible ? model.selectedPage?.id : nil,
-                                     canvasSize: model.document.state.canvasSize, renderer: studio.renderer)
+            model.cancelArtworkExchange()
+            let session = StudioProofSession(origin: old, pageID: isLayoutVisible ? model.selectedPage?.id : nil,
+                frame: isLayoutVisible ? model.selectedFrameItem?.id : nil,
+                layoutAvailable: isLayoutAvailable, mapSize: model.document.state.canvasSize)
+            session.plates.hidden = model.document.proof.plates.hidden
+            session.plates.overprint = model.document.proof.plates.overprint
+            studio.review = session
+            let proof = StudioReview(model: model, session: session, renderer: studio.renderer, close: { [weak self] in
+                guard let self, studio.review === session else { return }
+                switchStudio(to: session.origin)
+            }, create: { [weak self] paper, landscape in
+                guard let self, studio.review === session, isLayoutAvailable,
+                      switchStudio(to: .workbench) else { return }
+                showLayout()
+                guard isLayoutVisible else { return }
+                model.addPage(paper, landscape: landscape)
+            })
             center.showReview(NSHostingController(rootView: proof))
         } else {
+            studio.review = nil
             center.showReview(nil)
         }
         applyShellLayout()

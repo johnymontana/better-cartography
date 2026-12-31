@@ -19,6 +19,9 @@ struct LayoutCommitField: NSViewRepresentable {
     let commit: (String) -> Bool
     /// Called after a commit or a cancel ends the edit.
     var onEnd: () -> Void = {}
+    /// Return or Escape may return keys to a canvas. Clicking another field never does.
+    var onKeyboardExit: (() -> Void)?
+    var retainRejectedDraft = false
     var focusOnAppear = false
     /// The document session the field edits (`DocumentLifecycleControl`'s
     /// incarnation): a draft begun in one session is never handed to a
@@ -104,8 +107,12 @@ struct LayoutCommitField: NSViewRepresentable {
             isEditing = field.stringValue != parent.text
             if isEditing {
                 if !wasEditing { draftSession = parent.session() }
-                pending.set(in: pendingEdits, phase: .text) { [weak self] in self?.send() }
+                pending.set(in: pendingEdits, phase: .text) { [weak self] in _ = self?.send() }
             } else { pending.cancel() }
+        }
+
+        func control(_ control: NSControl, textShouldEndEditing fieldEditor: NSText) -> Bool {
+            !parent.retainRejectedDraft || send()
         }
 
         func controlTextDidEndEditing(_ notification: Notification) { send() }
@@ -113,12 +120,14 @@ struct LayoutCommitField: NSViewRepresentable {
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
             switch selector {
             case #selector(NSResponder.insertNewline(_:)):
-                send()
+                guard send() else { return true }
                 // End editing so ⌘Z reaches the document.
                 if let window = control.window { window.makeFirstResponder(window.contentView) }
+                parent.onKeyboardExit?()
                 return true
             case #selector(NSResponder.cancelOperation(_:)):
                 cancel()
+                parent.onKeyboardExit?()
                 return true
             default:
                 return false
@@ -126,20 +135,29 @@ struct LayoutCommitField: NSViewRepresentable {
         }
 
         /// Hand the draft on, once.
-        func send() {
+        @discardableResult
+        func send() -> Bool {
             pending.cancel()
-            guard let field else { return }
+            guard let field else { return true }
             let draft = field.stringValue
             let wasEditing = isEditing
             isEditing = false
-            guard wasEditing, !isDismantled, draft != parent.text else { return }
+            guard wasEditing, !isDismantled, draft != parent.text else { return true }
             // Revert or close abandoned the draft's session: show the
             // current value instead of editing the replacement.
             if let began = draftSession, began != parent.session() {
-                field.stringValue = parent.text; parent.onEnd(); return
+                field.stringValue = parent.text; parent.onEnd(); return true
             }
-            if !parent.commit(draft) { field.stringValue = parent.text }
+            if !parent.commit(draft) {
+                if parent.retainRejectedDraft {
+                    isEditing = true
+                    pending.set(in: pendingEdits, phase: .text) { [weak self] in _ = self?.send() }
+                    return false
+                }
+                field.stringValue = parent.text
+            }
             parent.onEnd()
+            return true
         }
 
         /// The view is gone: abandon the draft for good.

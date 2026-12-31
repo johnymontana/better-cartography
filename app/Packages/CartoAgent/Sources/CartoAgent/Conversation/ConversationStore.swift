@@ -164,8 +164,18 @@ public final class ConversationStore: Sendable {
         }
     }
 
+    /// The run-start event and the run are inserted atomically. If the
+    /// original host restriction was ephemeral, do not resume as plain chat.
+    func allowsGenericResume(_ id: UUID) -> Bool {
+        (try? withConnection { (db) throws(ConversationStoreError) -> Bool in
+            let rows = try db.query("SELECT text FROM events WHERE run_id = ? AND kind = ?",
+                                    [.text(id.key), .text(EventKind.runStarted.rawValue)])
+            return rows.count == 1 && rows.first?.string("text") == nil
+        }) ?? false
+    }
+
     public func beginRun(conversationID: UUID, model: ModelIdentity, goal: String?,
-                         baseRevision: UInt64) throws(ConversationStoreError) -> UUID {
+                         baseRevision: UInt64, requiresFreshReview: Bool = false) throws(ConversationStoreError) -> UUID {
         let id = UUID()
         let goal = goal.map(DiagnosticsRedactor.redactCredentials)
         try transaction { (db) throws(ConversationStoreError) in
@@ -176,7 +186,9 @@ public final class ConversationStore: Sendable {
                 """, [.text(id.key), .text(conversationID.key), .text(RunState.running.rawValue), .date(clock()),
                       .optional(ConversationCoding.string(model)), .optional(goal), .optional(baseRevision)])
             _ = try insert(ConversationEvent(conversationID: conversationID, runID: id, kind: .runStarted,
-                                             revision: baseRevision, model: model), on: db)
+                                             revision: baseRevision,
+                                             text: requiresFreshReview ? "Re-prepare requires a fresh review." : nil,
+                                             model: model), on: db)
             if let goal {
                 try db.run("UPDATE conversations SET goal = ? WHERE id = ?", [.text(goal), .text(conversationID.key)])
                 _ = try insert(ConversationEvent(conversationID: conversationID, runID: id, kind: .goalSet, text: goal),
@@ -488,6 +500,41 @@ public final class ConversationStore: Sendable {
                          [.text(conversationID.key), .integer(Int64(max(0, min(limit, 500))))])
                 .compactMap(Self.event).reversed())
         }) ?? []
+    }
+
+    /// Read the newest checkpoint even when the original prompt is outside
+    /// the transcript window. A newer human request supersedes the old plan.
+    public func workflowCheckpoint(conversationID: UUID) -> ConversationEvent? {
+        try? withConnection { (db) throws(ConversationStoreError) -> ConversationEvent? in
+            guard let row = try db.query("""
+                SELECT * FROM events WHERE conversation_id = ? AND kind IN (?, ?)
+                ORDER BY seq DESC LIMIT 1
+                """, [.text(conversationID.key), .text(EventKind.workflowCheckpoint.rawValue),
+                      .text(EventKind.userPrompt.rawValue)]).first,
+                  let event = Self.event(row), event.kind == .workflowCheckpoint else { return nil }
+            return event
+        }
+    }
+
+    /// Never attach an old window's delayed callback to a later request.
+    public func recordCheckpoint(_ event: ConversationEvent, originalEventID: Int64) throws(ConversationStoreError) {
+        try transaction { (db) throws(ConversationStoreError) in
+            guard event.kind == .workflowCheckpoint,
+                  try db.query("""
+                    SELECT seq FROM events WHERE conversation_id = ? AND kind = ?
+                    ORDER BY seq DESC LIMIT 1
+                    """, [.text(event.conversationID.key), .text(EventKind.userPrompt.rawValue)]).first?.int("seq") == originalEventID
+            else { throw .notFound("workflow request") }
+            _ = try insert(event, on: db)
+        }
+    }
+
+    /// A host-generated step cannot be recovered as unrestricted user text.
+    public func isWorkflowStep(_ runID: UUID) -> Bool {
+        (try? withConnection { (db) throws(ConversationStoreError) -> Bool in
+            try !db.query("SELECT seq FROM events WHERE run_id = ? AND kind = ? LIMIT 1",
+                          [.text(runID.key), .text(EventKind.workflowStep.rawValue)]).isEmpty
+        }) ?? true
     }
 
     /// Every event of the store, store-scope ones included, oldest first.
