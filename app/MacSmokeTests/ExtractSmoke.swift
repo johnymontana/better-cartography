@@ -70,7 +70,7 @@ final class ExtractSmoke: XCTestCase {
 
         func open(_ layer: String) async throws {
             controller.showProcessing(.extract, sourceID: layer)
-            XCTAssertNil(window.attachedSheet, "Opening the extract should not prompt to discard a draft")
+            XCTAssertNil(window.attachedSheet, "Opening the extract should not require discarding a draft")
             XCTAssertTrue(controller.isProcessingVisible && workspace.recipe == .extract)
             XCTAssertTrue(controller.inspector?.workspaceOverride === workspace.results)
             let deadline = ContinuousClock.now.advanced(by: .seconds(30))
@@ -81,12 +81,14 @@ final class ExtractSmoke: XCTestCase {
             XCTAssertNil(model.listingError)
         }
 
-        // Mirror Add to Map and Replace. Show Map only parks a live recipe.
-        func closeAfterApply() throws {
+        func closeCompletedRecipe() throws {
+            // Add to Map and Replace finish the task. Show Map alone parks
+            // the draft and would prompt before opening the saved result.
             let close = try XCTUnwrap(workspace.onClose)
             close()
             XCTAssertFalse(controller.isProcessingVisible)
             XCTAssertFalse(workspace.mounted)
+            XCTAssertEqual(controller.studio.mode, .drawing)
         }
 
         func preview(_ name: String) async throws -> DerivedVectorReport {
@@ -145,7 +147,7 @@ final class ExtractSmoke: XCTestCase {
         let first = try await preview("extract")
         XCTAssertEqual(initial, document.engine.revision())
         guard edit({ model.apply() }) else { return XCTFail(model.notice ?? "No extract added") }
-        try closeAfterApply()
+        try closeCompletedRecipe()
         let id = try XCTUnwrap(document.state.selectedLayerID)
         func savedSource() throws -> DerivedVectorStatus {
             let rows = try CatalogJSON.decode([DerivedVectorStatus].self, from: document.engine.derivedResults())
@@ -170,13 +172,15 @@ final class ExtractSmoke: XCTestCase {
         guard changed else { return XCTFail("Cannot update source") }
         try await open(id)
         let old = try XCTUnwrap(model.selected)
+        XCTAssertEqual(old.request.source, source)
+        XCTAssertEqual(old.request.replace, id)
         XCTAssertTrue(old.stale)
         XCTAssertEqual(old.snapshot, original.snapshot)
         let rerun = try await preview("extract-rerun")
         XCTAssertEqual(rerun.changed, 2)
         XCTAssertNotEqual(rerun.snapshot, first.snapshot)
         guard edit({ model.apply() }) else { return XCTFail(model.notice ?? "Cannot replace") }
-        try closeAfterApply()
+        try closeCompletedRecipe()
         XCTAssertEqual(document.state.selectedLayerID, id)
         XCTAssertEqual(undo.undoActionName, "Replace Extract")
         let updated = try savedSource()

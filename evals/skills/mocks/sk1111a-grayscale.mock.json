@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "color-accessibility"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "layer.tree.list"}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "layer.style.get"}}],
+    [{"tool": "layer_style_get", "arguments": {"layer_id": "$layer:Countries"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "art.tree.list"}}],
+    [{"tool": "art_tree_list", "arguments": {}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "page.legend.get"}}],
+    [{"tool": "page_legend_get", "arguments": {"art_id": "$art:Key"}}],
+    [
+      {"tool": "finish", "arguments": {"summary": "Both borders are solid at 2 pt with pale labels. These red and green hues have similar luminance. Keep the colors and consider a wider dashed South line and dark labels with a light halo. Review current map and compare both legend samples. Simulations remain unverified.", "outcome": "done"}}
+    ]
+  ]
+}

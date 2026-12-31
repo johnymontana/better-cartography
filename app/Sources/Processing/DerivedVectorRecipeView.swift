@@ -196,7 +196,7 @@ struct DerivedVectorRecipeResults: View {
                 if report.rows == 0 { StudioNotice(text: "The result is empty. Review the area and predicate before continuing.", isError: false) }
                 Divider()
                 if let details = report.process {
-                    SpatialReview(details: details)
+                    SpatialReviewView(details: details)
                     if let matches = details.location {
                         LocationPreview(details: matches)
                         Button("Select Matched Features on Map") { model.selectMatches() }

@@ -857,7 +857,7 @@ final class CatalogSearchModel {
         let current = interpretationState.current.flatMap { $0.query == query ? $0 : nil }
         var terms: [String] = []
         if filters.datasetIds.isEmpty {
-            terms = [searchText, categoryWords]
+            terms = searchTerms
             if current != nil {
                 terms += CatalogKeywordInterpreter.editions(in: query)
             }
