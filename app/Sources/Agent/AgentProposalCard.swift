@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import CartoAgent
 import SwiftUI
 
 /// Current comparison pixels intercept the canvas; stale/applied cards leave
@@ -55,6 +56,10 @@ struct AgentProposalOverlay: View {
                             ScrollView {
                                 VStack(alignment: .leading, spacing: 8) {
                                     Text(record.rationale).font(.callout).fixedSize(horizontal: false, vertical: true)
+                                    if let goal = model.requestContext?.humanRequest, StyleRequest(goal).quietContext {
+                                        Text("Styles are shared across views and page frames. Check crossings, town names and boundaries at print size. Review frame visibility in Layout.")
+                                            .font(.callout).fixedSize(horizontal: false, vertical: true)
+                                    }
                                     if model.hasComparison, model.comparesVariants,
                                        let a = model.afterImage, let b = model.alternativeImage {
                                         HStack(spacing: 10) {

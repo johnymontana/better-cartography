@@ -373,6 +373,16 @@ extension SkillCatalog {
             inspectionTools: ["layer.tree.list", "layer.style.get", "label.override.list", "data.layer.describe", "label.preview.render"],
             scope: .full),
         Entry(
+            identity: SkillIdentity(id: "quiet-basemap", version: "1",
+                sha256: "da208af06867b1d4977db1d3fbe423bad77c147fc4a4697425d654ce266f79ce"),
+            purpose: "Reduce visual competition from named background layers while protecting the subject and essential orientation cues.",
+            positiveRequests: ["Keep the evacuation routes exactly as drawn. Push minor streets and background fills back, but leave crossings and towns easy to find.", "Quiet the basemap", "Tone down Streets while keeping the route unchanged"],
+            contrastingRequests: ["Make the main route thicker", "Make the rivers the first thing I see, but retain the mountains", "Hide the basemap"],
+            inputRoles: ["vector-layer", "visual-hierarchy", "map-frame"],
+            outputRoles: ["reviewed-context"],
+            inspectionTools: ["layer.tree.list", "layer.style.get", "label.override.list", "art.tree.list", "art.frame_override.list"],
+            scope: .full),
+        Entry(
             identity: SkillIdentity(id: "visual-hierarchy", version: "1",
                 sha256: "8b99509f4af8503ac5e17b7990de84d08962358ebec46ef5536e969196745be0"),
             purpose: "Emphasize the subject and keep supporting features readable at two sizes.",

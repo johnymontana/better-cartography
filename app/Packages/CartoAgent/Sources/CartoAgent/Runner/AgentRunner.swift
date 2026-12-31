@@ -487,6 +487,7 @@ public actor AgentRunner {
         if let question = current.questionID {
             try store.answerQuestion(question, eventID: event)
             current.bridge.turn.acceptCatalogAreaAnswer(text)
+            current.bridge.turn.protectContext(text)
         }
         current.bridge.skillState?.answered()
         current.questionID = nil
@@ -810,6 +811,7 @@ public actor AgentRunner {
     static func instructions(documentID: String, revision: UInt64, skillHint: String, goal: String,
                              constraints: String, priorFacts: String) -> String {
         let layout = PhaseRouter.collaborationRoute(for: RoutingRequest(text: goal)) == .proposal
+            && !StyleRequest(goal).quietContext
             && PhaseRanking.currentValueReads(for: goal, hinted: []).contains("art.tree.list")
         let layoutHint = layout ? layoutProposalInstruction : ""
         return #"""
