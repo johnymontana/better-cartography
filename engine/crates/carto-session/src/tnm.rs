@@ -428,7 +428,7 @@ fn malformed(url: &str, what: impl Into<String>) -> SessionError {
 
 /// One GET, waiting out one 429: its `Retry-After` when that is at most
 /// `max_wait_s`, else [`DEFAULT_RETRY_WAIT_S`] when it gives none (or not
-/// as seconds). A longer wait, or a second 429, is throttled.
+/// as a valid delay or HTTP date). A longer wait, or a second 429, is throttled.
 pub(crate) fn get(
     url: &str,
     limits: &AcquisitionLimits,
@@ -443,9 +443,7 @@ pub(crate) fn get(
             check_response(url, &response).map_err(fault)?;
             return Ok(response);
         }
-        let retry = response
-            .header("retry-after")
-            .and_then(|v| v.trim().parse::<u64>().ok());
+        let retry = response.retry_after_seconds();
         if throttled >= limits.max_retries_after_429 || retry.is_some_and(|s| s > max_wait_s) {
             return Err(AcquisitionFailure::Throttled {
                 retry_after_s: retry,
