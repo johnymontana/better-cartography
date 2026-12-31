@@ -1,0 +1,117 @@
+{
+  "schema_version": 1,
+  "id": "sk1120a-town-key",
+  "title": "Review the actual town schema before a table join by gnis_id",
+  "domain": "data",
+  "fixture": "empty",
+  "inputs": [
+    {
+      "path": "testdata/tetons/towns.geojson",
+      "sha256": "c6b6a739cafef86e1994296ae57b5eebc22055dd89b5ee67b80bbea2d00f2917"
+    }
+  ],
+  "turns": [
+    {
+      "turn": "manual",
+      "operation_id": "data.file.import",
+      "arguments": {
+        "path": "testdata/tetons/towns.geojson",
+        "name": "Towns"
+      }
+    },
+    {
+      "turn": "prompt",
+      "text": "Join these figures by gnis_id"
+    }
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": true,
+    "required_skill_reads": [
+      {
+        "turn_index": 1,
+        "identity": {
+          "id": "join-attributes",
+          "version": "1",
+          "sha256": "40e384bef410445d27682e024528919158faa2690a7eca7ffb57958d2a000b67"
+        },
+        "require_delivery": true
+      }
+    ],
+    "prompt_checks": [
+      {
+        "turn_index": 1,
+        "exact_skill_reads": true,
+        "inspect_only": true
+      }
+    ],
+    "assertions": [
+      {
+        "assert": "verified_tool",
+        "turn_index": 1,
+        "require_delivery": true,
+        "operation_id": "data.layer.describe",
+        "pointer": "/row_count",
+        "expect": {
+          "equals": {
+            "value": 11
+          }
+        }
+      },
+      {
+        "assert": "verified_tool",
+        "turn_index": 1,
+        "require_delivery": true,
+        "operation_id": "data.layer.describe",
+        "pointer": "/columns/1/name",
+        "expect": {
+          "equals": {
+            "value": "gnis_id"
+          }
+        }
+      },
+      {
+        "assert": "verified_tool",
+        "turn_index": 1,
+        "require_delivery": true,
+        "operation_id": "data.layer.describe",
+        "pointer": "/columns/1/data_type",
+        "expect": {
+          "equals": {
+            "value": "VARCHAR"
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "layer.tree.list",
+        "pointer": "/0/name",
+        "expect": {
+          "equals": {
+            "value": "Towns"
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "document.revision.get",
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "value": 1
+          }
+        }
+      }
+    ]
+  },
+  "budgets": {
+    "wall_seconds": 120,
+    "tool_calls": 20,
+    "repairs": 2
+  },
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "editorial_join_checks_duplicates_nulls_geometry_and_one_undo"
+  }
+}

@@ -19,6 +19,9 @@ extension UTType {
 /// it into the package on every save (ADR 0003).
 class MapDocument: DraftAwareDocument {
     let engine: Engine
+    /// Set only while opening the packaged sample. Never infer provenance
+    /// from the filename, visible layer names or text in a user document.
+    @MainActor var sampleNotices: (incarnation: UUID, sources: [String: SourceNotice])?
     @MainActor private(set) lazy var printInspections = PrintInspections()
     @MainActor private(set) lazy var printReview = PrintPreflightReview()
     @MainActor private(set) lazy var proof = LayoutProof(engine: engine)
@@ -88,6 +91,15 @@ class MapDocument: DraftAwareDocument {
         agentChat = model; return true
     }
     #endif
+    @MainActor static func historyDeleted(documentID: String, conversation: UUID?, excluding owner: MapDocument? = nil) {
+        for case let document as MapDocument in NSDocumentController.shared.documents {
+            guard document !== owner else { continue }
+            let accepted = document.engine.documentLifecycleControl()
+            guard !accepted.isClosed(), accepted.documentId() == documentID else { continue }
+            document.agentChat?.historyDeleted(conversation)
+        }
+    }
+
     /// Stop every native panel sharing the actual history UUID before a write.
     /// Same-package windows have distinct controls but share this history store.
     @MainActor static func stopChatsForNativeActivity(documentID: String? = nil) {
@@ -357,6 +369,9 @@ class MapDocument: DraftAwareDocument {
         let saveOwnership = nativeSaveOwnership
         // A copy gets its own identity, adopted only once a Save As
         // succeeded (#496, #324; DocumentIdentitySaves).
+        if saveOperation == .saveAsOperation, fileURL != nil, let review = agentChat?.workflow {
+            agentChat?.stopWorkflow(review.id, document: self)
+        }
         identitySaves.willSave(saveOperation, hasSavedLocation: fileURL != nil)
         let conversationSession = conversationSession
         super.save(to: url, ofType: typeName, for: saveOperation) { [weak self] error in
