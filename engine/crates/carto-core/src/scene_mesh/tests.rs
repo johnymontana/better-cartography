@@ -350,3 +350,66 @@ fn stop_is_polled_inside_large_triangles_and_staging_is_budgeted() {
     assert!(result.unwrap_err().contains("cancelled"));
     assert!(ramp().preview_bytes(1920, 1080).unwrap() >= 1920 * 1080 * 48);
 }
+
+#[test]
+fn features_follow_the_selected_triangle_and_preserve_terrain_picking() {
+    use crate::feature_override::SourcePath;
+    use crate::scene_feature::SceneHeight::*;
+    use features::FeatureOverlay;
+    let grid = ramp();
+    let point = [100.75, 201.5];
+    assert_eq!(grid.feature_height(point, Ground), Some(3.25));
+    assert_eq!(
+        grid.feature_height(point, Relative { metres: 10. }),
+        Some(13.25)
+    );
+    assert_eq!(
+        grid.feature_height(point, Absolute { metres: 1200. }),
+        Some(1200.)
+    );
+    let mut gap = RAMP;
+    gap[4] = None;
+    let hole = SurfaceGrid {
+        elevations_m: &gap,
+        ..grid
+    };
+    assert_eq!(hole.feature_height(point, Relative { metres: 10. }), None);
+    assert_eq!(
+        hole.feature_height(point, Absolute { metres: 12. }),
+        Some(12.)
+    );
+    let mut image = resolve_surface(grid, camera(), 100, 100, || false).unwrap();
+    let before = image.pick(50, 50);
+    let item = FeatureOverlay {
+        feature_id: uuid::Uuid::new_v4(),
+        path: SourcePath::LineString(vec![[100., 201.], [102., 201.]]),
+        height: Ground,
+        color: crate::Color::BLACK,
+    };
+    image.draw_features(grid, &[item], &|| false).unwrap();
+    assert_eq!(before, image.pick(50, 50));
+    assert_eq!(image.rgba[(50 * 100 + 50) * 4], 0);
+}
+
+#[test]
+fn polygon_drape_preserves_an_interior_ring() {
+    use crate::feature_override::SourcePath;
+    let ring = |r: f64| {
+        vec![
+            [101. - r, 201. - r],
+            [101. + r, 201. - r],
+            [101. + r, 201. + r],
+            [101. - r, 201. + r],
+            [101. - r, 201. - r],
+        ]
+    };
+    let area = features::FeatureOverlay {
+        feature_id: uuid::Uuid::new_v4(),
+        path: SourcePath::Polygon(vec![ring(1.5), ring(0.25)]),
+        height: crate::scene_feature::SceneHeight::Ground,
+        color: crate::Color::BLACK,
+    };
+    let rgba = ramp().drape_areas(&[area], &|| false).unwrap();
+    assert_eq!(rgba[0], 0);
+    assert_eq!(rgba[16], 255);
+}

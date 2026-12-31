@@ -7,7 +7,7 @@
       "type": "integer",
       "format": "uint32",
       "minimum": 6,
-      "maximum": 34
+      "maximum": 35
     },
     "document_id": {
       "description": "Stable document identity (schema 5).",
@@ -161,7 +161,7 @@
         "scenes": {
           "contains": {
             "required": [
-              "appearance"
+              "features"
             ]
           }
         }
@@ -174,7 +174,7 @@
       "type": "object",
       "properties": {
         "schema_version": {
-          "const": 34
+          "const": 35
         }
       },
       "required": [
@@ -188,7 +188,7 @@
           "scenes": {
             "contains": {
               "required": [
-                "views"
+                "appearance"
               ]
             }
           }
@@ -201,7 +201,7 @@
         "type": "object",
         "properties": {
           "schema_version": {
-            "const": 33
+            "const": 34
           }
         },
         "required": [
@@ -209,15 +209,43 @@
         ]
       },
       "else": {
-        "type": "object",
-        "properties": {
-          "schema_version": {
-            "const": 32
-          }
+        "if": {
+          "type": "object",
+          "properties": {
+            "scenes": {
+              "contains": {
+                "required": [
+                  "views"
+                ]
+              }
+            }
+          },
+          "required": [
+            "scenes"
+          ]
         },
-        "required": [
-          "schema_version"
-        ]
+        "then": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "const": 33
+            }
+          },
+          "required": [
+            "schema_version"
+          ]
+        },
+        "else": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "const": 32
+            }
+          },
+          "required": [
+            "schema_version"
+          ]
+        }
       }
     }
   },
@@ -2776,6 +2804,16 @@
       "properties": {
         "schema_version": {
           "const": 34
+        }
+      },
+      "required": [
+        "scenes"
+      ]
+    },
+    {
+      "properties": {
+        "schema_version": {
+          "const": 35
         }
       },
       "required": [
@@ -10052,6 +10090,15 @@
         "surface": {
           "$ref": "#/$defs/SurfaceBinding"
         },
+        "features": {
+          "description": "Back to front in scene order. New map layers stay out by default.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SceneFeature"
+          },
+          "minItems": 1,
+          "maxItems": 64
+        },
         "appearance": {
           "$ref": "#/$defs/SceneAppearance"
         },
@@ -10138,6 +10185,132 @@
         "id",
         "vertical_unit",
         "vertical_reference"
+      ]
+    },
+    "SceneFeature": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "layer": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "key_column": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "geometry_hash": {
+          "type": "string"
+        },
+        "source_version": {
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/$defs/SceneRole"
+        },
+        "height": {
+          "$ref": "#/$defs/SceneHeight"
+        },
+        "style_scale_denominator": {
+          "type": "number",
+          "format": "double"
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "suppressed": {
+          "type": "boolean"
+        },
+        "anchor": {
+          "description": "Easting, northing in the scene grid, independent of triangle topology.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "layer",
+        "key_column",
+        "key",
+        "geometry_hash",
+        "source_version",
+        "role",
+        "height",
+        "style_scale_denominator",
+        "visible",
+        "anchor"
+      ]
+    },
+    "SceneRole": {
+      "type": "string",
+      "enum": [
+        "marker",
+        "route",
+        "area"
+      ]
+    },
+    "SceneHeight": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "const": "ground"
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "metres": {
+              "type": "number",
+              "format": "double"
+            },
+            "mode": {
+              "type": "string",
+              "const": "relative"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "metres"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "metres": {
+              "type": "number",
+              "format": "double"
+            },
+            "mode": {
+              "type": "string",
+              "const": "absolute"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "metres"
+          ]
+        }
       ]
     },
     "SceneAppearance": {

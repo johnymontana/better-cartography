@@ -227,3 +227,66 @@ fn multi_source_identity_preserves_order_and_rejects_duplicate_ids() {
     p.refresh_schema_version();
     assert!(p.to_json().is_err());
 }
+
+#[test]
+fn explicit_feature_identity_order_reopen_and_history_are_scene_local() {
+    use crate::scene_feature::*;
+    use crate::{Crs, VectorSource, VectorStyle};
+    let (mut p, terrain) = prepared();
+    let source = Layer::new(
+        "Peaks",
+        LayerKind::Vector {
+            source: VectorSource::Table {
+                table: "summits".into(),
+                geometry_column: "geom".into(),
+                crs: Crs::Epsg { code: 2056 },
+                derived: None,
+            },
+            style: VectorStyle::default(),
+            label_overrides: Default::default(),
+        },
+    );
+    let layer = source.id;
+    p.layers.push(source);
+    let scene = scene(&p, terrain);
+    CreateScene::new(scene.clone()).apply(&mut p).unwrap();
+    let original = p.clone();
+    let feature = SceneFeature {
+        id: uuid::Uuid::new_v4(),
+        layer,
+        key_column: "stable_id".into(),
+        key: "grand".into(),
+        geometry_hash: "a".repeat(64),
+        source_version: "b".repeat(64),
+        role: SceneRole::Marker,
+        height: SceneHeight::Relative { metres: 11. },
+        style_scale_denominator: 25_000.,
+        visible: true,
+        suppressed: false,
+        anchor: [scene.crop.min_x, scene.crop.max_y],
+    };
+    let mut history = History::new();
+    history
+        .execute(
+            &mut p,
+            Box::new(SetSceneFeatures::new(&scene, vec![feature.clone()])),
+        )
+        .unwrap();
+    assert_eq!(p.schema_version, 35);
+    assert_eq!(p.layers, original.layers);
+    assert_eq!(Project::from_json(&p.to_json().unwrap()).unwrap(), p);
+    let schema = jsonschema::validator_for(&crate::schema::project().to_value()).unwrap();
+    let mut value = serde_json::to_value(&p).unwrap();
+    assert!(schema.is_valid(&value));
+    value["schema_version"] = json!(34);
+    assert!(!schema.is_valid(&value));
+    assert!(Project::from_json(&value.to_string()).is_err());
+    history.undo(&mut p).unwrap();
+    assert_eq!(p.scenes, original.scenes);
+    assert_eq!(p.schema_version, 32);
+    history.redo(&mut p).unwrap();
+    assert_eq!(p.scenes[0].features, vec![feature]);
+    assert!(validate_key("ROWID", "2").is_err());
+    assert!(serde_json::from_value::<SceneHeight>(json!({"mode":"bridge"})).is_err());
+    assert!(serde_json::from_value::<SceneHeight>(json!({"mode":"relative","feet":1})).is_err());
+}

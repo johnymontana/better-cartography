@@ -59,6 +59,10 @@ pub struct SceneSurface {
     pub valid_count: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub textures: Option<crate::scene_appearance::SceneTextures>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<carto_core::scene_mesh::features::FeatureOverlay>,
+    #[serde(skip)]
+    feature_version: Option<crate::DataVersion>,
 }
 
 fn window_error() -> SessionError {
@@ -187,6 +191,7 @@ struct Proof {
 
 pub struct SceneSurfaceSnapshot {
     appearance: Option<crate::scene_appearance::AppearanceCapture>,
+    features: Option<crate::scene_feature::FeatureCapture>,
     proof: Proof,
     check: TerrainSourceCheck,
     window: SceneWindow,
@@ -289,8 +294,16 @@ impl Session {
         };
         let (window, stride) = lattice(&scene.surface.grid, scene.crop, window)?;
         let bytes = crate::terrain_render::snapshot_bytes(document, document, &[])?;
-        let memory = control
-            .reserve_bytes(bytes + u64::from(window.width) * u64::from(window.height) * 25)?;
+        // The selected paths are capped at 65,536 vertices. Include projected
+        // coordinates, ring storage and transient SQL/GeoJSON work.
+        let objects = if scene.features.iter().any(|f| f.visible && !f.suppressed) {
+            16 * 1024 * 1024
+        } else {
+            0
+        };
+        let memory = control.reserve_bytes(
+            bytes + objects + u64::from(window.width) * u64::from(window.height) * 25,
+        )?;
         if !scene.surface.is_current(&self.project) {
             return Err(problem(
                 "/scene_id",
@@ -300,6 +313,7 @@ impl Session {
         }
         let datum = datum(scene)?;
         let appearance = self.capture_scene_appearance(scene, document)?;
+        let features = self.capture_scene_features(scene)?;
         self.terrain_assets.require(&document.managed_files)?;
         let lease = self.terrain_read_guard()?.register(&control)?;
         let cancel = control.clone();
@@ -324,6 +338,7 @@ impl Session {
             };
         Ok(Started::New(SceneSurfaceSnapshot {
             appearance,
+            features,
             proof: Proof {
                 owner: self.agent_document_control(),
                 agent: self.active_agent_run(),
@@ -368,6 +383,13 @@ impl Session {
             // Only stamped file identities here. Native opens, hashing, grid
             // transforms, raster reads and tinting ran on the worker.
             self.check_scene_appearance(&result)?;
+            if result.feature_version.is_some() && result.feature_version != self.mask_version() {
+                return Err(problem(
+                    "/features",
+                    "source_changed",
+                    "Feature data changed during the read. Refresh scene layers.",
+                ));
+            }
             sources.sources.check_source_revisions(&proof.control)?;
             self.publish_captured_runtime_state(
                 &proof.owner,
@@ -463,6 +485,8 @@ impl SceneSurfaceSnapshot {
         }
         let mut result = SceneSurface {
             textures: None,
+            features: Vec::new(),
+            feature_version: None,
             scene_id: proof.scene.id.to_string(),
             revision: proof.revision,
             generation: proof.scene.surface.generation.clone(),
@@ -483,6 +507,11 @@ impl SceneSurfaceSnapshot {
         if let Some(appearance) = self.appearance.take() {
             self.job.progress("appearance", 0, None);
             appearance.apply(&mut result, &mut provider, control)?;
+        }
+        if let Some(features) = self.features.take() {
+            self.job.progress("features", 0, None);
+            result.feature_version = Some(features.version);
+            result.features = features.read(&proof.scene, control)?;
         }
         provider.check_sources()?;
         sources.sources.check_source_revisions(control)?;

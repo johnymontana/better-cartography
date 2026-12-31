@@ -1,7 +1,7 @@
 //! Off-lock mesh compilation and host-independent presentation.
 use super::{SceneSurface, SurfaceTask};
 use crate::{JobId, JobRequest, Session, SessionError, Started, terrain_source::problem};
-use carto_render::scene_mesh::{SceneCamera, ScenePreview, SurfaceGrid, render_preview};
+use carto_render::scene_mesh::{SceneCamera, ScenePreview, SurfaceGrid, render_preview_features};
 use carto_terrain::TerrainReadControl;
 
 pub const PREVIEW_WIDTH: u32 = 960;
@@ -86,9 +86,14 @@ impl SceneSurface {
                 )
                 .map_err(|e| problem("/scene_id", "coverage", e))?,
         };
-        let image = render_preview(grid, camera, PREVIEW_WIDTH, PREVIEW_HEIGHT, || {
-            control.check_cancelled().is_err()
-        });
+        let image = render_preview_features(
+            grid,
+            camera,
+            PREVIEW_WIDTH,
+            PREVIEW_HEIGHT,
+            &self.features,
+            || control.check_cancelled().is_err(),
+        );
         control.check_cancelled()?;
         Ok(SceneFrame {
             camera,

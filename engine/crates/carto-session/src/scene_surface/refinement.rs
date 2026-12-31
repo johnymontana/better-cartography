@@ -108,7 +108,15 @@ impl super::PreparedSceneSurface {
     }
 
     fn cache_grant(&self) -> Result<carto_terrain::TerrainMemoryReservation, crate::SessionError> {
-        let bytes = u64::from(self.result.width) * u64::from(self.result.height) * 25;
+        // Allow for multipart paths, rings and vector capacity, in addition
+        // to the surface and texture passes.
+        let paths: u64 = self
+            .result
+            .features
+            .iter()
+            .map(|item| 256 + 128 * item.path.vertex_count() as u64)
+            .sum();
+        let bytes = u64::from(self.result.width) * u64::from(self.result.height) * 25 + paths;
         let budget = carto_terrain::process_terrain_budget()?;
         Ok(budget
             .control()

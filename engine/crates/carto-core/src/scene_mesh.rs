@@ -1,5 +1,6 @@
 //! Orthographic camera and bounded, depth-resolved heightfield compiler.
 //! A camera lives in projected grid metres. No viewport pixels are persisted.
+pub mod features;
 mod light;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

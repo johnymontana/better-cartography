@@ -32,6 +32,7 @@ pub mod raster_source;
 pub mod raster_style;
 pub mod scene;
 pub mod scene_appearance;
+pub mod scene_feature;
 pub mod scene_mesh;
 pub mod scene_view;
 pub mod schema;

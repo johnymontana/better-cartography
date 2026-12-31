@@ -138,6 +138,7 @@ mod recipe;
 mod refresh;
 mod render;
 mod scene_appearance;
+mod scene_feature;
 mod scene_links;
 mod scene_view;
 mod service;
@@ -168,6 +169,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     proposal::HANDLERS,
     terrain::HANDLERS,
     scene_appearance::HANDLERS,
+    scene_feature::HANDLERS,
     terrain_scene::HANDLERS,
     scene_links::HANDLERS,
     scene_view::HANDLERS,

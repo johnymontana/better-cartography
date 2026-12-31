@@ -3,6 +3,7 @@
 //! No map cache entry, page or final-quality raster is constructed here.
 mod admission;
 use crate::RenderError;
+use carto_core::scene_mesh::features::FeatureOverlay;
 pub use carto_core::scene_mesh::{SceneCamera, SceneHit, SurfaceGrid};
 use carto_core::{
     display_list::{DisplayList, ImageItem, ImagePixels, Item},
@@ -67,11 +68,23 @@ pub fn render_preview(
     height: u32,
     cancelled: impl Fn() -> bool,
 ) -> Result<ScenePreview, RenderError> {
+    render_preview_features(grid, camera, width, height, &[], cancelled)
+}
+
+pub fn render_preview_features(
+    grid: SurfaceGrid<'_>,
+    camera: SceneCamera,
+    width: u32,
+    height: u32,
+    features: &[FeatureOverlay],
+    cancelled: impl Fn() -> bool,
+) -> Result<ScenePreview, RenderError> {
     render_with(
         grid,
         camera,
         width,
         height,
+        features,
         cancelled,
         |list, width, height| {
             let _fence_slot = admission::GPU
@@ -87,6 +100,7 @@ fn render_with(
     camera: SceneCamera,
     width: u32,
     height: u32,
+    features: &[FeatureOverlay],
     cancelled: impl Fn() -> bool,
     submit: impl FnOnce(&DisplayList, u32, u32) -> Result<Vec<u8>, RenderError>,
 ) -> Result<ScenePreview, RenderError> {
@@ -112,8 +126,23 @@ fn render_with(
         })
         .map_err(|e| RenderError::Build(e.to_string()))?;
     let owner = Arc::new((reservation, retained));
+    let draped;
+    let grid = if features.is_empty() {
+        grid
+    } else {
+        draped = grid
+            .drape_areas(features, &cancelled)
+            .map_err(RenderError::Geometry)?;
+        SurfaceGrid {
+            rgba: &draped,
+            ..grid
+        }
+    };
     let mut solution =
         resolve_surface(grid, camera, width, height, &cancelled).map_err(RenderError::Geometry)?;
+    solution
+        .draw_features(grid, features, &cancelled)
+        .map_err(RenderError::Geometry)?;
     let reference = ImagePixels::with_terrain_owner(
         std::mem::take(&mut solution.rgba),
         owner.clone(),
@@ -211,6 +240,7 @@ mod tests {
                 camera,
                 160,
                 120,
+                &[],
                 || false,
                 |_, _, _| Err(RenderError::Gpu("test device disconnected".into())),
             )
@@ -228,6 +258,7 @@ mod tests {
                 camera,
                 160,
                 120,
+                &[],
                 || closed.get(),
                 |_, _, _| {
                     closed.set(true);
