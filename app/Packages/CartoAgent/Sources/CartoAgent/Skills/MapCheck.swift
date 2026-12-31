@@ -8,11 +8,13 @@ enum MapCheck: String, Sendable {
     case reliability = "estimate-reliability"
     case diagnostics = "map-diagnostics"
     case refresh = "derived-refresh"
+    case compatibility = "source-compatibility"
     case offline = "offline-review"
 
     static func route(_ goal: String) -> Self? {
         if MapComparison.matches(goal) { return .comparison }
         if EstimateReliability.matches(goal) { return .reliability }
+        if SourceCompatibility.matches(goal) { return .compatibility }
         if OfflineReview.matches(goal) { return .offline }
         if MapDiagnostics.target(goal) != nil { return .diagnostics }
         if DerivedRefresh.matches(goal) { return .refresh }
@@ -25,6 +27,7 @@ enum MapCheck: String, Sendable {
         case .reliability:
             ["host.selection.get", "layer.tree.list", "data.layer.describe", "table.filter.check",
              "table.page.query", "style.thematic.preview"].contains(id)
+        case .compatibility: false
         case .offline: id == "terrain.source.verify"
         case .diagnostics: id == "layer.scale_range.set"
         case .refresh: id == "data.derived.apply"
@@ -37,6 +40,7 @@ enum MapCheck: String, Sendable {
         var comparison: MapComparison.Plan?
         var reliability: EstimateReliability.Plan?
         var diagnostics: MapDiagnostics.Plan?
+        var compatibility: SourceCompatibility.Plan?
         var refresh: DerivedRefresh.Plan?
     }
 
@@ -132,6 +136,8 @@ enum MapCheck: String, Sendable {
                     result = try MapComparison.inspect(plan: review?.comparison, reply: reply, session: &session)
                 case .reliability:
                     result = try EstimateReliability.inspect(plan: review?.reliability, reply: reply, session: session)
+                case .compatibility:
+                    result = try SourceCompatibility.inspect(goal, plan: review?.compatibility, reply: reply, session: session)
                 case .offline:
                     result = try OfflineReview.inspect(session)
                 case .refresh:

@@ -102,6 +102,7 @@ targets:
           - $(SRCROOT)/../skills/frame-orientation.md
           - $(SRCROOT)/../skills/map-description.md
           - $(SRCROOT)/../skills/map-form.md
+          - $(SRCROOT)/../skills/source-compatibility.md
         outputFiles:
           - $(TARGET_BUILD_DIR)/skills/projection-selection.md
           - $(TARGET_BUILD_DIR)/skills/style-labels.md
@@ -146,6 +147,7 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/frame-orientation.md
           - $(TARGET_BUILD_DIR)/skills/map-description.md
           - $(TARGET_BUILD_DIR)/skills/map-form.md
+          - $(TARGET_BUILD_DIR)/skills/source-compatibility.md
         # End generated skills
     dependencies:
       - package: CartoEngine

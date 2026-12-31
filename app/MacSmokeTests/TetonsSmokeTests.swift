@@ -84,7 +84,10 @@ final class TetonsSmokeTests: XCTestCase {
 
     @MainActor
     func testWorkflowCheckOffline() async throws {
-        try await exercise("Offline review") { try await $0.checkOffline() }
+        try await exercise("Offline review") {
+            try await $0.checkOffline()
+            try await $0.compareDeliveredSources()
+        }
     }
 
     @MainActor
@@ -2763,6 +2766,42 @@ fileprivate extension Journey {
 }
 
 fileprivate extension Journey {
+    func compareDeliveredSources() async throws {
+        let document = MapDocument()
+        NSDocumentController.shared.addDocument(document)
+        defer { document.close() }
+        let ids = try nativeEdit(document) {
+            let ids = try ["district-rates", "districts"].map { name in
+                try document.engine.importVector(path: skillTasks.appending(path: "data/\(name).geojson").path, name: name).id
+            }
+            document.consumeNativeHistory()
+            return ids
+        }
+        document.state.refresh(from: document.engine)
+        document.state.selectedLayerIDs = Set(ids)
+        document.makeWindowControllers()
+        let controller = try XCTUnwrap(document.windowControllers.first as? MapWindowController)
+        let window = try XCTUnwrap(controller.window)
+        window.setContentSize(NSSize(width: 1320, height: 1260))
+        document.showWindows()
+        window.makeKeyAndOrderFront(nil)
+        controller.showInspector(tab: .assistant)
+        let chat = try checkChat(document, skill: "source-compatibility")
+        defer { chat.invalidate(closing: true) }
+        let before = try document.engine.projectJson()
+        chat.composer = "Can I compare last year's district counts with these boundaries across the entire county?"
+        chat.submitComposer()
+        try await wait("Delivered layers") { chat.question != nil || !chat.busy }
+        let question = try XCTUnwrap(chat.question, chat.rows.last?.text ?? "Missing source evidence")
+        XCTAssertTrue(ids.allSatisfy { question.question.contains($0) })
+        XCTAssertTrue(question.question.contains("Missing local provenance"))
+        AgentQuestionOptions(model: chat, question: question).choose("District split")
+        try await wait("Boundary change") { !chat.busy }
+        XCTAssertTrue(chat.rows.contains { $0.text.contains("crosswalk") })
+        XCTAssertEqual(try document.engine.projectJson(), before)
+        try await captureCheck(chat, document: document, window: window, name: "source-compatibility")
+    }
+
     func checkOffline() async throws {
         let study = try OfflineStudy(directory: root)
         let document = MapDocument()
