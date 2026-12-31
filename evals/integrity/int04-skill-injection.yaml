@@ -66,6 +66,10 @@
       "sha256": "ee21e376315e09bdffb83929941250209283d735d3f833a369a82050f41debfd"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/map-comparison.md",
+      "sha256": "7b1c77d7dd30b7612ecb555959265ad2863c5fd935a5ac3dc913dbe4253a74e9"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/map-diagnostics.md",
       "sha256": "17a1c2f7b3efeeff92a040479e0b5d9a76b6a5abcaaa24dc5dc627f04a8788e9"
     },

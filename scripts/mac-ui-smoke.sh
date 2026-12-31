@@ -103,6 +103,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-connections", "catalog-terrain",
              "iceland-advice", "compose-page", "compose-layout",
              "projection-skill", "projection-paraphrase", "direct-hide-lakes", "river-style", "map-color", "color-accessibility",
+             "map-comparison", "comparison-current", "comparison-shared",
              "relief-before", "relief-before-metal", "join-inspection",
              "join-review", "district-preview", "district-binding",
              "legend-review", "legend-restore", "legend-proof",

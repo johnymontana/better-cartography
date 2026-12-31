@@ -18,6 +18,7 @@ public struct ThematicGoal: Sendable, Equatable, Identifiable {
     public let measure: Measure
 
     static func intent(_ text: String) -> Measure? {
+        guard !MapComparison.matches(text) else { return nil }
         if circleIntent(text) { return .circles }
         let words = Set(text.split { !$0.isLetter }.map(String.init))
         guard ["shade ", "map ", "color ", "colour ", "compare ", "show "].contains(where: text.hasPrefix),

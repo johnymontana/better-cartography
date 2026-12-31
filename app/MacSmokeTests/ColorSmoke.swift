@@ -14,7 +14,8 @@ extension Journey {
     /// Run the same scripted SDK calls as the CLI, with a fresh native
     /// Assistant conversation. Only the fixture layer ID differs between hosts.
     func colorConversation(_ task: String, document: MapDocument, aliases: [String: String],
-                           artwork: [String: String] = [:]) async throws -> [AgentChatRow] {
+                           artwork: [String: String] = [:], replies: [String] = [],
+                           review: (PendingQuestion) -> Void = { _ in }) async throws -> [AgentChatRow] {
         let input = try JSONValue.parse(String(contentsOf: skillTasks.appending(path: task + ".yaml"), encoding: .utf8))
         let prompt = try XCTUnwrap(input["turns"]?.arrayValue?.last?["text"]?.stringValue)
         var config = try String(contentsOf: skillTasks.appending(path: "mocks/\(task).mock.json"), encoding: .utf8)
@@ -47,6 +48,13 @@ extension Journey {
         defer { chat.invalidate(closing: true) }
         chat.composer = prompt
         chat.submitComposer()
+        for reply in replies {
+            try await wait("Comparison review") { chat.question != nil || !chat.busy }
+            let question = try XCTUnwrap(chat.question, chat.rows.last?.text ?? "Missing comparison review")
+            XCTAssertTrue(question.options.contains(reply), question.question)
+            review(question)
+            AgentQuestionOptions(model: chat, question: question).choose(reply)
+        }
         try await wait("Color preview") { !chat.busy }
         XCTAssertEqual(chat.stage, .completed, task)
         XCTAssertEqual(provider.model.turnsPlayed, script.count)
@@ -99,6 +107,7 @@ extension Journey {
                 }
             }.padding(24).frame(width: 950)
         }
+        try await compareDistrictMaps()
     }
 }
 

@@ -4,11 +4,13 @@ import Foundation
 /// A check starts only from the complete human goal and a delivered bundled
 /// playbook. The model cannot grant authority by naming a skill or operation.
 enum MapCheck: String, Sendable {
+    case comparison = "map-comparison"
     case diagnostics = "map-diagnostics"
     case refresh = "derived-refresh"
     case offline = "offline-review"
 
     static func route(_ goal: String) -> Self? {
+        if MapComparison.matches(goal) { return .comparison }
         if OfflineReview.matches(goal) { return .offline }
         if MapDiagnostics.target(goal) != nil { return .diagnostics }
         if DerivedRefresh.matches(goal) { return .refresh }
@@ -17,6 +19,7 @@ enum MapCheck: String, Sendable {
 
     func allows(_ id: String) -> Bool {
         switch self {
+        case .comparison: id == "style.thematic.apply"
         case .offline: id == "terrain.source.verify"
         case .diagnostics: id == "layer.scale_range.set"
         case .refresh: id == "data.derived.apply"
@@ -26,6 +29,7 @@ enum MapCheck: String, Sendable {
     struct Review: Sendable {
         let revision: UInt64
         let question: PendingQuestion
+        var comparison: MapComparison.Plan?
         var diagnostics: MapDiagnostics.Plan?
         var refresh: DerivedRefresh.Plan?
     }
@@ -112,6 +116,8 @@ enum MapCheck: String, Sendable {
                       monitor.currentRevision() == revision else { throw Block("The map changed. Start a new check.") }
                 let result: Result
                 switch self {
+                case .comparison:
+                    result = try MapComparison.inspect(plan: review?.comparison, reply: reply, session: &session)
                 case .offline:
                     result = try OfflineReview.inspect(session)
                 case .refresh:
