@@ -185,6 +185,7 @@ final class AgentChatModel {
     private(set) var loadingHistory = false
     private(set) var selectedCapabilityScopeName: String?
     private(set) var retainedConstraints = false
+    private(set) var toolReview: GuidedMapTool?
     private(set) var imageReview: AgentImageReview?
     private(set) var spatialReview: SpatialReview?
     private var spatialSelection = false
@@ -1281,6 +1282,13 @@ extension AgentChatModel {
         return WorkflowData.Request(human) == nil
     }
 
+    func canReviewTool(_ review: GuidedMapTool, document: MapDocument) -> Bool {
+        canResume && !retainedConstraints && fullCapabilityScope && backend.capabilityScope.isFull &&
+            backend.incarnation == boundIncarnation && backend.documentID == boundDocumentID &&
+            review.id == currentRunID && toolReview == review && document.activeChat === self &&
+            document.engine.revision() == review.revision && !document.isLocked
+    }
+
     func canReviewImage(_ review: AgentImageReview) -> Bool {
         canResume && !retainedConstraints && fullCapabilityScope && backend.capabilityScope.isFull &&
             backend.incarnation == boundIncarnation && backend.documentID == boundDocumentID &&
@@ -1307,6 +1315,7 @@ extension AgentChatModel {
     }
 
     private func clearWorkflow() {
+        toolReview = nil
         imageReview = nil
         projectionReview = nil
         importReview = nil
@@ -1343,6 +1352,10 @@ extension AgentChatModel {
             if !transitioning, fullCapabilityScope, !retainedConstraints,
                proposalRequests[runID]?.human == summary.goal, let request = ProjectionAdvice(summary: summary, run: runID) {
                 projectionReview = AgentProjectionReview(request)
+            }
+            if !transitioning, fullCapabilityScope, !retainedConstraints,
+               proposalRequests[runID]?.human == summary.goal, let request = GuidedMapTool(summary: summary, run: runID) {
+                toolReview = request
             }
             if !transitioning, fullCapabilityScope, !retainedConstraints,
                proposalRequests[runID]?.human == summary.goal, let request = GuidedMapExport(summary: summary, run: runID) {

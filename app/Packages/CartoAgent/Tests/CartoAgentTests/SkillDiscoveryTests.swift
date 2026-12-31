@@ -5,6 +5,12 @@ import Testing
 @testable import CartoAgent
 
 struct SkillDiscoveryTests {
+    @Test func aLayoutScaleDoesNotRequestAScaleRepresentation() {
+        #expect(SkillDiscovery.choose("Set Main rotation to 30 degrees, keeping its center and scale.") == .none)
+        let goal = "Add a map frame called Main at (36,180) pt sized 360 by 240 pt, centered at (0,0), clipped to the frame, scale 1:250000."
+        #expect(SkillDiscovery.choose(goal) == .none)
+    }
+
     @Test func shippedExamplesSeparatePositiveAndContrastingRequests() {
         for entry in SkillCatalog.entries {
             for example in entry.positiveRequests {

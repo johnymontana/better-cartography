@@ -61,6 +61,7 @@ public struct ToolBridge: Sendable {
                (id == "export" && GuidedMapExport.intent(trustedGoal) != nil) {
                 turn.requireInspectionOnly()
             }
+            if skillState.pendingID == id, GuidedMapTool.Kind(rawValue: id) != nil { turn.requireInspectionOnly() }
             if skillState.pendingID == id, GuidedImport.Kind(rawValue: id) != nil { turn.requireImportReview() }
         case .clarify: skillState.clarify()
         case .none, .direct: break

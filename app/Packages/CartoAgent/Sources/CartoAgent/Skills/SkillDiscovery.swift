@@ -76,6 +76,7 @@ enum SkillDiscovery {
         var words = tokens(text)
         guard !words.isEmpty else { return .none }
         func contains(_ phrases: [String]) -> Bool { phrases.contains { text.contains($0) } }
+        if let tool = GuidedMapTool.intent(text) { return .playbook(tool.rawValue) }
         if let intake = GuidedImport.intent(text) { return .playbook(intake.rawValue) }
         if ThematicGoal.circleIntent(text) { return .playbook("proportional-symbols") }
         if text.hasPrefix("reproject "), words.contains("epsg") { return .direct }
@@ -125,8 +126,10 @@ enum SkillDiscovery {
         let roles = Set(focus.map(\.rawValue))
         var best = 0
         var result = Choice.none
+        // Guided tools require their own intent check before the native
+        // handoff. A map frame's scale alone never requests new geometry.
         for item in index where item.entry.id != "catalog-plans" && MapCheck(rawValue: item.entry.id) == nil
-            && !SpatialAnalysis.skills.contains(item.entry.id)
+            && GuidedMapTool.Kind(rawValue: item.entry.id) == nil && !SpatialAnalysis.skills.contains(item.entry.id)
             && ![PageArrangement.skill, PageTypography.skill, "thematic-fill", "proportional-symbols", "join-attributes", "label-review"].contains(item.entry.id)
             && GuidedImport.Kind(rawValue: item.entry.id) == nil && PageComposition.Workflow(rawValue: item.entry.id) == nil {
             // Strong anchors cover synonyms absent from a short example.

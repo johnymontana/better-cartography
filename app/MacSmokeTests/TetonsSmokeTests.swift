@@ -493,6 +493,7 @@ struct Journey {
         // Wait for the resized terrain preview before allocating export tiles.
         try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
         try await reviewBrief(reopened)
+        try await reviewScaleRepresentations()
         try await reviewImageExport()
         try await reviewDisplayProjection()
         try await reviewLocalIntake()
@@ -1466,6 +1467,90 @@ struct Journey {
         try await Task.sleep(for: .milliseconds(350))
         try capture(window, "terrain-intake-result")
         try log("Reviewed an elevation GeoTIFF in feet and verified the managed grid and source.")
+    }
+
+    func prepareMapTool(_ document: MapDocument, goal: String, skill: String) async throws -> (AgentChatModel, NSWindow, GuidedMapTool) {
+        let (chat, window) = try await prepareReview(document, goal: goal, script: [
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: JSONValue.object(["id": .string(skill)]).jsonText)]),
+            .init(steps: [.toolCall(name: "switch_phase", argumentsJSON: #"{"phase":"document_data","reason":"layer.tree.list"}"#)]),
+            .init(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
+            .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"I checked the layer list. Review the inputs and preview before applying.","outcome":"done"}"#)])
+        ])
+        let request = try XCTUnwrap(chat.toolReview, chat.unavailable ?? chat.activity)
+        XCTAssertEqual(request.kind.rawValue, skill)
+        return (chat, window, request)
+    }
+
+    func reviewScaleRepresentations() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        // The frozen CSV contains WKT in the manifest's EPSG:3857 grid.
+        // Give the vector reader the declared CRS and unchanged coordinates.
+        let source = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../testdata/m5.5/shared-seam.csv").standardized
+        let rows = try String(contentsOf: source, encoding: .utf8).split(whereSeparator: \.isNewline).dropFirst()
+        let features: [JSONValue] = try rows.map { row in
+            let columns = row.split(separator: ",", maxSplits: 1)
+            let ring = try columns[1].dropFirst(#""POLYGON (("#.count).dropLast(3).split(separator: ",").map { pair in
+                let coordinates = try pair.split(separator: " ").map { try XCTUnwrap(Int64($0)) }
+                return JSONValue.array(coordinates.map(JSONValue.integer))
+            }
+            return .object(["type": .string("Feature"), "properties": .object(["area_id": .string(String(columns[0]))]),
+                "geometry": .object(["type": .string("Polygon"), "coordinates": .array([.array(ring)])])])
+        }
+        let input = JSONValue.object(["type": .string("FeatureCollection"), "features": .array(features),
+            "crs": .object(["type": .string("name"), "properties": .object(["name": .string("urn:ogc:def:crs:EPSG::3857")])])])
+        let file = root.appending(path: "Coverage.geojson")
+        try Data(input.jsonText.utf8).write(to: file)
+        document.importFile(at: file)
+        let id = try XCTUnwrap(document.engine.listLayers().first?.id)
+        XCTAssertEqual(try document.engine.describeLayer(layerId: id).crs, "EPSG:3857")
+        document.state.selectedLayerIDs = [id]
+        let (chat, window, request) = try await prepareMapTool(document, goal: "Create an overview using 0.3 mm at 1:10,000", skill: "scale-representation")
+        let model = try XCTUnwrap(document.reviewCoverage(request, chat: chat))
+        try await wait("Coverage inspection") { model.info != nil || model.message != nil }
+        let plan = try XCTUnwrap(model.plan)
+        let field = try XCTUnwrap(model.fields.first { $0 == "area_id" }, model.message ?? "No stable field")
+        model.settings.keyColumn = field
+        model.printedWidth = "254"
+        for overview in [false, true] {
+            model.settings = plan.draft(overview: overview, keeping: model.settings)
+            let revision = document.engine.revision()
+            await model.preview()?.value
+            let review = try XCTUnwrap(model.review, model.message ?? "Coverage preview failed")
+            XCTAssertEqual(review.counts.sourceVertices, 18)
+            XCTAssertEqual(review.counts.resultVertices, overview ? 10 : 18)
+            XCTAssertEqual(review.groundMetres, overview ? 3 : 0.03, accuracy: 0.0001)
+            XCTAssertEqual(review.after.paths.count, 2)
+            XCTAssertEqual(document.engine.revision(), revision)
+            try await Task.sleep(for: .milliseconds(350))
+            try capture(try XCTUnwrap(window.attachedSheet), overview ? "coverage-overview" : "coverage-detail")
+            XCTAssertTrue(model.apply())
+            try await wait("Coverage reload") { model.info != nil && !model.request.isLoading }
+            XCTAssertEqual(document.engine.revision(), revision + 1)
+        }
+        XCTAssertEqual(model.info?.variants.count, 2)
+        model.settings.protectedKeys = ["west"]
+        await model.preview()?.value
+        XCTAssertEqual(model.review?.counts.changed, 0)
+        model.discard()
+        model.settings.minScale = 4999
+        await model.preview()?.value
+        XCTAssertNil(model.review)
+        XCTAssertFalse(model.apply())
+        model.host?.dismiss(nil)
+
+        let export = DataExportModel(document: document)
+        await export.load().value
+        export.draft.format = "csv"
+        await export.preview()?.value
+        export.accepted = true
+        let output = root.appending(path: "Authoritative.csv")
+        await export.export(to: output, replace: false)?.value
+        await export.publication?.value
+        XCTAssertEqual(export.output, output, export.message ?? "Geographic export missing")
+        let wkt = try String(contentsOf: output, encoding: .utf8)
+        XCTAssertTrue(wkt.contains("west") && wkt.contains("east") && wkt.contains("11 2") && wkt.contains("9 4"))
+        try log("Compared 18 and 10 coverage vertices, protected the west seam and verified original geographic export.")
     }
 
     func reviewImageExport() async throws {

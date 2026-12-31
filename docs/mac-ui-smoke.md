@@ -96,6 +96,9 @@ Run this separately from other Xcode builds in the same worktree.
   terrain layer removed. Capture `visitor-plan.png` and
   `visitor-plan-needs-elevation.png`. Verify that only the copy needs
   elevation and that neither plan edits the document.
+- Ask for an overview at 0.3 mm and 1∶10,000 on the projected shared seam.
+  Compare `coverage-detail.png` and `coverage-overview.png`, verify 18 and 10
+  vertices, protect west, reject an overlap and export the original coordinates.
 - Zoom a disposable sample and ask to save the visible view as an 800 × 1000
   PNG. Capture `visible-map-export.png`. Cancel and deny replacement first,
   then approve the visible and all-data jobs. Compare both images, relief
