@@ -40,6 +40,56 @@
     "scope": "full"
   },
   {
+    "id": "measure-feature",
+    "purpose": "Report a selected feature's horizontal length, perimeter or area in ground units, or review a measured copy.",
+    "positiveRequests": ["How long is this in miles?", "What is the area of this parcel in hectares?", "Create a layer with length fields for the selected trails"],
+    "contrastingRequests": ["How many trails are shown?", "Zoom to this parcel", "Show land within 500 metres of this trail"],
+    "inputRoles": ["selected-feature", "vector-layer"],
+    "outputRoles": ["horizontal-measurement", "measured-copy"],
+    "inspectionTools": ["host.selection.get", "projection.measurement_policy.get", "projection.measurement.get", "layer.tree.list", "data.layer.describe", "data.projection.describe", "data.derived.describe", "data.derived.preview"],
+    "scope": "full"
+  },
+  {
+    "id": "geometry-check",
+    "purpose": "Inspect invalid geometry by stable key, distinguish shared edge problems and review a repaired copy.",
+    "positiveRequests": ["Why do these parcels overlap?", "Check these polygons for gaps", "Repair invalid geometry in a copy"],
+    "contrastingRequests": ["Move labels that overlap", "Merge the parcel layers", "Measure this polygon"],
+    "inputRoles": ["vector-layer", "stable-key"],
+    "outputRoles": ["geometry-diagnostics", "repair-review"],
+    "inspectionTools": ["host.selection.get", "layer.tree.list", "data.layer.describe", "data.geometry.check", "data.derived.describe", "data.derived.preview"],
+    "scope": "full"
+  },
+  {
+    "id": "study-area-overlay",
+    "purpose": "Cut geometry with a combined polygon mask, subtract a mask or retain attributes for each matching pair.",
+    "positiveRequests": ["Keep trail segments in parks", "Also keep each park’s name", "Subtract the mask from my routes"],
+    "contrastingRequests": ["Keep whole trails that touch a park", "Zoom to the park", "Clip the map frame"],
+    "inputRoles": ["vector-layer", "polygon-mask"],
+    "outputRoles": ["overlay-review"],
+    "inspectionTools": ["host.selection.get", "layer.tree.list", "data.layer.describe", "data.projection.describe", "data.derived.describe", "data.derived.preview"],
+    "scope": "full"
+  },
+  {
+    "id": "aggregate-regions",
+    "purpose": "Append compatible vector layers or dissolve internal boundaries by grouping fields and summarizing members.",
+    "positiveRequests": ["Combine these counties into their regions", "Append two county layers", "Dissolve the parcels by district"],
+    "contrastingRequests": ["Join my table to counties", "List the regions", "Check for gaps between polygons"],
+    "inputRoles": ["vector-layer", "stable-key"],
+    "outputRoles": ["merged-layer", "dissolved-regions"],
+    "inspectionTools": ["host.selection.get", "layer.tree.list", "data.layer.describe", "data.projection.describe", "data.derived.describe", "data.derived.preview"],
+    "scope": "full"
+  },
+  {
+    "id": "distance-buffer",
+    "purpose": "Review a buffer polygon within a ground distance of selected features or a dissolved corridor along trails.",
+    "positiveRequests": ["Show the land within 500 metres of this trail", "Buffer each route by the radius field", "Draw a corridor along the road"],
+    "contrastingRequests": ["Find data within 500 metres of this trail", "How long is this trail?", "Which site is closest to this road?"],
+    "inputRoles": ["vector-layer", "selected-feature"],
+    "outputRoles": ["buffer-review"],
+    "inspectionTools": ["host.selection.get", "layer.tree.list", "data.layer.describe", "table.page.query", "data.projection.describe", "data.derived.describe", "data.derived.preview"],
+    "scope": "full"
+  },
+  {
     "id": "map-diagnostics",
     "purpose": "Explain a missing layer using the live view, parent visibility, scale, source coverage and rendering evidence.",
     "positiveRequests": ["Where did the rivers go?", "Why is this layer missing?", "Why are my trails invisible?"],
@@ -87,46 +137,6 @@
     "inputRoles": ["vector-layer", "coverage-key", "print-scale"],
     "outputRoles": ["scale-variant"],
     "inspectionTools": ["layer.tree.list", "data.layer.describe", "data.coverage.get"],
-    "scope": "full"
-  },
-  {
-    "id": "measure-feature",
-    "purpose": "Report a selected feature's horizontal length, perimeter or area in ground units, or review a measured copy.",
-    "positiveRequests": ["How long is this in miles?", "What is the area of this parcel in hectares?", "Create a layer with length fields for the selected trails"],
-    "contrastingRequests": ["How many trails are shown?", "Zoom to this parcel", "Show land within 500 metres of this trail"],
-    "inputRoles": ["selected-feature", "vector-layer"],
-    "outputRoles": ["horizontal-measurement", "measured-copy"],
-    "inspectionTools": ["host.selection.get", "projection.measurement_policy.get", "projection.measurement.get", "layer.tree.list", "data.layer.describe", "data.projection.describe", "data.derived.describe", "data.derived.preview"],
-    "scope": "full"
-  },
-  {
-    "id": "geometry-check",
-    "purpose": "Inspect invalid geometry by stable key, distinguish shared edge problems and review a repaired copy.",
-    "positiveRequests": ["Why do these parcels overlap?", "Check these polygons for gaps", "Repair invalid geometry in a copy"],
-    "contrastingRequests": ["Move labels that overlap", "Merge the parcel layers", "Measure this polygon"],
-    "inputRoles": ["vector-layer", "stable-key"],
-    "outputRoles": ["geometry-diagnostics", "repair-review"],
-    "inspectionTools": ["host.selection.get", "layer.tree.list", "data.layer.describe", "data.geometry.check", "data.derived.describe", "data.derived.preview"],
-    "scope": "full"
-  },
-  {
-    "id": "study-area-overlay",
-    "purpose": "Cut geometry with a combined polygon mask, subtract a mask or retain attributes for each matching pair.",
-    "positiveRequests": ["Keep trail segments in parks", "Also keep each park’s name", "Subtract the mask from my routes"],
-    "contrastingRequests": ["Keep whole trails that touch a park", "Zoom to the park", "Clip the map frame"],
-    "inputRoles": ["vector-layer", "polygon-mask"],
-    "outputRoles": ["overlay-review"],
-    "inspectionTools": ["host.selection.get", "layer.tree.list", "data.layer.describe", "data.projection.describe", "data.derived.describe", "data.derived.preview"],
-    "scope": "full"
-  },
-  {
-    "id": "aggregate-regions",
-    "purpose": "Append compatible vector layers or dissolve internal boundaries by grouping fields and summarizing members.",
-    "positiveRequests": ["Combine these counties into their regions", "Append two county layers", "Dissolve the parcels by district"],
-    "contrastingRequests": ["Join my table to counties", "List the regions", "Check for gaps between polygons"],
-    "inputRoles": ["vector-layer", "stable-key"],
-    "outputRoles": ["merged-layer", "dissolved-regions"],
-    "inspectionTools": ["host.selection.get", "layer.tree.list", "data.layer.describe", "data.projection.describe", "data.derived.describe", "data.derived.preview"],
     "scope": "full"
   },
   {

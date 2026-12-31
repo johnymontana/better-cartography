@@ -30,6 +30,10 @@
       "sha256": "af9ff47512bf08c7341131acc460e7441ad0deb8ecf78b19af35005d39d1a2fc"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/distance-buffer.md",
+      "sha256": "8c4b7bb7582feb0ff88b62ae963f5c9c2ea66b131fc7d5c3512996766c2952cb"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/export.md",
       "sha256": "18a9e7fe8132b556ed8eb274a06ac5397ad824f0f21be8bd9f95c81f1fe4d810"
     },
