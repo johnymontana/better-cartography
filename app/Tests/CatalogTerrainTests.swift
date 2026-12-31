@@ -16,6 +16,10 @@ struct CatalogTerrainTests {
         let comparison = try request.compare(using: engine)
         #expect(comparison.maxDownloadBytes == 33_554_432)
         #expect(comparison.choices.map(\.datasetId) == ["copernicus.glo-30", "copernicus.glo-90", "aws.terrain-tiles"])
+        let inputs = WorkflowData(requested: [.elevation], revision: revision, area: area, crs: "EPSG:4326")
+        #expect(comparison.choices.allSatisfy { inputs.needs($0.datasetId) })
+        #expect(inputs.needs("usgs.3dep-1as"))
+        #expect(!inputs.needs("stac.sentinel-2-l2a-01fccd95"))
         #expect(comparison.recommendedDatasetId == "copernicus.glo-30")
         #expect(comparison.choices.prefix(2).allSatisfy {
             $0.eligible && $0.surface == "dsm" && $0.verticalReference == "EGM2008" && $0.tiles == 1
@@ -30,6 +34,29 @@ struct CatalogTerrainTests {
         request.area = .typedBounds(bounds: .init(west: 130, south: 65.02, east: -179.98, north: 65.03))
         #expect(throws: (any Error).self) { try request.compare(using: engine) }
         #expect(engine.revision() == revision && engine.jobList().isEmpty)
+    }
+
+    @Test func surveyElevationRequiresCompleteCoverageOfTheRequestedArea() throws {
+        let reference = try CatalogJSON.decode(CatalogLayerSourceReport.self, from: LayerSourceTextTests.reportJSON).snapshot
+        let area = reference.requestedArea
+        let inputs = WorkflowData(requested: [.elevation], revision: area.frozenAtRevision, area: area.kind, crs: area.sourceCrs)
+        #expect(!inputs.needs("natural-earth.ne_50m_shaded_relief"))
+        #expect(!inputs.needs("gebco.2026-surface-tid"))
+        for datasetID in [CatalogSeamlessTile.dataset] {
+            var source = reference
+            source.datasetId = datasetID
+            #expect(inputs.needs(datasetID))
+            #expect(!CatalogTerrainOptions.includes(datasetID))
+            #expect(inputs.accepts(source, role: .elevation))
+            #expect(!inputs.accepts(source, role: .trails))
+            source.completeness = .partial(missing: "Missing survey cells")
+            #expect(!inputs.accepts(source, role: .elevation))
+            source.completeness = .unknown(reason: "Coverage not verified")
+            #expect(!inputs.accepts(source, role: .elevation))
+            source.completeness = .complete
+            source.requestedArea.sourceExtent.minX -= 1
+            #expect(!inputs.accepts(source, role: .elevation))
+        }
     }
 
     @Test func reviewBindsAreaZoomAndBudgetBeforeAdd() async throws {

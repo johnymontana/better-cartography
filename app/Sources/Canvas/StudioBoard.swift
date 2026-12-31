@@ -39,7 +39,7 @@ enum BoardTool: String, CaseIterable, Hashable {
     var hint: String {
         switch self {
         case .pan: "Pan the map (H). Option-click to inspect a feature."
-        case .labels: "Select a name (L, then [ or ]) and press Return for placement. Shift snaps 15°."
+        case .labels: "Find a name (L, then F) or cycle with [ and ]. Return edits placement. Shift snaps 15°."
         case .anchors: "Edit the drawing without moving source geometry (A)"
         }
     }
@@ -181,6 +181,13 @@ struct BoardContext: View {
                 Label("Map", systemImage: "map")
                 chevron
                 Text(layer).fontWeight(.medium).truncationMode(.middle).help(layer)
+            }
+            if board.tool == .labels {
+                Button { board.labels.editor?.findLabel() } label: {
+                    Label("Find Label", systemImage: "text.magnifyingglass")
+                }
+                .fixedSize()
+                .help("Find a visible label by name, layer or feature ID (F)")
             }
             if board.tool == .pan, let selected = inspection.selection {
                 Text("\(selected.ids.count) selected").monospacedDigit().foregroundStyle(.secondary)

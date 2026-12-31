@@ -57,6 +57,14 @@ struct LayoutProofTests {
         #expect(reopened.proof.problem != nil)
         #expect(reopened.proof.cube == nil)
         #expect(reopened.proof.name == nil)
+        reopened.proof.change(\.profile, to: proof.settings.profile)
+        #expect(reopened.proof.cube == proof.cube)
+        reopened.proof.change(\.enabled, to: false)
+        let again = MapDocument()
+        defer { again.close() }
+        try again.read(from: url, ofType: type)
+        #expect(!again.proof.settings.enabled && again.proof.cube == nil)
+        #expect(try await exportPNG(again.engine, to: root.appendingPathComponent("reopened.png")) == first)
     }
 
     @Test func onlyProofedFramesCompositeThePaperAndChangingProofRedraws() throws {
@@ -66,7 +74,7 @@ struct LayoutProofTests {
             doc.close()
         }
         let model = LayoutWorkspaceModel(document: doc)
-        _ = try #require(model.addPage(.a4, landscape: false))
+        let page = try #require(model.addPage(.a4, landscape: false))
         let device = try #require(MTLCreateSystemDefaultDevice())
         let queue = try #require(device.makeCommandQueue())
         let renderer = LayoutPageRenderer(engine: doc.engine, queue: queue)
@@ -99,5 +107,43 @@ struct LayoutProofTests {
         #expect(paper[3] == 0)
         doc.proof.change(\.enabled, to: false)
         #expect(try pixels() == original)
+
+        // Keep an asymmetric heading and a process ink key registered to
+        // the same off-center paper before and after the Metal/CI pass.
+        let added = doc.performEngineEdit("Registration marks") { engine in
+            _ = try engine.artAddRect(pageId: page.id,
+                specJson: ##"{"name":"Heading","at_pt":[50,60],"size_pt":[410,46],"fill":"#102128"}"##)
+            _ = try engine.artAddRect(pageId: page.id,
+                specJson: ##"{"name":"Key","at_pt":[50,730],"size_pt":[180,50],"fill":"#EF5F2A"}"##)
+            return true
+        }
+        try #require(added)
+        let view = CGSize(width: 320, height: 320)
+        model.pasteboard = LayoutPasteboard(zoom: 0.25, pan: CGSize(width: 0, height: 32))
+        let placement = try #require(model.pasteboard.geometry(page, in: view))
+        let top = Int(placement.trim.minY + 20)
+        let bottom = Int(placement.trim.minY + 189)
+        func sample(_ image: Data, _ y: Int) -> [UInt8] {
+            let start = (y * 320 + 110) * 4
+            return Array(image[start..<start + 4])
+        }
+        let before = try pixels()
+        doc.proof.change(\.enabled, to: true)
+        doc.proof.change(\.paper, to: true)
+        let after = try pixels()
+        // Paper white maps exactly to the last node of the engine cube.
+        let cube = try #require(doc.proof.cube)
+        let paperPixel = sample(after, bottom + 10)
+        for channel in 0..<3 {
+            let output = cube.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: cube.count - 16 + channel * 4, as: Float.self) }
+            #expect(abs(Double(paperPixel[2-channel]) - Double(output)*255) <= 2)
+        }
+        for image in [before, after] {
+            let title = sample(image, top), key = sample(image, bottom)
+            #expect(title[2] < 100 && title[3] == 255, "Heading \(title)")
+            #expect(key[2] > key[0] && key[3] == 255, "Key \(key)")
+        }
+        #expect(sample(after, top - 33)[3] == 0)
+        #expect(sample(after, bottom + 10)[3] == 255)
     }
 }

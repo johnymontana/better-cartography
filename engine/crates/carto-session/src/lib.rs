@@ -12158,7 +12158,7 @@ pub use label_visual::{
 mod proposal;
 pub use proposal::{
     CompletedProposalBegin, CompletedProposalPreview, CompletedProposalRetry, PROPOSAL_STEP_ROWS,
-    ProposalBeginInvocation, ProposalChangeRow, ProposalError, ProposalPreview,
+    PageDetail, ProposalBeginInvocation, ProposalChangeRow, ProposalError, ProposalPreview,
     ProposalPreviewInvocation, ProposalPreviewOptions, ProposalRecord, ProposalRetryInvocation,
     ProposalRetrySpec, ProposalRowRevertSpec, ProposalRowRevertState, ProposalSession,
     ProposalSpec, ProposalState, ProposalStatus, ProposalValidity,
@@ -12282,8 +12282,11 @@ mod export_presets;
 pub use export_presets::{PdfxReport, PdfxRequest, PdfxStandard};
 // The Layout canvas draws a page's display list (#843).
 mod page_canvas;
+pub use carto_render::separations::Region as PlateRegion;
 pub use carto_render::separations::Separations;
-pub use page_canvas::{MAX_PAGE_CANVAS_ZOOM, PageScene, PlateCanvas, SeparationJob};
+pub use page_canvas::{
+    MAX_PAGE_CANVAS_ZOOM, PageScene, PlateCanvas, PrintPageCapture, SeparationJob,
+};
 // Frame overrides and the locator frame (#859).
 pub use art::{ADD_LOCATOR_FRAME, FrameOverrideRow, FrameOverrides};
 // Graticules and projected grids of a map frame (#872).

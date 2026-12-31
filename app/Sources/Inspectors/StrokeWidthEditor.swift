@@ -27,6 +27,85 @@ final class StrokeWidthReview: Identifiable {
         }
     }
 
+    /// Only keep intent and provenance. A parked edit owns no engine plan
+    /// and no document. A new review has to resolve it against the live map.
+    struct Draft: Identifiable {
+        let id = UUID()
+        let incarnation: String
+        let layer: String
+        let generation: Int
+        var lostTarget = false
+        let style: StyleRules
+        let rule, pass: Int
+        let input: Input
+        let matched, total: Int64
+        let expression: String
+
+        static func hasSingleStroke(_ style: StyleRules, rule: Int) -> Bool {
+            style.rules.indices.contains(rule) && style.rules[rule].layers.filter {
+                if case .stroke = $0 { true } else { false }
+            }.count == 1
+        }
+
+        // Restrict replay to the same unambiguous stroke. Only its ink
+        // can change without making the saved width request a conflict.
+        func width(in current: StyleRules) -> NumberValue? {
+            guard style.rules.indices.contains(rule), current.rules.indices.contains(rule),
+                  style.rules[rule].layers.indices.contains(pass), current.rules[rule].layers.indices.contains(pass),
+                  case let .stroke(old) = style.rules[rule].layers[pass],
+                  case var .stroke(now) = current.rules[rule].layers[pass],
+                  Self.hasSingleStroke(current, rule: rule)
+            else { return nil }
+            var check = current
+            now.color = old.color
+            check.rules[rule].layers[pass] = .stroke(stroke: now)
+            return check == style ? old.width : nil
+        }
+
+        @MainActor
+        func unavailable(in state: DocumentState) -> String? {
+            if lostTarget || !state.layers.contains(where: { $0.id == layer }) {
+                return "The original layer was removed. Discard this draft and select a new target."
+            }
+            if generation != state.sourceGeneration {
+                return "Source data changed. Discard this draft and check the intended features again."
+            }
+            return nil
+        }
+
+        @MainActor
+        func resume(in document: MapDocument, current: StyleRules, name: String) -> StrokeWidthReview? {
+            let owner = document.engine.documentLifecycleControl()
+            guard !owner.isClosed(), owner.incarnationId() == incarnation,
+                  let live = document.state.parkedWidth, live.id == id, live.unavailable(in: document.state) == nil,
+                  document.state.selectedLayerID == layer,
+                  !document.state.isLocked(layer), let width = width(in: current) else { return nil }
+            let review = StrokeWidthReview(document: document, layerID: layer, layerName: name,
+                                           style: current, rule: rule, pass: pass, width: width)
+            review.input = input
+            review.source = self
+            return review
+        }
+    }
+
+    private(set) var source: Draft?
+    private var retired = false
+    private let generation: Int
+
+    var canPark: Bool {
+        source == nil && input.scope == .name && !unchanged && preview != nil &&
+        document.state.parkedWidth == nil && Draft.hasSingleStroke(style, rule: rule)
+    }
+
+    func park() -> Bool {
+        guard canPark, let preview else { return false }
+        document.state.parkedWidth = Draft(incarnation: history.incarnationId(), layer: layerID, generation: generation, style: style,
+            rule: rule, pass: pass, input: input, matched: preview.matched, total: preview.total, expression: preview.expression)
+        retired = true
+        result = nil
+        return true
+    }
+
     private let document: MapDocument
     private let history: DocumentLifecycleControl
     private let revision: UInt64
@@ -49,6 +128,7 @@ final class StrokeWidthReview: Identifiable {
     init(document: MapDocument, layerID: String, layerName: String, style: StyleRules,
          rule: Int, pass: Int, width: NumberValue) {
         self.document = document
+        generation = document.state.sourceGeneration
         self.layerID = layerID
         self.layerName = layerName
         self.style = style
@@ -79,6 +159,12 @@ final class StrokeWidthReview: Identifiable {
 
     private var changed: Bool {
         let state = document.state
+        if retired || generation != state.sourceGeneration { return true }
+        if history.isClosed() || history.incarnationId() != document.engine.documentLifecycleControl().incarnationId() { return true }
+        if let source {
+            guard let live = state.parkedWidth, live.id == source.id, live.unavailable(in: state) == nil,
+                  source.input == input else { return true }
+        }
         return state.selectedLayerID != layerID || state.isLocked(layerID) || state.revision != revision ||
             (input.scope == .selection && selected != Self.confirmed(document, layerID))
     }
@@ -117,8 +203,14 @@ final class StrokeWidthReview: Identifiable {
                                                   pass: UInt32(pass), target: target, width: points)
             }.value
             guard !Task.isCancelled, request == input else { return }
-            if let response { result = (request, response) }
-            else { failure = (request, "The rule changed. Reopen Scope Width to review it.") }
+            if let response {
+                if let source, response.matched != source.matched || response.total != source.total ||
+                    !response.expression.utf8.elementsEqual(source.expression.utf8) {
+                    failure = (request, "The features or expression changed. Discard this draft and review a new scope.")
+                    return
+                }
+                result = (request, response)
+            } else { failure = (request, "The rule changed. Reopen Scope Width to review it.") }
         } catch {
             guard !Task.isCancelled, request == input else { return }
             failure = (request, tableErrorMessage(error))
@@ -135,6 +227,7 @@ final class StrokeWidthReview: Identifiable {
                 try engine.applyStrokeWidthNative(admission: admission, reviewed: preview.reviewed)
             }
         if !ok && failure == nil { failure = (input, "The stroke is unchanged.") }
+        if ok, let source, document.state.parkedWidth?.id == source.id { document.state.parkedWidth = nil }
         return ok
     }
 }
@@ -164,12 +257,17 @@ struct StrokeWidthEditor: View {
                 Text("\(review.layerName)   ·   Rule \(review.rule + 1)   ·   Pass \(review.pass + 1)   ·   \(review.currentWidth)")
                     .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
-            Picker("Apply to", selection: $review.input.scope) {
-                Text("Whole Layer").tag(StrokeWidthReview.Scope.layer)
-                Text("By Name").tag(StrokeWidthReview.Scope.name)
-                Text("Selected (\(review.selected.count))").tag(StrokeWidthReview.Scope.selection)
-            }.pickerStyle(.segmented).labelsHidden()
-            if review.input.scope == .name {
+            if let source = review.source {
+                Label("Parked width · Review with the current ink", systemImage: "arrow.clockwise")
+                Text("Exact name · \(source.input.name)").textSelection(.enabled)
+            } else {
+                Picker("Apply to", selection: $review.input.scope) {
+                    Text("Whole Layer").tag(StrokeWidthReview.Scope.layer)
+                    Text("By Name").tag(StrokeWidthReview.Scope.name)
+                    Text("Selected (\(review.selected.count))").tag(StrokeWidthReview.Scope.selection)
+                }.pickerStyle(.segmented).labelsHidden()
+            }
+            if review.source == nil && review.input.scope == .name {
                 HStack {
                     Text("Exact name").frame(width: 78, alignment: .leading)
                     TextField("Exact name", text: $review.input.name).textFieldStyle(.roundedBorder)
@@ -178,7 +276,7 @@ struct StrokeWidthEditor: View {
             HStack {
                 Text("New width").frame(width: 78, alignment: .leading)
                 TextField("New width", text: $review.input.width).textFieldStyle(.roundedBorder)
-                    .frame(width: 84).focused($editingWidth)
+                    .frame(width: 84).focused($editingWidth).disabled(review.source != nil)
                 Text("pt").foregroundStyle(.secondary)
                 Spacer()
                 if let preview = review.preview {
@@ -205,13 +303,18 @@ struct StrokeWidthEditor: View {
                 .foregroundStyle(.secondary).font(.callout).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
+                if review.source == nil && review.input.scope == .name {
+                    Button("Park Width") { if review.park() { close() } }
+                        .disabled(!review.canPark)
+                        .help("Keep one named width for a single stroke in this map until you close the document.")
+                }
                 Button("Cancel", action: close).keyboardShortcut(.cancelAction)
                 Button("Apply Width") { if review.apply() { close() } }
                     .keyboardShortcut(.defaultAction).disabled(review.preview == nil || review.unchanged)
             }
         }
         .padding(20).frame(width: 462)
-        .onAppear { editingWidth = true }
+        .onAppear { editingWidth = review.source == nil }
         .task(id: review.input) { await review.check() }
     }
 }
