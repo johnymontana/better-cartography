@@ -142,10 +142,9 @@ Keep projects, output folders and the recipient file private.
 
 **Owner decision on 2026-12-31 — revise.** Develop the preview with Metal
 compute and retain the CPU reference. Keep the fixed-function path out of
-production until it meets the same depth and coverage checks. Budget
-3–5 engineering days for integration of shading, memory accounting,
-fences, cancellation and GPU loss, then 2–3 days for the named hardware
-matrix once both Macs are available. Allow another 3–5 days for a
+production until it meets the same depth and coverage checks. Retain the
+banded double-precision CPU plate as the publication reference. Allow
+3–5 engineering days for a
 streaming writer feasibility trial at publication detail. These estimates
 exclude the production formats, print qualification and practitioner study.
 
@@ -154,7 +153,10 @@ For large pages, measure source windows and stream bands to a job-owned
 spool. Charge temporary disk space before writing, preserve one exclusive
 commit, and retire GPU resources after the last fence. Require recovery
 after interruption and repeat the pressure, stale-input and Stop tests.
-Reconsider production only after the M2 Air 16 GB and named 24 GB release
-runs at 1920 × 1080 with four anchors, cold and warm starts, inference
-idle and active, peak memory and disk measurements, and owner review.
-Neither named machine was available in this trial.
+
+**Scope update on 2026-12-31.** The owner selected this M4 Max as the
+sole validation machine for the scenes milestone. Omit the planned M2
+Air 16 GB and 24 GB runs. Neither was tested. These results apply to this
+host alone. Keep cold and warm measurements, four-anchor HD navigation,
+inference contention, native presentation, peak memory, disk and recovery
+in the quality plan. Release qualification outside this milestone is unchanged.

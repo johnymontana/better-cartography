@@ -1,7 +1,9 @@
-//! Bounded 3D preview presentation. The CPU compiler resolves one physical
-//! depth and primitive per sample before the existing image IR reaches Skia.
+//! Bounded terrain preview. Compute and reference compilers both produce an
+//! image and its matching physical pick map before presentation through the IR.
 //! No map cache entry, page or final-quality raster is constructed here.
 mod admission;
+#[cfg(any(test, feature = "offscreen"))]
+mod compute;
 use crate::RenderError;
 use carto_core::scene_mesh::features::FeatureOverlay;
 pub use carto_core::scene_mesh::{SceneCamera, SceneHit, SurfaceGrid};
@@ -19,7 +21,8 @@ pub struct ScenePreview {
     solution: ResolvedSurface,
     pixels: ImagePixels,
     warning: Option<String>,
-    /// Conservative admission charge, distinct from measured process RSS.
+    /// Frame and successful solver budget. Excludes presentation cache,
+    /// submission reservations, discarded attempts and opaque driver memory.
     pub reserved_bytes: u64,
     /// Mesh solve through presentation and readback, excluding source I/O.
     pub render_micros: u64,
@@ -29,6 +32,12 @@ pub struct ScenePreview {
 impl ScenePreview {
     pub fn pick(&self, x: u32, y: u32) -> Option<SceneHit> {
         self.solution.pick(x, y)
+    }
+    pub fn width(&self) -> u32 {
+        self.solution.dimensions()[0]
+    }
+    pub fn height(&self) -> u32 {
+        self.solution.dimensions()[1]
     }
     pub fn triangles(&self) -> u32 {
         self.solution.triangles
@@ -43,7 +52,7 @@ impl ScenePreview {
         if self.warning.is_some() {
             "CPU reference"
         } else {
-            "CPU mesh · Metal presentation"
+            "Metal compute"
         }
     }
 }
@@ -86,13 +95,31 @@ pub fn render_preview_features(
         height,
         features,
         cancelled,
-        |list, width, height| {
-            let _fence_slot = admission::GPU
-                .try_take(1)
-                .ok_or_else(|| RenderError::Gpu("Metal preview queue is busy".into()))?;
-            present(list, width, height)
+        |grid, stop| {
+            #[cfg(any(test, feature = "offscreen"))]
+            {
+                compute::solve(grid, camera, width, height, stop)
+            }
+            #[cfg(not(any(test, feature = "offscreen")))]
+            {
+                let _ = (grid, stop);
+                Err(RenderError::Gpu(
+                    "Offscreen Metal is disabled in this build".into(),
+                ))
+            }
         },
     )
+}
+
+fn reserve(bytes: u64) -> Result<carto_terrain::TerrainMemoryReservation, RenderError> {
+    carto_terrain::process_terrain_budget()
+        .and_then(|budget| {
+            budget
+                .control()
+                .with_resource_context(carto_terrain::NativeResourceContext::preview())
+                .reserve_bytes(bytes)
+        })
+        .map_err(|e| RenderError::Build(e.to_string()))
 }
 
 fn render_with(
@@ -102,7 +129,7 @@ fn render_with(
     height: u32,
     features: &[FeatureOverlay],
     cancelled: impl Fn() -> bool,
-    submit: impl FnOnce(&DisplayList, u32, u32) -> Result<Vec<u8>, RenderError>,
+    solve: impl FnOnce(SurfaceGrid<'_>, &dyn Fn() -> bool) -> Result<ResolvedSurface, RenderError>,
 ) -> Result<ScenePreview, RenderError> {
     if cancelled() {
         return Err(RenderError::Build("Scene preview cancelled.".into()));
@@ -117,15 +144,14 @@ fn render_with(
     let retained = admission::FRAMES.try_take(bytes).ok_or_else(|| {
         RenderError::Build("Preview memory is full. Close another preview and retry.".into())
     })?;
-    let reservation = carto_terrain::process_terrain_budget()
-        .and_then(|budget| {
-            budget
-                .control()
-                .with_resource_context(carto_terrain::NativeResourceContext::preview())
-                .reserve_bytes(bytes)
-        })
-        .map_err(|e| RenderError::Build(e.to_string()))?;
-    let owner = Arc::new((reservation, retained));
+    // Keep the pick map (12), RGBA (4) and two bridge copies (8) per
+    // pixel with the frame. The other 24 bytes cover transient work such
+    // as the GPU hit/colour buffers (12) and texture/readback (8) which
+    // must never stay pinned by a previously displayed frame.
+    let transient = u64::from(width * height) * 24;
+    let owner = Arc::new((reserve(bytes - transient)?, retained));
+    let _working = reserve(transient)?;
+    camera.validate().map_err(RenderError::Geometry)?;
     let draped;
     let grid = if features.is_empty() {
         grid
@@ -138,45 +164,74 @@ fn render_with(
             ..grid
         }
     };
-    let mut solution =
-        resolve_surface(grid, camera, width, height, &cancelled).map_err(RenderError::Geometry)?;
-    solution
-        .draw_features(grid, features, &cancelled)
-        .map_err(RenderError::Geometry)?;
-    let reference = ImagePixels::with_terrain_owner(
-        std::mem::take(&mut solution.rgba),
-        owner.clone(),
-        TerrainQuality::Preview,
-    );
-    let list = display_list(width, height, reference.clone());
-    if cancelled() {
-        return Err(RenderError::Build("Scene preview cancelled.".into()));
-    }
-    let result = submit(&list, width, height);
-    if cancelled() {
-        return Err(RenderError::Build("Scene preview cancelled.".into()));
-    }
-    // A pixel altered by presentation could misrepresent the retained
-    // depth/ID solution. Even alpha rounding takes the explicit fallback.
-    let (pixels, warning) = match result {
-        Ok(bytes) if bytes.as_slice() == &*reference => (
-            ImagePixels::with_terrain_owner(bytes, owner, TerrainQuality::Preview),
-            None,
-        ),
-        Ok(_) => (
-            reference,
-            Some("Metal readback differed from the reference. Showing CPU preview.".into()),
-        ),
-        Err(e) => (
-            reference,
-            Some(format!("{e}. Showing CPU preview. Retry to check Metal.")),
-        ),
+    // Only one outstanding command stream. Charge transient buffers separately
+    // so a displayed pick map does not pin bins or GPU scratch for the next view.
+    // The compact face lists and their upload occupy at most 13 MiB.
+    // Allow for offsets, allocation rounding and per-vertex data as well.
+    let scratch = (16 << 20) + u64::from(grid.width * grid.height) * 128;
+    let check = || {
+        if cancelled() {
+            Err(RenderError::Build("Scene preview cancelled.".into()))
+        } else {
+            Ok(())
+        }
+    };
+    let finish = |mut solution: ResolvedSurface| {
+        check()?;
+        solution
+            .draw_features(grid, features, &cancelled)
+            .map_err(RenderError::Geometry)?;
+        let pixels = ImagePixels::with_terrain_owner(
+            std::mem::take(&mut solution.rgba),
+            owner.clone(),
+            TerrainQuality::Preview,
+        );
+        check()?;
+        Ok::<_, RenderError>((solution, pixels))
+    };
+    let attempt = || {
+        let _slot = admission::GPU
+            .try_take(1)
+            .ok_or_else(|| RenderError::Gpu("Metal preview queue is busy".into()))?;
+        let solution = {
+            let _scratch = reserve(scratch)?;
+            solve(grid, &cancelled)?
+        };
+        let (solution, pixels) = finish(solution)?;
+        let list = display_list(width, height, pixels.clone());
+        let presented = present(&list, width, height)?;
+        check()?;
+        if presented.as_slice() != &*pixels {
+            return Err(RenderError::Gpu(
+                "Metal presentation changed the resolved pixels".into(),
+            ));
+        }
+        Ok((solution, pixels))
+    };
+    let (solution, pixels, warning, reserved_bytes) = match attempt() {
+        Ok((solution, pixels)) => (solution, pixels, None, bytes + scratch),
+        Err(error) => {
+            // Discard the entire failed frame, including any GPU pick map.
+            // Stop must never start a fresh CPU compute.
+            check()?;
+            let reference = resolve_surface(grid, camera, width, height, &cancelled)
+                .map_err(RenderError::Geometry)?;
+            let (solution, pixels) = finish(reference)?;
+            (
+                solution,
+                pixels,
+                Some(format!(
+                    "{error}. Showing CPU reference. Retry to check Metal."
+                )),
+                bytes,
+            )
+        }
     };
     Ok(ScenePreview {
         solution,
         pixels,
         warning,
-        reserved_bytes: bytes,
+        reserved_bytes,
         render_micros: start.elapsed().as_micros() as u64,
         spacing_m: grid.step_m,
     })
@@ -199,7 +254,9 @@ fn present(list: &DisplayList, width: u32, height: u32) -> Result<Vec<u8>, Rende
     let (device, queue) = gpu.handles();
     // SAFETY: The dedicated queue and device outlive this renderer. The main
     // canvas keeps its own context, in-flight commands and picture cache.
-    let mut renderer = unsafe { MetalRenderer::new(device, queue) }?;
+    // One image, one submission and no cross-frame cache reuse. Keep the
+    // full submission grant and fence, with a small one-shot Skia cache.
+    let mut renderer = unsafe { MetalRenderer::with_cache_limit(device, queue, 4 << 20) }?;
     // The preallocated fence also drains the queue if a submission fails.
     let mut fence = gpu.completion_fence()?;
     // SAFETY: This live texture belongs to the same device and matches the
@@ -234,7 +291,14 @@ mod tests {
             let camera = grid.fit_camera(160, 120, angle).unwrap();
             let resolved = resolve_surface(grid, camera, 160, 120, || false).unwrap();
             let preview = render_preview(grid, camera, 160, 120, || false).unwrap();
-            assert_eq!(preview.rgba(), resolved.rgba);
+            // Float interpolation can round a colour one level differently.
+            assert_eq!(preview.rgba().len(), resolved.rgba.len());
+            for (i, (&got, &expected)) in preview.rgba().iter().zip(&resolved.rgba).enumerate() {
+                assert!(
+                    got.abs_diff(expected) <= u8::from(i % 4 != 3),
+                    "channel {i}: {got} vs {expected}"
+                );
+            }
             let failed = render_with(
                 grid,
                 camera,
@@ -242,7 +306,7 @@ mod tests {
                 120,
                 &[],
                 || false,
-                |_, _, _| Err(RenderError::Gpu("test device disconnected".into())),
+                |_, _| Err(RenderError::Gpu("test device disconnected".into())),
             )
             .unwrap();
             assert!(
@@ -251,7 +315,9 @@ mod tests {
                     .unwrap()
                     .contains("test device disconnected")
             );
+            assert_eq!(failed.backend(), "CPU reference");
             assert_eq!(failed.rgba(), resolved.rgba);
+            assert_eq!(failed.pick(80, 60), resolved.pick(80, 60));
             let closed = std::cell::Cell::new(false);
             let late = render_with(
                 grid,
@@ -260,9 +326,9 @@ mod tests {
                 120,
                 &[],
                 || closed.get(),
-                |_, _, _| {
+                |_, _| {
                     closed.set(true);
-                    Ok(resolved.rgba.clone())
+                    Err(RenderError::Gpu("interrupted".into()))
                 },
             );
             assert!(late.unwrap_err().to_string().contains("cancelled"));
@@ -271,8 +337,122 @@ mod tests {
             assert!(preview.pick(80, 60).is_some());
             if Offscreen::for_test("terrain scene presentation").is_some() {
                 assert_eq!(preview.warning(), None);
+                assert_eq!(preview.backend(), "Metal compute");
             } else {
                 assert!(preview.warning().is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn grazing_face_never_returns_an_unreliable_finite_pick() {
+        if Offscreen::for_test("grazing scene picks").is_none() {
+            return;
+        }
+        for (height, target_h_m) in [
+            (140.1312f32, 49.39072387360156),
+            (140.1313, 49.390761257634765),
+        ] {
+            let grid = SurfaceGrid {
+                width: 2,
+                height: 2,
+                west_m: 0.,
+                north_m: 0.,
+                step_m: 240.,
+                elevations_m: &[Some(0.), Some(0.), Some(height), Some(height)],
+                rgba: &[255; 16],
+                baked: true,
+            };
+            let camera = SceneCamera {
+                target_e_m: 167.75042640311023,
+                target_n_m: -83.81193280526499,
+                target_h_m,
+                pivot_m: 0.,
+                exaggeration: 1.,
+                width_m: 600.,
+                heading_deg: 37.,
+                depression_deg: 25.,
+            };
+            let cpu = resolve_surface(grid, camera, 960, 640, || false).unwrap();
+            let reference = cpu.pick(480, 320).unwrap();
+            let device = render_preview(grid, camera, 960, 640, || false).unwrap();
+            let hit = device.pick(480, 320).unwrap();
+            assert_eq!(hit.triangle_id, reference.triangle_id);
+            assert!(
+                (hit.depth_m - reference.depth_m).abs() < 0.01,
+                "{hit:?} vs {reference:?}"
+            );
+            if let Some(warning) = device.warning() {
+                assert!(warning.contains("depth precision"), "{warning}");
+            }
+        }
+    }
+
+    #[test]
+    fn compute_matches_the_physical_pick_map_on_ridges_and_voids() {
+        if Offscreen::for_test("terrain compute parity").is_none() {
+            return;
+        }
+        // A foreground wall obscures the back slope at low depression.
+        // Use an off-centre target so no sample sits on a shared edge.
+        let mut heights = [Some(25.0); 35];
+        heights[1] = None;
+        heights[18] = None;
+        for (col, z) in heights[21..28].iter_mut().enumerate() {
+            *z = Some(80. + col as f32 * 7.);
+        }
+        let colors: Vec<u8> = (0..35u8)
+            .flat_map(|i| [i * 7, i * 3, 210 - i, 255])
+            .collect();
+        let grid = SurfaceGrid {
+            width: 7,
+            height: 5,
+            west_m: 500_000.,
+            north_m: 4_834_000.,
+            step_m: 30.,
+            elevations_m: &heights,
+            rgba: &colors,
+            baked: true,
+        };
+        let (w, h) = (239, 157);
+        for (pitch, heading) in [(10., 7.), (25., 279.), (90., 0.)] {
+            let camera = SceneCamera {
+                target_e_m: 500_094.26,
+                target_n_m: 4_833_941.7,
+                target_h_m: 43.,
+                pivot_m: 3005.,
+                exaggeration: 1.2,
+                width_m: 346.7,
+                heading_deg: heading,
+                depression_deg: pitch,
+            };
+            let reference = resolve_surface(grid, camera, w, h, || false).unwrap();
+            let device = compute::solve(grid, camera, w, h, &|| false).unwrap();
+            assert_eq!(reference.triangles, device.triangles);
+            let mut covered = 0;
+            for y in 0..h {
+                for x in 0..w {
+                    let cpu = reference.pick(x, y);
+                    let metal = device.pick(x, y);
+                    assert_eq!(
+                        metal.map(|p| p.triangle_id),
+                        cpu.map(|p| p.triangle_id),
+                        "visibility at {x},{y} pitch {pitch}"
+                    );
+                    if let (Some(a), Some(b)) = (cpu, metal) {
+                        covered += 1;
+                        assert!((a.depth_m - b.depth_m).abs() < 0.01);
+                        assert!((a.height_m - b.height_m).abs() < 0.01);
+                        assert!((a.east_m - b.east_m).hypot(a.north_m - b.north_m) < 0.01);
+                    }
+                }
+            }
+            assert!(covered > 0 && covered < w * h);
+            for (i, (&got, &wanted)) in device.rgba.iter().zip(&reference.rgba).enumerate() {
+                assert!(
+                    got.abs_diff(wanted) <= u8::from(i % 4 != 3),
+                    "colour at {i} pitch {pitch}"
+                );
             }
         }
     }
