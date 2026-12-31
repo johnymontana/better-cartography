@@ -231,8 +231,10 @@ struct AgentCanvasOverlay: View {
         let stale = attached?.matches(document) == false
         let proposalConflict = document.proposalModel.requiredTargetsMismatch
         let conflict = proposalConflict || model.targetWarning != nil
-        let planDetail = model.workflow.map {
-            model.hasInFlightEffect ? "Results pending · Check History" : $0.checkpoint(at: document.state.revision)
+        let planDetail = model.displayedWorkflow.map { review in
+            if model.hasInFlightEffect { return "Results pending · Check History" }
+            if model.pausedWorkflow != nil { return "Saved workflow · Inspect before continuing" }
+            return review.checkpoint(at: document.state.revision)
         } ?? model.mapBrief?.nextStep(at: document.state.revision)
         let reply = presentation.isPresented && planDetail == nil && model.composer.isEmpty && !conflict && !stale
             ? model.latestAskReply : nil

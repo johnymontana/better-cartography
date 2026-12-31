@@ -903,7 +903,7 @@ struct Journey {
         server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         let script = URL(filePath: #filePath).deletingLastPathComponent()
             .appending(path: "../../scripts/catalog-fixture-serve.py").standardized
-        server.arguments = ["-u", script.path, "--port", "0", "--rate", "100000"]
+        server.arguments = ["-u", script.path, "--port", "0", "--rate", "800"]
         server.standardOutput = pipe
         try server.run()
         defer { if server.isRunning { server.terminate() } }
@@ -912,7 +912,7 @@ struct Journey {
         let startup = try XCTUnwrap(first)
         let address = try XCTUnwrap(startup.split(separator: " ").first { $0.hasPrefix("http://127.0.0.1:") })
         let document = MapDocument()
-        defer { document.close() }
+        defer { if NSDocumentController.shared.documents.contains(where: { $0 === document }) { document.close() } }
         let engine = document.engine
         _ = try engine.setCrs(crs: "EPSG:4326")
         engine.setJobJournalDirectory(path: root.appending(path: "workflow-jobs").path)
@@ -927,7 +927,10 @@ struct Journey {
                 "text": .string(goal), "area": .string("map_extent"),
                 "dataset_ids": .array([.string("fixture.places")])]).jsonText)]),
             .init(steps: [.toolCall(name: "layer_tree_list", argumentsJSON: "{}")]),
-            .init(steps: [.toolCall(name: "agent_proposal_begin", argumentsJSON: "{}")])
+            .init(steps: [.toolCall(name: "agent_proposal_begin", argumentsJSON: "{}")]),
+            .init(steps: [.toolCall(name: "catalog_proposal_get", argumentsJSON: JSONValue.object([
+                "text": .string(goal), "area": .string("map_extent"),
+                "dataset_ids": .array([.string("fixture.places")])]).jsonText)])
         ], capabilities: [.toolCalling, .guidedGeneration], resolveToolArguments: { tool, args in
             guard tool == "agent_proposal_begin" else { return args }
             guard let layer = engine.listLayers().first else { throw Failure("Missing acquired layer") }
@@ -1026,6 +1029,70 @@ struct Journey {
         try await Task.sleep(for: .milliseconds(350))
         try capture(window, "workflow-continued")
         try log("Verified Catalog Add, native comparison, Apply and explicit review. No export was requested.")
+        chat.changeWorkflowTitle(review.id, title: "Places along the river")
+        chat.continueWorkflow(review.id, document: document)
+        try await wait("Title and fit check") { !chat.busy }
+        XCTAssertEqual(chat.workflow?.phase, .applied)
+        XCTAssertEqual(chat.workflow?.layers, added.layers)
+        XCTAssertEqual(engine.jobList().count, 1)
+        XCTAssertEqual(provider.model.turnsPlayed, 3)
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "workflow-title")
+
+        // A new human request for a different area, never a retry of the
+        // first job. Stop the exact registered job before the slow transfer.
+        chat.newConversation()
+        try engine.setViewExtent(extent: .init(minX: 10.0, minY: 50.0, maxX: 10.1, maxY: 50.08))
+        document.state.refresh(from: engine)
+        chat.composer = goal
+        chat.submitComposer()
+        try await wait("Second area request") { !chat.busy }
+        let second = try XCTUnwrap(chat.workflow)
+        XCTAssertNotEqual(second.id, review.id)
+        catalog.select(nil)
+        XCTAssertTrue(controller.openCatalogPlan(document.catalogPlanProposal))
+        await catalog.settleInterpretation()
+        await catalog.settle()
+        guard catalog.plan?.datasetId == "fixture.places", catalog.canAdd else {
+            throw Failure(catalog.addDisabledReason ?? "No second loopback plan")
+        }
+        let secondJob = try XCTUnwrap(catalog.add())
+        XCTAssertNotEqual(secondJob, job)
+        chat.stopWorkflow(second.id, document: document)
+        try await wait("Stopped Add settled") { chat.workflow?.phase != .adding }
+        let stopped = try XCTUnwrap(chat.workflow)
+        XCTAssertTrue(stopped.stopped)
+        XCTAssertTrue([.cancelled, .dataReady].contains(stopped.phase))
+        await chat.settleCheckpoint()
+        controller.showMap()
+        let saved = root.appending(path: "Workflow.bcarto", directoryHint: .isDirectory)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            document.save(to: saved, ofType: "com.bettercartography.bcarto.project", for: .saveOperation) { error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+            }
+        }
+        let manager = NSDocumentController.shared
+        document.close()
+        try await wait("Closing the workflow map") { !manager.documents.contains { $0 === document } }
+        let (opened, alreadyOpen) = try await manager.openDocument(withContentsOf: saved, display: true)
+        let reopened = try XCTUnwrap(opened as? MapDocument)
+        defer { reopened.close() }
+        XCTAssertFalse(alreadyOpen)
+        let restoredWindow = try XCTUnwrap(reopened.windowForSheet)
+        restoredWindow.setContentSize(NSSize(width: 1320, height: 1260))
+        let restoredController = try XCTUnwrap(restoredWindow.windowController as? MapWindowController)
+        restoredController.showAssistant(nil)
+        let restored = reopened.chatModel
+        restored.reload(conversationID: stopped.origin.conversationID)
+        try await wait("Inspect restored workflow") { !restored.loadingHistory }
+        XCTAssertNil(restored.workflow)
+        XCTAssertEqual(restored.pausedWorkflow?.id, stopped.id)
+        XCTAssertEqual(restored.pausedWorkflow?.acquisitionJobID, secondJob)
+        XCTAssertFalse(restored.busy)
+        XCTAssertEqual(provider.model.turnsPlayed, 4)
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(restoredWindow, "workflow-reopened")
+        try log("Checked a working title without a second download. A separate stopped job reopened passively.")
     }
 
     /// Exercise the mounted Assistant on a clean saved package. No model or

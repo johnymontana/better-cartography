@@ -29,6 +29,7 @@ struct AgentChatHistory: Sendable {
     var selected: UUID?
     var events: [ConversationEvent] = []
     var runs: [RunRecord] = []
+    var checkpoint: WorkflowCheckpoint?
 }
 
 /// The engine's staged record of one pending approval (`Engine.pendingApprovalsJson`):
@@ -55,6 +56,7 @@ protocol AgentChatBackend: AnyObject, Sendable {
     var nativePreparationInFlight: Bool { get }
     var capabilityScope: AgentCapabilityScope { get }
     var skillFocus: Set<SkillFocus> { get }
+    var workflowHost: WorkflowHost? { get }
     func styleTargets(for goal: String, attachSelection: Bool) -> [String]?
     var checksProfileBeforeSend: Bool { get }
     func validateForAsk(_ subject: StudioAskSubject, tracking: AgentRequestSelection?) throws
@@ -83,6 +85,7 @@ extension AgentChatBackend {
     var nativePreparationInFlight: Bool { false }
     var capabilityScope: AgentCapabilityScope { .interactivePreview }
     var skillFocus: Set<SkillFocus> { [] }
+    var workflowHost: WorkflowHost? { nil }
     func styleTargets(for goal: String, attachSelection: Bool) -> [String]? { nil }
     var checksProfileBeforeSend: Bool { false }
     func validateForAsk(_ subject: StudioAskSubject, tracking: AgentRequestSelection?) throws { }
@@ -181,7 +184,15 @@ final class AgentChatModel {
     private(set) var selectedCapabilityScopeName: String?
     private(set) var retainedConstraints = false
     private(set) var mapBrief: AgentMapBrief?
-    private(set) var workflow: MapWorkflowReview?
+    private(set) var workflow: MapWorkflowReview? {
+        didSet {
+            if let workflow, workflow != oldValue { checkpoint(workflow) }
+        }
+    }
+    private(set) var pausedWorkflow: MapWorkflowReview?
+    // A restored checkpoint may be inspected, but only a live workflow can authorize a step.
+    var displayedWorkflow: MapWorkflowReview? { workflow ?? pausedWorkflow }
+    @ObservationIgnored private var checkpointWrite: Task<Void, Never>?
     @ObservationIgnored private var workflowStep: WorkflowRunStep?
     @ObservationIgnored private var approvedExport: OperationKey?
     @ObservationIgnored private var briefStore: ConversationStore?
@@ -290,11 +301,13 @@ final class AgentChatModel {
             defer { if session == sessionID, historyGeneration == request { loadingHistory = false } }
             do {
                 await briefWrite?.value
+                await checkpointWrite?.value
                 guard session == sessionID, historyGeneration == request else { return }
                 let history = try await backend.history(conversationID: selected ?? conversationID)
                 guard session == sessionID, historyGeneration == request, !closed, !busy else { return }
                 if history.selected != conversationID { failedDraft = nil; acknowledgeTargetWarning(); closeBrief(); clearWorkflow() }
                 conversations = history.conversations; conversationID = history.selected
+                if workflow == nil { pausedWorkflow = history.checkpoint?.review }
                 recoveryRuns = history.runs.filter { $0.state == .interrupted }
                 rows = Self.historyRows(history.events)
                 unavailable = nil
@@ -321,7 +334,7 @@ final class AgentChatModel {
         if backend is any MapBriefProviding, MapBriefRequest.recognizes(goal) {
             requestBrief()
         } else if let brief = mapBrief {
-            guard workflow == nil else {
+            guard displayedWorkflow == nil else {
                 unavailable = "Finish or close the current workflow before correcting the brief."
                 return
             }
@@ -480,7 +493,7 @@ final class AgentChatModel {
     /// reader: actual already-issued callbacks must still update the evidence.
     func stop() {
         guard busy else { return }
-        workflow?.cancel()
+        workflow?.requestStop()
         stopping = true; stage = .cancelling; activity = "Stopping; waiting for actual in-flight results"
         if let formatTask { formatTask.cancel() }
         else { runner?.stop() }
@@ -680,6 +693,7 @@ final class AgentChatModel {
                          thematicKey: AgentThematicKey(operation: completion.operationID, outcome: completion.outcome)))
             if !stopping, case .needsInput = completion.outcome, backend.hasNativeRequest(completion) { nativeInput = completion }
         case .job(let job):
+            if workflow?.runID == event.runID { workflow?.observeExport(job) }
             if endedRunIDs.contains(event.runID) {
                 guard let result = effects.receive(job, run: event.runID) else { return }
                 append(.init(kind: .verified, text: result, runID: event.runID, operationKey: job.idempotencyKey))
@@ -691,6 +705,7 @@ final class AgentChatModel {
         case .compacted: append(.init(kind: .status, text: "Earlier context summarized; recorded changes remain in history.", runID: event.runID))
         case .question(let pending): if !stopping, nativeInput == nil { questionGeneration = UUID(); question = pending }
         case .approval(let completion):
+            workflow?.trackExport(completion)
             if !stopping {
                 approval = completion
                 if case .needsApproval(let id, _, _) = completion.outcome {
@@ -749,7 +764,11 @@ final class AgentChatModel {
     /// `user.prompt` was recorded (runs stopped during preparation before #540);
     /// conversation-level goals (steer, setGoal) are never shown as prompts.
     static func historyRows(_ events: [ConversationEvent]) -> [AgentChatRow] {
-        let prompted = Set(events.filter { $0.kind == .userPrompt }.compactMap(\.runID))
+        // A host step owns its own history row. Even if preparation stopped
+        // before that row was saved, its restricted goal was never user text.
+        let prompted = Set(events.filter {
+            $0.kind == .userPrompt || $0.kind == .workflowStep || ($0.kind == .runStarted && $0.text != nil)
+        }.compactMap(\.runID))
         return Array(events.lazy.filter { event in
             guard event.kind == .goalSet else { return true }
             guard let run = event.runID else { return false }
@@ -770,6 +789,8 @@ final class AgentChatModel {
     }
     static func historyRow(_ event: ConversationEvent) -> AgentChatRow? {
         switch event.kind {
+        case .workflowStep:
+            return .init(kind: .status, text: bounded(event.text ?? "Workflow step"), runID: event.runID)
         case .briefCorrection:
             return .init(kind: .user, text: bounded(event.text ?? "Updated map brief"))
         case .userPrompt, .questionAnswered:
@@ -945,6 +966,8 @@ extension AgentChatModel {
                 append(.init(kind: .user, text: goal))
                 refreshConversationList()
                 guard !stopping else { stage = .cancelled; activity = "Stopped before showing the brief"; return }
+                failedDraft = nil
+                originalDraft = nil
                 mapBrief = brief
                 briefStore = store
                 stage = .idle; activity = "Review map brief"
@@ -959,7 +982,7 @@ extension AgentChatModel {
     }
 
     func refreshBrief(_ origin: MapWorkflowPlan.Origin) {
-        guard canResume, bindingIsCurrent, workflow == nil, let brief = mapBrief, brief.origin == origin,
+        guard canResume, bindingIsCurrent, displayedWorkflow == nil, let brief = mapBrief, brief.origin == origin,
               conversationID == origin.conversationID, let provider = backend as? any MapBriefProviding else { return }
         let session = sessionID
         let selection = includesSelection
@@ -1084,7 +1107,7 @@ extension AgentChatModel {
     }
 
     private func saveBrief(_ draft: AgentMapBrief, correction: String) {
-        guard !closed, !busy, !loadingHistory, workflow == nil, let store = briefStore,
+        guard !closed, !busy, !loadingHistory, displayedWorkflow == nil, let store = briefStore,
               conversationID == draft.conversationID, backend.incarnation == draft.incarnation,
               backend.documentID == draft.context.documentId else { return }
         var brief = draft
@@ -1115,6 +1138,7 @@ extension AgentChatModel {
 
 extension AgentChatModel {
     private func clearWorkflow() {
+        pausedWorkflow = nil
         workflow = nil
         workflowStep = nil
         approvedExport = nil
@@ -1122,6 +1146,13 @@ extension AgentChatModel {
 
     private func finishWorkflowRun(_ summary: AgentRunSummary, runID: UUID) {
         defer { workflowStep = nil; approvedExport = nil }
+        if stopping, workflow?.phase == .exporting {
+            for job in summary.jobs { workflow?.observeExport(job) }
+            if workflow?.phase == .exporting {
+                if approvedExport == nil { workflow?.cancel() }
+                else if !summary.hasInFlightEffect { workflow?.unknownExport() }
+            }
+        }
         guard !stopping, let conversationID, let boundIncarnation else { return }
         if let step = workflowStep {
             workflow?.ended(summary, run: runID, step: step, approved: approvedExport)
@@ -1139,7 +1170,9 @@ extension AgentChatModel {
     }
 
     func dismissWorkflow(_ id: UUID) {
-        if !busy, ownsWorkflow(id) { clearWorkflow() }
+        guard !busy, let review = workflow ?? pausedWorkflow, review.id == id else { return }
+        checkpoint(review, dismiss: true)
+        clearWorkflow()
     }
 
     func workflowAdded(_ id: UUID, proposalID: String, plan: CatalogAcquisitionPlan, jobID: String,
@@ -1186,7 +1219,7 @@ extension AgentChatModel {
     }
 
     func startBriefDesign(_ plan: MapWorkflowPlan, document: MapDocument) {
-        guard canResume, workflow == nil, let brief = mapBrief, brief.plan == plan, let review = MapWorkflowReview(plan: plan) else { return }
+        guard canResume, displayedWorkflow == nil, let brief = mapBrief, brief.plan == plan, let review = MapWorkflowReview(plan: plan) else { return }
         workflow = review
         let purpose = String(brief.request.purpose.prefix(120))
         let pins = brief.pins.prefix(8).map { "\($0.layerID)/\($0.featureID)" }
@@ -1220,5 +1253,98 @@ extension AgentChatModel {
         let goal = "Request export.raster.run for the current view as a single PNG. Use width 1600, height 1200, " +
             "dpi 144, no world file. The path is this JSON string: " + JSONValue.string(path).jsonText
         beginAction(goal: goal, recovery: nil, attachSelection: false, step: .png(revision: review.revision, path: path))
+    }
+}
+
+// MARK: - Local checkpoints and explicit continuation
+
+extension AgentChatModel {
+    private func checkpoint(_ review: MapWorkflowReview, dismiss: Bool = false) {
+        guard let host = backend.workflowHost else { return }
+        let previous = checkpointWrite
+        let scope = backend.capabilityScope.name
+        checkpointWrite = Task { [weak self] in
+            await previous?.value
+            do {
+                try await Task.detached(priority: .utility) {
+                    try host.save(review, scope: scope, dismiss: dismiss)
+                }.value
+            } catch {
+                guard let self, workflow?.id == review.id else { return }
+                unavailable = "This step could not be saved in local History. No automatic recovery is available."
+            }
+        }
+    }
+
+    func settleCheckpoint() async { await checkpointWrite?.value }
+
+    func stopWorkflow(_ id: UUID, document: MapDocument) {
+        guard ownsWorkflow(id), let review = workflow, !review.stopped else { return }
+        if busy { stop(); return }
+        workflow?.requestStop()
+        if review.phase == .adding, let job = review.acquisitionJobID {
+            _ = try? document.engine.cancelJob(jobId: job)
+            if let record = document.engine.jobRecord(jobId: job) { workflowJob(record, document: document) }
+        }
+    }
+
+    func changeWorkflowTitle(_ id: UUID, title: String) {
+        guard ownsWorkflow(id), canResume else { return }
+        workflow?.changeTitle(title.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    func keepWorkflowDesign(_ id: UUID, document: MapDocument) {
+        guard ready(id, phase: .currentDesign, document: document), !document.proposalModel.hasProposal else { return }
+        workflow?.keepCurrentDesign()
+    }
+
+    /// A Continue checks existing facts only. It cannot launch a run,
+    /// resurrect a proposal, press Add, issue a file write or grant access.
+    func continueWorkflow(_ id: UUID, document: MapDocument) {
+        guard canResume, let review = workflow ?? pausedWorkflow, review.id == id,
+              review.origin.conversationID == conversationID, review.origin.documentID == backend.documentID,
+              let incarnation = boundIncarnation, backend.incarnation == incarnation,
+              let host = backend.workflowHost else { return }
+        let session = sessionID
+        busy = true; stopping = false; unavailable = nil
+        activity = "Checking current layers and job results"
+        actionTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if sessionID == session { busy = false; stopping = false; activity = "Review workflow" } }
+            await checkpointWrite?.value
+            guard sessionID == session, !stopping else { return }
+            do {
+                try document.flushPendingDocumentEdits()
+                let live = document.proposalModel.hasProposal &&
+                    document.proposalModel.record?.operationID == review.designProposalID
+                let next = try await Task.detached {
+                    try host.check(review, incarnation: incarnation, hasLiveProposal: live)
+                }.value
+                guard session == sessionID, !stopping, backend.incarnation == incarnation,
+                      (workflow ?? pausedWorkflow) == review else { return }
+                if next.phase == .exported || next.phase == .blocked || next.phase == .cancelled {
+                    pausedWorkflow = next
+                    workflow = nil
+                    checkpoint(next)
+                    return
+                }
+                guard next.origin.incarnation == incarnation, next.revision == document.engine.revision(),
+                      next.phase != .adding else {
+                    unavailable = next.reason ?? "This step belongs to an earlier map. Inspect History and request a fresh plan."
+                    return
+                }
+                pausedWorkflow = nil
+                workflow = next
+            } catch {
+                if session == sessionID, !stopping {
+                    unavailable = "This workflow or its source is no longer current. Check History and request a fresh plan."
+                }
+            }
+        }
+    }
+
+    func historyDeleted(_ id: UUID?) {
+        guard id == nil || id == conversationID else { return }
+        invalidate()
     }
 }

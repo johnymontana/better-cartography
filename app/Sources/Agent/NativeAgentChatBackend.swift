@@ -49,6 +49,10 @@ final class NativeAgentChatBackend: AgentChatBackend {
     var documentName: String { document?.displayName ?? "Closed map" }
     var incarnation: UUID? { acceptedIdentity?.incarnation }
     var nativePreparationInFlight: Bool { AgentNativePreparationActivity.shared.isPreparing(documentID: documentID) }
+    var workflowHost: WorkflowHost? {
+        guard let document else { return nil }
+        return WorkflowHost(engine: document.engine, session: session, packagePath: document.fileURL?.path)
+    }
     var capabilityScope: AgentCapabilityScope { settings.capabilityScope }
     func blockConflictingReply(run: UUID) {
         document?.proposalModel.blockConflictingReply(run: run)
@@ -102,7 +106,10 @@ final class NativeAgentChatBackend: AgentChatBackend {
             guard let selected else { return AgentChatHistory(conversations: conversations) }
             return AgentChatHistory(conversations: conversations, selected: selected,
                                     events: store.recentEvents(conversationID: selected),
-                                    runs: store.runs(conversationID: selected))
+                                    runs: store.runs(conversationID: selected).filter {
+                                        $0.state != .interrupted || !store.isWorkflowStep($0.id)
+                                    }, checkpoint: WorkflowCheckpoint.load(store: store, documentID: info.documentId,
+                                                                         conversation: selected))
         }
     }
 

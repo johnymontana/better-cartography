@@ -226,8 +226,9 @@ public actor AgentRunner {
         let model = ModelIdentity(reference: reference, runtime: "awaiting local provider")
         let id: UUID
         let userEvent: Int64
-        let requiresFreshReview: Bool
-        if case .design(_, .some) = workflowStep { requiresFreshReview = true } else { requiresFreshReview = false }
+        // Record the restriction with the run itself, even if interruption
+        // prevents the later workflowStep event from reaching the store.
+        let requiresFreshReview = workflowStep != nil
         do {
             id = try store.beginRun(conversationID: conversationID, model: model, goal: goal,
                                     baseRevision: revision, requiresFreshReview: requiresFreshReview)
@@ -244,7 +245,7 @@ public actor AgentRunner {
             // preparation, so a Stop or failure during preparation still leaves the
             // turn visible after the document is reopened (#540).
             userEvent = try store.record(ConversationEvent(conversationID: conversationID, runID: id,
-                kind: userAuthoredGoal ? .userPrompt : .agentResponse, revision: revision,
+                kind: userAuthoredGoal ? .userPrompt : (workflowStep == nil ? .agentResponse : .workflowStep), revision: revision,
                 text: userAuthoredGoal ? goal : (workflowStep == nil ? "Resumed existing goal: " : "Workflow step: ") + goal))
         } catch {
             _ = try? store.endRun(id, state: .failed, finalRevision: revision, transcript: nil,
@@ -380,7 +381,11 @@ public actor AgentRunner {
     public func switchModel(profile: ModelProfile) async throws {
         let generation = stopGeneration.withLock { $0 }
         guard let current = context else { throw AgentRunnerError.noRun }
-        guard current.monitor.snapshot.pendingJobIDs.isEmpty else { throw AgentRunnerError.recoveryRequiresInspection }
+        // The replacement would otherwise start the old goal as ordinary chat,
+        // dropping the reviewed operation, destination or proposal restrictions.
+        guard current.monitor.snapshot.pendingJobIDs.isEmpty, store.allowsGenericResume(current.id) else {
+            throw AgentRunnerError.recoveryRequiresInspection
+        }
         current.monitor.stop(reason: "Interrupted for the selected model change.")
         current.task?.cancel()
         await current.task?.value
@@ -698,7 +703,7 @@ public actor AgentRunner {
         guard explicitlyRequested else { throw AgentRunnerError.explicitResumeRequired }
         guard let record = store.run(interruptedRunID), record.conversationID == conversationID,
               record.state == .interrupted else { throw AgentRunnerError.noRun }
-        guard store.allowsGenericResume(interruptedRunID),
+        guard store.allowsGenericResume(interruptedRunID), !store.isWorkflowStep(interruptedRunID),
               !store.effects(runID: interruptedRunID).contains(where: {
             $0.status == .unknown || $0.flags.contains(EffectFlag.requiresInspection)
         }) else { throw AgentRunnerError.recoveryRequiresInspection }

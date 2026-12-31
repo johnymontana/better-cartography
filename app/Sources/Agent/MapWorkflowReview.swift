@@ -5,18 +5,18 @@ import Foundation
 
 /// The host owns the joins between ordinary runs. Keep only identities and
 /// decisions here. No model text, preview pixels, approval or destination.
-struct MapWorkflowReview: Sendable, Equatable, Identifiable {
-    enum Phase: String, Sendable {
+struct MapWorkflowReview: Sendable, Equatable, Identifiable, Codable {
+    enum Phase: String, Sendable, Codable {
         case suggested, adding, dataReady, designing, waitingForApply, applied
-        case reviewed, exporting, exported, blocked, cancelled
+        case reviewed, exporting, exported, blocked, cancelled, currentDesign, coverage
     }
-    struct Candidate: Sendable, Equatable {
+    struct Candidate: Sendable, Equatable, Codable {
         let planID: String
         let datasetID: String
     }
 
-    let id = UUID()
-    let origin: MapWorkflowPlan.Origin
+    private(set) var id = UUID()
+    private(set) var origin: MapWorkflowPlan.Origin
     private(set) var revision: UInt64
     private(set) var phase: Phase
     private(set) var layers: [String] = []
@@ -31,6 +31,11 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable {
     private(set) var designProposalID: String?
     private(set) var exportJobID: String?
     private(set) var reason: String?
+    private(set) var title = ""
+    private(set) var stopped = false
+    private(set) var needsCheck = false
+    private(set) var exportKey: OperationKey?
+    private(set) var publicationUnknown = false
 
     /// A real succeeded operation may stop at native review even if the SDK's
     /// representation was too large. Never treat that as model observation.
@@ -150,7 +155,10 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable {
     mutating func begin(_ step: WorkflowRunStep) {
         switch (phase, step) {
         case (.dataReady, .design): phase = .designing
-        case (.reviewed, .png): phase = .exporting
+        case (.reviewed, .png):
+            exportKey = nil
+            exportJobID = nil
+            phase = .exporting
         default: return
         }
         runID = nil
@@ -206,5 +214,131 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable {
 
     mutating func reviewed() {
         if phase == .applied { phase = .reviewed }
+    }
+}
+
+extension MapWorkflowReview {
+    /// The title is a planning correction. It never edits native page art,
+    /// retries a download or approves a write.
+    mutating func changeTitle(_ title: String) {
+        guard [.dataReady, .applied, .reviewed, .waitingForApply, .currentDesign].contains(phase),
+              self.title != title, title.count <= 120 else { return }
+        self.title = title
+        if phase == .reviewed { phase = .applied }
+        needsCheck = true
+        reason = "Check the title in Layout and review fit, labels and credits again."
+    }
+
+    mutating func requestStop() {
+        stopped = true
+        if phase == .designing { phase = .cancelled }
+    }
+
+    mutating func trackExport(_ call: AgentToolCompletion) {
+        guard phase == .exporting, call.operationID == "export.raster.run",
+              call.key.runID == runID, case .needsApproval = call.outcome else { return }
+        exportKey = call.key
+    }
+
+    mutating func observeExport(_ job: JobRecord) {
+        guard phase == .exporting, job.operationId == "export.raster.run", let exportKey,
+              job.idempotencyKey == exportKey.description, exportKey.runID == runID,
+              exportJobID == nil || exportJobID == job.id else { return }
+        exportJobID = job.id
+        if stopped { settleExport(job) }
+    }
+
+    /// Terminal evidence wins even when Stop raced publication. A historical
+    /// job is proof of the write, never proof that the file still exists.
+    mutating func settleExport(_ job: JobRecord?) {
+        guard phase == .exporting else { return }
+        guard let job, job.id == exportJobID, job.operationId == "export.raster.run",
+              let exportKey, job.idempotencyKey == exportKey.description else {
+            unknownExport()
+            return
+        }
+        switch job.state {
+        case .completed where job.outputs.contains(where: \.published):
+            phase = .exported
+            reason = "The export finished before Stop took effect. Check its destination."
+        case .failed, .cancelled:
+            guard !job.outputs.contains(where: \.published), job.recoveryDirectory == nil else {
+                unknownExport()
+                return
+            }
+            phase = .cancelled
+        case .queued, .running, .cancelling: break
+        default: unknownExport()
+        }
+    }
+
+    mutating func settledBeforeReopen(_ effect: EffectRecord?) {
+        guard let effect, effect.key == exportKey, effect.runID == runID,
+              effect.capabilityID == "export.raster.run", effect.status == .committed,
+              let jobID = effect.jobID, exportJobID == nil || jobID == exportJobID,
+              !effect.flags.contains(EffectFlag.requiresInspection), !effect.flags.contains(EffectFlag.imported) else {
+            unknownExport()
+            return
+        }
+        exportJobID = jobID
+        phase = .exported
+        reason = "History confirms the prior export. Check the destination."
+    }
+
+    mutating func unknownExport() {
+        publicationUnknown = true
+        block("The file outcome is unknown. Check the destination and History. No write will be repeated.")
+    }
+
+    mutating func keepCurrentDesign() {
+        guard phase == .currentDesign else { return }
+        phase = .applied
+        designProposalID = nil
+        reason = "Keeping the current design. Review fit, labels and credits before exporting."
+    }
+
+    /// Rebind only after an explicit user action and a fresh read. Changing
+    /// the view invalidates coverage. Artwork or label edits invalidate the
+    /// proof, not a matching source. Never revive an old engine proposal.
+    mutating func revalidate(previous: WorkflowInputs?, current: WorkflowInputs, incarnation: UUID,
+                             hasLiveProposal: Bool) {
+        guard !publicationUnknown, phase != .exported else { return }
+        guard current.documentID == origin.documentID, current.revision >= revision else {
+            block("The saved map does not contain this workflow revision. Inspect the current map.")
+            return
+        }
+        guard let previous, current.sources == previous.sources, !layers.isEmpty else {
+            block("The source layer changed or was removed. Check its coverage before requesting a new plan.")
+            return
+        }
+        let sameInstance = origin.incarnation == incarnation
+        origin = .init(documentID: current.documentID, incarnation: incarnation,
+                       conversationID: origin.conversationID, originalEventID: origin.originalEventID,
+                       revision: origin.revision)
+        revision = current.revision
+        stopped = false
+        needsCheck = false
+        guard previous.area == current.area else {
+            phase = .coverage
+            reason = "The area changed. Check the source coverage for the new view and request a fresh plan."
+            return
+        }
+        switch phase {
+        case .waitingForApply where sameInstance && hasLiveProposal && previous.design == current.design:
+            reason = "Recheck the current comparison before applying."
+        case .applied where previous.design == current.design, .reviewed where previous.design == current.design:
+            phase = .applied
+            reason = "Source layers verified. Check the title, fit, labels and credits again."
+        case .applied, .reviewed, .currentDesign, .waitingForApply:
+            phase = .currentDesign
+            reason = "The previous comparison no longer applies. Inspect the current map, including any manual edits."
+        case .cancelled where exportKey != nil:
+            phase = previous.design == current.design ? .applied : .currentDesign
+            reason = "The previous export was cancelled. Review the current design and choose a new destination."
+        case .designing, .cancelled, .dataReady:
+            phase = designProposalID == nil ? .dataReady : .applied
+            reason = "Verified the existing layers. No new download is needed."
+        default: break
+        }
     }
 }
