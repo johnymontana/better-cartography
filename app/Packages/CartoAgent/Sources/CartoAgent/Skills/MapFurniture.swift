@@ -13,9 +13,11 @@ extension PageComposition {
         struct Layer: Decodable, Sendable {
             let layerId, name, kind: String
             let frameVisible: Bool
+            let frameLabels: Bool?
             let depth: Int
         }
         private struct Selection: Decodable {
+            let stale: [JSONValue]?
             let selectedArtIds: [String]
             let activePageId: String?
             let revision: UInt64?
@@ -25,21 +27,28 @@ extension PageComposition {
             let layers: [Layer]
         }
 
-        static func read(_ session: inout Dispatch) throws -> Self {
-            guard let target = try readIfFramed(&session) else {
+        static func read(_ session: inout Dispatch, forProof layout: LayoutTarget? = nil) throws -> Self {
+            guard let target = try readIfFramed(&session, forProof: layout) else {
                 throw Block("Select one map frame in Layout. If needed, set up a page first.")
             }
             return target
         }
 
-        static func readIfFramed(_ session: inout Dispatch) throws -> Self? {
+        static func readIfFramed(_ session: inout Dispatch, forProof layout: LayoutTarget? = nil) throws -> Self? {
             let selection: Selection = try session.call("host.selection.get")
             let pages: [Page] = try session.call("page.tree.list")
             let items: [Art] = try session.call("art.tree.list")
             guard items.contains(where: { $0.node.kind.type == "frame" }) else { return nil }
+            if layout != nil {
+                guard selection.stale?.isEmpty == true,
+                      selection.activePageId == nil || selection.revision == session.revision else {
+                    throw Block("Select the current frame again in Layout.")
+                }
+            }
             let candidates = items.filter {
                 $0.node.kind.type == "frame" && (selection.activePageId == nil || selection.activePageId == $0.pageId)
                 && (selection.selectedArtIds.isEmpty || selection.selectedArtIds == [$0.node.id])
+                && (layout?.pageID == nil || layout?.pageID == $0.pageId)
             }
             guard candidates.count == 1, let selected = candidates.first,
                   let page = pages.first(where: { $0.id == selected.pageId }), page.sizePt.count == 2,

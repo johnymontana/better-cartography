@@ -832,3 +832,47 @@ fn context_list_pages_selected_art_and_frames() {
     );
     assert!(card.text.contains("scale 1:25000"), "{}", card.text);
 }
+
+#[test]
+fn required_names_checks_identity_limits_and_revision_without_edits() {
+    let (mut s, _dir, i) = fixture();
+    let page = i.page.parse().unwrap();
+    let frame = i.frame.parse().unwrap();
+    let inspect = |s: &Session, rev| s.required_names(page, frame, rev, vec!["Town".into()]);
+    let report = inspect(&s, i.revision).unwrap();
+    assert_eq!(report["art_id"], i.frame);
+    assert_eq!(report["names"][0]["query"], "Town");
+    assert_eq!(report["names"][0]["count"], 0);
+    for invalid in [
+        vec![],
+        vec!["x".into(); 13],
+        vec!["界".repeat(129)],
+        vec!["\n".into()],
+    ] {
+        assert!(s.required_names(page, frame, i.revision, invalid).is_err());
+    }
+    assert!(
+        s.required_names(
+            carto_core::art::PageId::new(),
+            frame,
+            i.revision,
+            vec!["Town".into()]
+        )
+        .is_err()
+    );
+    assert_eq!(s.revision(), i.revision);
+    s.set_frame(
+        &i.frame,
+        crate::FramePatch {
+            rotation_deg: Some(42.),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(inspect(&s, i.revision).is_err());
+    assert_eq!(
+        inspect(&s, s.revision()).unwrap()["revision"],
+        i.revision + 1
+    );
+    assert_eq!(s.revision(), i.revision + 1);
+}

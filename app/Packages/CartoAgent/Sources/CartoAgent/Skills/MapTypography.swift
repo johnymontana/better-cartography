@@ -6,6 +6,8 @@ import CoreText
 /// locks, approvals, constraints and native target checks remain authoritative.
 struct MapTypography: Sendable {
     static func matches(_ text: String) -> Bool {
+        text.range(of: #"^(?:enlarge|make larger) (?:the )?(?:town|city|river|lake|place) names[.!?]?$"#,
+                   options: .regularExpression) != nil ||
         ["type system", "type hierarchy", "typography", "typographic hierarchy", "font hierarchy",
          "consistent lettering", "consistent type", "type conventions"].contains(where: text.contains)
     }

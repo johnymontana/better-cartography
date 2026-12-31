@@ -86,6 +86,7 @@ targets:
           - $(SRCROOT)/../skills/page-composition.md
           - $(SRCROOT)/../skills/source-credits.md
           - $(SRCROOT)/../skills/label-review.md
+          - $(SRCROOT)/../skills/required-names.md
           - $(SRCROOT)/../skills/page-preflight.md
           - $(SRCROOT)/../skills/page-export.md
           - $(SRCROOT)/../skills/page-typography.md
@@ -126,6 +127,7 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/page-composition.md
           - $(TARGET_BUILD_DIR)/skills/source-credits.md
           - $(TARGET_BUILD_DIR)/skills/label-review.md
+          - $(TARGET_BUILD_DIR)/skills/required-names.md
           - $(TARGET_BUILD_DIR)/skills/page-preflight.md
           - $(TARGET_BUILD_DIR)/skills/page-export.md
           - $(TARGET_BUILD_DIR)/skills/page-typography.md

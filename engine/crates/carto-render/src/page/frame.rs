@@ -205,6 +205,7 @@ pub(super) fn frame_group(
             let vp = frame_viewport(view, w, h, degrees);
             let view_deg = frame::turn_deg(view);
             let mut scene = scene.clone();
+            scene.required_names = scene.required_names.filter(|(id, _)| *id == node.id);
             if view_deg != 0.0 || page_deg != 0.0 {
                 scene.turn = Some(SceneTurn {
                     transform: frame_turn(view, w, h, &vp),

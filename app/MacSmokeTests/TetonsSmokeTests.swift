@@ -760,6 +760,7 @@ struct Journey {
             .init(steps: [.toolCall(name: "finish", argumentsJSON: #"{"summary":"Hid Lakes.","outcome":"done"}"#)]),
             .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"compose-page"}"#)]),
             .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"compose-page"}"#)]),
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"required-names"}"#)]),
             .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"map-furniture"}"#)]),
             .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"map-furniture"}"#)]),
             .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"page-preflight"}"#)]),
@@ -919,6 +920,23 @@ struct Journey {
         try capture(window, "compose-layout")
         try log("Verified A4 page \(page.id), frame \(frame.id), 1:\(frame.scaleDenominator), \(frame.crs).")
         try await pageProof(document, pageID: page.id, name: "compose-proof")
+        controller.showInspector(tab: .assistant)
+        XCTAssertEqual(document.state.selectedArtIDs, [second.frameID])
+        let current = try engine.projectJson()
+        chat.newConversation()
+        chat.composer = "Will visitors find Jackson Lake, Snake River, Moran and my pinned Colter Bay Village on this A4 sheet?"
+        chat.submitComposer()
+        try await wait("Review named places in the visitor proof") { !chat.busy }
+        let review = try XCTUnwrap(chat.rows.last { $0.kind == .status }?.text)
+        for fact in ["210 × 297 mm", "21 unplaced", "0 clipped", "Jackson Lake — unknown", "Snake River", "Moran",
+                     "Colter Bay Village — placed, pinned", "human check", second.frameID] {
+            XCTAssertTrue(review.contains(fact), review)
+        }
+        XCTAssertEqual(try engine.projectJson(), current)
+        mounted.reload(conversationID: try XCTUnwrap(chat.conversationID))
+        try await wait("Required names history") { !mounted.loadingHistory }
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "required-names")
         try await furniture(document, chat: chat, controller: controller, window: window, frame: second)
     }
 

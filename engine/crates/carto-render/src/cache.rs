@@ -1441,7 +1441,7 @@ impl LayerCache {
         let by_layer: HashMap<LayerId, &FragmentKey> =
             layers.iter().map(|l| l.id).zip(&keys).collect();
         let fragments = &self.fragments;
-        let list = assemble(project, vp, true, None, &mut |layer| {
+        let list = assemble(project, vp, true, None, Vec::new(), &mut |layer| {
             let (fragment, _) = fragments.get(by_layer.get(&layer.id)?)?;
             Some(fragment.clone())
         });

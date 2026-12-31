@@ -13,6 +13,7 @@ struct PageComposition: Sendable {
         case furniture = "map-furniture"
         case legend = "legend-review"
         case credits = "source-credits"
+        case requiredNames = "required-names"
         case preflight = "page-preflight"
         case export = "page-export"
 
@@ -21,7 +22,7 @@ struct PageComposition: Sendable {
             case .orientation: ["page.frame_grid.set", "page.north_arrow.add"]
             case .fit: ["page.tree.add", "art.frame.add"]
             case .credits: ["page.attribution.add", "art.text.add"]
-            case .preflight: []
+            case .preflight, .requiredNames: []
             case .export: [PageExport.operation]
             case .legend: ["page.legend_override.apply"]
             case .furniture: ["art.text.add", "page.legend.add", "page.scale_bar.add", "page.legend_override.apply"]
@@ -31,6 +32,7 @@ struct PageComposition: Sendable {
     let workflow: Workflow
     let landscape: Bool
     var orientation: FrameOrientation.Request?
+    var names: RequiredNames?
     var proof = false
     var legendOnly = false
     var legendRequest: LegendReview.Request?
@@ -45,6 +47,9 @@ struct PageComposition: Sendable {
         let text = goal.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
         if let orientation = FrameOrientation.Request(text) {
             return Self(workflow: .orientation, landscape: false, orientation: orientation)
+        }
+        if let request = RequiredNames(goal) {
+            return Self(workflow: .requiredNames, landscape: false, names: request)
         }
         if let request = PageExport.Request(text) {
             return Self(workflow: .export, landscape: false, exportRequest: request)
@@ -72,6 +77,7 @@ struct PageComposition: Sendable {
         let pageID: String?
         let question: PendingQuestion
         var orientation: FrameOrientation?
+        var namesFrame: String?
         var furniture: MapFurniture?
         var legend: LegendReview?
         var credits: SourceCredits?
@@ -229,6 +235,9 @@ struct PageComposition: Sendable {
                     }
                     guard let exportRequest else { throw Block("Specify one page and one format.") }
                     return try exportRequest.review(layout, session: &session)
+                case .requiredNames:
+                    guard let names else { throw Block("Supply the list of names to review.") }
+                    return try names.inspect(layout, confirmed: confirmed, reply: reply, session: &session)
                 case .preflight:
                     let result = try PagePreflight.inspect(layout, proof: proof, session: &session)
                     return .done(result.message)
