@@ -48,6 +48,40 @@ fn placement(w: Window, t: Window) -> ([usize; 2], [usize; 2], [usize; 2]) {
     )
 }
 
+// Only the isolated smoke app can substitute this one final transport.
+// Never fall back to ESA when the loopback fixture is missing or the tile changes.
+#[cfg(feature = "mac-smoke")]
+static SMOKE_PORT: std::sync::OnceLock<std::num::NonZeroU16> = std::sync::OnceLock::new();
+
+#[cfg(feature = "mac-smoke")]
+impl crate::Session {
+    pub fn install_world_cover_smoke(port: u16) -> Result<(), SessionError> {
+        let port =
+            std::num::NonZeroU16::new(port).ok_or_else(|| invalid("Missing fixture port."))?;
+        if SMOKE_PORT.get_or_init(|| port) != &port {
+            return Err(invalid("The WorldCover fixture port changed."));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "mac-smoke")]
+fn smoke_route(
+    url: &str,
+    credential: &carto_catalog::CredentialRef,
+) -> Result<String, SessionError> {
+    const PATH: &str = "/v200/2021/map/ESA_WorldCover_10m_2021_v200_N39W108_Map.tif";
+    let port = SMOKE_PORT
+        .get()
+        .ok_or_else(|| invalid("Missing WorldCover fixture."))?;
+    if url != format!("https://{}{PATH}", land_cover::HOST)
+        || !matches!(credential, carto_catalog::CredentialRef::None)
+    {
+        return Err(invalid("Unexpected WorldCover fixture request."));
+    }
+    Ok(format!("http://127.0.0.1:{port}{PATH}"))
+}
+
 impl RasterRunner for WorldCover {
     fn stages(&self) -> &'static [Stage] {
         &[
@@ -105,6 +139,8 @@ impl RasterRunner for WorldCover {
             let url = tile
                 .asset(id)
                 .ok_or_else(|| invalid("Unknown WorldCover map."))?;
+            #[cfg(feature = "mac-smoke")]
+            let url = smoke_route(&url, &plan.credential)?;
             let b = tile.bounds();
             let (src, dst, size) = placement(grid, tile);
             let probe = client.probe_capped(cx, &url, None)?;
