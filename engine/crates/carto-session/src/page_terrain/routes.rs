@@ -2,8 +2,8 @@
 //! downstream so a tile edge can never restart a dash or introduce a cap.
 use super::*;
 use crate::{
-    scene_routes::{ROUTE_CASING_PT, supported},
     scene_surface::route::{RouteRun, solve},
+    scene_surface::scene_routes::{ROUTE_CASING_PT, supported},
 };
 use carto_core::{
     Color,
