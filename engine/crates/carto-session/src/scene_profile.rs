@@ -102,9 +102,9 @@ fn shoreline(session: &Session, layer: LayerId) -> Result<String, SessionError> 
     let column = quote_ident(&request.geometry_column);
     let db = session.db.as_ref().ok_or(SessionError::NoDatabase)?;
     let query = format!(
-        "SELECT count(*) AS n, count(*) FILTER(WHERE NOT valid) AS bad, sha256(string_agg(h, '' ORDER BY h)) AS digest
-        FROM (SELECT sha256(hex(ST_AsWKB({column}))) AS h,
-        (ST_IsValid({column}) AND NOT ST_IsEmpty({column}) AND ST_GeometryType({column}) IN ('POLYGON','MULTIPOLYGON')) AS valid FROM {table}
+        "SELECT system.main.count(*) AS n, system.main.count(*) FILTER(WHERE NOT valid) AS bad, system.main.sha256(system.main.string_agg(h, '' ORDER BY h)) AS digest
+        FROM (SELECT system.main.sha256(system.main.hex(system.main.ST_AsWKB({column}))) AS h,
+        (system.main.ST_IsValid({column}) AND NOT system.main.ST_IsEmpty({column}) AND system.main.ST_GeometryType({column}) IN ('POLYGON','MULTIPOLYGON')) AS valid FROM {table}
         WHERE {column} IS NOT NULL LIMIT 65537) AS polygons"
     );
     let row = db
