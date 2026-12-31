@@ -742,7 +742,7 @@ fn every_page_and_art_row_is_reachable_from_the_selection() {
                 id,
             );
         }
-        if id.starts_with("art.terrain_frame.") || id == "page.terrain_proof.preview" {
+        if id.starts_with("art.terrain_frame.") || *id == "page.terrain_proof.preview" {
             args = crate::terrain_frame::tests::context_args(&mut s, &ids.page, _dir.path(), id);
         }
         if *id == "art.freeze.apply" {
