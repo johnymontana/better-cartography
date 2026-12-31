@@ -127,14 +127,21 @@ fn disposition(
     session: &Session,
     id: carto_core::LayerId,
     water: bool,
+    mode: TransferMode,
 ) -> Result<Option<String>, String> {
     let layer = session
         .project
         .layer(id)
         .ok_or("Restore this layer before sharing.")?;
-    // A derived table can have a local surface and protected catalog
-    // ancestors. This writer cannot independently clear that lineage.
+    // A local table is not evidence that all its inputs are local. Verify
+    // editable masks again at admission, before issuing any external effect.
     if layer.derived_result.is_some() {
+        if water && mode == TransferMode::Bake {
+            crate::derived::editable::verify_local_water(session, layer).map_err(|_| {
+                "Cannot verify this water layer. Use an editable copy made from an unchanged local polygon source in this build. Catalog and refreshed copies need separate rights review."
+            })?;
+            return Ok(None);
+        }
         return Err("Review all source editions for this derived result. This experiment cannot transfer it.".into());
     }
     if let Some(report) = session
@@ -168,7 +175,12 @@ fn disposition(
             if !public_credit(&text){return Err("Review the terrain attribution before delivery.".into())}
             Ok(Some(text))
         }
-        LayerKind::Vector{source:carto_core::VectorSource::Table{derived:None,..},..} if water && matches!(layer.source,None|Some(LayerSource::LocalFileV1{..}))=>{
+        LayerKind::Vector {
+            source: carto_core::VectorSource::Table { derived: None, table, .. },
+            ..
+        } if water
+            && !carto_data::derived_vector::is_generation_table(table)
+            && matches!(layer.source, None | Some(LayerSource::LocalFileV1 { .. })) => {
             // This is the author's own local polygon table. No provider
             // permission is inferred. Require an explicit statement AND
             // independently entered, reviewed credit, with no default text.
@@ -297,8 +309,13 @@ impl Session {
             {
                 item.blocker=Some("The terrain recipe consumes additional vector masks. Remove them before sharing.".into());
             } else {
-                match disposition(self, layer_id, is_water) {
-                    Ok(credit) => item.credit = credit,
+                match disposition(self, layer_id, is_water, rule.mode) {
+                    Ok(credit) => {
+                        item.credit = credit;
+                        if layer.is_some_and(|l| l.derived_result.is_some()) {
+                            item.consequence.push_str(" Confirm rights and credit for both the original water and your local edits.");
+                        }
+                    }
                     Err(reason) => item.blocker = Some(reason),
                 }
             }
@@ -330,6 +347,16 @@ impl Session {
                 && let Some(layer) = self.project.layer(rule.layer_id)
             {
                 serde_json::to_writer(&mut hash, &layer.source)?;
+                if let Some(derived) = &layer.derived_result {
+                    serde_json::to_writer(
+                        &mut hash,
+                        &(
+                            &derived.source_snapshot,
+                            &derived.content_snapshot,
+                            &derived.operation_id,
+                        ),
+                    )?;
+                }
                 if let LayerKind::Terrain { document } = &layer.kind {
                     for source in &document.sources {
                         serde_json::to_writer(&mut hash, &(&source.revision, &source.provenance))?;
@@ -560,6 +587,9 @@ fn repack(s: &SceneSurface, b: carto_core::Bbox) -> Result<SceneSurface, Session
     }
     Ok(result)
 }
+
+#[cfg(test)]
+mod editable_tests;
 
 #[cfg(test)]
 mod tests {

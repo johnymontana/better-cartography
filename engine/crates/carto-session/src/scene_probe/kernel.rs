@@ -199,17 +199,21 @@ pub(super) fn pair(
     triangle_limit: u32,
     byte_limit: u64,
     cancel: impl Fn() -> bool,
+    progress: impl Fn(&str) -> bool,
 ) -> Result<Pair, String> {
     check(&cancel)?;
     camera.validate()?;
     let start = Instant::now();
+    check(&|| !progress("terrain model"))?;
     let model = geometry(grid, albedo, triangle_limit, &cancel)?;
     if model.bytes.len() as u64 > byte_limit {
         return Err("The model exceeds this profile’s output limit.".into());
     }
     let model_ms = start.elapsed().as_millis();
+    check(&|| !progress("guide proof"))?;
     let mut proof = Vec::new();
     let mut controls = 0u64;
+    let mut depth_controls = Vec::new();
     let mut error = 0_f64;
     let (s, c) = camera.heading_deg.to_radians().sin_cos();
     let (down, forward) = camera.depression_deg.to_radians().sin_cos();
@@ -233,6 +237,14 @@ pub(super) fn pair(
                 for y in (0..rows).step_by(17) {
                     for x in (0..cols).step_by(17) {
                         if let Some(hit) = tile.pick(x, y) {
+                            // A sparse subset of the actual winning samples for independent
+                            // ray and GPU comparisons. At most 7 × 2 per tile, 40 tiles.
+                            if x.is_multiple_of(17 * 8) && y.is_multiple_of(17 * 8) {
+                                depth_controls.push(json!({
+                                    "x": x0 + x, "y": y0 + y, "depth_m": hit.depth_m,
+                                    "east_m": hit.east_m, "north_m": hit.north_m, "height_m": hit.height_m
+                                }));
+                            }
                             let east = hit.east_m - camera.target_e_m;
                             let north = hit.north_m - camera.target_n_m;
                             let h = (hit.height_m - camera.target_h_m) * camera.exaggeration;
@@ -259,6 +271,7 @@ pub(super) fn pair(
     let measurement=serde_json::to_vec_pretty(&json!({
         "probe_version":1,"camera":camera,"plate_px":[W,H],"ppi":300,
         "film_band_rows":BAND,"tile_columns":TILE,"cpu_controls":controls,
+        "depth_controls":depth_controls,
         "max_reprojection_error_px":error, "reserved_bytes":RESERVED,
         "model_local_origin_east_north_height_m":model.origin,"model_height_factor":1,
         "model_vertices":model.vertices,"triangles":model.triangles,"max_coordinate_error_m":model.max_error_m,

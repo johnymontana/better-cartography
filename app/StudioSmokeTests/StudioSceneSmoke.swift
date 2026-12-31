@@ -20,8 +20,15 @@ extension StudioSmokeTests {
             menu.update()
             let item = try XCTUnwrap(menu.item(withTitle: "3D Scenes"))
             let action = try XCTUnwrap(item.action)
-            XCTAssertTrue(item.isEnabled)
-            XCTAssertTrue(NSApp.sendAction(action, to: item.target, from: item))
+            if NSApp.isActive {
+                XCTAssertTrue(item.isEnabled)
+                XCTAssertTrue(NSApp.sendAction(action, to: item.target, from: item))
+            } else {
+                // A long sample load can outlast the host's foreground time.
+                // Target only this test window without reclaiming focus.
+                XCTAssertTrue(host.validateMenuItem(item))
+                XCTAssertTrue(NSApp.sendAction(action, to: host, from: item))
+            }
             XCTAssertTrue(host.isSceneVisible && !host.isLayoutAvailable)
             XCTAssertEqual(host.studio.mode, .workbench)
             XCTAssertFalse(host.hasMapCommandTarget || host.canExportMapOrPages)
@@ -73,30 +80,37 @@ extension StudioSmokeTests {
             return try XCTUnwrap(surface.result, surface.error ?? "No verified terrain")
         }
         @MainActor func render(_ doc: MapDocument, _ grid: SceneSurfaceRead, _ camera: SceneCamera? = nil,
-                    saveImage: Bool = false) async throws -> ScenePreviewRead {
+                    saveImage: Bool = false) async throws -> (camera: SceneCamera, height: Double) {
             let preview = StudioPreviewModel()
             let revision = doc.engine.revision()
             await preview.render(grid, document: doc, revision: revision, camera: camera)?.value
             let frame = try XCTUnwrap(preview.frame, preview.notice ?? "No projected scene")
             XCTAssertEqual(preview.displayedRevision, revision)
-            XCTAssertNotNil(frame.pick(x: 480, y: 320), "Expected terrain at the centre of the Tetons frame")
+            let pick = try XCTUnwrap(frame.pick(x: 480, y: 320), "Expected terrain at the centre of the Tetons frame")
+            if camera == nil {
+                let explored = try frame.navigate(panRight: 0, panDown: 0, orbitDeg: 20, pitchDeg: 5, zoom: 1.1)
+                XCTAssertEqual(explored.headingDeg, 20)
+                XCTAssertEqual(explored.depressionDeg, 30)
+                XCTAssertLessThan(explored.widthM, frame.camera().widthM)
+            }
             if saveImage {
                 let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(preview.image))
                 let bytes = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
                 try bytes.write(to: sample.output.appending(path: "studio-scene-preview.png"), options: .withoutOverwriting)
             }
-            return frame
+            // Retain the measurements only. Each live depth frame owns a
+            // process memory grant, including after it leaves the screen.
+            return (frame.camera(), Double(pick.heightM))
         }
 
         let initial = document.engine.revision()
         let terrain = try await read(document)
         let coverage = terrain.coverage(tint: false)
         XCTAssertGreaterThan(coverage.validCount, 0)
-        let fitted = try await render(document, terrain)
-        let camera = try fitted.navigate(panRight: 0, panDown: 0, orbitDeg: 20, pitchDeg: 5, zoom: 1.1)
-        XCTAssertEqual(camera.headingDeg, 20)
-        XCTAssertEqual(camera.depressionDeg, 30)
-        XCTAssertLessThan(camera.widthM, fitted.camera().widthM)
+        _ = try await render(document, terrain)
+        let camera = SceneCamera(targetEM: 520185, targetNM: 4838715, targetHM: 3005,
+                                 headingDeg: 270, depressionDeg: 25, widthM: 59000,
+                                 pivotM: 3005, exaggeration: 2)
         let rotated = try await render(document, terrain, camera)
         XCTAssertEqual(document.engine.revision(), initial)
 
@@ -104,7 +118,7 @@ extension StudioSmokeTests {
         let views = try document.engine.sceneViews(sceneId: id)
         let save = StudioSavedViewDraft(owner: owner, catalog: views, selected: nil, action: .save,
             live: SavedViewPose(camera: camera, crop: nil, showColors: true))
-        save.name = "Guidebook"
+        save.name = "Guide west"
         let savedID = try XCTUnwrap(step { save.commit(in: document) }, save.error ?? "Could not save the view")
         let settings = try document.engine.sceneAppearance(sceneId: id)
         let lakes = try XCTUnwrap(settings.candidates.first { $0.name == "Lakes" })
@@ -128,7 +142,7 @@ extension StudioSmokeTests {
         XCTAssertNotEqual(passes.shadedRgba, passes.albedoRgba)
         XCTAssertEqual(styled.coverage(tint: false).generation, coverage.generation)
         let colored = try await render(document, styled, camera, saveImage: true)
-        XCTAssertEqual(colored.pick(x: 480, y: 320)?.heightM, rotated.pick(x: 480, y: 320)?.heightM)
+        XCTAssertEqual(colored.height, rotated.height)
         try await sample.settle()
         try await sample.capture("scene-appearance")
 
@@ -171,6 +185,7 @@ extension StudioSmokeTests {
         let draftProfile = StudioProfileDraft(catalog: profiles, views: try engine.sceneViews(sceneId: id).views,
                                               owner: owner, id: nil)
         draftProfile.reset("page")
+        draftProfile.settings.pivotM = camera.pivotM
         XCTAssertEqual(draftProfile.settings.viewId, savedID)
         XCTAssertEqual(draftProfile.settings.ppi, 300)
         var pageID: String?
@@ -235,7 +250,8 @@ extension StudioSmokeTests {
         XCTAssertTrue(restored.sourceCurrent && !restored.usesLinkedFiles)
         let saved = try XCTUnwrap(try map.engine.sceneViews(sceneId: id).views.first { $0.isDefault })
         XCTAssertEqual(saved.viewId, savedID)
-        XCTAssertEqual(saved.name, "Guidebook")
+        XCTAssertEqual(saved.name, "Guide west")
+        XCTAssertEqual(saved.pose.camera, camera)
         XCTAssertTrue(saved.pose.showColors)
         XCTAssertEqual(saved.pose.camera.headingDeg, camera.headingDeg)
         XCTAssertEqual(saved.pose.camera.widthM, camera.widthM, accuracy: 0.001)
@@ -246,8 +262,38 @@ extension StudioSmokeTests {
         let reread = try await read(map)
         XCTAssertEqual(reread.appearanceTextures()?.waterMask, passes.waterMask)
         let recalled = try await render(map, reread, saved.pose.camera)
-        XCTAssertEqual(recalled.camera().depressionDeg, camera.depressionDeg)
+        XCTAssertEqual(recalled.camera, camera)
+        XCTAssertEqual(recalled.height, colored.height)
+        if FileManager.default.fileExists(atPath: sample.output.appending(path: "MeasureOrbit").path) {
+            // Native 960 × 640 debug preview. The first read here is already warm.
+            // Time read + preview separately from sequential orbit frames.
+            let clock = ContinuousClock()
+            var warm = [Double]()
+            var orbit = [Double]()
+            func elapsed(_ start: ContinuousClock.Instant) -> Double {
+                let t = start.duration(to: clock.now).components
+                return Double(t.seconds) * 1000 + Double(t.attoseconds) / 1e15
+            }
+            for _ in 0..<10 {
+                let start = clock.now
+                let grid = try await read(map)
+                _ = try await render(map, grid, camera)
+                warm.append(elapsed(start))
+            }
+            let began = clock.now
+            while began.duration(to: clock.now) < .seconds(30) {
+                var pose = camera
+                pose.headingDeg = (camera.headingDeg + elapsed(began) * 0.012).truncatingRemainder(dividingBy: 360)
+                let start = clock.now
+                _ = try await render(map, reread, pose)
+                orbit.append(elapsed(start))
+            }
+            let timings = try JSONEncoder().encode(["warmReadAndRenderMS": warm, "sequentialOrbitMS": orbit])
+            try timings.write(to: sample.output.appending(path: "preview-times.json"), options: .withoutOverwriting)
+        }
         XCTAssertEqual(map.engine.pageList(), "[]")
         XCTAssertFalse(map.isDocumentEdited)
+        try await checkGuideRevision(document: map, output: sample.output, scene: id, profile: profile,
+                                     water: lakes.layerId, camera: camera)
     }
 }

@@ -56,7 +56,7 @@ impl GuideProbe {
             path,
             kernel::RESERVED,
             serde_json::to_value(approval)?,
-            |raw, resolved, control| {
+            |raw, resolved, control, job| {
                 control.check_cancelled()?;
                 if transfer.resolved.fingerprint != resolved.fingerprint {
                     return Err(SessionError::Other(
@@ -100,6 +100,7 @@ impl GuideProbe {
                     settings.triangle_limit,
                     settings.byte_limit,
                     || control.check_cancelled().is_err(),
+                    |stage| job.progress(stage, 2, Some(5)),
                 );
                 control.check_cancelled()?;
                 let pair = result.map_err(SessionError::Other)?;

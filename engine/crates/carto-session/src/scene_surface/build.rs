@@ -230,7 +230,7 @@ impl SceneBuild {
             TEST_WRITER,
             0,
             serde_json::json!([]),
-            |s, _, control| {
+            |s, _, control, _| {
                 control.check_cancelled()?;
                 let range = s.heights_m.iter().flatten().copied().fold(
                     None,
@@ -258,6 +258,7 @@ impl SceneBuild {
             &SceneSurface,
             &ResolvedProfile,
             &TerrainReadControl,
+            &JobHandle,
         ) -> Result<Files, SessionError>,
     ) -> Result<PreparedSceneBuild, SessionError> {
         self.run(path, PROBE_WRITER, working_bytes, approvals, writer)
@@ -273,6 +274,7 @@ impl SceneBuild {
             &SceneSurface,
             &ResolvedProfile,
             &TerrainReadControl,
+            &JobHandle,
         ) -> Result<Files, SessionError>,
     ) -> Result<PreparedSceneBuild, SessionError> {
         let started = Instant::now();
@@ -300,7 +302,7 @@ impl SceneBuild {
             let _scratch = control.reserve_bytes(required)?;
             let folder = folder::PrivateOutput::new(path, self.journal.as_deref())?;
             stage("generate", 2)?;
-            let products = writer(terrain, &resolved, control)?;
+            let products = writer(terrain, &resolved, control, job)?;
             stage("stage", 3)?;
             let artifacts = folder.store(products, limit, control)?;
             let artifact_bytes = artifacts.iter().map(|a| a.bytes).sum();

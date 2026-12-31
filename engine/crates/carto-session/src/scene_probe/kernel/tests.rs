@@ -133,16 +133,24 @@ fn probe_refuses_invalid_inputs_limits_and_stop() {
         ..grid
     };
     assert!(geometry(empty, grid.rgba, 8, &|| false).is_err());
-    assert!(pair(grid, grid.rgba, camera, 8, 1, || false).is_err());
+    assert!(pair(grid, grid.rgba, camera, 8, 1, || false, |_| true).is_err());
 
     // Cancel before capture, during mesh generation, then during proof
     // projection. No operation returns a partial pair on any of these paths.
     for stop_at in [1, 3, 5] {
         let calls = Cell::new(0);
-        let result = pair(grid, grid.rgba, camera, 8, 1 << 24, || {
-            calls.set(calls.get() + 1);
-            calls.get() >= stop_at
-        });
+        let result = pair(
+            grid,
+            grid.rgba,
+            camera,
+            8,
+            1 << 24,
+            || {
+                calls.set(calls.get() + 1);
+                calls.get() >= stop_at
+            },
+            |_| true,
+        );
         assert!(result.is_err());
         assert!(calls.get() >= stop_at);
     }
