@@ -516,6 +516,41 @@ public final class ConversationStore: Sendable {
         }) ?? []
     }
 
+    /// Read the newest checkpoint even when the original prompt is outside
+    /// the transcript window. A newer human request supersedes the old plan.
+    public func workflowCheckpoint(conversationID: UUID) -> ConversationEvent? {
+        try? withConnection { (db) throws(ConversationStoreError) -> ConversationEvent? in
+            guard let row = try db.query("""
+                SELECT * FROM events WHERE conversation_id = ? AND kind IN (?, ?)
+                ORDER BY seq DESC LIMIT 1
+                """, [.text(conversationID.key), .text(EventKind.workflowCheckpoint.rawValue),
+                      .text(EventKind.userPrompt.rawValue)]).first,
+                  let event = Self.event(row), event.kind == .workflowCheckpoint else { return nil }
+            return event
+        }
+    }
+
+    /// Never attach an old window's delayed callback to a later request.
+    public func recordCheckpoint(_ event: ConversationEvent, originalEventID: Int64) throws(ConversationStoreError) {
+        try transaction { (db) throws(ConversationStoreError) in
+            guard event.kind == .workflowCheckpoint,
+                  try db.query("""
+                    SELECT seq FROM events WHERE conversation_id = ? AND kind = ?
+                    ORDER BY seq DESC LIMIT 1
+                    """, [.text(event.conversationID.key), .text(EventKind.userPrompt.rawValue)]).first?.int("seq") == originalEventID
+            else { throw .notFound("workflow request") }
+            _ = try insert(event, on: db)
+        }
+    }
+
+    /// A host-generated step cannot be recovered as unrestricted user text.
+    public func isWorkflowStep(_ runID: UUID) -> Bool {
+        (try? withConnection { (db) throws(ConversationStoreError) -> Bool in
+            try !db.query("SELECT seq FROM events WHERE run_id = ? AND kind = ? LIMIT 1",
+                          [.text(runID.key), .text(EventKind.workflowStep.rawValue)]).isEmpty
+        }) ?? true
+    }
+
     /// Every event of the store, store-scope ones included, oldest first.
     func allEvents() -> [ConversationEvent] {
         (try? withConnection { (db) throws(ConversationStoreError) -> [ConversationEvent] in
