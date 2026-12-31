@@ -28516,6 +28516,87 @@
       }
     },
     {
+      "id": "terrain.scene.run_guide_probe",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "job",
+      "summary": "Run the private CPU proof and model experiment with reviewed terrain and water in a new folder.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID."
+        },
+        {
+          "name": "profile_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Publishing profile UUID from this scene."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Revision of the reviewed profile."
+        },
+        {
+          "name": "approval",
+          "type": "object",
+          "shape": "Reviewed layer decisions, credits and transfer fingerprint.",
+          "unit": "none",
+          "required": true,
+          "doc": "The completed local transfer template."
+        },
+        {
+          "name": "folder",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "New private folder selected by the author."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Private test receipt with artifact sizes and hashes."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "file_read",
+        "file_write",
+        "user_consent"
+      ],
+      "cancellable": true,
+      "undoable": false,
+      "owner": "#1300",
+      "tests": [
+        "glb_preserves_scale_winding_texel_centres_and_gaps",
+        "probe_refuses_invalid_inputs_limits_and_stop"
+      ],
+      "bindings": {
+        "session": [
+          "Session.capture_guide_probe",
+          "Session.finish_scene_build"
+        ],
+        "ffi": [
+          "Engine.run_guide_probe"
+        ],
+        "cli": [
+          "scene probe"
+        ],
+        "native": [
+          "StudioSceneBuild"
+        ]
+      }
+    },
+    {
       "id": "terrain.scene.run_test_build",
       "version": 1,
       "domain": "terrain",

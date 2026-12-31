@@ -161,6 +161,19 @@ pub(super) fn inspect(
     {
         return Err(problem("Unexpected or incomplete private receipt."));
     }
+    let complete = if receipt.writer == PROBE_WRITER {
+        receipt.artifacts.len() == ALLOWED.len()
+            && receipt.decisions["approvals"]["layers"]
+                .as_array()
+                .is_some_and(|v| !v.is_empty())
+    } else {
+        receipt.artifacts.len() == 1 && receipt.artifacts[0].name == "measurement.json"
+    };
+    if !complete {
+        return Err(problem(
+            "The private receipt is missing a required product or approval.",
+        ));
+    }
     let mut remaining = receipt.artifact_bytes;
     let mut names = std::collections::BTreeSet::new();
     let mut block = vec![0; BLOCK];

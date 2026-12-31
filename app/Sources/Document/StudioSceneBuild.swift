@@ -36,7 +36,7 @@ final class SceneBuildModel {
     }
 
     enum Step: Sendable {
-        case validate, build(URL), verify(URL)
+        case validate, build(URL, SceneTransferApproval? = nil), verify(URL)
     }
 
     @discardableResult
@@ -72,11 +72,15 @@ final class SceneBuildModel {
                     }.value
                     guard current(), engine.revision() == revision else { return }
                     self.validation = checked
-                case .build(let destination):
+                case .build(let destination, let review):
                     let stop = try TerrainOperationControl()
                     self.control = stop
                     let receipt = try await Task.detached(priority: .userInitiated) {
-                        try engine.testSceneBuild(sceneId: scene, profileId: profile, expectedRevision: revision,
+                        if let review {
+                            return try engine.runGuideProbe(sceneId: scene, profileId: profile, expectedRevision: revision,
+                                                            approval: review, folder: destination.path, control: stop)
+                        }
+                        return try engine.testSceneBuild(sceneId: scene, profileId: profile, expectedRevision: revision,
                                                   folder: destination.path, control: stop)
                     }.value
                     guard current() else { return }
@@ -123,6 +127,15 @@ struct StudioSceneBuild: View {
             if let revision = model.catalog?.revision {
                 SceneTransferReview(model: model, scene: scene, profile: profile, approval: $approval)
                 actions(revision)
+                if profile.settings.target == "page" {
+                    Text("The private experiment uses a 12 × 8 inch page at 300 ppi, a saved color view and visible water. The model keeps true heights. Both use up to 257 samples per side.")
+                        .font(.callout).foregroundStyle(.secondary)
+                    Button("Test GLB and Proof…") {
+                        guard let approval else { return }
+                        choose(revision, verify: false, review: approval)
+                    }.disabled(approval == nil || profile.stale || build.waiting ||
+                               build.validation?.revision != revision || build.validation?.fingerprint != profile.fingerprint)
+                }
                 if let checked = build.validation, checked.revision == revision {
                     Text("\(checked.dependencies) dependencies · \(checked.artifactLimit.formatted()) byte limit")
                         .font(.caption).foregroundStyle(.secondary)
@@ -182,7 +195,7 @@ struct StudioSceneBuild: View {
         Button("Inspect Receipt…") { choose(revision, verify: true) }
     }
 
-    private func choose(_ revision: UInt64, verify: Bool) {
+    private func choose(_ revision: UInt64, verify: Bool, review: SceneTransferApproval? = nil) {
         let engine = model.document.engine
         let owner = engine.documentLifecycleControl()
         let panel = NSOpenPanel()
@@ -190,12 +203,16 @@ struct StudioSceneBuild: View {
         panel.canChooseFiles = false
         panel.canCreateDirectories = !verify
         panel.message = verify ? "Choose the private build folder." : "Choose a parent folder for a new private build. Existing files stay untouched."
+        if review != nil {
+            panel.message = "Choose a parent folder for a private GLB, a CPU proof and their measurements. The receipt includes local source decisions. Keep it private."
+        }
         panel.prompt = verify ? "Inspect" : "Build"
         guard panel.runModal() == .OK, let url = panel.url, model.active,
               !owner.isClosed(), owner.incarnationId() == engine.documentLifecycleControl().incarnationId(),
               model.selection == scene.sceneId else { return }
         let path = url.appending(path: "Scene Test \(UUID().uuidString.prefix(8))", directoryHint: .isDirectory)
-        build.run(verify ? .verify(url) : .build(path), engine: engine, scene: scene.sceneId,
+        guard review == nil || review == approval else { return }
+        build.run(verify ? .verify(url) : .build(path, review), engine: engine, scene: scene.sceneId,
                   profile: profile.profileId, revision: revision)
     }
 }

@@ -221,7 +221,6 @@ struct Vertex {
 impl Projection {
     fn new(camera: SceneCamera, width: u32, height: u32) -> Result<Self, String> {
         camera.validate()?;
-        validate_view(width, height)?;
         let (sin, cos) = camera.heading_deg.to_radians().sin_cos();
         let (down, forward) = if camera.depression_deg == 90. {
             (1., 0.)
@@ -279,6 +278,7 @@ impl Projection {
 #[derive(Debug)]
 pub struct ResolvedSurface {
     projection: Projection,
+    origin: [u32; 2],
     width: u32,
     height: u32,
     depth: Vec<f64>,
@@ -295,8 +295,12 @@ impl ResolvedSurface {
         let i = (y * self.width + x) as usize;
         let id = self.ids[i];
         (id != u32::MAX).then(|| {
-            self.projection
-                .inverse(f64::from(x) + 0.5, f64::from(y) + 0.5, self.depth[i], id)
+            self.projection.inverse(
+                f64::from(self.origin[0] + x) + 0.5,
+                f64::from(self.origin[1] + y) + 0.5,
+                self.depth[i],
+                id,
+            )
         })
     }
 }
@@ -312,10 +316,12 @@ fn edge(vertices: &[Vertex], i: usize, j: usize, x: f64, y: f64) -> f64 {
     sign * ((b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x))
 }
 
-fn span(a: f64, b: f64, c: f64, limit: u32) -> std::ops::Range<u32> {
+// Quantize the bounds in film space before translating integer addresses.
+// Translating floating-point vertices can change coverage along shared edges.
+fn span(a: f64, b: f64, c: f64, origin: u32, limit: u32) -> std::ops::Range<u32> {
     let first = (a.min(b).min(c) - 0.5).ceil() as u32;
     let last = ((a.max(b).max(c) - 0.5).floor() + 1.) as u32;
-    first.min(limit)..last.min(limit)
+    first.saturating_sub(origin).min(limit)..last.saturating_sub(origin).min(limit)
 }
 
 /// Equivalent to `value.round() as u8`, including just below a half-byte
@@ -358,8 +364,12 @@ impl ResolvedSurface {
             return Ok(());
         }
         let sign = area.signum();
-        let xs = span(a.x, b.x, c.x, self.width);
-        let ys = span(a.y, b.y, c.y, self.height);
+        let [x0, y0] = self.origin;
+        let xs = span(a.x, b.x, c.x, x0, self.width);
+        let ys = span(a.y, b.y, c.y, y0, self.height);
+        if xs.is_empty() || ys.is_empty() {
+            return Ok(());
+        }
         budget.remaining = budget
             .remaining
             .checked_sub((xs.len() * ys.len()) as u64)
@@ -374,9 +384,9 @@ impl ResolvedSurface {
             if row.is_multiple_of(16) && (budget.cancelled)() {
                 return Err("Scene preview cancelled.".into());
             }
-            let y = f64::from(row) + 0.5;
+            let y = f64::from(y0 + row) + 0.5;
             for col in xs.clone() {
-                let x = f64::from(col) + 0.5;
+                let x = f64::from(x0 + col) + 0.5;
                 let wa = sign * edge(vertices, ib, ic, x, y);
                 let wb = sign * edge(vertices, ic, ia, x, y);
                 let wc = sign * edge(vertices, ia, ib, x, y);
@@ -423,8 +433,37 @@ pub fn resolve_surface(
     height: u32,
     cancelled: impl Fn() -> bool,
 ) -> Result<ResolvedSurface, String> {
+    resolve_scene_tile(
+        grid,
+        camera,
+        [width, height],
+        [0, 0, width, height],
+        cancelled,
+    )
+}
+
+/// Resolve a bounded crop of one orthographic plate. Width and centre of the
+/// virtual film stay fixed across all bands, including the short final band.
+/// Each band sees every primitive, including peaks beyond the target plane.
+pub fn resolve_scene_tile(
+    grid: SurfaceGrid<'_>,
+    camera: SceneCamera,
+    plate: [u32; 2],
+    tile: [u32; 4],
+    cancelled: impl Fn() -> bool,
+) -> Result<ResolvedSurface, String> {
+    let [full_w, full_h] = plate;
+    let [x0, y0, width, height] = tile;
+    if full_w > 32768
+        || full_h > 32768
+        || x0.checked_add(width).is_none_or(|x| x > full_w)
+        || y0.checked_add(height).is_none_or(|y| y > full_h)
+    {
+        return Err("Choose a crop inside the virtual film, at most 32768 pixels per side.".into());
+    }
     grid.validate()?;
-    let projection = Projection::new(camera, width, height)?;
+    validate_view(width, height)?;
+    let projection = Projection::new(camera, full_w, full_h)?;
     let colors = grid.colors(&cancelled)?;
     let first_e = grid.west_m - camera.target_e_m;
     let first_n = grid.north_m - camera.target_n_m;
@@ -454,6 +493,7 @@ pub fn resolve_surface(
     let count = (width * height) as usize;
     let mut result = ResolvedSurface {
         projection,
+        origin: [x0, y0],
         width,
         height,
         depth: vec![f64::INFINITY; count],

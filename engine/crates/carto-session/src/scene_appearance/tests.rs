@@ -344,6 +344,11 @@ fn a_page_camera_invalidates_only_that_profile_and_a_shoreline_invalidates_both(
                 }),
                 view_id: Some(view),
                 height_factor: 2.,
+                layers: {
+                    let mut rules = base.layers.clone();
+                    rules[1].mode = TransferMode::Bake;
+                    rules
+                },
                 ..base
             },
         ),
@@ -405,10 +410,31 @@ fn a_page_camera_invalidates_only_that_profile_and_a_shoreline_invalidates_both(
     let clipped = authorized.crop_surface(&surface(&s, &id)).unwrap();
     assert!(clipped.features.is_empty());
     assert!(clipped.textures.unwrap().water_mask.contains(&255));
+    // A worker refused its scratch budget leaves the destination free.
+    let folder = tempfile::tempdir().unwrap();
+    let output = folder.path().join("guide");
+    let capture = |token| {
+        s.capture_guide_probe(&id, &guide, s.revision(), &approval, token)
+            .unwrap()
+    };
+    let constrained = capture(read_control());
+    assert!(constrained.prepare(&output).is_err());
+    assert!(!output.exists());
+    let stopped = crate::terrain::TerrainReadControl::new(128 << 20).unwrap();
+    let cancelled = capture(stopped.clone());
+    stopped.cancel();
+    assert!(cancelled.prepare(&output).is_err());
+    assert!(!output.exists());
+    let pending = capture(crate::terrain::TerrainReadControl::new(128 << 20).unwrap());
     // Change the data without changing the document revision. Even this
     // edit must revoke the previous approval.
     s.db.as_ref().unwrap().execute_batch("UPDATE lakes SET geom=ST_GeomFromText('POLYGON((2600020 1199900,2600110 1199900,2600110 1199980,2600020 1199980,2600020 1199900))')").unwrap();
     assert_eq!(s.revision(), catalog.revision);
+    // A connection clone can see the edit when the worker starts, or
+    // a pinned snapshot may see the old mask. Neither can be published.
+    let prepared = pending.prepare(&output).unwrap();
+    assert!(s.finish_scene_build(prepared).is_err());
+    assert!(!output.exists());
     assert!(check(&s, &approval).is_err());
     assert_eq!(status(&s), [true, true]);
     let saved = s.scene_profiles(&id).unwrap().profiles[0]
