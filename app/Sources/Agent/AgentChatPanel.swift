@@ -54,7 +54,7 @@ struct AgentChatPanel: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         ForEach(model.rows) { row in
-                            ConversationTranscriptRow(row: row).id(row.id)
+                            ConversationTranscriptRow(row: row, document: document, model: model).id(row.id)
                         }
                     }.padding(.vertical, 4)
                 }.accessibilityLabel("Conversation text and actual engine results")
@@ -65,12 +65,45 @@ struct AgentChatPanel: View {
                         if returnToAsk != nil || model.mapBrief == nil, let last = rows.last { proxy.scrollTo(last.id, anchor: .bottom) }
                     }
             }
-            if returnToAsk == nil, let review = model.workflow, !model.busy {
-                MapWorkflowReviewView(review: review, model: model, document: document)
+            if returnToAsk == nil, let review = model.displayedWorkflow, !model.busy {
+                MapWorkflowReviewView(review: review, model: model, document: document).id(review.id)
+            }
+            if let request = model.toolReview, !model.busy {
+                AgentMapToolView(request: request, document: document, chat: model).id(request.id)
+            }
+            if let review = model.imageReview, !model.busy {
+                AgentImageReviewView(review: review, document: document, chat: model)
+            }
+            if let review = model.projectionReview, !model.busy {
+                AgentProjectionReviewView(review: review, chat: model, document: document)
+            }
+            if let review = model.importReview, !model.busy {
+                AgentImportReviewView(review: review, chat: model, document: document)
+            }
+            if let request = model.areaQuestion {
+                Button("Use current view for " + request.roles.map(\.rawValue).joined(separator: " and ")) {
+                    model.useCurrentArea()
+                }.disabled(!model.canResume)
             }
             if let result = model.pageResult, result.runID == model.rows.last?.runID,
                !model.busy, !model.loadingHistory, result.isCurrent(document) {
-                Button("Open in Layout") { result.open(document) }
+                Button(result.preflight == nil ? "Open in Layout" : "Review print findings") { result.open(document) }
+            }
+            if let review = model.thematicReview, model.canReviewMeasure(review) {
+                let guide = ThematicGuide(goal: review, chat: model)
+                if guide.available(document) {
+                    Button("Review Classification…") { document.reviewMeasure(guide) }
+                } else {
+                    Text("Select the inspected, unlocked layer and check its fields again.")
+                }
+            }
+            if let review = model.joinReview, model.canReviewJoin(review) {
+                JoinTableOffer(document: document, model: model, review: review)
+                    .id(review.id)
+            }
+            if let review = model.spatialReview, model.canReviewSpatial(review) {
+                AgentSpatialReview(document: document, model: model, review: review)
+                    .id(review.id)
             }
             if let unavailable = model.unavailable, model.rows.last?.text != unavailable {
                 Label(unavailable, systemImage: "exclamationmark.triangle").font(.callout).textSelection(.enabled)
@@ -131,11 +164,13 @@ struct AgentChatPanel: View {
             .padding(.horizontal, 9).padding(.vertical, 5)
             .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 7))
             HStack {
-                Button(model.question == nil ? "Ask…" : "Answer…") {
-                    if let returnToAsk { returnToAsk() }
-                    else { document.askInCurrentEditor() }
-                }
+                if model.question?.pageDestination == nil {
+                    Button(model.question == nil ? "Ask…" : "Answer…") {
+                        if let returnToAsk { returnToAsk() }
+                        else { document.askInCurrentEditor() }
+                    }
                     .help("Use the same request editor as Ask Assistant (⌘K)")
+                }
                 if model.question == nil {
                     if model.busy { Button("Revise Goal") { model.steer() }.disabled(!model.canSteer) }
                     else if model.supportsMapBrief {
@@ -154,6 +189,8 @@ struct AgentChatPanel: View {
 
 private struct ConversationTranscriptRow: View {
     let row: AgentChatRow
+    let document: MapDocument
+    let model: AgentChatModel
 
     private var symbol: String {
         switch row.kind {
@@ -172,6 +209,10 @@ private struct ConversationTranscriptRow: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(row.kind == .verified ? Color.primary : .secondary)
             Text(row.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            if let preview = row.thematicKey { AgentThematicKeyView(key: preview) }
+            if row.kind == .skill, row.skillID == "color-accessibility" {
+                AgentColorProofButton(document: document).disabled(model.busy)
+            }
             if let key = row.operationKey {
                 DisclosureGroup("Operation ID") {
                     Text(key).font(.caption.monospaced()).textSelection(.enabled)

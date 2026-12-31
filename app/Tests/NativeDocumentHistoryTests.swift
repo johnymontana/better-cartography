@@ -150,6 +150,30 @@ struct NativeDocumentHistoryTests {
         #expect(!other.isDocumentEdited)
     }
 
+    @Test func consecutiveAgentReceiptsKeepSeparateUndoUnitsWithinOneAppKitEvent() throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let manager = try #require(document.undoManager)
+        manager.groupsByEvent = true
+        // Do not yield to AppKit between commits. A single tool sequence
+        // can publish multiple results before the next user event.
+        for (value, key) in [(0.8, "first-opacity"), (0.4, "second-opacity")] {
+            let result = try agentOpacity(document, layer: layer.id, opacity: value, key: key)
+            #expect(result.tag == "success")
+            document.consumeNativeHistory()
+            #expect(manager.groupingLevel == 0)
+            #expect(manager.groupsByEvent)
+        }
+        manager.undo()
+        #expect(try opacity(document, layer: layer.id) == 0.8)
+        manager.undo()
+        #expect(try opacity(document, layer: layer.id) == 1)
+        manager.redo()
+        #expect(try opacity(document, layer: layer.id) == 0.8)
+        manager.redo()
+        #expect(try opacity(document, layer: layer.id) == 0.4)
+    }
+
     @Test func immediateUndoAndRedoAdoptAnActualBackgroundAgentCommitBeforeChoosingATarget() throws {
         let (document, layer, directory) = try fixture()
         defer { document.close(); try? FileManager.default.removeItem(at: directory) }

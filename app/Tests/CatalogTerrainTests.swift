@@ -16,6 +16,10 @@ struct CatalogTerrainTests {
         let comparison = try request.compare(using: engine)
         #expect(comparison.maxDownloadBytes == 33_554_432)
         #expect(comparison.choices.map(\.datasetId) == ["copernicus.glo-30", "copernicus.glo-90", "aws.terrain-tiles"])
+        let inputs = WorkflowData(requested: [.elevation], revision: revision, area: area, crs: "EPSG:4326")
+        #expect(comparison.choices.allSatisfy { inputs.needs($0.datasetId) })
+        #expect(inputs.needs("usgs.3dep-1as"))
+        #expect(!inputs.needs("stac.sentinel-2-l2a-01fccd95"))
         #expect(comparison.recommendedDatasetId == "copernicus.glo-30")
         #expect(comparison.choices.prefix(2).allSatisfy {
             $0.eligible && $0.surface == "dsm" && $0.verticalReference == "EGM2008" && $0.tiles == 1
