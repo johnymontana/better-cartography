@@ -8,6 +8,7 @@ use crate::RenderError;
 use carto_core::scene_mesh::features::FeatureOverlay;
 pub use carto_core::scene_mesh::{SceneCamera, SceneHit, SurfaceGrid};
 use carto_core::{
+    Bbox,
     display_list::{DisplayList, ImageItem, ImagePixels, Item},
     scene_mesh::{ResolvedSurface, resolve_surface},
     terrain::TerrainQuality,
@@ -77,7 +78,7 @@ pub fn render_preview(
     height: u32,
     cancelled: impl Fn() -> bool,
 ) -> Result<ScenePreview, RenderError> {
-    render_preview_features(grid, camera, width, height, &[], cancelled)
+    render_preview_features(grid, camera, width, height, &[], None, cancelled)
 }
 
 pub fn render_preview_features(
@@ -86,14 +87,15 @@ pub fn render_preview_features(
     width: u32,
     height: u32,
     features: &[FeatureOverlay],
+    crop: Option<Bbox>,
     cancelled: impl Fn() -> bool,
 ) -> Result<ScenePreview, RenderError> {
     render_with(
         grid,
         camera,
-        width,
-        height,
+        [width, height],
         features,
+        crop,
         cancelled,
         |grid, stop| {
             #[cfg(any(test, feature = "offscreen"))]
@@ -125,9 +127,9 @@ fn reserve(bytes: u64) -> Result<carto_terrain::TerrainMemoryReservation, Render
 fn render_with(
     grid: SurfaceGrid<'_>,
     camera: SceneCamera,
-    width: u32,
-    height: u32,
+    [width, height]: [u32; 2],
     features: &[FeatureOverlay],
+    crop: Option<Bbox>,
     cancelled: impl Fn() -> bool,
     solve: impl FnOnce(SurfaceGrid<'_>, &dyn Fn() -> bool) -> Result<ResolvedSurface, RenderError>,
 ) -> Result<ScenePreview, RenderError> {
@@ -179,7 +181,7 @@ fn render_with(
     let finish = |mut solution: ResolvedSurface| {
         check()?;
         solution
-            .draw_features(grid, features, &cancelled)
+            .draw_features(grid, features, crop, &cancelled)
             .map_err(RenderError::Geometry)?;
         let pixels = ImagePixels::with_terrain_owner(
             std::mem::take(&mut solution.rgba),
@@ -302,9 +304,9 @@ mod tests {
             let failed = render_with(
                 grid,
                 camera,
-                160,
-                120,
+                [160, 120],
                 &[],
+                None,
                 || false,
                 |_, _| Err(RenderError::Gpu("test device disconnected".into())),
             )
@@ -322,9 +324,9 @@ mod tests {
             let late = render_with(
                 grid,
                 camera,
-                160,
-                120,
+                [160, 120],
                 &[],
+                None,
                 || closed.get(),
                 |_, _| {
                     closed.set(true);
