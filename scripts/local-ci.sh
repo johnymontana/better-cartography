@@ -57,6 +57,10 @@ for pr in "${prs[@]}"; do
   git fetch -q origin "$head"
   heads+=("$head")
 done
+if [ -n "${CARTO_TRAIN_HEADS:-}" ] && [ "$(IFS=,; echo "${heads[*]}")" != "$CARTO_TRAIN_HEADS" ]; then
+  echo "LOCAL CI: a reviewed head changed during train selection. Re-select the batch." >&2
+  exit 3
+fi
 # One persistent worktree (gitignored under .claude/), so engine/target, debug and release,
 # and app/build stay warm between runs; seed only from the immutable published snapshot.
 if [ ! -d "$WT" ]; then
@@ -138,6 +142,20 @@ else
   for pid in "${pids[@]}"; do wait "$pid" || status=1; done
 fi
 [ $status = 0 ] || { echo "LOCAL CI FAILED (see the step named above)"; exit 1; }
+if [ -n "${CARTO_TRAIN_HEADS:-}" ]; then
+  # Verify live inputs before issuing a passing receipt. A new commit or
+  # withdrawn approval invalidates this automatic selection.
+  current=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+  for i in "${!prs[@]}"; do
+    if [ "$current" != "$base" ] || ! gh pr view "${prs[$i]}" \
+      --json state,isDraft,headRefOid,baseRefName,labels | jq -e --arg head "${heads[$i]}" '
+        .state == "OPEN" and (.isDraft | not) and .headRefOid == $head and .baseRefName == "main"
+        and any(.labels[]; .name == "approved") and all(.labels[]; .name != "ci-failed")' >/dev/null; then
+      echo "LOCAL CI: main or a reviewed PR changed. Re-select the batch." >&2
+      exit 3
+    fi
+  done
+fi
 retried=""
 [ -f "$RUNNER_TEMP/retried" ] && retried="; $(sed 's/^LOCAL CI retried: //' "$RUNNER_TEMP/retried" | paste -sd, -) retried once after waiting for a quiet machine (#542)"
 flaky=$( { grep -h "^ *FLAKY " "$RUNNER_TEMP"/engine.log 2>/dev/null || true; } | sed -E 's/^ *FLAKY +\[[^]]*\] *\([^)]*\) *//' | paste -sd, - || true)
