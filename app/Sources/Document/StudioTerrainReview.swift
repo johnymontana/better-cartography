@@ -3,7 +3,7 @@ import CartoEngine
 import SwiftUI
 
 /// A local draft independent of the editor's camera and any press preview.
-struct StudioTerrainReview: View {
+struct StudioTerrainProofView: View {
     let model: LayoutWorkspaceModel
     let session: StudioProofSession
     let page: LayoutPageSummary

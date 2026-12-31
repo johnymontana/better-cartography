@@ -127,7 +127,7 @@ struct StudioReview: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 9).background(.bar)
             if session.terrainProof.open, let page {
-                StudioTerrainReview(model: model, session: session, page: page, proof: session.terrainProof)
+                StudioTerrainProofView(model: model, session: session, page: page, proof: session.terrainProof)
             } else if session.comparing, let page {
                 StudioTreatments(model: model, page: page, session: session)
                     .id(page.id)
