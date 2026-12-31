@@ -408,5 +408,15 @@
     "outputRoles": ["frame-orientation-review", "linked-grid"],
     "inspectionTools": ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "page.frame_grid.list", "page.north_arrow.get", "page.scale_bar.get"],
     "scope": "full"
+  },
+  {
+    "id": "map-description",
+    "purpose": "Draft editable alternative text and a longer description of a map frame with verified comparisons and coverage limits.",
+    "positiveRequests": ["Write alt text and a longer explanation of this vacancy map for readers who cannot see it.", "Describe this map for a screen reader", "Draft alternative text for the selected frame", "Describe this map"],
+    "contrastingRequests": ["Place this caption below the frame", "Inspect low contrast over relief", "Change the page title"],
+    "inputRoles": ["map-frame", "linked-legend", "thematic-binding"],
+    "outputRoles": ["alternative-text", "detailed-description"],
+    "inspectionTools": ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.tree.list", "page.legend.get", "style.thematic.get", "data.layer.describe", "table.page.query"],
+    "scope": "full"
   }
 ]

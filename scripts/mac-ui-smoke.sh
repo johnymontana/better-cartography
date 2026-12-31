@@ -99,7 +99,7 @@ summary = json.loads((evidence / "summary.json").read_text())
 if (summary.get("result") != "Passed" or summary.get("passedTests") != 25
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
     sys.exit("Expected exactly 25 passed Mac smoke tests, with no failures or skips")
-for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
+for name in ("welcome", "map-description", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
              "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-connections", "catalog-terrain",
              "iceland-advice", "compose-page", "compose-layout",
              "projection-skill", "projection-paraphrase", "direct-hide-lakes", "river-style", "map-color", "color-accessibility",

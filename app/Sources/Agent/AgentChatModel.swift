@@ -115,6 +115,7 @@ final class AgentChatModel {
         return row.kind.rawValue + " · " + String(row.text.prefix(480))
     }
     private(set) var pageResult: AgentPageResult?
+    private(set) var mapDescription: MapDescriptionDraft?
     private(set) var targetWarning: (run: UUID, message: String)?
     @ObservationIgnored private var requestSubject: StudioAskSubject?
     @ObservationIgnored private var originalDraft: String?
@@ -316,6 +317,7 @@ final class AgentChatModel {
         let session = sessionID
         joinReview = nil
         thematicReview = nil
+        mapDescription = nil
         let request = UUID(); historyGeneration = request
         loadingHistory = true
         actionTask = Task { [weak self] in
@@ -837,6 +839,9 @@ final class AgentChatModel {
                 ? AttributeJoin(summary: summary, run: event.runID) : nil
             thematicReview = !stopping && !transitioning && joinIncludesSelection && fullCapabilityScope && !retainedConstraints
                 ? ThematicGoal(summary: summary, run: event.runID) : nil
+            mapDescription = !stopping && !transitioning && fullCapabilityScope && summary.stage == .completed
+                && summary.mapDescription?.id == event.runID && summary.mapDescription?.revision == summary.finalRevision
+                ? summary.mapDescription : nil
             pageResult = AgentPageResult(summary, runID: event.runID, incarnation: boundIncarnation)
             finishWorkflowRun(summary, runID: event.runID)
             endedRunIDs.append(event.runID)
@@ -866,6 +871,12 @@ final class AgentChatModel {
         !closed && !busy && !loadingHistory && !hasInFlightEffect && !transitioning &&
             fullCapabilityScope && backend.capabilityScope.isFull && backend.incarnation == boundIncarnation &&
             backend.documentID == boundDocumentID && review.id == currentRunID && spatialReview == review
+    }
+
+    func canReviewDescription(_ draft: MapDescriptionDraft) -> Bool {
+        !closed && !busy && !loadingHistory && !hasInFlightEffect &&
+            fullCapabilityScope && backend.capabilityScope.isFull && backend.incarnation == boundIncarnation &&
+            backend.documentID == boundDocumentID && draft.id == currentRunID && mapDescription == draft
     }
 
     func canReviewMeasure(_ review: ThematicGoal) -> Bool {
@@ -1321,6 +1332,7 @@ extension AgentChatModel {
         spatialReview = nil
         joinReview = nil
         thematicReview = nil
+        mapDescription = nil
         pageResult = nil
         contourReview?.discard()
         contourReview = nil
