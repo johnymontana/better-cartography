@@ -26,7 +26,13 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 
 mod geometry;
+pub(crate) mod kit;
 mod material;
+mod sidecars;
+pub use crate::scene_surface::build::kit::{
+    IssuedSceneKit, PreparedSceneKit, SceneKit, verify_scene_kit,
+};
+pub use kit::{KitOptions, KitReport};
 pub(crate) use material::MaterialSelection;
 pub use material::{GlbComponents, GlbMaterial};
 

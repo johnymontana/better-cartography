@@ -136,6 +136,7 @@ fn recover_one(path: &Path) -> io::Result<()> {
                     name == "receipt.json"
                         || ALLOWED.contains(&name)
                         || super::folder::GLB_FILES.contains(&name)
+                        || crate::scene_glb::kit::ALLOWED.contains(&name)
                         || super::folder::HANDOFF.contains(&name)
                 })
             {

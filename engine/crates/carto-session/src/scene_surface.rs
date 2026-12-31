@@ -207,6 +207,7 @@ enum SurfaceTask {
     Glb {
         clip: Bbox,
         selection: Option<crate::scene_glb::MaterialSelection>,
+        kit: bool,
     },
     Handoff {
         clip: Bbox,
@@ -417,6 +418,9 @@ impl Session {
                 "Test terrain model and guide proof",
                 false,
             ),
+            SurfaceTask::Glb { kit: true, .. } => {
+                ("terrain.scene.export_kit", "Export artist kit", false)
+            }
             SurfaceTask::Glb {
                 selection: Some(_), ..
             } => (

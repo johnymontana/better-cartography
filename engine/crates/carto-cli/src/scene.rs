@@ -66,6 +66,27 @@ pub(crate) enum SceneAction {
         #[arg(long, requires = "approval")]
         output: Option<PathBuf>,
     },
+    /// Validate an artist kit, or export with both --approval and --output.
+    ExportKit {
+        package: PathBuf,
+        #[arg(long)]
+        scene_id: String,
+        #[arg(long)]
+        profile_id: String,
+        #[arg(long)]
+        expected_revision: u64,
+        /// JSON booleans matching transfer plan --kit. Height requires geographic consent.
+        #[arg(long, default_value = "{}")]
+        options: String,
+        /// Inline JSON from the kit plan with the author's confirmations.
+        #[arg(long, requires = "output")]
+        approval: Option<String>,
+        /// New folder to share in full including manifest.json.
+        #[arg(long, requires = "approval")]
+        output: Option<PathBuf>,
+    },
+    /// Verify the complete artist kit against its manifest without opening a project.
+    VerifyKit { folder: PathBuf },
     /// Check the lengths and SHA-256 of products against a private build receipt.
     VerifyBuild { folder: PathBuf },
     /// Review terrain dependencies, duplicate and safely remove scenes and views.
@@ -305,6 +326,50 @@ pub(crate) fn run(action: SceneAction, events: bool) -> Result<()> {
                 }
                 _ => anyhow::bail!("Export requires both --approval and --output."),
             }
+            return Ok(());
+        }
+        SceneAction::ExportKit {
+            package,
+            scene_id,
+            profile_id,
+            expected_revision,
+            options,
+            approval,
+            output,
+        } => {
+            let options = serde_json::from_str(&options)?;
+            let session = open_cli_session(&package)?;
+            match (approval, output) {
+                (Some(approval), Some(path)) => {
+                    let capture = session.capture_scene_kit(
+                        &scene_id,
+                        &profile_id,
+                        expected_revision,
+                        options,
+                        &serde_json::from_str(&approval)?,
+                        carto_session::terrain::TerrainReadControl::new(256 << 20)?,
+                    )?;
+                    let report = session
+                        .finish_scene_kit(capture.prepare(&path)?)?
+                        .publish()?;
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                }
+                (None, None) => {
+                    let validation = session.validate_scene_kit(
+                        &scene_id,
+                        &profile_id,
+                        expected_revision,
+                        options,
+                    )?;
+                    println!("{}", serde_json::to_string_pretty(&validation)?);
+                }
+                _ => anyhow::bail!("Export requires both --approval and --output."),
+            }
+            return Ok(());
+        }
+        SceneAction::VerifyKit { folder } => {
+            let report = carto_session::scene_glb::verify_scene_kit(&folder)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
             return Ok(());
         }
         SceneAction::VerifyBuild { folder } => {
