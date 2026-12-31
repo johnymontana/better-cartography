@@ -4,6 +4,24 @@ import Testing
 @testable import CartoAgent
 
 struct SpatialProcessReviewTests {
+    @Test func aStrictRequestCannotOfferABoundaryInclusiveReview() throws {
+        let operation = try JSONValue.parse(#"{"kind":"by_location","predicate":"covered_by","other":{"key_column":"area_id"}}"#)
+        let process = try JSONValue.parse(#"{"location":{"pairs":6,"multiple":2,"unmatched":1,"selected_keys":["corner","edge","inside","tie"]}}"#)
+        #expect(SpatialReview.relationshipDetails(goal: "sites strictly inside zones", operation: operation, process: process) == nil)
+        let lines = try #require(SpatialReview.relationshipDetails(goal: "sites covered by zones", operation: operation, process: process))
+        #expect(lines.contains { $0.contains("corner") })
+    }
+
+    @Test func wholeFeaturesAndDistancesKeepDistinctOutputs() {
+        #expect(SpatialAnalysis.match("keep whole trails that touch a park") == .byLocation)
+        #expect(SpatialAnalysis.match("keep trail segments in parks") == .clip)
+        #expect(SpatialAnalysis.match("select sites covered by zones") == .byLocation)
+        #expect(SpatialAnalysis.match("distance to the nearest park") == .nearest)
+        #expect(SpatialAnalysis.match("join the nearest park name to each site") == .nearestJoin)
+        #expect(SpatialAnalysis.match("zoom to the nearest park") == nil)
+        #expect(SpatialAnalysis.match("download data for points inside parks") == nil)
+    }
+
     @Test func buffersNeedObservedStableKeysForTheSelectedFeatures() throws {
         #expect(SpatialAnalysis.match("show the land within 500 metres of this trail") == .buffer)
         #expect(SpatialAnalysis.match("find data within 500 metres of this trail") != .buffer)

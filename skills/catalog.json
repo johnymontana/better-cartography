@@ -40,46 +40,6 @@
     "scope": "full"
   },
   {
-    "id": "local-intake",
-    "purpose": "Inspect and import a local file, GeoPackage sublayer or CSV coordinate table.",
-    "positiveRequests": ["Import a local GeoPackage.", "Choose a local file to import.", "Map this CSV using coordinate columns.", "Inspect a GeoPackage before importing."],
-    "contrastingRequests": ["Get trails for this valley.", "Join figures to towns by gnis_id.", "Import a local elevation GeoTIFF."],
-    "inputRoles": ["local-file"],
-    "outputRoles": ["vector-layer", "attribute-table", "raster-layer"],
-    "inspectionTools": ["layer.tree.list", "data.local.describe", "data.layer.describe"],
-    "scope": "full"
-  },
-  {
-    "id": "terrain-intake",
-    "purpose": "Prepare a verified local elevation surface from a numeric GeoTIFF.",
-    "positiveRequests": ["Import a local elevation GeoTIFF.", "Prepare a DEM from this file.", "Choose a local terrain raster."],
-    "contrastingRequests": ["Import a local GeoPackage.", "Get elevation for this valley.", "Create a hillshade."],
-    "inputRoles": ["local-file", "elevation-surface"],
-    "outputRoles": ["prepared-terrain"],
-    "inspectionTools": ["layer.tree.list", "terrain.source.describe", "terrain.layer.get"],
-    "scope": "full"
-  },
-  {
-    "id": "scale-representation",
-    "purpose": "Review shared polygon boundaries at detail and overview scales without changing source coordinates.",
-    "positiveRequests": ["Create an overview at 0.3 mm for 1:10,000.", "Simplify shared boundaries for the overview.", "Set up a scale representation."],
-    "contrastingRequests": ["What is the current scale?", "Buffer this trail by 3 metres."],
-    "inputRoles": ["vector-layer", "coverage-key", "print-scale"],
-    "outputRoles": ["scale-variant"],
-    "inspectionTools": ["layer.tree.list", "data.layer.describe", "data.coverage.get"],
-    "scope": "full"
-  },
-  {
-    "id": "contours",
-    "purpose": "Prepare elevation contours from a local DEM and review index lines at print scale.",
-    "positiveRequests": ["Add 20 m contours with each fifth line emphasized.", "Generate 50 ft contours.", "Prepare index contours from elevation."],
-    "contrastingRequests": ["Import a local elevation GeoTIFF.", "Hide the Contours layer."],
-    "inputRoles": ["elevation-surface"],
-    "outputRoles": ["contour-lines"],
-    "inspectionTools": ["layer.tree.list", "terrain.layer.get", "terrain.vector_lineage.get"],
-    "scope": "full"
-  },
-  {
     "id": "measure-feature",
     "purpose": "Report a selected feature's horizontal length, perimeter or area in ground units, or review a measured copy.",
     "positiveRequests": ["How long is this in miles?", "What is the area of this parcel in hectares?", "Create a layer with length fields for the selected trails"],
@@ -127,6 +87,56 @@
     "inputRoles": ["vector-layer", "selected-feature"],
     "outputRoles": ["buffer-review"],
     "inspectionTools": ["host.selection.get", "layer.tree.list", "data.layer.describe", "table.page.query", "data.projection.describe", "data.derived.describe", "data.derived.preview"],
+    "scope": "full"
+  },
+  {
+    "id": "spatial-relationships",
+    "purpose": "Select whole features by location, produce matching pairs or summaries and join the nearest feature with an inclusive distance limit.",
+    "positiveRequests": ["Which sites are inside zones?", "Keep whole trails that touch a park", "Join the nearest zone name to each site", "Summarize points covered by zones"],
+    "contrastingRequests": ["Keep trail segments in parks", "Show the land within 500 metres of this trail", "Zoom to the nearest park"],
+    "inputRoles": ["vector-layer", "secondary-layer"],
+    "outputRoles": ["location-matches", "joined-features"],
+    "inspectionTools": ["host.selection.get", "layer.tree.list", "data.layer.describe", "data.projection.describe", "data.derived.describe", "data.derived.preview"],
+    "scope": "full"
+  },
+  {
+    "id": "local-intake",
+    "purpose": "Inspect and import a local file, GeoPackage sublayer or CSV coordinate table.",
+    "positiveRequests": ["Import a local GeoPackage.", "Choose a local file to import.", "Map this CSV using coordinate columns.", "Inspect a GeoPackage before importing."],
+    "contrastingRequests": ["Get trails for this valley.", "Join figures to towns by gnis_id.", "Import a local elevation GeoTIFF."],
+    "inputRoles": ["local-file"],
+    "outputRoles": ["vector-layer", "attribute-table", "raster-layer"],
+    "inspectionTools": ["layer.tree.list", "data.local.describe", "data.layer.describe"],
+    "scope": "full"
+  },
+  {
+    "id": "terrain-intake",
+    "purpose": "Prepare a verified local elevation surface from a numeric GeoTIFF.",
+    "positiveRequests": ["Import a local elevation GeoTIFF.", "Prepare a DEM from this file.", "Choose a local terrain raster."],
+    "contrastingRequests": ["Import a local GeoPackage.", "Get elevation for this valley.", "Create a hillshade."],
+    "inputRoles": ["local-file", "elevation-surface"],
+    "outputRoles": ["prepared-terrain"],
+    "inspectionTools": ["layer.tree.list", "terrain.source.describe", "terrain.layer.get"],
+    "scope": "full"
+  },
+  {
+    "id": "scale-representation",
+    "purpose": "Review shared polygon boundaries at detail and overview scales without changing source coordinates.",
+    "positiveRequests": ["Create an overview at 0.3 mm for 1:10,000.", "Simplify shared boundaries for the overview.", "Set up a scale representation."],
+    "contrastingRequests": ["What is the current scale?", "Buffer this trail by 3 metres."],
+    "inputRoles": ["vector-layer", "coverage-key", "print-scale"],
+    "outputRoles": ["scale-variant"],
+    "inspectionTools": ["layer.tree.list", "data.layer.describe", "data.coverage.get"],
+    "scope": "full"
+  },
+  {
+    "id": "contours",
+    "purpose": "Prepare elevation contours from a local DEM and review index lines at print scale.",
+    "positiveRequests": ["Add 20 m contours with each fifth line emphasized.", "Generate 50 ft contours.", "Prepare index contours from elevation."],
+    "contrastingRequests": ["Import a local elevation GeoTIFF.", "Hide the Contours layer."],
+    "inputRoles": ["elevation-surface"],
+    "outputRoles": ["contour-lines"],
+    "inspectionTools": ["layer.tree.list", "terrain.layer.get", "terrain.vector_lineage.get"],
     "scope": "full"
   },
   {

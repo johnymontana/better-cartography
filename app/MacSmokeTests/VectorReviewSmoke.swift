@@ -206,4 +206,45 @@ extension Journey {
             try await checkAddedArea(document, form: form, squareMetres: 1000 * width)
         }
     }
+
+    func relateFeatures() async throws {
+        let sites = #"""
+        {"type":"Feature","properties":{"point_id":"inside"},"geometry":{"type":"Point","coordinates":[1,1]}},
+        {"type":"Feature","properties":{"point_id":"edge"},"geometry":{"type":"Point","coordinates":[10,5]}},
+        {"type":"Feature","properties":{"point_id":"corner"},"geometry":{"type":"Point","coordinates":[0,0]}},
+        {"type":"Feature","properties":{"point_id":"outside"},"geometry":{"type":"Point","coordinates":[16,5]}},
+        {"type":"Feature","properties":{"point_id":"tie"},"geometry":{"type":"Point","coordinates":[7.5,5]}}
+        """#
+        let zones = #"""
+        {"type":"Feature","properties":{"area_id":"A","value":12},"geometry":{"type":"Polygon","coordinates":[[[0,0],[10,0],[10,10],[0,10],[0,0]]]}},
+        {"type":"Feature","properties":{"area_id":"B","value":null},"geometry":{"type":"Polygon","coordinates":[[[5,0],[15,0],[15,10],[5,10],[5,0]]]}}
+        """#
+        let document = try vectorDocument("join", [("Sites", sites), ("Zones", zones)], epsg: 3857)
+        defer { document.close() }
+        let layers = document.engine.listLayers()
+        let primary = try XCTUnwrap(layers.first { $0.name == "Sites" }).id
+        let other = try XCTUnwrap(layers.first { $0.name == "Zones" }).id
+        let target = #"{"layer":"\#(other)","key_column":"area_id"}"#
+        let within = #"{"kind":"by_location","other":\#(target),"predicate":"within","output":{"mode":"extract"}}"#
+        let first = try await reviewProcess(document, goal: "Select sites strictly inside zones", skill: "spatial-relationships",
+            source: primary, key: "point_id", other: other, operation: within, name: "join-within")
+        XCTAssertTrue(first.detail.contains("4 pairs"))
+        XCTAssertFalse(first.detail.contains("corner"))
+        let covered = #"{"kind":"by_location","other":\#(target),"predicate":"covered_by","output":{"mode":"summary","keep_unmatched":true,"aggregates":[{"field":"value","function":"sum","output":"zone_sum"}]}}"#
+        _ = try await reviewProcess(document, goal: "Summarize the zone values for sites covered by zones including their boundaries",
+            skill: "spatial-relationships", source: primary, key: "point_id", other: other, operation: covered,
+            name: "join-covered", open: true)
+        let form = try await nativePreview(document, name: "join-preview")
+        let report = try XCTUnwrap(form.preview?.process?.location)
+        XCTAssertEqual(report.pairs, 6)
+        XCTAssertEqual(report.selectedKeys, ["corner", "edge", "inside", "tie"])
+        XCTAssertEqual(report.nulls.first?.excluded, 2)
+        form.selectMatches()
+        XCTAssertEqual(document.state.selectedFeatureIDs, Set(report.selectedRowIds))
+        XCTAssertTrue(form.apply())
+        let result = try XCTUnwrap(document.state.selectedLayerID)
+        let filter = "point_id = 'outside' AND bc_match_count = 0 AND zone_sum IS NULL"
+        let page = try document.engine.queryTable(layerId: result, query: .init(offset: 0, limit: 5, sort: nil, filter: filter))
+        XCTAssertEqual(page.total, 1)
+    }
 }

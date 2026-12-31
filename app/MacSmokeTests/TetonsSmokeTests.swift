@@ -303,6 +303,7 @@ struct Journey {
         try await overlayFeatures()
         try await aggregateFeatures()
         try await bufferFeatures()
+        try await relateFeatures()
         window.makeKeyAndOrderFront(nil)
         window.setContentSize(initialSize)
         try await colorKeys()

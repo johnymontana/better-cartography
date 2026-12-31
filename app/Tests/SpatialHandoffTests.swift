@@ -4,6 +4,24 @@ import Testing
 
 @MainActor
 struct SpatialHandoffTests {
+    @Test func preservePairExpansionSummaryAndInclusiveZero() throws {
+        let second = #"{"layer":"zones","key_column":"area_id"}"#
+        let pairs = #"{"kind":"by_location","other":\#(second),"predicate":"within","output":{"mode":"one_to_many","prefix":"zone_","keep_unmatched":false}}"#
+        let pairForm = try #require(try review(pairs))
+        #expect(pairForm.location.predicate == "within")
+        #expect(!pairForm.location.keepUnmatched)
+        #expect(pairForm.location.prefix == "zone_")
+        let summary = #"{"kind":"by_location","other":\#(second),"predicate":"covered_by","output":{"mode":"summary","keep_unmatched":true,"aggregates":[{"function":"sum","field":"value","output":"zone_sum"}]}}"#
+        let grouped = try #require(try review(summary))
+        #expect(grouped.location.aggregates.first?.output == "zone_sum")
+        #expect(grouped.location.keepUnmatched)
+        let nearest = #"{"kind":"nearest_join","other":\#(second),"method":"planar","unit":"metres","prefix":"zone_","maximum":0,"keep_unmatched":true}"#
+        let joined = try #require(try review(nearest))
+        #expect(joined.input?.operation.maximum == 0)
+        #expect(joined.location.prefix == "zone_")
+        #expect(try review(nearest.replacingOccurrences(of: "planar", with: "ellipsoidal")) == nil)
+    }
+
     @Test func preserveUnitsCapsAndDistanceSources() throws {
         let options = #""unit":"feet","cap":"flat","join":"round","mitre_limit":5,"segments":16,"dissolve":true,"allow_erosion":false"#
         let fixed = #"{"kind":"buffer","settings":{"radius":{"type":"fixed","value":500},\#(options)}}"#

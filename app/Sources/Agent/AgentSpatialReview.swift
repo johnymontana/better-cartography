@@ -94,6 +94,23 @@ extension SpatialOptions {
         case "intersect":
             guard let fieldPrefix = op.prefix else { return nil }
             prefix = fieldPrefix
+        case "by_location":
+            guard let predicate = op.predicate, let output = op.output else { return nil }
+            location.predicate = predicate
+            location.mode = output.mode
+            if let fieldPrefix = output.prefix { location.prefix = fieldPrefix }
+            location.aggregates = output.aggregates ?? []
+            location.keepUnmatched = output.keepUnmatched ?? true
+        case "nearest", "nearest_join":
+            guard op.method == "planar", let unit = op.unit else { return nil }
+            distance.method = "planar"
+            distance.unit = unit
+            distance.maximum = op.maximum.map { String($0) } ?? ""
+            if kind == "nearest_join" {
+                guard let fieldPrefix = op.prefix else { return nil }
+                location.prefix = fieldPrefix
+                location.keepUnmatched = op.keepUnmatched ?? true
+            }
         case "buffer":
             guard let settings = op.settings, !settings.allowErosion,
                   let limit = Int(exactly: settings.mitreLimit) else { return nil }

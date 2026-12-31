@@ -63,15 +63,16 @@ targets:
           - $(SRCROOT)/../skills/style-labels.md
           - $(SRCROOT)/../skills/export.md
           - $(SRCROOT)/../skills/catalog-plans.md
-          - $(SRCROOT)/../skills/local-intake.md
-          - $(SRCROOT)/../skills/terrain-intake.md
-          - $(SRCROOT)/../skills/scale-representation.md
-          - $(SRCROOT)/../skills/contours.md
           - $(SRCROOT)/../skills/measure-feature.md
           - $(SRCROOT)/../skills/geometry-check.md
           - $(SRCROOT)/../skills/study-area-overlay.md
           - $(SRCROOT)/../skills/aggregate-regions.md
           - $(SRCROOT)/../skills/distance-buffer.md
+          - $(SRCROOT)/../skills/spatial-relationships.md
+          - $(SRCROOT)/../skills/local-intake.md
+          - $(SRCROOT)/../skills/terrain-intake.md
+          - $(SRCROOT)/../skills/scale-representation.md
+          - $(SRCROOT)/../skills/contours.md
           - $(SRCROOT)/../skills/map-diagnostics.md
           - $(SRCROOT)/../skills/derived-refresh.md
           - $(SRCROOT)/../skills/join-attributes.md
@@ -97,15 +98,16 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/style-labels.md
           - $(TARGET_BUILD_DIR)/skills/export.md
           - $(TARGET_BUILD_DIR)/skills/catalog-plans.md
-          - $(TARGET_BUILD_DIR)/skills/local-intake.md
-          - $(TARGET_BUILD_DIR)/skills/terrain-intake.md
-          - $(TARGET_BUILD_DIR)/skills/scale-representation.md
-          - $(TARGET_BUILD_DIR)/skills/contours.md
           - $(TARGET_BUILD_DIR)/skills/measure-feature.md
           - $(TARGET_BUILD_DIR)/skills/geometry-check.md
           - $(TARGET_BUILD_DIR)/skills/study-area-overlay.md
           - $(TARGET_BUILD_DIR)/skills/aggregate-regions.md
           - $(TARGET_BUILD_DIR)/skills/distance-buffer.md
+          - $(TARGET_BUILD_DIR)/skills/spatial-relationships.md
+          - $(TARGET_BUILD_DIR)/skills/local-intake.md
+          - $(TARGET_BUILD_DIR)/skills/terrain-intake.md
+          - $(TARGET_BUILD_DIR)/skills/scale-representation.md
+          - $(TARGET_BUILD_DIR)/skills/contours.md
           - $(TARGET_BUILD_DIR)/skills/map-diagnostics.md
           - $(TARGET_BUILD_DIR)/skills/derived-refresh.md
           - $(TARGET_BUILD_DIR)/skills/join-attributes.md
