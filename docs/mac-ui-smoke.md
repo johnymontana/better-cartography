@@ -166,7 +166,7 @@ test mouse hit targets, keyboard shortcuts, sandbox file grants or perceived dis
 quality. It requires a graphical session and Metal. Missing prerequisites, failed
 exports, missing captures, skipped tests and zero tests fail the run.
 
-The application runs 27 XCTest cases serially on one display. Color,
+The app runs the XCTest cases serially on one display. The script checks the exact count. Color,
 typography, layout and spatial analysis use separate cases so a failed
 comparison cannot hide the results of the other workflows. District
 classification, proportional circles, the vacancy PNG, the visitor PDF
