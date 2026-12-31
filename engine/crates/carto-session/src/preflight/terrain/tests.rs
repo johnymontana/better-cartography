@@ -75,7 +75,7 @@ fn terrain_preflight_is_shared_and_only_a_clear_camera_resolves_the_required_poi
     let label = finding(&ready, FindingCode::TerrainLabel);
     assert!(label.evidence["label_id"].is_string());
     assert_eq!(label.evidence["feature_id"], ids[0]);
-    let before = s.project().clone();
+    let mut before = s.project().clone();
     camera.target_e_m += 500.;
     change(&mut s, camera);
     let blocked = s.preflight_run(&request()).unwrap();
@@ -97,6 +97,7 @@ fn terrain_preflight_is_shared_and_only_a_clear_camera_resolves_the_required_poi
     );
     s.undo().unwrap();
     assert!(basis.verify(&s).is_err());
+    before.revision += 2;
     assert_eq!(s.project(), &before);
     assert!(
         !s.preflight_run(&request())

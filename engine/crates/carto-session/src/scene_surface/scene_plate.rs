@@ -204,6 +204,12 @@ impl PagePlates {
 
     pub(crate) fn add(&mut self, mut prepared: PreparedSceneSurface) -> Result<(), SessionError> {
         if let Err(error) = self.build(&mut prepared) {
+            let error = match error {
+                SessionError::Terrain(carto_terrain::TerrainReadError::Cancelled) => {
+                    SessionError::Cancelled
+                }
+                other => other,
+            };
             return prepared.job.finish(Err(error), Vec::new(), None);
         }
         self.prepared.push(prepared);
