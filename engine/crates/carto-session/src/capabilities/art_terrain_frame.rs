@@ -36,6 +36,55 @@ const TESTS: &[&str] = &[
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
+        id: "page.terrain_proof.preview",
+        domain: Domain::Page,
+        kind: Kind::Job,
+        version: 1,
+        summary: "Prepare a local draft proof and report usage at the requested print resolution. No files are published. The native viewer can inspect individual pixels.",
+        arguments: &[
+            arg("page_id", ValueType::String, Unit::None, "Sheet UUID."),
+            REV,
+            arg(
+                "dpi",
+                ValueType::Integer,
+                Unit::Dpi,
+                "Proof resolution, 72 to 450 pixels per inch.",
+            ),
+            arg(
+                "tile_side",
+                ValueType::Integer,
+                Unit::Pixels,
+                "Tile side in pixels. Choose 256, 512 or 1024.",
+            ),
+        ],
+        result: ValueType::Object {
+            doc: "Job ID and private draft proof usage, dimensions, tile count, revision and warnings. Idempotent retries return the job record.",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::FileRead],
+        cancellable: true,
+        undoable: false,
+        owner: "#1316",
+        tests: &[
+            "proof_reads_stay_in_bounds_and_stale_pages_cannot_publish",
+            "terrain_plate_full_size_boundary_crops",
+        ],
+        bindings: Bindings {
+            session: &[
+                "Session.snapshot_terrain_proof",
+                "Session.finish_terrain_proof",
+            ],
+            ffi: &[
+                "Engine.prepare_terrain_proof",
+                "Engine.read_terrain_proof",
+                "TerrainPageProof.usage",
+            ],
+            cli: &["page terrain-proof"],
+            native: &["StudioTerrainProof.prepare", "StudioTerrainProof.read"],
+        },
+    },
+    Capability {
         id: "art.terrain_frame.add",
         version: 1,
         domain: Domain::Art,

@@ -550,6 +550,7 @@ const TABLE: &[(&str, Template)] = &[
     ),
     ("art.frame.get", |i| json!({"art_id": i.frame})),
     // The saved scene and view are prepared only for these rows.
+    ("page.terrain_proof.preview", |i| json!({"page_id":i.page})),
     ("art.terrain_frame.add", |i| json!({"page_id":i.page})),
     (
         "art.terrain_frame.check_labels",
@@ -741,7 +742,7 @@ fn every_page_and_art_row_is_reachable_from_the_selection() {
                 id,
             );
         }
-        if id.starts_with("art.terrain_frame.") {
+        if id.starts_with("art.terrain_frame.") || id == "page.terrain_proof.preview" {
             args = crate::terrain_frame::tests::context_args(&mut s, &ids.page, _dir.path(), id);
         }
         if *id == "art.freeze.apply" {

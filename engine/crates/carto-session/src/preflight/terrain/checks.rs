@@ -106,7 +106,7 @@ impl Frame<'_> {
         if over || low {
             let message = if over {
                 format!(
-                    "At {required_ppi:.0} ppi this frame exceeds the single terrain grid budget. Reduce its size or use a different page."
+                    "At {required_ppi:.0} ppi this frame exceeds the single-image budget for Final. Use the tiled proof to check detail at print size. The proof remains a draft."
                 )
             } else {
                 format!(

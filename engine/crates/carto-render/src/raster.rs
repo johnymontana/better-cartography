@@ -205,6 +205,37 @@ pub fn render_export_tile(
     control: &carto_terrain::TerrainReadControl,
 ) -> Result<Strip, RenderError> {
     let [x, y, width, height] = pixel_rect;
+    let mut strip = render_export_window(
+        dl,
+        [f64::from(x), f64::from(y)],
+        [width, height],
+        scale,
+        background,
+        depth,
+        control,
+    )?;
+    strip.y = y;
+    Ok(strip)
+}
+
+/// Draw a proof crop at a fractional display scale while retaining the
+/// native origin. The returned rows are local to the requested window.
+pub fn render_export_window(
+    dl: &DisplayList,
+    origin: [f64; 2],
+    [width, height]: [u32; 2],
+    scale: [f64; 2],
+    background: Option<Color>,
+    depth: SampleDepth,
+    control: &carto_terrain::TerrainReadControl,
+) -> Result<Strip, RenderError> {
+    if origin
+        .iter()
+        .any(|v| !v.is_finite() || *v < 0. || *v > f64::from(u32::MAX))
+    {
+        return Err(RenderError::Surface(width, height));
+    }
+    let [x, y] = origin;
     let error = |e: carto_terrain::TerrainReadError| RenderError::Build(e.to_string());
     control.check_cancelled().map_err(error)?;
     if width == 0
@@ -243,7 +274,7 @@ pub fn render_export_tile(
         return Err(RenderError::Encode);
     }
     Ok(Strip {
-        y,
+        y: 0,
         width,
         height,
         depth,

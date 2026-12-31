@@ -73,12 +73,12 @@ impl Scope {
 }
 
 #[derive(Clone)]
-struct Frame {
-    scene: SceneId,
-    pose: ScenePose,
-    size: [u32; 2],
-    size_pt: [f64; 2],
-    lettering: Option<Arc<crate::scene_labels::LabelContext>>,
+pub(crate) struct Frame {
+    pub(crate) scene: SceneId,
+    pub(crate) pose: ScenePose,
+    pub(crate) size: [u32; 2],
+    pub(crate) size_pt: [f64; 2],
+    pub(crate) lettering: Option<Arc<crate::scene_labels::LabelContext>>,
 }
 
 // Keep the destination aspect, including portrait compositions. A long
@@ -95,6 +95,47 @@ struct Surface {
     _reservation: TerrainMemoryReservation,
 }
 
+/// Place route paths and shaped lettering once for the specified film.
+pub(crate) struct FrameOverlays {
+    pub(crate) items: Vec<carto_core::display_list::Item>,
+    pub(crate) bytes: u64,
+    pub(crate) warnings: Vec<String>,
+}
+
+pub(crate) fn frame_overlays(
+    grid: &SceneSurface,
+    routes: &[carto_core::scene_mesh::features::FeatureOverlay],
+    frame: &Frame,
+    control: &TerrainReadControl,
+) -> Result<FrameOverlays, SessionError> {
+    let (mut overlays, mut bytes) = routes::overlay(grid, routes, frame, control)?;
+    let mut warnings = Vec::new();
+    if let Some(context) = &frame.lettering
+        && context.has_labels()
+    {
+        let rows = crate::scene_labels::review_labels(
+            grid,
+            frame.pose,
+            frame.size,
+            frame.size_pt,
+            context,
+            control,
+        )?;
+        warnings = labels::draw(&rows, &context.obstacles, &mut overlays);
+        // Reserve the IR, compiled copy, small leader paths and UTF-8 text.
+        bytes += rows
+            .iter()
+            .filter(|r| r.id.is_some())
+            .map(|r| 8192 + 2 * r.text.len() as u64)
+            .sum::<u64>();
+    }
+    Ok(FrameOverlays {
+        items: overlays,
+        bytes,
+        warnings,
+    })
+}
+
 impl Surface {
     fn draw(
         &self,
@@ -105,27 +146,11 @@ impl Surface {
         let solved = self
             .grid
             .preview_at(PreviewPose::View(frame.pose), width, height, control)?;
-        let (mut overlays, mut bytes) = routes::overlay(&self.grid, &self.routes, frame, control)?;
-        let mut warnings = Vec::new();
-        if let Some(context) = &frame.lettering
-            && context.has_labels()
-        {
-            let rows = crate::scene_labels::review_labels(
-                &self.grid,
-                frame.pose,
-                frame.size,
-                frame.size_pt,
-                context,
-                control,
-            )?;
-            warnings = labels::draw(&rows, &context.obstacles, &mut overlays);
-            // Reserve the IR, compiled copy, small leader paths and UTF-8 text.
-            bytes += rows
-                .iter()
-                .filter(|r| r.id.is_some())
-                .map(|r| 8192 + 2 * r.text.len() as u64)
-                .sum::<u64>();
-        }
+        let FrameOverlays {
+            items: overlays,
+            bytes,
+            warnings,
+        } = frame_overlays(&self.grid, &self.routes, frame, control)?;
         let size = solved.image.rgba().len() as u64 + bytes;
         let lease = carto_terrain::process_terrain_budget()?
             .control()

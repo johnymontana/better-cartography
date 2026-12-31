@@ -8,6 +8,13 @@ impl SurfaceGrid<'_> {
     /// Shared prelighting for compute and reference previews.
     pub fn colors(&self, cancelled: impl Fn() -> bool) -> Result<Cow<'_, [u8]>, String> {
         self.validate()?;
+        self.validated_colors(cancelled)
+    }
+
+    pub(super) fn validated_colors(
+        &self,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Cow<'_, [u8]>, String> {
         if self.baked {
             return Ok(Cow::Borrowed(self.rgba));
         }
@@ -38,7 +45,11 @@ impl SurfaceGrid<'_> {
         }
         let mut rgba = self.rgba.to_vec();
         let scale = self.step_m.max(1.);
-        for (pixel, [east, north, count]) in rgba.chunks_exact_mut(4).zip(normals) {
+        for (i, (pixel, [east, north, count])) in rgba.chunks_exact_mut(4).zip(normals).enumerate()
+        {
+            if i.is_multiple_of(4096) && cancelled() {
+                return Err("Scene shading cancelled.".into());
+            }
             if count == 0. {
                 continue;
             }

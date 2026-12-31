@@ -22,6 +22,21 @@ use crate::{open_cli_session, save_cli_session};
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum PageAction {
+    /// Prepare a private draft and inspect one crop. Reports usage and a PNG checksum.
+    TerrainProof {
+        package: PathBuf,
+        #[arg(long)]
+        page: String,
+        #[arg(long)]
+        expected_revision: u64,
+        #[arg(long, default_value_t = 300)]
+        dpi: u32,
+        #[arg(long, default_value_t = 1024)]
+        tile_side: u32,
+        /// Native x,y,width,height. Default is a fit view of the entire sheet.
+        #[arg(long, value_delimiter = ',')]
+        crop: Option<Vec<u32>>,
+    },
     /// Add a page at the end, as one undo step, and print
     /// `added page <n> <id> “<name>” <W>×<H> mm`.
     Add {
@@ -385,6 +400,31 @@ fn page_line(p: &PageSummary) -> String {
 
 pub(crate) fn run(action: PageAction, events: bool) -> Result<()> {
     match action {
+        PageAction::TerrainProof {
+            package,
+            page,
+            expected_revision,
+            dpi,
+            tile_side,
+            crop,
+        } => {
+            let s = open_cli_session(&package)?;
+            let id = resolve_page(&s, &page)?;
+            let control = carto_session::terrain::TerrainReadControl::new(
+                carto_session::terrain_proof::PROOF_MEMORY_BYTES,
+            )?;
+            let snapshot =
+                s.snapshot_terrain_proof(&id, expected_revision, dpi, tile_side, control)?;
+            let proof = s.finish_terrain_proof(snapshot.prepare()?)?;
+            let region = crop
+                .map(|v| {
+                    <[u32; 4]>::try_from(v)
+                        .map_err(|_| anyhow::anyhow!("Supply --crop x,y,width,height."))
+                })
+                .transpose()?;
+            let receipt = proof.check_crop(&s, region)?;
+            println!("{}", serde_json::to_string_pretty(&receipt)?);
+        }
         PageAction::Preset(action) => return crate::print_delivery::run(action, events),
         PageAction::Attribution(action) => return crate::page_attribution::run(action, events),
         PageAction::Add {

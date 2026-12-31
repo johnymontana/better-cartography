@@ -196,6 +196,7 @@ mod refinement;
 pub(crate) mod route;
 pub mod scene_compare;
 pub mod scene_labels;
+pub(crate) mod scene_plate;
 pub mod scene_routes;
 pub(crate) mod visibility;
 pub use preview::{PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewPose, SceneFrame};
@@ -209,6 +210,7 @@ enum SurfaceTask {
     Routes,
     Labels,
     Page,
+    Plate,
     Preflight(Option<std::sync::Arc<crate::JobRegistry>>),
     Build {
         clip: Bbox,
@@ -359,6 +361,17 @@ impl Session {
         };
         let grid = &scene.surface.grid;
         let (window, stride) = match &task {
+            SurfaceTask::Plate => {
+                let native = native_window(grid, scene.crop)?;
+                if !(2..=2048).contains(&native.width) || !(2..=2048).contains(&native.height) {
+                    return Err(problem(
+                        "/scene_id",
+                        "limit",
+                        "Choose a scene crop between 2 and 2,048 native samples on each side for a terrain proof.",
+                    ));
+                }
+                (native, 1)
+            }
             SurfaceTask::Glb { clip, .. } => (crate::scene_glb::sample_window(grid, *clip)?.0, 1),
             SurfaceTask::Build { clip, .. } | SurfaceTask::Handoff { clip } => {
                 lattice(grid, *clip, window)?
@@ -493,6 +506,11 @@ impl Session {
                 true,
             ),
             SurfaceTask::Page => ("terrain.scene.get_surface", "Prepare terrain frame", false),
+            SurfaceTask::Plate => (
+                "terrain.scene.get_surface",
+                "Prepare native terrain plate",
+                true,
+            ),
             SurfaceTask::Preflight(_) => ("page.preflight.run", "Check terrain frame", true),
         };
         let mut spec = JobSpec::import(operation, request)
