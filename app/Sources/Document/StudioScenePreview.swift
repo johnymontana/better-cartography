@@ -26,6 +26,8 @@ final class StudioPreviewModel {
                 revision: UInt64) -> Task<Void, Never>? {
         stop()
         notice = nil
+        frame = nil
+        image = nil
         let token = ticket
         let engine = document.engine
         let owner = engine.documentLifecycleControl()
