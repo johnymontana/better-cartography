@@ -690,8 +690,25 @@ struct ProposalRoutingTests {
         #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Show the selected Landsat layer")))
     }
 
+    @Test func unsupportedMissionsCannotUseAnotherSceneCache() throws {
+        for text in ["Get Sentinel-1 radar imagery", "Find Sentinel 5P scenes", "Show Landsat 5 imagery",
+                     "Compare Landsat-7 and Sentinel-2"] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            _ = bridge.nextTurnTools(phase: .documentData, request: .init(text: text))
+            let scene = try #require(bridge.catalog.manifest.row(id: "catalog.scene.get"))
+            for args in ["{}", #"{"landsat":true}"#] {
+                #expect(bridge.turn.collaborationRefusal(row: scene, argumentsJSON: args)?.tag == "denied")
+            }
+            let proposal = try #require(bridge.catalog.manifest.row(id: "catalog.proposal.get"))
+            let exact = JSONValue.object(["text": .string(text), "area": .string("map_extent")])
+            #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: exact.jsonText)?.tag == "denied")
+        }
+    }
+
     @Test func sceneReviewUsesOnlyTheRequestedCaches() throws {
-        for (text, allowLandsat) in [("Find Sentinel-2 scenes", false), ("Compare Landsat and Sentinel scenes", true)] {
+        for (text, allowLandsat) in [("Find Sentinel-2 scenes", false), ("Find Sentinel 1-7-2026", false),
+                                      ("Compare Landsat 8 and Sentinel-2 Collection 1", true),
+                                      ("Compare Landsat 5/1/2026 and Sentinel-2", true)] {
             let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
             _ = bridge.nextTurnTools(phase: .documentData, request: .init(text: text))
             let scene = try #require(bridge.catalog.manifest.row(id: "catalog.scene.get"))

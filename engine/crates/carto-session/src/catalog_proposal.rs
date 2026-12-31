@@ -616,6 +616,42 @@ impl Session {
                 "aerial", "naip",
             ])
         {
+            // A mission name must not select another spacecraft's cache.
+            // Split the mission hyphen, preserving numeric date separators.
+            let normalized = goal
+                .replace("sentinel-", "sentinel ")
+                .replace("landsat-", "landsat ");
+            let tokens: Vec<_> = normalized
+                .split(|c: char| !c.is_alphanumeric() && !matches!(c, '-' | '/'))
+                .filter(|t| !t.is_empty())
+                .collect();
+            if tokens.windows(2).any(|pair| {
+                matches!(
+                    pair,
+                    [
+                        "sentinel",
+                        "1" | "1a"
+                            | "1b"
+                            | "1c"
+                            | "1d"
+                            | "3"
+                            | "3a"
+                            | "3b"
+                            | "4"
+                            | "5"
+                            | "5p"
+                            | "6"
+                            | "6a"
+                            | "6b"
+                    ] | ["landsat", "1" | "2" | "3" | "4" | "5" | "6" | "7"]
+                )
+            }) {
+                return Err(invalid(
+                    "/text",
+                    "unsupported",
+                    "This scene review covers Sentinel-2 and Landsat 8 or 9. Review another mission separately.",
+                ));
+            }
             // Keep a specifically selected legacy Sentinel-2 recipe when
             // the goal requires neither Collection 1 nor local masks.
             const LEGACY: &str = "stac.sentinel-2-l2a-01fccd95";
@@ -1267,6 +1303,24 @@ mod tests {
             let mut filtered = request(goal);
             filtered.filters.dataset_ids = vec![other.into()];
             assert!(s.catalog_propose(filtered).is_err());
+        }
+        for text in [
+            "Get Sentinel-1 radar imagery",
+            "Find Sentinel 5P scenes",
+            "Show Landsat 5 imagery",
+            "Compare Landsat-7 and Sentinel-2",
+        ] {
+            assert!(s.catalog_propose(request(text)).is_err(), "{text}");
+        }
+        for text in [
+            "Get Sentinel-2 Collection 1",
+            "Show Landsat 8 and 9",
+            "Find Sentinel scenes 2026-07-01",
+            "Show Landsat 5/1/2026",
+            "Get Sentinel 1-7-2026",
+            "Get Sentinel-2 over a park named “Landsat 5”",
+        ] {
+            assert!(s.catalog_propose(request(text)).is_ok(), "{text}");
         }
         let mut legacy = request("Get Sentinel-2 L2A");
         legacy.dataset_ids = vec!["stac.sentinel-2-l2a-01fccd95".into()];
