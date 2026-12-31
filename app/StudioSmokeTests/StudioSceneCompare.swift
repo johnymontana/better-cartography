@@ -13,6 +13,11 @@ extension StudioSmokeTests {
         let views = try doc.engine.sceneViews(sceneId: scene)
         var pose = try XCTUnwrap(views.views.first { $0.viewId == view }?.pose)
         pose.crop = TerrainSceneExtent(minX: 500400, minY: 4812000, maxX: 539500, maxY: 4865900)
+        let undo = try XCTUnwrap(doc.undoManager)
+        let events = undo.groupsByEvent
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        defer { undo.endUndoGrouping(); undo.groupsByEvent = events }
         XCTAssertTrue(doc.performScopedEngineEdit("Crop to surveyed terrain",
             onError: { XCTFail(String(describing: $0)) }) { engine, _ in
             try engine.editSceneView(sceneId: scene, edit: .update(viewId: view, pose: pose),
@@ -159,10 +164,15 @@ extension StudioSmokeTests {
         XCTAssertTrue(compact.stale)
         XCTAssertNil(compact.result)
         try await close()
+        let changedRevision = engine.revision()
         undo.undo()
+        XCTAssertEqual(engine.revision(), changedRevision + 1, "Undo should revert only the shared view edit.")
+        XCTAssertEqual(try engine.artTerrainFrameGet(artId: id).pose, base.pose)
+        XCTAssertEqual(try engine.sceneViews(sceneId: scene).views.first { $0.viewId == view }?.pose, shared.pose)
         try await sample.resize(1320, 854)
         // Undo may clear the art selection. Reselect the frame just as
         // an author would before asking for a new comparison.
+        layout.select(base.pageId)
         layout.selectItems([id])
         for _ in 0..<50 where !layout.canRequireFeatures { try await sample.settle() }
         XCTAssertEqual(layout.selectedTerrainItem?.id, id)
