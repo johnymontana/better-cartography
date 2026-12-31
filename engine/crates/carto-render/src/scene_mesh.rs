@@ -24,7 +24,7 @@ pub struct ScenePreview {
     /// Frame and successful solver budget. Excludes presentation cache,
     /// submission reservations, discarded attempts and opaque driver memory.
     pub reserved_bytes: u64,
-    /// Mesh solve through presentation and readback, excluding source I/O.
+    /// Mesh solve through the final image, including any offscreen readback.
     pub render_micros: u64,
     pub spacing_m: f64,
 }
@@ -66,6 +66,51 @@ fn display_list(width: u32, height: u32, pixels: ImagePixels) -> DisplayList {
         dest: [0., 0., width as f32, height as f32],
     }));
     list
+}
+
+/// A single, pixel-aligned IR image can be handed to Studio as-is after
+/// compute completion. Check the entire remaining list against the default
+/// so a future group effect, clip or transform cannot be silently skipped.
+/// The general renderer reads back premultiplied RGBA. Only take the direct
+/// path when those bytes equal straight alpha, including transparent sky.
+fn present_preview(
+    mut list: DisplayList,
+    width: u32,
+    height: u32,
+    resolved: &ImagePixels,
+    render: impl FnOnce(&DisplayList, u32, u32) -> Result<Vec<u8>, RenderError>,
+) -> Result<ImagePixels, RenderError> {
+    let items = std::mem::take(&mut list.root.items);
+    if let [Item::Image(image)] = items.as_slice()
+        && list == DisplayList::default()
+        && width > 0
+        && height > 0
+        && (image.width, image.height) == (width, height)
+        && image.dest == [0., 0., width as f32, height as f32]
+        && image.rgba.cache_identity() == resolved.cache_identity()
+        && (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(4))
+            == Some(image.rgba.len())
+        && image
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p[3] == 255 || *p == [0; 4])
+    {
+        // The IR owns the same immutable bytes and terrain reservation as
+        // the pick solution. There is no extra texture or submission here.
+        return Ok(image.rgba.clone());
+    }
+    list.root.items = items;
+    let presented = render(&list, width, height)?;
+    if presented.as_slice() != resolved.as_ref() {
+        return Err(RenderError::Gpu(
+            "Metal presentation changed the resolved pixels".into(),
+        ));
+    }
+    Ok(resolved.clone())
 }
 
 /// Admit the whole job before mesh allocation. The charge follows the image
@@ -199,14 +244,9 @@ fn render_with(
         };
         let (solution, pixels) = finish(solution)?;
         let list = display_list(width, height, pixels.clone());
-        let presented = present(&list, width, height)?;
+        let pixels = present_preview(list, width, height, &pixels, present)?;
         check()?;
-        if presented.as_slice() != &*pixels {
-            return Err(RenderError::Gpu(
-                "Metal presentation changed the resolved pixels".into(),
-            ));
-        }
-        Ok((solution, pixels))
+        Ok::<_, RenderError>((solution, pixels))
     };
     let (solution, pixels, warning, reserved_bytes) = match attempt() {
         Ok((solution, pixels)) => (solution, pixels, None, bytes + scratch),
@@ -278,6 +318,73 @@ mod tests {
     static PREVIEW_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
+    fn identity_image_keeps_its_owner_and_needs_no_second_submission() {
+        let owner = Arc::new(());
+        let weak = Arc::downgrade(&owner);
+        let pixels = ImagePixels::with_terrain_owner(
+            vec![15, 29, 44, 255, 0, 0, 0, 0],
+            owner,
+            TerrainQuality::Preview,
+        );
+        let list = display_list(2, 1, pixels.clone());
+        let shown =
+            present_preview(list, 2, 1, &pixels, |_, _, _| panic!("extra submission")).unwrap();
+        assert_eq!(shown.cache_identity(), pixels.cache_identity());
+        drop(pixels);
+        assert!(weak.upgrade().is_some());
+        drop(shown);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn nonidentity_or_ambiguous_alpha_still_uses_checked_readback() {
+        use carto_core::display_list::{BlendMode, Effect, Group, Mask};
+        let pixels = ImagePixels::from(vec![0, 31, 52, 255]);
+        let original = display_list(1, 1, pixels.clone());
+        let general = |list: DisplayList, resolved: &ImagePixels| {
+            let saved = list.clone();
+            let result = present_preview(list, 1, 1, resolved, |received, w, h| {
+                assert_eq!((w, h), (1, 1));
+                assert_eq!(received, &saved);
+                Err(RenderError::Gpu("device lost".into()))
+            });
+            assert!(result.unwrap_err().to_string().contains("device lost"));
+        };
+        let edits: [fn(&mut Group); 6] = [
+            |g| g.opacity = 0.5,
+            |g| g.transform[4] = 1.,
+            |g| g.blend = BlendMode::Multiply,
+            |g| g.mask = Some(Mask::default()),
+            |g| g.effects.push(Effect::Blur { sigma: 1. }),
+            |g| g.items.push(g.items[0].clone()),
+        ];
+        for edit in edits {
+            let mut list = original.clone();
+            edit(&mut list.root);
+            general(list, &pixels);
+        }
+        let mut moved = original.clone();
+        let Item::Image(image) = &mut moved.root.items[0] else {
+            unreachable!()
+        };
+        image.dest[0] = 1.;
+        general(moved.clone(), &pixels);
+        general(display_list(2, 1, pixels.clone()), &pixels);
+        general(original, &ImagePixels::from(pixels.to_vec()));
+        for rgba in [vec![1, 2, 3], vec![1, 2, 3, 0], vec![1, 2, 3, 127]] {
+            let partial = ImagePixels::from(rgba);
+            general(display_list(1, 1, partial.clone()), &partial);
+        }
+        let mismatch = present_preview(moved, 1, 1, &pixels, |_, _, _| Ok(vec![0; 4]));
+        assert!(
+            mismatch
+                .unwrap_err()
+                .to_string()
+                .contains("changed the resolved pixels")
+        );
+    }
+
+    #[test]
     fn overhead_and_tilt_present_the_resolved_image_without_filling_sky() {
         let _guard = PREVIEW_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let grid = SurfaceGrid {
@@ -344,6 +451,10 @@ mod tests {
             if Offscreen::for_test("terrain scene presentation").is_some() {
                 assert_eq!(preview.warning(), None);
                 assert_eq!(preview.backend(), "Metal compute");
+                // Compare the direct result to a real, fenced offscreen draw
+                // in tests, without paying for this check in every orbit.
+                let list = display_list(160, 120, preview.pixels.clone());
+                assert_eq!(present(&list, 160, 120).unwrap(), preview.rgba());
             } else {
                 assert!(preview.warning().is_some());
             }
