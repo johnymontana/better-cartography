@@ -200,8 +200,9 @@ impl SurfaceGrid<'_> {
     }
 }
 
+/// Shared orthographic film for rendering, picking and exact anchor queries.
 #[derive(Debug, Clone, Copy)]
-struct Projection {
+pub struct Projection {
     camera: SceneCamera,
     scale: f64,
     center: [f64; 2],
@@ -220,26 +221,40 @@ struct Vertex {
 
 impl Projection {
     fn new(camera: SceneCamera, width: u32, height: u32) -> Result<Self, String> {
+        Self::for_film(camera, [f64::from(width), f64::from(height)])
+    }
+
+    pub fn for_film(camera: SceneCamera, [width, height]: [f64; 2]) -> Result<Self, String> {
         camera.validate()?;
+        if ![width, height].iter().all(|x| x.is_finite() && *x > 0.) {
+            return Err("Use a finite positive camera frame.".into());
+        }
         let (sin, cos) = camera.heading_deg.to_radians().sin_cos();
         let (down, forward) = if camera.depression_deg == 90. {
             (1., 0.)
         } else {
             camera.depression_deg.to_radians().sin_cos()
         };
-        let scale = f64::from(width) / camera.width_m;
+        let scale = width / camera.width_m;
         if !scale.is_finite() || scale == 0. {
             return Err("Unsupported preview scale.".into());
         }
         Ok(Self {
             camera,
             scale,
-            center: [f64::from(width) * 0.5, f64::from(height) * 0.5],
+            center: [width * 0.5, height * 0.5],
             sin,
             cos,
             down,
             forward,
         })
+    }
+
+    /// Input is absolute easting, northing and physical elevation in metres.
+    /// Return unrounded film coordinates and signed depth (smaller is nearer).
+    pub fn frame_point(&self, [e, n, h]: [f64; 3]) -> Result<[f64; 3], String> {
+        let p = self.project(e - self.camera.target_e_m, n - self.camera.target_n_m, h)?;
+        Ok([p.x, p.y, p.depth])
     }
 
     fn project(&self, east: f64, north: f64, height: f64) -> Result<Vertex, String> {

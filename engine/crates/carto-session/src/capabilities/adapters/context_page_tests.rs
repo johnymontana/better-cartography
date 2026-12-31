@@ -551,6 +551,7 @@ const TABLE: &[(&str, Template)] = &[
     ("art.frame.get", |i| json!({"art_id": i.frame})),
     // The saved scene and view are prepared only for these rows.
     ("art.terrain_frame.add", |i| json!({"page_id":i.page})),
+    ("art.terrain_frame.compare", |i| json!({"page_id":i.page})),
     ("art.terrain_frame.get", |i| json!({"page_id":i.page})),
     ("art.terrain_frame.set", |i| json!({"page_id":i.page})),
     (

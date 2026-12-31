@@ -35,6 +35,17 @@ pub(crate) enum Action {
         #[arg(long)]
         art_id: String,
     },
+    /// Compare up to eight required landmarks at the current and alternative bearings without editing the frame.
+    Compare {
+        package: PathBuf,
+        #[arg(long)]
+        art_id: String,
+        /// One scene feature UUID per flag, from scene feature list.
+        #[arg(long = "feature-id", required = true)]
+        feature_ids: Vec<String>,
+        #[arg(long)]
+        expected_revision: u64,
+    },
     /// Apply a local camera or resume the supplied saved view with --inherit.
     Set {
         #[command(flatten)]
@@ -52,6 +63,19 @@ pub(crate) enum Action {
 
 pub(crate) fn run(action: Action, events: bool) -> Result<()> {
     let info = match action {
+        Action::Compare {
+            package,
+            art_id,
+            feature_ids,
+            expected_revision,
+        } => {
+            let session = open_cli_session(&package)?;
+            let control = carto_session::terrain::TerrainReadControl::new(256 << 20)?;
+            let comparison =
+                session.compare_terrain_frame(&art_id, &feature_ids, expected_revision, control)?;
+            println!("{}", serde_json::to_string_pretty(&comparison)?);
+            return Ok(());
+        }
         Action::Get { package, art_id } => open_cli_session(&package)?.terrain_frame(&art_id)?,
         Action::Add {
             target,
@@ -107,6 +131,26 @@ pub(crate) fn run(action: Action, events: bool) -> Result<()> {
 mod tests {
     use crate::Cli;
     use clap::Parser;
+
+    #[test]
+    fn terrain_frame_compare_requires_targets_and_revision() {
+        let mut args = vec![
+            "carto",
+            "art",
+            "terrain-frame",
+            "compare",
+            "test.bcarto",
+            "--art-id",
+            "frame",
+        ];
+        assert!(Cli::try_parse_from(&args).is_err());
+        args.extend(["--expected-revision", "7"]);
+        assert!(Cli::try_parse_from(&args).is_err());
+        args.extend(["--feature-id", "first", "--feature-id", "second"]);
+        Cli::try_parse_from(&args).unwrap();
+        args.push("--inherit");
+        assert!(Cli::try_parse_from(&args).is_err());
+    }
 
     #[test]
     fn terrain_frame_cli_requires_an_explicit_local_or_shared_camera() {

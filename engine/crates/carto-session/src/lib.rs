@@ -72,6 +72,7 @@ pub mod scene_probe;
 pub mod scene_profile;
 pub mod scene_repair;
 pub mod scene_surface;
+pub use scene_surface::scene_compare;
 pub mod scene_transfer;
 pub mod scene_view;
 pub mod terrain;

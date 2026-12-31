@@ -37,7 +37,7 @@ final class LayoutWorkspaceModel {
     /// the page it shows is then the document's active page (#911).
     var isShown = false {
         didSet {
-            if !isShown { shapeDrag = nil; terrainPlacement = nil; exitFrameContents(); pageTerrain.retire() }
+            if !isShown { shapeDrag = nil; terrainPlacement = nil; terrainReview = nil; exitFrameContents(); pageTerrain.retire() }
             if isShown, selectedPageID == nil {
                 let key = document.engine.documentId()
                 let recent = defaults.array(forKey: Self.selectionKey) as? [[String: String]]
@@ -93,6 +93,9 @@ final class LayoutWorkspaceModel {
     }
     let pageTerrain = LayoutPageTerrain()
     var terrainPicker: TerrainFrameChoice?
+    var terrainReview: TerrainCameraReview? {
+        didSet { if oldValue !== terrainReview { oldValue?.stop() } }
+    }
     var terrainPlacement: TerrainPlacement?
     @ObservationIgnored var terrainSpace = false
     var frameAnchorEditor: RepresentationAnchorEditor?

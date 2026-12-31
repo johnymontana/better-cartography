@@ -4,6 +4,7 @@ use crate::{Session, SessionError, terrain_frame::TerrainFrameSpec};
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("art.terrain_frame.add", add),
     ("art.terrain_frame.get", get),
+    ("art.terrain_frame.compare", compare),
     ("art.terrain_frame.set", set),
 ];
 
@@ -26,6 +27,24 @@ fn add(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
 fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let info = s.terrain_frame(&a.str("art_id")?)?;
     Ok(Reply::value(result_json(&info)?, "Terrain frame"))
+}
+
+fn compare(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    use super::terrain::{existing, request_of};
+    let id = a.str("art_id")?;
+    let targets = a.get::<Vec<String>>("feature_ids")?;
+    let rev = a.u64("expected_revision")?;
+    let (job, comparison) = match s.compare_terrain_frame_job(&id, &targets, rev, request_of(a))? {
+        crate::Started::Existing(record) => return existing(&record),
+        crate::Started::New(result) => result,
+    };
+    Ok(Reply::value(
+        serde_json::json!({"job_id":job.as_str(), "comparison":result_json(&comparison)?}),
+        format!(
+            "Compared {} cameras without changing the frame",
+            comparison.candidates.len()
+        ),
+    ))
 }
 
 fn set(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {

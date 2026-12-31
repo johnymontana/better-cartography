@@ -195,6 +195,7 @@ enum MainMenu {
         m.addItem(withTitle: "Add Scale Bar", action: #selector(MapWindowController.addScaleBar(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Add North Arrow", action: #selector(MapWindowController.addNorthArrow(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Edit Map Contents", action: #selector(MapWindowController.editMapContents(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Require Features…", action: #selector(MapWindowController.requireTerrainFeatures(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Insert Osborne Fire Finder…", action: #selector(MapWindowController.insertFireFinder(_:)), keyEquivalent: "")
         // #855: ⇧⌘G is Go to Place… on the map, which Layout disables.
         m.addItem(.separator())
