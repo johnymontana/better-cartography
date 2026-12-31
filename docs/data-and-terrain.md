@@ -182,6 +182,16 @@ carto catalog recipe add World.bcarto natural-earth-50m-de-facto
 
 ## Terrain authoring
 
+Ask Assistant to “Import a local elevation GeoTIFF”. Choose an existing
+visible terrain layer to check its sources, or choose the local file. Confirm
+the band contains heights, check scale, offset, nodata and units, and supply a
+projected metric processing CRS and cell size. The guided review uses a managed
+copy at 1:25,000, up to 64 million output cells, and the native local file
+inspector's limits. **Prepare** leaves the document unchanged. **Add to Map**
+publishes the reviewed grid and rechecks the source. Check source bounds and
+nodata gaps against the intended area before using it for measurements.
+For other formats, larger datasets or custom map scales use Import Terrain.
+
 Use **File → Import Terrain…** for a numeric GeoTIFF, a VRT or a Cloud Optimized
 GeoTIFF (COG) over HTTPS. Select the band, choose **Inspect**, and supply height
 units or a source coordinate reference system (CRS) override only when needed.

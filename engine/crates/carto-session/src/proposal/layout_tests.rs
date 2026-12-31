@@ -55,6 +55,79 @@ fn options() -> ProposalPreviewOptions {
 }
 
 #[test]
+fn live_locator_and_legend_translation_respects_pins_and_page_changes() {
+    let _guard = tests::proposal_test_guard();
+    let (mut s, page, _, _) = fixture();
+    let front = page.to_string();
+    let main = s
+        .add_frame(
+            &front,
+            serde_json::from_value(
+                json!({"size_pt":[160,100],"center":[0,0],"scale_denominator":250000}),
+            )
+            .unwrap(),
+        )
+        .unwrap()
+        .node
+        .id;
+    let locator = s
+        .add_locator_frame(&front, Some(&main.to_string()))
+        .unwrap()
+        .node
+        .id;
+    let legend = s
+        .add_legend(
+            &front,
+            serde_json::from_value(json!({"frame":main,"at_pt":[80,80]})).unwrap(),
+        )
+        .unwrap()
+        .record
+        .node
+        .id;
+    let placement = |s: &Session, operation: &str| -> ProposalSpec {
+        serde_json::from_value(json!({
+            "operation_id":operation,"base_revision":s.revision(),
+            "title":"Side column","rationale":"Keep both elements clear of the route.",
+            "steps":[
+                {"operation":"art.node.set","arguments":{"art_id":locator,"transform":[1,0,0,1,200,80]}},
+                {"operation":"art.node.set","arguments":{"art_id":legend,"transform":[1,0,0,1,200,155]}}
+            ]
+        })).unwrap()
+    };
+    let mut scaled = placement(&s, "scaled");
+    scaled.steps[0].arguments["transform"][0] = json!(0.5);
+    assert!(s.begin_proposal(scaled).is_err());
+    let before = s.project.clone();
+    s.begin_proposal(placement(&s, "translate")).unwrap();
+    s.preview_proposal("translate", options()).unwrap();
+    s.apply_proposal("translate").unwrap();
+    assert_eq!(s.project.art(main), before.art(main));
+    for id in [legend, locator] {
+        let moved = s.project.art(id).unwrap();
+        assert_eq!(moved.transform[4], 200.);
+        assert_eq!(moved.kind, before.art(id).unwrap().kind);
+    }
+    s.undo().unwrap();
+    assert_eq!(s.project.pages, before.pages);
+    s.begin_proposal(placement(&s, "rotate")).unwrap();
+    s.set_page(
+        &front,
+        PagePatch {
+            size_pt: Some([220., 320.]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        s.check_proposal("rotate").unwrap().validity,
+        ProposalValidity::OutOfDate
+    );
+    s.cancel_proposal("rotate").unwrap();
+    pin(&mut s, legend);
+    assert!(s.begin_proposal(placement(&s, "pinned")).is_err());
+}
+
+#[test]
 fn layout_variants_respect_pins_and_compensate_only_reviewed_values() {
     let _guard = tests::proposal_test_guard();
     let (mut s, page, title, summit) = fixture();

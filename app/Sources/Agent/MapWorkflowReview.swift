@@ -5,23 +5,24 @@ import Foundation
 
 /// The host owns the joins between ordinary runs. Keep only identities and
 /// decisions here. No model text, preview pixels, approval or destination.
-struct MapWorkflowReview: Sendable, Equatable, Identifiable {
-    enum Phase: String, Sendable {
+struct MapWorkflowReview: Sendable, Equatable, Identifiable, Codable {
+    enum Phase: String, Sendable, Codable {
         case suggested, adding, dataReady, designing, waitingForApply, applied
-        case reviewed, exporting, exported, blocked, cancelled
+        case reviewed, exporting, exported, blocked, cancelled, currentDesign, coverage
     }
-    struct Candidate: Sendable, Equatable {
+    struct Candidate: Sendable, Equatable, Codable {
         let planID: String
         let datasetID: String
     }
 
-    let id = UUID()
-    let origin: MapWorkflowPlan.Origin
+    private(set) var id = UUID()
+    private(set) var origin: MapWorkflowPlan.Origin
     private(set) var revision: UInt64
     private(set) var phase: Phase
     private(set) var layers: [String] = []
     private(set) var runID: UUID?
     private(set) var catalogProposalID: String?
+    private(set) var data: WorkflowData?
     private(set) var candidates: [Candidate] = []
     private(set) var planID: String?
     private(set) var acquisitionJobID: String?
@@ -31,11 +32,17 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable {
     private(set) var designProposalID: String?
     private(set) var exportJobID: String?
     private(set) var reason: String?
+    private(set) var title = ""
+    private(set) var stopped = false
+    private(set) var needsCheck = false
+    private(set) var exportKey: OperationKey?
+    private(set) var publicationUnknown = false
 
     /// A real succeeded operation may stop at native review even if the SDK's
     /// representation was too large. Never treat that as model observation.
     @MainActor
-    init?(summary: AgentRunSummary, runID: UUID, documentID: String, incarnation: UUID, conversationID: UUID) {
+    init?(summary: AgentRunSummary, runID: UUID, documentID: String, incarnation: UUID, conversationID: UUID,
+          data: WorkflowData? = nil) {
         guard let event = summary.userEventID, event > 0, summary.stage == .completed,
               !summary.hasInFlightEffect else { return nil }
         origin = .init(documentID: documentID, incarnation: incarnation, conversationID: conversationID,
@@ -46,12 +53,18 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable {
         if let suggestion = summary.catalogPlan,
            let result = answers.compactMap({ CatalogPlanProposal.decode($0) }).last,
            result.revision == revision, result.proposal.proposalId == suggestion.proposalID {
+            if let data {
+                guard revision == data.revision, data.covers(result.proposal.area) else { return nil }
+                self.data = data
+                layers = data.bindings.map(\.layerID)
+            }
             catalogProposalID = suggestion.proposalID
             candidates = result.proposal.candidates.filter(\.acquirable).map {
                 Candidate(planID: $0.planId, datasetID: $0.datasetId)
             }
             phase = .suggested
-            if candidates.isEmpty { block("No suggested plan can be added. Check the blockers in Catalog.") }
+            if let data { checkRoles(data) }
+            else if candidates.isEmpty { block("No suggested plan can be added. Check the blockers in Catalog.") }
         } else if let record = Self.proposal(summary, runID: runID, documentID: documentID) {
             layers = record.targets.sorted()
             designProposalID = record.operationID
@@ -94,19 +107,40 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable {
         phase = .cancelled
     }
 
+    private mutating func checkRoles(_ data: WorkflowData) {
+        layers = data.bindings.map(\.layerID)
+        if data.missing.isEmpty {
+            phase = .dataReady
+        } else if candidates.contains(where: { data.needs($0.datasetID) }) {
+            phase = .suggested
+        } else {
+            block("No eligible suggestion for the remaining inputs. Check coverage and blockers or request another source.")
+        }
+    }
+
     mutating func added(proposalID: String, plan: CatalogAcquisitionPlan, jobID: String) {
-        guard phase == .suggested, proposalID == catalogProposalID,
-              plan.area.frozenAtRevision == revision, plan.acquirable, plan.blockers.isEmpty, !jobID.isEmpty else { return }
-        guard candidates.contains(.init(planID: plan.planId, datasetID: plan.datasetId)) else {
-            // Compare Elevation binds a download limit into a new plan ID.
-            // Its Add belongs to Catalog, so retire the original invitation.
-            if plan.transfer?.maxDownloadBytes != nil, CatalogTerrainOptions.includes(plan.datasetId),
-               candidates.contains(where: { $0.datasetID == plan.datasetId }) {
-                block("The terrain plan changed. Check the Add job in Catalog. Once the layer is ready, ask for a new design.")
+        guard phase == .suggested, !stopped, proposalID == catalogProposalID, !jobID.isEmpty,
+              plan.acquirable, plan.blockers.isEmpty, plan.area.frozenAtRevision == revision else { return }
+        let candidate = Candidate(planID: plan.planId, datasetID: plan.datasetId)
+        if let data {
+            guard data.needs(plan.datasetId), data.covers(plan.area) else { return }
+        }
+        if !candidates.contains(candidate) {
+            guard let index = candidates.firstIndex(where: { $0.datasetID == plan.datasetId }) else { return }
+            // After an earlier Add, a freshly reviewed plan for the same
+            // missing source and area can replace the previous revision's ID.
+            if let data, data.bindings.contains(where: { $0.jobID != nil }) {
+                candidates[index] = candidate
+            } else {
+                // A changed terrain budget alone is a separate Catalog Add.
+                if plan.transfer?.maxDownloadBytes != nil, CatalogTerrainOptions.includes(plan.datasetId) {
+                    block("The terrain plan changed. Check the Add job in Catalog. Once the layer is ready, ask for a new design.")
+                }
+                return
             }
-            return
         }
         planID = plan.planId
+        acquisitionSnapshotID = nil
         acquisitionJobID = jobID
         acquisitionRoleID = plan.datasetId
         acquisitionTransfer = plan.transfer
@@ -149,16 +183,26 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable {
                 return
             }
             acquisitionSnapshotID = receipt.snapshotId
-            layers = [receipt.layerId]
             revision = current
-            phase = .dataReady
+            if var data {
+                if let problem = data.receive(report, jobID: job.id, engine: engine) { block(problem); return }
+                guard engine.revision() == current else { block("The map changed while checking the source."); return }
+                self.data = data
+                checkRoles(data)
+            } else {
+                layers = [receipt.layerId]
+                phase = .dataReady
+            }
         }
     }
 
     mutating func begin(_ step: WorkflowRunStep) {
         switch (phase, step) {
         case (.dataReady, .design): phase = .designing
-        case (.reviewed, .png): phase = .exporting
+        case (.reviewed, .png):
+            exportKey = nil
+            exportJobID = nil
+            phase = .exporting
         default: return
         }
         runID = nil
@@ -185,6 +229,7 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable {
             }
             designProposalID = record.operationID
             phase = .waitingForApply
+        case .mapImage: return // Standalone export has its own receipt, outside this plan.
         case .png(_, let path):
             // An export is inline. Its real receipt includes the final registry
             // record, even if the job event relay has not caught up yet.
@@ -214,5 +259,137 @@ struct MapWorkflowReview: Sendable, Equatable, Identifiable {
 
     mutating func reviewed() {
         if phase == .applied { phase = .reviewed }
+    }
+}
+
+extension MapWorkflowReview {
+    /// The title is a planning correction. It never edits native page art,
+    /// retries a download or approves a write.
+    mutating func changeTitle(_ title: String) {
+        guard [.dataReady, .applied, .reviewed, .waitingForApply, .currentDesign].contains(phase),
+              self.title != title, title.count <= 120 else { return }
+        self.title = title
+        if phase == .reviewed { phase = .applied }
+        needsCheck = true
+        reason = "Check the title in Layout and review fit, labels and credits again."
+    }
+
+    mutating func requestStop() {
+        stopped = true
+        if phase == .designing { phase = .cancelled }
+    }
+
+    mutating func trackExport(_ call: AgentToolCompletion) {
+        guard phase == .exporting, call.operationID == "export.raster.run",
+              call.key.runID == runID, case .needsApproval = call.outcome else { return }
+        exportKey = call.key
+    }
+
+    mutating func observeExport(_ job: JobRecord) {
+        guard phase == .exporting, job.operationId == "export.raster.run", let exportKey,
+              job.idempotencyKey == exportKey.description, exportKey.runID == runID,
+              exportJobID == nil || exportJobID == job.id else { return }
+        exportJobID = job.id
+        if stopped { settleExport(job) }
+    }
+
+    /// Terminal evidence wins even when Stop raced publication. A historical
+    /// job is proof of the write, never proof that the file still exists.
+    mutating func settleExport(_ job: JobRecord?) {
+        guard phase == .exporting else { return }
+        guard let job, job.id == exportJobID, job.operationId == "export.raster.run",
+              let exportKey, job.idempotencyKey == exportKey.description else {
+            unknownExport()
+            return
+        }
+        switch job.state {
+        case .completed where job.outputs.contains(where: \.published):
+            phase = .exported
+            reason = "The export finished before Stop took effect. Check its destination."
+        case .failed, .cancelled:
+            guard !job.outputs.contains(where: \.published), job.recoveryDirectory == nil else {
+                unknownExport()
+                return
+            }
+            phase = .cancelled
+        case .queued, .running, .cancelling: break
+        default: unknownExport()
+        }
+    }
+
+    mutating func settledBeforeReopen(_ effect: EffectRecord?) {
+        guard let effect, effect.key == exportKey, effect.runID == runID,
+              effect.capabilityID == "export.raster.run", effect.status == .committed,
+              let jobID = effect.jobID, exportJobID == nil || jobID == exportJobID,
+              !effect.flags.contains(EffectFlag.requiresInspection), !effect.flags.contains(EffectFlag.imported) else {
+            unknownExport()
+            return
+        }
+        exportJobID = jobID
+        phase = .exported
+        reason = "History confirms the prior export. Check the destination."
+    }
+
+    mutating func unknownExport() {
+        publicationUnknown = true
+        block("The file outcome is unknown. Check the destination and History. No write will be repeated.")
+    }
+
+    mutating func keepCurrentDesign() {
+        guard phase == .currentDesign else { return }
+        phase = .applied
+        designProposalID = nil
+        reason = "Keeping the current design. Review fit, labels and credits before exporting."
+    }
+
+    /// Rebind only after an explicit user action and a fresh read. Changing
+    /// the view invalidates coverage. Artwork or label edits invalidate the
+    /// proof, not a matching source. Never revive an old engine proposal.
+    mutating func revalidate(previous: WorkflowInputs?, current: WorkflowInputs, incarnation: UUID,
+                             hasLiveProposal: Bool) {
+        guard !publicationUnknown, phase != .exported else { return }
+        guard current.documentID == origin.documentID, current.revision >= revision else {
+            block("The saved map does not contain this workflow revision. Inspect the current map.")
+            return
+        }
+        guard let previous, current.sources == previous.sources, !layers.isEmpty else {
+            block("The source layer changed or was removed. Check its coverage before requesting a new plan.")
+            return
+        }
+        let sameInstance = origin.incarnation == incarnation
+        origin = .init(documentID: current.documentID, incarnation: incarnation,
+                       conversationID: origin.conversationID, originalEventID: origin.originalEventID,
+                       revision: origin.revision)
+        revision = current.revision
+        stopped = false
+        needsCheck = false
+        guard previous.area == current.area else {
+            phase = .coverage
+            reason = "The area changed. Check the source coverage for the new view and request a fresh plan."
+            return
+        }
+        if let data, !data.missing.isEmpty {
+            if !sameInstance || phase != .suggested {
+                block("Some inputs are still missing. Request data again to recheck the available layers.")
+            }
+            return
+        }
+        switch phase {
+        case .waitingForApply where sameInstance && hasLiveProposal && previous.design == current.design:
+            reason = "Recheck the current comparison before applying."
+        case .applied where previous.design == current.design, .reviewed where previous.design == current.design:
+            phase = .applied
+            reason = "Source layers verified. Check the title, fit, labels and credits again."
+        case .applied, .reviewed, .currentDesign, .waitingForApply:
+            phase = .currentDesign
+            reason = "The previous comparison no longer applies. Inspect the current map, including any manual edits."
+        case .cancelled where exportKey != nil:
+            phase = previous.design == current.design ? .applied : .currentDesign
+            reason = "The previous export was cancelled. Review the current design and choose a new destination."
+        case .designing, .cancelled, .dataReady:
+            phase = designProposalID == nil ? .dataReady : .applied
+            reason = "Verified the existing layers. No new download is needed."
+        default: break
+        }
     }
 }

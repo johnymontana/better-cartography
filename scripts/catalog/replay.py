@@ -19,6 +19,8 @@ SIZES = (1000, 10000, 50000)
 # Explicit allowlist. Adapters add existing deterministic loopback test names.
 FAULTS = {
     "HTTP 401/403/404/429/503": "catalog_replay_server_errors_cannot_publish_or_leak_provider_text",
+    "Retry-After date across reopen": "transfer_honors_http_date_throttle_across_reopen",
+    "Paged collection counts": "intake_checks_reported_collection_counts_across_pages",
     "Moved link": "connection_test_refuses_a_cross_host_redirect_without_revealing_its_url",
     "Overture schema drift": "overture_temporary_failure_and_schema_drift_leave_one_retryable_plan",
     "Planning policy": "catalog_proposal_get_is_an_allowed_offline_inspection",

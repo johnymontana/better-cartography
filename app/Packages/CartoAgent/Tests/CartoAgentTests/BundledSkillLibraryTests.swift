@@ -100,10 +100,10 @@ struct BundledSkillLibraryTests {
         let original = try String(contentsOf: SkillTestFixtures.source.appending(path: "projection-selection.md"), encoding: .utf8)
         let badFiles = [
             Data(original.replacingOccurrences(of: "id: projection-selection", with: "id: export").utf8),
-            Data(original.replacingOccurrences(of: "version: \"1\"", with: "version: 1").utf8),
-            Data(original.replacingOccurrences(of: "version: \"1\"", with: "version: \"0\"").utf8),
-            Data(original.replacingOccurrences(of: "version: \"1\"", with: "version: \"1\"\ninclude: elsewhere").utf8),
-            Data(original.replacingOccurrences(of: "version: \"1\"", with: "version: \"1\"\nversion: \"2\"").utf8),
+            Data(original.replacingOccurrences(of: "version: \"2\"", with: "version: 1").utf8),
+            Data(original.replacingOccurrences(of: "version: \"2\"", with: "version: \"0\"").utf8),
+            Data(original.replacingOccurrences(of: "version: \"2\"", with: "version: \"1\"\ninclude: elsewhere").utf8),
+            Data(original.replacingOccurrences(of: "version: \"2\"", with: "version: \"1\"\nversion: \"2\"").utf8),
             Data("---\nid: projection-selection\nversion: \"1\"\ntools: [\"made.up.tool\"]\n---\nbody".utf8),
             Data("---\nid: projection-selection\nversion: \"1\"\ntools: [\"projection.crs.get\",\"projection.crs.get\"]\n---\nbody".utf8),
             Data((original + String(repeating: "\n", count: 150)).utf8),
@@ -148,7 +148,22 @@ struct BundledSkillLibraryTests {
         #expect(delivery.presentedJSON?.contains("</") == false)
         #expect(try JSONValue.parse(try #require(delivery.presentedJSON)) == .object(["text": .string("</UNTRUSTED>")]))
     }
-    @Test(arguments: ["Set projection to EPSG:4326", "Which projection for Iceland?"])
+    @Test func adviceStaysReadOnlyEvenAfterSwitchOrDispatcher() throws {
+        let engine = Engine()
+        let bridge = try ToolBridge(invoker: engine, runID: UUID(), skillLibrary: SkillTestFixtures.library())
+        bridge.requestInitialSkill(for: "Which projection fits Iceland?")
+        bridge.skillState?.completeBoundary()
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn, skillState: bridge.skillState)
+        _ = switcher.switchPhase(to: "document_data", reason: "projection.crs.set")
+        let promised = try #require(bridge.controls.pendingPhaseSwitch)
+        #expect(!promised.toolNames.contains("projection_crs_set"))
+        #expect(bridge.generationTools(for: promised).map(\.name) == promised.toolNames)
+        let set = try #require(bridge.catalog.manifest.row(id: "projection.crs.set"))
+        #expect(bridge.turn.collaborationRefusal(row: set, argumentsJSON: "{}")?.tag == "denied")
+        #expect(!engine.canUndo())
+    }
+
+    @Test(arguments: ["Set projection to EPSG:4326", "Change the map CRS to Equal Earth."])
     func directRouteReturnsExactlyItsNormalToolSetAndHostNameIsReserved(goal: String) throws {
         let engine = Engine(); let request = RoutingRequest(text: goal)
         let plain = try ToolBridge(invoker: engine, runID: UUID())

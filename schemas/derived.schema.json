@@ -1899,6 +1899,12 @@
     "DerivedStatus": {
       "type": "object",
       "properties": {
+        "parents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DerivedParentSnapshot"
+          }
+        },
         "layer": {
           "type": "string",
           "format": "uuid"
@@ -1954,6 +1960,34 @@
         "snapshot",
         "crs",
         "version"
+      ]
+    },
+    "DerivedParentSnapshot": {
+      "type": "object",
+      "properties": {
+        "layer": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "saved": {
+          "type": "string"
+        },
+        "current": {
+          "description": "Absent when the source could not be verified.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "changed": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer",
+        "saved",
+        "changed"
       ]
     }
   }

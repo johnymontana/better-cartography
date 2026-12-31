@@ -1177,6 +1177,26 @@ struct AgentRunnerTests {
         #expect(fixture.host.calls.count == 1)
     }
 
+    @Test func modelSwitchCannotRestartARestrictedExportAsOrdinaryChat() async throws {
+        let fixture = try await Self.harness([
+            FakeTurn(steps: [.toolCall(name: "ask_user", argumentsJSON: #"{"question":"Which view?","options":[]}"#)])
+        ])
+        let waiting = fixture.runner.subscribe()
+        let id = try await fixture.runner.start(goal: "Review the current view", profile: Self.profile,
+            workflowStep: .png(revision: 0, path: "/tmp/workflow-not-written.png"))
+        _ = try await Self.wait(waiting) { if case .question = $0.value { true } else { false } }
+        #expect(!fixture.store.allowsGenericResume(id))
+        #expect(fixture.store.isWorkflowStep(id))
+        await #expect(throws: AgentRunnerError.recoveryRequiresInspection) {
+            try await fixture.runner.switchModel(profile: Self.profile)
+        }
+        let terminal = fixture.runner.subscribe()
+        fixture.runner.stop()
+        let (summary, _) = try await Self.ended(terminal)
+        #expect(summary.stage == .cancelled)
+        #expect(fixture.host.calls.isEmpty)
+    }
+
     @Test func modelSwitchQuiescesAndStartsANewRunWithoutReplayingOldCalls() async throws {
         let fixture = try await Self.harness([
             FakeTurn(steps: [.toolCall(name: "ask_user", argumentsJSON: #"{"question":"Choose the model.","options":[]}"#)]),
