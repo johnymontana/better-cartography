@@ -110,6 +110,7 @@ final class StudioTerrainProof {
     @ObservationIgnored private var request = UUID()
     @ObservationIgnored private var control: TerrainOperationControl?
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private(set) var release: Task<Void, Never>?
     private(set) var key: LayoutPageTerrain.Key?
     private(set) var usage: TerrainProofUsage?
     private(set) var displayed: (crop: TerrainProofCrop, image: CGImage)?
@@ -210,7 +211,7 @@ final class StudioTerrainProof {
         problem = nil
         self.stopping = stopping
         stopped = false
-        Task { [weak self, worker] in
+        release = Task { [weak self, worker] in
             await worker.release(previous)
             if stopping, let self, self.ticket == next {
                 self.stopping = false

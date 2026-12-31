@@ -20,6 +20,7 @@ pub mod page;
 mod pattern;
 pub mod pdf;
 pub mod picture;
+pub mod proof_png;
 pub mod raster;
 pub mod raster_layer;
 mod raster_loader;

@@ -86,11 +86,25 @@ pub(crate) fn context_args(s: &mut Session, page: &str, dir: &std::path::Path, r
         .prepare()
         .unwrap();
     let layer = s.commit_terrain_import(prepared, "Surface").unwrap();
+    if row == "page.terrain_proof.export_png" {
+        // The fixture is an authored synthetic gradient with no outside data.
+        let id = s.existing_layer(&layer.id).unwrap();
+        let carto_core::LayerKind::Terrain { document } =
+            &mut s.project.layer_mut(id).unwrap().kind
+        else {
+            unreachable!()
+        };
+        document.sources[0].provenance.license = "CC0".into();
+        document.sources[0].provenance.attribution = "Survey team".into();
+    }
     let spec = scene_frame(s, &layer.id);
     if row == "art.terrain_frame.add" {
         return insert_args(page, &spec, s.revision());
     }
     let frame = s.add_terrain_frame(page, spec, s.revision()).unwrap();
+    if row == "page.terrain_proof.export_png" {
+        return json!({"page_id":page,"expected_revision":s.revision(),"path":dir.join("proof.png"),"draft":true});
+    }
     if row == "page.terrain_proof.preview" {
         return json!({"page_id":page,"expected_revision":s.revision(),"dpi":72,"tile_side":256});
     }
