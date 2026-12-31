@@ -510,7 +510,9 @@ struct Journey {
             .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"compose-page"}"#)]),
             .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"compose-page"}"#)]),
             .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"map-furniture"}"#)]),
-            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"map-furniture"}"#)])
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"map-furniture"}"#)]),
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"source-credits"}"#)]),
+            .init(steps: [.toolCall(name: "read_skill", argumentsJSON: #"{"id":"source-credits"}"#)])
         ], capabilities: [.toolCalling, .guidedGeneration]), identity: identity)
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
                                               thermal: FakeThermalStateSource())
@@ -717,6 +719,59 @@ struct Journey {
         try await Task.sleep(for: .milliseconds(500))
         try capture(window, "furniture-layout")
         try await pageProof(document, pageID: frame.pageID, name: "furniture-proof")
+        try await credits(document, chat: chat, controller: controller, window: window, frame: reuse)
+    }
+
+    func credits(_ document: MapDocument, chat: AgentChatModel, controller: MapWindowController,
+                 window: NSWindow, frame: AgentPageResult) async throws {
+        let engine = document.engine
+        let prompt = "Which sources should I credit?"
+        let revision = engine.revision()
+        controller.showAssistant(nil)
+        chat.newConversation()
+        chat.composer = prompt
+        chat.submitComposer()
+        try await wait("Source credit proposal") { chat.question != nil || !chat.busy }
+        let question = try XCTUnwrap(chat.question, chat.rows.last?.text ?? "Missing credit review")
+        for note in ["Courtesy", "3D Elevation Program", "GNIS", "NHD", "17040101", "17040103"] {
+            XCTAssertTrue(question.question.contains(note), note)
+        }
+        XCTAssertEqual(engine.revision(), revision)
+        AgentQuestionOptions(model: chat, question: question).choose("Add credits")
+        try await wait("Credit verification") { !chat.busy }
+        let result = try XCTUnwrap(chat.pageResult, chat.rows.last?.text ?? "Missing verified credits")
+        XCTAssertEqual(engine.revision(), revision + 2)
+        XCTAssertEqual(result.frameID, frame.frameID)
+        let items = try XCTUnwrap(JSONValue.parse(engine.artList(pageId: frame.pageID)).arrayValue)
+        let block = try XCTUnwrap(items.first { $0["node"]?["kind"]?["type"] == .string("attribution") })
+        XCTAssertEqual(block["node"]?["kind"]?["scope"]?["id"], .string(frame.frameID))
+        let terrain = try XCTUnwrap(block["node"]?["kind"]?["credits"]?.arrayValue)
+        XCTAssertEqual(terrain, [.string("U.S. Geological Survey, 3D Elevation Program 1 arc-second DEM, tile n44w111")])
+        let lines = items.compactMap { $0["node"]?["kind"]?["content"]?.stringValue }
+        XCTAssertTrue(lines.contains("Grand Teton National Park"))
+        XCTAssertTrue(lines.contains { $0.contains("GNIS") && $0.contains("NHD") })
+        let mounted = document.chatModel
+        mounted.reload(conversationID: try XCTUnwrap(chat.conversationID))
+        try await wait("Source history") { !mounted.loadingHistory }
+        XCTAssertTrue(mounted.rows.contains { $0.kind == .skill && $0.text.hasPrefix("source-credits v1") })
+        try await Task.sleep(for: .milliseconds(350))
+        try capture(window, "source-credits")
+
+        try await wait("Credit refresh") { result.isCurrent(document) }
+        chat.newConversation()
+        chat.composer = prompt
+        chat.submitComposer()
+        try await wait("Reuse credit lines") { !chat.busy || chat.question != nil }
+        XCTAssertNil(chat.question)
+        let reuse = try XCTUnwrap(chat.pageResult, chat.rows.last?.text ?? "Credits were not reused")
+        XCTAssertEqual(engine.revision(), revision + 2)
+        reuse.open(document)
+        try await wait("Attribution in Layout") {
+            controller.isLayoutVisible && controller.layoutWorkspace?.model.pageItems.count == 6
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        try capture(window, "credits-layout")
+        try await pageProof(document, pageID: frame.pageID, name: "credits-proof")
         guard controller.leaveLayout() else { throw Failure("Could not return from Layout") }
     }
 

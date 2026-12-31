@@ -56,7 +56,7 @@ struct PageSkillFixture {
     }
 
     func run(_ goal: String, skill: String, replies: [String] = [], calls: Int = 20,
-             beforeLastReply: () throws -> Void = {}) async throws -> AgentRunSummary {
+             notices: [String: SourceNotice] = [:], beforeLastReply: () throws -> Void = {}) async throws -> AgentRunSummary {
         let history = try TemporaryDirectory()
         let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(history), engine.documentId())
         let conversation = try store.createConversation(title: "Page skill")
@@ -66,7 +66,7 @@ struct PageSkillFixture {
         await coordinator.register(provider, role: .text)
         let runner = AgentRunner(documentID: engine.documentId(), host: engine, coordinator: coordinator,
                                  store: store, conversationID: conversation, capabilityScope: .full,
-                                 skillLibrary: try SkillTestFixtures.library())
+                                 skillLibrary: try SkillTestFixtures.library(), sourceNotices: notices)
         ConversationFixtureScope.current?.track(runner, coordinator: coordinator)
         let events = runner.subscribe()
         let waiting = runner.subscribe()

@@ -40,6 +40,36 @@
     "scope": "full"
   },
   {
+    "id": "compose-page",
+    "purpose": "Fit the current map view on an A4 portrait or landscape page and reuse a suitable map frame at a verified scale.",
+    "positiveRequests": ["Fit this map on an A4 portrait page", "Put my map on A4 landscape", "Create an A4 page with a map frame"],
+    "contrastingRequests": ["Save a PNG of the canvas", "Change the page title", "Zoom to the park"],
+    "inputRoles": ["map", "map-view", "page-artwork"],
+    "outputRoles": ["page", "map-frame"],
+    "inspectionTools": ["page.tree.list", "art.tree.list", "art.frame.get", "view.extent.get", "projection.crs.get"],
+    "scope": "full"
+  },
+  {
+    "id": "map-furniture",
+    "purpose": "Add and verify a title, symbol legend and metric scale on a page with an existing map frame.",
+    "positiveRequests": ["Add a title, legend and kilometre scale", "Place a title, a linked legend and a metric scale bar on this frame", "Put a title, legend, and km scale on the selected map frame"],
+    "contrastingRequests": ["Fit this map on an A4 portrait page", "Change the page title", "Zoom to 1:50000"],
+    "inputRoles": ["map-frame", "page-artwork", "styled-layer"],
+    "outputRoles": ["page-title", "linked-legend", "scale-bar"],
+    "inspectionTools": ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.style.get", "page.legend.get", "page.legend_override.list", "page.scale_bar.get", "art.text_layout.get"],
+    "scope": "full"
+  },
+  {
+    "id": "source-credits",
+    "purpose": "Review source notices and place verified attribution and courtesy credits for the visible map.",
+    "positiveRequests": ["Which sources should I credit?", "What attribution does this map need?", "Review the page credits", "Add source credits on this page"],
+    "contrastingRequests": ["Get data for this valley", "Hide the layer named Credits", "Change the title font"],
+    "inputRoles": ["map-frame", "page-artwork", "source-notice"],
+    "outputRoles": ["credit-review", "attribution-block"],
+    "inspectionTools": ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.tree.list", "catalog.source.list", "catalog.source.describe", "catalog.dataset.describe", "terrain.layer.get", "page.attribution.get", "page.preflight.run", "art.text_layout.get"],
+    "scope": "full"
+  },
+  {
     "id": "map-typography",
     "purpose": "Preview a consistent type system for place names, hydrography and regions at final scale.",
     "positiveRequests": ["Give the towns, rivers and lakes a consistent type system.", "Plan a type hierarchy for place names.", "Which map typography fits this house guide?"],
@@ -67,26 +97,6 @@
     "inputRoles": ["vector-layer", "placed-label"],
     "outputRoles": ["label-diagnostics"],
     "inspectionTools": ["label.preview.render", "label.placed.list", "label.override.list", "layer.style.get", "view.scale.get", "host.selection.get", "table.page.query", "page.preflight.run"],
-    "scope": "full"
-  },
-  {
-    "id": "compose-page",
-    "purpose": "Fit the current map view on an A4 portrait or landscape page and reuse a suitable map frame at a verified scale.",
-    "positiveRequests": ["Fit this map on an A4 portrait page", "Put my map on A4 landscape", "Create an A4 page with a map frame"],
-    "contrastingRequests": ["Save a PNG of the canvas", "Change the page title", "Zoom to the park"],
-    "inputRoles": ["map", "map-view", "page-artwork"],
-    "outputRoles": ["page", "map-frame"],
-    "inspectionTools": ["page.tree.list", "art.tree.list", "art.frame.get", "view.extent.get", "projection.crs.get"],
-    "scope": "full"
-  },
-  {
-    "id": "map-furniture",
-    "purpose": "Add and verify a title, symbol legend and metric scale on a page with an existing map frame.",
-    "positiveRequests": ["Add a title, legend and kilometre scale", "Place a title, a linked legend and a metric scale bar on this frame", "Put a title, legend, and km scale on the selected map frame"],
-    "contrastingRequests": ["Fit this map on an A4 portrait page", "Change the page title", "Zoom to 1:50000"],
-    "inputRoles": ["map-frame", "page-artwork", "styled-layer"],
-    "outputRoles": ["page-title", "linked-legend", "scale-bar"],
-    "inspectionTools": ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.style.get", "page.legend.get", "page.legend_override.list", "page.scale_bar.get", "art.text_layout.get"],
     "scope": "full"
   },
   {

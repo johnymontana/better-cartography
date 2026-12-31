@@ -19,6 +19,9 @@ extension UTType {
 /// it into the package on every save (ADR 0003).
 class MapDocument: DraftAwareDocument {
     let engine: Engine
+    /// Set only while opening the packaged sample. Never infer provenance
+    /// from the filename, visible layer names or text in a user document.
+    @MainActor var sampleNotices: (incarnation: UUID, sources: [String: SourceNotice])?
     @MainActor private(set) lazy var printInspections = PrintInspections()
     @MainActor private(set) lazy var printReview = PrintPreflightReview()
     @MainActor private(set) lazy var proof = LayoutProof(engine: engine)

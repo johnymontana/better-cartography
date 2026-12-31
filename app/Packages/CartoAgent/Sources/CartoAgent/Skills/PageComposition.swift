@@ -10,10 +10,12 @@ struct PageComposition: Sendable {
     enum Workflow: String, Sendable {
         case fit = "compose-page"
         case furniture = "map-furniture"
+        case credits = "source-credits"
 
         var edits: Set<String> {
             switch self {
             case .fit: ["page.tree.add", "art.frame.add"]
+            case .credits: ["page.attribution.add", "art.text.add"]
             case .furniture: ["art.text.add", "page.legend.add", "page.scale_bar.add", "page.legend_override.apply"]
             }
         }
@@ -28,6 +30,7 @@ struct PageComposition: Sendable {
     /// quoted names or trailing qualifications to turn another goal into this one.
     static func request(_ goal: String) -> Self? {
         let text = goal.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if SourceCredits.matches(text) { return Self(workflow: .credits, landscape: false) }
         if MapFurniture.matches(text) { return Self(workflow: .furniture, landscape: false) }
         let paper = #"(?:an? |the )?(?:(?:portrait|landscape) a4|a4(?: portrait| landscape)?)"#
         let fit = #"(?:fit|place|put) (?:this |the |my )?(?:current )?(?:map|view|map view) (?:on|onto|in|to) "# + paper + #"(?: page| sheet)?"#
@@ -43,6 +46,7 @@ struct PageComposition: Sendable {
         let pageID: String?
         let question: PendingQuestion
         var furniture: MapFurniture?
+        var credits: SourceCredits?
     }
 
     enum Status: Sendable {
@@ -139,8 +143,8 @@ struct PageComposition: Sendable {
         }
     }
 
-    func inspect(bridge: ToolBridge, monitor: AgentRunMonitor) async -> Status {
-        await run(bridge: bridge, monitor: monitor, confirmed: nil)
+    func inspect(bridge: ToolBridge, monitor: AgentRunMonitor, notices: [String: SourceNotice] = [:]) async -> Status {
+        await run(bridge: bridge, monitor: monitor, confirmed: nil, notices: notices)
     }
 
     func answer(_ text: String, review: Review, bridge: ToolBridge, monitor: AgentRunMonitor) async -> Status {
@@ -151,7 +155,8 @@ struct PageComposition: Sendable {
         return await run(bridge: bridge, monitor: monitor, confirmed: review, reply: text)
     }
 
-    private func run(bridge: ToolBridge, monitor: AgentRunMonitor, confirmed: Review?, reply: String = "") async -> Status {
+    private func run(bridge: ToolBridge, monitor: AgentRunMonitor, confirmed: Review?, reply: String = "",
+                     notices: [String: SourceNotice] = [:]) async -> Status {
         await bridge.turn.withActionSlot { revision in
             var session = Dispatch(bridge: bridge, monitor: monitor, revision: revision)
             do {
@@ -166,6 +171,9 @@ struct PageComposition: Sendable {
                     guard let confirmed else { return try inspect(session: &session) }
                     guard reply == Self.confirm else { return .cancelled }
                     return try apply(confirmed, session: &session)
+                case .credits:
+                    if let plan = confirmed?.credits { return try plan.answer(reply, session: &session) }
+                    return try SourceCredits.inspect(notices: notices, session: &session)
                 case .furniture:
                     if let confirmed, let plan = confirmed.furniture {
                         return try plan.answer(reply, session: &session)

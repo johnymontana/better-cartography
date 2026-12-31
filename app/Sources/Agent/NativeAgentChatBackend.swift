@@ -176,9 +176,10 @@ final class NativeAgentChatBackend: AgentChatBackend {
         }
         current?.runner.stop()
         let adapter = try await document.prepareNativeAgentHost(expectedIncarnation: incarnation.uuidString.lowercased())
+        let notices = document.sampleNotices.flatMap { $0.incarnation == incarnation ? $0.sources : nil } ?? [:]
         let runner = AgentRunner(documentID: id, host: adapter.router, coordinator: coordinator,
                                  store: store, conversationID: conversation, jobBridge: document.agentJobBridge,
-                                 capabilityScope: scope, skillLibrary: library)
+                                 capabilityScope: scope, skillLibrary: library, sourceNotices: notices)
         current = (conversation, incarnation, scope, runner)
         return (runner, conversation, profile, try await runner.continuationTranscript())
     }
