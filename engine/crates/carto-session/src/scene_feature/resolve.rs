@@ -78,6 +78,15 @@ impl Source {
     }
 
     // The transient row number is local to this exact lookup and connection.
+    fn filter(&self, id: i64) -> String {
+        let table = quote_ident(&self.table);
+        format!(
+            "{table}.rowid = {id} AND CAST({table}.{} AS VARCHAR) = {}",
+            quote_ident(&self.column),
+            carto_data::quote_literal(&self.key)
+        )
+    }
+
     fn row(&self, db: &Database) -> Result<(i64, String), SessionError> {
         let cols = db.describe(&self.table)?;
         if !cols.iter().any(|c| c.name == self.column)
@@ -89,17 +98,16 @@ impl Source {
                 "Choose a stable column in a table without a shadowed rowid.",
             ));
         }
-        let Some((_, id, count)) = db
-            .feature_key_counts(&self.table, Some(&self.column), &[&self.key])?
-            .pop()
-        else {
+        let groups = db.feature_key_counts(&self.table, Some(&self.column), &[&self.key])?;
+        let [(actual, id, count)] = groups.as_slice() else {
             return Err(problem(
                 "/key",
                 "missing_target",
                 "Feature key no longer exists. Review the source or select a replacement.",
             ));
         };
-        if count != 1 {
+        let id = *id;
+        if *count != 1 || actual != &self.key {
             return Err(problem(
                 "/key",
                 "ambiguous",
@@ -111,8 +119,9 @@ impl Source {
             .map(|c|format!("lower(trim(coalesce(cast({} as VARCHAR),''))) NOT IN ('','false','no','0','none')",quote_ident(&c.name)))
             .fold("FALSE".to_string(),|a,b|format!("{a} OR {b}"));
         let sql = format!(
-            "SELECT {digest} AS digest, ({incompatible}) AS unsupported FROM {} WHERE rowid = {id}",
-            quote_ident(&self.table)
+            "SELECT {digest} AS digest, ({incompatible}) AS unsupported FROM {} WHERE {}",
+            quote_ident(&self.table),
+            self.filter(id)
         );
         let rows = db.query_json(&sql)?;
         let raw = rows
@@ -138,7 +147,7 @@ impl Source {
     ) -> Result<(SceneFeature, FeatureOverlay), SessionError> {
         height.validate().map_err(invalid)?;
         let (id, geometry_hash) = self.row(db)?;
-        let where_id = format!("{}.rowid = {id}", quote_ident(&self.table));
+        let where_id = self.filter(id);
         let source = TableSource {
             table: &self.table,
             geometry_column: &self.geom,
@@ -177,6 +186,11 @@ impl Source {
             .query_styled(&base)?
             .pop()
             .ok_or_else(|| invalid("The feature has no projected geometry."))?;
+        if row.feature_id != id {
+            return Err(invalid(
+                "The projected feature changed. Review the selection.",
+            ));
+        }
         let path: SourcePath = serde_json::from_str(&row.geojson)
             .map_err(|_| invalid("Choose a point, line or polygon in the terrain CRS."))?;
         path.validate().map_err(invalid)?;
