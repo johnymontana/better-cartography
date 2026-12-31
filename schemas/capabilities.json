@@ -28089,6 +28089,7 @@
         ],
         "ffi": [
           "Engine.read_scene_surface",
+          "SceneSurfaceRead.scene_id",
           "SceneSurfaceRead.coverage",
           "SceneSurfaceRead.appearance_textures",
           "SceneSurfaceRead.sample"
@@ -28219,6 +28220,13 @@
           "doc": "Explicit orthographic camera, transient only."
         },
         {
+          "name": "view_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Use this scene’s saved camera, crop and colors. Omit camera and tilted."
+        },
+        {
           "name": "pick_x",
           "type": "integer",
           "unit": "pixels",
@@ -28242,7 +28250,7 @@
       ],
       "result": {
         "type": "object",
-        "shape": "Job ID, camera in metres and degrees, optional original-metre terrain hit, triangle count, backend and fallback warning. Replays return the original job record."
+        "shape": "Job ID, camera in metres and degrees, optional original-metre terrain hit, triangle count, sample spacing in metres, render time in microseconds, reserved bytes, backend and fallback warning. Replays return the original job record."
       },
       "availability": {
         "state": "implemented"
@@ -28269,7 +28277,8 @@
           "ScenePreviewRead.navigate",
           "ScenePreviewRead.pick",
           "SceneSurfaceRead.project_camera",
-          "SceneSurfaceRead.project_scene_view"
+          "SceneSurfaceRead.project_scene_view",
+          "SceneSurfaceRead.refinement_window"
         ],
         "cli": [
           "scene preview",

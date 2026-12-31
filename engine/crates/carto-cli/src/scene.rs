@@ -69,6 +69,9 @@ pub(crate) enum SceneAction {
         /// Explicit orthographic camera record in metres and degrees (JSON).
         #[arg(long, conflicts_with = "tilted")]
         camera: Option<String>,
+        /// Recall the complete camera, crop and colors of this saved view.
+        #[arg(long, conflicts_with_all = ["camera", "tilted"])]
+        view_id: Option<String>,
         /// Return JSON with the winning physical sample at preview pixel x,y instead of PNG.
         #[arg(long)]
         pick: Option<String>,
@@ -132,11 +135,14 @@ pub(crate) fn run(action: SceneAction, events: bool) -> Result<()> {
             expected_revision,
             tilted,
             camera,
+            view_id,
             pick,
         } => {
             use carto_session::scene_surface::{PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewPose};
             let session = open_cli_session(&package)?;
-            let pose = if let Some(camera) = camera {
+            let pose = if let Some(id) = view_id {
+                PreviewPose::View(session.scene_views(&scene_id)?.saved_pose(&id)?)
+            } else if let Some(camera) = camera {
                 PreviewPose::Custom(serde_json::from_str(&camera)?)
             } else if tilted {
                 PreviewPose::Tilted
@@ -145,9 +151,12 @@ pub(crate) fn run(action: SceneAction, events: bool) -> Result<()> {
             };
             let frame = session.preview_terrain_scene(&scene_id, pose, expected_revision)?;
             eprintln!(
-                "Draft preview · {} · {} triangles",
+                "Draft preview · {} · {} triangles · {} m spacing · {} µs render · {} reserved bytes",
                 frame.image.backend(),
-                frame.image.triangles()
+                frame.image.triangles(),
+                frame.image.spacing_m,
+                frame.image.render_micros,
+                frame.image.reserved_bytes
             );
             if let Some(message) = frame.image.warning() {
                 eprintln!("{message}");
@@ -157,7 +166,12 @@ pub(crate) fn run(action: SceneAction, events: bool) -> Result<()> {
                     .split_once(',')
                     .ok_or_else(|| anyhow::anyhow!("Supply x,y in preview pixels"))?;
                 let hit = frame.image.pick(x.trim().parse()?, y.trim().parse()?);
-                println!("{}", serde_json::json!({"camera":frame.camera,"hit":hit}));
+                println!(
+                    "{}",
+                    serde_json::json!({"camera":frame.camera,"hit":hit,
+                    "spacing_m":frame.image.spacing_m,"render_micros":frame.image.render_micros,
+                    "reserved_bytes":frame.image.reserved_bytes})
+                );
                 return Ok(());
             }
             let mut encoder =

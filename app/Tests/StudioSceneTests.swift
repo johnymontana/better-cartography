@@ -5,6 +5,26 @@ import Testing
 
 @MainActor @Suite(.serialized)
 struct StudioSceneTests {
+    @Test func cameraMailboxReplacesPendingWorkAndStopClearsIt() async {
+        let lane = ScenePreviewQueue()
+        var completed: [Int] = []
+        let drain = lane.submit {
+            completed.append(0)
+            for i in 1...100 {
+                _ = lane.submit { completed.append(i) }
+            }
+            await Task.yield()
+        }
+        await drain.value
+        #expect(completed == [0, 100])
+        let stopped = lane.submit { completed.append(-1) }
+        lane.clear()
+        await stopped.value
+        #expect(completed == [0, 100])
+        await lane.submit { completed.append(101) }.value
+        #expect(completed == [0, 100, 101])
+    }
+
     @Test func sceneCommandsStayInTheOriginatingWindowEvenWithLayoutHidden() throws {
         _ = NSApplication.shared
         let document = MapDocument()
@@ -188,5 +208,21 @@ struct StudioSceneTests {
         #expect(cropped.sceneId != created.sceneId && cropped.layerId == created.layerId)
         #expect(cropped.crop.minX == midpoint && cropped.crop.maxY == source.extent.maxY)
         #expect(cropped.styleScaleDenominator == 48000 && model.scenes.count == 2)
+
+        // A cancelled preview cannot publish an image or an error. Closing
+        // after enqueueing another request must also invalidate publication.
+        let liveRevision = document.engine.revision()
+        await surface.inspect(document.engine, sceneID: created.sceneId, revision: liveRevision)?.value
+        let grid = try #require(surface.result)
+        let preview = StudioPreviewModel()
+        let cancelled = preview.render(grid, document: document, revision: liveRevision)
+        let control = try #require(preview.control)
+        preview.stop()
+        await cancelled?.value
+        #expect(control.isCancelled() && preview.image == nil && preview.notice == nil)
+        let late = preview.render(grid, document: document, revision: liveRevision)
+        try document.engine.newProject(name: "Replacement document")
+        await late?.value
+        #expect(preview.frame == nil && preview.notice == nil && preview.control == nil)
     }
 }

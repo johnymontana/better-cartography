@@ -3,6 +3,31 @@ import AppKit
 import CartoEngine
 import SwiftUI
 
+/// One running projection and at most one pending replacement per viewport.
+/// Stop invalidates publication immediately. A second request still waits
+/// for the cancelled read or native completion fence to drain.
+@MainActor
+final class ScenePreviewQueue {
+    private var pending: (@MainActor () async -> Void)?
+    private var worker: Task<Void, Never>?
+
+    func clear() { pending = nil }
+
+    func submit(_ operation: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        pending = operation
+        if let worker { return worker }
+        let task = Task<Void, Never> { @MainActor [weak self] in
+            while let next = self?.pending {
+                self?.pending = nil
+                await next()
+            }
+            self?.worker = nil
+        }
+        worker = task
+        return task
+    }
+}
+
 /// The image, camera and depth solution change together. A late render
 /// cannot overwrite a more recent choice or resurrect a closed window.
 @MainActor @Observable
@@ -18,15 +43,20 @@ final class StudioPreviewModel {
     private(set) var camera: SceneCamera?
     var hit: ScenePoint?
     var picked = false
-    private var worker: Task<Void, Never>?
+    private let queue = ScenePreviewQueue()
     private var ticket = UUID()
+    private var active: TerrainOperationControl?
+    private var dragSurface: SceneSurfaceRead?
+    private var detail: (source: SceneSurfaceRead, window: SceneReadWindow, grid: SceneSurfaceRead)?
 
     func stop() {
         ticket = UUID()
-        worker?.cancel()
-        worker = nil
+        queue.clear()
+        active?.cancel()
         control?.cancel()
         control = nil
+        dragSurface = nil
+        detail = nil
     }
 
     @discardableResult
@@ -34,7 +64,15 @@ final class StudioPreviewModel {
                 revision: UInt64, camera: SceneCamera? = nil,
                 crop: TerrainSceneExtent? = nil, showColors: Bool = true,
                 debounce: Bool = false) -> Task<Void, Never>? {
-        stop()
+        // During a continuous drag let one overview finish while replacing
+        // the pending pose. A settled pose or different read supersedes both.
+        if !debounce || dragSurface !== surface {
+            ticket = UUID()
+            active?.cancel()
+            queue.clear()
+        }
+        dragSurface = debounce ? surface : nil
+        if detail?.source !== surface { detail = nil }
         notice = nil
         hit = nil
         picked = false
@@ -45,23 +83,44 @@ final class StudioPreviewModel {
         do {
             let stop = try TerrainOperationControl()
             control = stop
-            let task = Task { [weak self] in
+            return queue.submit { [weak self] in
+                guard let self, self.ticket == token else { return }
+                self.active = stop
+                defer {
+                    self.active = nil
+                    if self.control === stop { self.control = nil }
+                }
+                @MainActor func current() -> Bool {
+                    self.ticket == token && !stop.isCancelled() && !owner.isClosed()
+                        && owner.incarnationId() == engine.documentLifecycleControl().incarnationId()
+                        && engine.revision() == revision
+                }
+                guard current() else { return }
                 do {
-                    if debounce { try await Task.sleep(for: .milliseconds(35)) }
-                    try Task.checkCancellation()
-                    let (result, info) = try await Task.detached(priority: .userInitiated) {
+                    var selected = surface
+                    if !debounce, let pose, let window = surface.refinementWindow(pose: pose) {
+                        if let detail = self.detail, detail.source === surface, detail.window == window {
+                            selected = detail.grid
+                        } else {
+                            self.detail = nil
+                            selected = try await Task.detached(priority: .userInitiated) {
+                                try engine.readSceneSurface(sceneId: surface.sceneId(), window: window,
+                                                            expectedRevision: revision, control: stop)
+                            }.value
+                            guard current() else { return }
+                            self.detail = (surface, window, selected)
+                        }
+                    }
+                    let (result, info) = try await Task.detached(priority: .userInitiated) { [selected] in
                         let value: ScenePreviewRead
                         if let pose {
-                            value = try surface.projectSceneView(pose: pose, control: stop)
+                            value = try selected.projectSceneView(pose: pose, control: stop)
                         } else {
-                            value = try surface.preview(tilted: true, control: stop)
+                            value = try selected.preview(tilted: true, control: stop)
                         }
                         return (value, value.image())
                     }.value
-                    guard let self, self.ticket == token else { return }
-                    self.control = nil
-                    guard !owner.isClosed(), owner.incarnationId() == engine.documentLifecycleControl().incarnationId(),
-                          engine.revision() == revision, !stop.isCancelled() else { return }
+                    guard current() else { return }
                     guard let image = sceneImage(info.rgba, width: info.width, height: info.height) else {
                         self.notice = "Couldn’t display the scene. Retry the preview."
                         return
@@ -72,22 +131,21 @@ final class StudioPreviewModel {
                     self.displayedRevision = revision
                     self.crop = crop
                     self.showColors = showColors
-                    self.backend = "\(info.backend) · \(info.triangles.formatted()) triangles"
+                    self.backend = "\(info.backend) · \(info.triangles.formatted()) triangles · \(info.spacingM.formatted()) m · \(info.renderMicros / 1000) ms · \(info.reservedBytes / 1_048_576) MiB reserved"
                     self.notice = info.warning
                 } catch {
-                    guard let self, self.ticket == token else { return }
-                    self.control = nil
+                    guard current(), self.control === stop else { return }
                     self.notice = tableErrorMessage(error)
                 }
             }
-            worker = task
-            return task
         } catch {
+            stop()
             notice = tableErrorMessage(error)
             return nil
         }
     }
 }
+
 
 @MainActor
 struct StudioScenePreview: View {
@@ -185,7 +243,10 @@ struct StudioScenePreview: View {
                 }
             }.padding(16)
         }
-        .onAppear { refresh() }
+        .onAppear {
+            model.activePreview = preview
+            refresh()
+        }
         .onChange(of: revision) {
             preview.stop()
             dragBase = nil
@@ -197,7 +258,11 @@ struct StudioScenePreview: View {
             else if let camera = preview.camera { render(camera) }
             else { reset() }
         }
-        .onDisappear { preview.stop(); surface.clear() }
+        .onDisappear {
+            if model.activePreview === preview { model.activePreview = nil }
+            preview.stop()
+            surface.clear()
+        }
     }
 
     private func canvas(_ image: CGImage) -> some View {

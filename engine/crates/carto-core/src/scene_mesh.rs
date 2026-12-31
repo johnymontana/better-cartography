@@ -192,7 +192,10 @@ impl SurfaceGrid<'_> {
     pub fn preview_bytes(&self, width: u32, height: u32) -> Result<u64, String> {
         self.validate()?;
         validate_view(width, height)?;
-        Ok(u64::from(width * height) * 40 + u64::from(self.width * self.height) * 64)
+        // 12 B depth + primitive, 4 B CPU color, eight RGBA buffers for
+        // upload, texture, readback and host copies. Include source, crop,
+        // normals, colors and projected vertices in the per-sample allowance.
+        Ok(u64::from(width * height) * 48 + u64::from(self.width * self.height) * 96)
     }
 }
 
@@ -314,6 +317,29 @@ fn span(a: f64, b: f64, c: f64, limit: u32) -> std::ops::Range<u32> {
     first.min(limit)..last.min(limit)
 }
 
+/// Equivalent to `value.round() as u8`, including just below a half-byte
+/// boundary. Guard the predecessor of 0.5 explicitly: adding 0.5 there
+/// would round up to 1.0 before truncation. Above 0.5, the predecessor of
+/// each half-integer stays strictly below the next integer after addition.
+fn color_byte(value: f64) -> u8 {
+    if value < 0.5 { 0 } else { (value + 0.5) as u8 }
+}
+
+#[test]
+fn byte_conversion_matches_rounding_on_either_side_of_every_transition() {
+    for i in 0..=255 {
+        let boundary = f64::from(i) + 0.5;
+        for value in [boundary.next_down(), boundary, boundary.next_up()] {
+            assert_eq!(color_byte(value), value.round() as u8);
+        }
+    }
+}
+
+struct Work<'a> {
+    remaining: u64,
+    cancelled: &'a dyn Fn() -> bool,
+}
+
 impl ResolvedSurface {
     fn triangle(
         &mut self,
@@ -321,7 +347,7 @@ impl ResolvedSurface {
         colors: &[u8],
         indices: [usize; 3],
         id: u32,
-        budget: &mut u64,
+        budget: &mut Work<'_>,
     ) -> Result<(), String> {
         self.triangles += 1;
         let [a, b, c] = indices.map(|i| vertices[i]);
@@ -333,10 +359,20 @@ impl ResolvedSurface {
         let sign = area.signum();
         let xs = span(a.x, b.x, c.x, self.width);
         let ys = span(a.y, b.y, c.y, self.height);
-        *budget = budget
+        budget.remaining = budget
+            .remaining
             .checked_sub((xs.len() * ys.len()) as u64)
             .ok_or("This tilt exceeds the preview work budget. Reduce preview size or height.")?;
+        // Decode each vertex once per triangle. A pixel is one packed
+        // write and transparent surfaces still interpolate their alpha.
+        let pixels = colors.as_chunks::<4>().0;
+        let [ca, cb, cc] = indices.map(|v| pixels[v].map(f64::from));
+        let opaque = ca[3] == 255. && cb[3] == 255. && cc[3] == 255.;
+        let output = self.rgba.as_chunks_mut::<4>().0;
         for row in ys {
+            if row.is_multiple_of(16) && (budget.cancelled)() {
+                return Err("Scene preview cancelled.".into());
+            }
             let y = f64::from(row) + 0.5;
             for col in xs.clone() {
                 let x = f64::from(col) + 0.5;
@@ -363,11 +399,13 @@ impl ResolvedSurface {
                 }
                 self.depth[i] = depth;
                 self.ids[i] = id;
-                for channel in 0..4 {
-                    let color = |v: usize| f64::from(colors[4 * v + channel]);
-                    self.rgba[i * 4 + channel] =
-                        blend(color(ia), color(ib), color(ic)).round() as u8;
-                }
+                let channel = |j: usize| color_byte(blend(ca[j], cb[j], cc[j]));
+                output[i] = [
+                    channel(0),
+                    channel(1),
+                    channel(2),
+                    if opaque { 255 } else { channel(3) },
+                ];
             }
         }
         Ok(())
@@ -422,7 +460,10 @@ pub fn resolve_surface(
         triangles: 0,
         rgba: vec![0; count * 4],
     };
-    let mut budget = MAX_CANDIDATES;
+    let mut budget = Work {
+        remaining: MAX_CANDIDATES,
+        cancelled: &cancelled,
+    };
     for row in 0..grid.height - 1 {
         for col in 0..grid.width - 1 {
             if cancelled() {

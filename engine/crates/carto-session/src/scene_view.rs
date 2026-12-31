@@ -35,6 +35,25 @@ pub struct SceneViewCatalog {
     pub views: Vec<SceneViewSummary>,
 }
 
+impl SceneViewCatalog {
+    /// Resolve the exact authored crop, visibility and camera together.
+    /// A missing ID never falls back to another view or the default pose.
+    pub fn saved_pose(&self, id: &str) -> Result<ScenePose, SessionError> {
+        let key = SceneViewSummary::parse_id(id)?.0.to_string();
+        self.views
+            .iter()
+            .find(|view| view.view_id == key)
+            .map(|view| view.pose)
+            .ok_or_else(|| {
+                problem(
+                    "/view_id",
+                    "missing_target",
+                    "Choose a saved view of this scene.",
+                )
+            })
+    }
+}
+
 impl SceneViewSummary {
     pub fn parse_id(value: &str) -> Result<SceneViewId, SessionError> {
         value

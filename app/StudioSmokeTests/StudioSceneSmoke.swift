@@ -132,6 +132,21 @@ extension StudioSmokeTests {
         try await sample.settle()
         try await sample.capture("scene-appearance")
 
+        // Exercise the real workspace switch and wait for its displayed
+        // revision. A standalone renderer image cannot prove UI readiness.
+        model.viewing = true
+        for _ in 0..<120 {
+            if model.activePreview?.displayedRevision == document.engine.revision() { break }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        let live = try XCTUnwrap(model.activePreview)
+        XCTAssertEqual(live.displayedRevision, document.engine.revision(), live.notice ?? "Preview did not settle")
+        XCTAssertEqual(live.camera?.headingDeg, camera.headingDeg)
+        XCTAssertEqual(live.camera?.depressionDeg, camera.depressionDeg)
+        try await sample.capture("scene-orbit")
+        model.viewing = false
+        try await sample.settle()
+
         var alternativeID: String?
         let duplicated = step {
             document.performScopedEngineEdit("Duplicate Scene", expectedHistory: owner,

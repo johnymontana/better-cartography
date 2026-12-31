@@ -25,7 +25,17 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         }
     };
     let tilted = a.opt_bool("tilted")?;
-    let pose = if let Some(camera) = a.opt("camera")? {
+    let camera = a.opt("camera")?;
+    let pose = if let Some(view) = a.opt_str("view_id")? {
+        if tilted.is_some() || camera.is_some() {
+            return Err(a.refuse(
+                "view_id",
+                "conflict",
+                "Choose a saved view without a camera or tilt preset.".into(),
+            ));
+        }
+        PreviewPose::View(s.scene_views(&id)?.saved_pose(&view)?)
+    } else if let Some(camera) = camera {
         if tilted.is_some() {
             return Err(a.refuse(
                 "tilted",
@@ -50,6 +60,8 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
             "job_id":job.as_str(), "scene_id":id, "revision":rev,
             "width":PREVIEW_WIDTH,"height":PREVIEW_HEIGHT,"camera":frame.camera,
             "hit":pixel.and_then(|(x,y)|image.pick(x,y)),
+            "spacing_m":image.spacing_m,"render_micros":image.render_micros,
+            "reserved_bytes":image.reserved_bytes,
             "triangles":image.triangles(),"backend":image.backend(),"warning":image.warning(),
         }),
         format!(
@@ -179,6 +191,57 @@ mod tests {
             assert!(result["triangles"].as_u64().unwrap() > 0);
             assert_eq!(s.project(), &before);
         }
+    }
+
+    #[test]
+    fn a_saved_preview_resolves_the_selected_composition_only() {
+        use crate::scene_surface::PreviewPose;
+        use carto_core::scene_view::{ScenePose, ViewEdit};
+        let (_dir, mut s, layer) = terrain_session();
+        let id = s
+            .create_terrain_scene(&layer, "Guide", None, None, s.revision())
+            .unwrap()
+            .scene_id;
+        let mut camera = s
+            .preview_terrain_scene(&id, PreviewPose::Tilted, s.revision())
+            .unwrap()
+            .camera;
+        camera.heading_deg = 270.;
+        let pose = ScenePose {
+            camera,
+            crop: None,
+            show_colors: false,
+        };
+        let view = s
+            .edit_scene_view(
+                &id,
+                ViewEdit::Save {
+                    name: "Valley".into(),
+                    pose,
+                },
+                s.revision(),
+            )
+            .unwrap()
+            .unwrap();
+        let catalog = s.scene_views(&id).unwrap();
+        assert_eq!(catalog.saved_pose(&view).unwrap(), pose);
+        assert!(catalog.saved_pose(&id).is_err());
+        let before = s.project().clone();
+        let control = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+        let mut args = json!({"scene_id": id, "expected_revision": s.revision(), "view_id": view});
+        let request = InvokeRequest::new("terrain.scene.preview", args.clone());
+        let outcome = s.invoke_agent_controlled(&control, request);
+        let Outcome::Success { result, .. } = outcome else {
+            panic!("{outcome:?}")
+        };
+        assert_eq!(result["camera"]["heading_deg"], 270.);
+        args["tilted"] = json!(true);
+        let conflict = InvokeRequest::new("terrain.scene.preview", args);
+        assert!(!matches!(
+            s.invoke_agent_controlled(&control, conflict),
+            Outcome::Success { .. }
+        ));
+        assert_eq!(s.project(), &before);
     }
 
     fn add_request(layer: &str, revision: u64) -> InvokeRequest {
