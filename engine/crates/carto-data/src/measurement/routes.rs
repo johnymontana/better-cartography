@@ -19,6 +19,19 @@ pub struct RouteSource<'a> {
     pub displayed: &'a SourcePath,
 }
 
+// Clipping to the projection domain may unwrap a single-part multi-line.
+// Preserve every part boundary and require exactly the original vertex order.
+fn same_route(a: &SourcePath, b: &SourcePath) -> bool {
+    fn parts(path: &SourcePath) -> Option<&[Vec<[f64; 2]>]> {
+        match path {
+            SourcePath::LineString(line) => Some(std::slice::from_ref(line)),
+            SourcePath::MultiLineString(lines) => Some(lines),
+            _ => None,
+        }
+    }
+    matches!((parts(a), parts(b)), (Some(x), Some(y)) if x == y)
+}
+
 /// One length per consecutive pair in original part/vertex order. Do not
 /// measure screen coordinates, exaggerated heights or simplified geometry.
 pub fn route_segments_m(
@@ -48,7 +61,7 @@ pub fn route_segments_m(
     check()?;
     let projected: SourcePath =
         serde_json::from_str(&json).map_err(|e| error("route_projection", e))?;
-    if &projected != source.displayed {
+    if !same_route(&projected, source.displayed) {
         return Err(error(
             "route_projection",
             "The displayed path differs from the original route. Review geometry edits and the projection domain before measuring.",
@@ -99,6 +112,26 @@ pub fn route_segments_m(
 mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
+
+    #[test]
+    fn domain_clip_may_unwrap_but_never_reorder_or_join_a_route() {
+        let line = vec![[1., 2.], [4., 3.], [2., 1.]];
+        let source = SourcePath::MultiLineString(vec![line.clone()]);
+        let displayed = SourcePath::LineString(line.clone());
+        assert!(same_route(&source, &displayed));
+        assert!(same_route(&displayed, &source));
+        let mut changed = line.clone();
+        changed[1][0] += 1e-9;
+        assert!(!same_route(&source, &SourcePath::LineString(changed)));
+        assert!(!same_route(
+            &displayed,
+            &SourcePath::MultiLineString(vec![line[..1].to_vec(), line[1..].to_vec()])
+        ));
+        assert!(!same_route(
+            &source,
+            &SourcePath::LineString(line.into_iter().rev().collect())
+        ));
+    }
 
     #[test]
     fn multipart_lengths_use_original_pairs_without_connecting_parts() {

@@ -256,7 +256,6 @@ unsafe fn draw_into(
     transform: ViewTransform,
 ) -> Result<(), RenderError> {
     context.check_async_work_completion();
-    let lease = submission::reserve(dl, target.width, target.height)?;
     let (width, height) = (target.width as i32, target.height as i32);
     // SAFETY: the caller guarantees a live texture; Skia retains it while the
     // surface (and then its command buffer) uses it.
@@ -269,11 +268,13 @@ unsafe fn draw_into(
     // anti-aliased paths (a coastline, a country) on the CPU on every frame;
     // with it, it tessellates them on the GPU. Skia renders into a
     // multisampled texture of its own and resolves it into `target`.
-    let samples = if context.max_surface_sample_count_for_color_type(ColorType::BGRA8888) >= MSAA {
-        MSAA
-    } else {
-        1
-    };
+    let max_samples =
+        if context.max_surface_sample_count_for_color_type(ColorType::BGRA8888) >= MSAA {
+            MSAA
+        } else {
+            1
+        };
+    let (lease, samples) = submission::reserve(dl, target.width, target.height, max_samples)?;
     let mut surface = gpu::surfaces::wrap_backend_texture(
         context,
         &texture,
