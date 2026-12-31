@@ -6,6 +6,55 @@ import Testing
 
 @MainActor
 struct MapWorkflowReviewTests {
+    private func suggestion(_ engine: Engine, goal: String, dataset: String) throws -> MapWorkflowReview {
+        let request = JSONValue.object(["text": .string(goal), "area": .object(["kind": .string("map_extent")]),
+                                        "dataset_ids": .array([.string(dataset)])])
+        let json = try engine.catalogPropose(requestJson: request.jsonText)
+        let answer = Outcome.success(revision: engine.revision(), result: try JSONValue.parse(json), summary: "Suggested")
+        let run = UUID()
+        let call = AgentToolCompletion(key: .init(runID: run, index: 1), operationID: "catalog.proposal.get",
+                                       arguments: .object([:]), expectedRevision: nil, outcome: answer)
+        let summary = AgentRunSummary(goal: goal, stage: .completed, toolCompletions: [call],
+            message: "", finalRevision: engine.revision(), catalogPlan: .init(operationID: call.operationID,
+                arguments: call.arguments, outcome: call.outcome), userEventID: 1)
+        return try #require(MapWorkflowReview(summary: summary, runID: run, documentID: engine.documentId(),
+                                              incarnation: UUID(), conversationID: UUID()))
+    }
+
+    @Test func revisedTerrainBudgetEndsOnlyTheMatchingSuggestion() throws {
+        let engine = Engine()
+        _ = try engine.setCrs(crs: "EPSG:4326")
+        try engine.setViewExtent(extent: .init(minX: 7.52, minY: 46.10, maxX: 7.62, maxY: 46.22))
+        let dataset = "aws.terrain-tiles"
+        let original = try suggestion(engine, goal: "Get AWS terrain tiles for this map", dataset: dataset)
+        let proposal = try #require(original.catalogProposalID)
+        let request = try CatalogJSON.encodeText(CatalogPlanRequest(datasetId: dataset, area: .mapExtent))
+        let exact = try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: engine.catalogPlan(requestJson: request))
+        let revised = try CatalogJSON.decode(CatalogAcquisitionPlan.self,
+            from: engine.catalogTerrainPlan(requestJson: request, maxDownloadBytes: 33_554_432))
+        #expect(revised.acquirable && revised.planId != exact.planId)
+        let unrelated = try CatalogJSON.decode(CatalogAcquisitionPlan.self,
+            from: engine.catalogTerrainPlan(requestJson: CatalogJSON.encodeText(
+                CatalogPlanRequest(datasetId: "copernicus.glo-30", area: .mapExtent)), maxDownloadBytes: 33_554_432))
+        #expect(unrelated.acquirable)
+        var flow = original
+        flow.added(proposalID: "other", plan: revised, jobID: "wrong-proposal")
+        flow.added(proposalID: proposal, plan: unrelated, jobID: "other-source")
+        flow.added(proposalID: proposal, plan: revised, jobID: "")
+        #expect(flow == original)
+        flow.added(proposalID: proposal, plan: revised, jobID: "revised")
+        #expect(flow.phase == .blocked && flow.reason?.contains("Check the Add job in Catalog") == true)
+        #expect(flow.acquisitionJobID == nil && flow.planID == nil && flow.layers.isEmpty)
+        flow.added(proposalID: proposal, plan: exact, jobID: "late")
+        #expect(flow.phase == .blocked && flow.acquisitionJobID == nil)
+
+        var matching = original
+        matching.added(proposalID: proposal, plan: exact, jobID: "exact")
+        matching.added(proposalID: proposal, plan: revised, jobID: "revised")
+        #expect(matching.phase == .adding && matching.acquisitionJobID == "exact")
+        #expect(matching.planID == exact.planId && engine.jobList().isEmpty)
+    }
+
     @Test func reopenedStepsStayOutOfUserPrompts() {
         let conversation = UUID(), run = UUID()
         let goal = ConversationEvent(conversationID: conversation, runID: run, kind: .goalSet, text: "Prepare the next step")
@@ -23,17 +72,7 @@ struct MapWorkflowReviewTests {
         _ = try engine.setCrs(crs: "EPSG:4326")
         try engine.setViewExtent(extent: .init(minX: 10, minY: 50, maxX: 10.2, maxY: 50.1))
         try engine.setCatalogFixtureBaseUrl(url: "http://127.0.0.1:1")
-        let json = try engine.catalogPropose(requestJson:
-            #"{"text":"Get fixture places","area":{"kind":"map_extent"},"dataset_ids":["fixture.places"]}"#)
-        let answer = Outcome.success(revision: engine.revision(), result: try JSONValue.parse(json), summary: "Suggested")
-        let run = UUID()
-        let call = AgentToolCompletion(key: .init(runID: run, index: 1), operationID: "catalog.proposal.get",
-                                       arguments: .object([:]), expectedRevision: nil, outcome: answer)
-        let summary = AgentRunSummary(goal: "Get fixture places", stage: .completed, toolCompletions: [call],
-            message: "", finalRevision: engine.revision(), catalogPlan: .init(operationID: call.operationID,
-                arguments: call.arguments, outcome: call.outcome), userEventID: 1)
-        var flow = try #require(MapWorkflowReview(summary: summary, runID: run, documentID: engine.documentId(),
-                                                incarnation: UUID(), conversationID: UUID()))
+        var flow = try suggestion(engine, goal: "Get fixture places", dataset: "fixture.places")
         let candidate = try #require(flow.candidates.first)
         let proposal = try #require(flow.catalogProposalID)
         let request = CatalogPlanRequest(datasetId: candidate.datasetID, area: .mapExtent)

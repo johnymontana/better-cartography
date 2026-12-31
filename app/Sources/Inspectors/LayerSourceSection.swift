@@ -7,9 +7,8 @@ import SwiftUI
 /// `design/native-v0.2/boards/06-imported-layers.jpg`, `--demo imported`):
 /// the read-only record of where a catalog layer's data came from, as
 /// `Engine.layerSource(layerId:)` reports it. The engine composes every
-/// value, the attribution included; this view only lays it out. Nothing is
-/// shown for a layer without a catalog source; a record this build cannot
-/// read is shown as an error, never as no source.
+/// value, the attribution included. Layers without a receipt still show
+/// local availability. An unreadable receipt is shown as an error.
 struct LayerSourceSection: View {
     let document: MapDocument
     var selectedLayerID: String?

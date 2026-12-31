@@ -1,7 +1,7 @@
 ---
 id: catalog-plans
-version: "8"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "terrain.layer.get"]
+version: "9"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "catalog.terrain.get", "terrain.layer.get"]
 ---
 # Catalog plans
 
@@ -32,7 +32,16 @@ and suitability for the area. A transportation dataset may contain roads
 without trails. Shaded relief alone cannot supply elevation. A name or
 suggestion cannot establish delivery.
 
-For a data request such as "Get trails and huts for this valley", call
+For a terrain budget or elevation comparison, call `catalog_terrain_get`
+first. Use the requested bounds or the map extent. Pass max_download_bytes
+and Terrarium zoom only when supplied. When a budget is missing, state the
+default and ask for the intended limit. Set bare_earth to true for ground
+heights and require_known_datum to true for a known vertical reference.
+Report surfaces, spacing, vertical reference, zoom, estimated download
+bytes, gaps and refusals. Estimates are uncertain. Never substitute a
+surface model for bare earth. The user reviews the choice and starts Add.
+
+For other data requests such as "Get trails and huts for this valley", call
 `catalog_proposal_get` once with text set to the user's request, verbatim.
 Use map_extent for "this valley", "this map" or "here". Use current_view
 with the host's view_extent only when the user says the current view.

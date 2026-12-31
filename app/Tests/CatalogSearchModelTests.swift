@@ -347,7 +347,7 @@ struct CatalogSearchModelTests {
         model.chooseCollection(.elevation)
         await model.settle()
         #expect(Set(model.visibleHits.map(\.datasetId)) == [
-            "aws.terrain-tiles", "copernicus.glo-30",
+            "aws.terrain-tiles", "copernicus.glo-30", "copernicus.glo-90",
             // #354: USGS 3DEP through The National Map.
             "usgs.3dep-13as", "usgs.3dep-1as", "usgs.3dep-1as-tetons", "usgs.3dep-1m",
         ])

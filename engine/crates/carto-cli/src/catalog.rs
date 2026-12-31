@@ -32,6 +32,21 @@ use clap::{Subcommand, ValueEnum};
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum CatalogAction {
+    /// Compare global terrain within a byte budget, offline. Returns JSON.
+    Terrain {
+        package: PathBuf,
+        /// Optional west,south,east,north. A local date-line crossing returns two review areas.
+        #[arg(long,value_parser=parse_lonlat_bounds,allow_hyphen_values=true)]
+        bounds: Option<carto_session::GeographicBounds>,
+        #[arg(long)]
+        max_download_bytes: Option<u64>,
+        #[arg(long)]
+        zoom: Option<u8>,
+        #[arg(long)]
+        bare_earth: bool,
+        #[arg(long)]
+        require_known_datum: bool,
+    },
     /// Inspect cached registry metadata, sample and export evidence as JSON.
     Health { dataset: String },
     /// Preview a signed local update. Repeat with --apply REVIEW_ID after review.
@@ -161,6 +176,9 @@ pub(crate) enum CatalogAction {
         /// default 13); refused for other datasets.
         #[arg(long)]
         zoom: Option<u8>,
+        /// Hard response-body ceiling for Copernicus and Terrarium.
+        #[arg(long)]
+        max_download_bytes: Option<u64>,
         /// Describe this WFS 2.0.0 or OGC API Features service first, in
         /// this process (the CLI keeps no service between runs), so its
         /// datasets can be planned (#349).
@@ -252,6 +270,9 @@ pub(crate) enum CatalogAction {
         /// default 13); refused for other datasets.
         #[arg(long, conflicts_with = "plan")]
         zoom: Option<u8>,
+        /// Hard response-body ceiling for Copernicus and Terrarium.
+        #[arg(long, conflicts_with = "plan")]
+        max_download_bytes: Option<u64>,
         /// Read AWS Terrain Tiles from this URL (`<url>/<z>/<x>/<y>.png`)
         /// instead of S3; for testing acquisition on loopback. Like the
         /// other base URLs, the last one applied wins.
@@ -1237,6 +1258,7 @@ pub(crate) fn add(
         fixture_base_url,
         natural_earth_base_url,
         copernicus_base_url,
+        max_download_bytes,
         zoom,
         terrain_tiles_base_url,
         overture_base_url,
@@ -1318,17 +1340,25 @@ pub(crate) fn add(
                 &licence,
             )?;
             let plan = session
-                .catalog_plan(PlanRequest {
-                    dataset_id,
-                    area: plan_choice_area(area, view_extent, (place_name, place_bounds), &choice)?,
-                    clip: !no_clip,
-                    area_rule: choice.rule(),
-                    layer_name: name,
-                    credential: credential_ref(profile),
-                    zoom,
-                    service_options: stac.service_options()?,
-                    ogc_imagery: imagery.request(),
-                })
+                .catalog_plan_with_limit(
+                    PlanRequest {
+                        dataset_id,
+                        area: plan_choice_area(
+                            area,
+                            view_extent,
+                            (place_name, place_bounds),
+                            &choice,
+                        )?,
+                        clip: !no_clip,
+                        area_rule: choice.rule(),
+                        layer_name: name,
+                        credential: credential_ref(profile),
+                        zoom,
+                        service_options: stac.service_options()?,
+                        ogc_imagery: imagery.request(),
+                    },
+                    max_download_bytes,
+                )
                 .context("planning an acquisition")?;
             if !json {
                 for line in plan_lines(&plan) {
@@ -1447,6 +1477,27 @@ pub(crate) fn lines(
     open: impl Fn(&Path) -> Result<Session>,
 ) -> Result<Vec<String>> {
     match action {
+        CatalogAction::Terrain {
+            package,
+            bounds,
+            max_download_bytes,
+            zoom,
+            bare_earth,
+            require_known_datum,
+        } => {
+            let session = open(&package)?;
+            let options =
+                session.catalog_terrain_options(carto_session::TerrainOptionsRequest {
+                    area: bounds.map_or(AreaKind::MapExtent, |bounds| AreaKind::TypedBounds {
+                        bounds,
+                    }),
+                    max_download_bytes,
+                    zoom,
+                    bare_earth,
+                    require_known_datum,
+                })?;
+            Ok(vec![serde_json::to_string(&options)?])
+        }
         CatalogAction::Health { dataset } => Ok(vec![serde_json::to_string(
             &Session::new("Source health").catalog_registry_status(&dataset)?,
         )?]),
@@ -1554,6 +1605,7 @@ pub(crate) fn lines(
             profile,
             json,
             fixture_base_url,
+            max_download_bytes,
             zoom,
             service,
             licence,
@@ -1575,17 +1627,20 @@ pub(crate) fn lines(
                 &licence,
             )?;
             let plan = session
-                .catalog_plan(PlanRequest {
-                    area_rule: choice.rule(),
-                    dataset_id,
-                    area,
-                    clip: !no_clip,
-                    layer_name: name,
-                    credential: credential_ref(profile),
-                    zoom,
-                    service_options: stac.service_options()?,
-                    ogc_imagery: imagery.request(),
-                })
+                .catalog_plan_with_limit(
+                    PlanRequest {
+                        area_rule: choice.rule(),
+                        dataset_id,
+                        area,
+                        clip: !no_clip,
+                        layer_name: name,
+                        credential: credential_ref(profile),
+                        zoom,
+                        service_options: stac.service_options()?,
+                        ogc_imagery: imagery.request(),
+                    },
+                    max_download_bytes,
+                )
                 .context("planning an acquisition")?;
             if json {
                 return Ok(vec![serde_json::to_string(&plan)?]);
@@ -2628,6 +2683,9 @@ fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
         format!("release {}", release_text(&p.release)),
         format!("area {}", area_text(&p.area)),
     ];
+    if let Some(limit) = p.transfer.as_ref().and_then(|t| t.max_download_bytes) {
+        out.push(format!("download limit {limit} bytes"));
+    }
     // The requested area's size and rule (#778).
     if let Some(km2) = &e.area_km2 {
         out.push(match (km2.value, km2.reason.as_deref()) {
@@ -2883,6 +2941,67 @@ mod tests {
 
     fn run_lines(args: &[&str]) -> Vec<String> {
         lines(action(args), |p| crate::open_cli_session_in(p, None)).unwrap()
+    }
+
+    #[test]
+    fn catalog_terrain_cli_matches_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("terrain.bcarto");
+        let mut s = Session::new("Terrain");
+        s.save_package(&package).unwrap();
+        let p = package.to_str().unwrap();
+        let mut args = vec![
+            "terrain",
+            p,
+            "--bounds",
+            "7.52,46.10,7.62,46.22",
+            "--max-download-bytes",
+            "33554432",
+            "--zoom",
+            "11",
+            "--require-known-datum",
+        ];
+        for bare_earth in [false, true] {
+            if bare_earth {
+                args.push("--bare-earth");
+            }
+            let request = carto_session::TerrainOptionsRequest {
+                area: AreaKind::TypedBounds {
+                    bounds: parse_lonlat_bounds("7.52,46.10,7.62,46.22").unwrap(),
+                },
+                max_download_bytes: Some(33554432),
+                zoom: Some(11),
+                bare_earth,
+                require_known_datum: true,
+            };
+            let expected = s.catalog_terrain_options(request).unwrap();
+            assert_eq!(expected.recommended_dataset_id.is_none(), bare_earth);
+            assert_eq!(
+                run_lines(&args),
+                [serde_json::to_string(&expected).unwrap()]
+            );
+        }
+        let out = run_lines(&[
+            "plan",
+            p,
+            "copernicus.glo-90",
+            "--area",
+            "typed-bounds",
+            "--bounds",
+            "7.52,46.10,7.62,46.22",
+            "--max-download-bytes",
+            "33554432",
+            "--json",
+        ]);
+        let plan: AcquisitionPlan = serde_json::from_str(&out[0]).unwrap();
+        assert_eq!(plan.transfer.unwrap().max_download_bytes, Some(33554432));
+        assert!(
+            lines(
+                action(&["terrain", p, "--bounds", "130,65,-179,65.1"]),
+                |p| crate::open_cli_session_in(p, None)
+            )
+            .is_err()
+        );
     }
 
     #[test]

@@ -7,7 +7,7 @@ use std::path::Path;
 
 use carto_core::Bbox;
 use gdal::raster::{Buffer, RasterCreationOptions};
-use gdal::{Dataset, DriverManager};
+use gdal::{Dataset, DriverManager, Metadata};
 
 use crate::DataError;
 
@@ -29,6 +29,11 @@ pub struct CropInfo {
 #[derive(Debug, Clone, PartialEq)]
 pub struct GridFacts {
     pub bands: u32,
+    pub size: [u32; 2],
+    pub block_size: Option<(usize, usize)>,
+    pub point: bool,
+    pub scale: Option<f64>,
+    pub offset: Option<f64>,
     /// GDAL's name of the first band's type (`Float32`).
     pub band_type: Option<String>,
     /// The CRS's EPSG code, when it has one.
@@ -59,6 +64,10 @@ pub fn geotiff_grid_facts(path: &Path) -> Result<GridFacts, DataError> {
 fn facts_of(ds: gdal::Dataset) -> Result<GridFacts, DataError> {
     let info = crate::raster::info_of(&ds)?;
     let band = (info.bands > 0).then(|| ds.rasterband(1).ok()).flatten();
+    let point = ds.metadata_item("AREA_OR_POINT", "").as_deref() == Some("Point");
+    let block_size = band.as_ref().map(|b| b.block_size());
+    let scale = band.as_ref().and_then(|b| b.scale());
+    let offset = band.as_ref().and_then(|b| b.offset());
     let nodata = band.as_ref().and_then(|b| b.no_data_value());
     let unit = band
         .as_ref()
@@ -89,6 +98,11 @@ fn facts_of(ds: gdal::Dataset) -> Result<GridFacts, DataError> {
     };
     Ok(GridFacts {
         bands: info.bands,
+        size: [info.width as u32, info.height as u32],
+        point,
+        block_size,
+        scale,
+        offset,
         band_type: info.band_type,
         epsg,
         extent,
@@ -112,7 +126,14 @@ pub fn crop_lonlat_geotiff(
     margin_px: u32,
     dst: &Path,
 ) -> Result<CropInfo, DataError> {
-    crop_band_geotiff(src, 1, bounds, margin_px, dst)
+    crop_from(
+        crate::raster::open_geotiff_only(src)?,
+        src,
+        1,
+        bounds,
+        margin_px,
+        dst,
+    )
 }
 
 /// [`crop_lonlat_geotiff`] of the one-based source band `band`, written as
@@ -127,11 +148,21 @@ pub fn crop_band_geotiff(
     dst: &Path,
 ) -> Result<CropInfo, DataError> {
     crate::raster::configure_gdal();
+    crop_from(Dataset::open(src)?, src, band, bounds, margin_px, dst)
+}
+
+fn crop_from(
+    source: Dataset,
+    src: &Path,
+    band: u32,
+    bounds: Bbox,
+    margin_px: u32,
+    dst: &Path,
+) -> Result<CropInfo, DataError> {
     let fail = |message: String| DataError::Raster {
         path: src.display().to_string(),
         message,
     };
-    let source = Dataset::open(src).map_err(|e| fail(e.to_string()))?;
     if band < 1 || band as usize > source.raster_count() {
         return Err(fail(format!(
             "no band {band} (the raster has {})",
@@ -183,6 +214,9 @@ pub fn crop_band_geotiff(
     let mut out = driver.create_with_band_type_with_options::<f32, _>(dst, w, h, 1, &options)?;
     out.set_geo_transform(&[origin[0], dx, 0.0, origin[1], 0.0, dy])?;
     out.set_projection(&source.projection())?;
+    if source.metadata_item("AREA_OR_POINT", "").as_deref() == Some("Point") {
+        out.set_metadata_item("AREA_OR_POINT", "Point", "")?;
+    }
     {
         let mut target = out.rasterband(1)?;
         if let Some(nodata) = nodata {

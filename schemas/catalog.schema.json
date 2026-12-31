@@ -112,6 +112,12 @@
     "area_outline": {
       "$ref": "#/$defs/AreaOutline"
     },
+    "terrain_options_request": {
+      "$ref": "#/$defs/TerrainOptionsRequest"
+    },
+    "terrain_options": {
+      "$ref": "#/$defs/TerrainOptions"
+    },
     "compare_request": {
       "$ref": "#/$defs/CompareRequest"
     },
@@ -168,6 +174,8 @@
     "area_footprint",
     "area_rule",
     "area_outline",
+    "terrain_options_request",
+    "terrain_options",
     "compare_request",
     "comparison",
     "library_page",
@@ -3056,6 +3064,15 @@
         "unit": {
           "$ref": "#/$defs/TransferUnit"
         },
+        "max_download_bytes": {
+          "description": "A lower terrain download cap applies with or without a job journal.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
         "checkpoint_budget": {
           "anyOf": [
             {
@@ -5694,6 +5711,155 @@
         "release",
         "assets",
         "accepted"
+      ]
+    },
+    "TerrainOptionsRequest": {
+      "type": "object",
+      "properties": {
+        "area": {
+          "$ref": "#/$defs/AreaKind"
+        },
+        "max_download_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "default": null
+        },
+        "zoom": {
+          "description": "None chooses the finest Terrarium zoom within the tile and byte budgets.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "default": null
+        },
+        "bare_earth": {
+          "type": "boolean",
+          "default": false
+        },
+        "require_known_datum": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "area"
+      ]
+    },
+    "TerrainOptions": {
+      "type": "object",
+      "properties": {
+        "frozen_at_revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "max_download_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "parts": {
+          "description": "A crossing yields two separately reviewable rectangles.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GeographicBounds"
+          }
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TerrainChoice"
+          }
+        },
+        "recommended_dataset_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notice": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "frozen_at_revision",
+        "max_download_bytes",
+        "parts",
+        "choices",
+        "notice"
+      ]
+    },
+    "TerrainChoice": {
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "surface": {
+          "$ref": "#/$defs/Surface"
+        },
+        "vertical_reference": {
+          "type": "string"
+        },
+        "spacing": {
+          "type": "string"
+        },
+        "zoom": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "tiles": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "missing_cells": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "download_bytes": {
+          "$ref": "#/$defs/Estimate"
+        },
+        "eligible": {
+          "type": "boolean"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dataset_id",
+        "title",
+        "surface",
+        "vertical_reference",
+        "spacing",
+        "tiles",
+        "missing_cells",
+        "download_bytes",
+        "eligible",
+        "reasons"
       ]
     },
     "CompareRequest": {

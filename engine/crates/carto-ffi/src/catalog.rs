@@ -74,6 +74,26 @@ impl Engine {
         encoded(serde_json::to_string(&descriptor))
     }
 
+    /// Inspect global terrain choices and split review bounds without downloading.
+    pub fn catalog_terrain_options(&self, request_json: String) -> Result<String, EngineError> {
+        let request =
+            serde_json::from_str(&request_json).map_err(|e| invalid("terrain options", e))?;
+        let options = self.with(|s| s.catalog_terrain_options(request))?;
+        encoded(serde_json::to_string(&options))
+    }
+
+    /// Freeze a reviewed terrain transfer with an explicit body ceiling.
+    pub fn catalog_terrain_plan(
+        &self,
+        request_json: String,
+        max_download_bytes: u64,
+    ) -> Result<String, EngineError> {
+        let request =
+            serde_json::from_str(&request_json).map_err(|e| invalid("terrain plan", e))?;
+        let plan = self.with(|s| s.catalog_plan_with_limit(request, Some(max_download_bytes)))?;
+        encoded(serde_json::to_string(&plan))
+    }
+
     /// An `AcquisitionPlan` for `request_json`, a `PlanRequest`
     /// (`{"dataset_id": …, "area": {"kind": "current_view", "extent": …}}`);
     /// the area is frozen at the document's current revision.
@@ -151,6 +171,8 @@ impl Engine {
     /// it completed; after it was cancelled or failed the same key starts a
     /// new job (`Session::acquisition_retry_request`) for ordinary plans.
     /// A paused checkpoint requires explicit Resume or Start Over instead.
+    /// A replay from another session is refused without starting a job.
+    /// The app can follow only jobs registered with this engine.
     pub fn catalog_acquisition_run(
         self: Arc<Self>,
         plan_json: String,
@@ -167,7 +189,24 @@ impl Engine {
             s.begin_acquisition(plan, request, AcquisitionOptions::default())
         })? {
             Started::New(snapshot) => snapshot,
-            Started::Existing(record) => return Ok(record.id.to_string()),
+            Started::Existing(record) => {
+                // A key may replay an earlier session's journal entry.
+                // job_record sees it, but it can never arrive in Activity.
+                // Never retry under a new key or repeat a paid request.
+                if record.kind != carto_session::JobKind::Import
+                    || record.operation_id.as_deref() != Some(carto_session::ACQUISITION_OPERATION)
+                {
+                    return Err(EngineError::Failed(
+                        "This key belongs to a different operation. Review a separate plan.".into(),
+                    ));
+                }
+                if !self.job_registry().contains_local_job(&record.id) {
+                    return Err(EngineError::Failed(
+                        "This plan was submitted in another session. Check the map and any running transfers. To add a separate copy, change New layer and review again.".into(),
+                    ));
+                }
+                return Ok(record.id.to_string());
+            }
         };
         self.spawn_catalog_transfer(snapshot)
     }
@@ -469,6 +508,30 @@ mod tests {
     use serde_json::json;
 
     use crate::Engine;
+
+    #[test]
+    fn catalog_terrain_ffi_matches_session() {
+        let engine = Engine::new();
+        let area = json!({"kind":"typed_bounds","bounds":{"west":7.52,"south":46.10,"east":7.62,"north":46.22}});
+        for bare in [true, false] {
+            let req = json!({"area":area,"max_download_bytes":33554432,"zoom":11,"bare_earth":bare,"require_known_datum":true});
+            let direct = engine
+                .with(|s| s.catalog_terrain_options(serde_json::from_value(req.clone()).unwrap()))
+                .unwrap();
+            assert_eq!(
+                engine.catalog_terrain_options(req.to_string()).unwrap(),
+                serde_json::to_string(&direct).unwrap()
+            );
+            assert_eq!(direct.recommended_dataset_id.is_none(), bare);
+        }
+        let req = json!({"area":area,"dataset_id":"copernicus.glo-90"});
+        let capped = engine
+            .catalog_terrain_plan(req.to_string(), 33554432)
+            .unwrap();
+        let plan: carto_session::AcquisitionPlan = serde_json::from_str(&capped).unwrap();
+        assert_eq!(plan.transfer.unwrap().max_download_bytes, Some(33554432));
+        assert!(engine.catalog_terrain_plan(req.to_string(), 0).is_err());
+    }
 
     #[test]
     fn catalog_transfer_ffi_checks_identity_before_any_request() {
@@ -949,6 +1012,89 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "{record:?}");
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn ffi_transfer_rejects_a_journal_only_replay_after_reopen() {
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let server = FaultServer::start();
+        server.set_resource(
+            carto_catalog::FIXTURE_ASSET_PATH,
+            Resource::new(
+                carto_testkit::catalog::fixtures::read("vector/places-v1.geojson"),
+                "\"v1\"",
+                "application/geo+json",
+            ),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, plan) = fixture(&server, dir.path());
+        let key = serde_json::from_str::<AcquisitionPlan>(&plan)
+            .unwrap()
+            .plan_id;
+        let package = dir
+            .path()
+            .join("prior.bcarto")
+            .to_string_lossy()
+            .into_owned();
+        let journal = dir.path().join("jobs").to_string_lossy().into_owned();
+        engine.set_job_journal_directory(Some(journal.clone()));
+        engine.save_package(package.clone()).unwrap();
+        let before = engine.list_layers().len();
+        let run = |e: &std::sync::Arc<Engine>| {
+            e.clone()
+                .catalog_acquisition_run(plan.clone(), Some(key.clone()))
+        };
+        let id = run(&engine).unwrap();
+        assert_eq!(
+            wait_for(&engine, &id).state,
+            crate::jobs::JobState::Completed
+        );
+        let count = server.requests().len();
+        assert_eq!(run(&engine).unwrap(), id, "same-registry replay");
+        drop(engine);
+
+        // The original package is still at the planned revision. The
+        // completed Add reached the journal but was never saved to it.
+        let reopened = Engine::new();
+        reopened.set_job_journal_directory(Some(journal));
+        reopened.open_package(package).unwrap();
+        reopened
+            .set_catalog_fixture_base_url(Some(server.base_url()))
+            .unwrap();
+        assert_eq!(
+            wait_for(&reopened, &id).state,
+            crate::jobs::JobState::Completed
+        );
+        let error = run(&reopened).unwrap_err().to_string();
+        assert!(error.contains("another session"), "{error}");
+        assert!(reopened.job_admission_snapshot().jobs.is_empty());
+        assert_eq!(reopened.list_layers().len(), before);
+        assert_eq!(server.requests().len(), count);
+    }
+
+    #[test]
+    fn ffi_transfer_never_associates_a_different_operation_with_the_plan() {
+        let server = carto_testkit::catalog::server::FaultServer::start();
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, plan) = fixture(&server, dir.path());
+        let key = serde_json::from_str::<AcquisitionPlan>(&plan)
+            .unwrap()
+            .plan_id;
+        let other = carto_session::JobSpec::import(
+            "catalog.recipe.run",
+            carto_session::JobRequest {
+                idempotency_key: Some(key.clone()),
+                label: None,
+            },
+        );
+        let _ticket = engine.job_registry().register(other).unwrap();
+        let error = engine
+            .clone()
+            .catalog_acquisition_run(plan, Some(key))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("different operation"), "{error}");
+        assert!(server.requests().is_empty());
     }
 
     #[test]

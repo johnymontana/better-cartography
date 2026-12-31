@@ -44,6 +44,7 @@ mod search;
 mod service;
 mod snapshot;
 mod stac;
+mod terrain_options;
 mod transfer;
 mod usgs;
 mod xyz;
@@ -68,9 +69,10 @@ pub use connection::{
     is_profile_id,
 };
 pub use copernicus::{
-    COPERNICUS_GLO30_BASE, COPERNICUS_INDEX_RELEASE, COPERNICUS_MAX_TILES, COPERNICUS_PROVIDER_ID,
-    COPERNICUS_TILE_INDEX, CopernicusTileIndex, TileCell, copernicus_rebased,
-    copernicus_rebased_with_index, copernicus_tile_base, copernicus_tile_name, copernicus_tile_url,
+    COPERNICUS_GLO30_BASE, COPERNICUS_GLO90_BASE, COPERNICUS_INDEX_RELEASE, COPERNICUS_MAX_TILES,
+    COPERNICUS_PROVIDER_ID, COPERNICUS_TILE_INDEX, CopernicusProduct, CopernicusTileIndex,
+    TileCell, copernicus_rebased, copernicus_rebased_with_index, copernicus_tile_base,
+    copernicus_tile_name, copernicus_tile_url,
 };
 pub use descriptor::{
     Column, Coverage, CredentialNeed, DATASET_ID_PATTERN, DatasetDescriptor, ElevationFacts,
@@ -107,6 +109,7 @@ pub use snapshot::{
     AssetItem, CUT_TO_AREA, Completeness, KEPT_INTERSECTING_AREA, PinnedCopy, ResolvedAsset,
     SourceSnapshot,
 };
+pub use terrain_options::*;
 pub use transfer::*;
 pub use xyz::*;
 // USGS 3DEP through The National Map (#354).
@@ -193,6 +196,8 @@ struct CatalogSchemas {
     area_footprint: AreaFootprint,
     area_rule: AreaRule,
     area_outline: AreaOutline,
+    terrain_options_request: TerrainOptionsRequest,
+    terrain_options: TerrainOptions,
     compare_request: CompareRequest,
     comparison: Comparison,
     library_page: library::LibraryPage,

@@ -83,6 +83,8 @@ public final class TurnContext: Sendable {
         var catalogHealth = false
         var catalogTransfer = false
         var catalogLibrary = false
+        var catalogTerrain = false
+        var catalogBareEarth = false
         var catalogPlanRequired = false
         var guidedImport = false
         var inspectionOnly = false
@@ -110,6 +112,7 @@ public final class TurnContext: Sendable {
     var catalogLibrary: Bool { state.withLock { $0.catalogLibrary } }
     var catalogLookouts: Bool { state.withLock { $0.catalogLookouts } }
     var catalogHealth: Bool { state.withLock { $0.catalogHealth } }
+    var catalogTerrain: Bool { state.withLock { $0.catalogTerrain } }
     var catalogTransfer: Bool { state.withLock { $0.catalogTransfer } }
 
     func requireCatalogPlan(forGoal request: RoutingRequest, ranking: PhaseRanking) {
@@ -123,6 +126,8 @@ public final class TurnContext: Sendable {
                 $0.catalogNamedArea = $0.catalogNamedArea || PhaseRouter.needsCatalogAreaReview(request)
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
                 $0.catalogHealth = $0.catalogHealth || asksForHealth
+                $0.catalogTerrain = $0.catalogTerrain || PhaseRouter.asksForTerrain(words)
+                $0.catalogBareEarth = $0.catalogBareEarth || PhaseRouter.asksForBareEarth(words)
                 $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
                 $0.catalogLibrary = $0.catalogLibrary || PhaseRouter.asksForLibrary(words)
             }
@@ -352,16 +357,26 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "workflow.review_required", scope: row.id,
                 diagnostic: "Choose the local file and confirm the import in native review.")
         }
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, terrain: catalogTerrain).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             return .denied(reasonCode: "catalog.plan_only", scope: row.id,
-                diagnostic: "A data request proposes catalog plans with catalog.proposal.get; only the user adds data, from the catalog.")
+                diagnostic: "This request can only inspect the catalog. The user adds data in Catalog.")
         }
-        if requiresCatalogPlan, ["catalog.proposal.get", "catalog.comparison.get"].contains(row.id),
+        if row.id == "catalog.terrain.get", state.withLock({ $0.catalogBareEarth }) {
+            struct Request: Decodable { let bare_earth: Bool }
+            guard (try? JSONDecoder().decode(Request.self, from: Data(argumentsJSON.utf8)))?.bare_earth == true else {
+                return .denied(reasonCode: "catalog.plan_only", scope: row.id,
+                    diagnostic: "The user requested ground heights. Set bare_earth to true. Do not substitute a surface model.")
+            }
+        }
+        if requiresCatalogPlan, ["catalog.proposal.get", "catalog.comparison.get", "catalog.terrain.get"].contains(row.id),
            state.withLock({ $0.catalogNamedArea }) {
             let args = try? JSONValue.parse(argumentsJSON)
-            guard state.withLock({ $0.catalogMapConfirmed }), args?["area"]?.stringValue == "map_extent" else {
+            let usesMap = row.id == "catalog.terrain.get"
+                ? args?.objectValue != nil && args?["bounds"] == nil
+                : args?["area"]?.stringValue == "map_extent"
+            guard state.withLock({ $0.catalogMapConfirmed }), usesMap else {
                 return .denied(reasonCode: "catalog.confirm_area", scope: row.id,
                     diagnostic: "Ask whether the map extent covers the named place. Use ask_user and wait for “Use map extent”, or have the user choose Area in Catalog. Never guess bounds.")
             }

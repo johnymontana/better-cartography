@@ -24,7 +24,7 @@
 use std::sync::Arc;
 
 use crate::area::Area;
-use crate::copernicus::{COPERNICUS_MAX_TILES, CopernicusTileIndex, TileCell};
+use crate::copernicus::{COPERNICUS_MAX_TILES, CopernicusProduct, CopernicusTileIndex, TileCell};
 use crate::descriptor::{Coverage, CredentialNeed, DatasetDescriptor, LicenceStatus};
 use crate::plan::{
     AcquisitionPlan, AreaRule, Blocker, CredentialRef, DOWNLOAD_CHUNK_BYTES, Estimate, Estimates,
@@ -54,7 +54,7 @@ pub trait Provider: Send + Sync {
     /// The 1° tile index a tiled provider plans from (Copernicus, #353),
     /// so that its job requests exactly the tiles its plan listed; `None`
     /// for a provider without one.
-    fn tile_index(&self) -> Option<Arc<CopernicusTileIndex>> {
+    fn tile_index(&self, _dataset_id: &str) -> Option<Arc<CopernicusTileIndex>> {
         None
     }
 
@@ -320,10 +320,10 @@ impl BundledProvider {
         self.tile_index = index;
     }
 
-    fn tile_index(&self) -> &CopernicusTileIndex {
+    fn index_for(&self, product: CopernicusProduct) -> &CopernicusTileIndex {
         self.tile_index
             .as_deref()
-            .unwrap_or_else(|| CopernicusTileIndex::bundled())
+            .unwrap_or_else(|| product.index())
     }
 }
 
@@ -461,12 +461,27 @@ impl Provider for BundledProvider {
                 }
             }
             Family::Copernicus => {
-                let (present, no_tile) = self.tile_index().tiles_for(&area.bounds);
-                let release = &descriptor.release.id;
-                let mut tiles_reason = format!("1° tiles the {release} release has in the area");
+                let Some(product) = CopernicusProduct::from_id(&descriptor.id) else {
+                    return Estimates::unknown("unrecognised Copernicus product");
+                };
+                let (present, no_tile) = self.index_for(product).tiles_for(&area.bounds);
+                let mut tiles_reason = if descriptor.release.pinned {
+                    format!(
+                        "1° tiles the {} release has in the area",
+                        descriptor.release.id
+                    )
+                } else {
+                    "1° tiles listed in the GLO-90 index".into()
+                };
+                if !present.is_empty() {
+                    tiles_reason.push_str(&format!(
+                        ", {} · DSM · EGM2008 metres",
+                        product.spacing(&present)
+                    ));
+                }
                 if !no_tile.is_empty() {
                     tiles_reason.push_str(&format!(
-                        "; no tile for {} (open ocean)",
+                        "; no tile for {} (open ocean or unpublished)",
                         cell_names(&no_tile)
                     ));
                 }
@@ -478,17 +493,14 @@ impl Provider for BundledProvider {
                     // Only the job's HEADs measure the tiles; no size is
                     // guessed here.
                     download_bytes: Estimate::unknown(
-                        "tile sizes vary with the terrain (a full mountain tile is about 40 MB); \
-                         list_tiles measures each with a HEAD, and an add over the 256 MiB \
-                         download limit stops there, before any tile is downloaded",
+                        "tile sizes vary with the terrain. Compressed blocks are measured during Add. The transfer stops at the reviewed cap",
                     ),
                     disk_bytes: Estimate::unknown(
                         "the managed copy holds each tile cropped to the area; its size is \
                          measured during the job",
                     ),
                     requests: Estimate::unknown(
-                        "one HEAD per tile, then one ranged GET per 256 KiB; sizes are measured \
-                         in list_tiles",
+                        "one HEAD per tile, then ranged GETs for the header and required native blocks",
                     ),
                     tiles: Some(Estimate::known_with(present.len() as u64, tiles_reason)),
                 }
@@ -545,22 +557,41 @@ impl Provider for BundledProvider {
         }
     }
 
-    fn tile_index(&self) -> Option<Arc<CopernicusTileIndex>> {
-        (self.family == Family::Copernicus).then(|| {
+    fn tile_index(&self, dataset_id: &str) -> Option<Arc<CopernicusTileIndex>> {
+        let product = CopernicusProduct::from_id(dataset_id)?;
+        Some(
             self.tile_index
                 .clone()
-                .unwrap_or_else(|| CopernicusTileIndex::shared().clone())
-        })
+                .unwrap_or_else(|| product.index().clone()),
+        )
     }
 
-    fn extra_blockers(&self, _descriptor: &DatasetDescriptor, area: &Area) -> Vec<Blocker> {
+    fn extra_blockers(&self, descriptor: &DatasetDescriptor, area: &Area) -> Vec<Blocker> {
         match self.family {
             Family::Copernicus => {
-                let (present, _) = self.tile_index().tiles_for(&area.bounds);
+                let Some(product) = CopernicusProduct::from_id(&descriptor.id) else {
+                    return vec![Blocker::AreaUnsupported {
+                        reason: "unrecognised Copernicus product".into(),
+                    }];
+                };
+                if !descriptor.elevation.as_ref().is_some_and(|e| {
+                    e.vertical_reference == "EGM2008"
+                        && e.vertical_unit == "metres"
+                        && e.surface == crate::Surface::Dsm
+                }) {
+                    return vec![Blocker::AreaUnsupported {
+                        reason: "Copernicus requires known EGM2008 surface heights in metres"
+                            .into(),
+                    }];
+                }
+                let (present, _) = self.index_for(product).tiles_for(&area.bounds);
                 let n = present.len() as u64;
                 if n == 0 {
                     vec![Blocker::AreaUnsupported {
-                        reason: "no GLO-30 tile covers the area (open ocean)".into(),
+                        reason: format!(
+                            "no {} tile covers the area (open ocean or unpublished)",
+                            descriptor.product.to_uppercase()
+                        ),
                     }]
                 } else if n > COPERNICUS_MAX_TILES {
                     vec![Blocker::AreaUnsupported {

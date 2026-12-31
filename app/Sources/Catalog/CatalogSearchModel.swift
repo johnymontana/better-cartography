@@ -120,7 +120,9 @@ final class CatalogSearchModel {
     @ObservationIgnored private var loadedRequest: CatalogSearchRequest?
     @ObservationIgnored private var loadedRevision: UInt64?
     let pageSize: UInt32
-    var selectedDatasetId: String?
+    var selectedDatasetId: String? {
+        didSet { if selectedDatasetId != oldValue { reviewingJobID = nil } }
+    }
     private(set) var areaKind: CatalogAreaKind = .mapExtent {
         didSet { if areaKind != oldValue { invalidateAreaChoices() } }
     }
@@ -128,6 +130,17 @@ final class CatalogSearchModel {
     /// With clip: intersect or cut (#778); each change plans again.
     var areaRule: CatalogAreaRule = .intersect { didSet { if areaRule != oldValue { replan() } } }
     var layerName: String? { didSet { if layerName != oldValue { replan() } } }
+    var terrainPreferences = CatalogTerrainPreferences() {
+        didSet {
+            if terrainPreferences != oldValue {
+                terrainChoice = nil
+                terrainCrossing = nil
+                if let id = selectedDatasetId, CatalogTerrainOptions.includes(id) { replan() }
+            }
+        }
+    }
+    private(set) var terrainChoice: CatalogTerrainOptions.Choice?
+    private(set) var terrainCrossing: CatalogAreaKind?
     /// A STAC dataset's imagery (#347): sent with every plan of one.
     private(set) var imagery = CatalogImageryRequest()
     /// The latest scene search, after the user clicked Find Scenes….
@@ -427,7 +440,7 @@ final class CatalogSearchModel {
         guard collection != .projectFolder, !document.isLocked, !needsProductReview,
               let plan, plan.datasetId == selectedDatasetId, planJSON != nil,
               planError == nil, !isPlanning, plan.acquirable, plan.blockers.isEmpty else { return false }
-        return launcher.availability == .available && transferNotice == nil
+        return terrainReviewReason(plan) == nil && launcher.availability == .available && transferNotice == nil
     }
 
     /// Why Add is disabled: the plan's refusal, its first blocker, or this
@@ -440,6 +453,7 @@ final class CatalogSearchModel {
         if needsProductReview { return "Find products and resolve conflicts before adding this release." }
         guard let plan else { return nil }
         if let blocker = plan.blockers.first { return blocker.reason }
+        if let reason = terrainReviewReason(plan) { return reason }
         if let transferNotice { return transferNotice }
         if case .notInThisBuild(let reason) = launcher.availability { return reason }
         return nil
@@ -456,8 +470,9 @@ final class CatalogSearchModel {
         beforeProjectFolder = nil
     }
 
-    /// Browse a new provider collection without earlier search filters.
-    /// Project Folder can restore the previous collection with its inputs.
+    /// A sidebar collection: browse all of it (the search words are
+    /// cleared, so a collection is never emptied by an earlier query), then
+    /// select its first dataset as the engine ordered them.
     func browse(_ collection: CatalogCollection) {
         if collection == .projectFolder {
             if self.collection != .projectFolder { beforeProjectFolder = self.collection }
@@ -632,6 +647,7 @@ final class CatalogSearchModel {
             choices[previous] = ProductInputs(name: layerName, imagery: imagery, ogc: ogcImagery,
                                               search: sceneSearch, areaVersion: areaVersion)
         }
+        if datasetId != selectedDatasetId { terrainChoice = nil; terrainCrossing = nil }
         selectedDatasetId = datasetId
         selectSequence &+= 1
         descriptor = nil; describeError = nil
@@ -661,6 +677,7 @@ final class CatalogSearchModel {
         guard id == selectedDatasetId else { return }
         selectSequence &+= 1
         planSequence &+= 1
+        descriptor = nil
         planJSON = nil
         isPlanning = true
         describe(id)
@@ -700,6 +717,8 @@ final class CatalogSearchModel {
 
     func chooseArea(_ kind: CatalogAreaKind) {
         guard kind != areaKind else { return }
+        terrainChoice = nil
+        terrainCrossing = nil
         areaKind = kind
         search()
         replan()
@@ -709,6 +728,8 @@ final class CatalogSearchModel {
     /// again; panning later never changes it.
     func chooseCurrentView() {
         let e = document.state.extent
+        terrainChoice = nil
+        terrainCrossing = nil
         areaKind = .currentView(extent: CatalogBbox(minX: e.minX, minY: e.minY, maxX: e.maxX, maxY: e.maxY))
         search()
         replan()
@@ -735,7 +756,41 @@ final class CatalogSearchModel {
         if contextChanged { invalidateAreaChoices() }
         else if let plan, plan.area.frozenAtRevision == revision { return }
         if !showingLibrary, isSearching || page != nil { search() }
+        terrainChoice = nil
         replan()
+    }
+
+    /// The download limit is part of the engine plan. Picking a comparison
+    /// row never starts a job. A date-line crossing remains two distinct Adds.
+    func reviewTerrain(_ options: CatalogTerrainOptions, request: CatalogTerrainRequest,
+                       datasetId: String, part: Int = 0) {
+        guard request == terrainRequest, options.frozenAtRevision == document.engine.revision(),
+              options.maxDownloadBytes == request.maxDownloadBytes, options.parts.indices.contains(part),
+              let choice = options.choices.first(where: { $0.datasetId == datasetId }), choice.eligible else { return }
+        let crossing = options.parts.count > 1 ? areaKind : nil
+        select(datasetId)
+        if crossing != nil { chooseTypedBounds(options.parts[part]) }
+        terrainCrossing = crossing
+        terrainChoice = choice
+        clip = true
+        planSequence &+= 1
+        plan = nil; planJSON = nil; planError = nil; addError = nil
+        replan()
+    }
+
+    var terrainRequest: CatalogTerrainRequest {
+        CatalogTerrainRequest(area: areaKind, preferences: terrainPreferences,
+                              revision: UInt64(clamping: document.state.revision))
+    }
+
+    private func terrainReviewReason(_ plan: CatalogAcquisitionPlan) -> String? {
+        guard CatalogTerrainOptions.includes(plan.datasetId) else { return nil }
+        guard let choice = terrainChoice, plan.datasetId == choice.datasetId,
+              plan.zoom == choice.zoom, plan.clip, clip,
+              plan.transfer?.maxDownloadBytes == terrainRequest.maxDownloadBytes else {
+            return "Review a resolution and download limit in Compare Elevation."
+        }
+        return nil
     }
 
     func replan() {
@@ -767,10 +822,16 @@ final class CatalogSearchModel {
             request.serviceOptions = CatalogServiceOptions(imagery: imagery)
         }
         let client = client
+        let engine = document.engine
+        let limit = terrainChoice?.datasetId == datasetId ? terrainRequest.maxDownloadBytes : nil
+        if limit != nil { request.zoom = terrainChoice?.zoom }
         let reply: Result<(String, CatalogAcquisitionPlan), Error>
         do {
             let json = try CatalogJSON.encodeText(request)
-            let text = try await Task.detached { try client.catalogPlan(requestJson: json) }.value
+            let text = try await Task.detached {
+                if let limit { return try engine.catalogTerrainPlan(requestJson: json, maxDownloadBytes: limit) }
+                return try client.catalogPlan(requestJson: json)
+            }.value
             reply = .success((text, try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: text)))
         } catch { reply = .failure(error) }
         guard sequence == planSequence, datasetId == selectedDatasetId else { return }
@@ -797,29 +858,37 @@ final class CatalogSearchModel {
         guard canAdd, let planJSON, let plan else { return nil }
         do {
             addError = nil
-            let id = try launcher.run(planJson: planJSON, planId: plan.planId)
-            registerTransfer(id, plan: plan)
-            return id
+            let jobID = try launcher.run(planJson: planJSON, planId: plan.planId)
+            registerTransfer(jobID, plan: plan)
+            return jobID
         }
         catch { addError = CatalogText.message(error); return nil }
     }
 
-    /// Activity, the dataset card and the workflow must observe the same
-    /// job, including a new attempt after Resume or Start Over.
-    private func registerTransfer(_ id: String, plan: CatalogAcquisitionPlan) {
+    /// Register exactly the job the launcher returned, including a resumed
+    /// or restarted transfer. Neither credentials nor approvals are retained.
+    private func registerTransfer(_ jobID: String, plan: CatalogAcquisitionPlan) {
         issuedPlan = nil
-        document.catalogJobs.remember(id: id, offer: transferOffer(plan))
-        let inputs = Review(dataset: plan.datasetId, area: plan.area.reviewArea, name: layerName,
-                            clip: clip, rule: areaRule, imagery: imagery, ogc: ogcImagery,
-                            collection: collection, query: query, category: categoryWords)
-        document.studioActivity.remember(.dataset(inputs), for: id)
+        document.catalogJobs.remember(id: jobID, offer: transferOffer(plan))
+        reviewingJobID = nil
+        let inputs = reviewInputs(dataset: plan.datasetId, area: plan.area.reviewArea, jobID: jobID)
+        document.studioActivity.remember(.dataset(inputs), for: jobID)
         if let source = workflowSource {
             document.activeChat?.workflowAdded(source.id, proposalID: source.proposalID,
-                plan: plan, jobID: id, document: document)
+                plan: plan, jobID: jobID, document: document)
         }
     }
 
+    private func reviewInputs(dataset: String?, area: CatalogAreaKind, jobID: String? = nil) -> Review {
+        Review(jobID: jobID, dataset: dataset, area: area, name: layerName,
+               clip: clip, rule: areaRule, imagery: imagery, ogc: ogcImagery,
+               collection: collection, query: query, category: categoryWords,
+               filters: filters, manualCollection: manualCollection,
+               terrain: terrainPreferences)
+    }
+
     struct Review {
+        let jobID: String?
         let dataset: String?
         let area: CatalogAreaKind
         let name: String?
@@ -830,20 +899,55 @@ final class CatalogSearchModel {
         let collection: CatalogCollection
         let query: String
         let category: String
+        let filters: CatalogSearchFilters
+        let manualCollection: Bool
+        let terrain: CatalogTerrainPreferences
     }
 
     /// Return to the original inputs. A fresh inspection is mandatory, and
     /// never sends a request to a provider or automatically presses Add.
     func review(_ inputs: Review) {
         if previousDraft == nil {
-            previousDraft = Review(dataset: selectedDatasetId, area: areaKind, name: layerName,
-                                   clip: clip, rule: areaRule, imagery: imagery, ogc: ogcImagery,
-                                   collection: collection, query: query, category: categoryWords)
+            previousDraft = reviewInputs(dataset: selectedDatasetId, area: areaKind)
         }
         applyReview(inputs)
     }
 
     private(set) var previousDraft: Review?
+    private var reviewingJobID: String?
+
+    /// Activity can reopen an earlier attempt for the same dataset. Never
+    /// substitute the latest job's progress or Stop button for that attempt.
+    var displayedTransfer: StudioTransfer? {
+        guard !isPlanning, let plan, plan.datasetId == selectedDatasetId else { return nil }
+        let jobs = document.catalogJobs
+        let candidate: StudioTransfer?
+        if let reviewingJobID {
+            candidate = jobs.transfers[reviewingJobID]
+        } else {
+            candidate = jobs.transfer(for: plan.datasetId)
+        }
+        guard let transfer = candidate, transfer.plan.datasetId == plan.datasetId,
+              transfer.plan.planId == plan.planId ||
+              (transfer.record?.state == .completed && StudioTransfer.sameCopy(transfer.plan, plan)) else { return nil }
+        return transfer
+    }
+
+    var transferPlanChanged: Bool {
+        guard !isPlanning, let plan, let reviewingJobID,
+              let transfer = document.catalogJobs.transfers[reviewingJobID],
+              transfer.plan.datasetId == plan.datasetId, let state = transfer.record?.state,
+              state == .cancelled || state == .failed else { return false }
+        return transfer.plan.planId != plan.planId
+    }
+
+    // A retry has the same plan key but owns a different checkpoint.
+    func reviewingOlderAttempt(_ status: CatalogTransferStatus?) -> Bool {
+        guard let reviewingJobID, let status, let attempt = status.attempt,
+              status.planId == plan?.planId,
+              document.catalogJobs.transfers[reviewingJobID]?.plan.planId == status.planId else { return false }
+        return reviewingJobID != attempt.jobId
+    }
 
     func restoreDraft() {
         guard let previousDraft else { return }
@@ -853,23 +957,40 @@ final class CatalogSearchModel {
 
     private func applyReview(_ inputs: Review) {
         reviewRequest &+= 1
+        restoringInputs = true
+        defer { restoringInputs = false }
+        resetInterpretation()
+        workflowSource = nil
         cancelSceneSearch()
         select(nil)
         collection = inputs.collection
+        manualCollection = inputs.manualCollection
+        filters = inputs.filters
+        terrainPreferences = inputs.terrain
         query = inputs.query
         categoryWords = inputs.category
-        areaKind = inputs.area
+        // The area kind is part of the checkpoint key. Reuse it only
+        // while the map that supplied the coordinates is still current.
+        // Otherwise keep the previous geographic bounds for a fresh plan.
+        if let jobID = inputs.jobID, let original = document.catalogJobs.transfers[jobID]?.plan.area,
+           original.frozenAtRevision == document.engine.revision(), original.sourceCrs == document.engine.crs() {
+            switch original.kind {
+            case .mapExtent, .currentView: areaKind = original.kind
+            default: areaKind = inputs.area
+            }
+        } else {
+            areaKind = inputs.area
+        }
         clip = inputs.clip
         areaRule = inputs.rule
-        search()
         select(inputs.dataset)
-        restoringInputs = true
+        reviewingJobID = inputs.jobID
         layerName = inputs.name
         invalidateScenes()
         sceneNotice = nil
         imagery = inputs.imagery
         ogcImagery = inputs.ogc
-        restoringInputs = false
+        startSearch()
     }
 
     @ObservationIgnored private var restoringInputs = false
@@ -878,28 +999,30 @@ final class CatalogSearchModel {
     /// job. A stale reply must never turn into an ordinary Add.
     @discardableResult
     func resume(_ status: CatalogTransferStatus) -> String? {
-        guard canAdd, let planJSON, let plan, let id = status.pausedJob(for: plan.planId),
+        guard canAdd, !reviewingOlderAttempt(status), let planJSON, let plan, let id = status.pausedJob(for: plan.planId),
               document.catalogJobs.live == nil else { return nil }
         do {
             addError = nil
-            let job = try launcher.resume(planJson: planJSON, priorJobId: id)
-            registerTransfer(job, plan: plan)
-            return job
-        } catch { addError = CatalogText.message(error); return nil }
+            let jobID = try launcher.resume(planJson: planJSON, priorJobId: id)
+            registerTransfer(jobID, plan: plan)
+            return jobID
+        }
+        catch { addError = CatalogText.message(error); return nil }
     }
 
     /// Only the confirmed paused job can be discarded, even if the plan
     /// remains selected while another attempt finishes.
     @discardableResult
     func restart(_ status: CatalogTransferStatus) -> String? {
-        guard canAdd, let planJSON, let plan, let id = status.restartJob(for: plan.planId),
+        guard canAdd, !reviewingOlderAttempt(status), let planJSON, let plan, let id = status.restartJob(for: plan.planId),
               document.catalogJobs.live == nil else { return nil }
         do {
             addError = nil
-            let job = try launcher.restart(planJson: planJSON, priorJobId: id)
-            registerTransfer(job, plan: plan)
-            return job
-        } catch { addError = CatalogText.message(error); return nil }
+            let jobID = try launcher.restart(planJson: planJSON, priorJobId: id)
+            registerTransfer(jobID, plan: plan)
+            return jobID
+        }
+        catch { addError = CatalogText.message(error); return nil }
     }
 
     // MARK: STAC scenes (#347)

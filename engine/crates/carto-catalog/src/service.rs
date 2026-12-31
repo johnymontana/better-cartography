@@ -550,8 +550,8 @@ impl Provider for Forwarding {
     fn estimate(&self, descriptor: &DatasetDescriptor, area: Option<&Area>) -> Estimates {
         self.inner().estimate(descriptor, area)
     }
-    fn tile_index(&self) -> Option<Arc<crate::CopernicusTileIndex>> {
-        self.inner().tile_index()
+    fn tile_index(&self, dataset_id: &str) -> Option<Arc<crate::CopernicusTileIndex>> {
+        self.inner().tile_index(dataset_id)
     }
     fn forwarded_from(&self) -> Option<&Arc<Catalog>> {
         Some(&self.base)

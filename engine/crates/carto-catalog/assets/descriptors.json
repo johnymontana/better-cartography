@@ -426,14 +426,14 @@
       "provider_name": "Copernicus (ESA)",
       "product": "glo-30",
       "title": "Copernicus DEM GLO-30",
-      "summary": "A global digital surface model at 1 arc-second (about 30 m), in 1° Cloud Optimized GeoTIFF tiles.",
+      "summary": "Surface heights including trees and structures. WGS84 posts at 1″ latitude and 1–10″ longitude, EGM2008 metres.",
       "geometry": {
         "raster": {
           "bands": 1
         }
       },
       "coverage": {
-        "described": "Global land; open-ocean 1° cells have no tile"
+        "described": "Global land index with gaps for open ocean and unpublished cells"
       },
       "release": {
         "id": "2021",
@@ -449,7 +449,7 @@
         "attribution": "produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
         "checked_on": "2026-10-11",
         "restrictions": [],
-        "note": "Reviewed for test fixture use on 2026-10-11 (testdata/terrain/sources.json): use, reproduction and adaptation are permitted with attribution for the source and adapted products. Product description: https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM"
+        "note": "Credit the source, preserve downstream terms and include this liability notice with any distributed DEM or adaptation: The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30"
       },
       "attribution_required": true,
       "columns": [
@@ -471,7 +471,7 @@
       "source_location": "s3://copernicus-dem-30m/",
       "network": {
         "destination_host": "copernicus-dem-30m.s3.amazonaws.com",
-        "sends": "HTTPS byte-range requests for the 1° tiles that intersect the area",
+        "sends": "HTTPS HEAD and conditional byte ranges on the named 1° tiles. Tile names and ranges reveal the area.",
         "can_reveal_area": true
       },
       "credential": "none",
@@ -488,7 +488,79 @@
         "glo30",
         "surface model"
       ],
-      "estimate_basis": "The tile count is computed from the area (1° cells); tile sizes are unknown until the job reads each COG's header.",
+      "estimate_basis": "The local index counts available degree cells. The COG directory and compressed size of the native blocks are known only during Add.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "copernicus.glo-90",
+      "provider_id": "copernicus",
+      "provider_name": "Copernicus (ESA)",
+      "product": "glo-90",
+      "title": "Copernicus DEM GLO-90",
+      "summary": "Surface heights including trees and structures. WGS84 posts at 3″ latitude and 3–30″ longitude, EGM2008 metres.",
+      "geometry": {
+        "raster": {
+          "bands": 1
+        }
+      },
+      "coverage": {
+        "described": "Global land index with gaps for open ocean and unpublished cells"
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": null,
+        "note": "AWS GLO-90 tile list dated 2022-05-09, ETag 16c1b1eac59600d73eb28cd0a4413c1b. No fixed release is identified. Add checks each object validator."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Copernicus DEM GLO-90 licence (COP-DEM-GLO-90-F)",
+        "url": "https://dataspace.copernicus.eu/sites/default/files/media/files/2025-06/copernicus_contributing_mission_data_access_v2_cop_dem_licenses.pdf",
+        "attribution": "produced using Copernicus WorldDEM™-90 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+        "checked_on": "2026-12-28",
+        "restrictions": [],
+        "note": "Credit the source, preserve downstream terms and include this liability notice with any distributed DEM or adaptation: The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM™-90"
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "band 1",
+          "data_type": "Float32",
+          "doc": "Height in metres above the EGM2008 geoid."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": {
+        "surface": "dsm",
+        "vertical_unit": "metres",
+        "vertical_reference": "EGM2008",
+        "native_resolution_m": 90.0,
+        "nodata": null
+      },
+      "detail": "90 m (3 arc-seconds)",
+      "source_location": "s3://copernicus-dem-90m/",
+      "network": {
+        "destination_host": "copernicus-dem-90m.s3.amazonaws.com",
+        "sends": "HTTPS HEAD and conditional byte ranges on the named 1° tiles. Tile names and ranges reveal the area.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "elevation",
+        "dem",
+        "dsm",
+        "terrain",
+        "heights",
+        "relief",
+        "copernicus",
+        "glo-90",
+        "glo90",
+        "surface model"
+      ],
+      "estimate_basis": "The local index counts available degree cells. The COG directory and compressed size of the native blocks are known only during Add.",
       "pinned_assets": [],
       "feature_count": null
     },
