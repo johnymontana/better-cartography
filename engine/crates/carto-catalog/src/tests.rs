@@ -292,13 +292,13 @@ fn search_explains_matches_and_lists_all_on_empty_text() {
     assert_eq!(
         ids,
         [
+            "aws.terrain-tiles",
+            "copernicus.glo-30",
+            "copernicus.glo-90",
             "gebco.2026-sub-ice",
             "gebco.2026-sub-ice-tid",
             "gebco.2026-surface",
             "gebco.2026-surface-tid",
-            "aws.terrain-tiles",
-            "copernicus.glo-30",
-            "copernicus.glo-90",
             "opentopography.usgs-1m",
             "swisstopo.swissalti3d",
             "usgs.3dep-13as",
@@ -2638,6 +2638,34 @@ fn overture_projections_bind_the_reviewed_fields_and_partition_to_the_plan() {
     assert_eq!(p.overture_options().unwrap().fields, ["id", "geometry"]);
     assert_eq!(p.rights.printing, UseDecision::Blocked);
     assert!(p.is_consistent());
+}
+
+#[test]
+fn gebco_does_not_displace_land_terrain_for_a_trail_proposal() {
+    let catalog = Catalog::bundled();
+    let at = area(-110.8, 43.7, -110.7, 43.8);
+    let words = proposal_words("Get trails and elevation for this valley");
+    let hits = catalog.proposal_hits(&words, &SearchFilters::default(), &at, &[]);
+    let picked = choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES);
+    assert!(picked.iter().any(|h| h.dataset_id == "aws.terrain-tiles"));
+    assert!(
+        picked
+            .iter()
+            .any(|h| h.dataset_id == "overture.transportation")
+    );
+    assert_eq!(unmatched_words(&words, &hits), ["valley"]);
+
+    // The Elevation column already indexes this word on all four GEBCO grids.
+    let filters = SearchFilters {
+        provider: Some("gebco".into()),
+        ..Default::default()
+    };
+    let hits = catalog.proposal_hits(&words, &filters, &at, &[]);
+    assert!(hits.iter().any(|h| h.dataset_id.starts_with("gebco.")));
+    assert_eq!(
+        search("GEBCO sub-ice elevation").hits[0].dataset_id,
+        "gebco.2026-sub-ice"
+    );
 }
 
 #[test]
