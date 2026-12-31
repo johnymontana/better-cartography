@@ -44,7 +44,10 @@ impl SceneViewSummary {
     }
 }
 
-fn target<'a>(project: &'a carto_core::Project, value: &str) -> Result<&'a Scene, SessionError> {
+pub(crate) fn target<'a>(
+    project: &'a carto_core::Project,
+    value: &str,
+) -> Result<&'a Scene, SessionError> {
     value
         .parse()
         .ok()

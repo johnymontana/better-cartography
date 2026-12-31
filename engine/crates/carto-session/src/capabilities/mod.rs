@@ -114,6 +114,7 @@ mod refresh;
 pub mod registry;
 mod render;
 mod scene_appearance;
+mod scene_links;
 mod scene_view;
 mod service;
 mod stac;
@@ -606,6 +607,7 @@ pub fn manifest() -> &'static [Capability] {
             terrain::ROWS,
             scene_appearance::ROWS,
             terrain_scene::ROWS,
+            scene_links::ROWS,
             scene_view::ROWS,
             tile::ROWS,
             view::ROWS,

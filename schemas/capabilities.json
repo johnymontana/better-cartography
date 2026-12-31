@@ -27919,6 +27919,68 @@
       }
     },
     {
+      "id": "terrain.scene.add_copy",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Duplicate one scene and all its views with fresh UUIDs, sharing terrain.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "A distinct scene name."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene.list_references."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Current revision and affected scene UUID, null on removal."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1279",
+      "tests": [
+        "scene_links_guard_selected_consumers_and_undo"
+      ],
+      "bindings": {
+        "session": [
+          "Session.change_scene_links"
+        ],
+        "ffi": [
+          "Engine.change_scene_links"
+        ],
+        "cli": [
+          "scene links duplicate"
+        ],
+        "native": [
+          "StudioSceneLinks"
+        ]
+      }
+    },
+    {
       "id": "terrain.scene.get_appearance",
       "version": 1,
       "domain": "terrain",
@@ -28081,6 +28143,53 @@
       }
     },
     {
+      "id": "terrain.scene.list_references",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "Inspect terrain consumers and replacement candidates before changing scene links.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Document revision, scene, bound terrain, users and compatible replacement layers."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1279",
+      "tests": [
+        "scene_links_guard_selected_consumers_and_undo"
+      ],
+      "bindings": {
+        "session": [
+          "Session.scene_references"
+        ],
+        "ffi": [
+          "Engine.scene_references"
+        ],
+        "cli": [
+          "scene links list"
+        ],
+        "native": [
+          "StudioSceneLinks"
+        ]
+      }
+    },
+    {
       "id": "terrain.scene.preview",
       "version": 1,
       "domain": "terrain",
@@ -28168,6 +28277,61 @@
         ],
         "native": [
           "StudioScenePreview"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.remove",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Remove a scene and its unlocked views without deleting any terrain assets.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene.list_references."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Current revision and affected scene UUID, null on removal."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1279",
+      "tests": [
+        "scene_links_guard_selected_consumers_and_undo"
+      ],
+      "bindings": {
+        "session": [
+          "Session.change_scene_links"
+        ],
+        "ffi": [
+          "Engine.change_scene_links"
+        ],
+        "cli": [
+          "scene links delete"
+        ],
+        "native": [
+          "StudioSceneLinks"
         ]
       }
     },
@@ -28322,6 +28486,68 @@
       }
     },
     {
+      "id": "terrain.scene.set_surface",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Rebind only this scene to a compatible prepared terrain layer.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene.list_references."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Current revision and affected scene UUID, null on removal."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1279",
+      "tests": [
+        "scene_links_guard_selected_consumers_and_undo"
+      ],
+      "bindings": {
+        "session": [
+          "Session.change_scene_links"
+        ],
+        "ffi": [
+          "Engine.change_scene_links"
+        ],
+        "cli": [
+          "scene links rebind"
+        ],
+        "native": [
+          "StudioSceneLinks"
+        ]
+      }
+    },
+    {
       "id": "terrain.scene_view.add_copy",
       "version": 1,
       "domain": "terrain",
@@ -28434,6 +28660,75 @@
         ],
         "native": [
           "StudioSavedViews"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene_view.remove",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Remove one unlocked view and replace its reset link if needed.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "view_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Saved view UUID from terrain.scene_view.list."
+        },
+        {
+          "name": "replacement",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Other view UUID in this scene, required only when deleting the default with views remaining."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision from terrain.scene.list_references."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Current revision and affected scene UUID, null on removal."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1279",
+      "tests": [
+        "scene_links_guard_selected_consumers_and_undo"
+      ],
+      "bindings": {
+        "session": [
+          "Session.change_scene_links"
+        ],
+        "ffi": [
+          "Engine.change_scene_links"
+        ],
+        "cli": [
+          "scene links remove-view"
+        ],
+        "native": [
+          "StudioSceneLinks"
         ]
       }
     },

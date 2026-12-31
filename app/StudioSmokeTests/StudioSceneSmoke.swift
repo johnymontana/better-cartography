@@ -45,11 +45,14 @@ extension StudioSmokeTests {
         try png.write(to: sample.output.appending(path: "studio-scene-create.png"), options: .withoutOverwriting)
 
         let undo = try XCTUnwrap(document.undoManager)
-        undo.groupsByEvent = false
-        undo.beginUndoGrouping()
-        model.commit(draft)
-        undo.endUndoGrouping()
-        undo.groupsByEvent = true
+        @MainActor func step<T>(_ body: () -> T) -> T {
+            let previous = undo.groupsByEvent
+            undo.groupsByEvent = false
+            undo.beginUndoGrouping()
+            defer { undo.endUndoGrouping(); undo.groupsByEvent = previous }
+            return body()
+        }
+        step { model.commit(draft) }
         let created = try XCTUnwrap(model.selected, draft.error ?? "Expected a 3D scene")
         XCTAssertEqual(created.layerId, relief.layerId)
         XCTAssertEqual(created.name, "Tetons · East face")
@@ -59,6 +62,92 @@ extension StudioSmokeTests {
         XCTAssertNil(sample.window.attachedSheet)
         try await sample.settle()
         try await sample.capture("scene-summary")
+
+        // Await the pane’s cancellable models before inspecting their output.
+        // Save the rendered preview separately from the authored settings window.
+        let id = created.sceneId
+        @MainActor func read(_ doc: MapDocument) async throws -> SceneSurfaceRead {
+            let surface = SceneSurfaceModel()
+            let engine = doc.engine
+            await surface.inspect(engine, sceneID: id, revision: engine.revision())?.value
+            return try XCTUnwrap(surface.result, surface.error ?? "No verified terrain")
+        }
+        @MainActor func render(_ doc: MapDocument, _ grid: SceneSurfaceRead, _ camera: SceneCamera? = nil,
+                    saveImage: Bool = false) async throws -> ScenePreviewRead {
+            let preview = StudioPreviewModel()
+            let revision = doc.engine.revision()
+            await preview.render(grid, document: doc, revision: revision, camera: camera)?.value
+            let frame = try XCTUnwrap(preview.frame, preview.notice ?? "No projected scene")
+            XCTAssertEqual(preview.displayedRevision, revision)
+            XCTAssertNotNil(frame.pick(x: 480, y: 320), "Expected terrain at the centre of the Tetons frame")
+            if saveImage {
+                let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(preview.image))
+                let bytes = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                try bytes.write(to: sample.output.appending(path: "studio-scene-preview.png"), options: .withoutOverwriting)
+            }
+            return frame
+        }
+
+        let initial = document.engine.revision()
+        let terrain = try await read(document)
+        let coverage = terrain.coverage(tint: false)
+        XCTAssertGreaterThan(coverage.validCount, 0)
+        let fitted = try await render(document, terrain)
+        let camera = try fitted.navigate(panRight: 0, panDown: 0, orbitDeg: 20, pitchDeg: 5, zoom: 1.1)
+        XCTAssertEqual(camera.headingDeg, 20)
+        XCTAssertEqual(camera.depressionDeg, 30)
+        XCTAssertLessThan(camera.widthM, fitted.camera().widthM)
+        let rotated = try await render(document, terrain, camera)
+        XCTAssertEqual(document.engine.revision(), initial)
+
+        let owner = document.engine.documentLifecycleControl()
+        let views = try document.engine.sceneViews(sceneId: id)
+        let save = StudioSavedViewDraft(owner: owner, catalog: views, selected: nil, action: .save,
+            live: SavedViewPose(camera: camera, crop: nil, showColors: true))
+        save.name = "Guidebook"
+        let savedID = try XCTUnwrap(step { save.commit(in: document) }, save.error ?? "Could not save the view")
+        let settings = try document.engine.sceneAppearance(sceneId: id)
+        let lakes = try XCTUnwrap(settings.candidates.first { $0.name == "Lakes" })
+        let changed = step {
+            document.performScopedEngineEdit("Change Scene Appearance", expectedHistory: owner,
+                onError: { XCTFail(String(describing: $0)) }) { engine, _ in
+                try engine.setSceneAppearance(sceneId: id, palette: "alpine", shaded: true,
+                    waterLayerId: lakes.layerId, waterVisible: true, expectedRevision: settings.revision)
+            }
+        }
+        XCTAssertTrue(changed)
+        undo.undo()
+        XCTAssertEqual(try document.engine.sceneAppearance(sceneId: id).palette, settings.palette)
+        undo.redo()
+        model.refresh()
+        let authored = try XCTUnwrap(model.selected)
+        let styled = try await read(document)
+        let passes = try XCTUnwrap(styled.appearanceTextures())
+        XCTAssertTrue(passes.waterMask.contains(255))
+        XCTAssertNotEqual(passes.landAlbedoRgba, passes.albedoRgba)
+        XCTAssertNotEqual(passes.shadedRgba, passes.albedoRgba)
+        XCTAssertEqual(styled.coverage(tint: false).generation, coverage.generation)
+        let colored = try await render(document, styled, camera, saveImage: true)
+        XCTAssertEqual(colored.pick(x: 480, y: 320)?.heightM, rotated.pick(x: 480, y: 320)?.heightM)
+        try await sample.settle()
+        try await sample.capture("scene-appearance")
+
+        var alternativeID: String?
+        let duplicated = step {
+            document.performScopedEngineEdit("Duplicate Scene", expectedHistory: owner,
+                onError: { XCTFail(String(describing: $0)) }) { engine, _ in
+                alternativeID = try engine.changeSceneLinks(sceneId: id, edit: .duplicate(name: "Alternative"),
+                    expectedRevision: engine.revision())
+                return alternativeID != nil
+            }
+        }
+        XCTAssertTrue(duplicated)
+        let alternative = try XCTUnwrap(alternativeID)
+        let cloned = try XCTUnwrap(try document.engine.sceneViews(sceneId: alternative).views.first)
+        XCTAssertNotEqual(cloned.viewId, savedID)
+        XCTAssertEqual(try document.engine.sceneReferences(sceneId: id).users.count, 2)
+        undo.undo()
+        XCTAssertEqual(try document.engine.sceneReferences(sceneId: id).users.count, 1)
 
         let copy = sample.output.appending(path: "Tetons Scene.bcarto", directoryHint: .isDirectory)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -80,8 +169,23 @@ extension StudioSmokeTests {
         XCTAssertEqual(restored.sceneId, created.sceneId)
         XCTAssertEqual(restored.layerId, created.layerId)
         XCTAssertEqual(restored.name, created.name)
-        XCTAssertEqual(restored.revision, created.revision)
+        XCTAssertEqual(restored.revision, authored.revision)
         XCTAssertTrue(restored.sourceCurrent && !restored.usesLinkedFiles)
+        let saved = try XCTUnwrap(try map.engine.sceneViews(sceneId: id).views.first { $0.isDefault })
+        XCTAssertEqual(saved.viewId, savedID)
+        XCTAssertEqual(saved.name, "Guidebook")
+        XCTAssertTrue(saved.pose.showColors)
+        XCTAssertEqual(saved.pose.camera.headingDeg, camera.headingDeg)
+        XCTAssertEqual(saved.pose.camera.widthM, camera.widthM, accuracy: 0.001)
+        let appearance = try map.engine.sceneAppearance(sceneId: id)
+        XCTAssertEqual(appearance.palette, "alpine")
+        XCTAssertTrue(appearance.shaded && appearance.waterVisible)
+        XCTAssertEqual(appearance.waterLayerId, lakes.layerId)
+        let reread = try await read(map)
+        XCTAssertEqual(reread.appearanceTextures()?.waterMask, passes.waterMask)
+        let recalled = try await render(map, reread, saved.pose.camera)
+        XCTAssertEqual(recalled.camera().depressionDeg, camera.depressionDeg)
         XCTAssertEqual(map.engine.pageList(), "[]")
+        XCTAssertFalse(map.isDocumentEdited)
     }
 }

@@ -8,26 +8,26 @@ use std::path::PathBuf;
 
 #[derive(Debug, Args)]
 pub(crate) struct Scene {
-    package: PathBuf,
+    pub(crate) package: PathBuf,
     /// Stable scene UUID from 'scene list'.
     #[arg(long)]
-    scene_id: String,
+    pub(crate) scene_id: String,
 }
 #[derive(Debug, Args)]
 pub(crate) struct Edit {
     #[command(flatten)]
-    scene: Scene,
+    pub(crate) scene: Scene,
     /// Top-level document revision from 'scene view list'.
     #[arg(long)]
-    expected_revision: u64,
+    pub(crate) expected_revision: u64,
 }
 #[derive(Debug, Args)]
 pub(crate) struct Target {
     #[command(flatten)]
-    edit: Edit,
+    pub(crate) edit: Edit,
     /// Stable saved view UUID in this scene.
     #[arg(long)]
-    view_id: String,
+    pub(crate) view_id: String,
 }
 
 #[derive(Debug, Subcommand)]
