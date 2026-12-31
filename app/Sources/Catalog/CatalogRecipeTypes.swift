@@ -129,15 +129,29 @@ struct CatalogRecipeOutcome: Codable, Equatable, Sendable {
     var roles: [CatalogRecipeRoleOutcome]
 
     func matchesChildren(_ children: [String]) -> Bool {
-        let added = roles.filter { $0.status == "added" }
-        guard !added.isEmpty, added.count == children.count, Set(children).count == children.count,
-              Set(roles.map(\.role)).count == roles.count,
-              partial == roles.contains(where: { $0.status == "failed" || $0.status == "missing" }),
-              roles.allSatisfy({ role in
-                  role.status == "added" || (["failed", "missing", "omitted"].contains(role.status)
-                      && role.layerId == nil && role.snapshot == nil)
-              }) else { return false }
-        return added.compactMap(\.layerId) == children
+        guard !children.isEmpty, Set(children).count == children.count,
+              Set(roles.map(\.role)).count == roles.count else { return false }
+        var added: [String] = []
+        var hasGaps = false
+        for role in roles {
+            if role.status == "added" {
+                guard let id = role.layerId, let snapshot = role.snapshot else { return false }
+                switch snapshot.completeness {
+                case .complete: break
+                case .partial: hasGaps = true
+                case .unknown, .other: return false
+                }
+                added.append(id)
+            } else {
+                guard role.layerId == nil, role.snapshot == nil else { return false }
+                switch role.status {
+                case "omitted": break
+                case "failed", "missing": hasGaps = true
+                default: return false
+                }
+            }
+        }
+        return partial == hasGaps && added == children
     }
 
     func matchesReview(_ plan: CatalogRecipePlan) -> Bool {

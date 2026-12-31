@@ -349,13 +349,24 @@ struct CatalogRecipeTests {
     }
 
     @Test func deliveryRequiresTheRecordedChildrenInDrawingOrder() throws {
-        let group = try CatalogJSON.decode(CatalogRecipeOutcome.self, from: #"""
+        var group = try CatalogJSON.decode(CatalogRecipeOutcome.self, from: #"""
             {"group_id":"g","group_name":"Hiking","partial":false,
              "roles":[{"role":"relief","status":"added","layer_id":"a","duplicate_ids":[]},
                       {"role":"water","status":"omitted","duplicate_ids":[]},
                       {"role":"paths","status":"added","layer_id":"b","duplicate_ids":[]}]}
             """#)
+        let report = try CatalogJSON.decode(CatalogLayerSourceReport.self, from: LayerSourceTextTests.reportJSON)
+        group.roles[0].snapshot = report.snapshot
+        #expect(!group.matchesChildren(["a", "b"]))
+        group.roles[2].snapshot = report.snapshot
         #expect(group.matchesChildren(["a", "b"]))
+        var gaps = group
+        gaps.roles[0].snapshot?.completeness = .partial(missing: "One tile")
+        #expect(!gaps.matchesChildren(["a", "b"]))
+        gaps.partial = true
+        #expect(gaps.matchesChildren(["a", "b"]))
+        gaps.roles[0].snapshot?.completeness = .unknown(reason: "No receipt")
+        #expect(!gaps.matchesChildren(["a", "b"]))
         #expect(!group.matchesChildren(["a"]))
         #expect(!group.matchesChildren(["b", "a"]))
         #expect(!group.matchesChildren(["a", "b", "c"]))

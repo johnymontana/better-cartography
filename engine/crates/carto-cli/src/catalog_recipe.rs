@@ -251,11 +251,22 @@ pub(crate) fn run(
             } else {
                 for role in &outcome.roles {
                     receipts.push(match role.status {
-                        RoleStatus::Added => format!(
-                            "added {} {}",
-                            role.role,
-                            role.layer_id.as_deref().unwrap_or("")
-                        ),
+                        RoleStatus::Added => {
+                            let id = role.layer_id.as_deref().unwrap_or("");
+                            let mut line = format!("added {} {id}", role.role);
+                            if let Some(snapshot) = &role.snapshot {
+                                match &snapshot.completeness {
+                                    carto_session::Completeness::Complete => {}
+                                    carto_session::Completeness::Partial { missing } => {
+                                        line.push_str(&format!(" (partial coverage: {missing})"))
+                                    }
+                                    carto_session::Completeness::Unknown { reason } => {
+                                        line.push_str(&format!(" (unknown coverage: {reason})"))
+                                    }
+                                }
+                            }
+                            line
+                        }
                         RoleStatus::Failed => format!(
                             "failed {} {}: {}",
                             role.role,

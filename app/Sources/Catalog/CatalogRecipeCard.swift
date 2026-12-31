@@ -1,4 +1,5 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import AppKit
 import CartoEngine
 import SwiftUI
 
@@ -8,6 +9,7 @@ import SwiftUI
 struct CatalogRecipeCard: View {
     @Bindable var model: CatalogRecipeModel
     let summary: CatalogRecipeSummary
+    @State private var copiedCheck: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -49,8 +51,19 @@ struct CatalogRecipeCard: View {
                 CatalogJobCard(model: model.document.catalogJobs, stages: plan.stages,
                                operations: [NetworkJobPresentation.recipeOperationID])
             }
+            if let check = model.assistantCheck {
+                Button {
+                    let clipboard = NSPasteboard.general
+                    clipboard.clearContents()
+                    copiedCheck = clipboard.setString(check.prompt, forType: .string) ? check.prompt : nil
+                } label: {
+                    Label(copiedCheck == check.prompt ? "Copied · Paste in Assistant" : "Copy check for Assistant",
+                          systemImage: "doc.on.doc")
+                }
+                .help("Copy a request to check this job’s layers, gaps and offline readiness. Paste it in Assistant to run it.")
+            }
             if let outcome = model.delivered, let group = outcome.groupId {
-                Label(outcome.partial ? "Partial group · Check missing layers" : outcome.groupName,
+                Label(outcome.partial ? "Partial group · Check layers and coverage" : outcome.groupName,
                       systemImage: outcome.partial ? "exclamationmark.triangle" : "square.stack.3d.up")
                     .font(.callout.weight(.medium))
                 DisclosureGroup("Prepare Offline") {
@@ -58,6 +71,9 @@ struct CatalogRecipeCard: View {
                         if role.status == "added", let layer = role.layerId,
                            model.document.state.layers.contains(where: { $0.id == layer && $0.parentId == group }) {
                             Text(role.role.capitalized).font(.caption.weight(.medium))
+                            if case .partial(let missing) = role.snapshot?.completeness {
+                                Text("Partial coverage · \(missing)").font(.caption).foregroundStyle(.orange)
+                            }
                             CatalogRecipeOfflineSection(document: model.document, layerID: layer, role: role)
                         } else if role.status != "omitted" {
                             Text("\(role.role.capitalized) · Check layer").foregroundStyle(.orange)
@@ -160,7 +176,7 @@ private struct CatalogRecipeReview: View {
             if !reviewing {
                 Toggle("Keep completed layers if a download fails", isOn: $model.keepCompleted)
             } else if model.keepCompleted {
-                Text("A failed download can leave a partial group.").foregroundStyle(.orange)
+                Text("A failed download or a gap in coverage can leave a partial group.").foregroundStyle(.orange)
             }
             if reviewing, let plan = model.plan, plan.acquirable, model.downloadsRegionalOSM {
                 Toggle("Download the whole Liechtenstein file when I choose Add to Map", isOn: Binding(

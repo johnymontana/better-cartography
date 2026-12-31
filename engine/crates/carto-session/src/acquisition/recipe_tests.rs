@@ -127,6 +127,21 @@ fn last_job(s: &Session) -> crate::JobRecord {
         .expect("a recipe job")
 }
 
+fn reconcile(s: &mut Session, outcome: &RecipeOutcome) -> serde_json::Value {
+    let answer = s.invoke(crate::invoke::InvokeRequest::new(
+        "catalog.recipe.get",
+        serde_json::json!({
+            "recipe_id": outcome.recipe_id, "job_id": outcome.job_id,
+            "recipe_plan_id": outcome.recipe_plan_id
+        }),
+    ));
+    let crate::invoke::Outcome::Success { result, .. } = answer else {
+        panic!("{}", answer.to_json())
+    };
+    assert!(!result.to_string().contains("http"));
+    result
+}
+
 fn top_names(s: &Session) -> Vec<String> {
     s.list_layers()
         .into_iter()
@@ -267,6 +282,105 @@ fn recipe_add_is_one_undo_step_with_group_and_children() {
     assert_eq!(table_count(&reopened), 2);
 }
 
+#[test]
+fn recipe_receipt_survives_offline_pinning_but_rejects_changed_source_after_reopen() {
+    let server = FaultServer::start();
+    let dir = tempfile::tempdir().unwrap();
+    let journal = dir.path().join("jobs");
+    let package = dir.path().join("recipe.bcarto");
+    let mut s = session(&server);
+    s.set_job_journal_directory(Some(journal.clone()));
+    let outcome = s
+        .run_recipe(plan(&s, false), JobRequest::default(), Default::default())
+        .unwrap()
+        .into_new()
+        .unwrap();
+    let id = outcome.roles[1].layer_id.as_deref().unwrap();
+    let pins = s
+        .run_offline_preparation(id, JobRequest::default(), Default::default())
+        .unwrap()
+        .into_new()
+        .unwrap();
+    assert_eq!(pins.pinned.len(), 1);
+    s.save_package(&package).unwrap();
+    drop(s);
+    drop(server);
+    let _offline = carto_data::http::NetworkDenied::enter();
+    let mut s = Session::open_package(&package).unwrap();
+    s.set_job_journal_directory(Some(journal));
+    let checked = reconcile(&mut s, &outcome);
+    assert_eq!(checked["complete"], true);
+    assert_eq!(checked["offline_ready"], true);
+
+    let layer = s.existing_layer(id).unwrap();
+    let original = s.project.layer(layer).unwrap().source.clone();
+    for (field, replacement) in [
+        (
+            "/resolved_assets/0/location",
+            serde_json::json!("https://changed.example.invalid/places"),
+        ),
+        (
+            "/completeness",
+            serde_json::json!({"kind":"partial","missing":"cells"}),
+        ),
+    ] {
+        let mut source = original.clone();
+        let Some(carto_core::LayerSource::Catalog { snapshot }) = &mut source else {
+            panic!("missing source")
+        };
+        *snapshot.pointer_mut(field).unwrap() = replacement;
+        s.project.layer_mut(layer).unwrap().source = source;
+        let checked = reconcile(&mut s, &outcome);
+        assert_eq!(checked["roles"][1]["verified"], false, "{field}");
+        assert_eq!(checked["complete"], false);
+        assert_eq!(checked["offline_ready"], false);
+    }
+}
+
+#[test]
+fn recipe_incomplete_terrain_requires_review_and_never_claims_full_coverage() {
+    use carto_catalog::{CopernicusTileIndex, TileCell, copernicus_rebased_with_index};
+    let server = FaultServer::start();
+    let mut s = session(&server);
+    let mut recipe = test_recipe();
+    recipe.coverage.south = 49.9;
+    recipe.roles.truncate(1);
+    // The release has our fixture tile but no adjacent tile to the south.
+    let index = CopernicusTileIndex::from_cells([TileCell { lat: 50, lon: 10 }]);
+    let provider = copernicus_rebased_with_index(&server.base_url(), index).unwrap();
+    s.set_acquisition_catalog(Arc::new(
+        Catalog::from_providers(vec![Box::new(provider)], "2026-10-21")
+            .unwrap()
+            .with_recipes(vec![recipe]),
+    ));
+    s.set_view_extent(Bbox::new(10.02, 49.99, 10.06, 50.06))
+        .unwrap();
+    let strict = plan(&s, false);
+    assert!(strict.acquirable);
+    assert!(
+        s.run_recipe(strict, JobRequest::default(), Default::default())
+            .is_err()
+    );
+    assert!(s.list_layers().is_empty());
+    let kept = s
+        .run_recipe(plan(&s, true), JobRequest::default(), Default::default())
+        .unwrap()
+        .into_new()
+        .unwrap();
+    assert!(kept.partial);
+    assert_eq!(kept.group_name, "Test basemap (partial)");
+    assert_eq!(kept.roles[0].status, RoleStatus::Added);
+    assert!(matches!(
+        kept.roles[0].snapshot.as_ref().unwrap().completeness,
+        carto_catalog::Completeness::Partial { .. }
+    ));
+    let checked = reconcile(&mut s, &kept);
+    assert_eq!(checked["roles"][0]["verified"], true);
+    assert_eq!(checked["roles"][0]["complete"], false);
+    assert_eq!(checked["complete"], false);
+    assert_eq!(checked["offline_ready"], false);
+}
+
 /// A failure in a later role (its tile is gone) publishes nothing by
 /// default: no layer, no table, no Undo step; the job fails and lists the
 /// failed role.
@@ -358,6 +472,9 @@ fn recipe_keep_completed_publishes_completed_roles_as_one_step() {
     let result = last_job(&s).result.unwrap();
     assert_eq!(result["partial"], true);
     assert_eq!(result["roles"][0]["status"], "failed");
+    let checked = reconcile(&mut s, &outcome);
+    assert_eq!(checked["complete"], false);
+    assert_eq!(checked["offline_ready"], false);
     s.undo().unwrap();
     assert!(s.list_layers().is_empty());
 }

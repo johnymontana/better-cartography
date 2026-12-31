@@ -3,7 +3,7 @@
 //! `catalog.recipe.run` runs [`Session::run_recipe`] inline, as
 //! `catalog.acquisition.run` runs its job.
 
-use carto_catalog::{AreaKind, RecipePlan};
+use carto_catalog::{AreaKind, Completeness, RecipePlan, SourceSnapshot};
 
 use super::super::registry::{Arguments, Handler, Reply, result_json};
 use super::catalog::{area_kind, run_refusal};
@@ -78,6 +78,16 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         )
     };
     Ok(Reply::value(result_json(&plan)?, summary))
+}
+
+// Prepare Offline attaches a local copy to each retained asset. It does
+// not change the acquired source, the original digest or the coverage.
+fn delivery(value: &serde_json::Value) -> Option<SourceSnapshot> {
+    let mut source = SourceSnapshot::from_stored(value).ok()?;
+    for asset in &mut source.resolved_assets {
+        asset.pinned = None;
+    }
+    Some(source)
 }
 
 /// Only return role evidence, never a job's raw snapshot, saved URLs or
@@ -166,15 +176,12 @@ fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     for role in result["roles"].as_array().into_iter().flatten() {
         let id = role["layer_id"].as_str();
         let added = role["status"] == "added";
+        let recorded = delivery(&role["snapshot"]);
         let verified = added
+            && recorded.is_some()
             && children.get(index).is_some_and(|l| {
                 if let Some(carto_core::LayerSource::Catalog { snapshot }) = &l.source {
-                    id == Some(l.id.to_string().as_str())
-                        && snapshot["plan_id"] == role["snapshot"]["plan_id"]
-                        && snapshot["dataset_id"] == role["snapshot"]["dataset_id"]
-                        && snapshot["release"] == role["snapshot"]["release"]
-                        && snapshot["licence"] == role["snapshot"]["licence"]
-                        && snapshot["attribution"] == role["snapshot"]["attribution"]
+                    id == Some(l.id.to_string().as_str()) && delivery(snapshot) == recorded
                 } else {
                     false
                 }
@@ -182,15 +189,18 @@ fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         if added {
             index += 1;
         }
-        let offline = verified
+        // Older receipts can say partial=false even with a partial terrain layer.
+        let covered =
+            verified && recorded.is_some_and(|s| s.completeness == Completeness::Complete);
+        let offline = covered
             && s.offline_readiness(id)
                 .is_ok_and(|r| r.ready && r.layers.len() == 1);
         if role["status"] != "omitted" {
-            complete &= verified;
+            complete &= covered;
             ready &= offline;
         }
         roles.push(json!({"role":role["role"],"status":role["status"],"plan_id":role["snapshot"]["plan_id"],
-            "layer_id":id,"verified":verified,"offline":offline}));
+            "layer_id":id,"verified":verified,"complete":covered,"offline":offline}));
     }
     complete &= index == children.len();
     Ok(Reply::value(

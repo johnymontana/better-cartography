@@ -109,6 +109,7 @@ public final class TurnContext: Sendable {
         var catalogLibrary = false
         var catalogPlaces = false
         var catalogRecipe: String?
+        var recipeCheck: CatalogRecipeCheck?
         var catalogSurvey = false
         var catalogTerrain = false
         var catalogBareEarth = false
@@ -176,7 +177,10 @@ public final class TurnContext: Sendable {
         state.withLock {
             if !$0.proposalRequired {
                 $0.catalogPlanRequired = true
-                if $0.catalogRecipe == nil { $0.catalogRecipe = PhaseRouter.requestedRecipe(words) }
+                if $0.catalogRecipe == nil, let preset = PhaseRouter.requestedRecipe(words) {
+                    $0.catalogRecipe = preset
+                    $0.recipeCheck = CatalogRecipeCheck(prompt: request.text)
+                }
                 if administrative, $0.administrativeGoal == nil { $0.administrativeGoal = request.text }
                 if openTopography, $0.openTopographyGoal == nil { $0.openTopographyGoal = request.text }
                 if swiss, $0.swissGoal == nil { $0.swissGoal = request.text }
@@ -506,6 +510,11 @@ public final class TurnContext: Sendable {
             guard args?["recipe_id"]?.stringValue == preset, args?["choices"] == nil, args?["keep_completed"] == nil else {
                 return .denied(reasonCode: "catalog.preserve_request", scope: row.id,
                     diagnostic: "Inspect the requested preset. Leave source changes and Add to the user in Catalog.")
+            }
+            if let check = state.withLock({ $0.recipeCheck }),
+               args?["recipe_plan_id"]?.stringValue != check.planID || args?["job_id"]?.stringValue != check.jobID {
+                return .denied(reasonCode: "catalog.preserve_request", scope: row.id,
+                    diagnostic: "Check the exact recipe_plan_id and job_id supplied by the user before reporting the result.")
             }
         }
         if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.firmsGoal?.text }),

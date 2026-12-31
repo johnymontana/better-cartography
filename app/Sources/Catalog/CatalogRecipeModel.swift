@@ -1,4 +1,5 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import CartoAgent
 import CartoEngine
 import Foundation
 import Observation
@@ -160,6 +161,19 @@ final class CatalogRecipeModel {
         let children = document.state.layers.filter { $0.parentId == group }.map(\.id)
         guard outcome.matchesChildren(children) else { return nil }
         return outcome
+    }
+
+    /// A refreshed preview can have a different plan ID. Use the job the user
+    /// started, or the validated delivery receipt after reopening Catalog.
+    var assistantCheck: CatalogRecipeCheck? {
+        if let started {
+            guard started.plan.recipeId == suggested?.recipeId,
+                  document.catalogJobs.terminalStates[started.job] != nil else { return nil }
+            return CatalogRecipeCheck(recipeID: started.plan.recipeId, planID: started.plan.recipePlanId, jobID: started.job)
+        }
+        guard let outcome = delivered, let recipe = outcome.recipeId, let plan = outcome.recipePlanId,
+              let job = document.catalogJobs.last else { return nil }
+        return CatalogRecipeCheck(recipeID: recipe, planID: plan, jobID: job.id)
     }
 
     /// The engine decides whether all included roles can run.
