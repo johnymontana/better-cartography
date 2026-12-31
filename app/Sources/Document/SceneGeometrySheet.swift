@@ -42,9 +42,11 @@ struct SceneGeometrySheet: View {
                         .fontWeight(.medium)
                     LabeledContent("Clip", value: "\(clipWidth) × \(clipHeight) m")
                     LabeledContent("Local axes", value: "+X east · +Y up · +Z south")
-                    Text("Includes every slope inside the clip, even behind the camera. Gaps stay open. The mesh includes normals and UVs.")
+                    Text("All slopes, including hidden faces. Gaps stay open. Includes normals and UVs.")
+                        .fixedSize(horizontal: false, vertical: true)
                     Text("Water, textures, labels, features and cameras stay in Studio.")
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(6)
