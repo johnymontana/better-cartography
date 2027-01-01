@@ -11,9 +11,6 @@ use std::{
     },
 };
 
-// Desktop allowances pending the iPad resource profile (PL-22).
-pub(super) const CACHE_ALLOWANCE: usize = 128 << 20;
-const SUBMISSION_ALLOWANCE: u64 = 512 << 20;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TerrainSubmissionStats {
     pub used_bytes: u64,
@@ -55,7 +52,7 @@ impl Budget {
 }
 fn budget() -> &'static Arc<Budget> {
     static BUDGET: OnceLock<Arc<Budget>> = OnceLock::new();
-    BUDGET.get_or_init(|| Budget::new(SUBMISSION_ALLOWANCE))
+    BUDGET.get_or_init(|| Budget::new(carto_terrain::process_resources().terrain_submission_bytes))
 }
 pub(super) fn stats() -> TerrainSubmissionStats {
     budget().stats()

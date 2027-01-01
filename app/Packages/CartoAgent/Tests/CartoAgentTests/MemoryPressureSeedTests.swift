@@ -3,6 +3,7 @@ import CartoEngine
 import Foundation
 import Testing
 @testable import CartoAgent
+@testable import class CartoResources.SystemMemoryPressureSource
 
 /// `SystemMemoryPressureSource` starts at the kernel's current level, so a coordinator
 /// created under existing pressure reports it (#565).

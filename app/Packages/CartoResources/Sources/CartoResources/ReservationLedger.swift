@@ -6,10 +6,15 @@ import Synchronization
 
 /// One atomic check-and-reserve store for model weights, KV and native guards.
 /// Native callbacks never await the coordinator actor or reenter an engine.
-final class ReservationLedger: Sendable {
-    static let reservationLimit = 8192
-    enum NativeAttempt: Sendable { case granted(Reservation); case refused(ResourceRefusal, epoch: UInt64) }
-    private struct Entry { let reservation: Reservation; let sequence: UInt64; let scope: UInt64 }
+public final class ReservationLedger<Event: ReservationEvent>: Sendable {
+    public typealias Request = ReservationRequest<Event.Kind>
+    public typealias Grant = Reservation<Event.Kind>
+    public static var reservationLimit: Int { 8192 }
+    public enum NativeAttempt: Sendable {
+        case granted(Grant)
+        case refused(ReservationProblem, epoch: UInt64)
+    }
+    private struct Entry { let reservation: Grant; let sequence: UInt64; let scope: UInt64 }
     private struct Recovery { let scope: UInt64; let epoch: UInt64 }
     private struct State {
         var profile: ResourceProfile
@@ -23,8 +28,6 @@ final class ReservationLedger: Sendable {
         var epoch: UInt64 = 0
         var latestRecovery = Recovery(scope: 0, epoch: 0)
         var previousDifferentRecovery = Recovery(scope: 0, epoch: 0)
-        var pressureChoices: [RecoveryChoice] = [.retry]
-        var budgetChoices: [RecoveryChoice] = [.retry]
         var observer: (any NativeResourceCapacityObserver)?
         var wakeScheduled = false
         var lastPublishedEpoch: UInt64?
@@ -32,29 +35,29 @@ final class ReservationLedger: Sendable {
     private let state: Mutex<State>
     private let pressureSource: any MemoryPressureSource
     private let thermalSource: any ThermalStateSource
-    private let broadcaster: Broadcaster<CoordinatorEvent>
+    private let broadcaster: Broadcaster<Event>
     private let capacityBroadcaster = Broadcaster<UInt64>()
-    var capacityChanges: AsyncStream<UInt64> {
+    public var capacityChanges: AsyncStream<UInt64> {
         capacityBroadcaster.stream(bufferingPolicy: .bufferingNewest(1))
     }
     private let wakeQueue = DispatchQueue(label: "com.bettercartography.native-resource-capacity")
 
-    init(profile: ResourceProfile, pressure: any MemoryPressureSource, thermal: any ThermalStateSource,
-         broadcaster: Broadcaster<CoordinatorEvent>) {
+    public init(profile: ResourceProfile, pressure: any MemoryPressureSource, thermal: any ThermalStateSource,
+                broadcaster: Broadcaster<Event>) {
         pressureSource = pressure; thermalSource = thermal; self.broadcaster = broadcaster
         state = Mutex(State(profile: profile, pressure: pressure.current, thermal: thermal.current))
     }
 
-    var reservations: [Reservation] {
+    public var reservations: [Grant] {
         state.withLock { $0.entries.values.sorted { $0.sequence < $1.sequence }.map(\.reservation) }
     }
-    var declaredBytes: Int64 { state.withLock { $0.bytes } }
-    var weightsBytes: Int64 { state.withLock { $0.weights } }
-    var kvBytes: Int64 { state.withLock { $0.kv } }
-    var capacityEpoch: UInt64 {
+    public var declaredBytes: Int64 { state.withLock { $0.bytes } }
+    public var weightsBytes: Int64 { state.withLock { $0.weights } }
+    public var kvBytes: Int64 { state.withLock { $0.kv } }
+    public var capacityEpoch: UInt64 {
         capacityEpoch(for: 0)
     }
-    func capacityEpoch(for scope: UInt64) -> UInt64 {
+    public func capacityEpoch(for scope: UInt64) -> UInt64 {
         let (epoch, wake) = state.withLock { state in
             refreshInputs(&state)
             return (recoveryEpoch(state, excluding: scope), scheduleWake(&state))
@@ -63,32 +66,30 @@ final class ReservationLedger: Sendable {
         return epoch
     }
 
-    func update(profile: ResourceProfile, pressureChoices: [RecoveryChoice], budgetChoices: [RecoveryChoice]) {
+    public func update(profile: ResourceProfile) {
         let wake = state.withLock { state in
             refreshInputs(&state)
             if state.profile != profile { state.profile = profile; advanceCapacity(&state, scope: 0) }
-            state.pressureChoices = pressureChoices; state.budgetChoices = budgetChoices
             return scheduleWake(&state)
         }
         enqueueWake(wake)
     }
 
-    func reserve(_ request: ReservationRequest, at instant: ContinuousClock.Instant) throws(ResourceRefusal) -> Reservation {
+    public func reserve(_ request: Request, at instant: ContinuousClock.Instant) throws(ReservationProblem) -> Grant {
         let (result, _) = reserveAttempt(request, at: instant, scope: 0)
         return try result.get()
     }
-    func reserveNative(_ request: ReservationRequest, at instant: ContinuousClock.Instant, scope: UInt64) -> NativeAttempt {
+    public func reserveNative(_ request: Request, at instant: ContinuousClock.Instant, scope: UInt64) -> NativeAttempt {
         let (result, epoch) = reserveAttempt(request, at: instant, scope: scope)
         switch result { case .success(let reservation): return .granted(reservation)
         case .failure(let refusal): return .refused(refusal, epoch: epoch) }
     }
-    private func reserveAttempt(_ request: ReservationRequest, at instant: ContinuousClock.Instant, scope: UInt64)
-        -> (Result<Reservation, ResourceRefusal>, UInt64) {
-        let (result, epoch, wake) = state.withLock { state -> (Result<Reservation, ResourceRefusal>, UInt64, Bool) in
+    private func reserveAttempt(_ request: Request, at instant: ContinuousClock.Instant, scope: UInt64)
+        -> (Result<Grant, ReservationProblem>, UInt64) {
+        let (result, epoch, wake) = state.withLock { state -> (Result<Grant, ReservationProblem>, UInt64, Bool) in
             refreshInputs(&state)
             let refusal = problem(request, state: state)
             if let refusal {
-                if scope == 0 { broadcaster.send(.reservationRefused(request, refusal)) }
                 return (.failure(refusal), recoveryEpoch(state, excluding: scope), scheduleWake(&state))
             }
             let reservation = Reservation(request: request, grantedAt: instant)
@@ -96,8 +97,8 @@ final class ReservationLedger: Sendable {
             state.entries[reservation.id] = Entry(reservation: reservation, sequence: state.sequence, scope: scope)
             let bytes = max(0, request.bytes)
             state.bytes += bytes
-            if case .modelWeights = request.kind { state.weights += bytes }
-            if case .kvCache = request.kind { state.kv += bytes }
+            if case .weights = request.kind.budget { state.weights += bytes }
+            if case .kvCache = request.kind.budget { state.kv += bytes }
             // Stream publication follows the mutation under this mutex;
             // AsyncStream yield does not execute a consumer synchronously.
             if scope == 0 { broadcaster.send(.reservationGranted(reservation)) }
@@ -107,14 +108,14 @@ final class ReservationLedger: Sendable {
         return (result, epoch)
     }
 
-    @discardableResult func release(_ id: UUID) -> Bool {
+    @discardableResult public func release(_ id: UUID) -> Bool {
         let (released, wake) = state.withLock { state -> (Bool, Bool) in
             guard let entry = state.entries.removeValue(forKey: id) else { return (false, false) }
             let request = entry.reservation.request
             let bytes = max(0, request.bytes)
             state.bytes -= bytes
-            if case .modelWeights = request.kind { state.weights -= bytes }
-            if case .kvCache = request.kind { state.kv -= bytes }
+            if case .weights = request.kind.budget { state.weights -= bytes }
+            if case .kvCache = request.kind.budget { state.kv -= bytes }
             advanceCapacity(&state, scope: entry.scope)
             if entry.scope == 0 { broadcaster.send(.reservationReleased(id)) }
             return (true, scheduleWake(&state))
@@ -123,7 +124,7 @@ final class ReservationLedger: Sendable {
         return released
     }
 
-    func setCapacityObserver(_ observer: any NativeResourceCapacityObserver) {
+    public func setCapacityObserver(_ observer: any NativeResourceCapacityObserver) {
         let wake = state.withLock { state in
             state.observer = observer
             return scheduleWake(&state)
@@ -131,33 +132,33 @@ final class ReservationLedger: Sendable {
         enqueueWake(wake)
     }
 
-    private func problem(_ request: ReservationRequest, state: State) -> ResourceRefusal? {
+    private func problem(_ request: Request, state: State) -> ReservationProblem? {
         if state.thermal >= .serious, request.priority == .background {
-            return ResourceRefusal(reason: .thermal(state.thermal), choices: state.pressureChoices)
+            return .thermal(state.thermal)
         }
         if state.pressure == .critical, request.priority != .visibleUI {
-            return ResourceRefusal(reason: .pressure(.critical), choices: state.pressureChoices)
+            return .pressure(.critical)
         }
         if state.pressure == .warning, request.priority == .background {
-            return ResourceRefusal(reason: .pressure(.warning), choices: state.pressureChoices)
+            return .pressure(.warning)
         }
         if state.entries.count >= Self.reservationLimit {
-            return ResourceRefusal(reason: .reservationLimit(limit: Self.reservationLimit), choices: state.budgetChoices)
+            return .reservationLimit(limit: Self.reservationLimit)
         }
         let bytes = max(0, request.bytes)
-        if case .modelWeights = request.kind,
+        if case .weights = request.kind.budget,
            bytes > available(state.profile.weightsBudgetBytes, used: state.weights) {
-            return ResourceRefusal(reason: .budgetExceeded(declared: state.weights, requested: bytes,
-                                                          budget: state.profile.weightsBudgetBytes), choices: state.budgetChoices)
+            return .budgetExceeded(declared: state.weights, requested: bytes,
+                                   budget: state.profile.weightsBudgetBytes)
         }
-        if case .kvCache = request.kind,
+        if case .kvCache = request.kind.budget,
            bytes > available(state.profile.kvCacheBudgetBytes, used: state.kv) {
-            return ResourceRefusal(reason: .budgetExceeded(declared: state.kv, requested: bytes,
-                                                          budget: state.profile.kvCacheBudgetBytes), choices: state.budgetChoices)
+            return .budgetExceeded(declared: state.kv, requested: bytes,
+                                   budget: state.profile.kvCacheBudgetBytes)
         }
         if bytes > available(state.profile.declaredBudgetBytes, used: state.bytes) {
-            return ResourceRefusal(reason: .budgetExceeded(declared: state.bytes, requested: bytes,
-                                                          budget: state.profile.declaredBudgetBytes), choices: state.budgetChoices)
+            return .budgetExceeded(declared: state.bytes, requested: bytes,
+                                   budget: state.profile.declaredBudgetBytes)
         }
         return nil
     }

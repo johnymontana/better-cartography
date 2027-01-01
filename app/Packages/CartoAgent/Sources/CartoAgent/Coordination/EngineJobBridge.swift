@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import CartoEngine
+import CartoResources
 import Foundation
 import Synchronization
 
