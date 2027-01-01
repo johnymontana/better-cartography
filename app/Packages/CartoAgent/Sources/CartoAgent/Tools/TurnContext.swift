@@ -83,6 +83,7 @@ public final class TurnContext: Sendable {
         var catalogHealth = false
         var catalogCover = false
         var catalogRefresh = false
+        var aerialGoal: String?
         var catalogScenes = false
         var sceneGoal: (text: String, landsat: Bool?, unsupported: Bool)?
         var catalogTransfer = false
@@ -144,6 +145,7 @@ public final class TurnContext: Sendable {
     var catalogOSM: Bool { state.withLock { $0.osmGoal != nil } }
     var catalogCover: Bool { state.withLock { $0.catalogCover } }
     var catalogRefresh: Bool { state.withLock { $0.catalogRefresh } }
+    var catalogAerial: Bool { state.withLock { $0.aerialGoal != nil } }
     var catalogScenes: Bool { state.withLock { $0.catalogScenes } }
     var catalogACS: Bool { state.withLock { $0.catalogACS } }
     var catalogCensus: Bool { state.withLock { $0.catalogCensus } }
@@ -186,6 +188,7 @@ public final class TurnContext: Sendable {
                 $0.catalogHealth = $0.catalogHealth || asksForHealth
                 $0.catalogCover = $0.catalogCover || PhaseRouter.asksForLandCover(words)
                 $0.catalogRefresh = $0.catalogRefresh || PhaseRouter.asksForSourceRefresh(words)
+                if PhaseRouter.asksForAerial(words), $0.aerialGoal == nil { $0.aerialGoal = request.text }
                 if PhaseRouter.asksForScenes(words) {
                     $0.catalogScenes = true
                     if $0.sceneGoal == nil {
@@ -212,7 +215,7 @@ public final class TurnContext: Sendable {
                 }
                 // Keep explicit providers and editable data on the original
                 // proposal, including unsupported Swiss survey spacings.
-                let allowTerrainAlternatives = !editable && !osm && !openTopography && !swiss && !administrative
+                let allowTerrainAlternatives = !editable && !osm && !openTopography && !swiss && !administrative && $0.aerialGoal == nil
                 $0.catalogTerrain = $0.catalogTerrain || (allowTerrainAlternatives && PhaseRouter.asksForTerrain(words))
                 $0.catalogBareEarth = $0.catalogBareEarth || PhaseRouter.asksForBareEarth(words)
                 if PhaseRouter.asksForArcGIS(words) {
@@ -456,7 +459,7 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "workflow.review_required", scope: row.id,
                 diagnostic: "Choose the local file and confirm the import in native review.")
         }
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain, gebco: catalogGebco, naturalEarth: catalogNaturalEarth, census: catalogCensus, acs: catalogACS, places: catalogPlaces, directory: catalogDirectory, downloadableLayer: catalogDownloadableLayer, scenes: catalogScenes, refresh: catalogRefresh, cover: catalogCover, osm: catalogOSM, arcgis: catalogArcGIS).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain, gebco: catalogGebco, naturalEarth: catalogNaturalEarth, census: catalogCensus, acs: catalogACS, places: catalogPlaces, directory: catalogDirectory, downloadableLayer: catalogDownloadableLayer, scenes: catalogScenes, refresh: catalogRefresh, cover: catalogCover, osm: catalogOSM, arcgis: catalogArcGIS, aerial: catalogAerial).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             let diagnostic: String
@@ -468,6 +471,8 @@ public final class TurnContext: Sendable {
                 diagnostic = "Read the selected layer with catalog.gebco.describe only. No new data or export is needed."
             } else if catalogDownloadableLayer {
                 diagnostic = "Check the selected layer against the local source list and cached distributions only. The user reviews any destination in Catalog."
+            } else if catalogAerial {
+                diagnostic = "Review the requested NAIP survey offline. Only the user can approve AWS charges and start Add."
             } else if catalogScenes {
                 diagnostic = "Use catalog.scene.get for cached evidence only. Ask the user to review the area and dates in Find Scenes, then approve any missing mask or preview."
             } else if catalogPlaces {
@@ -486,6 +491,27 @@ public final class TurnContext: Sendable {
             if !words.isSuperset(of: ["usfs", "trails"]) {
                 return .denied(reasonCode: "catalog.arcgis_goal", scope: row.id,
                     diagnostic: "Check USFS trails. Keep both the publisher and the requested layer in the terms.")
+            }
+        }
+        if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.aerialGoal }),
+           (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal {
+            return .denied(reasonCode: "catalog.aerial_goal", scope: row.id,
+                diagnostic: "Keep the original aerial imagery request, survey year and band requirements.")
+        }
+        // The cached aerial inspection takes a dataset ID, not the human
+        // request. Keep it on the requested year and analytic band roles.
+        if row.id == "catalog.aerial.get", let goal = state.withLock({ $0.aerialGoal }) {
+            let request = PhaseRouter.catalogRequestText(.init(text: goal))
+            let words = request.split { !$0.isLetter && !$0.isNumber }
+            let years = words.filter { $0.count == 4 && ($0.hasPrefix("19") || $0.hasPrefix("20")) && $0.allSatisfy(\.isNumber) }
+            let args = try? JSONValue.parse(argumentsJSON)
+            let id = args?["dataset_id"]?.stringValue ?? ""
+            let nir = words.contains("nir") || words.contains("rgbir") || request.contains("near infrared") || request.contains("near-infrared")
+            if request.contains("naip plus") || request.contains("naip+")
+                || (!years.isEmpty && !years.contains(where: { id.contains("-\($0)-") }))
+                || (nir && args?["rendered"]?.boolValue == true) {
+                return .denied(reasonCode: "catalog.aerial_evidence", scope: row.id,
+                    diagnostic: "Use the requested USDA NAIP year and analytic bands. Report missing coverage or unsupported NAIP Plus without substituting another product.")
             }
         }
         // Omitting landsat reads the independent Sentinel cache. Never

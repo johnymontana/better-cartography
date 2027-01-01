@@ -57,6 +57,15 @@ fn evidence(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(result_json(&page)?, page.guidance.clone()))
 }
 
+fn aerial(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let survey = s.catalog_naip(
+        &a.str("dataset_id")?,
+        a.opt::<bool>("rendered")?.unwrap_or(false),
+        a.opt::<bool>("nir")?.unwrap_or(false),
+    )?;
+    Ok(Reply::value(result_json(&survey)?, survey.cost.clone()))
+}
+
 fn cover(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let id = a.opt_str("dataset_id")?;
     let compare = a.opt_str("compare_with")?;
@@ -68,6 +77,7 @@ fn cover(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
 }
 
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("catalog.aerial.get", aerial),
     ("catalog.legend.get", cover),
     ("catalog.stac.query", query),
     ("catalog.scene.get", evidence),
@@ -87,6 +97,23 @@ mod tests {
     use carto_testkit::catalog::server::FaultServer;
 
     const QUERY: &str = "catalog.stac.query";
+    #[test]
+    fn naip_offline_inspection_matches_host() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("NAIP");
+        let id = "naip.co-2023-30cm";
+        let result = s.catalog_naip(id, false, true).unwrap();
+        let args = json!({"dataset_id":id,"rendered":false,"nir":true});
+        assert_inspect_matches(
+            &mut s,
+            "catalog.aerial.get",
+            args.clone(),
+            result_json(&result).unwrap(),
+        );
+        assert_reads_every_argument(&mut s, "catalog.aerial.get", args);
+        assert_eq!(rule_for(find("catalog.aerial.get").unwrap()), Rule::Allow);
+        assert!(s.catalog_naip(id, true, true).is_err());
+    }
 
     fn session(base: &str) -> (Session, String) {
         let mut s = Session::new("STAC");

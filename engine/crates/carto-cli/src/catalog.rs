@@ -260,6 +260,16 @@ pub(crate) enum CatalogAction {
         #[arg(long)]
         json: bool,
     },
+    /// Review verified paired NAIP metadata without any data or billing request.
+    Aerial {
+        dataset_id: String,
+        /// Review the display preview instead of the analytic product.
+        #[arg(long)]
+        rendered: bool,
+        /// Require near infrared. A display preview cannot supply it.
+        #[arg(long)]
+        nir: bool,
+    },
     /// Add one local, single-band land cover or water cutout after choosing
     /// its edition. The supplied edition is a user declaration.
     ImportCover {
@@ -1086,6 +1096,9 @@ fn describe_into(
     let Some(url) = service else {
         return Ok(None);
     };
+    if dataset_id.is_some_and(|id| carto_catalog::naip::IDS.contains(&id)) {
+        bail!("NAIP uses a reviewed survey and delivery host. Omit --service.");
+    }
     if dataset_id.is_some_and(carto_session::is_water_product) {
         bail!("Water Data uses its bundled descriptor. Omit --service.");
     }
@@ -2087,6 +2100,14 @@ fn dispatch(action: CatalogAction, open: &dyn Fn(&Path) -> Result<Session>) -> R
                 return Ok(vec![serde_json::to_string(&page)?]);
             }
             Ok(search_lines(&page))
+        }
+        CatalogAction::Aerial {
+            dataset_id,
+            rendered,
+            nir,
+        } => {
+            let survey = Session::new("NAIP").catalog_naip(&dataset_id, rendered, nir)?;
+            Ok(vec![serde_json::to_string(&survey)?])
         }
         CatalogAction::ImportCover {
             package,
@@ -3522,6 +3543,11 @@ pub(crate) fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
             i.storage.basis
         ));
     }
+    // NAIP is a pair of native survey tiles without a zoom or STAC selection.
+    let aerial = carto_catalog::naip::IDS.contains(&p.dataset_id.as_str());
+    if aerial && let Some(detail) = &p.requested_detail {
+        out.push(format!("detail {detail}"));
+    }
     // A tiled plan's zoom and what its pixels measure there.
     if let Some(zoom) = p.zoom {
         out.push(format!("zoom {zoom}"));
@@ -3582,7 +3608,7 @@ pub(crate) fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
             ),
         );
     }
-    if p.dataset_id == carto_session::LANDSAT_DATASET {
+    if aerial || p.dataset_id == carto_session::LANDSAT_DATASET {
         out.push("AWS Requester Pays · use --approve-aws-payer PROFILE for this Add only. AWS charges S3 requests and transfer at account rates, including any completed before cancellation. Limit 4,096 requests and 256 MiB payload.".into());
     }
     if let Some(budget) = p
@@ -4710,6 +4736,76 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn naip_cli_verifies_analytic_and_refuses_nir_on_rendered() {
+        let _denied = carto_data::http::NetworkDenied::enter();
+        let id = "naip.co-2023-30cm";
+        let got = run_lines(&["aerial", id, "--nir"]);
+        assert_eq!(
+            got,
+            [
+                serde_json::to_string(&Session::new("NAIP").catalog_naip(id, false, true).unwrap())
+                    .unwrap()
+            ]
+        );
+        assert!(
+            lines(
+                action(&["aerial", id, "--rendered", "--nir"]),
+                |_| unreachable!()
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn naip_cli_plan_reports_the_exact_seam_and_one_time_payer() {
+        use carto_catalog::naip;
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("review.bcarto");
+        let mut session = Session::new("Boulder");
+        session.set_crs("EPSG:4326").unwrap();
+        session
+            .set_view_extent(Bbox::new(-105.29, 39.9965, -105.2895, 40.0035))
+            .unwrap();
+        session.save_package(&package).unwrap();
+        let p = package.to_str().unwrap();
+        let id = naip::IDS[0];
+        let raw = run_lines(&["plan", p, id, "--profile", "aerial", "--json"]);
+        let plan: AcquisitionPlan = serde_json::from_str(&raw[0]).unwrap();
+        assert!(plan.acquirable, "{:?}", plan.blockers);
+        let value = serde_json::to_value(&plan).unwrap();
+        assert_eq!(value["connection_scope"]["provider_profile"], naip::PROFILE);
+        assert_eq!(value["connection_scope"]["destination_host"], naip::HOST);
+        assert_eq!(value["connection_scope"]["profile_id"], "aerial");
+        assert_eq!(value["connection_scope"]["cost"], "aws_requester_pays");
+        assert!(value.get("aws_payer").is_none());
+        let output = plan_lines(&plan).join("\n");
+        for tile in session.catalog_naip(id, false, true).unwrap().priority {
+            assert!(output.contains(&tile.earth_id) && output.contains(&tile.date));
+        }
+        assert!(
+            output.contains("30 cm native RGB + NIR") && output.contains("0 outside footprints")
+        );
+        assert!(output.contains("--approve-aws-payer PROFILE for this Add only"));
+        let error = describe_into(
+            &mut session,
+            Some("https://never.invalid/?token=secret"),
+            Some(id),
+            &ServiceLicenceArgs::default(),
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("Omit --service") && !error.to_string().contains("secret")
+        );
+        let denied = lines(
+            action(&["aerial", "naip-plus?sig=secret"]),
+            |_| unreachable!(),
+        )
+        .unwrap_err();
+        assert!(!format!("{denied:#}").contains("secret"));
     }
 
     #[test]

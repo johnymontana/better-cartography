@@ -148,6 +148,9 @@
     "scene_evidence_page": {
       "$ref": "#/$defs/SceneEvidencePage"
     },
+    "naip_survey": {
+      "$ref": "#/$defs/NaipSurvey"
+    },
     "scene_read_request": {
       "$ref": "#/$defs/SceneReadRequest"
     },
@@ -252,6 +255,7 @@
     "scene_search",
     "cover_review",
     "scene_evidence_page",
+    "naip_survey",
     "scene_read_request",
     "scene_read_result",
     "scene_search_request",
@@ -8312,6 +8316,146 @@
         "item_id",
         "mask_available",
         "usable"
+      ]
+    },
+    "NaipSurvey": {
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "type": "string"
+        },
+        "year": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "product": {
+          "$ref": "#/$defs/NaipProduct"
+        },
+        "bands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "priority": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NaipTile"
+          }
+        },
+        "delivery_host": {
+          "type": "string"
+        },
+        "alternate_host": {
+          "type": "string"
+        },
+        "alternate_access": {
+          "type": "string"
+        },
+        "cost": {
+          "type": "string"
+        },
+        "terms": {
+          "type": "string"
+        },
+        "policy": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dataset_id",
+        "year",
+        "product",
+        "bands",
+        "priority",
+        "delivery_host",
+        "alternate_host",
+        "alternate_access",
+        "cost",
+        "terms",
+        "policy"
+      ]
+    },
+    "NaipProduct": {
+      "type": "string",
+      "enum": [
+        "analytic",
+        "rendered_rgb"
+      ]
+    },
+    "NaipTile": {
+      "type": "object",
+      "properties": {
+        "earth_id": {
+          "type": "string"
+        },
+        "computer_id": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string"
+        },
+        "bbox": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "epsg": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "shape": {
+          "description": "Source rows, columns.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "origin_cm": {
+          "description": "Upper left outer corner, NAD83 UTM metres represented in centimetres.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "gsd_cm": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "key": {
+          "type": "string"
+        },
+        "computer_path": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "earth_id",
+        "computer_id",
+        "date",
+        "bbox",
+        "epsg",
+        "shape",
+        "origin_cm",
+        "gsd_cm",
+        "key",
+        "computer_path"
       ]
     },
     "SceneReadRequest": {

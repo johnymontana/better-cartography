@@ -209,9 +209,9 @@ for mode in ("before", "before-metal", "workbench", "drawing-board", "map-review
         sys.exit(f"Missing or invalid capture: {image.name}")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 38
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 39
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly 38 passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly 39 passed Mac smoke tests, with no failures or skips")
 def require_capture(filename):
     if not (evidence / filename).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {filename}")
@@ -247,7 +247,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "catalog-replay", "catalog-assistant", "catalog-assistant-card", "catalog-add", "catalog-add-review",
              "catalog-water", "catalog-watershed-review", "catalog-watershed",
              "catalog-sentinel-c1", "catalog-connected-stac", "catalog-connected-stac-export",
-             "catalog-landsat",
+             "catalog-landsat", "catalog-naip-2021", "catalog-naip",
              "workflow-catalog", "workflow-review", "workflow-continued", "catalog-census",
              "catalog-acs-join", "catalog-acs-applied",
              "catalog-gebco-plan", "catalog-gebco",

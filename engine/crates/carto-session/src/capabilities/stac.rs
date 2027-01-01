@@ -16,6 +16,52 @@ const AREA_VALUES: &[&str] = &["map_extent", "current_view"];
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
+        id: "catalog.aerial.get",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Review a verified USDA NAIP survey offline. Report each tile, date, native spacing, footprint, bands, seam order, host and payer requirement. Check the plan for exact area coverage. No paid reads.",
+        arguments: &[
+            arg(
+                "dataset_id",
+                ValueType::String,
+                Unit::None,
+                "Use naip.co-2023-30cm or naip.co-2021-60cm for the Boulder sample.",
+            ),
+            opt(
+                "rendered",
+                ValueType::Boolean,
+                Unit::None,
+                "Inspect display RGB only.",
+            ),
+            opt(
+                "nir",
+                ValueType::Boolean,
+                Unit::None,
+                "Require the near infrared data band.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/NaipSurvey",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#1156",
+        tests: &[
+            "naip_offline_inspection_matches_host",
+            "naip_retains_distinct_ids_dates_native_size_and_nir",
+        ],
+        bindings: Bindings {
+            session: &["Session.catalog_naip"],
+            ffi: &["Engine.catalog_naip"],
+            cli: &["catalog aerial"],
+            native: &["CatalogAerialReview"],
+        },
+    },
+    Capability {
         id: "catalog.legend.get",
         version: 1,
         domain: Domain::Catalog,

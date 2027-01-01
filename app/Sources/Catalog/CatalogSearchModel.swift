@@ -16,9 +16,9 @@ enum CatalogCollection: Hashable, Sendable {
     case hydrosheds
     case elevation
     case water
-    /// STAC imagery (#347): the bundled Earth Search collections (#835) and
-    /// any STAC collection described in this window.
+    /// Bundled aerial and satellite imagery plus connected STAC collections.
     case imagery
+    case aerial
     case mySources
     case placeNames
     case projectFolder
@@ -39,6 +39,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .hydrosheds: "HydroSHEDS"
         case .elevation: "Elevation"
         case .imagery: "Imagery"
+        case .aerial: "Aerial Imagery"
         case .mySources: "My Sources"
         case .placeNames: "Place names"
         case .projectFolder: "Project Folder"
@@ -60,6 +61,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .water: result.datasetIds = [CatalogWater.stations, CatalogWater.observations]
         case .hydrosheds: result.provider = result.provider ?? "hydrosheds"
         case .elevation: result.role = "elevation"
+        case .aerial: result.datasetIds = CatalogAerialSurvey.editions
         case .imagery: result.role = "imagery"
         case .services: result.role = "services"
         }
@@ -79,12 +81,12 @@ enum CatalogCollection: Hashable, Sendable {
         case .naturalEarth: hit.datasetId.hasPrefix("natural-earth.")
         case .administrativeBoundaries: CatalogBoundaryEdition.editions.contains(hit.datasetId)
         case .hydrosheds: hit.datasetId.hasPrefix("hydrosheds.")
-        // STAC imagery (#347) is raster too, but it is not elevation.
+        case .aerial: CatalogAerialSurvey.editions.contains(hit.datasetId)
         case .elevation:
             hit.geometry.isRaster && !Self.landCover.contains(hit) && !Self.naturalEarth.contains(hit)
-                && !CatalogStac.isStac(hit.datasetId) && !Self.services.contains(hit)
+                && !Self.aerial.contains(hit) && !CatalogStac.isStac(hit.datasetId) && !Self.services.contains(hit)
         case .water: [CatalogWater.stations, CatalogWater.observations].contains(hit.datasetId)
-        case .imagery: CatalogStac.isStac(hit.datasetId)
+        case .imagery: CatalogStac.isStac(hit.datasetId) || Self.aerial.contains(hit)
         case .mySources, .projectFolder, .placeNames: false
         case .services: ["arcgis.", "wfs.", "ogc-features.", "wms.", "wmts."].contains { hit.datasetId.hasPrefix($0) }
         }
@@ -522,7 +524,7 @@ final class CatalogSearchModel {
         case .data:
             let all: [CatalogCollection] = [.suggested, .openStreetMap, .census, .acs, .naturalEarth,
                                             .administrativeBoundaries, .hydrosheds, .elevation, .water, .imagery,
-                                            .landCover, .mySources, .placeNames, .projectFolder, .services]
+                                            .aerial, .landCover, .mySources, .placeNames, .projectFolder, .services]
                 + overtureProducts.map { .overture(product: $0.product) }
             let match = all.first { $0.title.localizedCaseInsensitiveCompare(value) == .orderedSame }
             if value.isEmpty { chooseCollection(.suggested) } else if let match { chooseCollection(match) }

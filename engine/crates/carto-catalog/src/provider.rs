@@ -138,7 +138,9 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
                     provider_profile: provider.clone(),
                     destination_host: descriptor.network.destination_host.clone(),
                     intended_use: crate::ConnectionUse::AcquireSnapshot,
-                    cost: if descriptor.id == crate::LANDSAT_DATASET {
+                    cost: if descriptor.id == crate::LANDSAT_DATASET
+                        || crate::naip::IDS.contains(&descriptor.id.as_str())
+                    {
                         crate::ConnectionCost::AwsRequesterPays
                     } else {
                         crate::ConnectionCost::NoCharge
@@ -325,6 +327,7 @@ pub(crate) enum Family {
     Gebco,
     /// Terrarium PNG tiles by zoom (#352).
     AwsTerrain,
+    Naip,
     OpenTopography,
 }
 
@@ -348,6 +351,7 @@ impl Family {
             "swisstopo" => Some(Family::Swiss),
             "gebco" => Some(Family::Gebco),
             "aws" => Some(Family::AwsTerrain),
+            "naip" => Some(Family::Naip),
             "worldcover" => Some(Family::WorldCover),
             crate::opentopography::PROVIDER => Some(Family::OpenTopography),
             _ => None,
@@ -433,7 +437,11 @@ impl Provider for BundledProvider {
             Family::PinnedVector | Family::Gebco => {
                 vec![ResolveRelease, Download, Verify, ClipWrite, AddLayer]
             }
-            Family::WorldCover | Family::Copernicus | Family::Swiss | Family::AwsTerrain => {
+            Family::Naip
+            | Family::WorldCover
+            | Family::Copernicus
+            | Family::Swiss
+            | Family::AwsTerrain => {
                 vec![
                     ResolveRelease,
                     ListTiles,
@@ -456,6 +464,9 @@ impl Provider for BundledProvider {
             );
         }
         match self.family {
+            Family::Naip => Estimates::unknown(
+                "Compressed tile window bytes are measured only during a payer-approved Add.",
+            ),
             Family::OpenTopography => crate::opentopography::estimates(),
             Family::Overture => {
                 // Only the pinned parts' bboxes are known offline: they
@@ -708,7 +719,8 @@ impl Provider for BundledProvider {
                 .into_iter()
                 .collect(),
             Family::Gebco => crate::gebco::blockers(descriptor, area.bounds),
-            Family::Overture
+            Family::Naip
+            | Family::Overture
             | Family::PinnedVector
             | Family::AwsTerrain
             | Family::Swiss

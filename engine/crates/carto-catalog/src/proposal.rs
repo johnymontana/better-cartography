@@ -239,6 +239,7 @@ impl ProposalCandidate {
     pub fn review_text(&self) -> Option<&str> {
         let text = match self.dataset_id.as_str() {
             crate::swiss::ID => self.detail.as_deref()?,
+            id if crate::naip::IDS.contains(&id) => self.detail.as_deref()?,
             crate::opentopography::DATASET => &self.summary,
             id if id.starts_with("census.") => &self.summary,
             _ => return None,

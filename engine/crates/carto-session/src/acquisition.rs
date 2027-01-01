@@ -110,6 +110,7 @@ mod land_cover;
 mod raster_commit;
 mod runner;
 pub use land_cover::LocalCover;
+pub(crate) mod naip;
 mod requester_pays;
 // A STAC true-colour composite (#347).
 mod stac_imagery;
@@ -167,6 +168,7 @@ pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "ogc-features",
     "wfs",
     "stac",
+    "naip",
     "worldcover",
     "usgs",
     "wms",
@@ -469,6 +471,7 @@ fn pending_owner(provider_id: &str, stages: &[Stage]) -> &'static str {
         "aws" => "#352",
         "worldcover" => "#1160",
         "stac" => "#347",
+        "naip" => "#1156",
         "usgs" => "#354",
         "wms" | "wmts" => "#348",
         _ if stages.contains(&Stage::ReadFooters) => "#340",
@@ -521,6 +524,7 @@ fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner
         "overture" => Runner::Vector(&overture::OvertureRunner),
         "arcgis" => Runner::Vector(&arcgis::ArcgisRunner),
         "ogc-features" | "wfs" => Runner::Vector(&ogc_features::OgcFeaturesRunner),
+        "naip" => Runner::Raster(&naip::Naip),
         "worldcover" => Runner::Raster(&land_cover::WorldCover),
         "stac" => Runner::Raster(&stac_imagery::StacImageryRunner),
         "usgs" => Runner::Terrain(&usgs_3dep::ThreeDepRunner),
@@ -946,7 +950,9 @@ impl Session {
         // running the normal catalog, revision and transfer checks.
         transfer::refresh_service_dates(self, &mut plan);
         let mut capture = self.capture_role(&plan)?;
-        if plan.dataset_id == carto_catalog::LANDSAT_DATASET {
+        if plan.dataset_id == carto_catalog::LANDSAT_DATASET
+            || carto_catalog::naip::IDS.contains(&plan.dataset_id.as_str())
+        {
             requester_pays::check_consent(
                 &plan,
                 capture.credential.as_ref(),
@@ -954,7 +960,7 @@ impl Session {
             )?;
         } else if options.aws_payer.is_some() {
             return Err(SessionError::Other(
-                "Requester Pays consent applies only to the bundled Landsat collection.".into(),
+                "Only bundled Landsat and NAIP imagery accept Requester Pays approval.".into(),
             ));
         }
         if let Some(limit) = plan.transfer.as_ref().and_then(|t| t.max_download_bytes) {
@@ -1302,7 +1308,8 @@ impl Session {
     /// plan id covers only the request, so a hand-edited plan could
     /// otherwise drop a blocker or record a licence, attribution,
     /// destination or stage list the catalog never gave (#731, from #808).
-    /// Estimates and `cached_on` may differ and are not compared.
+    /// Live estimates and `cached_on` may differ. Pinned file sizes and
+    /// survey tile counts are part of their respective reviews.
     fn check_plan_matches_catalog(&self, plan: &AcquisitionPlan) -> Result<(), SessionError> {
         let request = carto_catalog::PlanRequest {
             dataset_id: plan.dataset_id.clone(),
@@ -1344,11 +1351,20 @@ impl Session {
                 )
             })?;
         let mut expected = self.refine_imagery_plan(&request, expected)?;
+        if expected.provider_id == "naip" {
+            naip::qualify(&mut expected);
+        }
         self.review_water(&mut expected)?;
         if let Some(limit) = plan.transfer.as_ref().and_then(|t| t.max_download_bytes) {
             crate::catalog_terrain::limit_terrain(&mut expected, limit)?;
         }
         let differs = [
+            (
+                expected.provider_id == "naip"
+                    && (expected.requested_detail != plan.requested_detail
+                        || expected.estimates.tiles != plan.estimates.tiles),
+                "survey coverage",
+            ),
             (expected.water != plan.water, "station review"),
             (
                 expected.water.is_some() && expected.requested_detail != plan.requested_detail,
@@ -1683,7 +1699,10 @@ pub(crate) fn prepare_role(
         reached: Vec::new(),
         credential: credential.as_ref(),
         credential_host: &descriptor.network.destination_host,
-        aws: if plan.dataset_id == carto_catalog::LANDSAT_DATASET && role.is_none() {
+        aws: if (plan.dataset_id == carto_catalog::LANDSAT_DATASET
+            || carto_catalog::naip::IDS.contains(&plan.dataset_id.as_str()))
+            && role.is_none()
+        {
             requester_pays::check_consent(
                 &plan,
                 credential.as_ref(),

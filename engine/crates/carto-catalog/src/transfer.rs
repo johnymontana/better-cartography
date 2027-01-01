@@ -29,7 +29,7 @@ impl TransferUnit {
             | "osm"
             | "census"
             | crate::hydrosheds::PROVIDER => Self::FileRange,
-            "stac" | "worldcover" | "copernicus" | "swisstopo" => Self::CogWindow,
+            "stac" | "naip" | "worldcover" | "copernicus" | "swisstopo" => Self::CogWindow,
             "overture" => Self::ParquetGroup,
             "usgs-water" | "usgs-hydro" | "fws-nwi" | "wfs" | "ogc-features" | "arcgis" => {
                 Self::ServicePage

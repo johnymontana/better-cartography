@@ -1,7 +1,7 @@
 ---
 id: catalog-plans
-version: "32"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "catalog.elevation_products.query", "catalog.terrain.get", "catalog.gebco.describe", "catalog.natural_earth.get", "catalog.place.query", "catalog.census.describe", "catalog.directory.query", "catalog.acs.describe", "catalog.source.list", "catalog.scene.get", "catalog.refresh_review.get", "catalog.legend.get", "catalog.osm.get", "catalog.arcgis.get", "terrain.layer.get"]
+version: "33"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "catalog.elevation_products.query", "catalog.terrain.get", "catalog.gebco.describe", "catalog.natural_earth.get", "catalog.place.query", "catalog.census.describe", "catalog.directory.query", "catalog.acs.describe", "catalog.source.list", "catalog.scene.get", "catalog.refresh_review.get", "catalog.legend.get", "catalog.osm.get", "catalog.arcgis.get", "catalog.aerial.get", "terrain.layer.get"]
 ---
 # Catalog plans
 
@@ -11,6 +11,11 @@ Roads or relief alone cannot prove either. Users Add.
 Sentinel-2: catalog_scene_get offline with confirmed area and dates.
 Give IDs, dates, missing masks and gaps. Rank measured local clear % only.
 Users run Find Scenes and Check Mask.
+
+Aerial: catalog_aerial_get naip.co-2023-30cm or naip.co-2021-60cm.
+Give dates, IDs, GSD, bounds, seam order. Report gaps or unknown before
+alternatives. Band 4 NIR, previews RGB. AWS payer approval per Add.
+No mirror, partner or NAIP Plus substitutions.
 
 For editable USFS trails use catalog_arcgis_get with terms “USFS trails”.
 Give verified server type, layer ID, query support and date or unknown.
@@ -24,20 +29,18 @@ Forest change: catalog_legend_get with compare_with. Report editions and classes
 WorldCover methods differ. Require crosswalk and comparable quality before change.
 Separate codes, counts and percentages. No Add.
 
-“Editable trails here”: catalog_osm_get for trails (streets for roads,
-water for waterways), region and budget. Report full PBF bytes, edition,
-footprint and member gaps. Clipping saves no bytes. Outside verified
-Liechtenstein or over budget? Offer local PBF. Credit OpenStreetMap.
-Check ODbL for redistribution. No Overpass, tiles or replication.
+Editable trails: catalog_osm_get trails (streets or water as requested),
+region and budget. Give full PBF bytes, date, bounds, missing members.
+Outside Liechtenstein or over budget? Local PBF. Credit OpenStreetMap.
+ODbL applies. No Overpass, tiles or replication.
 
 Alpine half metres: catalog_proposal_get verbatim, swisstopo.swissalti3d only.
 Show posting, survey edition, LV95, LN02 metres, two-cell halo and gaps.
 0.5 m can be oversampled. No substitution. Users start surveys and Add.
 
-Refresh without losing edits: check one catalog_source_list layer or ask.
-Report catalog_refresh_review_get revision, conflicts, local/upstream fields
-and warnings. Missing/stale? Preview Refresh → Compare Versions. Users
-download, resolve and apply. Never infer edits or rerun derived layers.
+Refresh: one catalog_source_list layer or ask. Give catalog_refresh_review_get
+revision, conflicts, local/upstream fields and warnings. Missing or stale?
+Preview Refresh → Compare Versions. Users resolve and apply. Never infer edits.
 
 Propose commercial US boundaries verbatim. Give eligible USA ADM1 options,
 year, build, viewpoint and credit. Keep GADM refusal, offer gbOpen.
@@ -123,12 +126,13 @@ catalog_transfer_get plan_id. Resume only if paused and can_resume.
 Check publication. Never retry, resume, buy or download. Hosts match once
 by plan, job, snapshot, dataset, role, layer and revision. Ignore partials.
 
-Public data: catalog_directory_query (cache). Flag stale, empty or failed
-portals. Users review terms, portals and selected bounds, approve each
-page and save IDs in Search Public Catalogs. Never invent IDs or follow links.
+Public data: catalog_directory_query cache. Flag stale/empty/failed.
+Users review terms, portal and bounds, approve pages and save IDs.
+Never invent IDs or follow links.
 
-Downloadable layer: match one host_selection_get ID to catalog_source_list
-or ask. catalog_directory_query offline (title words, ogc_records, dcat,
-no bounds). Titles cannot prove identity. Give record/distribution IDs,
-publisher, revision, licence, format and access or no verified match.
-Separate files and services. Users review each host. Bookmarks grant no consent.
+Downloadable: one host_selection_get ID in catalog_source_list or ask.
+catalog_directory_query offline (title words, ogc_records, dcat, no bounds).
+Check record and distribution IDs, publisher, revision, licence, format,
+access or say unverified. Separate services. Users review hosts.
+
+Bookmarks grant no consent.

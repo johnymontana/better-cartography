@@ -331,14 +331,16 @@ impl StageContext<'_> {
         head_only: bool,
         strict: bool,
     ) -> Result<HttpResponse, SessionError> {
-        // Only the paid Landsat route may sign a request. In particular,
+        // Only reviewed paid imagery hosts may sign a request. In particular,
         // the public STAC search and item re-check never receive a key.
-        if self.credential_host == carto_catalog::LANDSAT_HOST
-            && authority_matches(request.url, self.credential_host)
+        if matches!(
+            self.credential_host,
+            carto_catalog::LANDSAT_HOST | carto_catalog::naip::HOST
+        ) && authority_matches(request.url, self.credential_host)
         {
             let (Some(allowance), Some(secret)) = (&self.aws, self.credential) else {
                 return Err(SessionError::Other(
-                    "Review the AWS payer and authorize this Landsat Add first.".into(),
+                    "Review the AWS payer and authorize this imagery Add first.".into(),
                 ));
             };
             let mut request = request;
@@ -364,13 +366,18 @@ impl StageContext<'_> {
                     },
                 );
             }
+            let distribution = if self.credential_host == carto_catalog::naip::HOST {
+                carto_data::http::S3Distribution::Naip
+            } else {
+                carto_data::http::S3Distribution::Landsat
+            };
             return self.bounded(request, |req, cancel| {
                 carto_data::http::requester_pays_fetch(
                     req,
                     cancel,
                     head_only,
                     secret.expose(),
-                    carto_data::http::S3Distribution::Landsat,
+                    distribution,
                 )
             });
         }
@@ -468,7 +475,10 @@ impl StageContext<'_> {
     /// (libcurl drops a custom Authorization header on a cross-host
     /// redirect; `credential_tests` proves it).
     pub(crate) fn bearer_for(&self, url: &str) -> Option<&str> {
-        if self.credential_host == carto_catalog::LANDSAT_HOST {
+        if matches!(
+            self.credential_host,
+            carto_catalog::LANDSAT_HOST | carto_catalog::naip::HOST
+        ) {
             return None;
         }
         let secret = self.credential?;

@@ -697,3 +697,25 @@ Only if the listed scene and payer match your intent, run
 `--approve-aws-payer survey`. That option authorizes paid reads for that
 one Add. The Assistant can review the latest scene metadata offline.
 It cannot authorize AWS charges.
+
+## Compare NAIP aerial photography
+
+In **Catalog → Aerial imagery**, choose the Boulder survey from September
+2023 (30 cm) or July 2021 (60 cm). Zoom to a small area around 40° N,
+105.29° W to inspect the seam. Each survey covers two reviewed tiles.
+The plan shows the number of overlapping and uncovered cells. Reduce
+the extent if it crosses a gap or exceeds 4,194,304 native cells.
+
+The northern tile has priority. A valid pixel supplies all four channels
+together. Near infrared is band 4, independent of display opacity. A
+rendered RGB preview cannot supply infrared. No other year, NAIP Plus
+or partner image fills gaps. The app keeps the survey date, item IDs,
+source, processing credit and overlap rule with the saved layer.
+
+Review the signed Planetary Computer alternative separately. Add uses
+only the reviewed AWS distribution. Select an AWS profile for NAIP
+and approve Requester Pays for each Add. AWS may bill requests and
+data transfer. Inspecting metadata is local and does not sign a request.
+
+Run `carto catalog aerial naip.co-2023-30cm --nir` to inspect the same
+tile order and terms offline. Adding `--rendered` refuses that band request.

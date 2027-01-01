@@ -120,8 +120,10 @@ pub trait CredentialStore: Send + Sync {
 }
 
 fn check_connection(profile: &ConnectionProfile, secret: &Secret) -> Result<(), CredentialError> {
-    if profile.provider_profile == carto_catalog::LANDSAT_PROFILE
-        && !carto_data::http::valid_aws_key(secret.expose())
+    if matches!(
+        profile.provider_profile.as_str(),
+        carto_catalog::LANDSAT_PROFILE | carto_catalog::naip::PROFILE
+    ) && !carto_data::http::valid_aws_key(secret.expose())
     {
         return Err(CredentialError::InvalidSecret{reason:"Use AWS access key ID:secret access key with :session token for temporary credentials.".into()});
     }
@@ -144,9 +146,12 @@ fn check_profile(profile: &ConnectionProfile) -> Result<(), CredentialError> {
 /// The in-memory store's entries, by profile id.
 type Entries = BTreeMap<String, (ConnectionProfile, Secret, Option<String>)>;
 
-/// Landsat has one reviewed commercial endpoint. Its access keys require
+/// Each AWS product has one reviewed commercial endpoint. Its keys require
 /// a separately approved payer on each Add and never serve fixture requests.
 fn eligible(profile: &ConnectionProfile, destination: &str) -> bool {
+    if profile.provider_profile == carto_catalog::naip::PROFILE {
+        return destination == carto_catalog::naip::HOST;
+    }
     if profile.provider_profile == carto_catalog::LANDSAT_PROFILE {
         return destination == carto_catalog::LANDSAT_HOST;
     }
@@ -186,7 +191,10 @@ impl MemoryCredentialStore {
         destination: Option<String>,
     ) -> Result<(), CredentialError> {
         check_connection(&profile, &secret)?;
-        if (profile.provider_profile == carto_catalog::LANDSAT_PROFILE && destination.is_none())
+        if (matches!(
+            profile.provider_profile.as_str(),
+            carto_catalog::LANDSAT_PROFILE | carto_catalog::naip::PROFILE
+        ) && destination.is_none())
             || destination
                 .as_deref()
                 .is_some_and(|host| !eligible(&profile, host))

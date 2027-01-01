@@ -118,7 +118,7 @@ struct CatalogConnectionsSheet: View {
                             notice = "Key available for “\(profile.profileId)”. Nothing sent. The provider checks sign-in when you start Add."
                         } catch { notice = "The key is unavailable. Unlock Keychain or replace the key." }
                     }
-                    if profile.destinationHost != nil && profile.providerProfile != CatalogStac.landsatProfile {
+                    if profile.destinationHost != nil && !CatalogConnectSheet.requiresPayerApproval(profile.providerProfile) {
                         Button("Test Access…") { testing = profile }
                     }
                     Button("Replace Key…") {
@@ -133,7 +133,8 @@ struct CatalogConnectionsSheet: View {
     }
 
     private func testAccess(_ profile: CatalogConnectionProfile) {
-        guard let host = profile.destinationHost else { return }
+        guard let host = profile.destinationHost, profile.providerProfile != CatalogOpenTopographyReview.provider,
+              !CatalogConnectSheet.requiresPayerApproval(profile.providerProfile) else { return }
         let engine = engine
         isTesting = true
         notice = nil

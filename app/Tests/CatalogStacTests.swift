@@ -9,6 +9,72 @@ import Testing
 /// user's click, never a side effect of selecting a dataset.
 @MainActor
 struct CatalogStacTests {
+    @Test func naipReviewsBothEditionsAndRefusesRenderedNIR() throws {
+        #expect(CatalogComposerRoute.query(from: "Find the sharpest aerial imagery from 2023") == nil)
+        #expect(CatalogComposerRoute.query(from: "Find NAIP") == "NAIP")
+        #expect(CatalogComposerRoute.query(from: "Find “sharpest aerial imagery”") == "“sharpest aerial imagery”")
+        let engine = Engine()
+        let before = engine.revision()
+        for (id, cm) in [("naip.co-2023-30cm", 30), ("naip.co-2021-60cm", 60)] {
+            let survey = try CatalogAerialSurvey.read(engine, dataset: id)
+            #expect(survey.bands == ["red", "green", "blue", "nir"])
+            #expect(survey.priority.count == 2)
+            #expect(survey.priority.allSatisfy { $0.gsdCm == cm && $0.epsg == 26913 })
+            #expect(survey.deliveryHost != survey.alternateHost)
+            let rgb = try engine.catalogNaip(datasetId: id, rendered: true, nir: false)
+            let display = try CatalogJSON.decode(CatalogAerialSurvey.self, from: rgb)
+            #expect(display.bands == ["red", "green", "blue"] && display.policy.contains("RGB only"))
+            #expect(throws: (any Error).self) {
+                try engine.catalogNaip(datasetId: id, rendered: true, nir: true)
+            }
+        }
+        #expect(engine.revision() == before)
+    }
+
+    @Test func naipApprovalBindsTheSurveyHostAndAreaEvenWhenSwitchingPinnedEditions() async throws {
+        #expect(CatalogConnectSheet.requiresPayerApproval("naip-aws"))
+        #expect(CatalogConnectSheet.requiresPayerApproval(CatalogStac.landsatProfile))
+        #expect(!CatalogConnectSheet.requiresPayerApproval("fixture-stac"))
+        let document = MapDocument()
+        defer { document.close() }
+        let revision = document.engine.revision()
+        // Only a profile name enters planning. The launcher records approvals locally.
+        let client = RecordingCatalogClient(engine: document.engine, planProfile: "aerial-review")
+        let launcher = RecordingLauncher()
+        let model = CatalogSearchModel(document: document, client: client, launcher: launcher)
+        let seam = CatalogGeographicBounds(west: -105.29, south: 39.9965, east: -105.2895, north: 40.0035)
+        model.chooseTypedBounds(seam)
+        model.reviewSavedSource("naip.co-2021-60cm")
+        await model.settle()
+        let older = try #require(model.plan)
+        #expect(model.canAdd && older.datasetId == "naip.co-2021-60cm")
+        #expect(model.add() == nil)
+        model.reviewAlternative("naip.co-2023-30cm")
+        #expect(!model.canAdd && model.add(approvedPlan: older) == nil)
+        await model.settle()
+        let current = try #require(model.plan)
+        #expect(model.visibleHits.map(\.datasetId) == ["naip.co-2023-30cm"])
+        #expect(current.datasetId == "naip.co-2023-30cm" && current.area.bounds == seam)
+        #expect(model.canAdd && current.connectionScope?.cost == "aws_requester_pays")
+        #expect(current.connectionScope?.providerProfile == "naip-aws")
+        #expect(current.connectionScope?.destinationHost == "naip-analytic.s3.us-west-2.amazonaws.com")
+        #expect(current.transfer?.unit == "cog_window" && current.transfer?.checkpointBudget == nil)
+        #expect(model.add(approvedPlan: older) == nil)
+        var wrongHost = current
+        wrongHost.connectionScope?.destinationHost = "naipeuwest.blob.core.windows.net"
+        #expect(model.add(approvedPlan: wrongHost) == nil)
+
+        model.chooseTypedBounds(.init(west: -105.29, south: 39.997, east: -105.2895, north: 40.003))
+        #expect(model.add(approvedPlan: current) == nil)
+        await model.settle()
+        let smaller = try #require(model.plan)
+        #expect(model.canAdd && smaller.planId != current.planId)
+        #expect(model.add(approvedPlan: current) == nil && launcher.planIds.isEmpty)
+        #expect(model.add(approvedPlan: smaller) == "paid-job")
+        #expect(launcher.approvedPayers == ["aerial-review"] && launcher.planIds == [smaller.planId])
+        #expect(document.engine.jobList().isEmpty && document.engine.revision() == revision)
+    }
+
     @Test func onlyExplicitSceneQualityRequestsSkipDatasetSearch() {
         #expect(CatalogComposerRoute.query(from: "Find the clearest image over my trail in July") == nil)
         #expect(CatalogComposerRoute.query(from: "Find Sentinel-2") == "Sentinel-2")

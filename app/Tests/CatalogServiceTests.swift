@@ -113,7 +113,10 @@ struct CatalogServiceTests {
         let hits = try bundledCatalogPages(Engine()).flatMap(\.hits)
         #expect(hits.filter(CatalogCollection.services.contains).isEmpty)
         #expect(hits.filter(CatalogCollection.imagery.contains).map(\.datasetId)
-                == ["stac.landsat-c2-l2-4f81f7d4", "stac.sentinel-2-c1-l2a-a7f9cdcd", "stac.sentinel-2-l2a-01fccd95"])
+                == ["naip.co-2021-60cm", "naip.co-2023-30cm", "stac.landsat-c2-l2-4f81f7d4",
+                    "stac.sentinel-2-c1-l2a-a7f9cdcd", "stac.sentinel-2-l2a-01fccd95"])
+        #expect(hits.filter(CatalogCollection.aerial.contains).map(\.datasetId)
+                == ["naip.co-2021-60cm", "naip.co-2023-30cm"])
         #expect(CatalogCollection.services.title == "Connected Services")
     }
 

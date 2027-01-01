@@ -12,17 +12,26 @@ pub(super) fn check_consent(
     secret: Option<&Secret>,
     payer: Option<&str>,
 ) -> Result<(), SessionError> {
+    let aerial = carto_catalog::naip::IDS.contains(&plan.dataset_id.as_str());
+    let (host, profile) = if aerial {
+        (carto_catalog::naip::HOST, carto_catalog::naip::PROFILE)
+    } else {
+        (LANDSAT_HOST, LANDSAT_PROFILE)
+    };
     let reviewed = plan.connection_scope.as_ref().is_some_and(|scope|
-        scope.destination_host==LANDSAT_HOST
-        && scope.provider_profile==LANDSAT_PROFILE
+        plan.destination.destination_host==host && scope.destination_host==host
+        && scope.provider_profile==profile
         && scope.cost==ConnectionCost::AwsRequesterPays
         && payer==Some(scope.profile_id.as_str())
         && matches!(&plan.credential,CredentialRef::Profile {profile_id} if profile_id==&scope.profile_id));
     if !reviewed {
-        return Err(SessionError::Other("AWS Requester Pays bills S3 requests and transfer to the selected AWS account. Approve the named payer for this Landsat Add first.".into()));
+        return Err(SessionError::Other("AWS Requester Pays bills S3 requests and transfer to the selected AWS account. Approve the named payer for this imagery Add first.".into()));
     }
     if !secret.is_some_and(|s| carto_data::http::valid_aws_key(s.expose())) {
-        return Err(SessionError::Other("Connect a valid AWS access key ID and secret key for Landsat. Temporary credentials also require a session token.".into()));
+        return Err(SessionError::Other("Connect a valid AWS access key ID and secret key for the selected imagery provider. Temporary credentials also require a session token.".into()));
+    }
+    if aerial {
+        return Ok(());
     }
     if !plan
         .service_options
@@ -54,7 +63,7 @@ impl Allowance {
         // ceiling disclosed when the user approved the payer.
         let cap = carto_catalog::DEFAULT_TRANSFER_CAP.min(256 * 1024 * 1024);
         if requests >= 4096 || reserved > cap {
-            return Err(SessionError::Other("Landsat reached the approved limit of 4,096 S3 requests or 256 MiB. Review a smaller area.".into()));
+            return Err(SessionError::Other("Imagery reached the approved limit of 4,096 S3 requests or 256 MiB. Review a smaller area.".into()));
         }
         self.0.set((requests + 1, reserved));
         Ok(())
@@ -74,7 +83,8 @@ pub(super) fn fixture(url: &str) -> Option<String> {
             let path = url
                 .strip_prefix(carto_catalog::EARTH_SEARCH_API)
                 .or_else(|| url.strip_prefix(&format!("https://{LANDSAT_HOST}")))
-                .expect("only Earth Search and the reviewed bucket");
+                .or_else(|| url.strip_prefix(&format!("https://{}", carto_catalog::naip::HOST)))
+                .expect("only Earth Search and reviewed buckets");
             format!("{base}{path}")
         })
     })

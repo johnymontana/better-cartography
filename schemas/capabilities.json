@@ -9551,6 +9551,68 @@
       }
     },
     {
+      "id": "catalog.aerial.get",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Review a verified USDA NAIP survey offline. Report each tile, date, native spacing, footprint, bands, seam order, host and payer requirement. Check the plan for exact area coverage. No paid reads.",
+      "arguments": [
+        {
+          "name": "dataset_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Use naip.co-2023-30cm or naip.co-2021-60cm for the Boulder sample."
+        },
+        {
+          "name": "rendered",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Inspect display RGB only."
+        },
+        {
+          "name": "nir",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Require the near infrared data band."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/NaipSurvey"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1156",
+      "tests": [
+        "naip_offline_inspection_matches_host",
+        "naip_retains_distinct_ids_dates_native_size_and_nir"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_naip"
+        ],
+        "ffi": [
+          "Engine.catalog_naip"
+        ],
+        "cli": [
+          "catalog aerial"
+        ],
+        "native": [
+          "CatalogAerialReview"
+        ]
+      }
+    },
+    {
       "id": "catalog.arcgis.get",
       "version": 1,
       "domain": "catalog",

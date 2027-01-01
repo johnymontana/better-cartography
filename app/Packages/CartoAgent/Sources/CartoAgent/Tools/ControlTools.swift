@@ -245,7 +245,7 @@ public struct SwitchPhaseTool: Tool, Sendable {
         } else if turn.requiresImportReview {
             domain = ranking.catalog.tool(named: "layer_tree_list").map { [$0] } ?? []
         } else if turn.requiresCatalogPlan {
-            domain = ranking.catalogPlanTools(limit: PhaseRouter.maximumDomainTools, lookouts: turn.catalogLookouts, health: turn.catalogHealth, library: turn.catalogLibrary, transfer: turn.catalogTransfer, survey: turn.catalogSurvey, terrain: turn.catalogTerrain, gebco: turn.catalogGebco, naturalEarth: turn.catalogNaturalEarth, census: turn.catalogCensus, acs: turn.catalogACS, places: turn.catalogPlaces, directory: turn.catalogDirectory, downloadableLayer: turn.catalogDownloadableLayer, scenes: turn.catalogScenes, refresh: turn.catalogRefresh, cover: turn.catalogCover, osm: turn.catalogOSM, arcgis: turn.catalogArcGIS)
+            domain = ranking.catalogPlanTools(limit: PhaseRouter.maximumDomainTools, lookouts: turn.catalogLookouts, health: turn.catalogHealth, library: turn.catalogLibrary, transfer: turn.catalogTransfer, survey: turn.catalogSurvey, terrain: turn.catalogTerrain, gebco: turn.catalogGebco, naturalEarth: turn.catalogNaturalEarth, census: turn.catalogCensus, acs: turn.catalogACS, places: turn.catalogPlaces, directory: turn.catalogDirectory, downloadableLayer: turn.catalogDownloadableLayer, scenes: turn.catalogScenes, refresh: turn.catalogRefresh, cover: turn.catalogCover, osm: turn.catalogOSM, arcgis: turn.catalogArcGIS, aerial: turn.catalogAerial)
         } else if turn.requiresAdviceOnly {
             domain = ranking.adviceTools(for: phase, request: request)
         } else if let task = turn.spatialAnalysis {

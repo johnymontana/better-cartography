@@ -261,6 +261,9 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
             // the benchmark's file live on 2026-10-22.
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-22"));
             assert_eq!(d.licence.checked_on.as_deref(), Some("2026-10-22"));
+        } else if d.provider_id == "naip" {
+            assert_eq!(d.release.verified_on.as_deref(), Some("2026-12-29"));
+            assert_eq!(d.licence.checked_on.as_deref(), Some("2026-12-29"));
         } else if d.provider_id == "worldcover" {
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-12-29"));
             assert_eq!(d.licence.checked_on, d.release.verified_on);
@@ -446,6 +449,8 @@ fn search_explains_matches_and_lists_all_on_empty_text() {
             "usgs.3dep-s1m",
             // HydroLAKES exposes a surface Elevation column on outlet points.
             "hydrosheds.lakes",
+            "naip.co-2021-60cm",
+            "naip.co-2023-30cm",
             // The Earth Search imagery (#835) is raster, not elevation.
             "natural-earth.ne_50m_shaded_relief",
             "stac.landsat-c2-l2-4f81f7d4",
@@ -996,7 +1001,7 @@ fn every_family_declares_its_stage_table() {
             | "osm"
             | "census"
             | hydrosheds::PROVIDER => &pinned,
-            "copernicus" | "swisstopo" | "aws" | "usgs" | "worldcover" => &tiles,
+            "copernicus" | "swisstopo" | "aws" | "usgs" | "naip" | "worldcover" => &tiles,
             // STAC composites (#347; bundled by #835).
             "stac" => &pinned,
             other => panic!("no stage table for provider {other}"),

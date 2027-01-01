@@ -439,6 +439,138 @@ impl Session {
             .filter(|t| !t.is_empty())
             .collect();
         let has = |choices: &[&str]| choices.iter().any(|t| terms.contains(t));
+        // Search terms omit years. Pin the reviewed survey before ranking
+        // so a wider footprint cannot replace a requested year or product.
+        let aerial = has(&["naip"])
+            || has(&["aerial"])
+                && has(&[
+                    "imagery",
+                    "image",
+                    "images",
+                    "photography",
+                    "photo",
+                    "photos",
+                ]);
+        if aerial {
+            use carto_catalog::naip::IDS;
+            if has(&["saved", "paused", "library"]) || has(&["my"]) && has(&["sources"]) {
+                return Err(invalid(
+                    "/text",
+                    "conflict",
+                    "Check My Sources for saved imagery or Activity for a paused download before planning a new survey.",
+                ));
+            }
+            if has(&["editable"]) {
+                return Err(invalid(
+                    "/text",
+                    "conflict",
+                    "NAIP photographs are raster imagery. Request editable vector data separately.",
+                ));
+            }
+            let years: Vec<_> = terms
+                .iter()
+                .copied()
+                .filter(|t| {
+                    t.len() == 4
+                        && (t.starts_with("19") || t.starts_with("20"))
+                        && t.bytes().all(|c| c.is_ascii_digit())
+                })
+                .collect();
+            if goal.contains("naip+")
+                || has(&["partner", "partners"])
+                || words.windows(2).any(|pair| pair == ["naip", "plus"])
+                || years.iter().any(|year| !matches!(*year, "2021" | "2023"))
+            {
+                return Err(invalid(
+                    "/text",
+                    "conflict",
+                    "Only the reviewed USDA NAIP surveys from 2021 and 2023 are available. No NAIP Plus, partner image or alternate year will be substituted.",
+                ));
+            }
+            // Earth Search lists these NAIP surveys in STAC. A satellite
+            // product or another publisher needs a separate review.
+            if has(&[
+                "landsat",
+                "satellite",
+                "satellites",
+                "sentinel",
+                "nasa",
+                "feed",
+            ]) {
+                return Err(invalid(
+                    "/text",
+                    "conflict",
+                    "Review USDA NAIP separately from satellite imagery and other sources.",
+                ));
+            }
+            // A connected service may share the survey title. Narrow the
+            // provider before ranking so a bundled tile cannot displace it.
+            let mut services = ["wms", "wmts", "wfs", "arcgis"]
+                .into_iter()
+                .filter(|p| terms.contains(p));
+            if let Some(provider) = services.next() {
+                if !years.is_empty() {
+                    return Err(invalid(
+                        "/text",
+                        "conflict",
+                        "A service title cannot verify a NAIP survey year. Inspect the service or request a reviewed USDA survey separately.",
+                    ));
+                }
+                if services.next().is_some()
+                    || request
+                        .filters
+                        .provider
+                        .as_deref()
+                        .is_some_and(|p| p != provider)
+                {
+                    return Err(invalid(
+                        "/filters",
+                        "conflict",
+                        "Review one imagery service at a time.",
+                    ));
+                }
+                request.filters.provider = Some(provider.into());
+            } else {
+                let choices: Vec<String> = IDS
+                    .into_iter()
+                    .filter(|id| years.is_empty() || years.iter().any(|year| id.contains(*year)))
+                    .map(String::from)
+                    .collect();
+                if names_other_provider
+                    || names_natural_earth
+                    || census.is_some()
+                    || request.dataset_ids.iter().any(|id| !choices.contains(id))
+                    || (years.len() == 2 && request.dataset_ids.len() == 1)
+                {
+                    return Err(invalid(
+                        "/dataset_ids",
+                        "conflict",
+                        "Keep the requested NAIP survey years. Review other providers separately.",
+                    ));
+                }
+                if request.dataset_ids.is_empty() {
+                    request.dataset_ids =
+                        if years.is_empty() && !request.filters.dataset_ids.is_empty() {
+                            request
+                                .filters
+                                .dataset_ids
+                                .iter()
+                                .filter(|id| choices.contains(id))
+                                .cloned()
+                                .collect()
+                        } else {
+                            choices
+                        };
+                    if request.dataset_ids.is_empty() {
+                        return Err(invalid(
+                            "/filters",
+                            "conflict",
+                            "The filters exclude the reviewed NAIP surveys.",
+                        ));
+                    }
+                }
+            }
+        }
         // A generic US boundary request must not override a Census
         // geography, an explicit distributor or the user's dataset filter.
         let census_goal = census.is_some() || has(&["acs", "tiger", "geoid", "population"]);
@@ -999,6 +1131,8 @@ impl Session {
             if descriptor.id == carto_catalog::swiss::ID {
                 candidate.detail = plan.requested_detail;
                 candidate.plan_request.service_options = plan.service_options;
+            } else if carto_catalog::naip::IDS.contains(&descriptor.id.as_str()) {
+                candidate.detail = plan.requested_detail;
             }
             if editable && candidate.service_use.is_none() {
                 candidate.service_use =
@@ -1308,6 +1442,116 @@ mod tests {
             area: AreaKind::MapExtent,
             dataset_ids: vec![],
         }
+    }
+
+    #[test]
+    fn naip_proposal_preserves_survey_year_and_coverage_without_substitution() {
+        use carto_catalog::naip::IDS;
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("Boulder");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(-105.29, 39.9965, -105.2895, 40.0035))
+            .unwrap();
+        let goal = "Get the sharpest aerial imagery from 2023";
+        let p = s.catalog_propose(request(goal)).unwrap();
+        assert_eq!(p.candidates.len(), 1);
+        let survey = &p.candidates[0];
+        assert_eq!(survey.dataset_id, IDS[0]);
+        let review = survey.review_text().unwrap();
+        for term in [
+            "30 cm native RGB + NIR",
+            "2023-09-25",
+            "overlapping cells",
+            "Requester Pays",
+        ] {
+            assert!(review.contains(term), "{review}");
+        }
+        let other = s
+            .catalog_propose(request("Find NAIP from 2021 for a map named “2023”"))
+            .unwrap();
+        assert_eq!(other.candidates.len(), 1);
+        assert_eq!(other.candidates[0].dataset_id, IDS[1]);
+        let both = s
+            .catalog_propose(request("Compare NAIP 2021 and 2023"))
+            .unwrap();
+        assert_eq!(both.candidates.len(), 2);
+        for text in [
+            "Get NAIP Plus",
+            "Get NAIP+",
+            "Get partner aerial imagery",
+            "Find NAIP 2022",
+        ] {
+            assert!(s.catalog_propose(request(text)).is_err(), "{text}");
+        }
+        let mut mismatch = request(goal);
+        mismatch.dataset_ids.push(IDS[1].into());
+        assert!(s.catalog_propose(mismatch).is_err());
+        let mut filtered = request(goal);
+        filtered.filters.dataset_ids.push(IDS[1].into());
+        assert!(s.catalog_propose(filtered).is_err());
+        assert!(s.job_list().is_empty());
+    }
+
+    #[test]
+    fn naip_stac_preserves_year_without_replacing_saved_or_service_sources() {
+        use carto_catalog::naip::IDS;
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("Boulder");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(-105.29, 39.9965, -105.2895, 40.0035))
+            .unwrap();
+        for (text, id) in [
+            ("Find NAIP STAC imagery from 2023", IDS[0]),
+            ("Find 2021 aerial imagery via STAC", IDS[1]),
+        ] {
+            let p = s.catalog_propose(request(text)).unwrap();
+            assert_eq!(p.candidates.len(), 1);
+            assert_eq!(p.candidates[0].dataset_id, id);
+        }
+        for text in [
+            "Get 2023 NAIP from a saved source",
+            "Find my paused 2023 NAIP download",
+            "Get NASA NAIP 2023",
+            "Find NAIP satellite imagery from 2023",
+            "Compare Landsat and NAIP 2023",
+            "Find NAIP 2022 via STAC",
+            "Find 2023 NAIP imagery from ArcGIS",
+            "Get NAIP imagery from 2023 via WMS",
+            "Get WMTS aerial imagery from 2021",
+            "Find NAIP Plus via WMS",
+            "Get editable NAIP 2023",
+            "Get editable 2023 NAIP roads",
+        ] {
+            assert!(s.catalog_propose(request(text)).is_err(), "{text}");
+        }
+        let mut wrong = request("Find NAIP STAC imagery from 2023");
+        wrong.dataset_ids.push(IDS[1].into());
+        assert!(s.catalog_propose(wrong).is_err());
+        for (text, provider) in [
+            ("Get WMTS NAIP imagery", "wmts"),
+            ("Get a WMS aerial image", "wms"),
+            ("Find NAIP imagery from ArcGIS", "arcgis"),
+        ] {
+            let p = s.catalog_propose(request(text)).unwrap();
+            assert_eq!(p.filters.provider.as_deref(), Some(provider));
+            assert!(
+                p.candidates
+                    .iter()
+                    .all(|c| !IDS.contains(&c.dataset_id.as_str()))
+            );
+        }
+        let mut wrong = request("Get WMTS NAIP imagery");
+        wrong.dataset_ids.push(IDS[0].into());
+        assert!(s.catalog_propose(wrong).is_err());
+        let p = s
+            .catalog_propose(request("Find satellite imagery from 2023"))
+            .unwrap();
+        assert!(
+            p.candidates
+                .iter()
+                .any(|c| c.dataset_id.starts_with("stac."))
+        );
+        assert!(s.job_list().is_empty());
     }
 
     #[test]

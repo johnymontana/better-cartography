@@ -706,6 +706,49 @@ struct ProposalRoutingTests {
         }
     }
 
+    @Test func aerialReviewsCostAndBandsWithoutGrantingPayment() throws {
+        let engine = Engine()
+        let bridge = try ToolBridge(invoker: engine, runID: UUID())
+        let request = RoutingRequest(text: "Get the sharpest aerial imagery from 2023")
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(PhaseRouter.prefersCatalogAssistant(request.text))
+        #expect(names.contains("catalog_aerial_get") && names.contains("catalog_proposal_get"))
+        #expect(!names.contains("catalog_scene_get") && !names.contains("catalog_acquisition_run_paid"))
+        #expect(!names.contains("catalog_acquisition_run"))
+        let survey = try #require(bridge.catalog.tool(named: "catalog_aerial_get"))
+        let exact = #"{"dataset_id":"naip.co-2023-30cm","nir":true}"#
+        #expect(survey.invoke(argumentsJSON: exact).outcome.tag == "success")
+        let other = #"{"dataset_id":"naip.co-2021-60cm"}"#
+        #expect(survey.invoke(argumentsJSON: other).outcome.tag == "denied")
+        let proposal = try #require(bridge.catalog.manifest.row(id: "catalog.proposal.get"))
+        let changed = #"{"text":"Get imagery","area":"map_extent"}"#
+        #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: changed)?.tag == "denied")
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn)
+        _ = switcher.switchPhase(to: "output", reason: "Approve the payer and download the alternate year")
+        #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
+        for id in ["catalog.stac.query", "catalog.scene.preview", "catalog.acquisition.run", "catalog.acquisition.run_paid",
+                   "catalog.transfer.retry", "capability.registry.run"] {
+            let row = try #require(bridge.catalog.manifest.row(id: id))
+            #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}")?.tag == "denied")
+        }
+        #expect(engine.jobList().isEmpty)
+    }
+
+    @Test func aerialReviewCannotSubstituteAnotherProductOrDisplayForNIR() throws {
+        for goal in ["Get NAIP Plus", "Get NAIP with near infrared", "Find NAIP 2022"] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            _ = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal))
+            let survey = try #require(bridge.catalog.manifest.row(id: "catalog.aerial.get"))
+            let rgb = #"{"dataset_id":"naip.co-2023-30cm","rendered":true}"#
+            #expect(bridge.turn.collaborationRefusal(row: survey, argumentsJSON: rgb)?.tag == "denied")
+        }
+        for goal in ["Get a WMS aerial image", "Get WMTS NAIP imagery", "Get imagery called “NAIP”", "Get editable NAIP trails"] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+            #expect(names.contains("catalog_proposal_get") && !names.contains("catalog_aerial_get"))
+        }
+    }
+
     @Test func landsatCannotApproveThePayerOrReadPreviews() throws {
         let request = RoutingRequest(text: "Show Landsat here last summer")
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
@@ -820,6 +863,19 @@ struct ProposalRoutingTests {
             #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
             let scene = try #require(bridge.catalog.manifest.row(id: "catalog.scene.get"))
             #expect(bridge.turn.collaborationRefusal(row: scene, argumentsJSON: "{}") != nil)
+        }
+    }
+
+    @Test func savedAndPausedImageryRequestsKeepTheirOfflineRoute() throws {
+        for (goal, tool) in [
+            ("Find my saved NAIP dataset", "catalog_library_query"),
+            ("Find my paused NAIP download", "catalog_transfer_get")
+        ] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+            #expect(names.contains(tool) && !names.contains("catalog_scene_get") && !names.contains("catalog_aerial_get"))
+            let survey = try #require(bridge.catalog.manifest.row(id: "catalog.aerial.get"))
+            #expect(bridge.turn.collaborationRefusal(row: survey, argumentsJSON: "{}") != nil)
         }
     }
 

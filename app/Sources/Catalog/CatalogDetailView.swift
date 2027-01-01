@@ -28,6 +28,9 @@ struct CatalogDetailView: View {
                                        stages: transfer.plan.stages.map(\.rawValue), datasetId: d.id, transferRecord: record)
                             .background(.regularMaterial, in: .rect(cornerRadius: 10))
                     }
+                    if d.providerId == "naip" {
+                        CatalogAerialReview(model: model, datasetID: d.id)
+                    }
                     if let boundary = d.boundary {
                         CatalogBoundaryControls(model: model, edition: boundary)
                     }

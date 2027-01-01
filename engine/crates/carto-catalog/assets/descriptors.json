@@ -7772,6 +7772,146 @@
       "pinned_assets": [],
       "feature_count": null,
       "unavailable": "Commercial use and redistribution require prior GADM permission. This build has no verified use basis. Choose gbOpen with credit."
+    },
+    {
+      "id": "naip.co-2021-60cm",
+      "provider_id": "naip",
+      "provider_name": "USDA National Agriculture Imagery Program",
+      "product": "co-2021-60cm",
+      "title": "NAIP · Colorado · 2021 · 60 cm",
+      "summary": "Two Boulder aerial survey tiles. Red, green, blue and near infrared. Northern tile wins the overlap. AWS Requester Pays on Add. No NAIP Plus or commercial substitutions.",
+      "geometry": {
+        "raster": {
+          "bands": 4
+        }
+      },
+      "coverage": {
+        "bounds": {
+          "west": -105.315151,
+          "south": 39.935538,
+          "east": -105.247426,
+          "north": 40.064468
+        }
+      },
+      "release": {
+        "id": "co-2021-60cm",
+        "date": null,
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Matched two USDA NAIP item IDs, acquisition dates and projected grids on Earth Search and Planetary Computer. Add pins each exact object revision."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public Domain with Attribution",
+        "url": "https://registry.opendata.aws/naip/",
+        "attribution": "USDA Farm Service Agency, NAIP 2021, Colorado. RGBIR COGs processed by Esri.",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Keep the source credit. This review covers only the identified USDA NAIP analytic tiles on AWS."
+        ],
+        "note": "The STAC collections use a proprietary placeholder. The AWS Open Data Registry gives product-specific terms. Review partner imagery separately."
+      },
+      "attribution_required": true,
+      "columns": [],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "60 cm native GSD · RGB + near infrared · NAD83 / UTM 13N",
+      "source_location": "s3://naip-analytic/co/2021/60cm/rgbir_cog",
+      "network": {
+        "destination_host": "naip-analytic.s3.us-west-2.amazonaws.com",
+        "sends": "Only a separately approved Add sends signed S3 requests for selected tile keys and byte ranges, revealing the area. AWS charges the named payer.",
+        "can_reveal_area": true
+      },
+      "credential": {
+        "api_key": {
+          "provider_profile": "naip-aws"
+        }
+      },
+      "feature_key": null,
+      "keywords": [
+        "aerial",
+        "air photo",
+        "naip",
+        "near infrared",
+        "NIR",
+        "Boulder",
+        "survey",
+        "2021"
+      ],
+      "estimate_basis": "Compressed window bytes depend on the selected area. Two overlapping survey footprints are recorded.",
+      "pinned_assets": [],
+      "feature_count": null,
+      "xyz": null
+    },
+    {
+      "id": "naip.co-2023-30cm",
+      "provider_id": "naip",
+      "provider_name": "USDA National Agriculture Imagery Program",
+      "product": "co-2023-30cm",
+      "title": "NAIP · Colorado · 2023 · 30 cm",
+      "summary": "Two Boulder aerial survey tiles. Red, green, blue and near infrared. Northern tile wins the overlap. AWS Requester Pays on Add. No NAIP Plus or commercial substitutions.",
+      "geometry": {
+        "raster": {
+          "bands": 4
+        }
+      },
+      "coverage": {
+        "bounds": {
+          "west": -105.316316,
+          "south": 39.934637,
+          "east": -105.246246,
+          "north": 40.065363
+        }
+      },
+      "release": {
+        "id": "co-2023-30cm",
+        "date": null,
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Matched two USDA NAIP item IDs, acquisition dates and projected grids on Earth Search and Planetary Computer. Add pins each exact object revision."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public Domain with Attribution",
+        "url": "https://registry.opendata.aws/naip/",
+        "attribution": "USDA Farm Service Agency, NAIP 2023, Colorado. RGBIR COGs processed by Esri.",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Keep the source credit. This review covers only the identified USDA NAIP analytic tiles on AWS."
+        ],
+        "note": "The STAC collections use a proprietary placeholder. The AWS Open Data Registry gives product-specific terms. Review partner imagery separately."
+      },
+      "attribution_required": true,
+      "columns": [],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "30 cm native GSD · RGB + near infrared · NAD83 / UTM 13N",
+      "source_location": "s3://naip-analytic/co/2023/30cm/rgbir_cog",
+      "network": {
+        "destination_host": "naip-analytic.s3.us-west-2.amazonaws.com",
+        "sends": "Only a separately approved Add sends signed S3 requests for selected tile keys and byte ranges, revealing the area. AWS charges the named payer.",
+        "can_reveal_area": true
+      },
+      "credential": {
+        "api_key": {
+          "provider_profile": "naip-aws"
+        }
+      },
+      "feature_key": null,
+      "keywords": [
+        "aerial",
+        "air photo",
+        "naip",
+        "near infrared",
+        "NIR",
+        "Boulder",
+        "survey",
+        "2023"
+      ],
+      "estimate_basis": "Compressed window bytes depend on the selected area. Two overlapping survey footprints are recorded.",
+      "pinned_assets": [],
+      "feature_count": null,
+      "xyz": null
     }
   ]
 }
