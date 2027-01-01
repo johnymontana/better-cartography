@@ -347,6 +347,14 @@ const EXCLUDED: &[(&str, &str)] = &[
         "#639 host-only canvas recovery receipt, revalidated for the newest frame; no model authority",
     ),
     (
+        "default_process_resources",
+        "#1540 host-only startup reads the default native cache and storage settings",
+    ),
+    (
+        "configure_process_resources",
+        "#1540 only the host may set process limits and private roots before engine startup",
+    ),
+    (
         "install_process_native_resources",
         "#639 host-only startup installs the shared resource coordinator before engines or canvases; not a model operation",
     ),
