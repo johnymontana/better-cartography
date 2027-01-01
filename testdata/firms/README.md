@@ -1,0 +1,7 @@
+# NOAA-20 near-real-time sample
+
+`noaa20.csv` contains the original header and all 15 rows in longitude 22.50–22.60 and latitude −28.60–−28.50 from the [public NASA FIRMS NOAA-20 global 24-hour CSV](https://firms.modaps.eosdis.nasa.gov/data/active_fire/viirs-noaa20-nrt/csv/J1_VIIRS_C2_Global_24h.csv), downloaded 2026-12-29. Credit NASA FIRMS, LANCE / EOSDIS, VIIRS NOAA-20 NRT. The original public file had 5,677,754 bytes and SHA-256 `48887bfc0a9f5f77ca74de53734a24c78358a63db5300ee63e136528d55116a7`. That URL rolls forward. Preserve this excerpt for reproducibility.
+
+The offline test uses the three-day product and a simulated retrieval at 2026-12-29T00:00:00Z. These are real regional rows filtered from the global feed. The recording does not demonstrate an authenticated Area API call. The public file has a satellite column and no instrument column. The Area API may also supply an explicit instrument and one-letter confidence values. Never use the fixture to infer current conditions.
+
+The Mac smoke build replaces FIRMS transport with an in-memory replay of `noaa20.csv` for this exact area and three-day window. A disposable map uses a private test profile. Add runs the normal parser and import job. After reopening without the profile, the test compares the complete saved feed to `delivery.json`, the parser test’s expected result. The smoke clock checks the recorded feed at 03:00 UTC, exactly three hours after retrieval, for both the inspector and export refusal. No NASA key or network connection is used.

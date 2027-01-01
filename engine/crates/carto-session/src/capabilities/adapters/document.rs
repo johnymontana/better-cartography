@@ -93,6 +93,11 @@ fn absolute_package(args: &mut Arguments, key: &str) -> Result<std::path::PathBu
     }
     Ok(path)
 }
+fn package_check(_: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
+    let report = Session::package_compatibility(&absolute_package(args, "path")?)?;
+    Ok(Reply::value(result_json(&report)?, "Package compatibility"))
+}
+
 fn open(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
     let path = absolute_package(args, "path")?;
     let replacement = Session::open_package(&path)?;
@@ -140,6 +145,7 @@ fn save(s: &mut Session, args: &mut Arguments) -> Result<Reply, SessionError> {
 }
 
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("document.package.check", package_check),
     ("document.package.open", open),
     ("document.package.save", save),
     ("document.project.open_blank", blank),
@@ -161,6 +167,18 @@ mod tests {
     use crate::capabilities::conformance::{self, assert_inspect_matches};
     use crate::capabilities::registry::result_json;
     use crate::invoke::{InvokeRequest, Outcome};
+
+    #[test]
+    fn package_compatibility_matches_session() {
+        let (mut s, dir, _) = conformance::session_with_layer();
+        let path = dir.path().join("inspect.bcarto");
+        s.save_package(&path).unwrap();
+        let direct = result_json(&crate::Session::package_compatibility(&path).unwrap()).unwrap();
+        assert_eq!(direct["stamp"], "consistent");
+        let args = json!({"path":path});
+        assert_inspect_matches(&mut s, "document.package.check", args.clone(), direct);
+        conformance::assert_reads_every_argument(&mut s, "document.package.check", args);
+    }
 
     #[test]
     fn package_lifecycle_adapters_revalidate_and_preserve_session_behavior() {
