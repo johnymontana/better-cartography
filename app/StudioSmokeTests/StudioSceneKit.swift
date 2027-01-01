@@ -18,7 +18,7 @@ extension StudioSmokeTests {
         let blank = MapDocument()
         defer { blank.close() }
         var previous: SceneTransferApproval?
-        var localModel: SceneBuildProduct?
+        var localModel: (digest: String, bounds: [Double])?
         let id = profile.profileId
         var invalid = SceneKitOptions.localOnly
         invalid.height = true
@@ -80,8 +80,17 @@ extension StudioSmokeTests {
             XCTAssertEqual(metadata["geographic"] != nil, geographic)
             XCTAssertEqual(report.files.first { $0.name == "manifest.json" }?.sha256, report.manifestSha256)
             let terrain = try XCTUnwrap(report.files.first { $0.name == "terrain.glb" })
-            if let localModel { XCTAssertEqual(terrain, localModel) }
-            localModel = terrain
+            let bounds = try cameraRelativeBounds(in: folder)
+            if let localModel {
+                // The registered kit uses the saved 3,005 m pivot. The local
+                // kit uses the first sample instead, without moving the view.
+                XCTAssertNotEqual(terrain.sha256, localModel.digest)
+                for (a, b) in zip(bounds, localModel.bounds) {
+                    XCTAssertEqual(a, b, accuracy: 0.001)
+                }
+            } else {
+                localModel = (terrain.sha256, bounds)
+            }
             let inspector = SceneKitModel(inspector: blank.engine)
             await inspector.verify(folder)?.value
             XCTAssertEqual(inspector.report, report, inspector.error ?? "Kit inspection mismatch")
@@ -94,6 +103,24 @@ extension StudioSmokeTests {
             XCTAssertEqual(engine.revision(), revision)
         }
         XCTAssertFalse(blank.isDocumentEdited)
+    }
+
+    private func cameraRelativeBounds(in folder: URL) throws -> [Double] {
+        let camera = try Data(contentsOf: folder.appending(path: "camera.json"))
+        let pose = try XCTUnwrap(try JSONSerialization.jsonObject(with: camera) as? [String: Any])
+        let target = try XCTUnwrap(pose["target_xyz_m"] as? [Double])
+        let glb = try Data(contentsOf: folder.appending(path: "terrain.glb"), options: .mappedIfSafe)
+        guard glb.count >= 20 else { throw CocoaError(.fileReadCorruptFile) }
+        let length = glb.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 12, as: UInt32.self)) }
+        guard Int(length) <= glb.count - 20 else { throw CocoaError(.fileReadCorruptFile) }
+        let header = try JSONSerialization.jsonObject(with: glb[20..<(20 + Int(length))])
+        let root = try XCTUnwrap(header as? [String: Any])
+        let position = try XCTUnwrap((root["accessors"] as? [[String: Any]])?.first)
+        return try ["min", "max"].flatMap { key -> [Double] in
+            let point = try XCTUnwrap(position[key] as? [Double])
+            guard target.count == 3, point.count == 3 else { throw CocoaError(.fileReadCorruptFile) }
+            return zip(point, target).map { $0 - $1 }
+        }
     }
 
     @MainActor
