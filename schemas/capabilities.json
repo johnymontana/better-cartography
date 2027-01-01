@@ -24630,6 +24630,78 @@
       }
     },
     {
+      "id": "page.required_names.get",
+      "version": 1,
+      "domain": "page",
+      "kind": "inspect",
+      "summary": "Check a short list of names or stable label IDs against the offline proof of one frame at the expected revision. Placement boxes do not certify readability.",
+      "arguments": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Page UUID from page.tree.list."
+        },
+        {
+          "name": "art_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Map frame UUID on that page."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Reject a proof if this document revision changed."
+        },
+        {
+          "name": "names",
+          "type": "array",
+          "of": {
+            "type": "string"
+          },
+          "unit": "none",
+          "required": true,
+          "doc": "1–12 exact display names (case insensitive) or id:layerUUID:feature:rule:symbol, each 1–128 characters."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Page, frame, revision, size in points, opacity, evidence availability, page warning count, unplaced and clipped totals, and names in request order with counts and up to three matches (ID, source, decision, pin, opacity and frame-local bounds)."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1461",
+      "tests": [
+        "required_names_checks_identity_limits_and_revision_without_edits",
+        "proof_finds_required_names_beyond_both_diagnostic_limits"
+      ],
+      "bindings": {
+        "session": [
+          "Session.required_names"
+        ],
+        "ffi": [
+          "Engine.invoke"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "AgentChatModel"
+        ]
+      }
+    },
+    {
       "id": "page.scale_bar.add",
       "version": 1,
       "domain": "page",

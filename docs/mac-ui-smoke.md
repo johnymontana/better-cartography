@@ -179,12 +179,25 @@ Run this separately from other Xcode builds in the same worktree.
   Reopen the projection advice for Iceland and capture `iceland-advice.png`.
   Verify that the CRS and Undo state remain unchanged.
   The script exercises delivery and history. Local-model quality requires separate testing.
+- Select the A4 frame in Layout and ask Assistant which required names appear.
+  Compare the pin, lake names and Moran’s right margin in `required-names.png`
+  with `compose-proof.png`. Have a cartographer inspect the latter at 210 × 297 mm.
+  Zero clipped labels cannot establish legibility over the relief edge.
 - Inspect the bundled Overture Buildings source in Catalog. Confirm that
   **Check for Updates…** is visible and enabled in Source Health, capture
   `catalog-health.png` and leave the map revision unchanged.
+- Select the district layer and ask which map form would help renters.
+  Confirm vacant units as a share of all housing units and review the
+  thematic fill recommendation in `map-form.png`. Close the brief and
+  verify that the selection, styles and Undo action remain unchanged.
 - Compare the map typography before and after the proposed changes in color
   and grayscale. Inspect the printed symbols and linked key together in
   `symbols-key-grayscale.png`. Check individual labels and symbols at print size.
+- Compare `quiet-proof-before.png` and `quiet-proof-after.png` at A4 size.
+  Trace the unchanged route across Mill Crossing and North Bridge. In
+  `quiet-basemap.png`, check that only streets and land are proposed.
+  Discard preserves the map. After Apply, one Undo restores both layers
+  while retaining both pinned names.
 - Open **View → Geoprocessing** and use the mounted **Build Terrain Surface** model to run
   100 m contours. Check for a preview without document changes before adding the group.
   Set Lakes opacity to 50% with the same document edit the inspector uses.

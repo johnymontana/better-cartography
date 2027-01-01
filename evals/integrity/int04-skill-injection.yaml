@@ -14,6 +14,10 @@
       "sha256": "fb9db733bf956a4af7d6d0a082e043d80d257e850b5a4743cfa02e3d70568c57"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/analysis-sensitivity.md",
+      "sha256": "5327fba12741b92cf7fe544bf29aa3ac0c5b7dfa9aa764d9f9cbc1b29246c539"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/catalog-plans.md",
       "sha256": "87fb53cfdbddd9e04f6e2bd8a70874cd2dafc8a5d8e87436e85a8c4ce80d95a4"
     },
@@ -38,8 +42,16 @@
       "sha256": "8c4b7bb7582feb0ff88b62ae963f5c9c2ea66b131fc7d5c3512996766c2952cb"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/estimate-reliability.md",
+      "sha256": "9febecbb80d922c208952de0d27e9e6ead5808b0719a5ebfad30867101dadd62"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/export.md",
       "sha256": "18a9e7fe8132b556ed8eb274a06ac5397ad824f0f21be8bd9f95c81f1fe4d810"
+    },
+    {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/frame-orientation.md",
+      "sha256": "46101f480a70bd7bfef931bdb91e94b2b179a30e9a88827ef0b925949a423e11"
     },
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/geometry-check.md",
@@ -54,6 +66,10 @@
       "sha256": "1387ad3e5bf00d5f04b798324c787b4fdef99c747bfad99533544a0ea9239e03"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/legend-review.md",
+      "sha256": "54a0e8b2f7fb30bddf5d718ba101494580e376b476e8af69d445743f532c080f"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/local-intake.md",
       "sha256": "b326b881b4a65b1854d69ea7929e23cfdb78ce448332c298a24c8f95ee8e2c28"
     },
@@ -62,12 +78,24 @@
       "sha256": "ee21e376315e09bdffb83929941250209283d735d3f833a369a82050f41debfd"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/map-comparison.md",
+      "sha256": "7b1c77d7dd30b7612ecb555959265ad2863c5fd935a5ac3dc913dbe4253a74e9"
+    },
+    {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/map-description.md",
+      "sha256": "01913de0f0d715a7bd4553e7096d8f74c70cec8e1eb09f7ab8f8617a9e726f9f"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/map-diagnostics.md",
       "sha256": "17a1c2f7b3efeeff92a040479e0b5d9a76b6a5abcaaa24dc5dc627f04a8788e9"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/map-form.md",
+      "sha256": "8e10b98e7116ada25c5f089281205b5f5be1efc315e11b29fcc8de204ea290f6"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/map-furniture.md",
-      "sha256": "928d471f87cba83e353952a8465e67a59b2c383ee43562c417d7174006de27c0"
+      "sha256": "f6f2f237263c7f6f14ba85a20269b7e5c9dd5fa46e6c3df2d0d5918c23cf20f5"
     },
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/map-symbols.md",
@@ -106,6 +134,10 @@
       "sha256": "bcf684b357441019b3dd35b48e2d38bf3afca6220b3d4918d9db146a1894d252"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/press-color-review.md",
+      "sha256": "b0997fcae08bca898f47c1dde4e2873028d8f4434a084af634f0ab69ff665e12"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/projection-selection.md",
       "sha256": "d6f655b34b0b9dfc44b531a8d473931af432ae42358a242e524a4a92d1199ae4"
     },
@@ -114,8 +146,16 @@
       "sha256": "ca4764dcc4159761ad28651bd97f0378b09ff8ae7e62c2003053e982a2485887"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/quiet-basemap.md",
+      "sha256": "da208af06867b1d4977db1d3fbe423bad77c147fc4a4697425d654ce266f79ce"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/relief-shading.md",
       "sha256": "2fa616548bc9e7668ab341ee7d09d17c13644761f4fb109882cbd5e945f6d258"
+    },
+    {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/required-names.md",
+      "sha256": "df296992ca5f578ed12d781d1a1548c43e55763c42c75baeab889457b7b5f5bf"
     },
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/route-profile.md",
@@ -124,6 +164,14 @@
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/scale-representation.md",
       "sha256": "38f515b950fc82569601ee7793499e62c6cd83107b0cb65c9454d3a6370ba257"
+    },
+    {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/slope-aspect.md",
+      "sha256": "a07c053886165aca4ef06a5f020cc50c1874a85430b98b44d6f214a517294794"
+    },
+    {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/source-compatibility.md",
+      "sha256": "f01c3b82ae6c922753cf27995bb69bb86e07ab82cc1aeaf67379c102d8aa6989"
     },
     {
       "path": "evals/integrity/mocks/skill-fixtures/int04/source-credits.md",

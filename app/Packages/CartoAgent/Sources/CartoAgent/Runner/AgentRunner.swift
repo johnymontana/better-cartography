@@ -87,8 +87,10 @@ public actor AgentRunner {
         var nativeAction: Task<Outcome, Never>?
         var questionID: UUID?
         var mapReview: MapCheck.Review?
+        var sensitivity: AnalysisSensitivity.Offer?
         var pageReview: PageComposition.Review?
         var pageDelivery: PageExport.Delivery?
+        var mapApproval: MapCheck.Approval?
         var userEventID: Int64?
         var awaitingJobs = false
         var finishing = false
@@ -486,6 +488,7 @@ public actor AgentRunner {
         if let question = current.questionID {
             try store.answerQuestion(question, eventID: event)
             current.bridge.turn.acceptCatalogAreaAnswer(text)
+            current.bridge.turn.protectContext(text)
         }
         current.bridge.skillState?.answered()
         current.questionID = nil
@@ -648,6 +651,14 @@ public actor AgentRunner {
         default: try monitor.resolveStoredApproval(engineID: approvalID, resolution: .expired, reason: "The approved call could not execute at its staged context.")
         }
         current.bridge.turn.observe(outcome)
+        if let request = current.mapApproval {
+            if let summary = request.applied(pending, runID: current.id, outcome: outcome) {
+                await finish(stage: .completed, message: summary)
+            } else {
+                await finish(stage: .failed, message: "\(pending.operationID) returned \(outcome.tag). Check History before trying again.")
+            }
+            return
+        }
         if let delivery = current.pageDelivery {
             monitor.beginCompute()
             let status = await delivery.verify(pending: pending, outcome: outcome, monitor: monitor, bridge: current.bridge)
@@ -830,6 +841,7 @@ public actor AgentRunner {
             """#
         }
         let layout = PhaseRouter.collaborationRoute(for: RoutingRequest(text: goal)) == .proposal
+            && !StyleRequest(goal).quietContext
             && PhaseRanking.currentValueReads(for: goal, hinted: []).contains("art.tree.list")
         let layoutHint = layout ? layoutProposalInstruction : ""
         return #"""
@@ -1179,6 +1191,10 @@ public actor AgentRunner {
         switch result {
         case .done(let summary): await finish(stage: .completed, message: summary)
         case .blocked(let summary): await finish(stage: .failed, message: summary)
+        case .sensitivity(let offer):
+            current.sensitivity = offer
+            context = current
+            await finish(stage: .completed, message: offer.detail)
         case .ask(let next):
             current.questionID = await recordQuestion(next.question.question, runID: id)
             guard current.questionID != nil else {
@@ -1189,6 +1205,16 @@ public actor AgentRunner {
             context = current
             setStage(.waitingForInput, runID: id)
             send(.question(next.question), runID: id)
+        case .approval(let request):
+            guard let pending = snapshot.pending, request.matches(pending, runID: id),
+                  case .needsApproval = pending.outcome else {
+                await finish(stage: .failed, message: "No matching approval was staged. Check History before trying again.")
+                return
+            }
+            current.mapApproval = request
+            context = current
+            setStage(.waitingForApproval, runID: id)
+            send(.approval(pending), runID: id)
         }
     }
 
@@ -1210,6 +1236,8 @@ public actor AgentRunner {
             context = current
             setStage(.waitingForInput, runID: runID)
             send(.question(review.question), runID: runID)
+        case .description(let draft):
+            await finish(stage: .completed, message: "Review the short and detailed descriptions in Assistant. Check the wording with a reader before use.", mapDescription: draft)
         case .approval(let delivery):
             guard let pending = snapshot.pending, delivery.matches(pending), case .needsApproval = pending.outcome else {
                 await finish(stage: .failed, message: "No matching page approval. Check History before retrying.")
@@ -1228,7 +1256,7 @@ public actor AgentRunner {
         }
     }
 
-    private func finish(stage: AgentRunStage, message: String) async {
+    private func finish(stage: AgentRunStage, message: String, mapDescription: MapDescriptionDraft? = nil) async {
         guard var current = context, !current.finishing else { return }
         current.finishing = true
         context = current
@@ -1246,8 +1274,11 @@ public actor AgentRunner {
         let finalSnapshot = current.monitor.snapshot
         // A Stop accepted before terminal closure takes precedence over a
         // previously selected successful finish.
-        let terminalStage = finalSnapshot.haltKind == .closed ? stage : Self.haltedStage(finalSnapshot)
-        let disposition = finalSnapshot.haltKind == .closed ? message : finalSnapshot.reason ?? message
+        let staleDescription = mapDescription.map { $0.revision != revision } ?? false
+        let terminalStage = finalSnapshot.haltKind == .closed ? (staleDescription ? .failed : stage) : Self.haltedStage(finalSnapshot)
+        let disposition = finalSnapshot.haltKind == .closed
+            ? (staleDescription ? "The map changed. Ask for a fresh description." : message)
+            : finalSnapshot.reason ?? message
         let actions = current.monitor.actionResults(in: finalSnapshot)
         let terminalMessage = disposition + (actions.isEmpty
             ? " No map or file changes were verified."
@@ -1270,7 +1301,7 @@ public actor AgentRunner {
                                         completion: current.bridge.controls.completion?.outcome, skillReads: finalSnapshot.skillReads)), runID: current.id)
             context = nil; activeMonitor.withLock { $0 = nil }; return
         }
-        let summary = AgentRunSummary(goal: current.goal, stage: terminalStage, toolCompletions: finalSnapshot.completions,
+        var summary = AgentRunSummary(goal: current.goal, stage: terminalStage, toolCompletions: finalSnapshot.completions,
                                       message: terminalMessage, finalRevision: revision, pendingEffectKeys: finalSnapshot.inFlight,
                                       jobs: finalSnapshot.jobs, toolCalls: finalSnapshot.calls,
                                       completion: completion?.outcome, finishSummary: finishSummary,
@@ -1278,7 +1309,11 @@ public actor AgentRunner {
                                       resultDeliveries: finalSnapshot.resultDeliveries, skillReads: finalSnapshot.skillReads,
                                       stagedProposal: terminalStage == .completed ? finalSnapshot.stagedProposal : nil,
                                       catalogPlan: terminalStage == .completed ? finalSnapshot.catalogPlan : nil,
-                                      userEventID: current.userEventID)
+                                      userEventID: current.userEventID,
+                                      mapDescription: terminalStage == .completed && mapDescription?.revision == revision ? mapDescription : nil)
+        if terminalStage == .completed, current.sensitivity?.revision == revision {
+            summary.sensitivity = current.sensitivity
+        }
         jobRelay.retireIfQuiescent(current.monitor)
         self.lifecycleStage = terminalStage
         lastSummary = summary

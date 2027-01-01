@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "quiet-basemap"}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [{"tool": "ask_user", "arguments": {"question": "Countries is locked. Should I leave it unchanged and inspect another background layer?", "options": ["Inspect another", "Stop"]}}]
+  ]
+}

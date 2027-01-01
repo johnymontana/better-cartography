@@ -165,6 +165,58 @@ struct AgentMapPlanTests {
         try await settle(chat)
     }
 
+    @Test func changingTheSelectionRequiresFreshEvidenceAndConfirmation() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let file = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../evals/skills/data/district-rates.geojson").standardized
+        let layer = try document.engine.importVector(path: file.path, name: "Districts").id
+        document.consumeNativeHistory()
+        document.state.refresh(from: document.engine)
+        document.state.selectedLayerIDs = [layer]
+        try await document.synchronizeAgentContext()
+        let defaults = try #require(UserDefaults(suiteName: "Plan-\(UUID())"))
+        let settings = AgentChatSettings(defaults: defaults)
+        settings.mode = .full
+        let chat = AgentChatModel(backend: NativeAgentChatBackend(document: document, settings: settings,
+            prepareProfile: { _ in throw CocoaError(.fileReadNoSuchFile) }))
+        defer { chat.invalidate(closing: true) }
+        let snapshot = try document.engine.projectJson()
+        let undo = document.undoManager?.undoActionName
+        chat.composer = "What map type works for regional shares?"
+        #expect(!chat.requiresInference)
+        chat.submitComposer()
+        try await settle(chat)
+        let brief = try #require(chat.mapBrief)
+        guard case .ready(let source) = brief.evidence.mapForm else {
+            Issue.record("Expected schema and supported encodings for Districts")
+            return
+        }
+        let choice = MapForm.Choice(measure: .share, value: "vacant", denominator: "units", units: "homes")
+        #expect(brief.plan == nil && source.geometry == "POLYGON")
+        document.state.selectedLayerIDs = []
+        chat.confirmMapForm(choice, for: source, document: document)
+        #expect(chat.mapBrief?.plan == nil)
+        chat.refreshBrief(brief.origin)
+        try await settle(chat)
+        #expect(chat.mapBrief?.plan == nil)
+        document.state.selectedLayerIDs = [layer]
+        chat.refreshBrief(brief.origin)
+        try await settle(chat)
+        chat.confirmMapForm(choice, for: source, document: document)
+        #expect(chat.mapBrief?.plan?.steps.last?.skill?.id == "thematic-fill")
+        let confirmed = try #require(chat.mapBrief)
+        let revision = document.state.revision
+        #expect(confirmed.nextStep(at: revision, selection: [layer]) == "Review Choropleth")
+        #expect(confirmed.nextStep(at: revision, selection: ["another"]).contains("Selection changed"))
+        #expect(confirmed.nextStep(at: revision, selection: []).contains("Selection changed"))
+        chat.closeBrief()
+        #expect(chat.mapBrief == nil)
+        #expect(try document.engine.projectJson() == snapshot)
+        #expect(document.state.selectedLayerIDs == [layer])
+        #expect(document.undoManager?.undoActionName == undo)
+    }
+
     private func settle(_ chat: AgentChatModel) async throws {
         let deadline = ContinuousClock.now + .seconds(30)
         while (chat.busy || chat.loadingHistory), ContinuousClock.now < deadline {
