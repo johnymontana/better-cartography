@@ -162,7 +162,7 @@ fn config() -> Result<duckdb::Config, DataError> {
         Some(resources) => resources.config()?,
         None => crate::runtime::unbundled_config()?,
     };
-    Ok(config.with("storage_compatibility_version", STORAGE_VERSION)?)
+    crate::runtime::work_config(config.with("storage_compatibility_version", STORAGE_VERSION)?)
 }
 
 /// Databases opened so far in this process, for [`Database::id`].
