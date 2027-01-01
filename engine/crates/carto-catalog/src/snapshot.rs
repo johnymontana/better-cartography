@@ -230,6 +230,16 @@ impl SourceSnapshot {
         .flatten()
         .map(str::trim)
         .find(|text| !text.is_empty())
-        .map(str::to_owned)
+        .map(|credit| {
+            // Print the layer edition actually acquired. A later catalog
+            // update cannot rewrite a saved layer's export credit.
+            if self.provider_id == crate::NATURAL_EARTH_PROVIDER_ID
+                && let Some(detail) = self.delivered_detail.as_deref()
+                && let Some(detail) = detail.strip_prefix("Natural Earth ")
+            {
+                return format!("{credit} · {detail}");
+            }
+            credit.to_owned()
+        })
     }
 }

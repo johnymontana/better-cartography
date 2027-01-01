@@ -9900,6 +9900,107 @@
       }
     },
     {
+      "id": "catalog.gebco.describe",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Which depths here are measured? Count native GEBCO source categories and edition for exactly one selected layer, offline. Unknown without matching evidence. Never infer safe navigation, water or shoreline from elevation.",
+      "arguments": [],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/GebcoEvidence"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#357",
+      "tests": [
+        "catalog_gebco_inspection_uses_selection_and_export_is_host_only",
+        "gebco_refuses_mismatched_or_absent_source_types_and_redacts_evidence",
+        "catalog_gebco_ffi_and_export",
+        "catalog_gebco_cli_and_export"
+      ],
+      "bindings": {
+        "session": [
+          "Session.gebco_evidence",
+          "Session.selected_gebco_evidence"
+        ],
+        "ffi": [
+          "Engine.catalog_gebco_evidence"
+        ],
+        "cli": [
+          "catalog gebco-evidence"
+        ],
+        "native": [
+          "LayerSourceSection"
+        ]
+      }
+    },
+    {
+      "id": "catalog.gebco.export",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "action",
+      "summary": "Copy the selected native elevation window and its optional categorical band to a new local GeoTIFF. Only the user chooses the destination.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "A new local GeoTIFF path."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Successful creation of the numeric GeoTIFF."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#357",
+      "tests": [
+        "catalog_gebco_inspection_uses_selection_and_export_is_host_only",
+        "gebco_preserves_native_signed_cells_types_and_credits_after_reopen",
+        "catalog_gebco_ffi_and_export",
+        "catalog_gebco_cli_and_export"
+      ],
+      "bindings": {
+        "session": [
+          "Session.export_gebco"
+        ],
+        "ffi": [
+          "Engine.catalog_export_gebco"
+        ],
+        "cli": [
+          "catalog export-gebco"
+        ],
+        "native": [
+          "LayerSourceSection"
+        ]
+      }
+    },
+    {
       "id": "catalog.library.query",
       "version": 1,
       "domain": "catalog",
@@ -10024,10 +10125,12 @@
       "bindings": {
         "session": [
           "Session.catalog_library_edit",
+          "Session.catalog_register_selection",
           "Session.catalog_folder_bookmark"
         ],
         "ffi": [
           "Engine.catalog_library_edit",
+          "Engine.catalog_accept_inspection",
           "Engine.catalog_folder_bookmark",
           "PreparedPackageContents.catalog_folder_bookmarks"
         ],
@@ -10084,6 +10187,54 @@
         ],
         "native": [
           "CatalogLookoutInventorySection"
+        ]
+      }
+    },
+    {
+      "id": "catalog.natural_earth.get",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Compare Natural Earth scales and per-layer editions for intended ground and print widths. Explain unavailable variants without changing the boundary viewpoint. Offline, no job or change.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "catalog.schema.json#/$defs/NaturalEarthRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Theme, ground_width_km and print_width_mm. Optional scale_millions is 110, 50 or 10. For countries require explicit boundary de_facto, iso or united_kingdom."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/NaturalEarthComparison"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1148",
+      "tests": [
+        "catalog_natural_earth_policy_and_shared_fixtures",
+        "catalog_ffi_natural_earth_round_trips",
+        "catalog_cli_natural_earth_round_trips"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_natural_earth_compare"
+        ],
+        "ffi": [
+          "Engine.catalog_natural_earth_compare"
+        ],
+        "cli": [
+          "catalog natural-earth"
+        ],
+        "native": [
+          "CatalogNaturalEarthView"
         ]
       }
     },
@@ -10986,6 +11137,70 @@
         ],
         "cli": [
           "catalog service describe"
+        ],
+        "native": [
+          "CatalogServiceSheet"
+        ]
+      }
+    },
+    {
+      "id": "catalog.service_url.list",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Add Source lists uninspected collections after explicit contact approval. Inspect one collection separately. No registration, storage or map change. The host owns the address, results and every selection.",
+      "arguments": [
+        {
+          "name": "url",
+          "type": "url",
+          "unit": "none",
+          "required": true,
+          "doc": "The user-reviewed service address."
+        },
+        {
+          "name": "collection",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "One identifier from the listing."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/ServiceInspection"
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "network",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1146",
+      "tests": [
+        "intake_lists_forty_and_only_registers_collection_31_after_review",
+        "intake_refuses_secrets_and_does_not_follow_foreign_or_arbitrary_links",
+        "intake_wfs_lists_types_before_any_schema_request",
+        "intake_is_host_only_and_sends_nothing_from_assistant",
+        "catalog_cli_service_describe_and_add_on_loopback",
+        "catalog_ffi_describes_a_service_off_lock"
+      ],
+      "bindings": {
+        "session": [
+          "inspect_service",
+          "Session.catalog_inspection_duplicates"
+        ],
+        "ffi": [
+          "Engine.catalog_inspect_service",
+          "Engine.catalog_inspection_duplicates",
+          "CatalogInspection.report_json",
+          "ServiceDescribeControl.cancel"
+        ],
+        "cli": [
+          "catalog service inspect"
         ],
         "native": [
           "CatalogServiceSheet"

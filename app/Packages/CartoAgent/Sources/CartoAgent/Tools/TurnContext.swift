@@ -82,6 +82,8 @@ public final class TurnContext: Sendable {
         var catalogLookouts = false
         var catalogHealth = false
         var catalogTransfer = false
+        var naturalEarthGoal: String?
+        var catalogGebco = false
         var catalogLibrary = false
         var catalogSurvey = false
         var catalogTerrain = false
@@ -110,8 +112,10 @@ public final class TurnContext: Sendable {
     /// proposal, and it never adds data. Only the trusted host goal sets this
     /// latch (`requireRoute(forGoal:ranking:)`); model-authored `switch_phase`
     /// text goes through `requireProposal` alone and cannot set it.
+    var catalogNaturalEarth: Bool { state.withLock { $0.naturalEarthGoal != nil } }
     var catalogLibrary: Bool { state.withLock { $0.catalogLibrary } }
     var catalogLookouts: Bool { state.withLock { $0.catalogLookouts } }
+    var catalogGebco: Bool { state.withLock { $0.catalogGebco } }
     var catalogHealth: Bool { state.withLock { $0.catalogHealth } }
     var catalogTerrain: Bool { state.withLock { $0.catalogTerrain } }
     var catalogTransfer: Bool { state.withLock { $0.catalogTransfer } }
@@ -119,14 +123,19 @@ public final class TurnContext: Sendable {
 
     func requireCatalogPlan(forGoal request: RoutingRequest, ranking: PhaseRanking) {
         guard PhaseRouter.isCatalogDataRequest(request), ranking.catalog.manifest.row(id: "catalog.proposal.get") != nil else { return }
-        let words = PhaseRouter.catalogRequestText(request).split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        let lower = PhaseRouter.catalogRequestText(request)
+        let words = lower.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        let naturalEarth = lower.contains("natural earth") || words.contains("world") || words.contains("global")
+            || lower.range(of: #"\b(10|50|110)m\b"#, options: .regularExpression) != nil
         let asksForHealth = words.contains { ["availability", "available", "retired", "health", "registry"].contains($0) }
         let asksForLookouts = words.contains { ["gnis", "lookout", "lookouts"].contains($0) }
         state.withLock {
             if !$0.proposalRequired {
                 $0.catalogPlanRequired = true
+                if naturalEarth, $0.naturalEarthGoal == nil { $0.naturalEarthGoal = request.text }
                 $0.catalogNamedArea = $0.catalogNamedArea || PhaseRouter.needsCatalogAreaReview(request)
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
+                $0.catalogGebco = $0.catalogGebco || PhaseRouter.asksForGebcoEvidence(words)
                 $0.catalogHealth = $0.catalogHealth || asksForHealth
                 $0.catalogTerrain = $0.catalogTerrain || PhaseRouter.asksForTerrain(words)
                 $0.catalogBareEarth = $0.catalogBareEarth || PhaseRouter.asksForBareEarth(words)
@@ -360,11 +369,18 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "workflow.review_required", scope: row.id,
                 diagnostic: "Choose the local file and confirm the import in native review.")
         }
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain, gebco: catalogGebco, naturalEarth: catalogNaturalEarth).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             return .denied(reasonCode: "catalog.plan_only", scope: row.id,
-                diagnostic: "This request can only inspect the catalog. The user adds data in Catalog.")
+                diagnostic: catalogGebco ? "Read the selected layer with catalog.gebco.describe only. No new data or export is needed." : "This request can only inspect the catalog. The user adds data in Catalog.")
+        }
+        // An inspection cannot silently reword a requested scale or
+        // boundary viewpoint before opening a proposal for review.
+        if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.naturalEarthGoal }),
+           (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal {
+            return .denied(reasonCode: "catalog.preserve_request", scope: row.id,
+                           diagnostic: "Propose the original Natural Earth request verbatim. Keep its scale and viewpoint.")
         }
         if row.id == "catalog.terrain.get", state.withLock({ $0.catalogBareEarth }) {
             struct Request: Decodable { let bare_earth: Bool }
