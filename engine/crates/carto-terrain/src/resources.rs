@@ -128,6 +128,8 @@ static ADMISSION: OnceLock<Arc<dyn NativeResourceAdmission>> = OnceLock::new();
 /// Called before an engine or Metal renderer starts. Installation must precede
 /// both; the CLI with no hook retains its existing native budget behavior.
 pub fn mark_native_runtime_started() {
+    // Capture desktop defaults if the host omitted startup configuration.
+    crate::process_resources();
     if STARTED.load(Ordering::Acquire) {
         return;
     }
