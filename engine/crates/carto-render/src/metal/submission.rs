@@ -145,7 +145,7 @@ fn estimate(
         1
     };
     let full = plus(base, times(surface, preferred)?)?;
-    if images > 0 && max_samples > 1 && full > SUBMISSION_ALLOWANCE / 2 {
+    if images > 0 && max_samples > 1 && full > budget().limit / 2 {
         Ok((plus(base, surface)?, true, 1))
     } else {
         Ok((full, images != 0, max_samples))
