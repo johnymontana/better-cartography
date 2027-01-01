@@ -33,25 +33,28 @@ extension Journey {
             _ = try invoke("style.thematic.apply", .object(["layer_id": .string(layer.id), "review": review]))
             return layer.id
         }
-        let earlier = try add(2010, cuts: [10, 20]), later = try add(2020, cuts: [12, 24])
-        _ = try engine.setCrs(crs: "EPSG:3857")
-        let page = try JSONValue.parse(engine.pageAdd(specJson: #"{"name":"District comparison","size_pt":[700,408]}"#))
-        let pageID = try XCTUnwrap(page["id"]?.stringValue)
-        for (year, hidden, x) in [(2010, later, 30), (2020, earlier, 370)] {
-            let frame = try JSONValue.parse(engine.artAddFrame(pageId: pageID,
-                specJson: #"{"name":"Vacancy \#(year)","at_pt":[\#(x),22],"size_pt":[300,200],"center":[0,0],"scale_denominator":3600000}"#))
-            let id = try XCTUnwrap(frame["node"]?["id"]?.stringValue)
-            _ = try engine.artFrameOverrideSet(artId: id, layerId: hidden, overrideJson: #"{"visible":false}"#)
-            _ = try engine.pageLegendAdd(pageId: pageID, specJson:
-                #"{"name":"Key \#(year)","frame":"\#(id)","at_pt":[\#(x),236],"heading":"Vacancy in \#(year) (%)","entries_policy":"visible_in_frame","font":{"family":"Helvetica","size_pt":12}}"#)
-            // District 002 occupies the centre of the southern row in both
-            // fixtures. Mark the identical observation at the same page point.
-            _ = try engine.artAddText(pageId: pageID,
-                specJson: #"{"at_pt":[\#(x + 123),169],"content":"002 · 10%","font":{"family":"Helvetica","size_pt":11}}"#)
+        // Open the group before the first write. Starting it after setup
+        // can drain the pending receipts before Undo registration is ready.
+        let (earlier, later, pageID) = try nativeEdit(document) {
+            let earlier = try add(2010, cuts: [10, 20]), later = try add(2020, cuts: [12, 24])
+            _ = try engine.setCrs(crs: "EPSG:3857")
+            let page = try JSONValue.parse(engine.pageAdd(specJson: #"{"name":"District comparison","size_pt":[700,408]}"#))
+            let pageID = try XCTUnwrap(page["id"]?.stringValue)
+            for (year, hidden, x) in [(2010, later, 30), (2020, earlier, 370)] {
+                let frame = try JSONValue.parse(engine.artAddFrame(pageId: pageID,
+                    specJson: #"{"name":"Vacancy \#(year)","at_pt":[\#(x),22],"size_pt":[300,200],"center":[0,0],"scale_denominator":3600000}"#))
+                let id = try XCTUnwrap(frame["node"]?["id"]?.stringValue)
+                _ = try engine.artFrameOverrideSet(artId: id, layerId: hidden, overrideJson: #"{"visible":false}"#)
+                _ = try engine.pageLegendAdd(pageId: pageID, specJson:
+                    #"{"name":"Key \#(year)","frame":"\#(id)","at_pt":[\#(x),236],"heading":"Vacancy in \#(year) (%)","entries_policy":"visible_in_frame","font":{"family":"Helvetica","size_pt":12}}"#)
+                // District 002 occupies the centre of the southern row in both
+                // fixtures. Mark the identical observation at the same page point.
+                _ = try engine.artAddText(pageId: pageID,
+                    specJson: #"{"at_pt":[\#(x + 123),169],"content":"002 · 10%","font":{"family":"Helvetica","size_pt":11}}"#)
+            }
+            document.consumeNativeHistory()
+            return (earlier, later, pageID)
         }
-        // Adopting the setup registers Undo. Close that group before the
-        // assistant's approved change needs the history admission.
-        try nativeEdit(document) { document.consumeNativeHistory() }
         document.state.refresh(from: engine)
         let original = try engine.projectJson(), revision = engine.revision()
         let earlierStyle = try engine.getStyle(layerId: earlier), laterStyle = try engine.getStyle(layerId: later)
