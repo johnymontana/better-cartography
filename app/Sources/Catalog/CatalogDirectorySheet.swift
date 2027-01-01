@@ -6,12 +6,19 @@ import SwiftUI
 enum PublicPortal: String, Codable, Sendable, CaseIterable {
     case canada, arcgis
     case earthSearch = "earth_search"
+    case ogcRecords = "ogc_records"
+    case dcat
+
+    static let catalogs: [PublicPortal] = [.canada, .arcgis, .earthSearch]
+    static let feeds: [PublicPortal] = [.ogcRecords, .dcat]
 
     var name: String {
         switch self {
         case .canada: "Canada · CKAN"
         case .arcgis: "ArcGIS Online"
         case .earthSearch: "Earth Search · STAC"
+        case .ogcRecords: "OGC API Records · Dutch sample"
+        case .dcat: "DCAT · Ireland"
         }
     }
 
@@ -20,6 +27,8 @@ enum PublicPortal: String, Codable, Sendable, CaseIterable {
         case .canada: "open.canada.ca"
         case .arcgis: "www.arcgis.com"
         case .earthSearch: "earth-search.aws.element84.com"
+        case .ogcRecords: "demo.pygeoapi.io"
+        case .dcat: "data.gov.ie"
         }
     }
 }
@@ -37,12 +46,35 @@ struct CatalogDirectoryPage: Decodable, Sendable {
         let kind: String
         let hosts: [String]
         var saved: Bool
+        let publisherId: String?
+        let terms: String?
+        let access: String?
+
+        var actionTitle: String {
+            switch kind {
+            case "file": "Inspect download"
+            case "service": "Inspect data service"
+            default: "Inspect metadata"
+            }
+        }
+
+        var accessNote: String {
+            switch access {
+            case "external_review": "External host. Review this destination and its terms separately before contact."
+            case "unsupported": "Unsupported format. You can save the metadata for review."
+            case "unverified": "No verified destination. Review the publisher’s source."
+            default: "Metadata only. Review the publisher’s terms and destination separately before contact."
+            }
+        }
     }
     struct Record: Decodable, Sendable, Identifiable {
         let id: String
         let publisherId: String
         let publisher: String
         let title: String
+        let titles: [String: String]?
+        let languages: [String]?
+        let description: String?
         let edition: String
         let terms: String
         let stale: Bool
@@ -64,7 +96,17 @@ struct CatalogDirectoryPage: Decodable, Sendable {
 @MainActor @Observable
 final class CatalogDirectoryReview {
     var terms = "" { didSet { if terms != oldValue { invalidate() } } }
-    var portals = Set(PublicPortal.allCases) { didSet { if portals != oldValue { invalidate() } } }
+    var portals = Set(PublicPortal.catalogs) { didSet { if portals != oldValue { invalidate() } } }
+    private(set) var browsingFeeds = false
+
+    func chooseDirectoryMode(feeds: Bool) {
+        guard feeds || browsingFeeds else { return }
+        invalidate()
+        browsingFeeds = feeds
+        useArea = false
+        portals = feeds ? [] : Set(PublicPortal.catalogs)
+    }
+
     var useArea = false { didSet { if useArea != oldValue { invalidate() } } }
     var area: CatalogGeographicBounds? { didSet { if area != oldValue { invalidate() } } }
     var areaMessage: String?
@@ -77,7 +119,7 @@ final class CatalogDirectoryReview {
     var saving = false
 
     var coarse: CatalogGeographicBounds? {
-        guard useArea, let area else { return nil }
+        guard !browsingFeeds, useArea, let area else { return nil }
         return CatalogGeographicBounds(west: floor(area.west), south: floor(area.south),
                                        east: ceil(area.east), north: ceil(area.north))
     }
@@ -106,7 +148,11 @@ final class CatalogDirectoryReview {
         cancel()
         var request = query
         if saved && request.terms.isEmpty { request.terms = "Saved" }
-        if let portal { request.portals = [portal] }
+        if let portal {
+            guard portals.contains(portal) else { return }
+            request.portals = [portal]
+        }
+        guard !request.portals.isEmpty, !request.terms.isEmpty else { return }
         let snapshot = request
         let ticket = ServiceDescribeControl()
         control = ticket
@@ -171,7 +217,7 @@ struct CatalogDirectorySheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Search Public Catalogs").font(.title2.bold())
+                Text(review.browsingFeeds ? "Public directories" : "Search Public Catalogs").font(.title2.bold())
                 Spacer()
                 if review.savedOnly { Text("Saved References").foregroundStyle(.secondary) }
             }
@@ -180,7 +226,7 @@ struct CatalogDirectorySheet: View {
                     if !review.query.terms.isEmpty && !review.portals.isEmpty { review.search(engine) }
                 }
             HStack {
-                ForEach(PublicPortal.allCases, id: \.self) { portal in
+                ForEach(review.browsingFeeds ? PublicPortal.feeds : PublicPortal.catalogs, id: \.self) { portal in
                     Toggle(isOn: Binding(get: { review.portals.contains(portal) }, set: { value in
                         if value { review.portals.insert(portal) } else { review.portals.remove(portal) }
                     })) {
@@ -192,14 +238,19 @@ struct CatalogDirectorySheet: View {
                     Spacer()
                 }
             }
-            Toggle("Include a coarse area from the current view", isOn: $review.useArea)
-                .disabled(review.area == nil)
-            if let reason = review.areaMessage { Text(reason).font(.caption).foregroundStyle(.secondary) }
-            if let b = review.coarse {
-                Text("West \(b.west, format: .number)°  South \(b.south, format: .number)°  East \(b.east, format: .number)°  North \(b.north, format: .number)°")
+            if review.browsingFeeds {
+                Text("Select the feeds to inspect. Search Online reads one metadata page per feed. Your words are filtered locally. No coordinates, files or linked services are requested.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Toggle("Include a coarse area from the current view", isOn: $review.useArea)
+                    .disabled(review.area == nil)
+                if let reason = review.areaMessage { Text(reason).font(.caption).foregroundStyle(.secondary) }
+                if let b = review.coarse {
+                    Text("West \(b.west, format: .number)°  South \(b.south, format: .number)°  East \(b.east, format: .number)°  North \(b.north, format: .number)°")
+                }
+                Text("Search Online sends the words above to the selected CKAN and ArcGIS portals. STAC filters words locally. Only checked bounds are sent. Each request reads one metadata page, with no previews or files.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            Text("Search Online sends the words above to the selected CKAN and ArcGIS portals. STAC filters words locally. Only checked bounds are sent. Each request reads one metadata page, with no previews or files.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("Search Cache") { review.search(engine) }.disabled(review.query.terms.isEmpty)
                 Button("Saved References") { review.search(engine, saved: true) }
@@ -263,19 +314,36 @@ struct CatalogDirectorySheet: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(verbatim: record.title).font(.body.weight(.medium))
                 Text(verbatim: "\(record.publisher) · \(record.publisherId) · \(record.edition)").font(.caption).textSelection(.enabled)
+                if let languages = record.languages, !languages.isEmpty {
+                    Text(verbatim: languages.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                }
+                if let titles = record.titles {
+                    ForEach(titles.keys.sorted(), id: \.self) { code in
+                        if let title = titles[code], title != record.title {
+                            Text(verbatim: "\(code) · \(title)").font(.callout)
+                        }
+                    }
+                }
+                if let text = record.description { Text(verbatim: text).font(.callout) }
                 if record.stale { Text("Cached metadata may have changed.").foregroundStyle(.orange) }
                 ForEach(record.distributions) { item in
                     Button { review.selected = item.id } label: {
                         HStack {
                             Image(systemName: item.saved ? "bookmark.fill" : "doc.text.magnifyingglass")
-                            Text(verbatim: "\(item.format) · \(item.kind.capitalized)")
+                            Text(verbatim: "\(item.actionTitle) · \(item.format)")
                             Text(verbatim: item.hosts.joined(separator: ", ")).foregroundStyle(.secondary)
                         }
                     }.buttonStyle(.link)
                     if review.selected == item.id {
-                        Text(verbatim: record.terms).textSelection(.enabled)
-                        Text("Metadata only. Inspect the publisher’s terms and data separately before use.").font(.caption)
-                        Button(item.saved ? "Remove Saved Reference" : "Save Reference") {
+                        Text(verbatim: "Record terms · \(record.terms)").textSelection(.enabled)
+                        if let name = item.publisherId {
+                            Text(verbatim: "Publisher distribution ID · \(name)").textSelection(.enabled)
+                        }
+                        if let terms = item.terms {
+                            Text(verbatim: "Distribution terms · \(terms)").textSelection(.enabled)
+                        }
+                        Text(item.accessNote).font(.caption)
+                        Button(item.saved ? "Remove Saved Reference" : "Save Selected Source") {
                             review.save(engine, distribution: item)
                         }
                     }

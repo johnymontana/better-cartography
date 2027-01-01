@@ -6726,7 +6726,9 @@
       "enum": [
         "canada",
         "arcgis",
-        "earth_search"
+        "earth_search",
+        "ogc_records",
+        "dcat"
       ]
     },
     "DirectoryPage": {
@@ -6805,7 +6807,8 @@
         "empty",
         "partial",
         "stale",
-        "unavailable"
+        "unavailable",
+        "unsupported"
       ]
     },
     "PublicRecord": {
@@ -6825,6 +6828,24 @@
         },
         "title": {
           "type": "string"
+        },
+        "titles": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "languages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "edition": {
           "type": "string"
@@ -6882,6 +6903,28 @@
         },
         "saved": {
           "type": "boolean"
+        },
+        "publisher_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "terms": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "access": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DistributionAccess"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -6901,6 +6944,16 @@
         "collection",
         "web",
         "metadata"
+      ]
+    },
+    "DistributionAccess": {
+      "description": "No distribution here has been contacted. Even a known media type\nleaves rights, cost, destination and the action for separate review.",
+      "type": "string",
+      "enum": [
+        "review_required",
+        "external_review",
+        "unsupported",
+        "unverified"
       ]
     },
     "SceneSearch": {

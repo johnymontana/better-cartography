@@ -158,6 +158,7 @@ struct CatalogServiceSheet: View {
     var initialURL = ""
     @Binding var local: CatalogLocalSource?
     @Bindable var review: CatalogSourceReview
+    var openDirectories: (() -> Void)? = nil
     let onDescribed: (CatalogServiceDescription, String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var saving = false
@@ -230,6 +231,10 @@ struct CatalogServiceSheet: View {
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
             VStack(alignment: .leading, spacing: 8) {
+                if let openDirectories {
+                    Button("Public directories…", action: openDirectories)
+                        .help("Choose a Records or DCAT metadata feed. No request is made on opening.")
+                }
                 HStack {
                     Button("Choose File or Folder…") { choosing = true }
                     Button("PMTiles or XYZ…") { choosingTiles = true }

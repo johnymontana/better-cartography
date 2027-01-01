@@ -84,6 +84,7 @@ public final class TurnContext: Sendable {
         var catalogTransfer = false
         var catalogACS = false
         var catalogDirectory = false
+        var catalogDownloadableLayer = false
         var catalogCensus = false
         var censusGoal: String?
         var editableGoal: String?
@@ -119,6 +120,7 @@ public final class TurnContext: Sendable {
     /// proposal, and it never adds data. Only the trusted host goal sets this
     /// latch (`requireRoute(forGoal:ranking:)`); model-authored `switch_phase`
     /// text goes through `requireProposal` alone and cannot set it.
+    var catalogDownloadableLayer: Bool { state.withLock { $0.catalogDownloadableLayer } }
     var catalogDirectory: Bool { state.withLock { $0.catalogDirectory } }
     var catalogPlaces: Bool { state.withLock { $0.catalogPlaces } }
     var catalogNaturalEarth: Bool { state.withLock { $0.naturalEarthGoal != nil } }
@@ -164,7 +166,9 @@ public final class TurnContext: Sendable {
                 $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
                 // District outlines require a selected polygon and Overture Buildings.
                 // A generic public lookup would displace host.selection.get.
-                $0.catalogDirectory = $0.catalogDirectory || (words.contains("public") && !district)
+                $0.catalogDirectory = $0.catalogDirectory || (!district &&
+                    (words.contains("public") || words.contains("records") || words.contains("dcat")))
+                $0.catalogDownloadableLayer = $0.catalogDownloadableLayer || PhaseRouter.asksForDownloadableLayer(words)
                 $0.catalogLibrary = $0.catalogLibrary || PhaseRouter.asksForLibrary(words)
                 $0.catalogSurvey = $0.catalogSurvey || (!editable && PhaseRouter.asksForSurvey(words))
             }
@@ -396,18 +400,29 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "workflow.review_required", scope: row.id,
                 diagnostic: "Choose the local file and confirm the import in native review.")
         }
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain, gebco: catalogGebco, naturalEarth: catalogNaturalEarth, census: catalogCensus, acs: catalogACS, places: catalogPlaces, directory: catalogDirectory).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain, gebco: catalogGebco, naturalEarth: catalogNaturalEarth, census: catalogCensus, acs: catalogACS, places: catalogPlaces, directory: catalogDirectory, downloadableLayer: catalogDownloadableLayer).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             let diagnostic: String
             if catalogGebco {
                 diagnostic = "Read the selected layer with catalog.gebco.describe only. No new data or export is needed."
+            } else if catalogDownloadableLayer {
+                diagnostic = "Check the selected layer against the local source list and cached distributions only. The user reviews any destination in Catalog."
             } else if catalogPlaces {
                 diagnostic = "Locate offline only with catalog.place.query. Ask which candidate before the user chooses an area or label."
             } else {
                 diagnostic = "This request can only inspect the catalog. The user adds data in Catalog."
             }
             return .denied(reasonCode: "catalog.plan_only", scope: row.id, diagnostic: diagnostic)
+        }
+        if row.id == "catalog.directory.query", catalogDownloadableLayer {
+            guard let query = (try? JSONValue.parse(argumentsJSON))?["query"],
+                  query["bounds"]?.isNull != false,
+                  let portals = query["portals"]?.arrayValue, !portals.isEmpty,
+                  portals.allSatisfy({ $0 == .string("ogc_records") || $0 == .string("dcat") }) else {
+                return .denied(reasonCode: "catalog.layer_directory", scope: row.id,
+                    diagnostic: "Use title words with cached ogc_records or dcat distributions. Omit map bounds.")
+            }
         }
         if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.censusGoal }),
            (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal {

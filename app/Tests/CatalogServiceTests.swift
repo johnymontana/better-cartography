@@ -10,6 +10,10 @@ import Testing
 @MainActor
 struct CatalogServiceTests {
     @Test func publicCatalogDraftIsAnOfflineHandoff() throws {
+        #expect(CatalogComposerRoute.query(from: "Find a downloadable version of this layer") == nil)
+        for title in ["“downloadable layer”", "`downloadable layer`", "‘Find a downloadable version of this layer’", "downloadable layer dataset"] {
+            #expect(CatalogComposerRoute.query(from: "Find " + title) == title)
+        }
         #expect(AgentComposerPresentation.directoryTerms("Get public trails here") == "trails")
         #expect(AgentComposerPresentation.directoryTerms("  Find public Forest Roads  ") == "Forest Roads")
         #expect(AgentComposerPresentation.directoryTerms("Get public https://secret.invalid") == nil)
@@ -29,6 +33,31 @@ struct CatalogServiceTests {
         #expect(review.control == nil)
         #expect(review.selected == nil)
         #expect(review.pages.isEmpty)
+    }
+
+    @Test func publicFeedChoiceIsExplicitAndRejectsMapBounds() throws {
+        let review = CatalogDirectoryReview()
+        #expect(review.portals == Set(PublicPortal.catalogs))
+        review.useArea = true
+        review.chooseDirectoryMode(feeds: true)
+        #expect(review.query.portals.isEmpty && !review.useArea)
+        #expect(review.control == nil)
+        review.terms = "trails"
+        review.portals = [.ogcRecords, .dcat]
+        #expect(review.query.bounds == nil)
+        let engine = Engine()
+        let json = try engine.catalogDirectoryLookup(queryJson: CatalogJSON.encodeText(review.query),
+                                                     offset: 0, saved: false)
+        let page = try CatalogJSON.decode(CatalogDirectoryPage.self, from: json)
+        #expect(page.query == review.query)
+        #expect(page.pages.map(\.host) == ["demo.pygeoapi.io", "data.gov.ie"])
+        var bad = review.query
+        bad.bounds = CatalogGeographicBounds(west: -1, south: -1, east: 1, north: 1)
+        #expect(throws: (any Error).self) {
+            try engine.catalogDirectoryLookup(queryJson: CatalogJSON.encodeText(bad), offset: 0, saved: false)
+        }
+        review.chooseDirectoryMode(feeds: true)
+        #expect(review.portals.isEmpty)
     }
 
     @Test func publicCatalogEngineMatchesTheReviewedRequestAndRefusesURLs() throws {

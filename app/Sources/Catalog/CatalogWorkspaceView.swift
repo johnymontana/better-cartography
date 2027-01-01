@@ -607,8 +607,12 @@ struct CatalogCollectionsView: View {
             model.sourceCandidate = ""
             localSource?.inspect(in: model.document)
             localSource = nil
+            if model.openFeedsAfterSource { model.openDirectory(terms: "", feeds: true) }
         }) {
-            CatalogServiceSheet(document: model.document, initialURL: model.sourceCandidate, local: $localSource, review: model.sourceReview) { model.servicesDescribed(kind: $0.kind, selected: $1) }
+            CatalogServiceSheet(document: model.document, initialURL: model.sourceCandidate, local: $localSource,
+                                review: model.sourceReview, openDirectories: model.choosePublicDirectories) {
+                model.servicesDescribed(kind: $0.kind, selected: $1)
+            }
         }
     }
 

@@ -26,6 +26,40 @@ close a map in the app before you change the same package with the CLI.
   the source (GeoJSON features with integer `id`s). A format's own id column, such as a
   GeoPackage's `fid`, is kept.
 
+### Inspect public directory feeds
+
+In **Catalog → Add Source → Public directories**, select the Dutch OGC API
+Records demo, Ireland’s DCAT feed or both. Type a topic or publisher and
+choose **Search Cache** for an offline search. **Search Online** requests
+one metadata page from each selected directory. Search words stay on this
+Mac and each page is filtered separately. Empty results on one page can
+still have a **Next Online Page**. Counts describe the complete feed.
+
+The Records demo serves JSON features. Ireland serves expanded DCAT JSON-LD.
+The app reads at most 4 MiB per page and stops at 32 pages. Each next page
+requires a separate click. The app refuses redirects, unexpected page links,
+unrecognized formats and external JSON-LD contexts. It never retrieves a
+linked service, distribution or web page during discovery. Legacy CSW and
+arbitrary directory addresses are unsupported.
+
+Inspect a download and a data service separately. Read the publisher,
+revision, languages, terms and proposed destination. A service can have
+different terms from the file. **Save Selected Source** bookmarks the
+metadata in **Saved References** on this Mac. A bookmark confers no
+download or publication rights. Review the actual host and terms before
+independently acquiring data. Refresh stale metadata before relying on it.
+
+The CLI also defaults to offline lookup. For example, run
+
+```sh
+carto catalog directory '{"terms":"trails","portals":["ogc_records","dcat"]}'
+```
+
+Append `--online` to approve one page. To continue, repeat with just the
+chosen portal and `--offset` set to its returned `next` value. Use
+`carto catalog directory-save <distribution-id>` to keep a returned
+reference, or append `--remove` to forget that bookmark.
+
 ### HydroSHEDS vectors
 
 In **Catalog → HydroSHEDS**, select a region and basin level. Set the map area

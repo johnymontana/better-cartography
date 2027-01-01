@@ -833,6 +833,20 @@ mod tests {
 
     use crate::Engine;
 
+    include!("../../../../testdata/catalog-directory/check_feed.rs");
+
+    #[test]
+    fn catalog_ffi_directory_feeds_same_records_and_refusal() {
+        check_feed(
+            "catalog_ffi_directory_feeds_same_records_and_refusal",
+            |text| {
+                Engine::new()
+                    .catalog_directory_lookup(text.into(), 0, false)
+                    .map_err(|e| e.to_string())
+            },
+        );
+    }
+
     #[test]
     fn catalog_ffi_directory_offline_and_refusal() {
         let query = json!({"terms":"trails","portals":["arcgis"]});

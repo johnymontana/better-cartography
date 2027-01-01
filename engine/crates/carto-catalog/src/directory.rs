@@ -3,7 +3,7 @@
 use crate::GeographicBounds;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const PAGE_SIZE: usize = 12;
 pub const PAGE_LIMIT: u32 = 32;
@@ -16,14 +16,22 @@ pub enum Portal {
     Canada,
     Arcgis,
     EarthSearch,
+    OgcRecords,
+    Dcat,
 }
 
 impl Portal {
+    pub fn is_feed(self) -> bool {
+        matches!(self, Self::OgcRecords | Self::Dcat)
+    }
+
     pub fn host(self) -> &'static str {
         match self {
             Self::Canada => "open.canada.ca",
             Self::Arcgis => "www.arcgis.com",
             Self::EarthSearch => "earth-search.aws.element84.com",
+            Self::OgcRecords => "demo.pygeoapi.io",
+            Self::Dcat => "data.gov.ie",
         }
     }
 }
@@ -56,7 +64,12 @@ impl DirectoryQuery {
             || self.portals.len() > 3
             || self.portals.iter().collect::<BTreeSet<_>>().len() != self.portals.len()
         {
-            return Err("Choose one or more distinct public catalogs.");
+            return Err("Choose one to three distinct public catalogs.");
+        }
+        if self.bounds.is_some() && self.portals.iter().any(|p| p.is_feed()) {
+            return Err(
+                "Records and DCAT feeds filter words on this device and do not accept a map area.",
+            );
         }
         if self.bounds.is_some_and(|b| !b.is_valid()) {
             return Err("Review a single west-to-east WGS84 area or omit it.");
@@ -87,6 +100,17 @@ pub enum DistributionKind {
     Metadata,
 }
 
+/// No distribution here has been contacted. Even a known media type
+/// leaves rights, cost, destination and the action for separate review.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DistributionAccess {
+    ReviewRequired,
+    ExternalReview,
+    Unsupported,
+    Unverified,
+}
+
 /// A choice for the user to review, never an instruction to follow a link.
 /// Repeated distributions on mirrors share protocol, format and publisher ID.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -97,6 +121,12 @@ pub struct Distribution {
     pub format: String,
     pub hosts: Vec<String>,
     pub saved: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publisher_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terms: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<DistributionAccess>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -107,6 +137,12 @@ pub struct PublicRecord {
     pub publisher_id: String,
     pub publisher: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub titles: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub languages: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     pub edition: String,
     pub terms: String,
     pub distributions: Vec<Distribution>,
@@ -121,10 +157,9 @@ impl PublicRecord {
             self.title, self.publisher, self.publisher_id, self.edition
         )
         .to_lowercase();
-        words
-            .to_lowercase()
-            .split_whitespace()
-            .all(|w| index.contains(w))
+        words.to_lowercase().split_whitespace().all(|w| {
+            index.contains(w) || self.titles.values().any(|t| t.to_lowercase().contains(w))
+        })
     }
 }
 
@@ -137,6 +172,7 @@ pub enum DirectoryState {
     Partial,
     Stale,
     Unavailable,
+    Unsupported,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

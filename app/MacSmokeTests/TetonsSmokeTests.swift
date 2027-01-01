@@ -553,6 +553,57 @@ struct Journey {
         try await wait("Close public catalogs") { window.attachedSheet == nil }
     }
 
+    func inspectFeeds(_ sample: MapDocument, model: CatalogSearchModel, window: NSWindow) async throws {
+        // Called immediately after inspectDirectory verified the isolated
+        // configuration. Never authorize an online request.
+        let engine = sample.engine
+        let prior = engine.revision()
+        let review = model.directory
+        model.addingSource = true
+        try await wait("Open Add Source before Public directories") { window.attachedSheet != nil }
+        model.choosePublicDirectories()
+        try await wait("Open Public directories") {
+            model.showingDirectory && review.browsingFeeds && window.attachedSheet != nil
+        }
+        XCTAssertTrue(review.portals.isEmpty)
+        XCTAssertNil(review.control)
+        review.terms = "trails"
+        for (portal, expected, format, captureName) in [
+            (PublicPortal.ogcRecords, "trails-nl", "GeoJSON", "catalog-records"),
+            (PublicPortal.dcat, "greenways", "CSV", "catalog-dcat")
+        ] {
+            review.portals = [portal]
+            review.search(engine)
+            try await wait("Review cached feed") { review.control == nil }
+            let page = try XCTUnwrap(review.pages.first, review.error ?? "Missing feed")
+            XCTAssertTrue(review.online.isEmpty)
+            XCTAssertEqual(page.records.count, 1)
+            let record = try XCTUnwrap(page.records.first)
+            XCTAssertEqual(record.publisherId, expected)
+            XCTAssertEqual(record.languages?.count, 2)
+            XCTAssertTrue(record.distributions.contains { $0.kind == "service" })
+            let choice = try XCTUnwrap(record.distributions.first)
+            XCTAssertEqual(choice.format, format)
+            XCTAssertEqual(choice.kind, "file")
+            XCTAssertEqual(choice.access, "external_review")
+            XCTAssertFalse(choice.saved)
+            review.selected = choice.id
+            try await Task.sleep(for: .milliseconds(450))
+            try capture(XCTUnwrap(window.attachedSheet), captureName)
+            review.save(engine, distribution: choice)
+            try await wait("Save selected source") { !review.saving }
+            XCTAssertNil(review.error)
+            review.search(engine, saved: true)
+            try await wait("Reopen saved distribution") { review.control == nil }
+            let saved = try XCTUnwrap(review.pages.first?.records.first)
+            XCTAssertEqual(saved.id, record.id)
+            XCTAssertEqual(saved.distributions.map(\.id), [choice.id])
+        }
+        XCTAssertEqual(engine.revision(), prior)
+        model.showingDirectory = false
+        try await wait("Close Public directories") { window.attachedSheet == nil }
+    }
+
     func reviewCatalogCoverage() async throws {
         // Open the sample in Catalog before displaying its window. Keep the
         // workspace mounted and finish each area's read-only preview before
@@ -649,6 +700,7 @@ struct Journey {
             try await offlinePlaces(catalog, window: window)
             try await inspectSource(sample, model: catalog, window: window)
             try await inspectDirectory(sample, model: catalog, window: window)
+            try await inspectFeeds(sample, model: catalog, window: window)
         }
 
         do {

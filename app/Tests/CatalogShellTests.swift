@@ -282,6 +282,8 @@ struct CatalogShellTests {
                       "Find county population map", "Find county population with uncertainty",
                       "Find public saved stations", "Find public download status",
                       "Get public saved stations", "Get public paused transfers",
+                      "Find a downloadable version of this layer",
+                      "Add data: a downloadable version of this layer",
                       "Get public building outlines in this district",
                       "Search public catalogs for my saved stations"] {
             chat.composer = draft

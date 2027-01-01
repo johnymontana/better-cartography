@@ -34,6 +34,8 @@ use clap::{Subcommand, ValueEnum};
 pub(crate) enum CatalogAction {
     /// Search public distribution metadata. The JSON query contains terms,
     /// portals and optional WGS84 bounds. Offline unless --online is given.
+    /// For "ogc_records" or "dcat", omit bounds. These fixed feeds filter
+    /// locally. Use the returned --offset for the next reviewed page.
     Directory {
         query: String,
         #[arg(long, conflicts_with = "saved")]
@@ -3257,6 +3259,20 @@ mod tests {
             Command::Catalog { action } => action,
             _ => panic!("expected carto catalog"),
         }
+    }
+
+    include!("../../../../testdata/catalog-directory/check_feed.rs");
+
+    #[test]
+    fn catalog_cli_directory_feeds_same_records_and_refusal() {
+        check_feed(
+            "catalog_cli_directory_feeds_same_records_and_refusal",
+            |text| {
+                lines(action(&["directory", text]), |_| panic!())
+                    .map(|mut lines| lines.remove(0))
+                    .map_err(|e| e.to_string())
+            },
+        );
     }
 
     #[test]

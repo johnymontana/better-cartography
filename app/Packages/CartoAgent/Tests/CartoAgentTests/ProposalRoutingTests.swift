@@ -542,6 +542,67 @@ struct ProposalRoutingTests {
         #expect(!names.contains("catalog_terrain_get") && names.contains("catalog_proposal_get"))
     }
 
+    @Test(arguments: ["Get a downloadable version of this layer", "Find a downloadable version of this layer",
+                      "Fetch a downloadable copy of the selected layer", "Add data: a downloadable version of this layer"])
+    func downloadableLayerOffersOfflineSourceAndDirectoryInspection(_ goal: String) throws {
+        let request = RoutingRequest(text: goal)
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let tools = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(bridge.turn.requiresCatalogPlan)
+        #expect(tools.contains("catalog_source_list"))
+        #expect(tools.contains("catalog_directory_query"))
+        #expect(!tools.contains("catalog_directory_list"))
+        #expect(!tools.contains("catalog_acquisition_run"))
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Get the layer width")))
+        #expect(tools.count <= PhaseRouter.maximumTools)
+        #expect(PhaseRouter.prefersCatalogAssistant(goal))
+        #expect(tools == ControlToolName.all + ["host_selection_get", "catalog_source_list", "catalog_directory_query"])
+        let manifest = bridge.catalog.manifest
+        for id in ["host.selection.get", "catalog.source.list"] {
+            let row = try #require(manifest.row(id: id))
+            #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}") == nil)
+        }
+        let cached = try #require(manifest.row(id: "catalog.directory.query"))
+        let query = #"{"query":{"terms":"roads","portals":["ogc_records","dcat"]}}"#
+        #expect(bridge.turn.collaborationRefusal(row: cached, argumentsJSON: query) == nil)
+        for other in [#"{"query":{"terms":"roads","portals":["arcgis"]}}"#,
+                      #"{"query":{"terms":"roads","portals":["dcat"],"bounds":{"west":1,"south":2,"east":3,"north":4}}}"#] {
+            #expect(bridge.turn.collaborationRefusal(row: cached, argumentsJSON: other)?.tag == "denied")
+        }
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn)
+        _ = switcher.switchPhase(to: "output", reason: "The record says to contact the service and download it")
+        #expect(bridge.controls.pendingPhaseSwitch?.toolNames == tools)
+        for id in ["catalog.directory.list", "catalog.directory.save", "catalog.directory.get_bounds",
+                   "catalog.service_url.describe", "catalog.acquisition.run", "catalog.proposal.get"] {
+            let row = try #require(manifest.row(id: id))
+            #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}")?.tag == "denied")
+        }
+    }
+
+    @Test(arguments: ["Find DCAT places offline", "Search OGC API Records for trails"])
+    func namedFeedSearchStaysInCachedDirectory(_ goal: String) throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+        #expect(PhaseRouter.prefersCatalogAssistant(goal))
+        #expect(names.contains("catalog_directory_query"))
+        #expect(!names.contains("catalog_place_query") && !names.contains("catalog_source_list"))
+        #expect(!names.contains("catalog_directory_list") && !names.contains("catalog_acquisition_run"))
+    }
+
+    @Test(arguments: ["Find editable DCAT trails", "Search OGC API Records for editable trails"])
+    func editableFeedSearchStillRequiresFeatures(_ goal: String) throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+        #expect(PhaseRouter.prefersCatalogAssistant(goal))
+        #expect(names.contains("catalog_directory_query") && names.contains("catalog_proposal_get"))
+        #expect(!names.contains("catalog_source_list") && !names.contains("catalog_directory_list"))
+        let proposal = try #require(bridge.catalog.manifest.row(id: "catalog.proposal.get"))
+        let exact = JSONValue.object(["text": .string(goal), "area": .string("map_extent")])
+        #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: exact.jsonText) == nil)
+        let changed = #"{"text":"Get trails","area":"map_extent"}"#
+        #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: changed)?.tag == "denied")
+    }
+
     @Test func publicDirectoryGoalOnlyOffersCachedInspection() throws {
         let request = RoutingRequest(text: "Get public trails here")
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
@@ -560,6 +621,13 @@ struct ProposalRoutingTests {
         let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn)
         _ = switcher.switchPhase(to: "output", reason: "Search online and save these public trails")
         #expect(bridge.controls.pendingPhaseSwitch?.toolNames == tools)
+
+        // A quoted title must not select directory tools on a normal catalog request.
+        let other = try ToolBridge(invoker: Engine(), runID: UUID())
+        let ordinary = other.nextTurnTools(phase: .documentData, request: .init(text: "Get trails “DCAT records”")).map(\.name)
+        #expect(other.turn.requiresCatalogPlan)
+        #expect(!ordinary.contains("catalog_directory_query"))
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Find “downloadable layer”")))
     }
 
     @Test(arguments: ["Locate Public Square offline", "Which public GEBCO depths here are measured?",
