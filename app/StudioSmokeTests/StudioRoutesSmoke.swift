@@ -9,6 +9,13 @@ extension StudioSmokeTests {
     /// document responder chains. Neither side can borrow the other's state.
     @MainActor
     func testStudioRoutes() async throws {
+        guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
+              NSDocumentController.shared.documents.isEmpty else { throw StudioSample.Failure.requiresIsolatedHost }
+        let defaults = UserDefaults.standard
+        let key = MapShellPreferencesStore.key
+        let previous = defaults.object(forKey: key)
+        defer { defaults.set(previous, forKey: key) }
+        defaults.removeObject(forKey: key)
         let root = URL(fileURLWithPath: try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String))
         let before = root.appending(path: "Prior.bcarto", directoryHint: .isDirectory)
         let seed = MapDocument()
@@ -32,8 +39,16 @@ extension StudioSmokeTests {
         XCTAssertNil(welcome.model.problem)
         let documents = NSDocumentController.shared
         let book = try XCTUnwrap(documents.document(for: before) as? MapDocument)
+        defer { book.close() }
+        let initial = try XCTUnwrap(book.windowControllers.first as? MapWindowController)
+        XCTAssertEqual(initial.studio.mode, .workbench)
+        XCTAssertEqual(initial.inspector?.selectedTab, .style)
+        XCTAssertFalse(initial.responds(to: NSSelectorFromString("toggleAgentChat:")))
+        // A pre-Studio record should affect only newly constructed windows.
+        let prior = Data(#"{"version":1,"tab":"history","sidebarRequested":true,"inspectorRequested":true,"sidebarWidth":240,"inspectorWidth":320,"tableHeight":180}"#.utf8)
+        defaults.set(prior, forKey: key)
         let blank = MapDocument()
-        defer { blank.close(); book.close() }
+        defer { blank.close() }
         XCTAssertEqual(book.engine.listLayers().first?.id, ridge.id)
         documents.addDocument(blank)
         blank.makeWindowControllers()
@@ -47,6 +62,10 @@ extension StudioSmokeTests {
         let saved = try present(book)
         try await saved.resize(1300, 840)
         let empty = try present(blank)
+        XCTAssertEqual(empty.controller.studio.mode, .workbench)
+        XCTAssertEqual(empty.controller.inspector?.selectedTab, .history)
+        XCTAssertEqual(empty.controller.shellPreferences.tableHeight, 180)
+        XCTAssertEqual(saved.controller.inspector?.selectedTab, .style)
         try await empty.resize(980, 730)
         let menu = try XCTUnwrap(NSApp.mainMenu)
         func item(_ group: String, _ title: String) throws -> NSMenuItem {
