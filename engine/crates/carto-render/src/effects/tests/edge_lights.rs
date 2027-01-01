@@ -39,7 +39,7 @@ fn coastal_map(effect: ArtEffect, land: Color) -> DisplayList {
     let mut project = Project::new("Coast");
     project.replace_layers(vec![Layer::group("Atlas", vec![layer])]);
     let vp = Viewport::fit(Bbox::new(0.0, 0.0, PAGE, PAGE), PAGE as u32, PAGE as u32);
-    assemble(&project, &vp, false, None, &mut |_| {
+    assemble(&project, &vp, false, None, Vec::new(), &mut |_| {
         Some(Fragment {
             items: vec![path.clone()],
             ..Default::default()

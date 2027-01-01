@@ -79,7 +79,8 @@ struct NativeDocumentHistoryTests {
             var row = layer
             row.name = name
             row.source = LayerSourceSummary(providerId: "usgs", providerName: "USGS", datasetId: "hydro",
-                releaseId: release, retrievedOn: "2026-01-01", attribution: nil, completeness: "complete")
+                releaseId: release, retrievedOn: "2026-01-01", feedExpiresAt: nil,
+                attribution: nil, completeness: "complete")
             return row
         }
         let before = snapshot("River", "A")

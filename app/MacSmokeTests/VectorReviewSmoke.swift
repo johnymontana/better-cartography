@@ -231,7 +231,37 @@ extension Journey {
         }
     }
 
+    private func compareNearestLimits() async throws {
+        func records(_ name: String) throws -> String {
+            let path = skillTasks.appending(path: "data/sensitivity-" + name + ".geojson")
+            let data = try JSONValue.parse(String(contentsOf: path, encoding: .utf8))
+            return try XCTUnwrap(data["features"]?.arrayValue).map(\.jsonText).joined(separator: ",")
+        }
+        let document = try vectorDocument("reach", [("Clinics", records("clinics")), ("Stops", records("stops"))], epsg: 32631)
+        defer { document.close() }
+        let engine = document.engine
+        let inputs = Set(engine.listLayers().map(\.id))
+        let primary = try XCTUnwrap(engine.listLayers().first { $0.name == "Clinics" }).id
+        document.state.selectedLayerIDs = [primary]
+        let review = try await inspectSpatial(document,
+            goal: "Which clinics fall within reach of a bus stop if I change the straight-line limit from 500 to 800 metres?",
+            skill: "analysis-sensitivity", calls: [], captureName: "analysis-sensitivity", open: true,
+            replies: ["Compare both", "Review second"])
+        XCTAssertTrue(review.detail.contains("New · C501") && review.detail.contains("Excluded · C801"))
+        XCTAssertEqual(review.request?["process"]?["operation"]?["maximum"]?.doubleValue, 800)
+        let form = try await nativePreview(document, name: "sensitivity-preview")
+        XCTAssertEqual(form.preview?.process?.distance?.unmatched, 1)
+        let revision = engine.revision()
+        try nativeEdit(document) { XCTAssertTrue(form.apply()) }
+        XCTAssertEqual(engine.revision(), revision + 1)
+        XCTAssertEqual(engine.listLayers().count, 3)
+        document.undoManager?.undo()
+        try await wait("Undo one sensitivity result") { engine.revision() == revision + 2 }
+        XCTAssertEqual(Set(engine.listLayers().map(\.id)), inputs)
+    }
+
     func relateFeatures() async throws {
+        try await compareNearestLimits()
         let sites = #"""
         {"type":"Feature","properties":{"point_id":"inside"},"geometry":{"type":"Point","coordinates":[1,1]}},
         {"type":"Feature","properties":{"point_id":"edge"},"geometry":{"type":"Point","coordinates":[10,5]}},

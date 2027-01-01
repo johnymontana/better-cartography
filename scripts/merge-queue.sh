@@ -9,7 +9,7 @@
 #     no run exists and none is needed.
 # Newer green slice pull requests (issue-* branches) wait while the oldest approved slice's CI
 # result is not in yet, or for up to REPAIR_WINDOW_MIN (90) minutes while it is labelled
-# ci-failed and being repaired; tooling and documentation pull requests neither wait nor hold.
+# ci-failed and being repaired; tooling and iOS-only pull requests neither wait nor hold.
 # Ready pull requests merge in number order with a merge commit, pinned to the head commit
 # the checks ran on, and the branch is deleted. A pull request whose checks failed, or that
 # does not merge cleanly, gets the `ci-failed` label and a comment saying why; remove the
@@ -20,7 +20,7 @@
 set -euo pipefail
 REPO=${CARTO_REPO:-johnymontana/better-cartography}
 ROOT=$(cd "$(git -C "$(dirname "$0")" rev-parse --path-format=absolute --git-common-dir)/.." && pwd)
-PLAN_TOOL=$ROOT/scripts/local_ci_plan.py
+PLAN_TOOL=$(dirname "$0")/local_ci_plan.py
 LOG=$ROOT/.claude/merge-queue.log
 DRY=${CARTO_MERGE_QUEUE_DRY_RUN:-}
 mkdir -p "$(dirname "$LOG")"
@@ -70,35 +70,12 @@ for pr in $prs; do
     continue
   fi
   # Only slices (issue-* branches) conflict with each other on the registration files: only
-  # a slice sets the hold, and only a slice waits for it. Tooling and documentation pull
-  # requests merge when green.
+  # a Mac slice sets the hold, and only a Mac slice waits for it.
   slice=; [[ $(jq -r .headRefName <<<"$view") == issue-* ]] && slice=1
   if [ "$(jq -r .isDraft <<<"$view")" = true ]; then say "#$pr: draft; skipped"; continue; fi
-  if jq -e '.labels[] | select(.name == "ci-failed")' <<<"$view" >/dev/null; then
-    stamp=$HELD/$pr
-    [[ $(cat "$stamp" 2>/dev/null) =~ ^[0-9]+$ ]] || date +%s > "$stamp"
-    age=$(( ($(date +%s) - $(cat "$stamp")) / 60 ))
-    if [ -n "$slice" ] && [ -z "$hold" ] && [ "$age" -lt "$REPAIR_WINDOW_MIN" ]; then
-      hold=$pr
-      say "#$pr: labelled ci-failed; skipped until the label is removed (newer pull requests wait for its repair, $((REPAIR_WINDOW_MIN - age)) min left)"
-    else
-      say "#$pr: labelled ci-failed; skipped until the label is removed"
-    fi
-    continue
-  fi
-  rm -f "$HELD/$pr"
-  head=$(jq -r .headRefOid <<<"$view")
-  case "$(jq -r .mergeable <<<"$view")" in
-    CONFLICTING)
-      say "#$pr: does not merge cleanly into main; labelled ci-failed"
-      act gh pr edit "$pr" --repo "$REPO" --add-label ci-failed
-      act gh pr comment "$pr" --repo "$REPO" --body "merge-queue: this pull request conflicts with main. Merge main into the approved branch, push, and remove the \`ci-failed\` label."
-      continue;;
-    MERGEABLE) ;;
-    *) say "#$pr: mergeability unknown yet; next pass"; [ -n "$slice" ] && hold=${hold:-$pr}; continue;;
-  esac
 
-  # GraphQL gives only rename destinations. Before granting either exemption,
+  head=$(jq -r .headRefOid <<<"$view")
+  # GraphQL gives only rename destinations. Before granting an exemption,
   # recover the source paths if the list is incomplete or may contain a rename
   # (older gh versions omit changeType). Never mix pages from different heads.
   paths=$(jq -c '[.files[].path]' <<<"$view")
@@ -123,6 +100,34 @@ for pr in $prs; do
     ci_needed=$(path_check ci-needed)
     app_needed=$(path_check app-needed)
   fi
+  # An iOS-only PR neither holds Mac slices (even during repair) nor waits
+  # for them. Keep its CI requirement separate from the no-run docs case.
+  ios_only=$(path_check ios-only)
+  if [ "$ios_only" = yes ]; then slice=; fi
+
+  if jq -e '.labels[] | select(.name == "ci-failed")' <<<"$view" >/dev/null; then
+    stamp=$HELD/$pr
+    [[ $(cat "$stamp" 2>/dev/null) =~ ^[0-9]+$ ]] || date +%s > "$stamp"
+    age=$(( ($(date +%s) - $(cat "$stamp")) / 60 ))
+    if [ -n "$slice" ] && [ -z "$hold" ] && [ "$age" -lt "$REPAIR_WINDOW_MIN" ]; then
+      hold=$pr
+      say "#$pr: labelled ci-failed; skipped until the label is removed (newer pull requests wait for its repair, $((REPAIR_WINDOW_MIN - age)) min left)"
+    else
+      say "#$pr: labelled ci-failed; skipped until the label is removed"
+    fi
+    continue
+  fi
+  rm -f "$HELD/$pr"
+  case "$(jq -r .mergeable <<<"$view")" in
+    CONFLICTING)
+      say "#$pr: does not merge cleanly into main; labelled ci-failed"
+      act gh pr edit "$pr" --repo "$REPO" --add-label ci-failed
+      act gh pr comment "$pr" --repo "$REPO" --body "merge-queue: this pull request conflicts with main. Merge main into the approved branch, push, and remove the \`ci-failed\` label."
+      continue;;
+    MERGEABLE) ;;
+    *) say "#$pr: mergeability unknown yet; next pass"; [ -n "$slice" ] && hold=${hold:-$pr}; continue;;
+  esac
+
   if [ "$ci_needed" = no ]; then
     why="changes only paths hosted CI ignores"
   else
@@ -168,7 +173,7 @@ for pr in $prs; do
     # Never promote a generic skipped run. Require the explicit Guard marker,
     # both skipped Mac jobs and a live slot for this exact head. Re-run the
     # whole gate so its existing pull_request identity is preserved.
-    if jq -e 'any(.[]; .name == "Guard (Linux)" and .conclusion == "success" and
+    if [ "$ios_only" = no ] && jq -e 'any(.[]; .name == "Guard (Linux)" and .conclusion == "success" and
          any(.steps[]?; .name == "Defer Mac jobs" and .conclusion == "success")) and
          any(.[]; .name == "Engine (Rust)" and .conclusion == "skipped") and
          any(.[]; .name == "App (Xcode)" and .conclusion == "skipped")' <<<"$ci" >/dev/null; then
@@ -186,7 +191,14 @@ for pr in $prs; do
       [ -n "$slice" ] && hold=${hold:-$pr}
       continue
     fi
-    if ! grep -qx 'Guard (Linux)' <<<"$passed" || ! grep -qx 'Engine (Rust)' <<<"$passed" ||
+    if [ "$ios_only" = yes ]; then
+      if ! jq -e 'any(.[]; .name == "Guard (Linux)" and .conclusion == "success" and
+          any(.steps[]?; .name == "iOS-only changes" and .conclusion == "success") and
+          all(.steps[]?; .name != "Defer Mac jobs" or .conclusion != "success"))' <<<"$ci" >/dev/null; then
+        say "#$pr: no successful iOS-only Guard on $head yet; next pass"
+        continue
+      fi
+    elif ! grep -qx 'Guard (Linux)' <<<"$passed" || ! grep -qx 'Engine (Rust)' <<<"$passed" ||
        { [ "$app_needed" = yes ] && ! grep -qx 'App (Xcode)' <<<"$passed"; } ||
        ! jq -e 'any(.[]; .name == "App (Xcode)" and .status == "completed" and
           (.conclusion == "success" or .conclusion == "skipped"))' <<<"$ci" >/dev/null; then

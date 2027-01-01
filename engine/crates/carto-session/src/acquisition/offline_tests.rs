@@ -361,7 +361,14 @@ fn offline_readiness_classifies_every_layer_kind() {
         assert_eq!(layer.covered_area, None);
     }
     let local_pm = by_name("Local PMTiles");
-    assert_eq!(local_pm.state, OfflineState::Offline);
+    assert!(matches!(local_pm.state, OfflineState::Unknown { .. }));
+    assert_eq!(local_pm.covered_area, None);
+    assert_eq!(local_pm.tile_source.as_deref(), Some("PMTiles"));
+    assert_eq!(by_name("Basemap").tile_source.as_deref(), Some("XYZ"));
+    assert_eq!(
+        by_name("Remote PMTiles").tile_source.as_deref(),
+        Some("PMTiles")
+    );
     assert_eq!(local_pm.linked_files, ["/tmp/local.pmtiles"]);
     // Terrain: managed is offline with its grid's lon/lat envelope; remote
     // is #318's.

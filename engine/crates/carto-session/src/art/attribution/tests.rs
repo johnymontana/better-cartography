@@ -51,6 +51,10 @@ pub(crate) fn snapshot(dataset_id: &str) -> SourceSnapshot {
         )
         .unwrap();
     SourceSnapshot {
+        firms: None,
+        class_legend: None,
+        survey: None,
+        overture: None,
         lookout: None,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),
@@ -787,6 +791,7 @@ fn conflicting_gnis_receipts_refuse_reopen_and_cannot_supply_page_or_source_cred
         [lookout::ATTRIBUTION]
     );
     let file = package.join("project.json");
+    carto_testkit::unstamp_fixture(&package);
     let original: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     for (pointer, forged) in [
@@ -881,6 +886,17 @@ fn unknown_licences_unreadable_records_and_missing_credits_are_diagnostics() {
     let (mut s, dir, page, _) = session();
     let check = catalog_layer(&mut s, dir.path(), "Land cover", "overture.land_cover");
     let varies = catalog_layer(&mut s, dir.path(), "Landsat", "stac.landsat-c2-l2-4f81f7d4");
+    // Preserve the earlier unresolved terms on this saved edition.
+    {
+        let Some(LayerSource::Catalog { snapshot }) =
+            &mut s.project.layer_mut(varies.parse().unwrap()).unwrap().source
+        else {
+            unreachable!()
+        };
+        snapshot["licence"]["status"] = serde_json::json!("varies");
+        snapshot["licence"]["attribution"] = serde_json::Value::Null;
+        snapshot["attribution"] = serde_json::Value::Null;
+    }
     let unreadable = catalog_layer(&mut s, dir.path(), "Future", "overture.places");
     s.project
         .layer_mut(unreadable.parse().unwrap())

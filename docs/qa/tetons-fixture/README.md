@@ -145,6 +145,36 @@ terrain scene source and draws the map without the relief (warning "layer “Rel
 requires a prepared terrain scene source"). `carto export` runs the shared
 terrain-aware export (#315). Filed as #512.
 
+## Save a named 3D scene without a page
+
+Open the bundled Tetons sample in Studio. If using a saved project from the
+recipe, choose **File › Duplicate** first. Studio can autosave edits, and a
+project with scenes requires reader version 32.
+
+1. Choose **View › 3D Scenes**, then **New 3D Scene…**. Select **Relief**, name the
+   scene **Tetons · East face** and keep the full grid and 1:100,000 scale.
+2. Choose **Create Scene**. In the summary, expand **Identifiers**. Rename
+   the scene, then undo and redo the rename. The scene and layer IDs should
+   stay the same.
+3. Choose **Save a Copy…**. Open the copy offline and return to **View › 3D Scenes**.
+   Check the saved name, IDs, crop in EPSG:26912 metres and
+   scale. The copy should have its own document ID and still have zero pages.
+
+The summary describes the saved composition. The existing 2D map exports
+and their golden images are unchanged. On a Mac with the sample built, run
+`scripts/studio-ui-smoke.sh --scenes` to capture the creation sheet and
+summary and check the reopened copy.
+
+For CLI testing, use a separate copy. Both edits write the named package in
+place. Read `revision` from the latest result after each edit. Use the
+document revision at the top level, distinct from a scene's revision.
+
+```sh
+carto scene list Guide.bcarto
+carto scene create Guide.bcarto --layer-id "$RELIEF_ID" --name "Tetons" --expected-revision "$REVISION"
+carto scene rename Guide.bcarto --scene-id "$SCENE_ID" --name "East face" --expected-revision "$NEW_REVISION"
+```
+
 ## Golden and tests
 
 - Golden: [`engine/crates/carto-render/tests/golden/tetons-relief.png`](../../../engine/crates/carto-render/tests/golden/tetons-relief.png),

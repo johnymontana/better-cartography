@@ -15,7 +15,7 @@ pub(super) fn failure(e: std::io::Error) -> SessionError {
     SessionError::Other(format!("catalog transfer: {e}"))
 }
 
-fn limits(limits: &AcquisitionLimits) -> carto_catalog::TransferBudget {
+pub(super) fn limits(limits: &AcquisitionLimits) -> carto_catalog::TransferBudget {
     carto_catalog::TransferBudget::for_limits(
         limits.max_download_bytes,
         limits.chunk_bytes.max(1) as u64,
@@ -112,7 +112,7 @@ pub(super) fn scope(
     descriptor: &DatasetDescriptor,
 ) -> Result<String, SessionError> {
     let mut identity = std::borrow::Cow::Borrowed(descriptor);
-    if descriptor.id == carto_catalog::PROJECT_1M && descriptor.release.pinned {
+    if carto_catalog::is_usgs_window(&descriptor.id) && descriptor.release.pinned {
         // A renewed survey search can cross midnight. Keep every source
         // id, object length, publication, FGDC digest and grid in scope.
         identity.to_mut().release.verified_on = None;
@@ -179,6 +179,7 @@ impl Session {
         };
         let scope = scope(self, plan, descriptor)?;
         let mut budget = limits(bounds);
+        budget.include_archive(descriptor);
         if let Some(t) = &plan.transfer
             && matches!(
                 t.unit,

@@ -14,15 +14,16 @@ extension Journey {
     /// Only tool choices are scripted. Capture the live panel before closing
     /// this run, because historic transcripts must never restore an offer.
     func inspectSpatial(_ document: MapDocument, goal: String, skill: String, calls: [FakeTurn],
-                        captureName: String, open: Bool = false) async throws -> SpatialReview {
+                        captureName: String, open: Bool = false, replies: [String] = []) async throws -> SpatialReview {
         let engine = document.engine
         let revision = engine.revision(), before = try engine.projectJson()
         let library = try BundledAgentSkills.load(manifest: CapabilityManifest(json: engine.capabilitiesJson()))
         let identity = ModelIdentity(reference: .init(kind: .mlx, repo: "smoke/analysis", revision: "pinned"),
                                      runtime: "fake", weightsBytes: 0)
-        let script = [analysisTurn("read_skill", #"{"id":"\#(skill)"}"#)] + calls + [
-            analysisTurn("finish", #"{"summary":"Review the engine results. The original features are unchanged.","outcome":"done"}"#)
-        ]
+        var script = [analysisTurn("read_skill", #"{"id":"\#(skill)"}"#)] + calls
+        if replies.isEmpty {
+            script.append(analysisTurn("finish", #"{"summary":"Review the engine results. The original features are unchanged.","outcome":"done"}"#))
+        }
         let provider = FakeModelProvider(model: FakeLanguageModel(script: script, capabilities: [.toolCalling, .guidedGeneration]),
                                          identity: identity)
         let coordinator = ResourceCoordinator(profile: .higher, pressure: FakeMemoryPressureSource(),
@@ -41,6 +42,12 @@ extension Journey {
         defer { chat.invalidate(closing: true) }
         chat.composer = goal
         chat.submitComposer()
+        for reply in replies {
+            try await wait("Review comparison") { chat.question != nil || !chat.busy }
+            let question = try XCTUnwrap(chat.question, chat.rows.last?.text ?? "Missing comparison")
+            XCTAssertTrue(question.options.contains(reply))
+            AgentQuestionOptions(model: chat, question: question).choose(reply)
+        }
         try await wait("Assistant · \(skill)") { !chat.busy }
         let review = try XCTUnwrap(chat.spatialReview, chat.rows.last?.text ?? "No analysis receipt")
         let offer = AgentSpatialReview(document: document, model: chat, review: review)

@@ -798,6 +798,10 @@ final class AgentProposalModel {
             return
         }
         guard document.chatModel.canReprepareProposal else { message = "Finish or Stop the current Chat run before Re-prepare."; return }
+        guard let retry = AgentChatModel.ReprepareRequest(context, revision: revision, replay: replay) else {
+            message = CatalogFirmsReport.keyHint
+            return
+        }
         await discard() // This explicit button authorizes retiring the old candidate.
         guard record == nil, !document.engine.documentLifecycleControl().isClosed(),
               document.engine.documentLifecycleControl().documentId() == context.documentID,
@@ -806,7 +810,7 @@ final class AgentProposalModel {
             document.chatModel.reportReprepareChange()
             return
         }
-        document.chatModel.reprepareProposal(context, revision: revision, replay: replay)
+        document.chatModel.reprepareProposal(retry)
     }
     private static func description(_ outcome: Outcome) -> String {
         switch outcome {

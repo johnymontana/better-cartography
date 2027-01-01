@@ -39,6 +39,12 @@ struct CatalogProposalCard: View {
                                 .font(.caption)
                         }
                     }
+                    if let comparison = proposal.naturalEarth {
+                        Text(comparison.rationale).font(.caption).fixedSize(horizontal: false, vertical: true)
+                        if let edition = comparison.selected?.edition {
+                            Text("Layer edition \(edition) · 1:\(comparison.selectedMillions)M").font(.caption.weight(.medium))
+                        }
+                    }
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(proposal.candidates) { candidate in row(candidate) }
@@ -82,8 +88,44 @@ struct CatalogProposalCard: View {
             }
             Text(model.descriptions[c.datasetId] ?? (c.releaseId + " · " + (c.detail ?? "Coverage and resolution unknown")))
                 .font(.caption).fixedSize(horizontal: false, vertical: true)
+            if let boundary = c.boundary {
+                Text(boundary.context).font(.caption).fixedSize(horizontal: false, vertical: true)
+                if let credit = boundary.credit {
+                    Text(credit).font(.caption2).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let usage = c.serviceUse {
+                Text(verbatim: c.datasetId).font(.caption.monospaced()).textSelection(.enabled)
+                Text(verbatim: usage).font(.caption).foregroundStyle(.secondary)
+            }
             Text(Self.licence(c)).font(.caption)
                 .foregroundStyle(c.licenceStatus == .known ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+            if c.datasetId.hasPrefix("hydrosheds.") {
+                Text(c.summary).font(.caption).fixedSize(horizontal: false, vertical: true)
+                if let credit = c.attribution {
+                    DisclosureGroup("Source credit") {
+                        ScrollView {
+                            Text(verbatim: credit).font(.caption2).textSelection(.enabled)
+                        }.frame(maxHeight: 84)
+                    }
+                }
+            }
+            if let review = Self.reviewText(c) {
+                ScrollView {
+                    Text(verbatim: review).font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 160).scrollBounceBehavior(.basedOnSize)
+            }
+            if c.planRequest.serviceOptions?.overture != nil {
+                Text("Release \(c.releaseId) · \(c.summary)")
+                    .font(.caption).fixedSize(horizontal: false, vertical: true)
+                if let reason = c.estimates.downloadBytes.reason {
+                    Text(reason).font(.caption2).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             if let review = c.releaseReview {
                 Label(review.message, systemImage: "clock.arrow.circlepath")
                     .font(.caption).fixedSize(horizontal: false, vertical: true)
@@ -97,6 +139,20 @@ struct CatalogProposalCard: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    /// Only engine-generated guidance. Never render a connected service's
+    /// abstract as trusted advice or parse the content as Markdown.
+    static func reviewText(_ c: CatalogProposalCandidate) -> String? {
+        let review: String
+        if c.datasetId == CatalogSwissSurvey.dataset, let detail = c.detail {
+            review = detail
+        } else if c.datasetId.hasPrefix("census.") || c.datasetId == CatalogOpenTopographyReview.dataset {
+            review = c.summary
+        } else { return nil }
+        guard !review.isEmpty, review.utf8.count <= 2048,
+              review.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        return review
     }
 
     /// The words the plan leaves out (none matched, past the dataset cap,

@@ -1,4 +1,5 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
 import Foundation
 import Testing
 
@@ -9,6 +10,8 @@ struct StudioProviderTests {
                         "https://example.org/img#private-value", "https://example.org/wfs?x-api-key=private-value",
                         "https://example.org/a b?token=private-value", "https://example.org/wfs?private-value",
                         "https://example.org/token=private-value/{z}/{x}/{y}.png",
+                        "https://firms.modaps.eosdis.nasa.gov/api/area/csv/private-value/world",
+                        "https://example.org/api%252Fcountry%252Fgeojson%252Fprivate-value%252FUSA",
                         "https://example.org/%3Fkey%3Dprivate-value"] {
             for route in [StudioEndpoint.Route.service, .archive, .raster, .terms, .tiles] {
                 let check = StudioEndpoint(address, route: route)
@@ -20,6 +23,20 @@ struct StudioProviderTests {
                 #expect(check.problem?.contains("private-value") == false)
             }
         }
+    }
+
+    @Test func changingTheAddressInvalidatesInspectionImmediatelyAndDropsPrivateInput() {
+        let review = CatalogSourceReview()
+        review.url = "https://example.org/wfs?SERVICE=WFS&REQUEST=GetCapabilities"
+        #expect(review.endpoint.allowed)
+        let ticket = ServiceDescribeControl()
+        review.control = ticket
+        review.query = "stations"
+        review.selected = ["first"]
+        review.url = "https://example.org/new?token=private-value"
+        #expect(ticket.isCancelled() && review.control == nil)
+        #expect(review.selected.isEmpty && review.query.isEmpty)
+        #expect(review.url == StudioEndpoint.rejected && !review.endpoint.allowed)
     }
 
     @Test func localAndNetworkRequestsHaveDifferentDestinations() {

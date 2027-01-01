@@ -22,8 +22,8 @@
 #   must not replace source beneath another job (#697). CARTO_LOCAL_CI_SERIAL=1
 #   forces serial execution for any change.
 # - The app job is skipped when no path that can change what it builds or tests changed
-#   (scripts/local_ci_plan.py APP_PATHS). CARTO_LOCAL_CI_FULL=1 runs it regardless. The
-#   engine job always runs: its capability tests scan app/Sources.
+#   (scripts/local_ci_plan.py APP_PATHS). An iOS-only train runs Guard alone.
+#   CARTO_LOCAL_CI_FULL=1 forces both Mac jobs.
 # - Benchmark budgets and the scene regression gate wait for a quiet machine (1-minute load
 #   below CARTO_LOCAL_CI_QUIET_LOAD, default 1.5 x cores, for up to CARTO_LOCAL_CI_QUIET_WAIT
 #   seconds, default 900) and are retried once if they fail (#542); the receipt names retries.
@@ -80,14 +80,20 @@ merge=$(git rev-parse HEAD)
 tree=$(git rev-parse "HEAD^{tree}")
 
 # Which jobs to run.
+ios_only=no
 if [ -n "${CARTO_LOCAL_CI_FULL:-}" ]; then
   app_job="run (CARTO_LOCAL_CI_FULL)"
+elif [ "$(git diff --no-renames --name-only -z "$base" "$merge" | python3 "$PLAN_TOOL" ios-only --null)" = yes ]; then
+  ios_only=yes
+  app_job="skipped (iOS-only changes)"
 elif [ "$(git diff --no-renames --name-only -z "$base" "$merge" | python3 "$PLAN_TOOL" app-needed --null)" = yes ]; then
   app_job="run"
 else
   app_job="skipped (no app-affecting path changed; CARTO_LOCAL_CI_FULL=1 forces it)"
 fi
-if [ "${CARTO_LOCAL_CI_NEXTEST:-1}" != 0 ] && cargo nextest --version >/dev/null 2>&1; then
+if [ "$ios_only" = yes ]; then
+  nextest=""; test_runner="Guard only (iOS-only changes)"
+elif [ "${CARTO_LOCAL_CI_NEXTEST:-1}" != 0 ] && cargo nextest --version >/dev/null 2>&1; then
   nextest=--nextest; test_runner="cargo nextest run + cargo test --doc"
 else
   nextest=""; test_runner="cargo test"
@@ -101,6 +107,7 @@ export CARTO_LOCAL_CI_BASE_SHA="$base"
 jobs=$(python3 "$PLAN_TOOL" steps .github/workflows/ci.yml "$RUNNER_TEMP" $nextest)
 run_jobs=()
 for job in $jobs; do
+  if [ "$job" = engine ] && [ "$ios_only" = yes ]; then continue; fi
   if [ "$job" = app ] && [ "${app_job%% *}" = skipped ]; then continue; fi
   run_jobs+=("$job")
 done
@@ -160,7 +167,7 @@ retried=""
 [ -f "$RUNNER_TEMP/retried" ] && retried="; $(sed 's/^LOCAL CI retried: //' "$RUNNER_TEMP/retried" | paste -sd, -) retried once after waiting for a quiet machine (#542)"
 flaky=$( { grep -h "^ *FLAKY " "$RUNNER_TEMP"/engine.log 2>/dev/null || true; } | sed -E 's/^ *FLAKY +\[[^]]*\] *\([^)]*\) *//' | paste -sd, - || true)
 [ -n "$flaky" ] && retried="$retried; flaky tests passed on retry: $flaky"
-python3 "$CACHE_TOOL" publish "$WT"
+if [ "$ios_only" != yes ]; then python3 "$CACHE_TOOL" publish "$WT"; fi
 if [ ${#heads[@]} -eq 1 ]; then
   echo "LOCAL CI PASSED $merge base $base head ${heads[0]}"
 else
