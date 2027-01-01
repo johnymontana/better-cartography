@@ -214,8 +214,13 @@ struct CatalogWorkspaceView: View {
                 // existing plan visible until an actual choice supersedes it.
                 if let id { model.select(id) }
             })) {
-                Section(model.collection.title) {
-                    if model.collection == .suggested, model.query.isEmpty, let summary = recipes.suggested {
+                if model.collection == .openStreetMap {
+                    Section("OpenStreetMap") {
+                        CatalogOSMChooser(model: model).selectionDisabled()
+                    }
+                }
+                Section(model.collection == .openStreetMap ? "Liechtenstein · Regional PBF" : model.collection.title) {
+                    if model.collection == .suggested, let summary = recipes.suggested {
                         CatalogRecipeCard(model: recipes, summary: summary)
                             .selectionDisabled()
                     }
@@ -240,7 +245,7 @@ struct CatalogWorkspaceView: View {
                        model.collection != .hydrosheds || model.hydroRegion != nil, let page = model.page {
                         HStack {
                             Text("\(page.hits.count) of \(page.total)").monospacedDigit()
-                                .help("Exact resolution first, then matched words, imagery support, matching fields, title and dataset ID.")
+                                .help("Exact resolution first, then matched words, imagery and regional relevance, matching fields, title and dataset ID.")
                             Spacer()
                             if model.searchError != nil {
                                 Button("Refresh") { model.search() }
@@ -367,6 +372,7 @@ private struct CatalogChipView: View {
                 ForEach(model.overtureProducts, id: \.product) { item in
                     Text("Overture · \(item.title)").tag(CatalogCollection.overture(product: item.product))
                 }
+                Text(CatalogCollection.openStreetMap.title).tag(CatalogCollection.openStreetMap)
                 Text(CatalogCollection.acs.title).tag(CatalogCollection.acs)
                 Text(CatalogCollection.census.title).tag(CatalogCollection.census)
                 Text(CatalogCollection.naturalEarth.title).tag(CatalogCollection.naturalEarth)
@@ -569,6 +575,7 @@ struct CatalogCollectionsView: View {
                 Section("Open Data") {
                     Label(CatalogCollection.elevation.title, systemImage: "mountain.2").tag(CatalogCollection.elevation)
                     Label(CatalogCollection.imagery.title, systemImage: "photo.on.rectangle.angled").tag(CatalogCollection.imagery)
+                    Label(CatalogCollection.openStreetMap.title, systemImage: "point.topleft.down.to.point.bottomright.curvepath").tag(CatalogCollection.openStreetMap)
                     Label(CatalogCollection.landCover.title, systemImage: "leaf").tag(CatalogCollection.landCover)
                     Label(CatalogCollection.acs.title, systemImage: "chart.bar").tag(CatalogCollection.acs)
                     Label(CatalogCollection.census.title, systemImage: "map").tag(CatalogCollection.census)

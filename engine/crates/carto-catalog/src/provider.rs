@@ -249,6 +249,20 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
             },
             area_outline: None,
         };
+        if descriptor.provider_id == "osm" {
+            // Result is a machine-readable working-copy kind. Keep the
+            // area-specific warning with the cost of the full download.
+            plan.estimates.download_bytes.reason = Some(format!(
+                "The whole pinned PBF is downloaded before filtering. {}",
+                crate::osm::coverage(plan.area.bounds)
+            ));
+            plan.estimates.requests.reason =
+                Some("One HEAD and one range per 256 KiB, before any redirects or retries.".into());
+        } else if descriptor.provider_id == crate::osm::LOCAL {
+            plan.transfer = None;
+            plan.estimates.download_bytes = Estimate::known_with(0, "Local files only");
+            plan.estimates.requests = Estimate::known(0);
+        }
         if plan.opentopography.is_some() {
             plan.transfer = None;
             plan.result = "eligibility_review".into();
@@ -313,9 +327,13 @@ impl Family {
     pub(crate) fn of(provider_id: &str) -> Option<Family> {
         match provider_id {
             "overture" => Some(Family::Overture),
-            "natural-earth" | "gnis" | "ffla" | "census" | crate::hydrosheds::PROVIDER => {
-                Some(Family::PinnedVector)
-            }
+            "natural-earth"
+            | "gnis"
+            | "ffla"
+            | "osm"
+            | "osm-local"
+            | "census"
+            | crate::hydrosheds::PROVIDER => Some(Family::PinnedVector),
             "copernicus" => Some(Family::Copernicus),
             "swisstopo" => Some(Family::Swiss),
             "gebco" => Some(Family::Gebco),

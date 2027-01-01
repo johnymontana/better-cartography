@@ -45,7 +45,13 @@ struct CatalogDetailView: View {
                     if CatalogTerrainOptions.includes(d.id) {
                         CatalogTerrainReview(model: model)
                     }
-                    CatalogRegistrySection(engine: model.document.engine, datasetID: d.id, onChange: model.replan).id(d.id)
+                    if d.providerId == "osm" || d.providerId == "osm-local" {
+                        // Keep the regional footprint and consent together with the reviewed area.
+                        CatalogOSMSection(model: model, descriptor: d).id(model.plan?.planId ?? d.id)
+                    }
+                    if d.providerId != "osm-local" {
+                        CatalogRegistrySection(engine: model.document.engine, datasetID: d.id, onChange: model.replan).id(d.id)
+                    }
                     if d.id == CatalogSwissSurvey.dataset {
                         CatalogSwissReview(model: model)
                     } else if d.id == CatalogSurveyChoice.dataset {
@@ -61,7 +67,9 @@ struct CatalogDetailView: View {
                         StudioHeading("Already in this map")
                         StudioProductCoverage(inventory: inventory, dataset: d.id).font(.callout)
                     }
-                    CatalogSaveSources(document: model.document, ids: [d.id], endpoint: d.service).id(d.id)
+                    if d.providerId != "osm-local" {
+                        CatalogSaveSources(document: model.document, ids: [d.id], endpoint: d.service).id(d.id)
+                    }
                     // #347: a STAC dataset's scenes, searched on request;
                     // one this build cannot add (#835, Landsat) says why
                     // instead of offering a search.

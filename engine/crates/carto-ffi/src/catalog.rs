@@ -168,6 +168,38 @@ impl Engine {
         self.with(|s| s.set_catalog_census_base_url(url.as_deref()))
     }
 
+    pub fn catalog_osm(&self, request_json: String) -> Result<String, EngineError> {
+        let request = serde_json::from_str(&request_json).map_err(|e| invalid("OSM review", e))?;
+        let result = self.with(|s| s.catalog_osm(request))?;
+        encoded(serde_json::to_string(&result))
+    }
+
+    /// Host-only file selection. No path enters a plan or Assistant tool.
+    pub fn catalog_osm_files(
+        &self,
+        paths: Vec<String>,
+        preset: String,
+        confirm_odbl: bool,
+    ) -> Result<String, EngineError> {
+        let preset = serde_json::from_value(serde_json::Value::String(preset))
+            .map_err(|e| invalid("OSM preset", e))?;
+        let owner = self.with(|s| Ok(s.document_id()))?;
+        let prepared = carto_session::Session::prepare_osm_files(
+            paths.into_iter().map(Into::into).collect(),
+            preset,
+            confirm_odbl,
+        )?;
+        let result = self.with(|s| {
+            if s.document_id() != owner {
+                return Err(SessionError::Other(
+                    "The document changed. Choose the PBF files again.".into(),
+                ));
+            }
+            Ok(s.install_osm_files(prepared))
+        })?;
+        encoded(serde_json::to_string(&result))
+    }
+
     pub fn catalog_lookout_inventory(&self) -> Result<String, EngineError> {
         let rows = self.with(|s| s.catalog_lookout_inventory(None))?;
         encoded(serde_json::to_string(&rows))
@@ -1233,6 +1265,29 @@ mod tests {
         assert_eq!(result["snapshot"]["dataset_id"], expected.selected_id);
         assert_eq!(result["snapshot"]["delivered_count"], 1);
         assert_eq!(result["snapshot"]["feature_key"]["column"], "GEOID");
+    }
+
+    #[test]
+    fn catalog_ffi_osm_requires_odbl_and_does_not_return_paths() {
+        let engine = Engine::new();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../testdata/osm/border-v1.osm.pbf")
+            .to_string_lossy()
+            .into_owned();
+        assert!(
+            engine
+                .catalog_osm_files(vec![path.clone()], "trails".into(), false)
+                .is_err()
+        );
+        let descriptor = engine
+            .catalog_osm_files(vec![path], "trails".into(), true)
+            .unwrap();
+        assert!(descriptor.contains("osm-local.trails") && !descriptor.contains("border-v1"));
+        let req = r#"{"region":"liechtenstein","budget_bytes":10}"#;
+        let report: carto_catalog::osm::OsmReview =
+            serde_json::from_str(&engine.catalog_osm(req.into()).unwrap()).unwrap();
+        assert_eq!(report.whole_file_bytes, Some(carto_catalog::osm::BYTES));
+        assert!(report.blocker.is_some());
     }
 
     #[test]

@@ -155,7 +155,7 @@ impl Session {
 
     /// One bundled descriptor; `no catalog dataset <id>` for an unknown id.
     pub fn catalog_describe(&self, dataset_id: &str) -> Result<DatasetDescriptor, SessionError> {
-        self.catalog()
+        self.catalog_for_dataset(dataset_id)
             .describe(dataset_id)
             .cloned()
             .ok_or_else(|| SessionError::Other(format!("no catalog dataset {dataset_id}")))
@@ -208,12 +208,15 @@ impl Session {
         {
             imagery.selection = self.scene_selection(&request.dataset_id, &imagery.scenes, &area);
         }
-        let plan = self.catalog().plan(&request, area).map_err(|e| match e {
-            CatalogError::UnknownDataset(id) => {
-                SessionError::Other(format!("no catalog dataset {id}"))
-            }
-            CatalogError::InvalidRequest(message) => SessionError::Other(message),
-        })?;
+        let plan = self
+            .catalog_for_dataset(&request.dataset_id)
+            .plan(&request, area)
+            .map_err(|e| match e {
+                CatalogError::UnknownDataset(id) => {
+                    SessionError::Other(format!("no catalog dataset {id}"))
+                }
+                CatalogError::InvalidRequest(message) => SessionError::Other(message),
+            })?;
         // A WMS/WMTS plan's style, CRS, dimensions and size (#348).
         let mut plan = self.refine_imagery_plan(&request, plan)?;
         self.check_scene_previews(&plan)?;

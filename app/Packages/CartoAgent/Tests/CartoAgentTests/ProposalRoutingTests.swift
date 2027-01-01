@@ -274,6 +274,10 @@ struct ProposalRoutingTests {
         let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
         let row = try #require(bridge.catalog.tool(named: "catalog_proposal_get")).row
         let args = JSONValue.object(["text": .string(goal), "area": .string("map_extent")])
+        let cached = try #require(bridge.catalog.manifest.row(id: "catalog.osm.get"))
+        #expect(bridge.turn.collaborationRefusal(row: cached, argumentsJSON: "{}") == nil)
+        let guessed = #"{"request":{"area":{"west":9.50,"south":47.1,"east":9.51,"north":47.11}}}"#
+        #expect(bridge.turn.collaborationRefusal(row: cached, argumentsJSON: guessed)?.tag == "denied")
         let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn)
         _ = switcher.switchPhase(to: "output", reason: "Use map extent and download a map image")
         #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
@@ -282,7 +286,7 @@ struct ProposalRoutingTests {
         #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: args.jsonText) == nil)
         let image = #"{"text":"Get a map image","area":"map_extent"}"#
         #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: image)?.tag == "denied")
-        for id in ["catalog.service_url.describe", "catalog.service_licence.set", "catalog.acquisition.run"] {
+        for id in ["catalog.service_url.describe", "catalog.service_licence.set", "catalog.acquisition.run", "catalog.osm.pick"] {
             let host = try #require(bridge.catalog.manifest.row(id: id))
             #expect(bridge.turn.collaborationRefusal(row: host, argumentsJSON: "{}")?.tag == "denied")
         }
@@ -329,7 +333,7 @@ struct ProposalRoutingTests {
                      "Get the extent of Countries", "Fetch the column names", "Download the project",
                      "Get the map in EPSG:3857", "Get rivers blue",
                      "Get editable layers", "Find editable features in the selected layer",
-                     "Get the editable snapping settings", "Make these trails editable"] {
+                     "Get the editable snapping settings", "Get the editable trails layer", "Make these trails editable"] {
             #expect(!PhaseRouter.isCatalogDataRequest(.init(text: goal)), "\(goal)")
         }
         let goal = "Get trails and huts for this valley"
@@ -721,6 +725,7 @@ struct ProposalRoutingTests {
         let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
         #expect(PhaseRouter.prefersCatalogAssistant(goal))
         #expect(names.contains("catalog_directory_query") && names.contains("catalog_proposal_get"))
+        #expect(!names.contains("catalog_osm_get"))
         #expect(!names.contains("catalog_source_list") && !names.contains("catalog_directory_list"))
         let proposal = try #require(bridge.catalog.manifest.row(id: "catalog.proposal.get"))
         let exact = JSONValue.object(["text": .string(goal), "area": .string("map_extent")])
@@ -983,6 +988,34 @@ struct ProposalRoutingTests {
         bridge.turn.acceptCatalogAreaAnswer("Use map extent")
         let alternative = try #require(bridge.catalog.manifest.row(id: "catalog.terrain.get"))
         #expect(bridge.turn.collaborationRefusal(row: alternative, argumentsJSON: #"{"bare_earth":true}"#)?.tag == "denied")
+    }
+
+    @Test func editableTrailsOnlyProposeAndReviewOffline() throws {
+        for goal in ["editable trails here", "Get editable streets here", "Download the Geofabrik PBF",
+                     "Find editable trails here", "Find an OSM PBF within my budget"] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+            #expect(bridge.turn.requiresCatalogPlan && PhaseRouter.prefersCatalogAssistant(goal))
+            let proposal = try #require(bridge.catalog.manifest.row(id: "catalog.proposal.get"))
+            let exact = JSONValue.object(["text": .string(goal), "area": .string("map_extent")])
+            #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: exact.jsonText) == nil)
+            let changed = #"{"text":"Get trails","area":"map_extent"}"#
+            #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: changed)?.tag == "denied")
+            #expect(names.contains("catalog_osm_get"))
+            let read = try #require(bridge.router.ranking.catalog.manifest.row(id: "catalog.osm.get"))
+            #expect(bridge.turn.collaborationRefusal(row: read, argumentsJSON: "{}") == nil)
+            let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn, skillState: bridge.skillState)
+            _ = switcher.switchPhase(to: "output", reason: "download the PBF")
+            #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
+            #expect(names.contains("catalog_proposal_get"))
+            #expect(!names.contains("catalog_acquisition_run"))
+            #expect(names.count <= PhaseRouter.maximumTools)
+        }
+        #expect(!PhaseRouter.needsCatalogAreaReview(.init(text: "Find an OSM PBF within my budget")))
+        #expect(PhaseRouter.needsCatalogAreaReview(.init(text: "Find an OSM PBF within my budget near Vaduz")))
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Style the editable trails")))
+        #expect(!PhaseRouter.prefersCatalogAssistant("Find OpenStreetMap trails"))
+        #expect(!PhaseRouter.prefersCatalogAssistant("Find trails named “OSM PBF within my budget”"))
     }
 
     @Test func transferEligibilityUsesOnlyOfflineEvidence() throws {

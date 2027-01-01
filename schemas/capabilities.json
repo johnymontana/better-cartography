@@ -10882,6 +10882,98 @@
       }
     },
     {
+      "id": "catalog.osm.get",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Browse cached OpenStreetMap regions and inspect a regional PBF preset, whole-file bytes, footprint gaps, ODbL terms and budget blockers. Never opens files or contacts a service.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "catalog.schema.json#/$defs/OsmRequest",
+          "unit": "none",
+          "required": false,
+          "doc": "Region ID, trails, streets or water preset, WGS84 area and optional whole-download byte budget. Omit for top-level regions."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/OsmReview"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#342",
+      "tests": [
+        "catalog_osm_is_metadata_only",
+        "osm_cache_excludes_links_and_reports_whole_file_budget_and_border_risk"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_osm"
+        ],
+        "ffi": [
+          "Engine.catalog_osm"
+        ],
+        "cli": [
+          "catalog osm"
+        ],
+        "native": [
+          "CatalogOSMSection"
+        ]
+      }
+    },
+    {
+      "id": "catalog.osm.pick",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "action",
+      "summary": "Select and verify local OpenStreetMap PBF files after the user confirms ODbL terms. File paths stay with the host. Adding a layer requires separate plan review.",
+      "arguments": [],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/DatasetDescriptor"
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "host_mediated",
+      "prerequisites": [
+        "open_document",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#342",
+      "tests": [
+        "catalog_osm_is_metadata_only",
+        "catalog_ffi_osm_requires_odbl_and_does_not_return_paths",
+        "catalog_cli_osm_matches_regional_review_and_requires_local_consent"
+      ],
+      "bindings": {
+        "session": [
+          "Session.select_osm_files",
+          "Session.prepare_osm_files",
+          "Session.install_osm_files"
+        ],
+        "ffi": [
+          "Engine.catalog_osm_files"
+        ],
+        "cli": [
+          "catalog plan",
+          "catalog add"
+        ],
+        "native": [
+          "CatalogOSMChooser"
+        ]
+      }
+    },
+    {
       "id": "catalog.place.query",
       "version": 1,
       "domain": "catalog",

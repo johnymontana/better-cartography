@@ -79,6 +79,11 @@ impl DatasetDescriptor {
             caching: Allowed,
             ..Default::default()
         };
+        if self.provider_id == crate::osm::LOCAL {
+            rights.caching = Unknown;
+            rights.apply_osm_print_review(crate::osm::reviewed_selection(self));
+            return rights;
+        }
         if self
             .service
             .as_ref()
@@ -145,12 +150,31 @@ impl DatasetDescriptor {
     }
 }
 
+impl EditionRights {
+    fn apply_osm_print_review(&mut self, matched: bool) {
+        self.notice = Some(if matched {
+            self.printing = UseDecision::Conditional;
+            "The file matches the reviewed Liechtenstein edition. Print with the visible OpenStreetMap credit. Embedding and database redistribution require separate review.".into()
+        } else {
+            "Printing is unverified for this local selection. For credited printing use the reviewed Liechtenstein snapshot on its own.".into()
+        });
+    }
+}
+
 impl SourceSnapshot {
     /// A saved snapshot documents past evidence. It cannot grant new uses.
     /// Match the installed edition again, including after opening a project
     /// on a different host. A local copy remains viewable during re-review.
     pub fn edition_rights(&self, catalog: &Catalog) -> EditionRights {
         if let Some(rights) = crate::land_cover::local_print_rights(self) {
+            return rights;
+        }
+        if self.provider_id == crate::osm::LOCAL {
+            let mut rights = EditionRights::default();
+            if self.licence.status == LicenceStatus::Known {
+                rights.viewing = UseDecision::Allowed;
+            }
+            rights.apply_osm_print_review(crate::osm::reviewed_snapshot(self, catalog));
             return rights;
         }
         if let Some(d) = catalog.describe(&self.dataset_id)

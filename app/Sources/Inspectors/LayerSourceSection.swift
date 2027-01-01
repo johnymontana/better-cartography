@@ -181,6 +181,9 @@ enum LayerSourceText {
             ("Requested area", CatalogText.area(s.requestedArea)),
             ("Delivered", delivered(s)),
         ]
+        if (s.providerId == "osm" || s.providerId == "osm-local"), let detail = s.deliveredDetail {
+            rows.append(("Before area filtering", detail))
+        }
         for tile in s.resolvedAssets.compactMap({ $0.item?.survey }) {
             let footprint = tile.footprint
             rows.append(("Survey", "\(footprint.projectId) · UTM \(footprint.utmZone)N · x\(footprint.x)y\(footprint.y)"))
@@ -247,6 +250,7 @@ enum LayerSourceText {
             "\(CatalogText.count($0)) \($0 == 1 ? "feature" : "features")"
         } ?? s.deliveredDetail ?? "Uncounted features"
         let completeness = switch s.completeness {
+        case .complete where s.providerId == "osm" || s.providerId == "osm-local": "file verified"
         case .complete: "complete"
         case .partial(let missing): "partial: \(missing)"
         case .unknown(let reason): "unknown: \(reason)"

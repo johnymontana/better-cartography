@@ -6449,6 +6449,397 @@
       "pinned_assets": [],
       "feature_count": null,
       "xyz": null
+    },
+    {
+      "id": "osm.liechtenstein-trails",
+      "provider_id": "osm",
+      "provider_name": "OpenStreetMap · Geofabrik",
+      "product": "liechtenstein-trails",
+      "title": "Liechtenstein · Trails",
+      "summary": "Editable paths, footways, tracks, cycleways and hiking or bicycle routes. The complete regional PBF is verified before filtering. Border relations can be incomplete. GeoPackage has reduced fields.",
+      "geometry": "lines",
+      "coverage": {
+        "bounds": {
+          "west": 9.471078,
+          "south": 47.04774,
+          "east": 9.636217,
+          "north": 47.27128
+        }
+      },
+      "release": {
+        "id": "liechtenstein-260101",
+        "date": "2026-01-01",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Geofabrik annual snapshot at 21:21:30 UTC. OSM schema 0.6. No replication. Border coverage and relation membership may be incomplete."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Open Database License (ODbL) 1.0",
+        "url": "https://www.openstreetmap.org/copyright",
+        "attribution": "© OpenStreetMap contributors · openstreetmap.org/copyright",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Credit OpenStreetMap on published maps. Redistributing a derivative database may require share-alike and an offer of the data."
+        ],
+        "note": "Review ODbL requirements separately for maps and for sharing an edited database."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "osm_key",
+          "data_type": "VARCHAR",
+          "doc": "OSM type and numeric ID."
+        },
+        {
+          "name": "osm_type",
+          "data_type": "VARCHAR",
+          "doc": "way or relation."
+        },
+        {
+          "name": "osm_id",
+          "data_type": "VARCHAR",
+          "doc": "Exact decimal OSM identifier."
+        },
+        {
+          "name": "osm_version",
+          "data_type": "INTEGER",
+          "doc": "OSM object version, if supplied."
+        },
+        {
+          "name": "version_conflict",
+          "data_type": "BOOLEAN",
+          "doc": "An overlap supplied different versions. Highest version retained."
+        },
+        {
+          "name": "style_role",
+          "data_type": "VARCHAR",
+          "doc": "Normalized map role."
+        },
+        {
+          "name": "name",
+          "data_type": "VARCHAR",
+          "doc": "Name tag when present."
+        },
+        {
+          "name": "tags_json",
+          "data_type": "VARCHAR",
+          "doc": "Original tags of the emitted way or relation."
+        },
+        {
+          "name": "missing_members",
+          "data_type": "INTEGER",
+          "doc": "Absent, invalid or unsupported relation members."
+        },
+        {
+          "name": "incomplete",
+          "data_type": "BOOLEAN",
+          "doc": "Only complete member lines are drawn."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "OSM v0.6 linework, original tags and object versions",
+      "source_location": "https://download.geofabrik.de/europe/liechtenstein/liechtenstein-260101.osm.pbf",
+      "network": {
+        "destination_host": "download.geofabrik.de",
+        "sends": "HEAD and byte ranges for the whole Liechtenstein PBF. No map coordinates or local data.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "osm_key",
+        "scope": "OSM object type and ID",
+        "stability": "OSM IDs persist across versions. Edits can split or replace a way."
+      },
+      "keywords": [
+        "OpenStreetMap",
+        "osm",
+        "Geofabrik",
+        "PBF",
+        "editable",
+        "Liechtenstein",
+        "trails",
+        "paths",
+        "footways",
+        "tracks",
+        "cycleways",
+        "and",
+        "hiking",
+        "or",
+        "bicycle",
+        "routes"
+      ],
+      "estimate_basis": "The entire 3,255,783-byte extract is downloaded regardless of clipping. Parsing uses up to 256 MiB of additional scratch storage.",
+      "pinned_assets": [
+        {
+          "location": "https://download.geofabrik.de/europe/liechtenstein/liechtenstein-260101.osm.pbf",
+          "bytes": 3255783,
+          "sha256": "38c281920dcf599754a1e58f399b88c35d18b40dff932bd4dd926aa1a79cda76",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": null,
+      "xyz": null
+    },
+    {
+      "id": "osm.liechtenstein-streets",
+      "provider_id": "osm",
+      "provider_name": "OpenStreetMap · Geofabrik",
+      "product": "liechtenstein-streets",
+      "title": "Liechtenstein · Streets",
+      "summary": "Editable streets, roads and service ways. The complete regional PBF is verified before filtering. Border relations can be incomplete. GeoPackage has reduced fields.",
+      "geometry": "lines",
+      "coverage": {
+        "bounds": {
+          "west": 9.471078,
+          "south": 47.04774,
+          "east": 9.636217,
+          "north": 47.27128
+        }
+      },
+      "release": {
+        "id": "liechtenstein-260101",
+        "date": "2026-01-01",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Geofabrik annual snapshot at 21:21:30 UTC. OSM schema 0.6. No replication. Border coverage and relation membership may be incomplete."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Open Database License (ODbL) 1.0",
+        "url": "https://www.openstreetmap.org/copyright",
+        "attribution": "© OpenStreetMap contributors · openstreetmap.org/copyright",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Credit OpenStreetMap on published maps. Redistributing a derivative database may require share-alike and an offer of the data."
+        ],
+        "note": "Review ODbL requirements separately for maps and for sharing an edited database."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "osm_key",
+          "data_type": "VARCHAR",
+          "doc": "OSM type and numeric ID."
+        },
+        {
+          "name": "osm_type",
+          "data_type": "VARCHAR",
+          "doc": "way or relation."
+        },
+        {
+          "name": "osm_id",
+          "data_type": "VARCHAR",
+          "doc": "Exact decimal OSM identifier."
+        },
+        {
+          "name": "osm_version",
+          "data_type": "INTEGER",
+          "doc": "OSM object version, if supplied."
+        },
+        {
+          "name": "version_conflict",
+          "data_type": "BOOLEAN",
+          "doc": "An overlap supplied different versions. Highest version retained."
+        },
+        {
+          "name": "style_role",
+          "data_type": "VARCHAR",
+          "doc": "Normalized map role."
+        },
+        {
+          "name": "name",
+          "data_type": "VARCHAR",
+          "doc": "Name tag when present."
+        },
+        {
+          "name": "tags_json",
+          "data_type": "VARCHAR",
+          "doc": "Original tags of the emitted way or relation."
+        },
+        {
+          "name": "missing_members",
+          "data_type": "INTEGER",
+          "doc": "Absent, invalid or unsupported relation members."
+        },
+        {
+          "name": "incomplete",
+          "data_type": "BOOLEAN",
+          "doc": "Only complete member lines are drawn."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "OSM v0.6 linework, original tags and object versions",
+      "source_location": "https://download.geofabrik.de/europe/liechtenstein/liechtenstein-260101.osm.pbf",
+      "network": {
+        "destination_host": "download.geofabrik.de",
+        "sends": "HEAD and byte ranges for the whole Liechtenstein PBF. No map coordinates or local data.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "osm_key",
+        "scope": "OSM object type and ID",
+        "stability": "OSM IDs persist across versions. Edits can split or replace a way."
+      },
+      "keywords": [
+        "OpenStreetMap",
+        "osm",
+        "Geofabrik",
+        "PBF",
+        "editable",
+        "Liechtenstein",
+        "streets",
+        "streets",
+        "roads",
+        "and",
+        "service",
+        "ways"
+      ],
+      "estimate_basis": "The entire 3,255,783-byte extract is downloaded regardless of clipping. Parsing uses up to 256 MiB of additional scratch storage.",
+      "pinned_assets": [
+        {
+          "location": "https://download.geofabrik.de/europe/liechtenstein/liechtenstein-260101.osm.pbf",
+          "bytes": 3255783,
+          "sha256": "38c281920dcf599754a1e58f399b88c35d18b40dff932bd4dd926aa1a79cda76",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": null,
+      "xyz": null
+    },
+    {
+      "id": "osm.liechtenstein-water",
+      "provider_id": "osm",
+      "provider_name": "OpenStreetMap · Geofabrik",
+      "product": "liechtenstein-water",
+      "title": "Liechtenstein · Water",
+      "summary": "Editable waterways and shorelines. The complete regional PBF is verified before filtering. Border relations can be incomplete. GeoPackage has reduced fields.",
+      "geometry": "lines",
+      "coverage": {
+        "bounds": {
+          "west": 9.471078,
+          "south": 47.04774,
+          "east": 9.636217,
+          "north": 47.27128
+        }
+      },
+      "release": {
+        "id": "liechtenstein-260101",
+        "date": "2026-01-01",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Geofabrik annual snapshot at 21:21:30 UTC. OSM schema 0.6. No replication. Border coverage and relation membership may be incomplete."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Open Database License (ODbL) 1.0",
+        "url": "https://www.openstreetmap.org/copyright",
+        "attribution": "© OpenStreetMap contributors · openstreetmap.org/copyright",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Credit OpenStreetMap on published maps. Redistributing a derivative database may require share-alike and an offer of the data."
+        ],
+        "note": "Review ODbL requirements separately for maps and for sharing an edited database."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "osm_key",
+          "data_type": "VARCHAR",
+          "doc": "OSM type and numeric ID."
+        },
+        {
+          "name": "osm_type",
+          "data_type": "VARCHAR",
+          "doc": "way or relation."
+        },
+        {
+          "name": "osm_id",
+          "data_type": "VARCHAR",
+          "doc": "Exact decimal OSM identifier."
+        },
+        {
+          "name": "osm_version",
+          "data_type": "INTEGER",
+          "doc": "OSM object version, if supplied."
+        },
+        {
+          "name": "version_conflict",
+          "data_type": "BOOLEAN",
+          "doc": "An overlap supplied different versions. Highest version retained."
+        },
+        {
+          "name": "style_role",
+          "data_type": "VARCHAR",
+          "doc": "Normalized map role."
+        },
+        {
+          "name": "name",
+          "data_type": "VARCHAR",
+          "doc": "Name tag when present."
+        },
+        {
+          "name": "tags_json",
+          "data_type": "VARCHAR",
+          "doc": "Original tags of the emitted way or relation."
+        },
+        {
+          "name": "missing_members",
+          "data_type": "INTEGER",
+          "doc": "Absent, invalid or unsupported relation members."
+        },
+        {
+          "name": "incomplete",
+          "data_type": "BOOLEAN",
+          "doc": "Only complete member lines are drawn."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "OSM v0.6 linework, original tags and object versions",
+      "source_location": "https://download.geofabrik.de/europe/liechtenstein/liechtenstein-260101.osm.pbf",
+      "network": {
+        "destination_host": "download.geofabrik.de",
+        "sends": "HEAD and byte ranges for the whole Liechtenstein PBF. No map coordinates or local data.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "osm_key",
+        "scope": "OSM object type and ID",
+        "stability": "OSM IDs persist across versions. Edits can split or replace a way."
+      },
+      "keywords": [
+        "OpenStreetMap",
+        "osm",
+        "Geofabrik",
+        "PBF",
+        "editable",
+        "Liechtenstein",
+        "water",
+        "waterways",
+        "rivers",
+        "streams",
+        "and",
+        "shorelines"
+      ],
+      "estimate_basis": "The entire 3,255,783-byte extract is downloaded regardless of clipping. Parsing uses up to 256 MiB of additional scratch storage.",
+      "pinned_assets": [
+        {
+          "location": "https://download.geofabrik.de/europe/liechtenstein/liechtenstein-260101.osm.pbf",
+          "bytes": 3255783,
+          "sha256": "38c281920dcf599754a1e58f399b88c35d18b40dff932bd4dd926aa1a79cda76",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": null,
+      "xyz": null
     }
   ]
 }

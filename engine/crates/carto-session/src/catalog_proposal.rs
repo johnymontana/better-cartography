@@ -304,19 +304,53 @@ impl Session {
                 ));
             }
         }
+        // Constrain regional suggestions to an explicitly named distributor,
+        // even when its name falls past the eight searchable terms.
+        let names_osm = goal
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| matches!(w, "osm" | "pbf" | "geofabrik" | "openstreetmap"));
+        if names_osm {
+            if request
+                .filters
+                .provider
+                .as_deref()
+                .is_some_and(|p| p != "osm")
+                || request
+                    .dataset_ids
+                    .iter()
+                    .chain(&request.filters.dataset_ids)
+                    .any(|id| !id.starts_with("osm."))
+            {
+                return Err(invalid(
+                    "/dataset_ids",
+                    "conflict",
+                    "Review OpenStreetMap separately from other sources.",
+                ));
+            }
+            request.filters.provider = Some("osm".into());
+        }
+        let osm = request.filters.provider.as_deref() == Some("osm");
         // Keep named providers on a world map. Explicit Natural Earth
         // requests still require scale and viewpoint checks.
-        let names_other_provider = goal.split(|c: char| !c.is_alphanumeric()).any(|word| {
-            matches!(
-                word,
-                carto_catalog::OVERTURE_PROVIDER_ID
-                    | carto_catalog::hydrosheds::PROVIDER
-                    | "hydrolakes"
-                    | "hydrorivers"
-                    | "hydrobasins"
-            )
-        });
+        let names_other_provider = osm
+            || goal.split(|c: char| !c.is_alphanumeric()).any(|word| {
+                matches!(
+                    word,
+                    carto_catalog::OVERTURE_PROVIDER_ID
+                        | carto_catalog::hydrosheds::PROVIDER
+                        | "hydrolakes"
+                        | "hydrorivers"
+                        | "hydrobasins"
+                )
+            });
         let names_natural_earth = goal.contains("natural earth");
+        if osm && names_natural_earth {
+            return Err(invalid(
+                "/text",
+                "conflict",
+                "Review OpenStreetMap separately from Natural Earth.",
+            ));
+        }
         // A population map needs a boundary and an independently reviewed
         // statistics table. The search tokenizer drops numeric years, so
         // choose the named vintage explicitly before ranking generic hits.
@@ -1045,6 +1079,36 @@ mod tests {
             let p = s.catalog_propose(request(&goal)).unwrap();
             assert!(p.natural_earth.is_none());
         }
+    }
+
+    #[test]
+    fn named_osm_keeps_its_region_and_does_not_substitute_another_source() {
+        let mut s = Session::new("Regional PBF");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(-111., 43.5, -110.6, 43.9))
+            .unwrap();
+        for (goal, id) in [
+            (
+                "Get global OpenStreetMap roads",
+                "osm.liechtenstein-streets",
+            ),
+            ("Get editable OSM streams", "osm.liechtenstein-water"),
+            ("Get Geofabrik PBF trails", "osm.liechtenstein-trails"),
+        ] {
+            let p = s.catalog_propose(request(goal)).unwrap();
+            assert!(p.natural_earth.is_none());
+            assert_eq!(p.candidates.len(), 1, "{goal}");
+            assert_eq!(p.candidates[0].dataset_id, id, "{goal}");
+            assert!(!p.candidates[0].acquirable, "outside the PBF extent");
+        }
+        let mut conflict = request("Get editable OSM trails");
+        conflict.dataset_ids.push("overture.transportation".into());
+        assert!(s.catalog_propose(conflict).is_err());
+        let p = s
+            .catalog_propose(request("Get rivers for a world map named “OSM”"))
+            .unwrap();
+        assert!(p.natural_earth.is_some());
+        assert!(s.job_list().is_empty());
     }
 
     #[test]

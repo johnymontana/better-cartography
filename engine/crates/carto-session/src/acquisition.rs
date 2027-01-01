@@ -94,6 +94,7 @@ mod transfer;
 mod ogc_imagery;
 #[cfg(test)]
 mod ogc_imagery_tests;
+pub(crate) mod osm;
 mod overture;
 #[cfg(test)]
 mod overture_tests;
@@ -143,6 +144,8 @@ pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "natural-earth",
     "census",
     "gnis",
+    "osm",
+    "osm-local",
     "hydrosheds",
     "copernicus",
     "swisstopo",
@@ -338,6 +341,7 @@ pub struct AcquisitionSnapshot {
 /// cancel flag, the document basis, the resolved credential and the tile
 /// index. A recipe (#361) captures one per role under one job.
 pub(crate) struct RoleCapture {
+    local_osm: Option<Vec<std::path::PathBuf>>,
     transfer: Option<checkpoint::Request>,
     cancel: Arc<AtomicBool>,
     plan: AcquisitionPlan,
@@ -443,6 +447,7 @@ fn pending_owner(provider_id: &str, stages: &[Stage]) -> &'static str {
         "hydrosheds" => "#345",
         "census" => "#344",
         "gnis" | "ffla" => "#991",
+        "osm" | "osm-local" => "#342",
         "overture" => "#340",
         "copernicus" => "#353",
         "gebco" => "#357",
@@ -937,12 +942,14 @@ impl Session {
         let flag = capture.cancel.clone();
         // A job Cancel and the document lifecycle share this gate. Controlled
         // Agent dispatch keeps its own, independent Stop and ordering permit.
-        let publication =
-            if plan.dataset_id == carto_catalog::lookout::DATASET || capture.transfer.is_some() {
-                Some(self.agent_document_control().native_commit_control()?)
-            } else {
-                None
-            };
+        let publication = if plan.dataset_id == carto_catalog::lookout::DATASET
+            || matches!(plan.provider_id.as_str(), "osm" | "osm-local")
+            || capture.transfer.is_some()
+        {
+            Some(self.agent_document_control().native_commit_control()?)
+        } else {
+            None
+        };
         let stop = publication.clone();
         let mut spec = JobSpec::import(ACQUISITION_OPERATION, request)
             .labelled(format!("Adding {}", plan.layer_name))
@@ -1001,6 +1008,7 @@ impl Session {
             .provider(&plan.provider_id)
             .and_then(|p| p.tile_index(&plan.dataset_id));
         Ok(RoleCapture {
+            local_osm: self.osm_paths(&descriptor)?,
             transfer: None,
             cancel,
             descriptor,
@@ -1176,13 +1184,16 @@ impl Session {
             }
             .into());
         }
-        let descriptor = self.catalog().describe(&plan.dataset_id).ok_or_else(|| {
-            problem(
-                "/plan/dataset_id",
-                "missing_target",
-                format!("no catalog dataset {}", plan.dataset_id),
-            )
-        })?;
+        let descriptor = self
+            .catalog_for_dataset(&plan.dataset_id)
+            .describe(&plan.dataset_id)
+            .ok_or_else(|| {
+                problem(
+                    "/plan/dataset_id",
+                    "missing_target",
+                    format!("no catalog dataset {}", plan.dataset_id),
+                )
+            })?;
         if descriptor.release.id != plan.release.id || descriptor.provider_id != plan.provider_id {
             if descriptor.provider_id == plan.provider_id
                 && let Some(review) =
@@ -1286,7 +1297,7 @@ impl Session {
                 }),
         };
         let expected = self
-            .catalog()
+            .catalog_for_dataset(&plan.dataset_id)
             .plan(&request, plan.area.clone())
             .map_err(|_| {
                 problem(
@@ -1315,6 +1326,12 @@ impl Session {
             (expected.attribution != plan.attribution, "attribution"),
             (expected.destination != plan.destination, "destination"),
             (expected.transfer != plan.transfer, "transfer budget"),
+            (
+                expected.provider_id == "osm"
+                    && expected.estimates.download_bytes.value
+                        != plan.estimates.download_bytes.value,
+                "whole PBF size",
+            ),
             (expected.stages != plan.stages, "stages"),
             (expected.release != plan.release, "release"),
             (expected.provider_id != plan.provider_id, "provider"),
@@ -1571,6 +1588,7 @@ pub(crate) fn prepare_role(
     options: &AcquisitionOptions,
 ) -> Result<RolePrepared, SessionError> {
     let RoleCapture {
+        local_osm,
         transfer,
         cancel,
         plan,
@@ -1602,8 +1620,10 @@ pub(crate) fn prepare_role(
         provider_id: &plan.provider_id,
         checkpoint: checkpoint.as_ref(),
         local_budget: std::cell::Cell::new(
-            (checkpoint.is_none() && (plan.provider_id == "gebco" || download_cap.is_some()))
-                .then(|| runner::LocalBudget::new(&options.limits, download_cap)),
+            (checkpoint.is_none()
+                && (matches!(plan.provider_id.as_str(), "gebco" | "osm")
+                    || download_cap.is_some()))
+            .then(|| runner::LocalBudget::new(&options.limits, download_cap)),
         ),
         job,
         cancel: &cancel,
@@ -1628,7 +1648,11 @@ pub(crate) fn prepare_role(
     let result = (|| {
         let written = match (runner, working) {
             (Runner::Vector(runner), Working::Vector(vector)) => {
-                let delivered = runner.run(&plan, &descriptor, &mut cx)?;
+                let delivered = if let Some(paths) = local_osm {
+                    osm::local(&descriptor, paths, &mut cx)?
+                } else {
+                    runner.run(&plan, &descriptor, &mut cx)?
+                };
                 cx.enter(Stage::ClipWrite)?;
                 let (prepared, snapshot, duplicate_ids) =
                     write_working_copy(&plan, &descriptor, vector, delivered, &cx)?;

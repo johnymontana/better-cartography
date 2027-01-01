@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import CartoEngine
+import Foundation
 import Testing
 
 @MainActor @Suite(.serialized)
@@ -102,6 +103,33 @@ struct StudioActivityTests {
         let job = StudioJob(output, owner: owner)
         #expect(job.published == ["map.pdf"])
         #expect(job.recoveryDirectory == "recovery")
+    }
+
+    @Test func catalogActivityUsesTheSourceOfTheExactJob() throws {
+        let map = MapDocument()
+        defer { map.close() }
+        let request = CatalogPlanRequest(datasetId: "gebco.2026-surface-tid", area: CatalogGebco.solent)
+        let json = try map.engine.catalogPlan(requestJson: CatalogJSON.encodeText(request))
+        let plan = try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: json)
+        let jobs = map.studioActivity
+        map.catalogJobs.rememberLaunch("solent", plan: plan)
+        jobs.receive(record("remote", .running, network: true), sequence: 1)
+        jobs.receive(record("solent", .running, network: true), sequence: 2)
+        let remote = try #require(jobs.active.first { $0.id == "remote" })
+        let local = try #require(jobs.active.first { $0.id == "solent" })
+        #expect(remote.network && remote.category == "Network")
+        #expect(local.catalogJob && !local.network && local.category == "Offline")
+        #expect(local.detail == "Reading bundled cells" && local.fraction == nil)
+        jobs.receive(record("solent", .failed, network: true), sequence: 3)
+        #expect(jobs.recent.first?.detail.hasPrefix("Import failed") == true)
+        #expect(!jobs.stop(local))
+
+        var restored = record("pbf", .completed, network: true)
+        restored.resultJson = #"{"snapshot":{"dataset_id":"osm-local.trails","provider_id":"osm-local","plan_id":"verified"}}"#
+        jobs.receive(restored, sequence: 4)
+        let receipt = try #require(jobs.recent.first)
+        #expect(receipt.id == "pbf" && receipt.category == "Local files")
+        #expect(receipt.catalogJob && !receipt.network && receipt.detail == "Added to the map")
     }
 
     @Test func retiredActionsCannotStopAnotherJob() {

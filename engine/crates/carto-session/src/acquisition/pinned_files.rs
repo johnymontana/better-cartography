@@ -56,10 +56,18 @@ impl AcquisitionRunner for PinnedFilesRunner {
         descriptor: &DatasetDescriptor,
         cx: &mut StageContext<'_>,
     ) -> Result<Delivered, SessionError> {
+        if descriptor.provider_id == carto_catalog::osm::LOCAL {
+            return Err(SessionError::Other(
+                "Choose the local OSM files again and review a new Add.".into(),
+            ));
+        }
         let hydro = (descriptor.provider_id == carto_catalog::hydrosheds::PROVIDER)
             .then(|| super::hydrosheds::review(descriptor))
             .transpose()?;
         let (file, asset) = verified_file(plan, descriptor, cx, hydro.as_ref())?;
+        if descriptor.provider_id == "osm" {
+            return super::osm::prepare(descriptor, vec![file], vec![asset], cx);
+        }
         if let Some(a) = hydro {
             return super::hydrosheds::prepare(&a, descriptor, &file, asset, cx);
         }
@@ -127,6 +135,15 @@ pub(super) fn verified_file(
         .into());
     }
     let (location, digest) = &pinned[0];
+    let osm = descriptor.provider_id == "osm";
+    if osm
+        && (location != carto_catalog::osm::SOURCE
+            || digest.as_deref() != Some(carto_catalog::osm::DIGEST))
+    {
+        return Err(SessionError::Other(
+            "This OSM edition has no verified download.".into(),
+        ));
+    }
     let transport = location.as_str();
     // Preserve the real release identity in the GNIS fault-server fixture.
     // All HTTP operations, including a HEAD fallback or a range restart,
@@ -168,6 +185,12 @@ pub(super) fn verified_file(
     }
     let probe_archive = |cx: &StageContext<'_>| -> Result<Probe, SessionError> {
         let probe = client.probe(cx, transport)?;
+        if osm && probe.length != Some(carto_catalog::osm::BYTES) {
+            return Err(AcquisitionFailure::Changed {
+                location: location.clone(),
+            }
+            .into());
+        }
         super::census::check_size(descriptor, probe.length)?;
         if let Some(a) = hydro {
             super::hydrosheds::check_size(a, probe.length)?;
@@ -178,7 +201,7 @@ pub(super) fn verified_file(
 
     cx.enter(Stage::Download)?;
     let mut downloaded = match client.download(cx, transport, &probe, &file) {
-        Err(Fetch::Changed) => {
+        Err(Fetch::Changed) if !osm => {
             // The file changed under us: start it again, once.
             probe = probe_archive(cx)?;
             match client.download(cx, transport, &probe, &file) {
@@ -625,6 +648,7 @@ impl Client<'_> {
             // this interval against the buffer and remaining body budget.
             let bounded = cx.checkpoint.is_some()
                 || cx.local_budget.get().is_some()
+                || cx.provider_id == "osm"
                 || cx.provider_id == carto_catalog::hydrosheds::PROVIDER;
             let limit = if bounded {
                 requested as usize
@@ -664,7 +688,7 @@ impl Client<'_> {
                         || got == 0
                         || end.checked_sub(start).and_then(|n| n.checked_add(1)) != Some(got)
                         || end > last
-                        || (checkpoint.is_some()
+                        || ((checkpoint.is_some() || cx.provider_id == "osm")
                             && (end != last || length != total || served_etag != etag))
                     {
                         return Err(AcquisitionFailure::Transport {

@@ -28,6 +28,7 @@ mod import_diagnostics;
 mod interrupt_guard;
 pub mod map_image;
 pub mod natural_earth;
+pub mod osm;
 pub mod s1m;
 // PNG, JPEG and TIFF images placed on pages, through /vsimem (#874).
 pub mod placed_image;

@@ -37,6 +37,17 @@ struct LayerSourceTextTests {
         #expect(rows["Retrieved"] == CatalogText.date("2026-10-20"))
     }
 
+    @Test func osmFileVerificationKeepsTopologyGapsVisible() throws {
+        var r = try report()
+        for provider in ["osm", "osm-local"] {
+            r.snapshot.providerId = provider
+            r.snapshot.deliveredDetail = "1 incomplete relation · 3 missing members"
+            let rows = Dictionary(uniqueKeysWithValues: LayerSourceText.rows(r).map { ($0.0, $0.1) })
+            #expect(rows["Delivered"] == "7 features · file verified")
+            #expect(rows["Before area filtering"] == r.snapshot.deliveredDetail)
+        }
+    }
+
     @Test func copyAttributionIsTheEngineStringExactly() throws {
         let r = try report()
         let raw = try #require(

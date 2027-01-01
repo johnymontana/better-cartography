@@ -13,6 +13,20 @@ import XCTest
 /// the screen, send keystrokes or manipulate somebody else's document.
 final class TetonsSmokeTests: XCTestCase {
     @MainActor
+    func testOpenStreetMapAdd() async throws {
+        guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
+              NSApp.delegate is AppDelegate else { return XCTFail("Expected isolated smoke host") }
+        let path = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String)
+        let root = URL(fileURLWithPath: path, isDirectory: true)
+        let journey = Journey(root: root)
+        try await journey.addOSMTrails(file: root.appending(path: "border-v1.osm.pbf"), pinnedRegion: false)
+        let region = root.appending(path: "liechtenstein-260101.osm.pbf")
+        if FileManager.default.fileExists(atPath: region.path) {
+            try await journey.addOSMTrails(file: region, pinnedRegion: true)
+        }
+    }
+
+    @MainActor
     func testWelcomeToExport() async throws {
         // Only the app-hosted test sees the generated application's type declarations.
         let types = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "UTExportedTypeDeclarations") as? [[String: Any]])
@@ -511,6 +525,143 @@ struct Journey {
             XCTAssertEqual(after.items.compactMap(\.datasetId), shouldSave ? [record.id] : [])
             XCTAssertEqual(engine.revision(), before)
         }
+    }
+
+    /// Use a separate document for each reviewed file so a previous selection
+    /// or a layer already in the Tetons sample cannot satisfy the assertions.
+    func addOSMTrails(file: URL, pinnedRegion: Bool) async throws {
+        let document = MapDocument()
+        NSDocumentController.shared.addDocument(document)
+        defer { document.close() }
+        let engine = document.engine
+        _ = try engine.setCrs(crs: "EPSG:4326")
+        try engine.setViewExtent(extent: .init(minX: 9.50, minY: 47.10, maxX: 9.55, maxY: 47.15))
+        engine.setJobJournalDirectory(path: root.appending(path: pinnedRegion ? "osm-pinned-jobs" : "osm-jobs").path)
+        document.makeWindowControllers()
+        let controller = try XCTUnwrap(document.windowControllers.first as? MapWindowController)
+        let window = try XCTUnwrap(controller.window)
+        document.showWindows()
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        // The initial display can constrain the window to the runner's screen.
+        // Keep both the regional consent and the acquisition plan visible.
+        window.setContentSize(NSSize(width: 1440, height: 960))
+        XCTAssertGreaterThanOrEqual(window.frame.width, MapShellLayout.inspectorCollapseWidth)
+        document.catalogJobs.attach()
+        let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
+        catalog.interpreter = nil
+        controller.showCatalog()
+        guard controller.isCatalogVisible else { throw Failure("Catalog did not open") }
+        await catalog.settle()
+        let original = engine.revision()
+
+        // Regional planning is offline. The host never starts a download.
+        catalog.browse(.openStreetMap)
+        await catalog.settle()
+        let trails = "osm.liechtenstein-trails"
+        XCTAssertTrue(catalog.visibleHits.contains { $0.datasetId == trails })
+        catalog.select(trails)
+        catalog.chooseArea(.typedBounds(bounds: .init(west: 9.50, south: 47.10, east: 9.55, north: 47.15)))
+        await catalog.settle()
+        let regional = try XCTUnwrap(catalog.plan)
+        XCTAssertEqual(regional.datasetId, trails)
+        let regionalBytes = try XCTUnwrap(regional.estimates.downloadBytes.value)
+        XCTAssertEqual(regionalBytes, 3_255_783)
+        XCTAssertTrue(regional.acquirable)
+        XCTAssertFalse(catalog.canAdd)
+        XCTAssertEqual(engine.revision(), original)
+        let regionDigest = try XCTUnwrap(catalog.descriptor?.pinnedAssets.first?.sha256)
+        XCTAssertNil(document.catalogJobs.live)
+        XCTAssertNil(document.catalogJobs.last)
+        if !pinnedRegion {
+            try await Task.sleep(for: .milliseconds(550))
+            try capture(window, "catalog-osm")
+        }
+        catalog.confirmedOSMPlan = regional.planId
+        XCTAssertTrue(catalog.canAdd, catalog.addDisabledReason ?? "Regional consent was not accepted")
+        catalog.select(nil)
+        XCTAssertNil(catalog.confirmedOSMPlan)
+
+        // Exercise the file chooser's host calls, including refusal without
+        // consent. A local copy of the annual file must match the selected pin.
+        let path = file.path
+        XCTAssertThrowsError(try engine.catalogOsmFiles(paths: [path], preset: "trails", confirmOdbl: false))
+        XCTAssertThrowsError(try engine.catalogDescribe(datasetId: "osm-local.trails"))
+        let text = try await Task.detached {
+            try engine.catalogOsmFiles(paths: [path], preset: "trails", confirmOdbl: true)
+        }.value
+        let descriptor = try CatalogJSON.decode(CatalogDatasetDescriptor.self, from: text)
+        let digest = pinnedRegion ? regionDigest : "5eb7afe994caa0ab5716d25659810dc7d9e17a69e1b63d2712e539c728537b50"
+        guard descriptor.id == "osm-local.trails", descriptor.pinnedAssets.count == 1,
+              let asset = descriptor.pinnedAssets.first, asset.sha256 == digest,
+              asset.bytes == (pinnedRegion ? regionalBytes : 374) else {
+            throw Failure("The selected PBF does not match the reviewed size and digest")
+        }
+        catalog.select(descriptor.id)
+        await catalog.settle()
+        let plan = try XCTUnwrap(catalog.plan, catalog.planError ?? "No local trail plan")
+        guard plan.providerId == "osm-local", plan.datasetId == descriptor.id, plan.clip,
+              plan.area.bounds == regional.area.bounds, plan.release == descriptor.release,
+              plan.estimates.downloadBytes.value == 0, plan.estimates.requests.value == 0,
+              catalog.confirmedOSMPlan == nil, catalog.canAdd else {
+            throw Failure(catalog.addDisabledReason ?? "Expected a reviewed offline trail plan")
+        }
+        let printing: CatalogUseDecision = pinnedRegion ? .conditional : .unknown
+        XCTAssertEqual(plan.rights?.printing, printing)
+        XCTAssertEqual(plan.rights?.embedding, .unknown)
+        XCTAssertEqual(plan.rights?.redistribution, .unknown)
+        XCTAssertEqual(engine.revision(), original)
+        XCTAssertTrue(engine.listLayers().isEmpty)
+        let reviewedJSON = try XCTUnwrap(catalog.planJSON)
+        let job = try XCTUnwrap(catalog.add(), catalog.addError ?? "Local Add did not start")
+        try await wait("Local OSM Add did not finish") { document.catalogJobs.last?.id == job }
+        let finished = try XCTUnwrap(document.catalogJobs.last)
+        guard finished.state == .completed else { throw Failure(finished.diagnostic ?? "Local Add failed") }
+        let stages = plan.stages.map(\.rawValue)
+        let receipt = try XCTUnwrap(document.catalogJobs.presentation(for: finished, stages: stages))
+        XCTAssertEqual(receipt.sourceLabel, "Local files")
+        XCTAssertEqual(receipt.title, plan.layerName)
+        XCTAssertEqual(receipt.detail, "Added to the map")
+        XCTAssertTrue(receipt.liveStages.isEmpty)
+        XCTAssertFalse(receipt.canCancel)
+        // A journal replay has only the engine record, without the live launch.
+        let restored = CatalogJobModel(document: document)
+        restored.observe(finished)
+        XCTAssertEqual(restored.presentation(for: finished, stages: stages), receipt)
+        XCTAssertGreaterThan(engine.revision(), original)
+        let layers = engine.listLayers()
+        XCTAssertEqual(layers.count, 1)
+        let layer = try XCTUnwrap(layers.first)
+        XCTAssertEqual(layer.kind, "vector")
+        XCTAssertFalse(layer.locked)
+        try await wait("Added trail layer did not appear in the document") {
+            document.state.layers.map(\.id) == [layer.id]
+        }
+        let rows = try engine.describeLayer(layerId: layer.id).rowCount
+        XCTAssertGreaterThan(rows, 0)
+        let source = try XCTUnwrap(engine.layerSource(layerId: layer.id))
+        let record = try CatalogJSON.decode(CatalogLayerSourceReport.self, from: source)
+        XCTAssertEqual(record.snapshot.planId, plan.planId)
+        XCTAssertEqual(record.snapshot.datasetId, descriptor.id)
+        XCTAssertEqual(record.snapshot.deliveredCount, UInt64(exactly: rows))
+        XCTAssertEqual(record.snapshot.resolvedAssets, [asset])
+        XCTAssertTrue(record.attributionText?.contains("OpenStreetMap contributors") == true)
+        XCTAssertEqual(record.rights?.printing, printing)
+        XCTAssertEqual(record.rights?.embedding, .unknown)
+        XCTAssertEqual(record.rights?.redistribution, .unknown)
+        for json in [text, reviewedJSON, source] {
+            XCTAssertFalse(json.contains(file.lastPathComponent) || json.contains("never.invalid"))
+        }
+        if !pinnedRegion {
+            XCTAssertEqual(rows, 2)
+            XCTAssertTrue(record.snapshot.deliveredDetail?.contains("1 incomplete") == true)
+        }
+        await catalog.settle()
+        try await Task.sleep(for: .milliseconds(550))
+        XCTAssertTrue(controller.isCatalogVisible)
+        XCTAssertEqual(catalog.plan?.datasetId, descriptor.id)
+        try capture(window, pinnedRegion ? "catalog-osm-pinned-add" : "catalog-osm-add")
+        try log("Verified local OSM Add for \(rows) trail rows and digest \(digest).")
     }
 
     /// Exercise the isolated cache through the visible sheet. This replay

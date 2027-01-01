@@ -280,6 +280,7 @@ impl StageContext<'_> {
             || self.checkpoint.is_some()
             || self.provider_id == carto_catalog::USGS_PROVIDER_ID
             || self.provider_id == carto_catalog::hydrosheds::PROVIDER
+            || self.provider_id == "osm"
             || matches!(
                 carto_catalog::TransferUnit::for_provider(self.provider_id),
                 carto_catalog::TransferUnit::CogWindow | carto_catalog::TransferUnit::ParquetGroup

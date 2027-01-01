@@ -4,7 +4,7 @@ import SwiftUI
 
 extension CatalogAcquisitionPlan {
     var transferSource: NetworkJobPresentation.Source {
-        usesBundledSolent ? .bundled : .network
+        providerId == "osm-local" ? .localFiles : (usesBundledSolent ? .bundled : .network)
     }
 }
 

@@ -39,8 +39,16 @@ mkdir -p "$root/source-test/natural-earth-cache-v1"
 cp "$fixture" "$root/source-test/natural-earth-cache-v1/$digest"
 cp ../testdata/catalog-directory/public-catalog-v1.json "$root/source-test/"
 
+# The optional local Geofabrik copy stays outside the evidence directory.
+# Bound the copy even if the input grows. The host checks the release digest.
+cp ../testdata/osm/border-v1.osm.pbf "$root/border-v1.osm.pbf"
+if [[ -n "${CARTO_SMOKE_OSM_PBF:-}" ]]; then
+  [[ -f "$CARTO_SMOKE_OSM_PBF" ]] || { echo "Expected a local Liechtenstein PBF."; exit 1; }
+  head -c 3255784 < "$CARTO_SMOKE_OSM_PBF" > "$root/liechtenstein-260101.osm.pbf"
+fi
+
 xcodegen generate --spec project-smoke.yml
-python3 ../scripts/catalog/add_source_fixture.py "$root/ogc-address" &
+python3 ../scripts/catalog/add_source_fixture.py "$root/ogc-address" >"$root/ogc.log" 2>&1 &
 source_server_pid=$!
 # The connected imagery test stops its own listener before reopening.
 python3 ../scripts/catalog/connected_stac_smoke.py "$root" >"$root/stac.log" 2>&1 &
@@ -159,9 +167,13 @@ for mode in ("before", "before-metal", "workbench", "drawing-board", "map-review
         sys.exit(f"Missing or invalid capture: {image.name}")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 35
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 36
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly 35 passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly 36 passed Mac smoke tests, with no failures or skips")
+def require_capture(filename):
+    if not (evidence / filename).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
+        sys.exit(f"Missing or invalid capture: {filename}")
+
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
              "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-places", "catalog-connections", "catalog-terrain",
              "overture-district", "overture-subset",
@@ -197,7 +209,9 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "natural-earth-scales", "natural-earth-inset", "natural-earth-offline", "natural-earth-rivers",
              "catalog-opentopography",
              "catalog-swissalti3d",
-             "catalog-worldcover", "catalog-worldcover-local", "catalog-worldcover-local-page"):
-    if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
-        sys.exit(f"Missing or invalid capture: {name}.png")
+             "catalog-worldcover", "catalog-worldcover-local", "catalog-worldcover-local-page",
+             "catalog-osm", "catalog-osm-add"):
+    require_capture(f"{name}.png")
+if (evidence.parent / "liechtenstein-260101.osm.pbf").exists():
+    require_capture("catalog-osm-pinned-add.png")
 PY

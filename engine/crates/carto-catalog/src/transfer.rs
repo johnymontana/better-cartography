@@ -25,6 +25,7 @@ impl TransferUnit {
             | "fixture"
             | "natural-earth"
             | "gnis"
+            | "osm"
             | "census"
             | crate::hydrosheds::PROVIDER => Self::FileRange,
             "stac" | "worldcover" | "copernicus" | "swisstopo" => Self::CogWindow,

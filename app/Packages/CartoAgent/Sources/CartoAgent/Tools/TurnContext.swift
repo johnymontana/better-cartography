@@ -93,6 +93,7 @@ public final class TurnContext: Sendable {
         var swissGoal: String?
         var openTopographyGoal: String?
         var editableGoal: String?
+        var osmGoal: String?
         var districtOutlinesGoal: String?
         var naturalEarthGoal: String?
         var catalogGebco = false
@@ -133,6 +134,7 @@ public final class TurnContext: Sendable {
     var catalogLookouts: Bool { state.withLock { $0.catalogLookouts } }
     var catalogGebco: Bool { state.withLock { $0.catalogGebco } }
     var catalogHealth: Bool { state.withLock { $0.catalogHealth } }
+    var catalogOSM: Bool { state.withLock { $0.osmGoal != nil } }
     var catalogCover: Bool { state.withLock { $0.catalogCover } }
     var catalogRefresh: Bool { state.withLock { $0.catalogRefresh } }
     var catalogScenes: Bool { state.withLock { $0.catalogScenes } }
@@ -150,6 +152,7 @@ public final class TurnContext: Sendable {
             || lower.range(of: #"\b(10|50|110)m\b"#, options: .regularExpression) != nil
         let district = PhaseRouter.asksForDistrictOutlines(words)
         let editable = words.contains("editable")
+        let osm = PhaseRouter.asksForOSM(words)
         let openTopography = PhaseRouter.namesOpenTopography(words)
         let swiss = PhaseRouter.asksForSwissSurvey(words)
         let asksForHealth = words.contains { ["availability", "available", "retired", "health", "registry"].contains($0) }
@@ -159,6 +162,7 @@ public final class TurnContext: Sendable {
                 $0.catalogPlanRequired = true
                 if openTopography, $0.openTopographyGoal == nil { $0.openTopographyGoal = request.text }
                 if swiss, $0.swissGoal == nil { $0.swissGoal = request.text }
+                if osm, $0.osmGoal == nil { $0.osmGoal = request.text }
                 if editable, $0.editableGoal == nil { $0.editableGoal = request.text }
                 if district, $0.districtOutlinesGoal == nil { $0.districtOutlinesGoal = request.text }
                 if naturalEarth, $0.naturalEarthGoal == nil { $0.naturalEarthGoal = request.text }
@@ -177,7 +181,7 @@ public final class TurnContext: Sendable {
                 }
                 // Keep explicit providers and editable data on the original
                 // proposal, including unsupported Swiss survey spacings.
-                let allowTerrainAlternatives = !editable && !openTopography && !swiss
+                let allowTerrainAlternatives = !editable && !osm && !openTopography && !swiss
                 $0.catalogTerrain = $0.catalogTerrain || (allowTerrainAlternatives && PhaseRouter.asksForTerrain(words))
                 $0.catalogBareEarth = $0.catalogBareEarth || PhaseRouter.asksForBareEarth(words)
                 $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
@@ -417,7 +421,7 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "workflow.review_required", scope: row.id,
                 diagnostic: "Choose the local file and confirm the import in native review.")
         }
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain, gebco: catalogGebco, naturalEarth: catalogNaturalEarth, census: catalogCensus, acs: catalogACS, places: catalogPlaces, directory: catalogDirectory, downloadableLayer: catalogDownloadableLayer, scenes: catalogScenes, refresh: catalogRefresh, cover: catalogCover).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain, gebco: catalogGebco, naturalEarth: catalogNaturalEarth, census: catalogCensus, acs: catalogACS, places: catalogPlaces, directory: catalogDirectory, downloadableLayer: catalogDownloadableLayer, scenes: catalogScenes, refresh: catalogRefresh, cover: catalogCover, osm: catalogOSM).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             let diagnostic: String
@@ -446,6 +450,13 @@ public final class TurnContext: Sendable {
                 return .denied(reasonCode: "catalog.layer_directory", scope: row.id,
                     diagnostic: "Use title words with cached ogc_records or dcat distributions. Omit map bounds.")
             }
+        }
+        // Cached region evidence is safe to read. For a named place,
+        // only a confirmed proposal can establish the area for coverage.
+        if row.id == "catalog.osm.get", state.withLock({ $0.catalogNamedArea }),
+           (try? JSONValue.parse(argumentsJSON))?["request"]?["area"]?.isNull == false {
+            return .denied(reasonCode: "catalog.confirm_area", scope: row.id,
+                diagnostic: "Omit the area when inspecting cached regions. Use the confirmed map extent in the proposal.")
         }
         if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.openTopographyGoal }),
            (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal {
@@ -500,6 +511,11 @@ public final class TurnContext: Sendable {
                 return .denied(reasonCode: "catalog.editable_features", scope: row.id,
                     diagnostic: "Use the user's request verbatim so a display image cannot replace editable features.")
             }
+        }
+        if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.osmGoal }),
+           (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal {
+            return .denied(reasonCode: "catalog.osm_goal", scope: row.id,
+                diagnostic: "Keep the original OpenStreetMap source, preset and budget in the proposal.")
         }
         if row.kind != "inspect", let step = state.withLock({ $0.workflowStep }) {
             guard step.admits(row.id, arguments: argumentsJSON, revision: lastKnownRevision),

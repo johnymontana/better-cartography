@@ -61,7 +61,10 @@ final class RecordingLauncher: CatalogAcquisitionLauncher {
     var planJSONs: [String] { runs.withLock { $0.map(\.json) } }
     var planIds: [String] { runs.withLock { $0.map(\.id) } }
     func run(planJson: String, planId: String) throws -> String {
-        runs.withLock { $0.append((planJson, planId)) }; return "job-1"
+        runs.withLock { entries in
+            entries.append((planJson, planId))
+            return "job-\(entries.count)"
+        }
     }
 }
 
@@ -471,6 +474,51 @@ struct CatalogSearchModelTests {
         #expect(model.visibleHits.count == 2)
         #expect(model.visibleHits.allSatisfy(CatalogCollection.elevation.contains))
         #expect(model.page?.offset == 0)
+    }
+
+    @Test func osmRequiresFullRegionConfirmationAndKeepsLocalPathsPrivate() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let engine = document.engine
+        let model = CatalogSearchModel(document: document, client: RecordingCatalogClient(engine: engine),
+                                       launcher: EngineCatalogAcquisitionLauncher(engine: engine))
+        let revision = engine.revision()
+        model.browse(.openStreetMap)
+        await model.settle()
+        #expect(model.visibleHits.count == 3)
+        model.select("osm.liechtenstein-trails")
+        model.chooseArea(.typedBounds(bounds: .init(west: 9.5, south: 47.1, east: 9.6, north: 47.2)))
+        await model.settle()
+        let plan = try #require(model.plan)
+        #expect(plan.estimates.downloadBytes.value == 3_255_783)
+        #expect(CatalogPlanForm.areaRuleRow(plan) != nil)
+        #expect(CatalogPlanForm.result(plan, isRaster: false).contains("editable working copy"))
+        #expect(!model.canAdd)
+        model.confirmedOSMPlan = plan.planId
+        #expect(model.canAdd)
+        let previousArea = model.areaKind
+        model.chooseArea(.typedBounds(bounds: .init(west: 9.5, south: 47.1, east: 9.55, north: 47.15)))
+        #expect(!model.canAdd && model.confirmedOSMPlan == nil)
+        await model.settle()
+        #expect(model.plan?.planId != plan.planId && !model.canAdd)
+        model.chooseArea(previousArea)
+        await model.settle()
+        #expect(model.plan?.planId == plan.planId && !model.canAdd)
+        let report = try await CatalogOSMReview.read(engine: engine,
+            request: .init(region: "liechtenstein", budgetBytes: 1024))
+        #expect(report.blocker != nil && report.wholeFileBytes == 3_255_783)
+        let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("testdata/osm/border-v1.osm.pbf").path
+        #expect(throws: (any Error).self) {
+            try engine.catalogOsmFiles(paths: [path], preset: "trails", confirmOdbl: false)
+        }
+        let text = try engine.catalogOsmFiles(paths: [path], preset: "trails", confirmOdbl: true)
+        #expect(!text.contains("border-v1"))
+        model.select("osm-local.trails")
+        await model.settle()
+        #expect(model.plan?.estimates.downloadBytes.value == 0)
+        #expect(model.canAdd && model.confirmedOSMPlan == nil)
+        #expect(engine.revision() == revision)
     }
 
     @Test func pagingNeverAppendsAcrossDocumentRevisions() async throws {

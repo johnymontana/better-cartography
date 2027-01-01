@@ -53,7 +53,8 @@ struct CatalogQueryInterpretationTests {
                collection: .overture(product: "buildings"), categoryWords: "footprints", areaTitle: "Map extent", release: nil, unresolved: false),
         Phrase(text: "roads and trails, latest release",
                modelJSON: #"{"dataTerms":["transportation"],"categories":["roads","trails"],"area":"none","placeName":null,"corridorM":null,"release":"latest"}"#,
-               collection: .overture(product: "transportation"), categoryWords: "roads trails", areaTitle: "Map extent",
+               collection: .overture(product: "transportation"), keywordCollection: .suggested,
+               categoryWords: "roads trails", areaTitle: "Map extent",
                release: "latest", unresolved: false),
     ]
 
@@ -196,7 +197,11 @@ struct CatalogQueryInterpretationTests {
         #expect(model.interpretationState.isInterpreting)
         await model.settleInterpretation()
         #expect(!model.interpretationState.isInterpreting)
-        #expect(model.interpretation?.source == .keywords && model.collection == .overture(product: "transportation"))
+        // The regional OSM presets and Overture Transportation both match
+        // these words. A timeout supplies no explicit collection name.
+        #expect(model.interpretation?.source == .keywords && model.collection == .suggested)
+        #expect(model.visibleHits.contains { $0.datasetId == "overture.transportation" })
+        #expect(model.visibleHits.contains { $0.datasetId == "osm.liechtenstein-trails" })
         #expect(model.searchError == nil)
     }
 
@@ -418,6 +423,11 @@ struct CatalogQueryInterpretationTests {
     @Test func composerRouteMatchesFindAndAddData() {
         let table: [(String, String?)] = [
             ("Find rivers", "rivers"),
+            ("Find editable trails here", nil),
+            ("Add data: editable trails", nil),
+            ("Find an OSM PBF within my budget", nil),
+            ("Find OpenStreetMap trails", "OpenStreetMap trails"),
+            ("Find “editable trails”", "“editable trails”"),
             ("Find OpenTopography quota", nil),
             ("Find 1 m DEM via OpenTopography", nil),
             ("Add data: USGS 1m via Open Topography", nil),

@@ -115,6 +115,12 @@ pub(crate) enum CatalogAction {
     },
     /// Inspect a plan's local transfer limits, progress and delivery as JSON.
     Transfer { package: PathBuf, plan_id: String },
+    /// Review cached Geofabrik hierarchy, footprint and whole PBF cost. No network.
+    Osm {
+        /// OsmRequest JSON. Omit for root regions.
+        #[arg(long, default_value = "{}")]
+        request: String,
+    },
     /// Inspect ACS 2020–2024 variables offline. With --layer, preview a join.
     Acs {
         #[arg(long, default_value = "census.county-2024-20m")]
@@ -280,6 +286,12 @@ pub(crate) enum CatalogAction {
     /// nothing; exits 0 either way.
     Plan {
         package: PathBuf,
+        /// Local OSM v0.6 snapshot. Repeat for up to four overlapping extracts.
+        #[arg(long, requires = "confirm_odbl", conflicts_with = "service")]
+        pbf: Vec<PathBuf>,
+        /// Confirm the selected local snapshots are OpenStreetMap data under ODbL.
+        #[arg(long, requires = "pbf")]
+        confirm_odbl: bool,
         dataset_id: String,
         #[arg(long, value_enum, default_value_t = PlanArea::MapExtent)]
         area: PlanArea,
@@ -342,6 +354,12 @@ pub(crate) enum CatalogAction {
     /// or cancelled job exits 1 with its diagnostic and saves nothing.
     Add {
         package: PathBuf,
+        /// Local OSM v0.6 snapshot. Repeat for up to four overlapping extracts.
+        #[arg(long, requires = "confirm_odbl", conflicts_with = "service")]
+        pbf: Vec<PathBuf>,
+        /// Confirm the selected local snapshots are OpenStreetMap data under ODbL.
+        #[arg(long, requires = "pbf")]
+        confirm_odbl: bool,
         #[arg(required_unless_present = "plan", conflicts_with = "plan")]
         dataset_id: Option<String>,
         /// Recheck and resume the exact paused job after reviewing the same plan.
@@ -1033,6 +1051,9 @@ fn describe_into(
     let Some(url) = service else {
         return Ok(None);
     };
+    if dataset_id.is_some_and(|id| id.starts_with("osm.") || id.starts_with("osm-local.")) {
+        bail!("OSM snapshot plans read cached facts only. Omit --service.");
+    }
     if dataset_id == Some(carto_session::opentopography::DATASET) {
         bail!("OpenTopography eligibility is offline. Remove --service.");
     }
@@ -1326,6 +1347,18 @@ type Sink = Arc<dyn Fn(String) + Send + Sync>;
 /// What `--area place` reads: `--place-name` and `--place-bounds`.
 type PlaceArgs = (Option<String>, Option<Bbox>);
 
+fn mount_pbf(s: &mut Session, id: &str, paths: Vec<PathBuf>, confirmed: bool) -> Result<()> {
+    if paths.is_empty() && !id.starts_with("osm-local.") {
+        return Ok(());
+    }
+    let Some(preset) = id.strip_prefix("osm-local.") else {
+        bail!("Use --pbf with osm-local.trails, osm-local.streets or osm-local.water.")
+    };
+    let preset = serde_json::from_value(serde_json::Value::String(preset.into()))?;
+    s.select_osm_files(paths, preset, confirmed)?;
+    Ok(())
+}
+
 /// The area of `--area`, `--view-extent` and, for a place,
 /// `--place-name` and `--place-bounds` (lon/lat). A place typed on the
 /// command line is `manual`: the CLI never contacts a geocoder.
@@ -1441,6 +1474,8 @@ pub(crate) fn add(
 ) -> Result<()> {
     let CatalogAction::Add {
         package,
+        pbf,
+        confirm_odbl,
         resume,
         restart,
         dataset_id,
@@ -1470,6 +1505,14 @@ pub(crate) fn add(
     else {
         unreachable!("add runs CatalogAction::Add")
     };
+    if plan.is_none()
+        && (!pbf.is_empty()
+            || dataset_id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("osm.") || id.starts_with("osm-local.")))
+    {
+        bail!("Review catalog plan --json first and pass the approved PBF plan with --plan.");
+    }
     if plan.is_some() && choice.given() {
         bail!("--bounds, --line, --feature, --distance and --area-rule are not read with --plan");
     }
@@ -1529,6 +1572,7 @@ pub(crate) fn add(
             {
                 bail!("--service requires a saved plan for a service dataset");
             }
+            mount_pbf(&mut session, &plan.dataset_id, pbf, confirm_odbl)?;
             // The saved plan never supplies a URL or authorizes discovery.
             describe_into(
                 &mut session,
@@ -1885,6 +1929,10 @@ fn dispatch(action: CatalogAction, open: &dyn Fn(&Path) -> Result<Session>) -> R
             }
             Ok(vec![changed.to_string()])
         }
+        CatalogAction::Osm { request } => {
+            let review = carto_catalog::osm::review(serde_json::from_str(&request)?)?;
+            Ok(vec![serde_json::to_string(&review)?])
+        }
         CatalogAction::Swiss {
             bounds,
             year,
@@ -2035,6 +2083,8 @@ fn dispatch(action: CatalogAction, open: &dyn Fn(&Path) -> Result<Session>) -> R
         }
         CatalogAction::Plan {
             package,
+            pbf,
+            confirm_odbl,
             dataset_id,
             area,
             view_extent,
@@ -2060,6 +2110,7 @@ fn dispatch(action: CatalogAction, open: &dyn Fn(&Path) -> Result<Session>) -> R
                     .set_catalog_fixture_base_url(Some(url))
                     .context("adding the fixture provider")?;
             }
+            mount_pbf(&mut session, &dataset_id, pbf, confirm_odbl)?;
             load_credentials(&mut session)?;
             describe_into(
                 &mut session,
@@ -3844,6 +3895,66 @@ mod tests {
 
     fn run_lines(args: &[&str]) -> Vec<String> {
         lines(action(args), |p| crate::open_cli_session_in(p, None)).unwrap()
+    }
+
+    #[test]
+    fn catalog_cli_osm_add_requires_a_reviewed_plan_and_separate_local_consent() {
+        for id in ["osm.liechtenstein-trails", "osm-local.trails"] {
+            let err = lines(action(&["add", "map.bcarto", id]), |_| unreachable!()).unwrap_err();
+            assert!(err.to_string().contains("approved PBF plan"));
+        }
+        for mode in [None, Some("--resume"), Some("--restart")] {
+            let mut args = vec![
+                "carto",
+                "catalog",
+                "add",
+                "map.bcarto",
+                "--plan",
+                "plan.json",
+                "--pbf",
+                "local.osm.pbf",
+            ];
+            if let Some(flag) = mode {
+                args.extend([flag, "job"]);
+            }
+            assert!(Cli::try_parse_from(&args).is_err());
+            args.push("--confirm-odbl");
+            Cli::try_parse_from(&args).unwrap();
+            args.extend(["--service", "https://never.invalid/"]);
+            assert!(Cli::try_parse_from(&args).is_err());
+        }
+    }
+
+    #[test]
+    fn catalog_cli_osm_matches_regional_review_and_requires_local_consent() {
+        let _denied = carto_data::http::NetworkDenied::enter();
+        let req = r#"{"region":"liechtenstein","budget_bytes":10}"#;
+        let report: carto_catalog::osm::OsmReview =
+            serde_json::from_str(&run_lines(&["osm", "--request", req])[0]).unwrap();
+        assert!(report.blocker.is_some());
+        assert_eq!(report.whole_file_bytes, Some(carto_catalog::osm::BYTES));
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../testdata/osm/border-v1.osm.pbf");
+        let mut s = Session::new("Local");
+        for id in ["osm.liechtenstein-trails", "osm-local.trails"] {
+            let error = describe_into(
+                &mut s,
+                Some("https://never.invalid/"),
+                Some(id),
+                &Default::default(),
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("Omit --service"));
+        }
+        assert!(mount_pbf(&mut s, "osm-local.trails", vec![path.clone()], false).is_err());
+        mount_pbf(&mut s, "osm-local.trails", vec![path], true).unwrap();
+        assert_eq!(
+            s.catalog_describe("osm-local.trails")
+                .unwrap()
+                .pinned_assets
+                .len(),
+            1
+        );
     }
 
     #[test]

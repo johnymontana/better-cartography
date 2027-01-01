@@ -1778,6 +1778,8 @@ pub struct Session {
     /// The catalog search, plan and acquisition read instead of the bundled
     /// one (#336: the loopback fixture provider); `None`: the bundled one.
     acquisition_catalog: Option<std::sync::Arc<carto_catalog::Catalog>>,
+    /// User-selected PBF paths for this document. Never persisted.
+    osm_selection: Option<acquisition::osm::LocalSelection>,
     /// Where connection profiles' secrets are resolved (#338); `None`: no
     /// profile is connected.
     acs_pending: Option<acs::Pending>,
@@ -1867,6 +1869,7 @@ impl Session {
             terrain_job_before_publication: None,
             #[cfg(any(test, feature = "test-support"))]
             database_query_test_configuration: None,
+            osm_selection: None,
             acquisition_catalog: None,
             acs_pending: None,
             credential_store: None,
@@ -11960,6 +11963,7 @@ pub use tnm::{
 };
 // Add to Map as a cancellable network job (#336).
 mod acquisition;
+pub use acquisition::osm::PreparedOsmFiles;
 pub use acquisition::{
     ACQUISITION_OPERATION, AcquisitionFailure, AcquisitionLimits, AcquisitionOptions,
     AcquisitionOutcome, AcquisitionSnapshot, AuthReason, PreparedAcquisition, Sleeper,

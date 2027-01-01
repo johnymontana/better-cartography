@@ -639,6 +639,7 @@ dependencies = [
  "libc",
  "pkg-config",
  "png",
+ "prost",
  "quick-xml",
  "roxmltree 0.20.0",
  "ruzstd",

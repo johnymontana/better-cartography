@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::*;
 
-fn area(west: f64, south: f64, east: f64, north: f64) -> Area {
+pub(super) fn area(west: f64, south: f64, east: f64, north: f64) -> Area {
     let extent = Bbox::new(west, south, east, north);
     Area::freeze(
         AreaKind::MapExtent,
@@ -106,6 +106,9 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
         } else if d.id == crate::lookout::FFLA_DATASET {
             assert!(d.release.verified_on.is_none() && d.unavailable.is_some());
             assert_eq!(d.licence.status, LicenceStatus::Check);
+        } else if d.provider_id == "osm" {
+            assert_eq!(d.release.verified_on.as_deref(), Some("2026-12-29"));
+            assert!(d.attribution_required);
         } else if d.provider_id == "census" {
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-12-29"));
             assert_eq!(d.licence.status, LicenceStatus::Known);
@@ -871,9 +874,13 @@ fn every_family_declares_its_stage_table() {
         let expected: &[&str] = match d.provider_id.as_str() {
             "opentopography" => &[],
             "overture" => &overture,
-            "gebco" | "natural-earth" | "gnis" | "ffla" | "census" | hydrosheds::PROVIDER => {
-                &pinned
-            }
+            "gebco"
+            | "natural-earth"
+            | "gnis"
+            | "ffla"
+            | "osm"
+            | "census"
+            | hydrosheds::PROVIDER => &pinned,
             "copernicus" | "swisstopo" | "aws" | "usgs" | "worldcover" => &tiles,
             // STAC composites (#347; bundled by #835).
             "stac" => &pinned,

@@ -39,6 +39,7 @@ pub mod lookout;
 pub mod natural_earth;
 mod ogc_imagery;
 pub mod opentopography;
+pub mod osm;
 mod overture;
 pub mod places;
 mod plan;
@@ -188,6 +189,8 @@ struct CatalogSchemas {
     gebco_evidence: gebco::GebcoEvidence,
     snapshot: SourceSnapshot,
     lookout_inventory: lookout::LookoutInventory,
+    osm_request: osm::OsmRequest,
+    osm_review: osm::OsmReview,
     acs_request: acs::AcsRequest,
     acs_status: acs::AcsStatus,
     census_request: census::CensusRequest,

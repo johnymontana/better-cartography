@@ -46,6 +46,12 @@
     "lookout_inventory": {
       "$ref": "#/$defs/LookoutInventory"
     },
+    "osm_request": {
+      "$ref": "#/$defs/OsmRequest"
+    },
+    "osm_review": {
+      "$ref": "#/$defs/OsmReview"
+    },
     "acs_request": {
       "$ref": "#/$defs/AcsRequest"
     },
@@ -206,6 +212,8 @@
     "gebco_evidence",
     "snapshot",
     "lookout_inventory",
+    "osm_request",
+    "osm_review",
     "acs_request",
     "acs_status",
     "census_request",
@@ -5582,6 +5590,187 @@
         "message",
         "source_rows",
         "source_keys"
+      ]
+    },
+    "OsmRequest": {
+      "type": "object",
+      "properties": {
+        "region": {
+          "description": "Omit to see the top-level regions. An explicit selection loads\nonly that region's children and, if verified, its footprint.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "preset": {
+          "$ref": "#/$defs/OsmPreset",
+          "default": "trails"
+        },
+        "area": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeographicBounds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "budget_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "OsmPreset": {
+      "type": "string",
+      "enum": [
+        "trails",
+        "streets",
+        "water"
+      ]
+    },
+    "OsmReview": {
+      "type": "object",
+      "properties": {
+        "total_regions": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "cached_on": {
+          "type": "string"
+        },
+        "region": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OsmRegion"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OsmRegion"
+          }
+        },
+        "preset": {
+          "$ref": "#/$defs/OsmPreset"
+        },
+        "dataset_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "snapshot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "whole_file_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "bounds": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeographicBounds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "footprint": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "coverage": {
+          "type": "string"
+        },
+        "members": {
+          "type": "string"
+        },
+        "terms": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        },
+        "blocker": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "total_regions",
+        "cached_on",
+        "children",
+        "preset",
+        "coverage",
+        "members",
+        "terms",
+        "format"
+      ]
+    },
+    "OsmRegion": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "parent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "geopackage": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "geopackage"
       ]
     },
     "AcsRequest": {

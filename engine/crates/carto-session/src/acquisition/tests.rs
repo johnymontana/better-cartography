@@ -1755,3 +1755,239 @@ fn process_death_never_replays_an_add_without_review() {
         reviewed.plan_id
     );
 }
+
+fn osm_source(session: &mut Session) -> AcquisitionPlan {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../testdata/osm/border-v1.osm.pbf");
+    osm_local_plan(session, fixture, true)
+}
+
+fn osm_local_plan(session: &mut Session, fixture: PathBuf, clip: bool) -> AcquisitionPlan {
+    assert!(
+        session
+            .select_osm_files(
+                vec![fixture.clone()],
+                carto_catalog::osm::OsmPreset::Trails,
+                false
+            )
+            .is_err()
+    );
+    let descriptor = session
+        .select_osm_files(vec![fixture], carto_catalog::osm::OsmPreset::Trails, true)
+        .unwrap();
+    assert!(
+        !serde_json::to_string(&descriptor)
+            .unwrap()
+            .contains("border-v1")
+    );
+    let plan = session
+        .catalog_plan(PlanRequest {
+            dataset_id: descriptor.id,
+            area: AreaKind::TypedBounds {
+                bounds: GeographicBounds {
+                    west: 9.50,
+                    south: 47.10,
+                    east: 9.60,
+                    north: 47.20,
+                },
+            },
+            clip,
+            area_rule: Default::default(),
+            layer_name: None,
+            credential: CredentialRef::None,
+            zoom: None,
+            service_options: None,
+            ogc_imagery: None,
+        })
+        .unwrap();
+    assert!(plan.acquirable, "{:?}", plan.blockers);
+    assert_eq!(plan.estimates.download_bytes.value, Some(0));
+    assert_eq!(plan.estimates.requests.value, Some(0));
+    plan
+}
+
+#[test]
+fn osm_binds_the_whole_file_size_and_preserves_the_editable_result_kind() {
+    let _offline = carto_data::http::NetworkDenied::enter();
+    let mut s = Session::new("Regional PBF");
+    s.set_crs("EPSG:4326").unwrap();
+    s.set_view_extent(Bbox::new(9.4, 47.12, 9.55, 47.15))
+        .unwrap();
+    let mut reviewed = s
+        .catalog_plan(PlanRequest {
+            dataset_id: "osm.liechtenstein-trails".into(),
+            area: AreaKind::MapExtent,
+            clip: true,
+            area_rule: Default::default(),
+            layer_name: None,
+            credential: CredentialRef::None,
+            zoom: None,
+            service_options: None,
+            ogc_imagery: None,
+        })
+        .unwrap();
+    assert!(reviewed.acquirable);
+    assert_eq!(reviewed.result, "clipped_working_copy");
+    assert!(
+        reviewed
+            .estimates
+            .download_bytes
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("missing")
+    );
+    assert_eq!(
+        reviewed.estimates.download_bytes.value,
+        Some(carto_catalog::osm::BYTES)
+    );
+    reviewed.estimates.download_bytes.value = Some(1);
+    let error = s
+        .begin_acquisition(
+            reviewed,
+            JobRequest::default(),
+            AcquisitionOptions::default(),
+        )
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("whole PBF size"), "{error}");
+    assert!(s.job_list().is_empty());
+}
+
+#[test]
+fn osm_local_acquisition_replays_once_and_preserves_credit_and_gaps() {
+    let mut session = Session::new("Local PBF");
+    session.set_crs("EPSG:4326").unwrap();
+    let plan = osm_source(&mut session);
+    assert_eq!(plan.rights.printing, carto_catalog::UseDecision::Unknown);
+    let request = JobRequest {
+        idempotency_key: Some("osm-add-1".into()),
+        label: None,
+    };
+    let first = session
+        .run_acquisition(plan.clone(), request.clone(), AcquisitionOptions::default())
+        .unwrap()
+        .into_new()
+        .unwrap();
+    assert_eq!(first.snapshot.delivered_count, Some(2));
+    assert_eq!(
+        first.snapshot.edition_rights(session.catalog()).printing,
+        carto_catalog::UseDecision::Unknown
+    );
+    assert!(
+        first
+            .snapshot
+            .delivered_detail
+            .as_deref()
+            .unwrap()
+            .contains("1 incomplete")
+    );
+    let snapshot = serde_json::to_string(&first.snapshot).unwrap();
+    assert!(snapshot.contains("OpenStreetMap contributors") && snapshot.contains("urn:sha256:"));
+    assert!(!snapshot.contains("border-v1") && !snapshot.contains("never.invalid"));
+    assert!(matches!(
+        session
+            .run_acquisition(plan, request, AcquisitionOptions::default())
+            .unwrap(),
+        Started::Existing(_)
+    ));
+    assert_eq!(session.list_layers().len(), 1);
+    session.undo().unwrap();
+    assert!(session.list_layers().is_empty());
+}
+
+#[test]
+fn osm_verified_local_pbf_prints_only_with_credit_after_offline_reopen() {
+    use crate::art::attribution_tests;
+    use crate::catalog_rights::CatalogUse;
+    use carto_catalog::{UseDecision, osm};
+
+    let Some(source) = std::env::var_os("CARTO_SMOKE_OSM_PBF") else {
+        return;
+    };
+    let _offline = carto_data::http::NetworkDenied::enter();
+    let (mut s, dir, page, frame) = attribution_tests::session();
+    let copy = dir.path().join("selected.osm.pbf");
+    assert_eq!(std::fs::metadata(&source).unwrap().len(), osm::BYTES);
+    std::fs::copy(source, &copy).unwrap();
+    let plan = osm_local_plan(&mut s, copy.clone(), false);
+    assert_eq!(plan.rights.printing, UseDecision::Conditional);
+    let added = s
+        .run_acquisition(plan, JobRequest::default(), Default::default())
+        .unwrap()
+        .into_new()
+        .unwrap();
+    assert_eq!(added.snapshot.delivered_count, Some(8_121));
+    assert_eq!(
+        added.snapshot.resolved_assets[0].sha256.as_deref(),
+        Some(osm::DIGEST)
+    );
+    let package = dir.path().join("trails.bcarto");
+    s.save_package(&package).unwrap();
+    drop(s);
+    std::fs::remove_file(copy).unwrap();
+
+    let mut s = Session::open_package(&package).unwrap();
+    let report = s.layer_source(&added.layer.id).unwrap().unwrap();
+    assert_eq!(report.snapshot, added.snapshot);
+    assert_eq!(report.rights.printing, UseDecision::Conditional);
+    let credit = "© OpenStreetMap contributors · openstreetmap.org/copyright";
+    assert_eq!(report.attribution_text.as_deref(), Some(credit));
+    s.set_frame(
+        &frame,
+        crate::FramePatch {
+            fit_extent: Some(Some([9.50, 47.10, 9.60, 47.20])),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let path = dir.path().join("trails.svg");
+    let options = crate::PageExportOptions {
+        format: crate::PageExportFormat::Svg,
+        ..Default::default()
+    };
+    let export =
+        |s: &Session| s.export_page(&page, &path, &options, JobRequest::default(), &mut |_| true);
+    let Err(SessionError::Validation(problems)) = export(&s) else {
+        panic!("uncredited OSM map must be refused");
+    };
+    assert!(problems.iter().any(
+        |p| p.code == "catalog_use_restricted" && p.message.contains("printing is conditional")
+    ));
+    assert!(!path.exists());
+
+    s.add_attribution(&page, attribution_tests::spec()).unwrap();
+    export(&s).unwrap().into_new().unwrap();
+    let svg = std::fs::read_to_string(&path).unwrap();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    assert!(
+        doc.descendants()
+            .any(|n| n.has_tag_name("path") && n.has_attribute("data-id"))
+    );
+    assert!(
+        doc.descendants()
+            .any(|n| n.has_tag_name("text") && n.text() == Some(credit))
+    );
+    for usage in [CatalogUse::Embedding, CatalogUse::Redistribution] {
+        assert!(s.require_snapshot_use(&report.snapshot, usage).is_err());
+    }
+}
+
+#[test]
+fn osm_cancel_discards_output_and_private_table() {
+    let mut session = Session::new("Local PBF");
+    session.set_crs("EPSG:4326").unwrap();
+    let plan = osm_source(&mut session);
+    let job = Arc::new(OnceLock::new());
+    let staging = tempfile::tempdir().unwrap();
+    let opts = options(
+        &session,
+        staging.path(),
+        Some(Stage::ClipWrite),
+        job.clone(),
+    );
+    assert!(run_split(&mut session, plan, opts, &job).is_err());
+    assert!(staged(staging.path()).is_empty());
+    assert!(session.list_layers().is_empty());
+    assert!(session.database().is_none());
+}

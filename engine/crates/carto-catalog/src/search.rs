@@ -246,7 +246,7 @@ struct Ranked<'a> {
     // One bit per query term in each field. No descriptor clones while ranking.
     fields: [u64; FIELDS.len()],
     matched: u64,
-    rank: (bool, u32, bool, u32, bool, bool, bool, u8),
+    rank: (bool, u32, bool, bool, u32, bool, bool, bool, u8),
 }
 
 impl Ranked<'_> {
@@ -337,6 +337,14 @@ impl Catalog {
                 _ => {}
             }
         }
+        // A single verified region should not displace worldwide trails
+        // for generic requests without matching geography.
+        let wants_osm = words.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "osm" | "editable" | "openstreetmap" | "pbf" | "geofabrik" | "liechtenstein"
+            )
+        });
         let imagery = words
             .iter()
             .any(|w| matches!(w.as_str(), "imagery" | "satellite"));
@@ -354,6 +362,10 @@ impl Catalog {
                 fields[6] != 0,
                 matched.count_ones(),
                 imagery && listing(descriptor) == ListingStatus::Supported,
+                descriptor.provider_id != "osm"
+                    || wants_osm
+                    || words.is_empty()
+                    || matches!(coverage(descriptor, area), CoverageMatch::Contains),
                 fields.iter().filter(|&&mask| mask != 0).count() as u32,
                 fields[0] != 0,
                 words.len() > 1 && matched & 1 != 0 && fields[0] != 0,
@@ -428,8 +440,16 @@ impl Catalog {
         let mut rows = self.ranked(words, filters, Some(area));
         if editable {
             rows.retain(|row| !matches!(row.descriptor.geometry, Geometry::Raster { .. }));
-            // Prefer the user's connected collections for matching words.
-            rows.sort_by_key(|row| row.descriptor.service.is_none());
+            // Prefer editable connected collections, then a regional PBF
+            // whose declared coverage contains the entire frozen area.
+            rows.sort_by_key(|row| {
+                let d = row.descriptor;
+                (
+                    d.service.is_none(),
+                    !(d.provider_id == "osm"
+                        && matches!(coverage(d, Some(area)), CoverageMatch::Contains)),
+                )
+            });
         }
         rows.into_iter()
             .filter(|row| {

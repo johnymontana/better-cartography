@@ -7,6 +7,7 @@ import Observation
 enum CatalogCollection: Hashable, Sendable {
     case suggested
     case overture(product: String)
+    case openStreetMap
     case landCover
     case census
     case acs
@@ -26,6 +27,7 @@ enum CatalogCollection: Hashable, Sendable {
         switch self {
         case .suggested: "Suggested for This Map"
         case .overture(let product): "Overture · \(product.replacingOccurrences(of: "_", with: " ").capitalized)"
+        case .openStreetMap: "OpenStreetMap"
         case .landCover: "Land Cover"
         case .census: "US Census"
         case .acs: "ACS five-year"
@@ -45,6 +47,7 @@ enum CatalogCollection: Hashable, Sendable {
         switch self {
         case .suggested, .mySources, .projectFolder, .placeNames: break
         case .overture(let product): result.datasetIds = ["overture.\(product)"]
+        case .openStreetMap: result.provider = "osm"
         case .landCover: result.datasetIds = ["worldcover.map-2021-v200", "worldcover.map-2020-v100"]
         case .census: result.provider = "census"
         case .acs: result.role = "acs"
@@ -63,6 +66,7 @@ enum CatalogCollection: Hashable, Sendable {
         switch self {
         case .suggested: true
         case .overture(let product): hit.datasetId == "overture.\(product)"
+        case .openStreetMap: hit.datasetId.hasPrefix("osm.") || hit.datasetId.hasPrefix("osm-local.")
         case .landCover: hit.datasetId.hasPrefix("worldcover.")
         case .acs: hit.datasetId.hasPrefix("census.") && hit.datasetId.contains("-2024-") && !hit.datasetId.hasSuffix("-tiger")
         case .census: hit.datasetId.hasPrefix("census.")
@@ -508,7 +512,7 @@ final class CatalogSearchModel {
         if chip.editable { interpretationState.userEdited = true }
         switch chip.kind {
         case .data:
-            let all: [CatalogCollection] = [.suggested, .census, .acs, .naturalEarth, .hydrosheds, .elevation, .imagery,
+            let all: [CatalogCollection] = [.suggested, .openStreetMap, .census, .acs, .naturalEarth, .hydrosheds, .elevation, .imagery,
                                             .landCover, .mySources, .placeNames, .projectFolder, .services]
                 + overtureProducts.map { .overture(product: $0.product) }
             let match = all.first { $0.title.localizedCaseInsensitiveCompare(value) == .orderedSame }
@@ -525,6 +529,9 @@ final class CatalogSearchModel {
         case .release: break
         }
     }
+
+    /// A regional transfer must be confirmed at its full cost for this plan.
+    var confirmedOSMPlan: String?
 
     private var hydroSelectionHidden: Bool {
         collection == .hydrosheds && selectedDatasetId != nil
@@ -588,6 +595,7 @@ final class CatalogSearchModel {
               let plan, plan.datasetId == selectedDatasetId, planJSON != nil,
               planError == nil, !isPlanning, !isSearchingScenes, sceneRead == nil,
               plan.acquirable, plan.blockers.isEmpty else { return false }
+        if plan.providerId == "osm", confirmedOSMPlan != plan.planId { return false }
         return terrainReviewReason(plan) == nil && launcher.availability == .available && transferNotice == nil
     }
 
@@ -609,6 +617,7 @@ final class CatalogSearchModel {
         }
         guard let plan else { return nil }
         if let blocker = plan.blockers.first { return blocker.reason }
+        if plan.providerId == "osm", confirmedOSMPlan != plan.planId { return "Confirm the whole regional PBF before Add." }
         if let reason = terrainReviewReason(plan) { return reason }
         if let transferNotice { return transferNotice }
         if case .notInThisBuild(let reason) = launcher.availability { return reason }
@@ -897,6 +906,7 @@ final class CatalogSearchModel {
             choices[previous] = ProductInputs(name: layerName, imagery: imagery, ogc: ogcImagery,
                                               search: sceneSearch, sceneRevision: sceneRevision, areaVersion: areaVersion)
         }
+        confirmedOSMPlan = nil
         stopSwissSurveySearch()
         surveyChoice = CatalogSwissChoice()
         resetSurvey()
@@ -936,6 +946,7 @@ final class CatalogSearchModel {
         guard id == selectedDatasetId else { return }
         selectSequence &+= 1
         planSequence &+= 1
+        confirmedOSMPlan = nil
         descriptor = nil
         planJSON = nil
         isPlanning = true
@@ -1078,6 +1089,7 @@ final class CatalogSearchModel {
 
     func replan() {
         guard !restoringInputs, let selectedDatasetId, descriptor?.id == selectedDatasetId else { return }
+        confirmedOSMPlan = nil
         if selectedDatasetId == CatalogSwissSurvey.dataset {
             stopSwissSurveySearch()
         }
