@@ -180,6 +180,7 @@ pub(crate) fn prepare_raster_working_copy(
             other => other,
         })?;
     let snapshot = SourceSnapshot {
+        firms: None,
         class_legend: carto_catalog::land_cover::legend(&plan.dataset_id)
             .filter(|l| l.kind == carto_catalog::land_cover::Kind::Classes)
             .map(|l| carto_core::raster_style::ClassLegend {
@@ -372,6 +373,7 @@ pub(crate) fn prepare_raster_link(
     }
     delivered.source.validate().map_err(verify)?;
     let snapshot = SourceSnapshot {
+        firms: None,
         class_legend: None,
         survey: None,
         overture: None,

@@ -79,6 +79,7 @@ mod copernicus;
 mod copernicus_tests;
 #[cfg(test)]
 mod credential_tests;
+mod firms;
 mod gebco;
 mod hydrosheds;
 mod lookout;
@@ -153,6 +154,7 @@ pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "gbopen",
     "census",
     "gnis",
+    "firms",
     "usgs-water",
     "usgs-hydro",
     "fws-nwi",
@@ -520,6 +522,7 @@ fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner
         "gadm" => return None,
         "gebco" => Runner::Terrain(&gebco::GebcoRunner),
         "copernicus" => Runner::Terrain(&copernicus::CopernicusRunner),
+        "firms" => Runner::Vector(&firms::FirmsRunner),
         "usgs-water" | "usgs-hydro" | "fws-nwi" => Runner::Vector(&water::WaterRunner),
         "overture" => Runner::Vector(&overture::OvertureRunner),
         "arcgis" => Runner::Vector(&arcgis::ArcgisRunner),
@@ -986,6 +989,7 @@ impl Session {
         // to supply this gate when Cancel arrives during raster adoption.
         let publication = if plan.dataset_id == carto_catalog::lookout::DATASET
             || matches!(plan.provider_id.as_str(), "osm" | "osm-local")
+            || capture.descriptor.provider_id == "firms"
             || capture.transfer.is_some()
             || options.aws_payer.is_some()
         {
@@ -1168,6 +1172,14 @@ impl Session {
             credential: credential.clone(),
             reason: AuthReason::NotConnected,
         };
+        if needed == "firms"
+            && (descriptor.provider_id != "firms"
+                || carto_catalog::firms::days(&descriptor.id).is_err()
+                || descriptor.source_location != carto_catalog::firms::ENDPOINT
+                || descriptor.network.destination_host != carto_catalog::firms::HOST)
+        {
+            return Err(refused().into());
+        }
         let expected = crate::ConnectionProfile {
             profile_id: profile_id.clone(),
             provider_profile: needed.to_owned(),
@@ -1198,6 +1210,8 @@ impl Session {
         plan: &AcquisitionPlan,
         recorded: Option<&carto_catalog::Area>,
     ) -> Result<(DatasetDescriptor, Runner), SessionError> {
+        crate::catalog_service::check_firms_input("/plan/dataset_id", &plan.dataset_id)?;
+        crate::catalog_service::check_firms_input("/plan/layer_name", &plan.layer_name)?;
         let recomputed = plan.expected_id();
         if plan.plan_id != recomputed {
             return Err(problem(
@@ -1923,7 +1937,13 @@ fn write_working_copy(
     } else {
         None
     };
+    let retrieved_on = delivered
+        .firms
+        .as_ref()
+        .and_then(carto_catalog::firms::retrieval_date)
+        .unwrap_or_else(utc_today);
     let snapshot = SourceSnapshot {
+        firms: delivered.firms,
         class_legend: None,
         survey: None,
         overture,
@@ -1945,11 +1965,16 @@ fn write_working_copy(
         feature_key: descriptor.feature_key.clone(),
         licence: plan.licence.clone(),
         attribution: plan.attribution.clone(),
-        retrieved_on: utc_today(),
+        retrieved_on,
         credential: plan.credential.clone(),
         imagery: None,
         ogc_imagery: None,
     };
+    carto_catalog::firms::verify_snapshot(&snapshot).map_err(|reason| {
+        AcquisitionFailure::Verify {
+            reason: reason.into(),
+        }
+    })?;
     snapshot
         .validate_lookout_receipt()
         .map_err(|reason| AcquisitionFailure::Verify { reason })?;

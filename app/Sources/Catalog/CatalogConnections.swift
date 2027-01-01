@@ -88,6 +88,11 @@ final class CatalogConnections {
     func connect(providerProfile: String, profileId: String? = nil, destinationHost: String? = nil,
                  secret: String, engine: any CatalogConnectionEngine) throws {
         guard providerProfile != CatalogOpenTopographyReview.provider else { throw RepairError.disabled }
+        if providerProfile == CatalogFirmsReport.provider {
+            guard destinationHost == CatalogFirmsReport.host, CatalogFirmsReport.validKey(secret) else {
+                throw RepairError.unavailable
+            }
+        }
         let profile = CatalogConnectionProfile(profileId: profileId ?? providerProfile,
                                                providerProfile: providerProfile, destinationHost: destinationHost)
         let previous = try store.profiles().first { $0.profileId == profile.profileId }

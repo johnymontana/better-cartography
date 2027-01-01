@@ -106,6 +106,14 @@ Run this separately from other Xcode builds in the same worktree.
   through the mounted Catalog and capture its completed job in `catalog-osm-add.png`.
   Check the resulting editable vector layer, both rows, the incomplete relation,
   the reviewed digest and the OpenStreetMap credit.
+- Inspect both FIRMS windows and check the missing-account refusal in
+  `catalog-firms.png`. On a separate map, review the three-day NOAA-20 window
+  for the recorded area and run **Add to Map**. The smoke engine can only replay
+  the [public CSV excerpt](../testdata/firms/README.md) from memory. It needs no
+  NASA key and cannot send a FIRMS request. Capture the completed job in
+  `catalog-firms-add.png`. Reopen without the fixture profile and check all 15
+  detections. At the simulated three-hour cutoff, capture the stale inspector
+  in `catalog-firms-reopened.png` and verify that even a credited page cannot print.
 - Compare all three unchecked outdoor listings in `catalog-outdoors.png`.
   The app verifies the synthetic USFS MapServer layer on loopback. A test-only
   comparison row shows this local service in `catalog-outdoors-review.png`.
@@ -176,7 +184,7 @@ Run this separately from other Xcode builds in the same worktree.
   Verify the two saved Overture references in the project folder and capture
   `catalog-library.png` before returning to the map.
 - Export from the settled reopened canvas before resizing it for the brief.
-  Open **File → Export…** and use the sheet's runner for an 800 × 1,000 px PNG and a
+  Open **File → Export Map…** and use the sheet's runner for an 800 × 1,000 px PNG and a
   physical SVG at the default canvas size and 144 dpi. Log the SVG sample dimensions.
   Verify the PNG signature and dimensions and the presence of raster and vector
   content in the SVG. Both relief surfaces remain visible. The SVG writer reserves

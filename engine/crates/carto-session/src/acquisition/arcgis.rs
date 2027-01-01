@@ -335,6 +335,7 @@ impl AcquisitionRunner for ArcgisRunner {
             ),
         ];
         Ok(Delivered {
+            firms: None,
             lookout: None,
             file,
             assets: t.assets,

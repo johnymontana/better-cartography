@@ -41,6 +41,10 @@ struct AgentComposerTests {
         #expect(ask.allowsRequest(chat) && ask.canOpenCatalog(chat))
         #expect(ask.submitCatalogRoute(chat))
         #expect(openings.last == "trails" && chat.composer.isEmpty)
+        let before = openings
+        chat.composer = "MAP_KEY=" + String(repeating: "a", count: 32)
+        #expect(!ask.allowsRequest(chat) && !ask.canOpenCatalog(chat))
+        #expect(ask.submitCatalogRoute(chat) && openings == before)
         #expect(chat.rows == rows && !chat.busy)
     }
 

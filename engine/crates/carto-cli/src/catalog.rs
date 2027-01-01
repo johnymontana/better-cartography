@@ -123,6 +123,14 @@ pub(crate) enum CatalogAction {
     },
     /// Inspect a plan's local transfer limits, progress and delivery as JSON.
     Transfer { package: PathBuf, plan_id: String },
+    /// Inspect a FIRMS window or a saved layer's freshness without sending a request.
+    Firms {
+        dataset: String,
+        #[arg(long, requires = "layer")]
+        package: Option<PathBuf>,
+        #[arg(long, requires = "package")]
+        layer: Option<String>,
+    },
     /// Review cached Geofabrik hierarchy, footprint and whole PBF cost. No network.
     Osm {
         /// OsmRequest JSON. Omit for root regions.
@@ -1102,6 +1110,9 @@ fn describe_into(
     let Some(url) = service else {
         return Ok(None);
     };
+    if dataset_id.is_some_and(|id| id.starts_with("firms.")) {
+        bail!("FIRMS uses the reviewed NASA host. Omit --service.");
+    }
     if dataset_id.is_some_and(|id| carto_catalog::naip::IDS.contains(&id)) {
         bail!("NAIP uses a reviewed survey and delivery host. Omit --service.");
     }
@@ -2011,6 +2022,19 @@ fn dispatch(action: CatalogAction, open: &dyn Fn(&Path) -> Result<Session>) -> R
                 crate::save_cli_session(&mut session, &package, false)?;
             }
             Ok(vec![changed.to_string()])
+        }
+        CatalogAction::Firms {
+            dataset,
+            package,
+            layer,
+        } => {
+            let session = match package {
+                Some(path) => open(&path)?,
+                None => Session::new("FIRMS inspection"),
+            };
+            Ok(vec![serde_json::to_string(
+                &session.catalog_firms(&dataset, layer.as_deref())?,
+            )?])
         }
         CatalogAction::Osm { request } => {
             let review = carto_catalog::osm::review(serde_json::from_str(&request)?)?;
@@ -4260,6 +4284,48 @@ mod tests {
                 .is_err()
             );
         }
+    }
+
+    #[test]
+    fn firms_cli_matches_the_typed_inspection() {
+        use carto_catalog::firms;
+        let _offline = carto_data::http::NetworkDenied::enter();
+        for (id, days) in [(firms::TODAY, 1), (firms::THREE_DAYS, 3)] {
+            let output = lines(action(&["firms", id]), |_| unreachable!()).unwrap();
+            let report: firms::FirmsReport = serde_json::from_str(&output[0]).unwrap();
+            assert_eq!(report, firms::report(id, None, report.checked_at).unwrap());
+            assert_eq!(report.days, days);
+            assert_eq!(report.freshness, firms::Freshness::NotRetrieved);
+            assert!(report.count.is_none());
+            assert!(report.observation_start.is_none() && report.observation_end.is_none());
+            assert!(report.retrieved_at.is_none() && report.expires_at.is_none());
+            assert!(report.warning.contains("safe route"));
+            assert!(report.request.contains("no automatic retries"));
+        }
+        assert!(lines(action(&["firms", "world"]), |_| unreachable!()).is_err());
+    }
+
+    #[test]
+    fn firms_cli_refuses_provider_overrides_and_missing_layers_without_echoing_credentials() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let id = carto_catalog::firms::TODAY;
+        let private =
+            "https://firms.modaps.eosdis.nasa.gov/api/area/csv/never-echo/VIIRS_NOAA20_NRT/world/1";
+        let error = describe_into(
+            &mut Session::new("FIRMS"),
+            Some(private),
+            Some(id),
+            &ServiceLicenceArgs::default(),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("Omit --service"));
+        assert!(!format!("{error:#}").contains("never-echo"));
+        let error = lines(
+            action(&["firms", id, "--package", "unused", "--layer", private]),
+            |_| Ok(Session::new("FIRMS")),
+        )
+        .unwrap_err();
+        assert!(!format!("{error:#}").contains("never-echo"));
     }
 
     #[test]

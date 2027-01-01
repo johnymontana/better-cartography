@@ -38,6 +38,7 @@ final class AgentComposerPresentation {
 
     private func catalogAction(_ model: AgentChatModel) -> CatalogAction? {
         guard model.question == nil else { return nil }
+        guard !model.containsPrivateFeedKey else { return nil }
         if let terms = Self.directoryTerms(model.composer) { return .directory(terms) }
         if let address = Self.sourceCandidate(model.composer) { return .source(address) }
         guard !isPage, let query = catalogQuery(model) else { return nil }
@@ -58,6 +59,7 @@ final class AgentComposerPresentation {
     }
 
     func allowsRequest(_ model: AgentChatModel) -> Bool {
+        guard !model.containsPrivateFeedKey else { return false }
         if catalogAction(model) != nil { return canOpenCatalog(model) }
         return !model.checksProfileBeforeSend || !model.requiresInference || profile?.available == true
     }
@@ -108,7 +110,8 @@ final class AgentComposerPresentation {
             .map { String(message.dropFirst($0.count)).trimmingCharacters(in: .whitespaces) } ?? message
         guard text.lowercased().hasPrefix("https://") || text.lowercased().hasPrefix("http://"),
               !text.contains(where: { $0.isWhitespace }) else { return nil }
-        guard text.utf8.count <= 4096, let address = URLComponents(string: text),
+        guard text.utf8.count <= 4096, !CatalogFirmsReport.containsKeyPath(text),
+              let address = URLComponents(string: text),
               address.host != nil, address.user == nil, address.password == nil, address.fragment == nil,
               (address.queryItems ?? []).allSatisfy({
                   ["service", "request", "version", "acceptversions", "f", "typename", "typenames"].contains($0.name.lowercased())
@@ -146,6 +149,7 @@ final class AgentComposerPresentation {
     /// it (pending drafts are preserved). `false` when the draft is not a
     /// catalog route and goes to the assistant.
     func submitCatalogRoute(_ model: AgentChatModel) -> Bool {
+        if model.containsPrivateFeedKey { return true }
         guard !isPage, let action = catalogAction(model) else { return false }
         let accepted: Bool
         switch action {
@@ -450,6 +454,9 @@ struct AgentCanvasOverlay: View {
                 isFocusable: presentation.isPresented && !compact && model.question?.pageDestination == nil,
                 isStopEnabled: model.canStop)
                 .frame(maxHeight: 68)
+            if model.containsPrivateFeedKey {
+                Text(CatalogFirmsReport.keyHint).font(.caption).foregroundStyle(.orange)
+            }
             if presentation.needsMapForCatalog(model) {
                 Text("Switch to the map to review this Catalog request.").font(.caption).foregroundStyle(.secondary)
             }

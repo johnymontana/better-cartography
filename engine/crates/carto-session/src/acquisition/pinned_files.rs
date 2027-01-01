@@ -108,6 +108,7 @@ impl AcquisitionRunner for PinnedFilesRunner {
         }
         cx.bytes(count, Some(count))?;
         Ok(Delivered {
+            firms: None,
             lookout: None,
             file,
             assets: vec![asset],

@@ -681,6 +681,46 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
+        id: "catalog.firms.describe",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Inspect a one-day or three-day FIRMS window or the dated observations, retrieval and expiry of an existing layer, offline. These are thermal points and cannot establish a safe route.",
+        arguments: &[
+            arg(
+                "dataset_id",
+                ValueType::String,
+                Unit::None,
+                "firms.viirs-noaa20-1d or firms.viirs-noaa20-3d.",
+            ),
+            opt(
+                "layer_id",
+                ValueType::String,
+                Unit::None,
+                "Exact acquired FIRMS layer to check for expiry.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/FirmsReport",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[],
+        cancellable: false,
+        undoable: false,
+        owner: "#1164",
+        tests: &[
+            "firms_inspection_and_refusal_are_offline",
+            "firms_quota_retry_and_secret_path_are_guarded",
+        ],
+        bindings: Bindings {
+            session: &["Session.catalog_firms"],
+            ffi: &["Engine.catalog_firms"],
+            cli: &["catalog firms"],
+            native: &["CatalogFirmsSection"],
+        },
+    },
+    Capability {
         id: "catalog.lookout.describe",
         version: 1,
         domain: Domain::Catalog,

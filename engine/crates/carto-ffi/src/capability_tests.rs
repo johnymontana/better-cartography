@@ -127,6 +127,10 @@ const EXCLUDED: &[(&str, &str)] = &[
         "#343 Mac smoke host only. Install a pinned loopback boundary fixture without starting a job or granting the model access.",
     ),
     (
+        "Engine.install_firms_smoke",
+        "#1164 Mac smoke host only. Install an isolated profile for the offline FIRMS recording. No model operation or live transport.",
+    ),
+    (
         "Engine.install_hydro_smoke_river",
         "#345 Mac smoke host only. Install a single pinned loopback river fixture without starting a job or exposing a model operation.",
     ),

@@ -82,6 +82,7 @@ fn snapshot(dataset_id: &str) -> Value {
         )
         .unwrap();
     serde_json::to_value(SourceSnapshot {
+        firms: None,
         class_legend: None,
         survey: None,
         overture: None,

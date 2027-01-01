@@ -877,6 +877,7 @@ fn descriptor_plan_snapshot_round_trip_json() {
     validate("SearchPage", &json);
     assert_eq!(serde_json::from_value::<SearchPage>(json).unwrap(), page);
     let snapshot = SourceSnapshot {
+        firms: None,
         class_legend: None,
         survey: None,
         overture: None,
@@ -998,6 +999,7 @@ fn every_family_declares_its_stage_table() {
             | "gadm"
             | "gbopen"
             | "ffla"
+            | "firms"
             | "osm"
             | "census"
             | hydrosheds::PROVIDER => &pinned,
@@ -1476,6 +1478,7 @@ fn attribution_text_prefers_the_snapshot_then_the_licence() {
         .plan(&request("overture.places"), area(7.0, 46.0, 7.5, 46.5))
         .unwrap();
     let mut snapshot = SourceSnapshot {
+        firms: None,
         class_legend: None,
         survey: None,
         overture: None,
@@ -3670,4 +3673,39 @@ fn opentopography_reviews_the_envelope_without_offering_a_transfer() {
     assert_eq!(p.estimates.download_bytes.value, Some(0));
     let unknown = p.with_area_unsupported("cannot freeze envelope");
     assert_eq!(unknown.opentopography.unwrap().within_limit, None);
+}
+
+#[test]
+fn firms_plans_bind_window_account_and_bounded_area() {
+    let catalog = Catalog::bundled();
+    let bounds = area(22.5, -28.6, 22.6, -28.5);
+    let mut request = request(firms::TODAY);
+    let missing = catalog.plan(&request, bounds.clone()).unwrap();
+    assert!(!missing.acquirable);
+    request.credential = CredentialRef::Profile {
+        profile_id: "firms".into(),
+    };
+    let day = catalog.plan(&request, bounds.clone()).unwrap();
+    assert!(day.acquirable);
+    assert_eq!(day.estimates.requests.value, Some(1));
+    assert_eq!(day.destination.destination_host, firms::HOST);
+    request.dataset_id = firms::THREE_DAYS.into();
+    let three = catalog.plan(&request, bounds).unwrap();
+    assert_ne!(day.plan_id, three.plan_id);
+    assert!(
+        !catalog
+            .plan(&request, area(-10., 0., 10., 8.))
+            .unwrap()
+            .acquirable
+    );
+    let prompt = "Show recent fires here";
+    assert_eq!(search(prompt).hits[0].dataset_id, firms::TODAY);
+    let hits = catalog.proposal_hits(
+        &proposal_words(prompt),
+        &SearchFilters::default(),
+        &day.area,
+        &[],
+    );
+    let choices = choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES);
+    assert_eq!(choices[0].dataset_id, firms::TODAY);
 }

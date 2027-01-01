@@ -82,6 +82,7 @@ pub(super) fn prepare(
         })?;
     cx.bytes(a.bytes, Some(a.bytes))?;
     Ok(Delivered {
+        firms: None,
         file,
         assets: vec![asset],
         delivered_count: Some(a.features),

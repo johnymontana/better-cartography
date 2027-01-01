@@ -399,6 +399,12 @@ final class CatalogSearchModel {
         return hydroIDs.compactMap { id in hits.first { $0.datasetId == id } }
     }
 
+    /// An area can suggest a basemap while browsing. A text or facet search
+    /// should start with its matching datasets, even in the default collection.
+    var showsSuggestedRecipe: Bool {
+        collection == .suggested && filters == CatalogSearchFilters() && searchRequest.text.isEmpty
+    }
+
     private var showingLocalCollection: Bool { collection == .mySources || collection == .projectFolder || collection == .placeNames }
 
     func chooseCollection(_ value: CatalogCollection) {

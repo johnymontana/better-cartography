@@ -149,6 +149,9 @@ type Entries = BTreeMap<String, (ConnectionProfile, Secret, Option<String>)>;
 /// Each AWS product has one reviewed commercial endpoint. Its keys require
 /// a separately approved payer on each Add and never serve fixture requests.
 fn eligible(profile: &ConnectionProfile, destination: &str) -> bool {
+    if profile.provider_profile == "firms" {
+        return destination == carto_catalog::firms::HOST;
+    }
     if profile.provider_profile == carto_catalog::naip::PROFILE {
         return destination == carto_catalog::naip::HOST;
     }
@@ -193,7 +196,7 @@ impl MemoryCredentialStore {
         check_connection(&profile, &secret)?;
         if (matches!(
             profile.provider_profile.as_str(),
-            carto_catalog::LANDSAT_PROFILE | carto_catalog::naip::PROFILE
+            carto_catalog::LANDSAT_PROFILE | carto_catalog::naip::PROFILE | "firms"
         ) && destination.is_none())
             || destination
                 .as_deref()

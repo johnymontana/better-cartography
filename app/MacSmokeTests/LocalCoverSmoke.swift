@@ -158,7 +158,7 @@ final class LocalCoverSmoke: XCTestCase {
             specJson: #"{"at_pt":[24,320],"font":{"family":"Helvetica","size_pt":8}}"#)
         document.changed()
         try await journey.wait("WorldCover layout ready") { controller.canExportPages && window.attachedSheet == nil }
-        try journey.menu("File", "Export…")
+        try await journey.openFileExport(.pages, in: window)
         try await journey.wait("WorldCover page export") { window.attachedSheet?.isVisible == true }
         let sheet = try XCTUnwrap(window.attachedSheet)
         let host = try XCTUnwrap(sheet.contentViewController as? NSHostingController<PageExportSheet>)

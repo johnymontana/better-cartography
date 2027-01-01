@@ -33,6 +33,7 @@ mod connection;
 mod copernicus;
 mod descriptor;
 pub mod directory;
+pub mod firms;
 pub mod gebco;
 pub mod hydrosheds;
 pub mod land_cover;
@@ -193,6 +194,7 @@ struct CatalogSchemas {
     transfer_status: TransferStatus,
     gebco_evidence: gebco::GebcoEvidence,
     snapshot: SourceSnapshot,
+    firms_report: firms::FirmsReport,
     lookout_inventory: lookout::LookoutInventory,
     osm_request: osm::OsmRequest,
     osm_review: osm::OsmReview,

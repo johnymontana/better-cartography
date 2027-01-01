@@ -319,6 +319,7 @@ pub(crate) enum Family {
     Overture,
     /// A complete pinned file, with a format-specific verification step.
     PinnedVector,
+    Firms,
     WorldCover,
     /// 1° Cloud Optimized GeoTIFF tiles (#353).
     Copernicus,
@@ -334,6 +335,7 @@ pub(crate) enum Family {
 impl Family {
     pub(crate) fn of(provider_id: &str) -> Option<Family> {
         match provider_id {
+            "firms" => Some(Family::Firms),
             "overture" => Some(Family::Overture),
             "usgs-water"
             | "usgs-hydro"
@@ -434,7 +436,7 @@ impl Provider for BundledProvider {
                 ClipWrite,
                 AddLayer,
             ],
-            Family::PinnedVector | Family::Gebco => {
+            Family::PinnedVector | Family::Firms | Family::Gebco => {
                 vec![ResolveRelease, Download, Verify, ClipWrite, AddLayer]
             }
             Family::Naip
@@ -494,6 +496,10 @@ impl Provider for BundledProvider {
                     ..Estimates::unknown(OVERTURE_UNKNOWN)
                 }
             }
+            Family::Firms => Estimates {
+                requests: Estimate::known_with(1, crate::firms::RATE),
+                ..Estimates::unknown("Detection count depends on overpasses and clouds")
+            },
             Family::WorldCover => crate::land_cover::estimate(&area.bounds),
             Family::PinnedVector => {
                 // The whole pinned file is downloaded whatever the area, so
@@ -713,6 +719,11 @@ impl Provider for BundledProvider {
                     Vec::new()
                 }
             }
+            Family::Firms => crate::firms::check_area(area)
+                .err()
+                .map(|msg| Blocker::AreaUnsupported { reason: msg.into() })
+                .into_iter()
+                .collect(),
             Family::WorldCover => crate::land_cover::grid(&area.bounds)
                 .err()
                 .map(|why| Blocker::AreaUnsupported { reason: why.into() })

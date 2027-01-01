@@ -750,9 +750,12 @@ public actor AgentRunner {
               !store.effects(runID: interruptedRunID).contains(where: {
             $0.status == .unknown || $0.flags.contains(EffectFlag.requiresInspection)
         }) else { throw AgentRunnerError.recoveryRequiresInspection }
-        return try await begin(goal: record.goal ?? store.goal(conversationID: conversationID) ?? "Resume the interrupted request.",
-                         profile: profile, history: record.transcript, userAuthoredGoal: false,
-                         expectedStopGeneration: generation)
+        let goal = record.goal ?? store.goal(conversationID: conversationID) ?? "Resume the interrupted request."
+        guard !DiagnosticsRedactor.containsFirmsCredential(goal) else {
+            throw AgentRunnerError.recoveryRequiresInspection
+        }
+        return try await begin(goal: goal, profile: profile, history: record.transcript, userAuthoredGoal: false,
+                               expectedStopGeneration: generation)
     }
 
     private func send(_ value: AgentRunEvent.Value, runID: UUID) {

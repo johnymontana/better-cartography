@@ -82,6 +82,7 @@ public final class TurnContext: Sendable {
         var catalogLookouts = false
         var catalogHealth = false
         var catalogCover = false
+        var firmsGoal: (text: String, intent: PhaseRouter.FirmsIntent)?
         var catalogRefresh = false
         var aerialGoal: String?
         var catalogScenes = false
@@ -145,6 +146,7 @@ public final class TurnContext: Sendable {
     var catalogHealth: Bool { state.withLock { $0.catalogHealth } }
     var catalogOSM: Bool { state.withLock { $0.osmGoal != nil } }
     var catalogCover: Bool { state.withLock { $0.catalogCover } }
+    var catalogFirms: PhaseRouter.FirmsIntent? { state.withLock { $0.firmsGoal?.intent } }
     var catalogRefresh: Bool { state.withLock { $0.catalogRefresh } }
     var catalogAerial: Bool { state.withLock { $0.aerialGoal != nil } }
     var catalogScenes: Bool { state.withLock { $0.catalogScenes } }
@@ -188,6 +190,9 @@ public final class TurnContext: Sendable {
                 $0.catalogGebco = $0.catalogGebco || PhaseRouter.asksForGebcoEvidence(words)
                 $0.catalogHealth = $0.catalogHealth || asksForHealth
                 $0.catalogCover = $0.catalogCover || PhaseRouter.asksForLandCover(words)
+                if let intent = PhaseRouter.firmsIntent(words), $0.firmsGoal == nil {
+                    $0.firmsGoal = (request.text, intent)
+                }
                 $0.catalogRefresh = $0.catalogRefresh || PhaseRouter.asksForSourceRefresh(words)
                 if PhaseRouter.asksForAerial(words), $0.aerialGoal == nil { $0.aerialGoal = request.text }
                 if PhaseRouter.asksForScenes(words) {
@@ -464,11 +469,13 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "workflow.review_required", scope: row.id,
                 diagnostic: "Choose the local file and confirm the import in native review.")
         }
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain, gebco: catalogGebco, naturalEarth: catalogNaturalEarth, census: catalogCensus, acs: catalogACS, places: catalogPlaces, directory: catalogDirectory, downloadableLayer: catalogDownloadableLayer, scenes: catalogScenes, refresh: catalogRefresh, cover: catalogCover, osm: catalogOSM, only: catalogSingleInspection, aerial: catalogAerial).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain, gebco: catalogGebco, naturalEarth: catalogNaturalEarth, census: catalogCensus, acs: catalogACS, places: catalogPlaces, directory: catalogDirectory, downloadableLayer: catalogDownloadableLayer, scenes: catalogScenes, refresh: catalogRefresh, cover: catalogCover, osm: catalogOSM, only: catalogSingleInspection, aerial: catalogAerial, firms: catalogFirms).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             let diagnostic: String
-            if catalogRefresh {
+            if catalogFirms != nil {
+                diagnostic = "Inspect FIRMS offline. Report observation, retrieval and expiry separately. Thermal points cannot establish route safety. Only the user can review a new Add."
+            } else if catalogRefresh {
                 diagnostic = "Inspect the selected layer's saved source and current staged diff with catalog.refresh_review.get. Only the user can start Preview Refresh, resolve conflicts and apply changes."
             } else if catalogSingleInspection == "catalog.outdoors.get" {
                 diagnostic = "Use catalog.outdoors.get for access evidence. Trail presence and land management do not prove access. Only the user can inspect a service or start Add."
@@ -490,6 +497,16 @@ public final class TurnContext: Sendable {
                 diagnostic = "This request can only inspect the catalog. The user adds data in Catalog."
             }
             return .denied(reasonCode: "catalog.plan_only", scope: row.id, diagnostic: diagnostic)
+        }
+        if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.firmsGoal?.text }),
+           (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal {
+            return .denied(reasonCode: "catalog.firms_goal", scope: row.id,
+                diagnostic: "Keep the original request for thermal detections and its time window.")
+        }
+        if row.id == "catalog.firms.describe", catalogFirms == .savedLayer,
+           (try? JSONValue.parse(argumentsJSON))?["layer_id"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+            return .denied(reasonCode: "catalog.firms_layer", scope: row.id,
+                diagnostic: "Use the saved layer_id from the local source list to check its retrieval and expiry.")
         }
         // An unrelated verified trail layer cannot establish access to USFS trails.
         if row.id == "catalog.arcgis.get", state.withLock({ $0.usfsTrails }) {

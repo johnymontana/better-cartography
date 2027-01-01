@@ -28,6 +28,10 @@ struct CatalogDetailView: View {
                                        stages: transfer.plan.stages.map(\.rawValue), datasetId: d.id, transferRecord: record)
                             .background(.regularMaterial, in: .rect(cornerRadius: 10))
                     }
+                    if d.providerId == CatalogFirmsReport.provider {
+                        CatalogFirmsSection(engine: model.document.engine, dataset: d.id,
+                                            select: { model.reviewAlternative($0) }).id(d.id)
+                    }
                     if d.providerId == "naip" {
                         CatalogAerialReview(model: model, datasetID: d.id)
                     }

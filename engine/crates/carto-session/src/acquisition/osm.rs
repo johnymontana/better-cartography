@@ -225,6 +225,7 @@ pub(super) fn prepare(
         })?;
     cx.bytes(stats.features, Some(stats.features))?;
     Ok(runner::Delivered {
+        firms: None,
         file,
         assets,
         lookout: None,

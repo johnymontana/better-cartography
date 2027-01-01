@@ -624,6 +624,7 @@ impl AcquisitionRunner for WaterRunner {
         }
         detail.push(format!("{} verified pages", budget.assets.len()));
         Ok(Delivered {
+            firms: None,
             file,
             lookout: None,
             assets: budget.assets,

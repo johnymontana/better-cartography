@@ -281,6 +281,18 @@ impl Session {
                 format!("the request is 1 to {PROPOSAL_MAX_TEXT} characters, not {length}"),
             ));
         }
+        if crate::catalog_service::contains_firms_key(&request.text)
+            || request
+                .dataset_ids
+                .iter()
+                .any(|id| crate::catalog_service::contains_firms_key(id))
+        {
+            return Err(invalid(
+                "/text",
+                "format",
+                "Use the public FIRMS product name. Enter the MAP_KEY only in Catalog Connections.",
+            ));
+        }
         if request.dataset_ids.len() > PROPOSAL_MAX_CANDIDATES {
             return Err(invalid(
                 "/dataset_ids",
@@ -439,6 +451,75 @@ impl Session {
             .filter(|t| !t.is_empty())
             .collect();
         let has = |choices: &[&str]| choices.iter().any(|t| terms.contains(t));
+        // The day count is part of a FIRMS product ID. Ranking alone drops
+        // the numeral, and caller-supplied IDs must not change the window.
+        let fires = has(&["firms"])
+            || (!has(&["lookout", "lookouts"])
+                && has(&["fires", "fire", "wildfire", "wildfires"])
+                && has(&["recent", "active", "thermal", "hotspots"]));
+        if fires {
+            use carto_catalog::firms::{THREE_DAYS, TODAY, WARNING};
+            if has(&["safe", "safely", "safety", "evacuate", "evacuation"]) {
+                return Err(invalid("/text", "unsupported", WARNING));
+            }
+            let explicit = words
+                .windows(2)
+                .filter(|pair| matches!(pair[1], "day" | "days"))
+                .map(|pair| pair[0]);
+            let compact = words
+                .iter()
+                .filter_map(|word| word.strip_suffix('d'))
+                .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+            let mut window = None;
+            for count in explicit.chain(compact) {
+                let id = match count {
+                    "one" | "1" => TODAY,
+                    "three" | "3" => THREE_DAYS,
+                    _ => {
+                        return Err(invalid(
+                            "/text",
+                            "range",
+                            "Choose one or three UTC days of FIRMS detections.",
+                        ));
+                    }
+                };
+                if window.replace(id).is_some_and(|old| old != id) {
+                    return Err(invalid(
+                        "/text",
+                        "conflict",
+                        "Review one FIRMS window at a time.",
+                    ));
+                }
+            }
+            if has(&[
+                "week",
+                "weeks",
+                "month",
+                "months",
+                "yesterday",
+                "tomorrow",
+                "hours",
+            ]) {
+                return Err(invalid(
+                    "/text",
+                    "range",
+                    "Choose today or today and the previous two dates in UTC.",
+                ));
+            }
+            let id = window.unwrap_or(TODAY);
+            if names_other_provider
+                || names_natural_earth
+                || census.is_some()
+                || (!request.dataset_ids.is_empty() && request.dataset_ids != [id])
+            {
+                return Err(invalid(
+                    "/dataset_ids",
+                    "conflict",
+                    "Keep the requested FIRMS window and review other sources separately.",
+                ));
+            }
+            request.dataset_ids = vec![id.into()];
+        }
         // Search terms omit years. Pin the reviewed survey before ranking
         // so a wider footprint cannot replace a requested year or product.
         let aerial = has(&["naip"])
@@ -812,7 +893,8 @@ impl Session {
         }
         // A Census boundary ratio belongs to the requested vintage, even
         // when the same words could describe Natural Earth print scales.
-        let natural_earth = if boundaries.is_some()
+        let natural_earth = if fires
+            || boundaries.is_some()
             || streamflow
             || census.is_some()
             || (names_other_provider && !names_natural_earth)
@@ -1442,6 +1524,30 @@ mod tests {
             area: AreaKind::MapExtent,
             dataset_ids: vec![],
         }
+    }
+
+    #[test]
+    fn firms_proposal_preserves_the_window_and_refuses_safety_inferences() {
+        use carto_catalog::firms::{THREE_DAYS, TODAY};
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let s = Session::new("FIRMS");
+        for (text, id) in [
+            ("Show recent fires here", TODAY),
+            ("Show recent fires here over three days", THREE_DAYS),
+            ("Get FIRMS for 3 days", THREE_DAYS),
+            ("Get firms.viirs-noaa20-3d", THREE_DAYS),
+        ] {
+            let p = s.catalog_propose(request(text)).unwrap();
+            assert_eq!(p.candidates.len(), 1);
+            assert_eq!(p.candidates[0].dataset_id, id);
+            let mut wrong = request(text);
+            wrong.dataset_ids.push("overture.transportation".into());
+            assert!(s.catalog_propose(wrong).is_err());
+        }
+        for text in ["Show FIRMS over 2 days", "Use FIRMS to find a safe route"] {
+            assert!(s.catalog_propose(request(text)).is_err());
+        }
+        assert!(s.job_list().is_empty());
     }
 
     #[test]

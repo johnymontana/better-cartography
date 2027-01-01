@@ -527,6 +527,7 @@ impl AcquisitionRunner for OvertureRunner {
             })
             .collect();
         Ok(Delivered {
+            firms: None,
             lookout: None,
             file,
             assets,

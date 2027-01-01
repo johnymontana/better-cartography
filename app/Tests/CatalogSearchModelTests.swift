@@ -94,6 +94,95 @@ final class RecordingLauncher: CatalogAcquisitionLauncher {
 
 @MainActor
 struct CatalogSearchModelTests {
+    @Test func firmsWindowIsBoundToItsPlanAndNeedsAKey() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let engine = document.engine
+        let report = try CatalogFirmsReport.read(engine, dataset: CatalogFirmsReport.day, layer: nil)
+        #expect(report.days == 1 && report.freshness == "not_retrieved")
+        #expect(report.warning.contains("safe route"))
+        #expect(throws: (any Error).self) { try CatalogFirmsReport.read(engine, dataset: "world", layer: nil) }
+        let model = CatalogSearchModel(document: document, client: engine, launcher: NotInThisBuildLauncher())
+        model.interpreter = nil
+        model.submitQuery("1 m DEM")
+        await model.settleInterpretation()
+        model.submitQuery("FIRMS")
+        await model.settleInterpretation()
+        model.chooseArea(.typedBounds(bounds: .init(west: -110.9, south: 43.5, east: -110.5, north: 43.9)))
+        await model.settle()
+        #expect(!model.showsSuggestedRecipe)
+        let today = try #require(model.visibleHits.prefix(2).first { $0.datasetId == CatalogFirmsReport.day })
+        let threeDays = try #require(model.visibleHits.prefix(2).first { $0.datasetId == CatalogFirmsReport.threeDays })
+        model.select(today.datasetId)
+        await model.settle()
+        let day = try #require(model.plan)
+        #expect(day.datasetId == today.datasetId && !day.acquirable)
+        #expect(day.destination.destinationHost == CatalogFirmsReport.host)
+        #expect(day.blockers.contains(.credentialMissing(providerProfile: "firms")))
+        model.reviewAlternative(threeDays.datasetId)
+        await model.settle()
+        let other = try #require(model.plan)
+        #expect(other.datasetId == threeDays.datasetId && !other.acquirable)
+        #expect(other.planId != day.planId && other.estimates.requests.value == 1)
+        #expect(engine.jobList().isEmpty)
+
+        model.browse(.suggested)
+        await model.settle()
+        #expect(model.showsSuggestedRecipe)
+        model.chooseFilters(CatalogSearchFilters(provider: "firms"))
+        await model.settle()
+        #expect(!model.showsSuggestedRecipe)
+        #expect(Set(model.visibleHits.map(\.datasetId)) == [today.datasetId, threeDays.datasetId])
+        model.reviewSavedSource(today.datasetId)
+        await model.settle()
+        model.reviewAlternative(threeDays.datasetId)
+        #expect(!model.canAdd && model.plan == nil)
+        await model.settle()
+        #expect(model.visibleHits.map(\.datasetId) == [threeDays.datasetId])
+        #expect(model.plan?.datasetId == threeDays.datasetId && model.add() == nil)
+    }
+
+    @Test func firmsUrlsStayOutOfSourceReviewSearchAndChat() async {
+        let client = RecordingCatalogClient()
+        let (catalog, document) = model(client)
+        defer { document.close() }
+        let key = String(repeating: "a", count: 32)
+        let base = "https://firms.modaps.eosdis.nasa.gov/api/area/"
+        let path = base + "csv/" + key + "/VIIRS_NOAA20_NRT/10,40,11,41/1"
+        #expect(!CatalogFirmsReport.containsKeyPath(base))
+        #expect(CatalogFirmsReport.containsKeyPath("MAP_KEY=" + key))
+        #expect(CatalogFirmsReport.containsKeyPath(path.replacingOccurrences(of: "/", with: "%252F")))
+        #expect(AgentComposerPresentation.sourceCandidate("Add source " + path) == "")
+        let chat = document.chatModel
+        let previous = chat.rows
+        chat.composer = "Inspect " + path
+        let presentation = AgentComposerPresentation()
+        presentation.onAddSource = { _ in Issue.record("Unexpected private source handoff"); return false }
+        #expect(presentation.submitCatalogRoute(chat))
+        #expect(chat.containsPrivateFeedKey && !chat.canSend && !chat.canSubmitComposer)
+        chat.submitComposer()
+        #expect(chat.rows == previous && !chat.busy)
+        chat.composer = "Find FIRMS"
+        #expect(!chat.containsPrivateFeedKey)
+        catalog.interpreter = nil
+        catalog.submitQuery(path)
+        await catalog.settleInterpretation()
+        #expect(catalog.query == "FIRMS")
+        #expect(!client.calls.contains { if case .search(let json) = $0 { json.contains(key) } else { false } })
+        #expect(document.engine.jobList().isEmpty)
+    }
+
+    @Test func firmsClockChecksBothBoundariesWithoutPolling() {
+        func next(_ at: Int64) -> Int64? {
+            CatalogFirmsReport(datasetId: CatalogFirmsReport.day, days: 1, checkedAt: at,
+                               freshness: "clock_uncertain", observationStart: 50, observationEnd: 60,
+                               retrievedAt: 100, expiresAt: 10_900, count: 2, warning: "", request: "", citation: "").nextCheck
+        }
+        #expect(next(99) == 100)
+        #expect(next(100) == 10_900)
+        #expect(next(10_900) == nil)
+    }
+
     private func model(_ client: RecordingCatalogClient, launcher: any CatalogAcquisitionLauncher = NotInThisBuildLauncher())
         -> (CatalogSearchModel, MapDocument) {
         let document = MapDocument()

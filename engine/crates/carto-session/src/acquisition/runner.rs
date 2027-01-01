@@ -40,6 +40,7 @@ pub(crate) trait AcquisitionRunner: Send + Sync {
 /// from, and what identifies it.
 pub(crate) struct Delivered {
     pub lookout: Option<carto_catalog::lookout::LookoutDelivery>,
+    pub firms: Option<carto_catalog::firms::FirmsDelivery>,
     pub file: PathBuf,
     pub assets: Vec<ResolvedAsset>,
     /// `None` unless the runner measured it (a vector source has none).
@@ -185,7 +186,7 @@ impl StageContext<'_> {
     /// Persist the reservation before dispatch. A transport interruption or
     /// process death leaves that reservation charged, without reporting an
     /// invented measurement. One count per HTTP client call, not TCP frames.
-    fn bounded(
+    pub(super) fn bounded(
         &self,
         mut request: HttpRequest<'_>,
         fetch: impl FnOnce(&HttpRequest<'_>, &AtomicBool) -> Result<HttpResponse, HttpError>,

@@ -126,16 +126,56 @@ pub(crate) fn without_query(url: &str) -> String {
     public.to_owned()
 }
 
+/// FIRMS puts the MAP_KEY in an unlabeled path component, including
+/// when a user pastes the Area API address instead of choosing Connect.
+/// Inspect the original text before URL normalization or tokenization.
+pub(crate) fn contains_firms_key(text: &str) -> bool {
+    if !text.contains(['/', '%', ':', '=']) {
+        return false;
+    }
+    let decoded = percent_encoding::percent_decode_str(text).decode_utf8_lossy();
+    // A URL can be escaped a second time when pasted from another query.
+    let decoded = percent_encoding::percent_decode_str(&decoded).decode_utf8_lossy();
+    let lower = decoded.to_ascii_lowercase();
+    ["map_key", "map-key"].into_iter().any(|label| {
+        lower
+            .split(label)
+            .skip(1)
+            .any(|tail| tail.trim_start().starts_with(['=', ':']))
+    }) || ["api/area/", "api/country/"].into_iter().any(|prefix| {
+        lower.split(prefix).skip(1).any(|suffix| {
+            let mut fields = suffix.split('/');
+            matches!(
+                fields.next(),
+                Some("csv" | "json" | "geojson" | "kml" | "shp")
+            ) && fields.next().is_some_and(|key| !key.trim().is_empty())
+        })
+    })
+}
+
+/// IDs and layer names can reappear in diagnostics, job labels and receipts.
+pub(crate) fn check_firms_input(path: &str, text: &str) -> Result<(), SessionError> {
+    if contains_firms_key(text) {
+        return Err(invalid(
+            path,
+            "format",
+            "Enter the FIRMS MAP_KEY only in Catalog Connections.",
+        ));
+    }
+    Ok(())
+}
+
 /// Decode the entire path before splitting. Treat nested percent escapes
 /// and malformed UTF-8 as ambiguous instead of recording a possible secret.
 fn private_path(raw: &str) -> bool {
     let Ok(decoded) = percent_encoding::percent_decode_str(raw).decode_utf8() else {
         return true;
     };
-    if decoded
-        .as_bytes()
-        .windows(3)
-        .any(|s| s[0] == b'%' && s[1].is_ascii_hexdigit() && s[2].is_ascii_hexdigit())
+    if contains_firms_key(raw)
+        || decoded
+            .as_bytes()
+            .windows(3)
+            .any(|s| s[0] == b'%' && s[1].is_ascii_hexdigit() && s[2].is_ascii_hexdigit())
     {
         return true;
     }
@@ -172,12 +212,13 @@ fn private_location(parsed: &url::Url) -> bool {
 }
 
 fn private_text(text: &str) -> bool {
-    text.split_whitespace().any(|part| {
-        let word = part.trim_matches(['(', ')', '<', '>', '"']);
-        (word.contains("://") && (word.contains(['?', '#']) || without_query(word) != word))
-            || ((word.contains(['=', ':', '/', '%']) || word.eq_ignore_ascii_case("bearer"))
-                && private_path(word))
-    })
+    contains_firms_key(text)
+        || text.split_whitespace().any(|part| {
+            let word = part.trim_matches(['(', ')', '<', '>', '"']);
+            (word.contains("://") && (word.contains(['?', '#']) || without_query(word) != word))
+                || ((word.contains(['=', ':', '/', '%']) || word.eq_ignore_ascii_case("bearer"))
+                    && private_path(word))
+        })
 }
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {

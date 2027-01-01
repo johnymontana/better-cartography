@@ -15,12 +15,77 @@ pub(crate) enum CatalogUse<'a> {
     Redistribution,
 }
 
+/// Intersection of the retrieval windows of the sources used for this
+/// output. A deferred export needs only these bounds, never the detections.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct HazardWindow(Option<(i64, i64)>);
+
+impl HazardWindow {
+    pub(crate) fn include(&mut self, other: Self) {
+        if let Some((start, end)) = other.0 {
+            self.0 = Some(match self.0 {
+                Some((a, b)) => (a.max(start), b.min(end)),
+                None => (start, end),
+            });
+        }
+    }
+
+    fn check(self, at: i64) -> Result<(), String> {
+        use carto_catalog::firms::{Freshness, freshness, utc};
+        if let Some((retrieved, expires)) = self.0
+            && freshness(retrieved, expires, at) != Freshness::Fresh
+        {
+            return Err(format!(
+                "FIRMS snapshot stale or clock uncertain. Cutoff {}. Review a new Add in Catalog before exporting. Thermal points cannot establish route safety.",
+                utc(expires).unwrap_or_default()
+            ));
+        }
+        Ok(())
+    }
+
+    /// Called under the publication lock after rendering, syncing and
+    /// destination checks, immediately before issuing the whole file set.
+    pub(crate) fn before_issue(self) -> std::io::Result<()> {
+        if self.0.is_some() {
+            self.check(now()).map_err(std::io::Error::other)?;
+        }
+        Ok(())
+    }
+}
+
+fn now() -> i64 {
+    #[cfg(test)]
+    if let Some(at) = tests::CLOCK.get() {
+        return at;
+    }
+    carto_catalog::firms::now()
+}
+
+pub(crate) fn check_hazard(source: &SourceSnapshot, at: i64) -> Result<HazardWindow, SessionError> {
+    #[cfg(feature = "mac-smoke")]
+    let at = Session::firms_smoke_time(source, at);
+    let window = HazardWindow(
+        source
+            .firms
+            .as_ref()
+            .map(|feed| (feed.retrieved_at, feed.expires_at)),
+    );
+    window.check(at).map_err(SessionError::Other)?;
+    Ok(window)
+}
+
 impl Session {
     pub(crate) fn require_snapshot_use(
         &self,
         source: &SourceSnapshot,
         intended: CatalogUse<'_>,
-    ) -> Result<(), SessionError> {
+    ) -> Result<HazardWindow, SessionError> {
+        let window = match intended {
+            CatalogUse::Printing(_) | CatalogUse::Embedding | CatalogUse::Redistribution => {
+                check_hazard(source, now())?
+            }
+            CatalogUse::Viewing | CatalogUse::Caching => HazardWindow::default(),
+        };
         let rights = source.edition_rights(self.catalog());
         let (usage, decision) = match intended {
             CatalogUse::Viewing => ("viewing", rights.viewing),
@@ -31,7 +96,7 @@ impl Session {
                         !credit.trim().is_empty() && credits.contains(&credit.trim())
                     })
                 {
-                    return Ok(());
+                    return Ok(window);
                 }
                 ("printing", rights.printing)
             }
@@ -39,7 +104,7 @@ impl Session {
             CatalogUse::Redistribution => ("redistribution", rights.redistribution),
         };
         if decision == UseDecision::Allowed {
-            return Ok(());
+            return Ok(window);
         }
         let remedy = if decision == UseDecision::Conditional
             && matches!(intended, CatalogUse::Printing(_))
@@ -67,7 +132,8 @@ impl Session {
         &self,
         layer: &Layer,
         intended: CatalogUse<'_>,
-    ) -> Result<(), SessionError> {
+    ) -> Result<HazardWindow, SessionError> {
+        let mut window = HazardWindow::default();
         let unreadable = |_| {
             SessionError::Other(format!(
                 "Cannot verify the source rights of layer {}. Open the document in a compatible build before exporting.",
@@ -75,29 +141,29 @@ impl Session {
             ))
         };
         if let Some(snapshot) = crate::layer_source::parse_snapshot(layer).map_err(unreadable)? {
-            self.require_snapshot_use(&snapshot, intended)?;
+            window.include(self.require_snapshot_use(&snapshot, intended)?);
         }
         // An extract and both operands of a spatial operation retain their
         // own evidence even when the original layer has since been removed.
         if let Some(derived) = &layer.derived_result {
             if let Some(saved) = &derived.catalog_snapshot {
-                self.require_snapshot_use(
+                window.include(self.require_snapshot_use(
                     &SourceSnapshot::from_stored(saved).map_err(unreadable)?,
                     intended,
-                )?;
+                )?);
             }
             if let DerivedRecipe::ProcessV1 {
                 other_catalog_snapshot: Some(saved),
                 ..
             } = &derived.recipe
             {
-                self.require_snapshot_use(
+                window.include(self.require_snapshot_use(
                     &SourceSnapshot::from_stored(saved).map_err(unreadable)?,
                     intended,
-                )?;
+                )?);
             }
         }
-        Ok(())
+        Ok(window)
     }
 
     pub(crate) fn require_layer_uses(
@@ -105,24 +171,26 @@ impl Session {
         layers: &[Layer],
         scale: Option<f64>,
         intended: CatalogUse<'_>,
-    ) -> Result<(), SessionError> {
+    ) -> Result<HazardWindow, SessionError> {
+        let mut window = HazardWindow::default();
         for layer in layers {
             if scale.is_some_and(|s| !layer.visible || !layer.shows_at_scale(s)) {
                 continue;
             }
-            self.require_layer_use(layer, intended)?;
+            window.include(self.require_layer_use(layer, intended)?);
             if let Some(children) = layer.children() {
-                self.require_layer_uses(children, scale, intended)?;
+                window.include(self.require_layer_uses(children, scale, intended)?);
             }
         }
-        Ok(())
+        Ok(window)
     }
 
     pub(crate) fn require_print_rights(
         &self,
         project: &Project,
         page: &Page,
-    ) -> Result<(), SessionError> {
+    ) -> Result<HazardWindow, SessionError> {
+        let mut window = HazardWindow::default();
         let nodes = visible_nodes(&page.items);
         let mut visible = Vec::new();
         for node in &nodes {
@@ -147,22 +215,196 @@ impl Session {
         for (frame, scale) in
             crate::art::attribution::framed_projects(project, page, AttributionScope::Page).0
         {
-            self.require_layer_uses(&frame.layers, Some(scale), intended)?;
+            window.include(self.require_layer_uses(&frame.layers, Some(scale), intended)?);
         }
         for node in nodes {
             if let Some(source) = &node.provenance
                 && let Some(layer) = project.layer(source.layer)
             {
-                self.require_layer_use(layer, intended)?;
+                window.include(self.require_layer_use(layer, intended)?);
             }
         }
-        Ok(())
+        Ok(window)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    thread_local! {
+        pub(super) static CLOCK: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
+    }
     use crate::art::attribution_tests::{catalog_layer, session, spec};
+
+    #[test]
+    fn gpx_checks_catalog_rights_at_capture_and_before_writing() {
+        use crate::{SessionError, art::attribution_tests::snapshot};
+        use carto_catalog::firms::{THREE_DAYS, TTL};
+        use carto_core::LayerSource;
+        use carto_data::local::gpx::{GpxKind, GpxMapping, GpxPolicy};
+        const AT: i64 = 1_798_502_400;
+        const CSV: &[u8] = b"latitude,longitude,acq_date,acq_time,satellite,confidence,version\n50,10,2026-12-28,1200,N20,n,2.0NRT\n";
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let (mut s, dir, _, _) = session();
+        let path = dir.path().join("point.geojson");
+        std::fs::write(&path, r#"{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[10,50]},"properties":{"n":1}}]}"#).unwrap();
+        let id = s.import_vector(&path, None).unwrap().id.parse().unwrap();
+        let mapping = || GpxMapping {
+            kind: GpxKind::Waypoint,
+            name: None,
+            order: None,
+            elevation: None,
+            time: None,
+            row_ids: None,
+            vertices: None,
+            z_metres: false,
+            extensions: GpxPolicy::Reject,
+        };
+        let ready = s.prepare_gpx(id, mapping()).unwrap();
+        let review = ready.report().review.clone();
+        let out = dir.path().join("points.gpx");
+        // Simulate new rights evidence without changing the reviewed geometry
+        // or the document revision. A prepared output cannot skip the check.
+        let mut source = snapshot(THREE_DAYS);
+        let feed = carto_catalog::firms::parse(THREE_DAYS, &source.requested_area.bounds, CSV, AT)
+            .unwrap();
+        source.retrieved_on = carto_catalog::firms::retrieval_date(&feed).unwrap();
+        source.firms = Some(feed);
+        source.delivered_count = Some(1);
+        s.project.layer_mut(id).unwrap().source = Some(LayerSource::Catalog {
+            snapshot: serde_json::to_value(source).unwrap(),
+        });
+        CLOCK.set(Some(AT));
+        let capture = s.capture_gpx(id, mapping()).err();
+        let write = s.publish_gpx(ready, &review, &out).err();
+        CLOCK.set(Some(AT + TTL));
+        let expired = s.capture_gpx(id, mapping()).err();
+        CLOCK.set(None);
+        for result in [capture, write] {
+            let Some(SessionError::Validation(problems)) = result else {
+                panic!("a fresh FIRMS layer does not permit GPX redistribution")
+            };
+            assert!(problems.iter().any(
+                |p| p.code == "catalog_use_restricted" && p.message.contains("redistribution")
+            ));
+        }
+        assert!(
+            expired
+                .unwrap()
+                .to_string()
+                .contains("FIRMS snapshot stale")
+        );
+        assert!(!out.exists());
+    }
+
+    #[test]
+    fn firms_deferred_page_exports_recheck_each_contributing_window_before_issue() {
+        use crate::{
+            FrameRasterFormat, FrameRasterOptions, PageExportFormat, PageExportOptions, PageSpec,
+        };
+        use carto_catalog::firms::{THREE_DAYS, TTL};
+        const AT: i64 = 1_798_502_400;
+        const CSV: &[u8] = b"latitude,longitude,acq_date,acq_time,satellite,confidence,version\n50,10,2026-12-28,1200,N20,n,2.0NRT\n";
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let (mut s, dir, page, _) = session();
+        let mut add = |name, at| {
+            let id = catalog_layer(&mut s, dir.path(), name, THREE_DAYS);
+            let mut source = crate::art::attribution_tests::snapshot(THREE_DAYS);
+            let feed =
+                carto_catalog::firms::parse(THREE_DAYS, &source.requested_area.bounds, CSV, at)
+                    .unwrap();
+            source.retrieved_on = carto_catalog::firms::retrieval_date(&feed).unwrap();
+            source.firms = Some(feed);
+            source.delivered_count = Some(1);
+            s.project.layer_mut(id.parse().unwrap()).unwrap().source =
+                Some(carto_core::LayerSource::Catalog {
+                    snapshot: serde_json::to_value(source).unwrap(),
+                });
+            id
+        };
+        add("Early", AT);
+        add("Late", AT + 60);
+        let hidden = add("Hidden", AT - TTL);
+        s.set_layer_visibility(&hidden, false).unwrap();
+        s.add_attribution(&page, spec()).unwrap();
+        // A second page without a frame must not clear the first page's cutoff.
+        s.add_page(PageSpec {
+            name: None,
+            size_pt: [120., 120.],
+            margins_pt: None,
+            bleed_pt: None,
+            index: None,
+        })
+        .unwrap();
+        let fresh = || CLOCK.set(Some(AT + TTL - 1));
+        fresh();
+        let svg = s
+            .prepare_page_export(
+                &page,
+                &PageExportOptions {
+                    format: PageExportFormat::Svg,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let pdf = s.prepare_pages_export(None, &Default::default()).unwrap();
+        let raster = s
+            .prepare_frame_raster(&FrameRasterOptions {
+                basis: None,
+                page_id: Some(page.parse().unwrap()),
+                frame_id: None,
+                format: FrameRasterFormat::Png,
+                dpi: 36.,
+                world_file: true,
+                include_bleed: false,
+            })
+            .unwrap();
+        let jobs = s.jobs();
+        let path = dir.path().join("page.svg");
+        svg.run_registered(&jobs, Default::default(), &path, &mut |_| true)
+            .unwrap();
+        std::fs::write(&path, b"previous").unwrap();
+        // The later retrieval is still fresh at the earlier one's cutoff.
+        let mut expire = |_| {
+            CLOCK.set(Some(AT + TTL));
+            true
+        };
+        let error = svg
+            .run_registered(&jobs, Default::default(), &path, &mut expire)
+            .err()
+            .unwrap();
+        assert!(
+            error.to_string().contains("FIRMS snapshot stale"),
+            "{error}"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"previous");
+
+        // Rolling back before *either* retrieval invalidates the complete job.
+        CLOCK.set(Some(AT + 59));
+        let path = dir.path().join("pages.pdf");
+        let error = pdf
+            .run_registered(&jobs, Default::default(), &path, &mut |_| true)
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("clock uncertain"), "{error}");
+        assert!(!path.exists());
+
+        fresh();
+        let path = dir.path().join("page.png");
+        let error = raster
+            .run(&jobs, Default::default(), &path, &mut expire, &|| false)
+            .err()
+            .unwrap();
+        CLOCK.set(None);
+        assert!(
+            error.to_string().contains("FIRMS snapshot stale"),
+            "{error}"
+        );
+        assert!(
+            !path.exists()
+                && !path.with_extension("prj").exists()
+                && !path.with_extension("pgw").exists()
+        );
+    }
 
     #[test]
     fn prepared_class_map_retains_print_and_embedding_rules_after_removing_inputs() {

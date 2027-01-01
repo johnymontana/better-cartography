@@ -931,6 +931,25 @@ struct AgentRunnerTests {
         }
     }
 
+    @Test func explicitResumeRejectsPrivateFirmsGoalsIncludingConversationFallback() async throws {
+        let fixture = try await Self.harness([])
+        let conversation = try fixture.store.createConversation(title: "Private link")
+        let request = "Show /api/country/csv/fixture-only/VIIRS_NOAA20_NRT/USA/1"
+        let runner = AgentRunner(documentID: fixture.host.documentID(), host: fixture.host, coordinator: fixture.coordinator,
+                                 store: fixture.store, conversationID: conversation)
+        ConversationFixtureScope.current?.track(runner, coordinator: fixture.coordinator)
+        for goal: String? in [request, nil] {
+            let id = try fixture.store.beginRun(conversationID: conversation, model: Fixtures.textIdentity,
+                                                goal: goal, baseRevision: 0)
+            try fixture.store.endRun(id, state: .interrupted, finalRevision: 0, transcript: nil)
+            #expect(fixture.store.allowsGenericResume(id))
+            await #expect(throws: AgentRunnerError.recoveryRequiresInspection) {
+                _ = try await runner.resume(interruptedRunID: id, profile: Self.profile, explicitlyRequested: true)
+            }
+        }
+        #expect(fixture.store.runs(conversationID: conversation).count == 2)
+    }
+
     @Test func explicitResumeRejectsRecoveredUnknownEffects() async throws {
         let fixture = try await Self.harness([])
         let conversation = try fixture.store.createConversation(title: "Recovered")

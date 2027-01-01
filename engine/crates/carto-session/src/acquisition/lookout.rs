@@ -51,6 +51,7 @@ pub(super) fn prepare(
             lookout::SELECTION.into(),
             "Key each candidate by GNIS feature ID. Structure status, operation dates, staffing and observer height are unknown.".into(),
         ],
+        firms: None,
         lookout: Some(lookout::LookoutDelivery {
             parser_version: inventory.parser_version,
             source_sha256: inventory.source_sha256,

@@ -172,7 +172,9 @@ impl Session {
                     requires_review: v.analysis.requires_review(),
                 }
             });
-        let advice = if raster {
+        let advice = if s.firms.is_some() {
+            "FIRMS snapshots cannot be refreshed in place. Check the observation and expiry times, then review a new Add in Catalog. Thermal points cannot establish route safety."
+        } else if raster {
             "Compare saved raster footprints and grids before changing versions. Add a new version separately to retain the original. Automatic replacement is disabled."
         } else if live.is_none() {
             "A reliable feature key and a local table are required. Keep the versions separate."

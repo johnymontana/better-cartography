@@ -118,7 +118,7 @@ struct CatalogConnectionsSheet: View {
                             notice = "Key available for “\(profile.profileId)”. Nothing sent. The provider checks sign-in when you start Add."
                         } catch { notice = "The key is unavailable. Unlock Keychain or replace the key." }
                     }
-                    if profile.destinationHost != nil && !CatalogConnectSheet.requiresPayerApproval(profile.providerProfile) {
+                    if Self.canTestAccess(profile) {
                         Button("Test Access…") { testing = profile }
                     }
                     Button("Replace Key…") {
@@ -132,9 +132,14 @@ struct CatalogConnectionsSheet: View {
         }
     }
 
+    /// The engine supports only the reviewed loopback fixture for this check.
+    /// FIRMS embeds its key in the URL path and requires an explicit Add.
+    static func canTestAccess(_ profile: CatalogConnectionProfile) -> Bool {
+        profile.providerProfile == "fixture" && profile.destinationHost?.isEmpty == false
+    }
+
     private func testAccess(_ profile: CatalogConnectionProfile) {
-        guard let host = profile.destinationHost, profile.providerProfile != CatalogOpenTopographyReview.provider,
-              !CatalogConnectSheet.requiresPayerApproval(profile.providerProfile) else { return }
+        guard Self.canTestAccess(profile), let host = profile.destinationHost else { return }
         let engine = engine
         isTesting = true
         notice = nil

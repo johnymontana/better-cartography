@@ -43,6 +43,9 @@
     "snapshot": {
       "$ref": "#/$defs/SourceSnapshot"
     },
+    "firms_report": {
+      "$ref": "#/$defs/FirmsReport"
+    },
     "lookout_inventory": {
       "$ref": "#/$defs/LookoutInventory"
     },
@@ -223,6 +226,7 @@
     "transfer_status",
     "gebco_evidence",
     "snapshot",
+    "firms_report",
     "lookout_inventory",
     "osm_request",
     "osm_review",
@@ -5303,6 +5307,16 @@
               "type": "null"
             }
           ]
+        },
+        "firms": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FirmsDelivery"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -5678,6 +5692,168 @@
       "required": [
         "source_row",
         "text"
+      ]
+    },
+    "FirmsDelivery": {
+      "type": "object",
+      "properties": {
+        "days": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "instrument": {
+          "type": "string"
+        },
+        "retrieved_at": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "expires_at": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "citation": {
+          "type": "string"
+        },
+        "source_sha256": {
+          "type": "string"
+        },
+        "detections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Detection"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "days",
+        "instrument",
+        "retrieved_at",
+        "expires_at",
+        "citation",
+        "source_sha256",
+        "detections"
+      ]
+    },
+    "Detection": {
+      "type": "object",
+      "properties": {
+        "longitude": {
+          "type": "number",
+          "format": "double"
+        },
+        "latitude": {
+          "type": "number",
+          "format": "double"
+        },
+        "observed_at": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "confidence": {
+          "type": "string"
+        },
+        "processing": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "longitude",
+        "latitude",
+        "observed_at",
+        "confidence",
+        "processing"
+      ]
+    },
+    "FirmsReport": {
+      "description": "The Assistant and the CLI see a compact inspection, never a provider body.",
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "type": "string"
+        },
+        "days": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "checked_at": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "freshness": {
+          "$ref": "#/$defs/Freshness"
+        },
+        "observation_start": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "observation_end": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "retrieved_at": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "expires_at": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "warning": {
+          "type": "string"
+        },
+        "request": {
+          "type": "string"
+        },
+        "citation": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dataset_id",
+        "days",
+        "checked_at",
+        "freshness",
+        "warning",
+        "request",
+        "citation"
+      ]
+    },
+    "Freshness": {
+      "description": "Other short-lived feeds can supply their own retrieval and expiry instants.",
+      "type": "string",
+      "enum": [
+        "not_retrieved",
+        "clock_uncertain",
+        "fresh",
+        "expired"
       ]
     },
     "LookoutInventory": {

@@ -51,6 +51,7 @@ pub(crate) fn snapshot(dataset_id: &str) -> SourceSnapshot {
         )
         .unwrap();
     SourceSnapshot {
+        firms: None,
         class_legend: None,
         survey: None,
         overture: None,

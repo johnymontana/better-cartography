@@ -140,6 +140,8 @@ pub struct SourceSnapshot {
     /// Source-exact selected GNIS lines, their archive positions, release hashes and acquisition time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lookout: Option<crate::lookout::LookoutDelivery>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firms: Option<crate::firms::FirmsDelivery>,
 }
 
 /// The transformation an acquisition records when it keeps only the
@@ -175,6 +177,7 @@ impl SourceSnapshot {
         snapshot
             .validate_lookout_receipt()
             .map_err(serde::de::Error::custom)?;
+        crate::firms::verify_snapshot(&snapshot).map_err(serde::de::Error::custom)?;
         Ok(snapshot)
     }
 

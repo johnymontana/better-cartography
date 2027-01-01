@@ -5,6 +5,152 @@
   "include_hydrosheds": true,
   "descriptors": [
     {
+      "id": "firms.viirs-noaa20-1d",
+      "provider_id": "firms",
+      "provider_name": "NASA FIRMS",
+      "product": "viirs-noaa20-1d",
+      "title": "FIRMS · Recent fires · Thermal detections · 1 day",
+      "summary": "VIIRS NOAA-20 near-real-time thermal detection points. A hot pixel need not be a wildfire. Cloud, smoke and overpass gaps can hide fires. Never use for life safety or route decisions.",
+      "geometry": "points",
+      "coverage": "global",
+      "release": {
+        "id": "unpinned",
+        "pinned": false,
+        "note": "Today (UTC) from VIIRS_NOAA20_NRT. Retrieved only on Add."
+      },
+      "licence": {
+        "status": "known",
+        "name": "NASA Earth Science Data and Information Policy",
+        "url": "https://www.earthdata.nasa.gov/data/tools/firms/citation",
+        "attribution": "NASA FIRMS, LANCE / EOSDIS, VIIRS NOAA-20 near-real-time active fire data. Science archive VJ114IMG.002, doi:10.5067/VIIRS/VJ114IMG.002.",
+        "restrictions": [
+          "Do not use for preservation of life or property."
+        ],
+        "note": "Near-real-time products may be revised. Use the standard science archive for research."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "observed_utc",
+          "data_type": "text",
+          "doc": "Observation time in UTC"
+        },
+        {
+          "name": "instrument",
+          "data_type": "text",
+          "doc": "Instrument and satellite"
+        },
+        {
+          "name": "confidence",
+          "data_type": "text",
+          "doc": "VIIRS detection confidence"
+        },
+        {
+          "name": "processing",
+          "data_type": "text",
+          "doc": "FIRMS processing version"
+        }
+      ],
+      "sample_rows": [],
+      "detail": "375 m nominal VIIRS fire pixel, point at its centre",
+      "source_location": "https://firms.modaps.eosdis.nasa.gov/api/area/",
+      "network": {
+        "destination_host": "firms.modaps.eosdis.nasa.gov",
+        "sends": "MAP_KEY in the HTTPS path, VIIRS_NOAA20_NRT, west/south/east/north and 1 day. NASA allows 5,000 transactions per 10 minutes. One request may use several.",
+        "can_reveal_area": true
+      },
+      "credential": {
+        "api_key": {
+          "provider_profile": "firms"
+        }
+      },
+      "keywords": [
+        "fires",
+        "fire",
+        "recent",
+        "hotspots",
+        "hazard",
+        "viirs",
+        "thermal",
+        "detections",
+        "wildfire"
+      ],
+      "estimate_basis": "One CSV request. Detection count is unknown. At most 2 MiB or 5,000 observations."
+    },
+    {
+      "id": "firms.viirs-noaa20-3d",
+      "provider_id": "firms",
+      "provider_name": "NASA FIRMS",
+      "product": "viirs-noaa20-3d",
+      "title": "FIRMS · Recent fires · Thermal detections · 3 days",
+      "summary": "VIIRS NOAA-20 near-real-time thermal detection points. A hot pixel need not be a wildfire. Cloud, smoke and overpass gaps can hide fires. Never use for life safety or route decisions.",
+      "geometry": "points",
+      "coverage": "global",
+      "release": {
+        "id": "unpinned",
+        "pinned": false,
+        "note": "Today and two preceding dates (UTC) from VIIRS_NOAA20_NRT. Retrieved only on Add."
+      },
+      "licence": {
+        "status": "known",
+        "name": "NASA Earth Science Data and Information Policy",
+        "url": "https://www.earthdata.nasa.gov/data/tools/firms/citation",
+        "attribution": "NASA FIRMS, LANCE / EOSDIS, VIIRS NOAA-20 near-real-time active fire data. Science archive VJ114IMG.002, doi:10.5067/VIIRS/VJ114IMG.002.",
+        "restrictions": [
+          "Do not use for preservation of life or property."
+        ],
+        "note": "Near-real-time products may be revised. Use the standard science archive for research."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "observed_utc",
+          "data_type": "text",
+          "doc": "Observation time in UTC"
+        },
+        {
+          "name": "instrument",
+          "data_type": "text",
+          "doc": "Instrument and satellite"
+        },
+        {
+          "name": "confidence",
+          "data_type": "text",
+          "doc": "VIIRS detection confidence"
+        },
+        {
+          "name": "processing",
+          "data_type": "text",
+          "doc": "FIRMS processing version"
+        }
+      ],
+      "sample_rows": [],
+      "detail": "375 m nominal VIIRS fire pixel, point at its centre",
+      "source_location": "https://firms.modaps.eosdis.nasa.gov/api/area/",
+      "network": {
+        "destination_host": "firms.modaps.eosdis.nasa.gov",
+        "sends": "MAP_KEY in the HTTPS path, VIIRS_NOAA20_NRT, west/south/east/north and 3 days. NASA allows 5,000 transactions per 10 minutes. One request may use several.",
+        "can_reveal_area": true
+      },
+      "credential": {
+        "api_key": {
+          "provider_profile": "firms"
+        }
+      },
+      "keywords": [
+        "fires",
+        "fire",
+        "recent",
+        "hotspots",
+        "hazard",
+        "viirs",
+        "thermal",
+        "detections",
+        "wildfire"
+      ],
+      "estimate_basis": "One CSV request. Detection count is unknown. At most 2 MiB or 5,000 observations."
+    },
+    {
       "id": "ffla.montana-lookouts",
       "provider_id": "ffla",
       "provider_name": "Forest Fire Lookout Association",

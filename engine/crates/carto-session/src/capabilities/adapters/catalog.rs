@@ -52,6 +52,11 @@ pub(super) fn area_kind(
 }
 
 fn unknown_dataset(id: &str) -> Reply {
+    let id = if crate::catalog_service::contains_firms_key(id) {
+        "[private location]"
+    } else {
+        id
+    };
     Reply::Outcome(Outcome::problem(
         "/dataset_id",
         "missing_target",
@@ -178,6 +183,16 @@ fn osm(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         )
     });
     Ok(Reply::value(result_json(&review)?, summary))
+}
+
+fn firms(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let dataset = a.str("dataset_id")?;
+    let layer = a.opt_str("layer_id")?;
+    let report = s.catalog_firms(&dataset, layer.as_deref())?;
+    Ok(Reply::value(
+        result_json(&report)?,
+        format!("FIRMS · {:?} · {}", report.freshness, report.warning),
+    ))
 }
 
 fn lookouts(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
@@ -492,6 +507,7 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("catalog.acs.describe", acs),
     ("catalog.census.describe", census),
     ("catalog.osm.get", osm),
+    ("catalog.firms.describe", firms),
     ("catalog.lookout.describe", lookouts),
     ("catalog.terrain.get", terrain),
     ("catalog.transfer.get", transfer),
@@ -916,6 +932,65 @@ mod tests {
         assert!(!matches!(refused, Outcome::Success { .. }));
         let selection = s.invoke(InvokeRequest::new("catalog.osm.pick", json!({})));
         assert!(matches!(selection, Outcome::Unavailable { state, .. } if state == "host-only"));
+        assert!(s.job_list().is_empty());
+    }
+
+    #[test]
+    fn firms_inspection_and_refusal_are_offline() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("FIRMS");
+        let id = carto_catalog::firms::TODAY;
+        assert_eq!(
+            rule_for(find("catalog.firms.describe").unwrap()),
+            Rule::Allow
+        );
+        assert_reads_every_argument(
+            &mut s,
+            "catalog.firms.describe",
+            json!({"dataset_id":id,"layer_id":"missing"}),
+        );
+        let result = s.invoke(InvokeRequest::new(
+            "catalog.firms.describe",
+            json!({"dataset_id":id}),
+        ));
+        assert!(matches!(result, Outcome::Success { .. }));
+        let private = format!(
+            "{}csv/never-echo/VIIRS_NOAA20_NRT/world/1",
+            carto_catalog::firms::ENDPOINT
+        );
+        for (op, args) in [
+            (
+                "catalog.firms.describe",
+                json!({"dataset_id":id,"layer_id":private}),
+            ),
+            (
+                "catalog.proposal.get",
+                json!({"text":format!("Show fires {private}"),"area":"map_extent"}),
+            ),
+            ("catalog.dataset.query", json!({"text":private})),
+            (
+                "catalog.dataset.query",
+                json!({"text":private.replace("/", "%252F")}),
+            ),
+            (
+                "catalog.dataset.query",
+                json!({"text":"MAP_KEY = never-echo"}),
+            ),
+            ("catalog.dataset.describe", json!({"dataset_id":private})),
+            (
+                "catalog.acquisition.preview",
+                json!({"dataset_id":id, "layer_name":private, "area":"map_extent"}),
+            ),
+        ] {
+            let result = s.invoke(InvokeRequest::new(op, args));
+            assert!(!result.is_ok());
+            assert!(!result.to_json().contains("never-echo"));
+        }
+        let denied = s.invoke(InvokeRequest::new(
+            "catalog.firms.describe",
+            json!({"dataset_id":"world"}),
+        ));
+        assert!(!matches!(denied, Outcome::Success { .. }));
         assert!(s.job_list().is_empty());
     }
 

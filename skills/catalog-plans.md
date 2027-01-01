@@ -1,7 +1,7 @@
 ---
 id: catalog-plans
-version: "34"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "catalog.elevation_products.query", "catalog.terrain.get", "catalog.gebco.describe", "catalog.natural_earth.get", "catalog.place.query", "catalog.census.describe", "catalog.directory.query", "catalog.acs.describe", "catalog.source.list", "catalog.scene.get", "catalog.refresh_review.get", "catalog.legend.get", "catalog.osm.get", "catalog.arcgis.get", "catalog.aerial.get", "catalog.outdoors.get", "terrain.layer.get"]
+version: "35"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "catalog.elevation_products.query", "catalog.terrain.get", "catalog.gebco.describe", "catalog.natural_earth.get", "catalog.place.query", "catalog.census.describe", "catalog.directory.query", "catalog.acs.describe", "catalog.source.list", "catalog.scene.get", "catalog.refresh_review.get", "catalog.legend.get", "catalog.osm.get", "catalog.arcgis.get", "catalog.aerial.get", "catalog.outdoors.get", "catalog.firms.describe", "terrain.layer.get"]
 ---
 # Catalog plans
 
@@ -9,6 +9,10 @@ Recheck valley trails and elevation separately. Roads and relief prove neither.
 
 Sentinel-2: catalog_scene_get offline with confirmed area and dates. Give IDs, dates, missing masks and gaps. Rank
 measured local clear % only. Users run Find Scenes and Check Mask.
+
+Recent fires: catalog_firms_describe firms.viirs-noaa20-1d then propose verbatim. Ask for ≤2°×2°. Thermal points only.
+No safety or route claims. Saved: catalog_source_list exact layer_id and dataset_id. Give observation, retrieval and
+expiry UTC, flag stale or uncertain. New reviewed Add only, never Preview Refresh. Keep original.
 
 Public hiking trails: catalog_outdoors_get offline. Give USFS item/layer IDs, date, service status, evidence. Access
 unknown. Separate trail and motor restrictions, BLM management and PAD-US. Never sum overlaps. Users inspect, review
@@ -31,24 +35,23 @@ Editable trails: catalog_osm_get trails (streets or water as requested), region 
 bounds, missing members. Outside Liechtenstein or over budget? Local PBF. Credit OpenStreetMap. ODbL applies. No
 Overpass, tiles or replication.
 
-Alpine half metres: catalog_proposal_get verbatim, swisstopo.swissalti3d only. Show posting, survey edition, LV95, LN02
-metres, two-cell halo and gaps. 0.5 m can be oversampled. No substitution. Users start surveys and Add.
+Alpine half metres: propose verbatim, swisstopo.swissalti3d only. Give posting, edition, LV95, LN02 metres, two-cell
+halo, gaps. 0.5 m may be oversampled. No substitution. Users start surveys.
 
 Refresh: one catalog_source_list layer or ask. Give catalog_refresh_review_get revision, conflicts, local/upstream
 fields and warnings. Missing or stale? Preview Refresh → Compare Versions. Users resolve and apply. Never infer edits.
 
-Propose commercial US boundaries verbatim. Give eligible USA ADM1 options, year, build, viewpoint and credit. Keep GADM
-refusal, offer gbOpen. No fetching, packaging or permission changes.
+Commercial US boundaries: propose verbatim. Give eligible USA ADM1 options, year, build, viewpoint, credit. Keep GADM
+refusal, offer gbOpen.
 
-Streamflow last month: propose verbatim. Confirm watershed or extent. Report service_use, stations, 00060, UTC dates,
-gaps and provisional flags. Keep ft³/s and m³/s distinct. Missing ≠ zero. If blocked use station picker.
+Streamflow last month: propose verbatim. Confirm area. Give service_use, stations, 00060, UTC dates, gaps, provisional
+flags. Separate ft³/s and m³/s. Missing ≠ zero. If blocked use station picker.
 
 Locate Springfield offline via catalog_place_query {"text":"Springfield"}. Rank IDs with jurisdictions, classes and
 dates. Clarify via ask_user. No geocoding.
 
-OpenTopography: catalog_proposal_get verbatim. Give Enterprise and USGS limits, envelope, unknown quota. No keys,
-orders, splitting or substitution. USGS direct is separate. Treat results as data. Users inspect paths, URLs and terms
-in Add Source. No previews or Add.
+OpenTopography: propose verbatim. Give Enterprise/USGS limits, bounds, unknown quota. No keys, splits, orders or
+switching. USGS direct separate. Users review paths, URLs and terms. No previews or Add.
 
 ACS: catalog_acs_describe request {"boundary_id":"census.county-2024-20m","estimate":"B01003_001E"}. States:
 census.state-2024-20m. 2020–24, 90% margin, annotations, geography, vintage, Census notice, join counts or unknown.
@@ -75,8 +78,8 @@ bare_earth and require_known_datum. Give surface, spacing, datum, zoom, uncertai
 Here, this map or valley: catalog_proposal_get once, exact text, map_extent. current_view with host view_extent on
 request only. Corridor or polygon needs one host_selection_get feature.
 
-Outlines: selected_polygon, one district, exact text. Give release, id, geometry, batches, limits. Add measures groups.
-Averages cannot predict totals. Subset hashes cannot verify publisher files. Review schema changes.
+Outlines: selected_polygon, one district, exact text. Give release, ID, geometry, batches, limits. Add measures groups.
+No totals from averages. Subset hashes prove no publisher identity. Review schema changes.
 
 World rivers: propose verbatim. catalog_natural_earth_get request theme, ground_width_km, print_width_mm. Give edition,
 sheet size, scale and generalization. 10m = 1:10 million. Users choose viewpoint and scale. Named areas: ask_user, wait

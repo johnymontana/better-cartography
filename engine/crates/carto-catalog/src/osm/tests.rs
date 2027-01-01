@@ -99,6 +99,7 @@ fn local(preset: OsmPreset) -> (DatasetDescriptor, SourceSnapshot) {
         imagery: None,
         ogc_imagery: None,
         lookout: None,
+        firms: None,
     };
     (d, snapshot)
 }

@@ -72,7 +72,7 @@ struct CatalogConnectSheet: View {
                 SecureField("Secret access key", text: $key)
                 SecureField("Session token", text: $sessionToken, prompt: Text("For temporary keys"))
             } else {
-                SecureField("API key", text: $key)
+                SecureField(providerProfile == CatalogFirmsReport.provider ? "FIRMS MAP_KEY" : "API key", text: $key)
                     .accessibilityHint("Saved in your Keychain and sent only to \(destinationHost)")
             }
             Text(Self.note).font(.callout).foregroundStyle(.secondary)
@@ -99,6 +99,10 @@ struct CatalogConnectSheet: View {
 
     private func connect() {
         guard canConnect else { return }
+        if providerProfile == CatalogFirmsReport.provider, !CatalogFirmsReport.validKey(key) {
+            error = "Enter your 32-character NASA FIRMS MAP_KEY."
+            return
+        }
         do {
             let destination = replacing == nil ? destinationHost : replacing?.destinationHost
             let value = paid ? [accessId, key, sessionToken].filter { !$0.isEmpty }.joined(separator: ":") : key

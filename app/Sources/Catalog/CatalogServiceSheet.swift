@@ -95,7 +95,12 @@ final class CatalogSourceReview {
         set {
             guard address != newValue else { return }
             clearReport()
-            address = StudioEndpoint.publicInput(newValue, route: .service)
+            if CatalogFirmsReport.containsKeyPath(newValue) {
+                address = StudioEndpoint.rejected
+                error = CatalogFirmsReport.keyHint
+            } else {
+                address = StudioEndpoint.publicInput(newValue, route: .service)
+            }
         }
     }
     var endpoint: StudioEndpoint { StudioEndpoint(trimmed, route: .service) }

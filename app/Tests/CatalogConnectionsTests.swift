@@ -26,6 +26,31 @@ struct CatalogConnectionsTests {
         }
     }
 
+    @Test func firmsCredentialsRequireTheExactHostBeforeStorage() throws {
+        let engine = Engine()
+        let store = MemoryStore()
+        let accounts = CatalogConnections(store: store)
+        let key = String(repeating: "a1", count: 16)
+        #expect(CatalogFirmsReport.validKey(key))
+        #expect(!CatalogFirmsReport.validKey(key.uppercased()))
+        #expect(!CatalogFirmsReport.validKey(key + "/"))
+        let host = CatalogFirmsReport.host
+        let invalid: [String?] = [nil, host + ".invalid", host + ":443", host + "/api/area/"]
+        for target in invalid {
+            #expect(throws: (any Error).self) {
+                try accounts.connect(providerProfile: "firms", destinationHost: target, secret: key, engine: engine)
+            }
+        }
+        #expect(try store.profiles().isEmpty)
+        #expect(store.secretReads == 0)
+        for provider in ["firms", "landsat-aws", "naip-aws", "census-acs", "opentopography"] {
+            let profile = CatalogConnectionProfile(profileId: "test", providerProfile: provider, destinationHost: host)
+            #expect(!CatalogConnectionsSheet.canTestAccess(profile))
+        }
+        let fixture = CatalogConnectionProfile(profileId: "fixture", providerProfile: "fixture", destinationHost: "127.0.0.1:9")
+        #expect(CatalogConnectionsSheet.canTestAccess(fixture))
+    }
+
     @Test func openTopographyChecksOnlyProfileMetadata() async throws {
         let engine = Engine()
         let store = MemoryStore()

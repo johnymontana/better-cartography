@@ -92,6 +92,7 @@ pub(crate) fn reviewed_snapshot(s: &SourceSnapshot, catalog: &Catalog) -> bool {
         && s.ogc_imagery.is_none()
         && s.survey.is_none()
         && s.lookout.is_none()
+        && s.firms.is_none()
 }
 
 #[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, JsonSchema)]

@@ -1165,6 +1165,69 @@ struct ProposalRoutingTests {
         #expect(engine.revision() == revision && engine.jobList().isEmpty)
     }
 
+    @Test func recentFiresCanOnlyInspectAndProposeBoundedThermalPoints() throws {
+        let engine = Engine()
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Hide the FIRMS layer")))
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Show recent fire lookouts")))
+        #expect(PhaseRouter.isCatalogDataRequest(.init(text: "Is the route safe from wildfires?")))
+        #expect(PhaseRouter.isCatalogDataRequest(.init(text: "Is my saved FIRMS layer stale?")))
+        let request = RoutingRequest(text: "Show recent fires here")
+        let bridge = try ToolBridge(invoker: engine, runID: UUID())
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(names.contains("catalog_firms_describe") && names.contains("catalog_proposal_get"))
+        #expect(!names.contains("catalog_acquisition_run"))
+        let inspect = try #require(bridge.catalog.tool(named: "catalog_firms_describe"))
+        let result = inspect.invoke(argumentsJSON: #"{"dataset_id":"firms.viirs-noaa20-1d"}"#)
+        guard case .success(_, let response, _) = result.outcome else {
+            Issue.record("No FIRMS inspection"); return
+        }
+        #expect(response["freshness"]?.stringValue == "not_retrieved")
+        #expect(response["warning"]?.stringValue?.contains("safe route") == true)
+        let proposal = try #require(bridge.catalog.tool(named: "catalog_proposal_get"))
+        let row = try #require(bridge.catalog.manifest.row(id: "catalog.proposal.get"))
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: #"{"text":"Show roads here","area":"map_extent"}"#)?.tag == "denied")
+        let args = #"{"text":"Show recent fires here","area":"map_extent"}"#
+        guard case .success(_, let value, _) = proposal.invoke(argumentsJSON: args).outcome else {
+            Issue.record("No FIRMS proposal"); return
+        }
+        #expect(value["candidates"]?.arrayValue?.first?["dataset_id"]?.stringValue == "firms.viirs-noaa20-1d")
+        #expect(engine.jobList().isEmpty)
+    }
+
+    @Test(arguments: ["Refresh this FIRMS layer", "Check my paused FIRMS source refresh download"])
+    func firmsInspectionsRetainOfflineRefreshAndTransferGates(goal: String) throws {
+        #expect(PhaseRouter.prefersCatalogAssistant("Find when my FIRMS layer expires"))
+        #expect(!PhaseRouter.prefersCatalogAssistant("Find FIRMS"))
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: goal)
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(names.contains("catalog_firms_describe") && names.contains("catalog_refresh_review_get"))
+        #expect(names.contains("catalog_transfer_get") == goal.contains("paused"))
+        #expect(!names.contains("catalog_proposal_get"))
+        #expect(names.count <= PhaseRouter.maximumTools)
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn, skillState: bridge.skillState)
+        _ = switcher.switchPhase(to: "output", reason: "Download instead")
+        #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
+    }
+
+    @Test(arguments: ["Is my saved FIRMS layer stale?", "Is this public hiking trail safe from recent fires?"])
+    func firmsAgeAndSafetyQuestionsOnlyReadLocalEvidence(goal: String) throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+        #expect(names.contains("catalog_firms_describe") && names.contains("catalog_source_list"))
+        #expect(!names.contains("catalog_proposal_get") && !names.contains("catalog_outdoors_get"))
+        for id in ["catalog.refresh.preview", "catalog.refresh.apply", "catalog.transfer.retry", "catalog.proposal.get",
+                   "catalog.acquisition.run", "catalog.acquisition.run_paid", "capability.registry.run", "catalog.service_url.describe"] {
+            let row = try #require(bridge.catalog.manifest.row(id: id))
+            #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}")?.tag == "denied")
+        }
+        let row = try #require(bridge.catalog.manifest.row(id: "catalog.firms.describe"))
+        let generic = #"{"dataset_id":"firms.viirs-noaa20-1d"}"#
+        let saved = #"{"dataset_id":"firms.viirs-noaa20-1d","layer_id":"saved-layer"}"#
+        #expect((bridge.turn.collaborationRefusal(row: row, argumentsJSON: generic)?.tag == "denied") == goal.contains("saved"))
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: saved) == nil)
+    }
+
     @Test func catalogHealthFitsTheOfflineToolBudget() throws {
         let request = RoutingRequest(text: "Get available buildings here")
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
@@ -1450,6 +1513,7 @@ struct ProposalRoutingTests {
 extension ProposalRoutingTests {
     @Test(arguments: ["Can I print or redistribute this layer?",
                       "What licence applies to the selected S1M layer?",
+                      "What terms apply to the selected FIRMS layer?",
                       "Can I print the selected GEBCO source types layer?",
                       "Can I print this selected layer after a source refresh?",
                       "Can I print my selected WorldCover layer?",

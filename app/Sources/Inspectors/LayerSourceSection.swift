@@ -79,6 +79,10 @@ struct LayerSourceSection: View {
         VStack(alignment: .leading, spacing: 6) {
             Divider()
             StudioHeading("Source receipt")
+            if report.snapshot.providerId == CatalogFirmsReport.provider {
+                CatalogFirmsSection(engine: document.engine, dataset: report.snapshot.datasetId, layer: report.layerId)
+                    .id(report.snapshot.planId)
+            }
             if report.snapshot.datasetId == CatalogSeamlessTile.dataset {
                 CatalogFootprintInspector(assets: report.snapshot.resolvedAssets)
                     .id(report.snapshot.planId)
@@ -116,16 +120,18 @@ struct LayerSourceSection: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 // #360, board 16: preview a refresh of this snapshot.
-                let kind = document.state.layers.first { $0.id == report.layerId }?.kind
-                let title = LayerSourceText.reviewTitle(kind: kind, hasFeatureKey: report.snapshot.featureKey != nil)
-                Button(title ?? "Preview Refresh…") { refreshing = report }
-                    .controlSize(.small)
-                    .disabled(title == nil || document.isLocked || document.state.isLocked(report.layerId))
-                    .help(kind == "vector" ? "Review the provider request before comparing source data"
-                                           : "Inspect saved footprints and grids offline without replacing this layer")
-                if title == nil {
-                    Text(kind == "vector" ? "A stable feature key is required for refresh." : "This layer cannot be refreshed.")
-                        .font(.caption).foregroundStyle(.secondary)
+                if report.snapshot.providerId != CatalogFirmsReport.provider {
+                    let kind = document.state.layers.first { $0.id == report.layerId }?.kind
+                    let title = LayerSourceText.reviewTitle(kind: kind, hasFeatureKey: report.snapshot.featureKey != nil)
+                    Button(title ?? "Preview Refresh…") { refreshing = report }
+                        .controlSize(.small)
+                        .disabled(title == nil || document.isLocked || document.state.isLocked(report.layerId))
+                        .help(kind == "vector" ? "Review the provider request before comparing source data"
+                                               : "Inspect saved footprints and grids offline without replacing this layer")
+                    if title == nil {
+                        Text(kind == "vector" ? "A stable feature key is required for refresh." : "This layer cannot be refreshed.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 let text = LayerSourceText.copyText(report)
                 Button(copied ? "Copied" : "Copy Attribution") {

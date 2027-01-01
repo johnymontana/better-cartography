@@ -9,6 +9,7 @@ evidence="$root/evidence"
 mkdir "$evidence"
 cp ../testdata/m5.5/editorial.csv "$root/editorial.csv"
 cp -R ../testdata/gazetteer "$root/gazetteer"
+cp ../testdata/firms/delivery.json "$root/firms-delivery.json"
 echo "Mac smoke evidence: $evidence" | tee "$evidence/smoke.log"
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   echo "evidence=$evidence" >> "$GITHUB_OUTPUT"
@@ -242,6 +243,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "symbols-key-before", "symbols-key-after", "symbols-key-grayscale",
              "name-placement", "name-frames",
              "visitor-plan", "visitor-plan-needs-elevation",
+             "catalog-firms", "catalog-firms-add", "catalog-firms-reopened",
              "catalog-outdoors", "catalog-outdoors-review",
              "catalog-arcgis",
              "catalog-boundaries", "catalog-gbopen", "catalog-gbopen-add",

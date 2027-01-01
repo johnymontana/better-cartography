@@ -429,7 +429,9 @@ extension CatalogSearchModel {
     /// model's reply if it is still the current query and no chip was edited
     /// meanwhile. A missing or failing model leaves the keyword chips, with
     /// no alert and no search error.
-    func submitQuery(_ text: String) {
+    func submitQuery(_ input: String) {
+        // Keep a pasted key out of both the local model prompt and search chips.
+        let text = CatalogFirmsReport.containsKeyPath(input) ? "FIRMS" : input
         cancelInterpretation()
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // Clearing the sentence clears the data and category chips it set,

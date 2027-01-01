@@ -10606,6 +10606,59 @@
       }
     },
     {
+      "id": "catalog.firms.describe",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Inspect a one-day or three-day FIRMS window or the dated observations, retrieval and expiry of an existing layer, offline. These are thermal points and cannot establish a safe route.",
+      "arguments": [
+        {
+          "name": "dataset_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "firms.viirs-noaa20-1d or firms.viirs-noaa20-3d."
+        },
+        {
+          "name": "layer_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Exact acquired FIRMS layer to check for expiry."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/FirmsReport"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1164",
+      "tests": [
+        "firms_inspection_and_refusal_are_offline",
+        "firms_quota_retry_and_secret_path_are_guarded"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_firms"
+        ],
+        "ffi": [
+          "Engine.catalog_firms"
+        ],
+        "cli": [
+          "catalog firms"
+        ],
+        "native": [
+          "CatalogFirmsSection"
+        ]
+      }
+    },
+    {
       "id": "catalog.gebco.describe",
       "version": 1,
       "domain": "catalog",

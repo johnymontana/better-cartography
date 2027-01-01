@@ -99,6 +99,7 @@ pub(super) fn prepare(
     asset.bbox = d.pinned_assets[0].bbox;
     cx.bytes(a.bytes, Some(a.bytes))?;
     Ok(Delivered {
+        firms: None,
         file,
         assets: vec![asset],
         delivered_detail: d.detail.clone(),

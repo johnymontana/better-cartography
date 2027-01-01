@@ -175,6 +175,15 @@ impl Engine {
         self.with(|s| s.export_gebco(&layer_id, std::path::Path::new(&path)))
     }
 
+    pub fn catalog_firms(
+        &self,
+        dataset_id: String,
+        layer_id: Option<String>,
+    ) -> Result<String, EngineError> {
+        let report = self.with(|s| s.catalog_firms(&dataset_id, layer_id.as_deref()))?;
+        encoded(serde_json::to_string(&report))
+    }
+
     pub fn catalog_registry_status(&self, dataset_id: String) -> Result<String, EngineError> {
         let report = self.with(|s| s.catalog_registry_status(&dataset_id))?;
         encoded(serde_json::to_string(&report))
@@ -675,6 +684,26 @@ impl Engine {
             let catalog = Catalog::from_json(&bundle.to_string())
                 .map_err(|e| SessionError::Other(e.to_string()))?;
             s.set_acquisition_catalog(Arc::new(catalog));
+            Ok(())
+        })
+    }
+
+    /// Isolated profile for one recorded response. Never touches the process
+    /// credential store, Keychain or network. The smoke runner has no live URL.
+    pub fn install_firms_smoke(&self) -> Result<(), EngineError> {
+        let store = Arc::new(MemoryCredentialStore::default());
+        store
+            .set_scoped(
+                ConnectionProfile {
+                    profile_id: "firms-smoke".into(),
+                    provider_profile: "firms".into(),
+                },
+                carto_session::Secret::new("0".repeat(32)).map_err(credential_error)?,
+                Some("firms.modaps.eosdis.nasa.gov".into()),
+            )
+            .map_err(credential_error)?;
+        self.with(|s| {
+            s.set_credential_store(Some(store));
             Ok(())
         })
     }
@@ -1552,6 +1581,20 @@ mod tests {
     }
 
     #[test]
+    fn firms_ffi_inspection_is_bounded_and_offline() {
+        let engine = Engine::new();
+        let id = carto_catalog::firms::TODAY;
+        let report: carto_catalog::firms::FirmsReport =
+            serde_json::from_str(&engine.catalog_firms(id.into(), None).unwrap()).unwrap();
+        assert_eq!(
+            report,
+            carto_catalog::firms::report(id, None, report.checked_at).unwrap()
+        );
+        assert!(engine.catalog_firms("world".into(), None).is_err());
+        assert!(engine.job_list().is_empty());
+    }
+
+    #[test]
     fn catalog_lookout_receipt_uses_the_same_typed_engine_inspection() {
         let engine = Engine::new();
         let report: serde_json::Value =
@@ -1627,6 +1670,69 @@ mod tests {
         let err = e.catalog_plan(request.to_string()).unwrap_err().to_string();
         assert!(!err.contains("not-a-field"));
         assert!(e.set_catalog_overture_fixture_port(0).is_err());
+    }
+
+    #[cfg(feature = "mac-smoke")]
+    #[test]
+    fn firms_smoke_add_accepts_only_the_recorded_request_and_reopens_disconnected() {
+        use crate::jobs::JobState;
+        use carto_catalog::firms;
+        let engine = Engine::new();
+        engine.set_crs("EPSG:4326".into()).unwrap();
+        let plan = |e: &Engine, dataset: &str, west: f64| {
+            let request = json!({"dataset_id": dataset, "clip": true, "area": {
+                "kind": "typed_bounds", "bounds": {"west": west, "south": -28.6, "east": 22.6, "north": -28.5}
+            }});
+            e.catalog_plan(request.to_string()).unwrap()
+        };
+        let disconnected = |e: &Engine| {
+            let text = plan(e, firms::THREE_DAYS, 22.5);
+            assert!(
+                !serde_json::from_str::<AcquisitionPlan>(&text)
+                    .unwrap()
+                    .acquirable
+            );
+        };
+        disconnected(&engine);
+        engine.install_firms_smoke().unwrap();
+        let run = |dataset, west| {
+            let text = plan(&engine, dataset, west);
+            let id = engine.clone().catalog_acquisition_run(text, None).unwrap();
+            wait_for(&engine, &id)
+        };
+        for (dataset, west) in [(firms::TODAY, 22.5), (firms::THREE_DAYS, 22.4)] {
+            let refused = run(dataset, west);
+            assert_eq!(refused.state, JobState::Failed);
+            assert!(
+                refused
+                    .diagnostic
+                    .unwrap()
+                    .contains("No matching FIRMS recording")
+            );
+            assert!(engine.list_layers().is_empty());
+        }
+        let done = run(firms::THREE_DAYS, 22.5);
+        assert_eq!(done.state, JobState::Completed, "{done:?}");
+        let result: serde_json::Value =
+            serde_json::from_str(done.result_json.as_deref().unwrap()).unwrap();
+        let expected: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../testdata/firms/delivery.json")).unwrap();
+        assert_eq!(result["snapshot"]["firms"], expected);
+        assert!(!done.result_json.unwrap().contains(&"0".repeat(32)));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("FIRMS.bcarto").to_str().unwrap().to_owned();
+        engine.save_package(path.clone()).unwrap();
+        let cold = Engine::new();
+        cold.open_package(path).unwrap();
+        disconnected(&cold);
+        let id = cold.list_layers()[0].id.clone();
+        let text = cold
+            .catalog_firms(firms::THREE_DAYS.into(), Some(id))
+            .unwrap();
+        let report: firms::FirmsReport = serde_json::from_str(&text).unwrap();
+        assert_eq!(report.count, Some(15));
+        assert_eq!(Some(report.checked_at), report.expires_at);
+        assert_eq!(report.freshness, firms::Freshness::Expired);
     }
 
     #[test]

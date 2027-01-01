@@ -89,6 +89,55 @@ impl CatalogReplay {
 }
 
 impl Session {
+    /// Inspect one permitted UTC date window or the exact stored layer, offline.
+    pub fn catalog_firms(
+        &self,
+        dataset: &str,
+        layer: Option<&str>,
+    ) -> Result<carto_catalog::firms::FirmsReport, SessionError> {
+        self.firms_at(dataset, layer, carto_catalog::firms::now())
+    }
+
+    pub(crate) fn firms_at(
+        &self,
+        dataset: &str,
+        layer: Option<&str>,
+        at: i64,
+    ) -> Result<carto_catalog::firms::FirmsReport, SessionError> {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let snapshot = layer
+            .map(|id| {
+                self.layer_source(id).map_err(|_| {
+                    invalid("/layer_id", "missing_target", "Choose a saved FIRMS layer.")
+                })
+            })
+            .transpose()?
+            .flatten();
+        let delivery = if layer.is_some() {
+            Some(
+                snapshot
+                    .as_ref()
+                    .filter(|r| r.snapshot.dataset_id == dataset)
+                    .and_then(|r| r.snapshot.firms.as_ref())
+                    .ok_or_else(|| {
+                        invalid(
+                            "/layer_id",
+                            "mismatch",
+                            "Choose the layer for this exact FIRMS window.",
+                        )
+                    })?,
+            )
+        } else {
+            None
+        };
+        #[cfg(feature = "mac-smoke")]
+        let at = snapshot
+            .as_ref()
+            .map_or(at, |r| Self::firms_smoke_time(&r.snapshot, at));
+        carto_catalog::firms::report(dataset, delivery, at)
+            .map_err(|e| invalid("/dataset_id", "range", e))
+    }
+
     /// Compare boundary editions and a proposed statistics key without any I/O.
     pub fn catalog_census_review(
         &self,
@@ -149,6 +198,7 @@ impl Session {
         // networking denied on this thread, anything that tried to send
         // would fail instead of reaching a provider.
         let _offline = carto_data::http::NetworkDenied::enter();
+        crate::catalog_service::check_firms_input("/text", &request.text)?;
         let max = carto_catalog::MAX_SEARCH_LIMIT;
         if !(1..=max).contains(&request.limit) {
             return Err(invalid(
@@ -195,6 +245,7 @@ impl Session {
 
     /// One bundled descriptor; `no catalog dataset <id>` for an unknown id.
     pub fn catalog_describe(&self, dataset_id: &str) -> Result<DatasetDescriptor, SessionError> {
+        crate::catalog_service::check_firms_input("/dataset_id", dataset_id)?;
         self.catalog_for_dataset(dataset_id)
             .describe(dataset_id)
             .cloned()
@@ -226,6 +277,10 @@ impl Session {
     /// snapshot that is not one lon/lat rectangle (`/view_extent`, `range`)
     /// is refused. Offline; commits nothing.
     pub fn catalog_plan(&self, request: PlanRequest) -> Result<AcquisitionPlan, SessionError> {
+        crate::catalog_service::check_firms_input("/dataset_id", &request.dataset_id)?;
+        if let Some(name) = &request.layer_name {
+            crate::catalog_service::check_firms_input("/layer_name", name)?;
+        }
         if let CredentialRef::Profile { profile_id } = &request.credential
             && !carto_catalog::is_profile_id(profile_id)
         {

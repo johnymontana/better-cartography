@@ -205,6 +205,12 @@ struct CatalogWorkspaceView: View {
 
     // MARK: Results
 
+    private var resultsTitle: String {
+        if model.collection == .openStreetMap { return "Liechtenstein · Regional PBF" }
+        if model.collection == .suggested && !model.showsSuggestedRecipe { return "Search Results" }
+        return model.collection.title
+    }
+
     private var results: some View {
         VStack(spacing: 0) {
             if model.collection == .hydrosheds {
@@ -233,8 +239,8 @@ struct CatalogWorkspaceView: View {
                         CatalogOSMChooser(model: model).selectionDisabled()
                     }
                 }
-                Section(model.collection == .openStreetMap ? "Liechtenstein · Regional PBF" : model.collection.title) {
-                    if model.collection == .suggested, let summary = recipes.suggested {
+                Section(resultsTitle) {
+                    if model.showsSuggestedRecipe, let summary = recipes.suggested {
                         CatalogRecipeCard(model: recipes, summary: summary)
                             .selectionDisabled()
                     }
