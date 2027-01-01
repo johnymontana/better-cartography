@@ -133,6 +133,10 @@ struct LayerSourceSection: View {
                 .disabled(text == nil)
                 .help(text == nil ? "No attribution given by the descriptor" : "Copy “\(text ?? "")”")
             }
+            if report.snapshot.providerId == "gebco" {
+                GebcoSourceSection(engine: document.engine, layerID: report.layerId,
+                                   redistribution: report.rights?.redistribution).id(key)
+            }
             LayerOfflineSection(document: document, layerID: report.layerId,
                                 locations: snapshot.resolvedAssets.map(\.location), credential: snapshot.credential)
         }

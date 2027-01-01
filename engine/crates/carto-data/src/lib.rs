@@ -25,11 +25,13 @@ pub use ogc_crs::{METRES_PER_DEGREE, OgcAxisOrder, OgcCrs, ogc_crs};
 mod import_diagnostics;
 mod interrupt_guard;
 pub mod map_image;
+pub mod natural_earth;
 // PNG, JPEG and TIFF images placed on pages, through /vsimem (#874).
 pub mod placed_image;
 pub use import_diagnostics::{ImportDiagnostics, ImportWarning, ImportedGeometryFacts};
 pub mod pmtiles;
 // The isolated httpfs connection catalog providers read through (#340).
+pub mod numeric_window;
 pub mod provider_connection;
 pub mod raster;
 pub mod raster_crop;
