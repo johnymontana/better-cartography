@@ -1261,13 +1261,38 @@ fn page_features(
 
 /// Conversion can expand GML or GeoJSON. Enforce the remaining scratch
 /// allowance before each buffered write, independently of wire bytes.
-struct MergedOutput<'a, 'job> {
+pub(super) struct MergedOutput<'job> {
     file: std::fs::File,
-    cx: &'a StageContext<'job>,
+    staging: &'job std::path::Path,
+    checkpoint: Option<&'job std::cell::RefCell<super::checkpoint::Checkpoint>>,
     remaining: u64,
 }
 
-impl Write for MergedOutput<'_, '_> {
+impl<'job> MergedOutput<'job> {
+    /// Keep the job's staging handles separate from progress and network
+    /// state, so ID batches can stream directly to this bounded output.
+    pub(super) fn buffered(
+        file: std::fs::File,
+        cx: &StageContext<'job>,
+        raw_bytes: u64,
+    ) -> std::io::BufWriter<Self> {
+        let budget = carto_catalog::TransferBudget::for_limits(
+            cx.limits().max_download_bytes,
+            cx.limits().chunk_bytes as u64,
+        );
+        std::io::BufWriter::with_capacity(
+            carto_catalog::DOWNLOAD_CHUNK_BYTES as usize,
+            Self {
+                file,
+                staging: cx.staging,
+                checkpoint: cx.checkpoint,
+                remaining: budget.scratch_bytes.saturating_sub(raw_bytes),
+            },
+        )
+    }
+}
+
+impl Write for MergedOutput<'_> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         let size = bytes.len() as u64;
         if size > self.remaining {
@@ -1275,12 +1300,12 @@ impl Write for MergedOutput<'_, '_> {
                 "service transfer staging budget exhausted",
             ));
         }
-        if self.cx.checkpoint.is_some() {
-            super::checkpoint::require_space(self.cx.staging(), size)?;
+        if self.checkpoint.is_some() {
+            super::checkpoint::require_space(self.staging, size)?;
         }
         let written = self.file.write(bytes)?;
         self.remaining -= written as u64;
-        if let Some(cache) = self.cx.checkpoint {
+        if let Some(cache) = self.checkpoint {
             cache.borrow_mut().staged(written as u64)?;
         }
         Ok(written)
@@ -1335,19 +1360,8 @@ fn merge(
         path: path.clone(),
         error,
     })?;
-    let budget = carto_catalog::TransferBudget::for_limits(
-        cx.limits().max_download_bytes,
-        cx.limits().chunk_bytes as u64,
-    );
     let raw_bytes: u64 = pages.iter().map(|p| p.bytes).sum();
-    let mut out = std::io::BufWriter::with_capacity(
-        carto_catalog::DOWNLOAD_CHUNK_BYTES as usize,
-        MergedOutput {
-            file,
-            cx,
-            remaining: budget.scratch_bytes.saturating_sub(raw_bytes),
-        },
-    );
+    let mut out = MergedOutput::buffered(file, cx, raw_bytes);
     let write_error = |error: std::io::Error| SessionError::Write {
         path: PathBuf::from(&path),
         error,

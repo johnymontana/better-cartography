@@ -290,6 +290,26 @@ impl StageContext<'_> {
         self.bounded(request, carto_data::http::fetch)
     }
 
+    /// One anonymous request to the exact reviewed URL. ArcGIS operations
+    /// share an origin, so a redirect could switch layers or operations.
+    pub(super) fn fetch_public_once(
+        &self,
+        url: &str,
+        limit: usize,
+    ) -> Result<HttpResponse, SessionError> {
+        self.bounded(
+            HttpRequest {
+                url,
+                range: None,
+                if_match: None,
+                bearer: None,
+                limit,
+                timeout: self.limits.request_timeout,
+            },
+            carto_data::http::fetch_one,
+        )
+    }
+
     /// Follow redirects only on the request's own origin (#349).
     pub(crate) fn fetch_same_origin(
         &self,

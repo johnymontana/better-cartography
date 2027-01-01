@@ -340,7 +340,7 @@ pub(crate) enum CatalogAction {
         /// Hard response-body ceiling for Copernicus and Terrarium.
         #[arg(long)]
         max_download_bytes: Option<u64>,
-        /// Describe this WFS 2.0.0 or OGC API Features service first, in
+        /// Describe this public ArcGIS REST layer or OGC service first, in
         /// this process (the CLI keeps no service between runs), so its
         /// datasets can be planned (#349).
         #[arg(long)]
@@ -465,7 +465,7 @@ pub(crate) enum CatalogAction {
         /// flags applied wins (fixture, Natural Earth, then Overture).
         #[arg(long, hide = true)]
         overture_base_url: Option<Box<str>>,
-        /// Describe this WFS 2.0.0 or OGC API Features service first, in
+        /// Describe this public ArcGIS REST layer or OGC service first, in
         /// this process, so its datasets can be added (#349). A service
         /// dataset's licence is `check` until you record the licence you
         /// read with --licence-name and --licence-attribution.
@@ -638,7 +638,7 @@ pub(crate) enum CatalogAction {
         #[command(subcommand)]
         action: crate::catalog_recipe::RecipeAction,
     },
-    /// WFS 2.0.0 and OGC API Features services (#349).
+    /// Inspect ArcGIS, WFS, OGC API Features, WMS and WMTS services.
     Service {
         #[command(subcommand)]
         action: ServiceAction,
@@ -893,6 +893,9 @@ fn scene_lines(search: &carto_session::SceneSearch) -> Vec<String> {
 /// `carto catalog service …`.
 #[derive(Subcommand, Debug)]
 pub(crate) enum ServiceAction {
+    /// Contact ArcGIS Online and the confirmed host. Supply the selected
+    /// item as ArcgisItemRequest JSON. Reads metadata and empty query probes.
+    Arcgis { item: String },
     /// List collections without registering any. Add --collection to inspect
     /// one. This explicitly contacts the named service, never a credential.
     Inspect {
@@ -900,7 +903,7 @@ pub(crate) enum ServiceAction {
         #[arg(long)]
         collection: Option<String>,
     },
-    /// Describe a WFS 2.0.0 or OGC API Features (Core, GeoJSON) service:
+    /// Describe a public ArcGIS REST layer or a supported OGC service:
     /// `service <kind> <version> <url>  <title>`, `retrieved <date>`, one
     /// line per dataset (`<dataset_id>  <title>  <geometry>  licence
     /// <status>  features <n|unknown>  <collection>`) and one `unsupported
@@ -2441,6 +2444,18 @@ fn dispatch(action: CatalogAction, open: &dyn Fn(&Path) -> Result<Session>) -> R
             Ok(scene_lines(&search))
         }
         CatalogAction::Service {
+            action: ServiceAction::Arcgis { item },
+        } => {
+            let request = serde_json::from_str(&item)
+                .map_err(|_| anyhow::anyhow!("Invalid ArcGIS item request."))?;
+            let result = carto_session::inspect_arcgis(
+                &request,
+                &Default::default(),
+                &std::sync::atomic::AtomicBool::new(false),
+            )?;
+            Ok(vec![serde_json::to_string(&result)?])
+        }
+        CatalogAction::Service {
             action: ServiceAction::Inspect { url, collection },
         } => {
             let report = carto_session::inspect_service(
@@ -3750,6 +3765,65 @@ mod tests {
                 .thematic_inspect(&id)
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn arcgis_cli_review_and_refusal() {
+        let server = carto_testkit::catalog::server::FaultServer::start();
+        let invoke = |u: &str| lines(action(&["service", "describe", u, "--json"]), |_| panic!());
+        for kind in ["FeatureServer", "MapServer"] {
+            let url = carto_testkit::catalog::fixtures::arcgis(&server, kind);
+            let direct = Session::new("CLI").catalog_describe_service(&url).unwrap();
+            let v: serde_json::Value = serde_json::from_str(&invoke(&url).unwrap()[0]).unwrap();
+            assert_eq!(v, serde_json::to_value(direct).unwrap());
+            let layer = &v["datasets"][0]["service"]["arcgis"];
+            assert_eq!(layer["server"], kind);
+            assert_eq!(layer["layer_id"], 0);
+            assert_eq!(layer["object_id"], "OBJECTID");
+        }
+        let url = server.url("/trails/MapServer/0");
+        let n = server.requests().len();
+        assert!(
+            !invoke(&format!("{url}?token=secret"))
+                .unwrap_err()
+                .chain()
+                .any(|cause| cause.to_string().contains("secret"))
+        );
+        assert_eq!(server.requests().len(), n);
+        // A MapServer must pass the same checks as a FeatureServer. Do
+        // not send count or feature queries after either metadata refusal.
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../testdata/catalog-arcgis/replay.json"
+        ))
+        .unwrap();
+        for (key, value, reason) in [
+            ("capabilities", json!("Map"), "Image only"),
+            ("requiresCredits", json!(true), "requires credits"),
+        ] {
+            let mut metadata = fixture["?f=json"].clone();
+            metadata[key] = value;
+            server.set_resource(
+                "/trails/MapServer/0?f=json",
+                carto_testkit::catalog::server::Resource::new(
+                    serde_json::to_vec(&metadata).unwrap(),
+                    "\"changed\"",
+                    "application/json",
+                ),
+            );
+            let before = server.requests().len();
+            let error = invoke(&url).unwrap_err();
+            assert!(format!("{error:#}").contains(reason), "{error:#}");
+            assert_eq!(server.requests().len(), before + 1);
+        }
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let item = json!({"item_id":"a".repeat(32), "owner":"USFS", "modified":"1234",
+                          "host":"data.example.gov", "token":"secret"});
+        let err = lines(
+            action(&["service", "arcgis", &item.to_string()]),
+            |_| unreachable!(),
+        )
+        .unwrap_err();
+        assert_eq!(format!("{err:#}"), "Invalid ArcGIS item request.");
     }
 
     #[test]

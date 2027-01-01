@@ -64,6 +64,30 @@ impl CatalogReplayIndex {
 
 #[uniffi::export]
 impl Engine {
+    /// Explicit host inspection of a confirmed portal item and service.
+    pub fn catalog_arcgis_inspect(
+        &self,
+        item_json: String,
+        control: Arc<ServiceDescribeControl>,
+    ) -> Result<String, EngineError> {
+        let item = serde_json::from_str(&item_json)
+            .map_err(|_| EngineError::Failed("Invalid ArcGIS item request.".into()))?;
+        let reviewed =
+            carto_session::inspect_arcgis(&item, &Default::default(), &control.cancelled)?;
+        self.with(|s| {
+            if control.is_cancelled() {
+                return Err(SessionError::Cancelled);
+            }
+            s.catalog_add_service(reviewed.clone())
+        })?;
+        encoded(serde_json::to_string(&reviewed))
+    }
+
+    pub fn catalog_arcgis_access(&self, terms: String) -> Result<String, EngineError> {
+        let access = self.with(|s| s.catalog_arcgis_access(&terms))?;
+        encoded(serde_json::to_string(&access))
+    }
+
     /// The host may offer these bounds for local review. No network access.
     pub fn catalog_directory_view_bounds(
         &self,
@@ -1166,6 +1190,32 @@ mod tests {
                     .map_err(|e| e.to_string())
             },
         );
+    }
+
+    #[test]
+    fn arcgis_ffi_review_and_refusal() {
+        let server = carto_testkit::catalog::server::FaultServer::start();
+        let url = carto_testkit::catalog::fixtures::arcgis(&server, "MapServer");
+        let direct = carto_session::Session::new("FFI")
+            .catalog_describe_service(&url)
+            .unwrap();
+        let engine = Engine::new();
+        let v: serde_json::Value =
+            serde_json::from_str(&engine.catalog_describe_service(url.clone()).unwrap()).unwrap();
+        assert_eq!(v, serde_json::to_value(direct).unwrap());
+        let a: serde_json::Value =
+            serde_json::from_str(&engine.catalog_arcgis_access("USFS trails".into()).unwrap())
+                .unwrap();
+        assert_eq!(a["layer"]["layer_id"], 0);
+        let n = server.requests().len();
+        assert!(
+            !engine
+                .catalog_describe_service(format!("{url}?token=secret"))
+                .unwrap_err()
+                .to_string()
+                .contains("secret")
+        );
+        assert_eq!(server.requests().len(), n);
     }
 
     #[test]

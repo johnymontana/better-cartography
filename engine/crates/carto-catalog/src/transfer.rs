@@ -31,7 +31,9 @@ impl TransferUnit {
             | crate::hydrosheds::PROVIDER => Self::FileRange,
             "stac" | "worldcover" | "copernicus" | "swisstopo" => Self::CogWindow,
             "overture" => Self::ParquetGroup,
-            "usgs-water" | "usgs-hydro" | "fws-nwi" | "wfs" | "ogc-features" => Self::ServicePage,
+            "usgs-water" | "usgs-hydro" | "fws-nwi" | "wfs" | "ogc-features" | "arcgis" => {
+                Self::ServicePage
+            }
             "wmts" | "aws" => Self::Tile,
             _ => Self::Image,
         }

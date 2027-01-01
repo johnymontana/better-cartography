@@ -86,7 +86,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .water: [CatalogWater.stations, CatalogWater.observations].contains(hit.datasetId)
         case .imagery: CatalogStac.isStac(hit.datasetId)
         case .mySources, .projectFolder, .placeNames: false
-        case .services: ["wfs.", "ogc-features.", "wms.", "wmts."].contains { hit.datasetId.hasPrefix($0) }
+        case .services: ["arcgis.", "wfs.", "ogc-features.", "wms.", "wmts."].contains { hit.datasetId.hasPrefix($0) }
         }
     }
 }
@@ -452,7 +452,7 @@ final class CatalogSearchModel {
     var canRecordServiceLicence: Bool {
         // Never offer a licence entry to bypass a provider or account blocker.
         guard let id = selectedDatasetId,
-              ["wfs.", "ogc-features.", "wms.", "wmts.", "stac."].contains(where: { id.hasPrefix($0) }),
+              ["arcgis.", "wfs.", "ogc-features.", "wms.", "wmts.", "stac."].contains(where: { id.hasPrefix($0) }),
               descriptor?.unavailable == nil,
               let plan else { return false }
         if plan.licence.publication != nil { return true }

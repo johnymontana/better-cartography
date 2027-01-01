@@ -212,6 +212,8 @@ final class CatalogDirectoryReview {
 struct CatalogDirectorySheet: View {
     let engine: Engine
     @Bindable var review: CatalogDirectoryReview
+    let select: (String) -> Void
+    @State private var arcgis: CatalogArcGISReview?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -286,6 +288,12 @@ struct CatalogDirectorySheet: View {
         .frame(width: 720, height: 590)
         .disabled(review.saving)
         .interactiveDismissDisabled(review.saving)
+        .sheet(item: $arcgis) { draft in
+            CatalogArcGISSheet(engine: engine, review: draft) { id in
+                arcgis = nil
+                select(id)
+            }
+        }
         .onDisappear { review.cancel() }
     }
 
@@ -343,6 +351,13 @@ struct CatalogDirectorySheet: View {
                             Text(verbatim: "Distribution terms · \(terms)").textSelection(.enabled)
                         }
                         Text(item.accessNote).font(.caption)
+                        if page.portal == .arcgis, item.kind == "service", let host = item.hosts.first {
+                            if item.format == "ImageServer" {
+                                Text("Image only. No editable features.").foregroundStyle(.secondary)
+                            } else {
+                                Button("Inspect Layer…") { arcgis = CatalogArcGISReview(record: record, host: host) }
+                            }
+                        }
                         Button(item.saved ? "Remove Saved Reference" : "Save Selected Source") {
                             review.save(engine, distribution: item)
                         }

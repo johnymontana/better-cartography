@@ -640,7 +640,10 @@ struct CatalogCollectionsView: View {
         .onAppear { model.searchIfNeeded() }
         .sheet(isPresented: $coverSheet) { CatalogLocalCoverSheet(document: model.document) }
         .sheet(isPresented: $model.showingDirectory) {
-            CatalogDirectorySheet(engine: model.document.engine, review: model.directory)
+            CatalogDirectorySheet(engine: model.document.engine, review: model.directory) { id in
+                model.showingDirectory = false
+                model.servicesDescribed(kind: "arcgis", selected: id)
+            }
         }
         .sheet(isPresented: $model.addingSource, onDismiss: {
             model.sourceCandidate = ""

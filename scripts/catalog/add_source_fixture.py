@@ -61,6 +61,9 @@ def documents(base):
             ],
             "links": [] if start else [{"rel": "next", "href": "?offset=20"}],
         }
+    arcgis = FIXTURES.parents[1] / "catalog-arcgis/replay.json"
+    for path, response in json.loads(arcgis.read_text()).items():
+        result["/trails/MapServer/0" + path] = response
     return result
 
 

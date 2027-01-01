@@ -66,6 +66,7 @@ use crate::{
     TerrainSourceOwnership, ValidationProblem, VectorImportSnapshot,
 };
 
+mod arcgis;
 #[cfg(test)]
 mod boundary_tests;
 mod census;
@@ -162,6 +163,7 @@ pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "gebco",
     "aws",
     "overture",
+    "arcgis",
     "ogc-features",
     "wfs",
     "stac",
@@ -517,6 +519,7 @@ fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner
         "copernicus" => Runner::Terrain(&copernicus::CopernicusRunner),
         "usgs-water" | "usgs-hydro" | "fws-nwi" => Runner::Vector(&water::WaterRunner),
         "overture" => Runner::Vector(&overture::OvertureRunner),
+        "arcgis" => Runner::Vector(&arcgis::ArcgisRunner),
         "ogc-features" | "wfs" => Runner::Vector(&ogc_features::OgcFeaturesRunner),
         "worldcover" => Runner::Raster(&land_cover::WorldCover),
         "stac" => Runner::Raster(&stac_imagery::StacImageryRunner),

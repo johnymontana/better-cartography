@@ -1929,6 +1929,7 @@ fn describe_collection(
         parts: None,
         part_index: Vec::new(),
         service: Some(ServiceEndpoint {
+            arcgis: None,
             kind: ServiceKind::Stac,
             service_url,
             version: stac.stac_version.clone(),

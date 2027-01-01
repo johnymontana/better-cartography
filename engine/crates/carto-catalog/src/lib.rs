@@ -215,6 +215,8 @@ struct CatalogSchemas {
     recipe: BasemapRecipe,
     recipe_summary: RecipeSummary,
     recipe_plan: RecipePlan,
+    arcgis_item_request: ArcgisItemRequest,
+    arcgis_access: ArcgisAccess,
     service_description: ServiceDescription,
     service_inspection: ServiceInspection,
     directory_query: directory::DirectoryQuery,

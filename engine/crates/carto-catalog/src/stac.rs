@@ -1170,6 +1170,7 @@ mod tests {
             parts: None,
             part_index: Vec::new(),
             service: Some(ServiceEndpoint {
+                arcgis: None,
                 kind: ServiceKind::Stac,
                 service_url: API.into(),
                 version: "1.0.0".into(),

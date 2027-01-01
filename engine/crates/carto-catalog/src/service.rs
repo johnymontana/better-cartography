@@ -62,6 +62,8 @@ pub const GML_32: &str = "application/gml+xml; version=3.2";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ServiceKind {
+    /// ID-batched queries of one verified FeatureServer or MapServer layer.
+    Arcgis,
     /// OGC API - Features - Part 1: Core, with GeoJSON.
     OgcFeatures,
     /// WFS 2.0.0.
@@ -80,6 +82,7 @@ impl ServiceKind {
     #[rustfmt::skip]
     pub const ALL: &[ServiceKind] = &[
         ServiceKind::OgcFeatures,
+        ServiceKind::Arcgis,
         ServiceKind::Wfs,
         ServiceKind::Stac,
         ServiceKind::Wms,
@@ -90,6 +93,7 @@ impl ServiceKind {
     pub fn provider_id(&self) -> &'static str {
         match self {
             ServiceKind::OgcFeatures => OGC_FEATURES_PROVIDER_ID,
+            ServiceKind::Arcgis => "arcgis",
             ServiceKind::Wfs => WFS_PROVIDER_ID,
             ServiceKind::Stac => crate::stac::STAC_PROVIDER_ID,
             ServiceKind::Wms => WMS_PROVIDER_ID,
@@ -106,6 +110,7 @@ impl ServiceKind {
     pub fn title(&self) -> &'static str {
         match self {
             ServiceKind::OgcFeatures => "OGC API Features",
+            ServiceKind::Arcgis => "ArcGIS REST",
             ServiceKind::Wfs => "WFS",
             ServiceKind::Stac => "STAC",
             ServiceKind::Wms => "WMS",
@@ -117,6 +122,7 @@ impl ServiceKind {
     pub fn of_provider(provider_id: &str) -> Option<ServiceKind> {
         match provider_id {
             OGC_FEATURES_PROVIDER_ID => Some(ServiceKind::OgcFeatures),
+            "arcgis" => Some(ServiceKind::Arcgis),
             WFS_PROVIDER_ID => Some(ServiceKind::Wfs),
             crate::stac::STAC_PROVIDER_ID => Some(ServiceKind::Stac),
             WMS_PROVIDER_ID => Some(ServiceKind::Wms),
@@ -134,11 +140,55 @@ pub enum ServiceAxisOrder {
     LatLon,
 }
 
+/// User-confirmed facts from an ArcGIS Online search. Layer number is only
+/// required when the item names a whole service. An empty field list asks
+/// for all supported columns.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ArcgisItemRequest {
+    pub item_id: String,
+    pub owner: String,
+    pub modified: String,
+    pub host: String,
+    #[serde(default)]
+    pub layer_id: Option<u32>,
+    #[serde(default)]
+    pub fields: Vec<String>,
+}
+
+/// Session-local evidence for an Assistant answer. The endpoint and bearer
+/// never enter the model input.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ArcgisAccess {
+    pub status: String,
+    pub dataset_id: Option<String>,
+    pub layer: Option<ArcgisLayer>,
+    pub capabilities: Vec<String>,
+    pub retrieved_on: Option<String>,
+}
+
+/// ArcGIS IDs and native coordinate system. Fields and raw coded values
+/// are held in the descriptor columns. Never store tokenized URLs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ArcgisLayer {
+    pub layer_id: u32,
+    pub server: String,
+    pub object_id: String,
+    pub global_id: Option<String>,
+    pub wkid: u32,
+    pub item_id: Option<String>,
+    pub owner: Option<String>,
+}
+
 /// How a service's collection is requested: what the job reads, recorded
 /// on a service descriptor as `service`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ServiceEndpoint {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arcgis: Option<ArcgisLayer>,
     pub kind: ServiceKind,
     /// Canonical: no query, fragment or user information.
     pub service_url: String,
@@ -468,6 +518,7 @@ pub const SERVICE_SAMPLE_TYPE: &str = "unknown (from a sample)";
 pub fn service_resolve_requests(descriptor: &DatasetDescriptor, endpoint: &ServiceEndpoint) -> u64 {
     match endpoint.kind {
         ServiceKind::Wfs => 2,
+        ServiceKind::Arcgis => 6,
         // GetCapabilities read again (#348).
         ServiceKind::Wms | ServiceKind::Wmts => 1,
         ServiceKind::OgcFeatures => {
@@ -497,6 +548,9 @@ fn service_requests(
     let page_size = u64::from(endpoint.page_size.max(1));
     let what = match endpoint.kind {
         ServiceKind::Wfs => "GetCapabilities and DescribeFeatureType read again",
+        ServiceKind::Arcgis => {
+            "layer metadata, count and object IDs checked before the batches and again after transfer"
+        }
         ServiceKind::OgcFeatures if resolve == 4 => {
             "the landing page, conformance, collection and queryables read again"
         }
@@ -731,6 +785,7 @@ mod tests {
             parts: None,
             part_index: Vec::new(),
             service: Some(ServiceEndpoint {
+                arcgis: None,
                 kind: ServiceKind::Wfs,
                 service_url: URL.into(),
                 version: "2.0.0".into(),

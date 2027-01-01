@@ -26,6 +26,37 @@ close a map in the app before you change the same package with the CLI.
   the source (GeoJSON features with integer `id`s). A format's own id column, such as a
   GeoPackage's `fid`, is kept.
 
+### Public ArcGIS features
+
+In **Catalog → Search Public Catalogs…**, choose **ArcGIS Online**, enter
+a topic such as “USFS trails” and choose **Search Online**. Expand a service
+result and choose **Inspect Layer…**. Verify the owner and both destinations.
+If the item names an entire service, supply the layer number. To limit the
+copy, enter comma-separated raw field names. The engine includes the object
+ID and any global ID automatically.
+
+**Inspect Layer** checks the public item, layer metadata, count and empty
+query responses. It sends no map area. A Feature Service item can point to a
+MapServer layer. Only a verified 2D point, line or polygon query with ID
+batches and GeoJSON output qualifies. An image, an empty layer and a service
+outage have separate messages. **Retry Inspection** keeps the selected item.
+Use public, no-charge services only. Never paste tokens into addresses.
+
+Choose **Review Licence and Area** to review the plan offline. Check the
+publisher’s terms and cost, record the licence and confirm the area before
+**Add to Map**. Add sends the bounding box and reads up to 50,000 features in
+at most 1,024 requests. Reduce the area if a limit is reached. The copy keeps
+raw codes and date values in Unix milliseconds. Rows with null geometry are
+excluded by spatial clipping. Refresh requires matching global IDs, source
+and fields. Changes to the ID list or metadata stop the transfer. Edits to
+values can still occur between requests. Local edits stay in the document.
+
+For CLI inspection, use `carto catalog service describe <layer-url> --json`
+with a public FeatureServer or MapServer URL ending in the layer number.
+`carto catalog service arcgis <item-json>` also checks a portal record using
+`item_id`, `owner`, `modified` (a string), `host` and optional `layer_id` and
+`fields`. Both operations contact the declared hosts.
+
 ### Inspect public directory feeds
 
 In **Catalog → Add Source → Public directories**, select the Dutch OGC API

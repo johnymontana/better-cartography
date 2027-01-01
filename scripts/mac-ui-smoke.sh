@@ -242,6 +242,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "symbols-key-before", "symbols-key-after", "symbols-key-grayscale",
              "name-placement", "name-frames",
              "visitor-plan", "visitor-plan-needs-elevation",
+             "catalog-arcgis",
              "catalog-boundaries", "catalog-gbopen", "catalog-gbopen-add",
              "catalog-replay", "catalog-assistant", "catalog-assistant-card", "catalog-add", "catalog-add-review",
              "catalog-water", "catalog-watershed-review", "catalog-watershed",

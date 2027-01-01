@@ -155,7 +155,7 @@ impl SearchFilters {
             Some(SearchRole::Imagery) => d.provider_id == crate::STAC_PROVIDER_ID,
             Some(SearchRole::Services) => matches!(
                 d.provider_id.as_str(),
-                "wms" | "wmts" | "wfs" | "ogc-features"
+                "wms" | "wmts" | "wfs" | "ogc-features" | "arcgis"
             ),
             Some(SearchRole::NaturalEarth) => d.provider_id == crate::NATURAL_EARTH_PROVIDER_ID,
             Some(SearchRole::Acs) => {

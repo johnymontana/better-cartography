@@ -9,6 +9,11 @@ use crate::{Session, SessionError};
 
 fn describe(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let url = a.str("url")?;
+    if crate::arcgis::looks_like_layer(&url) {
+        return Err(SessionError::Other(
+            "Only the user can inspect ArcGIS layers in Catalog.".into(),
+        ));
+    }
     let description = s.catalog_describe_service(&url)?;
     let summary = format!(
         "{} {} at {}: {} dataset(s), each blocked by licence to check until the user records \
@@ -89,7 +94,13 @@ fn bound_directory_reply(
     Ok(())
 }
 
+fn arcgis(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let report = s.catalog_arcgis_access(&a.str("terms")?)?;
+    Ok(Reply::value(result_json(&report)?, report.status))
+}
+
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("catalog.arcgis.get", arcgis),
     ("catalog.service_url.describe", describe),
     ("catalog.directory.query", directory),
 ];
@@ -183,6 +194,26 @@ mod tests {
             Outcome::Unavailable { state, .. } => assert_eq!(state, "host-only"),
             other => panic!("{}", other.to_json()),
         }
+    }
+
+    #[test]
+    fn arcgis_feature_access_is_verified_offline_and_host_only() {
+        let mut s = Session::new("ArcGIS");
+        let report = s.catalog_arcgis_access("USFS trails").unwrap();
+        assert!(report.layer.is_none());
+        let input = json!({"terms":"USFS trails"});
+        assert_inspect_matches(
+            &mut s,
+            "catalog.arcgis.get",
+            input.clone(),
+            result_json(&report).unwrap(),
+        );
+        assert_reads_every_argument(&mut s, "catalog.arcgis.get", input);
+        let row = find("catalog.arcgis.list").unwrap();
+        assert!(row.prerequisites.contains(&Prerequisite::Network));
+        assert!(row.prerequisites.contains(&Prerequisite::UserConsent));
+        let outcome = s.invoke(InvokeRequest::new(row.id, json!({"item":{}})));
+        assert!(matches!(outcome,Outcome::Unavailable { ref state,.. } if state=="host-only"));
     }
 
     #[test]

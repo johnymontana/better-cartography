@@ -34,6 +34,8 @@
 //! read, or plain http to this Mac. A service that asks for sign-in is
 //! refused: user-entered services carry no credential in this build.
 
+pub(crate) mod arcgis;
+pub use arcgis::inspect as inspect_arcgis;
 pub(crate) mod intake;
 pub use intake::inspect_service;
 use std::sync::Arc;
@@ -1381,9 +1383,11 @@ fn descriptor(service: &ServiceFacts<'_>, c: CollectionFacts) -> DatasetDescript
         parts: None,
         part_index: Vec::new(),
         service: Some(ServiceEndpoint {
+            arcgis: None,
             kind: service.kind,
             service_url: service.url.into(),
             version: match service.kind {
+                ServiceKind::Arcgis => "REST".into(),
                 ServiceKind::OgcFeatures => "1.0".into(),
                 ServiceKind::Wfs => "2.0.0".into(),
                 ServiceKind::Stac => unreachable!("a STAC descriptor is made by describe_stac"),
@@ -1417,6 +1421,9 @@ pub fn describe_service(
     limits: &AcquisitionLimits,
     cancel: &AtomicBool,
 ) -> Result<ServiceDescription, SessionError> {
+    if arcgis::looks_like_layer(url) {
+        return arcgis::describe_url(url, limits, cancel);
+    }
     let (canonical, only) = service_target(url)?;
     // A pasted WMS/WMTS GetCapabilities URL (#348) keeps its kind and
     // version, which the canonical URL drops.

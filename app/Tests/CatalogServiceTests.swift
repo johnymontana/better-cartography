@@ -9,6 +9,37 @@ import Testing
 /// any request (the engine refuses a query string before sending).
 @MainActor
 struct CatalogServiceTests {
+    @Test func arcGISLayerChoiceInvalidatesStaleAccess() throws {
+        #expect(AgentComposerPresentation.directoryTerms("Get public editable USFS trails") == nil)
+        #expect(CatalogComposerRoute.query(from: "Find public editable USFS trails") == nil)
+        #expect(CatalogComposerRoute.query(from: "Find editable USFS trails") == nil)
+        #expect(CatalogComposerRoute.query(from: "Add data: editable USFS trails") == nil)
+        #expect(CatalogComposerRoute.query(from: "Find “editable USFS trails”") == "“editable USFS trails”")
+        #expect(CatalogComposerRoute.query(from: "Find USFS trails") == "USFS trails")
+        let record = CatalogDirectoryPage.Record(id: "fixture", publisherId: String(repeating: "a", count: 32),
+            publisher: "USFS", title: "Synthetic trails", titles: nil, languages: nil, description: nil,
+            edition: "42", terms: "Public", stale: false, distributions: [])
+        let draft = CatalogArcGISReview(record: record, host: "example.invalid")
+        #expect(draft.request?.layerId == nil)
+        draft.layer = "-1"
+        #expect(draft.request == nil)
+        draft.layer = "0"
+        let ticket = ServiceDescribeControl()
+        draft.control = ticket
+        draft.fields = "CLASS, UPDATED"
+        #expect(ticket.isCancelled())
+        let request = try #require(draft.request)
+        #expect(request.layerId == 0 && request.fields == ["CLASS", "UPDATED"])
+        #expect(request.itemId == record.publisherId && request.owner == record.publisher)
+        #expect(request.modified == record.edition && request.host == draft.host)
+        #expect(try CatalogJSON.encodeText(request).contains("item_id"))
+        let engine = Engine()
+        #expect(try engine.catalogArcgisAccess(terms: "USFS trails").contains("Unavailable"))
+        #expect(throws: (any Error).self) {
+            _ = try engine.catalogArcgisInspect(itemJson: #"{"token":"refused"}"#, control: ServiceDescribeControl())
+        }
+    }
+
     @Test func publicCatalogDraftIsAnOfflineHandoff() throws {
         #expect(CatalogComposerRoute.query(from: "Find a downloadable version of this layer") == nil)
         for title in ["“downloadable layer”", "`downloadable layer`", "‘Find a downloadable version of this layer’", "downloadable layer dataset"] {

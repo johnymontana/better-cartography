@@ -857,6 +857,7 @@ fn imagery_descriptor(service: &ServiceFacts<'_>, f: LayerFacts) -> DatasetDescr
         parts: None,
         part_index: Vec::new(),
         service: Some(ServiceEndpoint {
+            arcgis: None,
             kind: service.kind,
             service_url: service.url.into(),
             version: service.version.into(),

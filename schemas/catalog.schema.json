@@ -115,6 +115,12 @@
     "recipe_plan": {
       "$ref": "#/$defs/RecipePlan"
     },
+    "arcgis_item_request": {
+      "$ref": "#/$defs/ArcgisItemRequest"
+    },
+    "arcgis_access": {
+      "$ref": "#/$defs/ArcgisAccess"
+    },
     "service_description": {
       "$ref": "#/$defs/ServiceDescription"
     },
@@ -235,6 +241,8 @@
     "recipe",
     "recipe_summary",
     "recipe_plan",
+    "arcgis_item_request",
+    "arcgis_access",
     "service_description",
     "service_inspection",
     "directory_query",
@@ -1582,6 +1590,16 @@
       "description": "How a service's collection is requested: what the job reads, recorded\non a service descriptor as `service`.",
       "type": "object",
       "properties": {
+        "arcgis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArcgisLayer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "kind": {
           "$ref": "#/$defs/ServiceKind"
         },
@@ -1683,9 +1701,61 @@
         "capabilities"
       ]
     },
+    "ArcgisLayer": {
+      "description": "ArcGIS IDs and native coordinate system. Fields and raw coded values\nare held in the descriptor columns. Never store tokenized URLs.",
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "server": {
+          "type": "string"
+        },
+        "object_id": {
+          "type": "string"
+        },
+        "global_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "wkid": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "item_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "owner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer_id",
+        "server",
+        "object_id",
+        "wkid"
+      ]
+    },
     "ServiceKind": {
       "description": "Which protocol a service speaks.",
       "oneOf": [
+        {
+          "description": "ID-batched queries of one verified FeatureServer or MapServer layer.",
+          "type": "string",
+          "const": "arcgis"
+        },
         {
           "description": "OGC API - Features - Part 1: Core, with GeoJSON.",
           "type": "string",
@@ -7376,6 +7446,89 @@
       "required": [
         "role",
         "reason"
+      ]
+    },
+    "ArcgisItemRequest": {
+      "description": "User-confirmed facts from an ArcGIS Online search. Layer number is only\nrequired when the item names a whole service. An empty field list asks\nfor all supported columns.",
+      "type": "object",
+      "properties": {
+        "item_id": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "modified": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "layer_id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "default": null
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "item_id",
+        "owner",
+        "modified",
+        "host"
+      ]
+    },
+    "ArcgisAccess": {
+      "description": "Session-local evidence for an Assistant answer. The endpoint and bearer\nnever enter the model input.",
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "dataset_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "layer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArcgisLayer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "retrieved_on": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "capabilities"
       ]
     },
     "ServiceDescription": {

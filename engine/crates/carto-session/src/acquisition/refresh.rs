@@ -696,6 +696,13 @@ impl Session {
         }
         self.review_water(&mut plan)?;
         let (descriptor, runner) = self.check_plan_for_area(&plan, Some(&area))?;
+        if old.provider_id == "arcgis" && descriptor.feature_key.as_ref() != Some(&live.key) {
+            return Err(problem(
+                "/layer_id",
+                "missing_target",
+                "ArcGIS item, owner, endpoint, selected columns or global ID changed. Inspect and add a separate copy.",
+            ));
+        }
         if let Some((code, reason)) = Self::refresh_identity_issue(old, &descriptor) {
             return Err(problem("/layer_id", code, reason));
         }

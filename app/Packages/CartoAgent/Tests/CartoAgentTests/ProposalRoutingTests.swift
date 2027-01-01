@@ -907,6 +907,56 @@ struct ProposalRoutingTests {
         #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: changed)?.tag == "denied")
     }
 
+    @Test(arguments: ["editable USFS trails", "Find editable USFS trails", "Find editable ArcGIS layers",
+                      "Get public editable USFS trails"])
+    func editableTrailGoalOnlyOffersVerifiedArcGISAccess(_ goal: String) throws {
+        let request = RoutingRequest(text: goal)
+        let engine = Engine()
+        let bridge = try ToolBridge(invoker: engine, runID: UUID())
+        let tools = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(PhaseRouter.prefersCatalogAssistant(goal))
+        #expect(bridge.turn.catalogArcGIS)
+        #expect(tools.filter { $0.hasPrefix("catalog_") } == ["catalog_arcgis_get"])
+        let manifest = bridge.router.ranking.catalog.manifest
+        let list = try #require(manifest.row(id: "catalog.arcgis.list"))
+        let proposal = try #require(manifest.row(id: "catalog.proposal.get"))
+        #expect(bridge.turn.collaborationRefusal(row: list, argumentsJSON: "{}") != nil)
+        #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: "{}") != nil)
+        let cached = try #require(manifest.row(id: "catalog.arcgis.get"))
+        #expect(bridge.turn.collaborationRefusal(row: cached, argumentsJSON: #"{"terms":"USFS trails"}"#) == nil)
+        if goal.contains("USFS") {
+            #expect(bridge.turn.collaborationRefusal(row: cached, argumentsJSON: #"{"terms":"trails"}"#)?.tag == "denied")
+        }
+        for id in ["catalog.service_url.describe", "catalog.acquisition.run", "catalog.acquisition.run_paid", "capability.registry.run"] {
+            let row = try #require(manifest.row(id: id))
+            #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}")?.tag == "denied")
+        }
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn, skillState: bridge.skillState)
+        _ = switcher.switchPhase(to: "output", reason: "Download the map instead")
+        #expect(bridge.controls.pendingPhaseSwitch?.toolNames == tools)
+        let access = try engine.catalogArcgisAccess(terms: "USFS trails")
+        #expect(access.contains("Unavailable"))
+        #expect(engine.jobList().isEmpty)
+    }
+
+    @Test func editableRequestsKeepOfflineEvidenceAndDocumentRoutesSeparate() throws {
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Style editable USFS trails")))
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Download editable ArcGIS layers as PDF")))
+        #expect(!PhaseRouter.prefersCatalogAssistant("Find trails named “editable USFS trails”"))
+        let ordinary = try ToolBridge(invoker: Engine(), runID: UUID())
+        let names = ordinary.nextTurnTools(phase: .documentData, request: .init(text: "Get editable trails here")).map(\.name)
+        #expect(names.contains("catalog_proposal_get") && !names.contains("data_editable_apply"))
+        for (goal, operation) in [
+            ("Find my saved editable ArcGIS dataset", "catalog_library_query"),
+            ("Get paused editable USFS trails download", "catalog_transfer_get")
+        ] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let checks = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+            #expect(checks.contains(operation) && checks.contains("catalog_arcgis_get"))
+            #expect(!checks.contains("catalog_proposal_get") && !checks.contains("catalog_acquisition_run"))
+        }
+    }
+
     @Test func publicDirectoryGoalOnlyOffersCachedInspection() throws {
         let request = RoutingRequest(text: "Get public trails here")
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())

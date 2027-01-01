@@ -832,6 +832,7 @@ struct Journey {
         XCTAssertTrue(review.online.isEmpty)
         XCTAssertEqual(review.pages.map(\.portal), [.canada, .arcgis, .earthSearch])
         XCTAssertEqual(review.pages.map { $0.records.count }, [1, 1, 0])
+        let arcgis = try XCTUnwrap(review.pages.first(where: { $0.portal == .arcgis })?.records.first)
         let record = try XCTUnwrap(review.pages.first?.records.first, review.error ?? "Missing cached record")
         let item = try XCTUnwrap(record.distributions.first)
         XCTAssertEqual(item.format, "MapServer")
@@ -856,6 +857,63 @@ struct Journey {
         XCTAssertEqual(engine.revision(), before)
         model.showingDirectory = false
         try await wait("Close public catalogs") { window.attachedSheet == nil }
+
+        let address = try String(contentsOf: root.appending(path: "ogc-address"), encoding: .utf8)
+        let base = try XCTUnwrap(URL(string: address)?.deletingLastPathComponent())
+        guard base.host == "127.0.0.1" else { throw Failure("Expected the isolated ArcGIS service") }
+        let layer = base.appending(path: "trails/MapServer/0").absoluteString
+        XCTAssertThrowsError(try engine.catalogDescribeService(url: layer + "?token=secret")) { error in
+            XCTAssertFalse(CatalogText.message(error).contains("secret"))
+        }
+        let text = try await Task.detached { try engine.catalogDescribeService(url: layer) }.value
+        let draft = CatalogArcGISReview(record: arcgis, host: "127.0.0.1")
+        draft.report = try CatalogJSON.decode(CatalogArcGISReport.self, from: text)
+        let dataset = try XCTUnwrap(draft.report?.datasets.first)
+        let endpoint = dataset.service
+        XCTAssertEqual(endpoint.arcgis.layerId, 0)
+        XCTAssertEqual(endpoint.arcgis.server, "MapServer")
+        XCTAssertEqual(endpoint.arcgis.objectId, "OBJECTID")
+        XCTAssertEqual(endpoint.arcgis.globalId, "GLOBALID")
+        XCTAssertEqual(endpoint.arcgis.wkid, 4326)
+        XCTAssertEqual(endpoint.numberMatched, 3)
+        XCTAssertEqual(endpoint.pageSize, 2)
+        let access = try engine.catalogArcgisAccess(terms: "USFS trails")
+        XCTAssertTrue(access.contains(dataset.id))
+        XCTAssertFalse(access.contains("127.0.0.1"))
+        let body = CatalogArcGISSheet(engine: engine, review: draft) { _ in XCTFail("Unexpected Add handoff") }
+        let sheet = NSWindow(contentViewController: NSHostingController(rootView: body))
+        window.beginSheet(sheet, completionHandler: nil)
+        try await wait("Review feature access") { sheet.isVisible }
+        try await Task.sleep(for: .milliseconds(400))
+        try capture(sheet, "catalog-arcgis")
+        window.endSheet(sheet)
+        try await wait("Dismiss feature review") { window.attachedSheet == nil }
+
+        // Follow the same handoff as the online sheet. Only the explicit
+        // host review can clear the licence blocker on the local plan.
+        model.servicesDescribed(kind: "arcgis", selected: dataset.id)
+        await model.settle()
+        XCTAssertEqual(model.visibleHits.map(\.datasetId), [dataset.id])
+        let plan = try XCTUnwrap(model.plan, model.planError ?? "Missing ArcGIS plan")
+        XCTAssertEqual(plan.datasetId, dataset.id)
+        XCTAssertTrue(model.canRecordServiceLicence)
+        XCTAssertFalse(model.canAdd)
+        XCTAssertNil(model.add())
+        let stale = CatalogPublicationReview(releaseId: plan.release.id + "-old", printing: true)
+        let refusal = await model.recordServiceLicence(name: "Fixture terms", attribution: "Synthetic trails", url: nil,
+                                                        publication: stale, expectedDataset: dataset.id)
+        XCTAssertNotNil(refusal)
+        XCTAssertFalse(model.canAdd)
+        XCTAssertEqual(model.plan?.planId, plan.planId)
+        let reviewTerms = CatalogPublicationReview(releaseId: plan.release.id, printing: true)
+        let error = await model.recordServiceLicence(name: "Fixture terms", attribution: "Synthetic trails", url: nil,
+                                                      publication: reviewTerms, expectedDataset: dataset.id)
+        XCTAssertNil(error)
+        await model.settle()
+        XCTAssertEqual(model.plan?.datasetId, dataset.id)
+        XCTAssertEqual(model.plan?.licence.publication, reviewTerms)
+        XCTAssertTrue(model.canAdd, model.addDisabledReason ?? "Expected a reviewed feature plan")
+        XCTAssertEqual(engine.revision(), before)
     }
 
     func inspectFeeds(_ sample: MapDocument, model: CatalogSearchModel, window: NSWindow) async throws {
