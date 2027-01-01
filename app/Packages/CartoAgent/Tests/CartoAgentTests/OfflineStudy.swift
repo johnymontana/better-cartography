@@ -62,6 +62,10 @@ struct OfflineStudy {
         layers[index]["provenance"] = ["kind": "catalog", "snapshot": snapshot]
         project["layers"] = layers
         try JSONSerialization.data(withJSONObject: project).write(to: path, options: .atomic)
+        // The synthetic receipt changed the saved bytes. Model an unstamped
+        // writer, as in carto_testkit::unstamp_fixture, before detaching the link.
+        try engine.manifestJson().write(to: package.appending(path: "manifest.json"),
+                                        atomically: true, encoding: .utf8)
         try FileManager.default.moveItem(at: link, to: detached)
     }
 }

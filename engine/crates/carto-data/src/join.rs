@@ -33,7 +33,7 @@ impl Database {
             "tsv" => format!("read_csv_auto({path}, delim = '\t', sample_size = -1)"),
             "parquet" | "geoparquet" => format!("read_parquet({path})"),
             "xlsx" => {
-                self.execute_batch("LOAD excel;").map_err(|e| {
+                self.load_import_extension("excel").map_err(|e| {
                     DataError::Other(format!(
                         "XLSX import needs DuckDB's optional excel extension: {e}"
                     ))

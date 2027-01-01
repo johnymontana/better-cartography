@@ -92,7 +92,8 @@ mod package_io;
 mod prepared_data;
 mod publication;
 pub use package_io::{
-    PackageContents, PackageWriteSnapshot, PreparedPackageRead, PreparedPackageWrite,
+    CompatibilityStatus, PackageCompatibility, PackageContents, PackageWriteSnapshot,
+    PreparedPackageRead, PreparedPackageWrite, StampState,
 };
 mod tile_layers;
 mod vector_tiles;

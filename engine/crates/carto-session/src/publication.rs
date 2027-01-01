@@ -307,7 +307,9 @@ fn rename_pinned_with(
     };
     let a = name(candidate)?;
     let b = name(destination)?;
-    #[cfg(target_os = "macos")]
+    // `renameatx_np` with RENAME_SWAP/RENAME_EXCL is one Darwin call on every
+    // Apple platform (macOS 10.12, iOS 10.0), not only macOS.
+    #[cfg(target_vendor = "apple")]
     let result = unsafe {
         libc::renameatx_np(
             source.file.as_raw_fd(),
@@ -335,14 +337,20 @@ fn rename_pinned_with(
             },
         )
     };
-    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
-    let result = return Err(SessionError::Other(
-        "This platform has no audited atomic exclusive/exchange publisher".into(),
-    ));
-    if result != 0 {
-        return Err(io(destination, std::io::Error::last_os_error()));
+    #[cfg(not(any(target_vendor = "apple", target_os = "linux", target_os = "android")))]
+    {
+        let _ = (a, b, exchange);
+        Err(SessionError::Other(
+            "This platform has no audited atomic exclusive/exchange publisher".into(),
+        ))
     }
-    Ok(())
+    #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+    {
+        if result != 0 {
+            return Err(io(destination, std::io::Error::last_os_error()));
+        }
+        Ok(())
+    }
 }
 
 fn io(path: &Path, error: std::io::Error) -> SessionError {

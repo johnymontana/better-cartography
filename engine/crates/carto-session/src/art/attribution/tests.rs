@@ -791,6 +791,7 @@ fn conflicting_gnis_receipts_refuse_reopen_and_cannot_supply_page_or_source_cred
         [lookout::ATTRIBUTION]
     );
     let file = package.join("project.json");
+    carto_testkit::unstamp_fixture(&package);
     let original: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     for (pointer, forged) in [

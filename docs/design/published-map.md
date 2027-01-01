@@ -7,11 +7,10 @@ the author picks the layer groups a recipient can switch on and off. Better Cart
 opens the file with no engine, no project data and no licence (owner decisions 1, 2, 6 and 8 in
 [ADR 0019](../adr/0019-iphone-reader-and-ipad-authoring.md)).
 
-**Status, 2026-12-31.** Design only. Nothing in this document is built. Format 1.0 is a draft
-until the freeze described under *Versioning and compatibility*. Every byte count is an estimate
-until spike S1 measures it, and a statement marked *unverified* names the spike that settles it
-(see *Spikes*). The code paths cited were read on main at `5434f1fc8`. No build or test was run
-for this document.
+**Status, 2027-01-01.** Format 1.0 is a draft until the freeze described under *Versioning
+and compatibility*. The Mac prototypes measure specific fixtures and link configurations.
+They do not implement the production writer or qualify the Reader. The original design cited
+code paths on main at `5434f1fc8`. The measurements name their own revisions and limits.
 
 **Scope.** Two file formats and the engine work that writes, checks and imports them: `.bcmap`,
 the published map, and `.bcfield`, the notes and tracks that return from the reader. This
@@ -83,12 +82,21 @@ writer adds no native library. Rejected: a stored ZIP or a package directory; MB
 (web-mercator tile schemes, no pages, alpha planes or lattices); GeoPDF or GeoTIFF (no exact
 toggles, no feature table, no binding for returned field data).
 
-Writer binding (RD-D3, *unverified*, S4): link the sqlite3 already present in each build, through
-`rusqlite` without its bundled feature or, failing that, a small hand-declared FFI located with
-pkg-config as `engine/crates/carto-data/build.rs` locates its libraries. A second copy of sqlite3
-would duplicate symbols in the static release build. If neither links on the Homebrew development
-build, the static release build and Linux CI, the container falls back to a stored ZIP with the
-same logical tables. S4 runs before any container code is written.
+**Writer binding (RD-D3, S4, 2027-01-01).** [The link probe](https://github.com/johnymontana/better-cartography/pull/1595)
+ran both non-bundled rusqlite 0.41.1 and a hand-declared FFI against host SQLite on macOS
+and [Linux](https://github.com/johnymontana/better-cartography/actions/runs/53109384840/job/164459679066).
+Both also linked for the arm64 iOS 27.3 simulator SDK with a 27.0 minimum. Each executable
+imported 16 or 4 SQLite symbols respectively and defined none. On the Mac the Homebrew GDAL
+dylib itself links a different SQLite from the one used by PROJ and the probes.
+
+With the repository's `deps/build-static.sh` recipe, both bindings ran against arm64
+release archives of GDAL 3.12.4, PROJ 9.9.1 and SQLite 3.55.0. Each executable defined 280
+SQLite symbols with zero imports or duplicate definitions. The probe normalised framework
+names and SDK stub paths in a private copy of `gdal.pc`. This is the current vcpkg recipe.
+Repeat the checks with the production dependency set in #72 when available.
+
+Prefer non-bundled rusqlite for the prototype. Keep the stored ZIP fallback with the same
+logical tables if neither binding can use the final platform libraries.
 
 | Table | Content |
 | --- | --- |
@@ -246,7 +254,7 @@ to the level size. A missing row in an alpha plane is a transparent tile.
 
 | `codec` | Name | Use | Exactness |
 | --- | --- | --- | --- |
-| 0 | `jpeg` | Opaque planes with relief or imagery; baseline, 4:4:4 | Lossy; threshold set by S1 |
+| 0 | `jpeg` | Opaque tiles in high quality, baseline 4:4:4 | Lossy, see S1 under *Size budget* |
 | 1 | `png` | Opaque planes, lossless, 8-bit RGB | Exact |
 | 2 | `rgba8p-deflate` | Alpha planes: premultiplied RGBA8, row-major, raw DEFLATE | Exact by construction; no decoder premultiplies |
 | 3 | `solid` | A tile of one colour: 4 bytes | Exact |
@@ -314,34 +322,79 @@ where the reason is `no_crs`, `no_operation`, `operation_area` or `author_disabl
 | Rule | Statement |
 | --- | --- |
 | One operation | Nodes, check points and the reported accuracy come from the single operation pinned by `projection::resolve_in_area` and opened with `Projection::open` (`engine/crates/carto-data/src/terrain/projection.rs`). `window::transform_points` is not used, because it lets GDAL pick its own operation. The pipeline string, PROJ version, `proj.db` hash and grid list are written into `operation` |
-| Domain | Outside a projection's valid area PROJ returns plausible wrong coordinates. A node is valid only if it round-trips within tolerance. A cell is valid only if its four nodes are valid and its centre check passes. Invalid nodes are NaN. A fix in an invalid cell shows no dot, with the reason. `lon_wrap` declares longitude wrap. Interrupted projections give invalid cells along the interruptions (*unverified*, S5) |
+| Domain | Outside a projection's valid area PROJ returns plausible wrong coordinates. A node is valid only if it round-trips within tolerance. A cell is valid only if its four nodes are valid and its centre check passes. Invalid nodes are NaN. A fix in an invalid cell shows no dot, with the reason. `lon_wrap` declares longitude wrap. Mask interrupted cells at the refinement cap (S5) |
 | Tolerance | `tolerance_m` is a quarter of a native pixel on the ground or 0.05 m, whichever is larger |
 | Refinement | The builder halves the spacing until the largest error at the check points (cell centres plus 1,024 random interior points) is within the tolerance. Where the caps stop it first, the measured error is stated and the author accepts a finding |
 | Caps | 1,025 nodes per axis and 262,144 nodes per lattice. That admits a 33 × 33 local lattice and a 361 × 181 or 721 × 361 world lattice |
 | Self-check | After encoding, the writer reads the lattice back through the reference reader and measures again. If the measured error exceeds the figure about to be written, the build fails |
 | Encodings | `f64le`, and `f32le_offset` (an f64 origin plus f32 deltas) only when its quantisation error is under 1/64 of the tolerance |
 
-Worked number, *unverified* until S5: a 33 × 33 lattice over the Tetons extent has a bilinear
-error of about 0.03 m.
+**Measured lattice errors (S5, 2027-01-01).** The [Mac probe](https://github.com/johnymontana/better-cartography/commit/87ed6a1ccf1b50d6b255a25db445e6d8c5cbd28f)
+used PROJ 9.8.1, 12 px per point, every cell centre and 1,024 seeded interior points in each
+direction. Pairs are forward / inverse. A grid size listed once applies in both directions.
+Errors are maxima in metres at samples in accepted cells, rounded up to a millimetre.
+The reference uses projected distances for
+eastings and northings and great-circle distances for geographic coordinates.
+
+| Frame | Nodes | Tolerance (m) | Error (m) | Cells above tolerance at the cap |
+| --- | --- | ---: | ---: | ---: |
+| NAD83 / UTM 12N (Tetons) | 33×33 | 1.2788 | 0.041 / 0.041 | 0 / 0 |
+| Lambert-93 | 33×33 / 65×65 | 14.6991 | 12.450 / 3.808 | 0 / 0 |
+| Equal Earth | 721×361 | 734.9537 | 304.925 / 670.952 | 0 / 7060 |
+| Robinson | 721×361 | 734.9537 | 331.440 / 720.269 | 0 / 3968 |
+| Polar stereographic | 361×181 / 721×361 | 183.7384 | 116.326 / 183.206 | 0 / 1180 |
+| Interrupted Goode homolosine | 721×361 | 734.9537 | 734.940 / 734.311 | 7294 / 2599 |
+| OSGB36 with OSTN15 | 33×33 | 7.3495 | 3.063 / 3.422 | 0 / 0 |
+| OSGB36 without grids | 33×33 | 7.3495 | 2.934 / 3.285 | 0 / 0 |
+| LV95 | 33×33 | 7.3495 | 1.928 / 1.996 | 0 / 0 |
+| NAD27 / UTM 12N without grids | 33×33 | 1.2788 | 0.060 / 0.061 | 0 / 0 |
+| Equidistant cylindrical, wrapped | 33×33 | 36.7477 | 0.239 / 0.240 | 0 / 0 |
+| Clarke 1866, ballpark tie | 33×33 | 1.2788 | 0.060 / 0.061 | 0 / 0 |
+
+An over-tolerance cell has finite, round-tripping corners and a failing centre. Counts exclude
+cells with an invalid corner or centre. In interrupted Goode homolosine, 69,930 inverse nodes
+failed the domain check, and the largest forward error before excluding bad cells exceeded
+7,000 km. Refinement alone cannot resolve a discontinuity within these caps. Mask those cells
+and report the gap. No sampled extra point in a retained cell missed tolerance. This sample
+does not establish a worst-case bound between points.
+
+Keep the quarter-pixel tolerance with the 0.05 m floor. With an origin at the midpoint of
+each output range, maximum node quantisation was below 1/64 of tolerance for every tested
+lattice. Always recheck the encoded cells, especially at interruptions. A wrapped 169° to
+191° test crossed the antimeridian continuously with inverse longitudes above 180°.
 
 **Approximate ties (RD-D10).** The resolver forbids ballpark operations and fails with "no
 non-ballpark horizontal operation covers the entire extent". When it fails, publishing retries in
 a second mode that admits a ballpark operation. If one exists, the frame is written with
 `tie: "approximate"` and no datum figure, a reader labels the dot "Approximate position", and the
 finding is `transformed` and must be accepted. If none exists, the frame is `kind: "none"` with a
-reason. S6 lists which CRSs land in each case.
+reason.
+
+**Resolver outcomes (S6).** The test UTM definition with a Clarke 1866 ellipsoid and no
+datum tie required a ballpark geographic offset. Allowing ballpark operations did not repair
+a missing OSTN15 grid or the bounded grid reader's refusal of the selected NAD27 grid.
+In a separate process with only `proj.db`, excluding missing grids from operation selection
+gave OSGB36 operation (6) at a stated 2 m and NAD27 operation (6) at 7 m, both without
+ballpark offsets. These are diagnostic comparisons. The strict resolver and grid admission
+rules remain unchanged.
 
 **Agreement with the drawn map (RD-D11).** Vector layers are reprojected for drawing by DuckDB
 spatial's own PROJ through `ST_Transform` (9.1.1 in the extension measured on a development Mac
 on 2026-12-31), not by the engine's PROJ. For each distinct source CRS among the drawn vector
 layers, the publish check transforms the check points both ways and records the largest
-difference as `drawn_data_offset_m`. Above a quarter pixel or 1 m it becomes a `transformed`
+difference as `drawn_data_offset_m`. If it exceeds a quarter pixel or 1 m, flag a `transformed`
 finding that names the layers. The lattice stays on the engine's pinned operation, because that
 is where a true position belongs in the frame CRS; following a less accurate drawing path would
-move the dot off the layers that are native to the frame CRS. S8 measures NAD27, OSGB36, LV95 and
-NAD83 UTM. Making the drawing path use the pinned operation is an engine defect outside this
-milestone: one line on
+move the dot off the layers that are native to the frame CRS. Track the drawing discrepancy on
 [#731](https://github.com/johnymontana/better-cartography/issues/731).
+
+**Drawing offsets (S8).** For each paired check point the prototype compared the pinned
+operation with DuckDB spatial (PROJ 9.1.1) from WGS 84 to the frame and back. Maximum
+differences in metres, rounded up to a millimetre, were 3.317 for OSGB36 with OSTN15,
+0.504 for NAD83 UTM and 0.002 for LV95. The separate grid-free diagnostics gave
+0.002 for OSGB36 and 0.001 for NAD27. Keep the reporting threshold at the smaller of a
+quarter pixel and 1 m. Include the offset in registration even below the threshold.
+A frame with no usable operation has no measured offset.
 
 **Several frames, or none.** Every map frame on a page has its own georeference, outline polygon
 and z order, and a frame with its own CRS (`FrameView.crs`) has its own lattices. A fix is
@@ -391,6 +444,18 @@ The id rasterizer and the label boxes are new engine code. `feature_pick::featur
 probe with no rasterizer and matches only paths, and `carto-render`'s `raster.rs` always
 anti-aliases. Parity (S7, then a merge gate): `carto publish identify` agrees with
 `feature_pick::feature_at` at the same point to within one grid cell.
+
+**Tap measurements (S7, 2027-01-01).** At 12 px per point, keep `grid_divisor` 2 and
+one cell of tolerance for direct path picks. Across the three Tetons vector layers and two
+Natural Earth layers, 1,915 of 1,920 id or empty results agreed exactly and all agreed
+within the surrounding 3 × 3 cells. Samples included 256 stratified taps per layer and
+128 taps jittered inside divisor-2 ink cells, so use the comparison as a fixture test.
+
+At a 22 pt touch radius on a 3× phone at native detail, the nearest id and the path
+picker's topmost id agreed on 1,871 of 1,920 taps. Hit presence agreed on 1,919.
+Test nearest ink separately from draw order. At the centres of 40 clipped label ink boxes,
+the box index selected all 40 intended features and paths alone selected one. These are
+prototype results. The CLI and Reader checks remain open.
 
 ## Legend and toggle groups
 
@@ -448,10 +513,15 @@ layers always on, regroups, or changes the blend. Baking both states of an affec
   layer out of range at the design scale is absent at every zoom and is an `omitted` finding. On
   a ladder sheet a group with no ink at the current level reads "Not shown at this zoom".
 
-**Recomposition parity** is a merge-gate test. The reference reader's render with all groups on
-matches the engine's direct render of the same sheet within 2/255 per channel for lossless
-planes; band splitting changes the rounding order. The threshold is fixed after S2 on the owner's
-own maps.
+**Recomposition parity** remains a merge gate. The proposed maximum difference from the
+engine's direct render is 2/255 per channel across the all-on lossless sheet. The
+[S2 prototype](https://github.com/johnymontana/better-cartography/pull/1595) exceeded it on
+2027-01-01. At 800 × 1000 px, one candidate group per painted layer, Tetons admitted all
+four groups and differed by up to 3/255 (18 channels over 2). Countries admitted its only
+group and differed by up to 4/255 (96 channels over 2). Empty was exact. A control with
+Multiply relief over a synthetic tint refused both and admitted the vectors above them.
+Direct premultiplied readback and reconstruction from straight RGBA agreed. Keep the gate
+open pending a rounding analysis and a comparison on the owner's maps.
 
 ## Attribution, credits and rights
 
@@ -521,6 +591,19 @@ whole level with all groups on is compared with the engine's direct export of th
 the same size: lossless planes within the recomposition tolerance, JPEG above a PSNR threshold
 set by S1.
 
+**Decoder measurements (S10, 2027-01-01).** On an M4 Max running macOS 27.3.1 the
+[codec probe](https://github.com/johnymontana/better-cartography/pull/1595) compared nine
+tiles, including Tetons, vector and text renders, noise and a cropped edge. Apple Compression
+recovered all 5,214,980 premultiplied colour bytes and 1,303,745 mask bytes exactly from raw
+DEFLATE. Two-band masked Metal composition differed from the integer reference by at most
+2/255 per channel. These are Mac measurements. Device qualification remains open.
+
+For the same baseline 4:4:4 JPEG bytes, ImageIO and zune-jpeg 0.5.15 differed by up to 41/255
+at Q80. Across Q90 through Q100 the maximum was 3/255 over 43,023,585 channel comparisons.
+Use Q90 as the proposed minimum and 3/255 as a decoder comparison tolerance on these
+fixtures. This measures agreement between decoders. The fidelity gate above measures
+encoding loss against the original pixels.
+
 ## Versioning and compatibility
 
 *Requirements PM-04 to PM-06, PM-25 · Decisions RD-D16, RD-D17, RD-D32.*
@@ -585,36 +668,38 @@ ever accepted.
 
 *Requirement PM-20.*
 
-Pixel counts are exact arithmetic. Bytes per pixel are assumptions, and S1 replaces every byte
-figure with a measurement. One point is 0.000352778 m.
+**Composite tiles measured on 2027-01-01 (S1).** The [prototype](https://github.com/johnymontana/better-cartography/pull/1595)
+exported each level on an M4 Max. The writer used 512 px tiles, four bytes for a solid
+colour and the smaller of PNG or baseline 4:4:4 JPEG at Q90 for other tiles. Each SQLite
+file holds the opaque composite tiles and their index on 4,096-byte pages after VACUUM.
+These sizes exclude toggle planes, masks, id grids, lattices, legends stored separately,
+feature data and the manifest. The last column times the codec choice and encoding only.
 
-| Example | Level 0 | All levels | Estimated file |
-| --- | --- | --- | --- |
-| Tetons, fixed view sheet at 1:174,000, 750.5 × 997.8 pt, 12 px per pt | 9,006 × 11,974 px, 107.8 Mpx; one pixel is 5.1 m on the ground | 143.8 Mpx in 584 tiles per plane | Stage A 14 to 23 MB; stage B with two groups 15 to 28 MB |
-| Tetons, ladder view sheet, 4.25 px per pt (stage C) | Built levels at 1:174,000, 123,000, 87,000, 61,500 and 43,500 | 419 Mpx built plus 4.5 Mpx of overviews | 40 to 65 MB |
-| Natural Earth world, Equal Earth at 1:100,000,000, 977.6 × 475.8 pt, 12 px per pt | 11,731 × 5,710 px, 67.0 Mpx; one pixel is 2.9 km | 89.3 Mpx in 375 tiles | 3.5 to 7 MB, including two lattices of 1.05 MB each as `f64le` |
-| Letter page, 12 px per pt | 7,344 × 9,504 px, 69.8 Mpx | 93 Mpx | 8 to 14 MB |
-| A2 page, 12 px per pt | | 385 Mpx | 30 to 58 MB |
+| Sheet | Finest level | Levels | Tiles | SQLite bytes | Encode ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Tetons fixed | 9006 × 11974 | 6 | 584 | 9,519,104 | 7,403 |
+| Tetons ladder | 12759 × 16963 | 9 | 1,703 | 23,478,272 | 17,378 |
+| Natural Earth world | 11731 × 5710 | 6 | 375 | 2,822,144 | 1,252 |
+| Letter portrait | 7344 × 9504 | 6 | 394 | 4,329,472 | 2,862 |
 
-- Assumed bytes per pixel for a composite plane with relief: 0.07 to 0.12 at level 0, 0.12 to
-  0.20 at level 1, 0.25 to 0.40 at level 2. For flat vector fills, lossless: 0.015 to 0.04.
-- The Tetons sample is a map view in EPSG:26912 with four layers and a 30 m DEM. At level 0 one
-  DEM cell covers 5.9 px, so relief is smooth interpolation beyond level 2. Its 800 × 1000 px
-  export at 72 dpi is about 1:174,000; 1:100,000 is the terrain generalisation preset, not the
-  drawing scale.
-- Id grids, lattices, attributes and legend for the Tetons sheet are under 1 MB together. A
-  33 × 33 lattice is 17 KB each way.
-- The map export caps allow the Tetons ladder down to about 1:20,300. A finer level is refused
-  with a finding that names the limit.
-- No page fixture exists. The first writer slice authors `tetons-page` (Letter portrait, a main
-  frame, an inset frame rotated 15 degrees, a legend and an attribution block).
-- Mail attachments are typically limited to 20 to 25 MB by the provider. Larger files travel by
-  AirDrop, Files or a link the author hosts.
+The Tetons view covers 750.5 × 997.8 pt at about 1:174,000 in EPSG:26912. One fixed-sheet
+pixel represents about 5.1 m on the ground. The ladder uses five built scales from about
+1:43,500 to 1:174,000 in steps of √2, then the overviews of the coarsest built level.
+The world uses Natural Earth countries in Equal Earth. The Letter page has a main Tetons
+frame, a 15° inset, a legend and an attribution block. The probe made a fresh CLI export
+per overview. Reusing a single display list at multiple densities is still to be tested.
 
-The publish check estimates bytes per sheet for each density and quality choice before anything
-is written, and the publish sheet shows the size (PM-20). The author's controls are density,
-quality, and whether a sheet is a ladder. Large pages (A2 and up) could reach hundreds of
-megabytes at the higher densities.
+**Proposed defaults.** Keep 12 px per point for fixed sheets and 4.25 for each ladder
+step pending the owner's sharpness decision. At Q90 the minimum whole-level RGB PSNR
+against the opaque source was 39.509 dB. Propose 40 dB per level and lossless encoding
+when the level misses it. Only the last overviews of the fixed and ladder sheets fell
+short (39.984 and 39.509 dB). The measured sizes precede that fallback. The comparison
+uses decoded JPEG and lossless tiles together. Check text and thin strokes visually
+before freezing a threshold.
+
+The publish check estimates bytes per sheet for each density and quality choice before
+writing. Show that estimate in the publish sheet (PM-20). The full package cost and A2
+page size remain unmeasured.
 
 ## Field return file (`.bcfield`)
 

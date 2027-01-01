@@ -473,6 +473,7 @@ mod tests {
         stored["release"]["id"] = serde_json::json!(carto_catalog::RETIRED_OVERTURE_RELEASE);
         stored["release"]["date"] = serde_json::json!("2026-09-23");
         std::fs::write(&file, serde_json::to_vec(&project).unwrap()).unwrap();
+        carto_testkit::unstamp_fixture(&package);
 
         let _offline = carto_data::http::NetworkDenied::enter();
         let reopened = Session::open_package(&package).unwrap();
@@ -561,6 +562,7 @@ mod tests {
         layer["provenance"]["snapshot"] =
             serde_json::json!({"dataset_id": "x", "from_the_future": true});
         std::fs::write(&path, serde_json::to_string(&json).unwrap()).unwrap();
+        carto_testkit::unstamp_fixture(&package);
         let s = Session::open_package(&package).unwrap();
         let error = s.layer_source(&outcome.layer.id).unwrap_err().to_string();
         assert!(
