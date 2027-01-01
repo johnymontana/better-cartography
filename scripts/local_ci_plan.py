@@ -17,6 +17,7 @@ from pathlib import Path
 
 # Both workflow triggers re-include these inputs under the ignored docs tree.
 DOC_INPUTS = {
+    "docs/design/studio-routes.md",
     "docs/m3-status.md",
     "docs/qa/tetons-fixture/rivers-style.json",
     "docs/qa/tetons-fixture/terrain-import.json.in",

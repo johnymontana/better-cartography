@@ -58,7 +58,7 @@ class HostedCiNeeded(unittest.TestCase):
 
     def test_documentation_only_changes_need_no_hosted_run(self):
         self.assertFalse(plan.ci_needed([
-            "docs/beta-0.5.md", "docs/adr/0001-x.md", "changelog.d/1-x.md", "website/src/a.ts",
+            "docs/beta-0.5.md", "docs/design/studio.md", "docs/adr/0001-x.md", "changelog.d/1-x.md", "website/src/a.ts",
             "README.md", "AGENTS.md", ".github/workflows/website.yml", ""]))
 
     def test_anything_tests_can_read_needs_one(self):
@@ -69,7 +69,8 @@ class HostedCiNeeded(unittest.TestCase):
 
     def test_both_workflows_match_the_merge_queue(self):
         ignored = ["docs/**", "changelog.d/**", "website/**", "*.md", ".github/workflows/website.yml"]
-        inputs = ["docs/m3-status.md", "docs/qa/tetons-fixture/rivers-style.json",
+        inputs = ["docs/design/studio-routes.md", "docs/m3-status.md",
+                  "docs/qa/tetons-fixture/rivers-style.json",
                   "docs/qa/tetons-fixture/terrain-import.json.in"]
         expected = ["**", *["!" + glob for glob in ignored], *inputs]
         for glob in ignored:
@@ -284,6 +285,8 @@ class CheckoutSourceReader(unittest.TestCase):
             env = {**os.environ, "PLAN_TOOL": str(Path(__file__).parents[1] / "local_ci_plan.py"),
                    "FIXTURE_BASE": base, "FIXTURE_CANDIDATE": candidate}
             env.pop("CARTO_LOCAL_CI_SERIAL", None)
+            # This isolated dispatch fixture has no remote or live PR heads.
+            env.pop("CARTO_TRAIN_HEADS", None)
             prefix = 'set -euo pipefail\nbase="$FIXTURE_BASE"\nmerge="$FIXTURE_CANDIDATE"\nrun_jobs=(app engine)\nRUNNER_TEMP="$PWD"\n'
             override = "mode=concurrent\n" if unsafe_control else ""
             process = subprocess.Popen(["bash", "-c", prefix + scheduling + override + dispatch],
