@@ -236,5 +236,28 @@
     "implementation_status": "design_kit_only",
     "native_validation": "production_outstanding",
     "production_qualification": false
+  },
+  "ios_apps": {
+    "key": "ios-v1",
+    "planned": "2026-12-31",
+    "milestone": 22,
+    "execution_index": 1500,
+    "source_baseline": "41b7e783af69132659715114762309c2e92997cc",
+    "scope": "reader_and_ipad_authoring",
+    "scheduled": true,
+    "path": "design/ios-v1",
+    "boards": "design/ios-v1/boards",
+    "prototype_path": "design/ios-v1/tools/concept.py",
+    "run": "design/ios-v1/run.sh",
+    "adoption_plan": "docs/design/ios.md",
+    "dependencies": "docs/design/ios-roadmap.md",
+    "requirement_families": [
+      "RD",
+      "PD",
+      "PL"
+    ],
+    "implementation_status": "not_started",
+    "native_validation": "not_started",
+    "production_qualification": false
   }
 }

@@ -249,22 +249,39 @@ mod tests {
         s.set_view_extent(Bbox::new(-110.9, 43.5, -110.6, 43.8))
             .unwrap();
         let ids: Vec<String> = s.catalog().descriptors().map(|d| d.id.clone()).collect();
-        let mut largest = 0;
-        for a in 0..ids.len() {
-            for b in a + 1..ids.len() {
-                for c in b + 1..ids.len() {
-                    let comparison = s
-                        .catalog_compare(CompareRequest {
-                            dataset_ids: vec![ids[a].clone(), ids[b].clone(), ids[c].clone()],
-                            area: AreaKind::MapExtent,
-                        })
-                        .unwrap();
-                    let len = serde_json::to_string(&comparison).unwrap().len();
-                    largest = largest.max(len);
-                }
+        // The frozen area, cache date and JSON separators are constant for
+        // every triple. Each column is planned independently, so the three
+        // longest serialized entries give the exact maximum. Visit every
+        // dataset once instead of replanning it for every possible triple.
+        assert!(ids.len() >= 3);
+        let mut largest = Vec::with_capacity(4);
+        for group in ids.chunks(3) {
+            let mut dataset_ids = group.to_vec();
+            if group.len() == 1 {
+                // The comparison API needs two distinct IDs. Ignore the pad.
+                dataset_ids.push(ids[0].clone());
+            }
+            let comparison = s
+                .catalog_compare(CompareRequest {
+                    dataset_ids,
+                    area: AreaKind::MapExtent,
+                })
+                .unwrap();
+            assert!(comparison.entries.len() >= group.len());
+            for (id, entry) in group.iter().zip(comparison.entries) {
+                assert_eq!(&entry.dataset_id, id);
+                largest.push((serde_json::to_vec(&entry).unwrap().len(), id));
+                largest.sort_unstable_by(|a, b| b.cmp(a));
+                largest.truncate(3);
             }
         }
-        assert!(largest > 0);
-        assert!(largest <= 8192, "{largest} bytes");
+        let comparison = s
+            .catalog_compare(CompareRequest {
+                dataset_ids: largest.iter().map(|(_, id)| (*id).clone()).collect(),
+                area: AreaKind::MapExtent,
+            })
+            .unwrap();
+        let bytes = serde_json::to_vec(&comparison).unwrap().len();
+        assert!(bytes <= 8192, "{bytes} bytes for {largest:?}");
     }
 }

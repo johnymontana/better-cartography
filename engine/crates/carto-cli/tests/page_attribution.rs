@@ -82,6 +82,10 @@ fn snapshot(dataset_id: &str) -> Value {
         )
         .unwrap();
     serde_json::to_value(SourceSnapshot {
+        firms: None,
+        class_legend: None,
+        survey: None,
+        overture: None,
         lookout: None,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),
@@ -127,6 +131,7 @@ fn catalog_layer(package: &Path, dir: &Path, name: &str, dataset_id: &str) {
         .unwrap();
     layer["provenance"] = json!({"kind": "catalog", "snapshot": snapshot(dataset_id)});
     std::fs::write(&project, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+    carto_testkit::unstamp_fixture(package);
 }
 
 fn has(tool: &str) -> bool {

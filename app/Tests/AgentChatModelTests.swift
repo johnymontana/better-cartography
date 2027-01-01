@@ -202,6 +202,36 @@ struct AgentChatModelTests {
         #expect(model.rows.filter { $0.kind == .generated }.map(\.text) == ["Accepted partial prose"])
     }
 
+    @Test func legacyFirmsGoalCannotAppearInResumeOrStartPreparation() async throws {
+        let backend = ChatPresentationBackend()
+        let model = AgentChatModel(backend: backend)
+        let root = FileManager.default.temporaryDirectory.appending(path: "FirmsResume-\(UUID())", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = ConversationService(rootDirectory: root)
+        let (store, _) = try service.store(for: backend.documentID, parentDocumentID: nil,
+                                          currentRevision: 0, jobs: NoJobOutcomes(), packagePath: nil)
+        let conversation = try store.createConversation(title: "Legacy")
+        let run = try store.beginRun(conversationID: conversation,
+            model: .init(reference: .init(kind: .system, repo: "apple.system.default"), runtime: "fixture"),
+            goal: "Show roads", baseRevision: 0)
+        try store.endRun(run, state: .interrupted, finalRevision: nil, transcript: nil)
+        let safe = try #require(store.runs(conversationID: conversation).first)
+        #expect(AgentChatModel.recoveryGoal(for: safe) == "Show roads")
+        var legacy = safe
+        legacy.goal = "Show /api/area/csv/fixture-only/VIIRS_NOAA20_NRT/world/1"
+        #expect(AgentChatModel.recoveryGoal(for: legacy) == nil)
+        backend.immediateHistory = AgentChatHistory(selected: conversation, runs: [legacy])
+        model.reload()
+        for _ in 0..<1_000 where model.loadingHistory { await Task.yield() }
+        model.composer = "Keep this draft"
+        model.resume(safe)  // Same ID, stale caller. The saved record decides.
+        await Task.yield()
+        #expect(model.unavailable == CatalogFirmsReport.keyHint)
+        #expect(!model.busy && model.rows.isEmpty && backend.prepareCalls == 0)
+        #expect(model.composer == "Keep this draft")
+        model.invalidate(closing: true)
+    }
+
     @Test func heldHistorySelectionCannotResumeThePreviousConversation() async throws {
         let backend = ChatPresentationBackend(); let model = AgentChatModel(backend: backend)
         let root = FileManager.default.temporaryDirectory.appending(path: "Resume45-\(UUID())", directoryHint: .isDirectory)

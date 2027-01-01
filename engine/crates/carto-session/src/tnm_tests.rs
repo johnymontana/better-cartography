@@ -101,6 +101,8 @@ pub(crate) fn session_over(server: &FaultServer) -> Session {
 
 fn query(dataset: &str, accept: &[&str]) -> ElevationProductQuery {
     ElevationProductQuery {
+        project_id: None,
+        utm_zone: None,
         dataset_id: dataset.into(),
         area: AreaKind::MapExtent,
         accept: accept.iter().map(|a| a.to_string()).collect(),
@@ -426,7 +428,10 @@ fn tnm_query_1m_mixed_projects_listed_not_addable() {
         &server,
         "3dep-1m",
         area,
-        &[tnm_body(&server, "products-mixed.json")],
+        &[String::from_utf8(tnm_body(&server, "products-mixed.json"))
+            .unwrap()
+            .replace("fx1m", "fa10")
+            .into_bytes()],
     );
     let mut s = session_at(&server, area);
     let found = search(&mut s, "usgs.3dep-1m", &[]);
@@ -467,7 +472,7 @@ fn tnm_query_1m_mixed_projects_listed_not_addable() {
     assert!(
         plan.blockers[0]
             .reason()
-            .contains("1-meter project tiles are listed for comparison only in this build")
+            .contains("Find surveys for this area and choose a project")
     );
 }
 
@@ -590,6 +595,11 @@ fn tnm_get_retry_waits_and_inline_cap() {
     let (result, sent, waits) = scripted_get(&[None], MAX_RETRY_WAIT_S);
     assert_eq!(result, Ok(()));
     assert_eq!((sent, waits), (2, vec![DEFAULT_RETRY_WAIT_S]));
+    // A long HTTP-date wait must not become the short default retry.
+    let (result, sent, waits) =
+        scripted_get(&[Some("Fri, 06 Nov 2099 08:49:37 GMT")], MAX_RETRY_WAIT_S);
+    assert!(result.unwrap_err().starts_with("throttled"));
+    assert_eq!((sent, waits), (1, vec![]));
     // A second 429 is throttled.
     let (result, sent, _) = scripted_get(&[None, None], MAX_RETRY_WAIT_S);
     assert!(result.unwrap_err().starts_with("throttled"));
@@ -637,4 +647,132 @@ fn tnm_query_throttled_once_then_answers() {
         ),
         "{error}"
     );
+}
+
+/// A project can be delivered twice along a UTM boundary. Both choices
+/// share a project ID and reported period, but are distinct native grids.
+#[test]
+fn tnm_same_survey_adjacent_utm_zones_need_an_explicit_grid() {
+    use carto_testkit::catalog::usgs_project as fx;
+    let server = FaultServer::start();
+    let area = [-102.0001, 39.9999, -101.9999, 40.0001];
+    let mut records = Vec::new();
+    for (zone, x) in [(13, 75), (14, 24)] {
+        let change = |s: &str| {
+            s.replace("13_x47y443", &format!("{zone}_x{x}y444"))
+                .replace("13 x47y443", &format!("{zone} x{x}y444"))
+                .replace("13N", &format!("{zone}N"))
+                .replace(">13<", &format!(">{zone}<"))
+        };
+        let mut row = fx::products(&server)["items"][0].clone();
+        row["sourceId"] = format!("{zone:024x}").into();
+        row["boundingBox"] =
+            serde_json::json!({"minX":-102.04,"minY":39.94,"maxX":-101.92,"maxY":40.04});
+        for field in ["title", "downloadURL"] {
+            row[field] = change(row[field].as_str().unwrap()).into();
+        }
+        records.push(row);
+        let xml = change(&fx::metadata(443, fx::PROJECT));
+        server.set_resource(
+            &change(&fx::route(443, fx::PROJECT, true)),
+            Resource::new(xml.into_bytes(), "\"zone\"", "application/xml"),
+        );
+    }
+    serve_pages(
+        &server,
+        "3dep-1m",
+        area,
+        &[
+            serde_json::to_vec(&serde_json::json!({"total":2,"errors":[],"items":records}))
+                .unwrap(),
+        ],
+    );
+    let mut s = session_at(&server, area);
+    let mut q = query(fx::DATASET, &[]);
+    q.project_id = Some(fx::PROJECT.into());
+    let choices = s.catalog_query_elevation_products(q.clone()).unwrap();
+    assert!(!choices.stored);
+    assert_eq!(choices.surveys.len(), 2);
+    assert!(
+        choices.surveys.iter().all(|c| c.blocker.is_none()),
+        "{:?}",
+        choices.surveys
+    );
+    for zone in [13, 14] {
+        q.utm_zone = Some(zone);
+        let selected = s
+            .catalog_query_elevation_products(q.clone())
+            .unwrap()
+            .selection
+            .unwrap();
+        assert_eq!(selected.assets.len(), 1);
+        assert_eq!(
+            selected.assets[0]
+                .item
+                .as_ref()
+                .unwrap()
+                .survey
+                .as_ref()
+                .unwrap()
+                .footprint
+                .utm_zone,
+            zone
+        );
+    }
+}
+
+#[test]
+fn tnm_refuses_one_source_id_shared_by_two_projects_before_fetching_metadata() {
+    use carto_testkit::catalog::usgs_project as fx;
+    let server = FaultServer::start();
+    let mut body = fx::products(&server);
+    body["items"][1]["sourceId"] = body["items"][0]["sourceId"].clone();
+    serve_pages(
+        &server,
+        "3dep-1m",
+        fx::NEAR,
+        &[serde_json::to_vec(&body).unwrap()],
+    );
+    let mut session = session_at(&server, fx::NEAR);
+    let error = session
+        .catalog_query_elevation_products(query(fx::DATASET, &[]))
+        .unwrap_err();
+    assert_eq!(problem_of(error).0, "conflict");
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[test]
+fn tnm_project_untrusted_records_and_server_errors_never_reach_history() {
+    use carto_testkit::catalog::usgs_project as fx;
+    let server = FaultServer::start();
+    let path = route(&server, "3dep-1m", fx::NEAR, 0);
+    let mut s = session_at(&server, fx::NEAR);
+    let mut page = fx::products(&server);
+    page["items"][0]["downloadURL"] = format!(
+        "{}/StagedProducts/Elevation/1m/Projects/never-share-this/plain.tif",
+        server.base_url()
+    )
+    .into();
+    page["items"][1]["sourceId"] = "token=never-share-this".into();
+    page["items"][2]["title"] = "never-share-this".into();
+    server.set_resource(&path, json(serde_json::to_vec(&page).unwrap()));
+    let result = search(&mut s, fx::DATASET, &[]);
+    assert!(result.candidates.is_empty() && !result.stored && result.selection.is_none());
+    assert!(
+        !serde_json::to_string(&result)
+            .unwrap()
+            .contains("never-share-this")
+    );
+    assert_eq!(server.requests().len(), 1);
+    for body in [
+        r#"{"errors":[{"message":"token=never-share-this"}]}"#,
+        r#"<ServiceExceptionReport><ServiceException code="never-share-this">token=never-share-this</ServiceException></ServiceExceptionReport>"#,
+    ] {
+        server.set_resource(&path, json(body.as_bytes().to_vec()));
+        let error = s
+            .catalog_query_elevation_products(query(fx::DATASET, &[]))
+            .unwrap_err();
+        assert!(!format!("{error:?}").contains("never-share-this"));
+    }
+    assert_eq!(server.requests().len(), 3);
 }

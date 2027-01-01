@@ -72,7 +72,7 @@ pub struct OgcServiceLink {
     pub tile_matrix_set: Option<String>,
     /// The area's extent in `crs`, x/y: what the link's data window covers.
     pub extent: [f64; 4],
-    /// The package cache directory's name (`cache/ogc/<cache_key>`).
+    /// Stable identity of the rendered selection. Does not grant disk caching.
     pub cache_key: String,
 }
 

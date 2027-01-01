@@ -36,7 +36,8 @@ struct AgentMapPlanTests {
             let undo = document.undoManager?.undoActionName
             let session = DocumentConversationSession(service: ConversationService(rootDirectory: root), jobs: NoJobOutcomes())
             scope.whenQuiescent { session.forget() }
-            let backend = NativeAgentChatBackend(document: document, session: session, settings: settings)
+            let backend = NativeAgentChatBackend(document: document, session: session, settings: settings,
+                                                  prepareProfile: { _ in throw CocoaError(.fileReadNoSuchFile) })
             let chat = AgentChatModel(backend: backend)
             defer { chat.invalidate(closing: true) }
             chat.composer = prompt
@@ -87,6 +88,27 @@ struct AgentMapPlanTests {
                 let history = try await backend.history(conversationID: plan.origin.conversationID)
                 #expect(history.runs.isEmpty)
                 #expect(history.events.filter { $0.kind == .userPrompt }.count == 1)
+
+                // Retry from the same corrected brief with no model installed.
+                chat.toggleManualStep(try #require(brief.plan?.steps.last))
+                chat.changeBriefOrientation("Landscape")
+                chat.reload()
+                try await settle(chat)
+                let corrected = try #require(chat.mapBrief)
+                chat.composer = "Keep this unsent draft"
+                chat.requestBriefData(corrected)
+                let deadline = ContinuousClock.now + .seconds(20)
+                while chat.busy && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+                #expect(!chat.busy && chat.stage == .failed && chat.unavailable != nil)
+                #expect(chat.mapBrief?.origin == corrected.origin)
+                #expect(chat.mapBrief?.corrections == corrected.corrections)
+                #expect(chat.mapBrief?.orientation == "Landscape")
+                #expect(chat.composer == "Keep this unsent draft")
+                #expect(chat.displayedWorkflow == nil)
+                chat.changeBriefOrientation("Portrait")
+                #expect(chat.mapBrief?.orientation == "Portrait")
+                try await reloadHistory(chat)
+                #expect(chat.rows.contains { $0.text.contains("Portrait") })
             }
             #expect(document.engine.revision() == revision)
             #expect(try document.engine.projectJson() == before)
@@ -130,6 +152,69 @@ struct AgentMapPlanTests {
         #expect(chat.mapBrief?.plan == plan)
         #expect(chat.mapBrief?.corrections == brief.corrections)
         #expect(try document.engine.projectJson() == snapshot)
+        try await reloadHistory(chat)
+        #expect(chat.displayedWorkflow == nil)
+        #expect(chat.mapBrief?.plan == plan)
+    }
+
+    // A quiet composer can still have queued brief corrections or workflow
+    // checkpoints. Reload waits for both before the fixture releases SQLite.
+    private func reloadHistory(_ chat: AgentChatModel) async throws {
+        chat.reload()
+        try #require(chat.loadingHistory)
+        try await settle(chat)
+    }
+
+    @Test func changingTheSelectionRequiresFreshEvidenceAndConfirmation() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let file = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../evals/skills/data/district-rates.geojson").standardized
+        let layer = try document.engine.importVector(path: file.path, name: "Districts").id
+        document.consumeNativeHistory()
+        document.state.refresh(from: document.engine)
+        document.state.selectedLayerIDs = [layer]
+        try await document.synchronizeAgentContext()
+        let defaults = try #require(UserDefaults(suiteName: "Plan-\(UUID())"))
+        let settings = AgentChatSettings(defaults: defaults)
+        settings.mode = .full
+        let chat = AgentChatModel(backend: NativeAgentChatBackend(document: document, settings: settings,
+            prepareProfile: { _ in throw CocoaError(.fileReadNoSuchFile) }))
+        defer { chat.invalidate(closing: true) }
+        let snapshot = try document.engine.projectJson()
+        let undo = document.undoManager?.undoActionName
+        chat.composer = "What map type works for regional shares?"
+        #expect(!chat.requiresInference)
+        chat.submitComposer()
+        try await settle(chat)
+        let brief = try #require(chat.mapBrief)
+        guard case .ready(let source) = brief.evidence.mapForm else {
+            Issue.record("Expected schema and supported encodings for Districts")
+            return
+        }
+        let choice = MapForm.Choice(measure: .share, value: "vacant", denominator: "units", units: "homes")
+        #expect(brief.plan == nil && source.geometry == "POLYGON")
+        document.state.selectedLayerIDs = []
+        chat.confirmMapForm(choice, for: source, document: document)
+        #expect(chat.mapBrief?.plan == nil)
+        chat.refreshBrief(brief.origin)
+        try await settle(chat)
+        #expect(chat.mapBrief?.plan == nil)
+        document.state.selectedLayerIDs = [layer]
+        chat.refreshBrief(brief.origin)
+        try await settle(chat)
+        chat.confirmMapForm(choice, for: source, document: document)
+        #expect(chat.mapBrief?.plan?.steps.last?.skill?.id == "thematic-fill")
+        let confirmed = try #require(chat.mapBrief)
+        let revision = document.state.revision
+        #expect(confirmed.nextStep(at: revision, selection: [layer]) == "Review Choropleth")
+        #expect(confirmed.nextStep(at: revision, selection: ["another"]).contains("Selection changed"))
+        #expect(confirmed.nextStep(at: revision, selection: []).contains("Selection changed"))
+        chat.closeBrief()
+        #expect(chat.mapBrief == nil)
+        #expect(try document.engine.projectJson() == snapshot)
+        #expect(document.state.selectedLayerIDs == [layer])
+        #expect(document.undoManager?.undoActionName == undo)
     }
 
     private func settle(_ chat: AgentChatModel) async throws {

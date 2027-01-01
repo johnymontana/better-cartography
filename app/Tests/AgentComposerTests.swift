@@ -8,6 +8,46 @@ import Testing
 
 @MainActor @Suite(.serialized)
 struct AgentComposerTests {
+    @Test func catalogHandoffsRespectTheEditorAndPreserveRefusedDrafts() {
+        let document = MapDocument()
+        defer { document.close() }
+        let chat = document.chatModel
+        let rows = chat.rows
+        let ask = AgentComposerPresentation()
+        var openings: [String] = []
+        ask.onAddSource = { openings.append($0); return false }
+        let address = "https://example.org/ogc"
+        chat.composer = "Add source: " + address
+        #expect(ask.profile == nil && ask.allowsRequest(chat) && ask.canOpenCatalog(chat))
+        #expect(ask.submitCatalogRoute(chat))
+        #expect(openings == [address] && chat.composer == "Add source: " + address)
+        ask.isPage = true
+        chat.composer = address + "?token=example"
+        #expect(ask.needsMapForCatalog(chat) && !ask.allowsRequest(chat))
+        #expect(!ask.submitCatalogRoute(chat) && !ask.canOpenCatalog(chat))
+        #expect(openings == [address] && chat.composer == address + "?token=example")
+        ask.isPage = false
+        #expect(ask.submitCatalogRoute(chat))
+        #expect(openings == [address, ""])
+        ask.onAddSource = { openings.append($0); return true }
+        chat.composer = "Connect a folder"
+        #expect(ask.allowsRequest(chat) && ask.submitCatalogRoute(chat))
+        #expect(openings == [address, "", ""] && chat.composer.isEmpty)
+        ask.onOpenDirectory = { openings.append($0); return true }
+        chat.composer = "Get public trails here"
+        ask.isPage = true
+        #expect(!ask.allowsRequest(chat) && !ask.canOpenCatalog(chat))
+        ask.isPage = false
+        #expect(ask.allowsRequest(chat) && ask.canOpenCatalog(chat))
+        #expect(ask.submitCatalogRoute(chat))
+        #expect(openings.last == "trails" && chat.composer.isEmpty)
+        let before = openings
+        chat.composer = "MAP_KEY=" + String(repeating: "a", count: 32)
+        #expect(!ask.allowsRequest(chat) && !ask.canOpenCatalog(chat))
+        #expect(ask.submitCatalogRoute(chat) && openings == before)
+        #expect(chat.rows == rows && !chat.busy)
+    }
+
     @Test func askFollowsTheActiveEditorAndKeepsEachDocumentsDraft() async throws {
         _ = NSApplication.shared
         let a = MapDocument(), b = MapDocument()

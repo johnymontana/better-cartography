@@ -1,0 +1,39 @@
+name: iOS
+
+# Stage 0 (ADR 0019). Advisory only, with no PR trigger or cache writes.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '37 7 * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'app/iOS/**'
+      - 'scripts/ios/**'
+      - 'deps/native/**'
+      - '.github/workflows/ios.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    name: iOS (Simulator)
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/select-xcode
+      - name: Record the installed SDK and simulator runtimes
+        run: |
+          xcrun --sdk iphonesimulator --show-sdk-version
+          xcrun simctl list runtimes
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build both simulator apps
+        run: scripts/ios/ci.sh

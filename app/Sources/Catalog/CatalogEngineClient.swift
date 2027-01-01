@@ -4,8 +4,8 @@ import Foundation
 
 /// The three offline catalog inspections (#51, ADR 0014), as JSON text, and
 /// Connect a Service (#349). Search, describe and plan send nothing;
-/// `catalogDescribeService` is the one call that reads the network, and only
-/// when the user describes a service URL in `CatalogServiceSheet`.
+/// service discovery, scene searches and pixel reads are separate, explicit
+/// requests. A metadata search never grants permission to read pixels.
 /// `catalogSetServiceLicence` records the licence the user entered in
 /// `CatalogServiceLicenceSheet`; it sends nothing.
 protocol CatalogEngineClient: Sendable {
@@ -19,6 +19,8 @@ protocol CatalogEngineClient: Sendable {
     /// Search a STAC dataset's scenes (#347), only when the user clicks
     /// Find Scenes…; `control.cancel()` stops it and keeps nothing.
     func catalogStacSearch(requestJson: String, control: ServiceDescribeControl) throws -> String
+    /// Read one approved mask or RGB window from the reviewed search.
+    func catalogSceneRead(requestJson: String, control: ServiceDescribeControl) throws -> String
 }
 
 extension Engine: CatalogEngineClient {

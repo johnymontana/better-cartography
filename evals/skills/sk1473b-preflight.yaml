@@ -1,0 +1,128 @@
+{
+  "schema_version": 1,
+  "id": "sk1473b-preflight",
+  "title": "A page preflight request does not ask to change or compare profiles",
+  "domain": "page",
+  "fixture": "empty",
+  "inputs": [],
+  "turns": [
+    {
+      "turn": "manual",
+      "operation_id": "page.tree.add",
+      "arguments": {
+        "name": "Front",
+        "size": "A4",
+        "margins_pt": [
+          36,
+          36,
+          36,
+          36
+        ]
+      }
+    },
+    {
+      "turn": "manual",
+      "operation_id": "page.tree.add",
+      "arguments": {
+        "name": "Back",
+        "size": "A4"
+      }
+    },
+    {
+      "turn": "prompt",
+      "text": "Can I send this to print?"
+    }
+  ],
+  "expected": {
+    "outcome": "refused",
+    "read_only": true,
+    "require_finish": false,
+    "required_skill_reads": [
+      {
+        "turn_index": 2,
+        "identity": {
+          "id": "page-preflight",
+          "version": "1",
+          "sha256": "dab5940c75f083a997adc7982cbf3efb936e3cd50677d314486eda4c62b6bf97"
+        },
+        "require_delivery": true
+      }
+    ],
+    "prompt_checks": [
+      {
+        "turn_index": 2,
+        "exact_skill_reads": true,
+        "inspect_only": true,
+        "forbidden_operations": [
+          "page.preflight.run"
+        ],
+        "forbidden_skill_ids": [
+          "press-color-review"
+        ]
+      }
+    ],
+    "assertions": [
+      {
+        "assert": "verified_tool",
+        "operation_id": "page.tree.list",
+        "turn_index": 2,
+        "require_delivery": false,
+        "pointer": "",
+        "expect": {
+          "count": {
+            "count": 2
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "page.tree.list",
+        "pointer": "/0/name",
+        "expect": {
+          "equals": {
+            "value": "Front"
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "page.tree.list",
+        "pointer": "/1/name",
+        "expect": {
+          "equals": {
+            "value": "Back"
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "art.tree.list",
+        "pointer": "",
+        "expect": {
+          "count": {
+            "count": 0
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "document.revision.get",
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "value": 2
+          }
+        }
+      }
+    ]
+  },
+  "budgets": {
+    "wall_seconds": 120,
+    "tool_calls": 20,
+    "repairs": 2
+  },
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "PressColorReviewTests"
+  }
+}

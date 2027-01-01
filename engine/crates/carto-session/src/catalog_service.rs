@@ -34,6 +34,10 @@
 //! read, or plain http to this Mac. A service that asks for sign-in is
 //! refused: user-entered services carry no credential in this build.
 
+pub(crate) mod arcgis;
+pub use arcgis::inspect as inspect_arcgis;
+pub(crate) mod intake;
+pub use intake::inspect_service;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -122,16 +126,56 @@ pub(crate) fn without_query(url: &str) -> String {
     public.to_owned()
 }
 
+/// FIRMS puts the MAP_KEY in an unlabeled path component, including
+/// when a user pastes the Area API address instead of choosing Connect.
+/// Inspect the original text before URL normalization or tokenization.
+pub(crate) fn contains_firms_key(text: &str) -> bool {
+    if !text.contains(['/', '%', ':', '=']) {
+        return false;
+    }
+    let decoded = percent_encoding::percent_decode_str(text).decode_utf8_lossy();
+    // A URL can be escaped a second time when pasted from another query.
+    let decoded = percent_encoding::percent_decode_str(&decoded).decode_utf8_lossy();
+    let lower = decoded.to_ascii_lowercase();
+    ["map_key", "map-key"].into_iter().any(|label| {
+        lower
+            .split(label)
+            .skip(1)
+            .any(|tail| tail.trim_start().starts_with(['=', ':']))
+    }) || ["api/area/", "api/country/"].into_iter().any(|prefix| {
+        lower.split(prefix).skip(1).any(|suffix| {
+            let mut fields = suffix.split('/');
+            matches!(
+                fields.next(),
+                Some("csv" | "json" | "geojson" | "kml" | "shp")
+            ) && fields.next().is_some_and(|key| !key.trim().is_empty())
+        })
+    })
+}
+
+/// IDs and layer names can reappear in diagnostics, job labels and receipts.
+pub(crate) fn check_firms_input(path: &str, text: &str) -> Result<(), SessionError> {
+    if contains_firms_key(text) {
+        return Err(invalid(
+            path,
+            "format",
+            "Enter the FIRMS MAP_KEY only in Catalog Connections.",
+        ));
+    }
+    Ok(())
+}
+
 /// Decode the entire path before splitting. Treat nested percent escapes
 /// and malformed UTF-8 as ambiguous instead of recording a possible secret.
 fn private_path(raw: &str) -> bool {
     let Ok(decoded) = percent_encoding::percent_decode_str(raw).decode_utf8() else {
         return true;
     };
-    if decoded
-        .as_bytes()
-        .windows(3)
-        .any(|s| s[0] == b'%' && s[1].is_ascii_hexdigit() && s[2].is_ascii_hexdigit())
+    if contains_firms_key(raw)
+        || decoded
+            .as_bytes()
+            .windows(3)
+            .any(|s| s[0] == b'%' && s[1].is_ascii_hexdigit() && s[2].is_ascii_hexdigit())
     {
         return true;
     }
@@ -168,12 +212,13 @@ fn private_location(parsed: &url::Url) -> bool {
 }
 
 fn private_text(text: &str) -> bool {
-    text.split_whitespace().any(|part| {
-        let word = part.trim_matches(['(', ')', '<', '>', '"']);
-        (word.contains("://") && (word.contains(['?', '#']) || without_query(word) != word))
-            || ((word.contains(['=', ':', '/', '%']) || word.eq_ignore_ascii_case("bearer"))
-                && private_path(word))
-    })
+    contains_firms_key(text)
+        || text.split_whitespace().any(|part| {
+            let word = part.trim_matches(['(', ')', '<', '>', '"']);
+            (word.contains("://") && (word.contains(['?', '#']) || without_query(word) != word))
+                || ((word.contains(['=', ':', '/', '%']) || word.eq_ignore_ascii_case("bearer"))
+                    && private_path(word))
+        })
 }
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
@@ -423,9 +468,16 @@ impl ServiceFault {
 /// `{code, description}`. Read before any body is used as data.
 pub(crate) fn service_exception(bytes: &[u8]) -> Option<(String, String)> {
     let (code, text) = parse_service_exception(bytes)?;
-    let private =
-        |value: &str| private_text(value) || value.to_ascii_lowercase().contains("bearer ");
-    if private(&code) || private(&text) {
+    // Providers sometimes echo the whole request in exception details.
+    // Those details reach both diagnostics and kept partial snapshots.
+    let public = |value: &str| {
+        value.len() <= 1024
+            && !private_text(value)
+            && intake::public_path(value)
+            && !value.contains(['?', '@', '='])
+            && !value.contains("://")
+    };
+    if !public(&code) || !public(&text) {
         return Some((
             "ServiceException".into(),
             "The provider refused this request.".into(),
@@ -604,7 +656,7 @@ pub(crate) fn licence_links(links: Option<&serde_json::Value>) -> Option<String>
         .iter()
         .filter(|l| l["rel"].as_str() == Some("license"))
         .filter_map(|l| {
-            let href = without_query(l["href"].as_str()?);
+            let href = intake::licence_href(l["href"].as_str()?)?;
             Some(match l["title"].as_str() {
                 Some(title) => format!("licence link: {title} ({href})"),
                 None => format!("licence link: {href}"),
@@ -1077,6 +1129,7 @@ pub(crate) fn is_json_format(format: &str) -> bool {
 /// The schema of one feature type, from DescribeFeatureType.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WfsSchema {
+    pub optional: std::collections::BTreeSet<String>,
     pub columns: Vec<Column>,
     pub geometry: Option<Geometry>,
 }
@@ -1128,6 +1181,7 @@ pub(crate) fn wfs_schema(bytes: &[u8], type_name: &str) -> Result<WfsSchema, Str
         })
         .ok_or_else(|| format!("no complex type for {type_name}"))?;
     let mut columns = Vec::new();
+    let mut optional = std::collections::BTreeSet::new();
     let mut geometry = None;
     for e in complex
         .descendants()
@@ -1147,6 +1201,9 @@ pub(crate) fn wfs_schema(bytes: &[u8], type_name: &str) -> Result<WfsSchema, Str
             }
             continue;
         }
+        if e.attribute("minOccurs") == Some("0") {
+            optional.insert(name.to_owned());
+        }
         let data_type = if namespace == Some(XSD_NS) {
             format!("xsd:{ty_local}")
         } else {
@@ -1158,7 +1215,11 @@ pub(crate) fn wfs_schema(bytes: &[u8], type_name: &str) -> Result<WfsSchema, Str
             doc: None,
         });
     }
-    Ok(WfsSchema { columns, geometry })
+    Ok(WfsSchema {
+        columns,
+        geometry,
+        optional,
+    })
 }
 
 /// `numberMatched` of a WFS 2.0 FeatureCollection root (`unknown` is
@@ -1188,11 +1249,22 @@ pub(crate) fn wfs_page_counts(bytes: &[u8]) -> Result<WfsPageCounts, String> {
             root.tag_name().name()
         ));
     }
-    let matched = root.attribute("numberMatched").and_then(|n| n.parse().ok());
+    let count = |field: &str| match root.attribute(field).map(str::trim) {
+        None => Ok(None),
+        Some("unknown") if field == "numberMatched" => Ok(None),
+        Some(n) => n
+            .parse::<u64>()
+            .map(Some)
+            .map_err(|_| format!("incomplete: invalid {field}")),
+    };
+    let matched = count("numberMatched")?;
     let members = root
         .children()
         .filter(|n| n.is_element() && matches!(n.tag_name().name(), "member" | "featureMember"))
         .count() as u64;
+    if count("numberReturned")?.is_some_and(|n| n != members) {
+        return Err("incomplete: the feature count differs from numberReturned".into());
+    }
     Ok(WfsPageCounts {
         matched,
         members,
@@ -1290,6 +1362,8 @@ fn descriptor(service: &ServiceFacts<'_>, c: CollectionFacts) -> DatasetDescript
         }
     };
     DatasetDescriptor {
+        natural_earth: None,
+        boundary: None,
         id: format!("{provider_id}.{product}"),
         provider_id: provider_id.into(),
         provider_name: match service.title {
@@ -1350,9 +1424,11 @@ fn descriptor(service: &ServiceFacts<'_>, c: CollectionFacts) -> DatasetDescript
         parts: None,
         part_index: Vec::new(),
         service: Some(ServiceEndpoint {
+            arcgis: None,
             kind: service.kind,
             service_url: service.url.into(),
             version: match service.kind {
+                ServiceKind::Arcgis => "REST".into(),
                 ServiceKind::OgcFeatures => "1.0".into(),
                 ServiceKind::Wfs => "2.0.0".into(),
                 ServiceKind::Stac => unreachable!("a STAC descriptor is made by describe_stac"),
@@ -1386,6 +1462,9 @@ pub fn describe_service(
     limits: &AcquisitionLimits,
     cancel: &AtomicBool,
 ) -> Result<ServiceDescription, SessionError> {
+    if arcgis::looks_like_layer(url) {
+        return arcgis::describe_url(url, limits, cancel);
+    }
     let (canonical, only) = service_target(url)?;
     // A pasted WMS/WMTS GetCapabilities URL (#348) keeps its kind and
     // version, which the canonical URL drops.
@@ -1436,16 +1515,15 @@ pub(crate) fn describe_imagery_with(
     today: &str,
     fetch: &mut Fetch<'_>,
 ) -> Result<ServiceDescription, SessionError> {
-    crate::catalog_imagery::describe_imagery(canonical, kind, version, None, today, fetch).map_err(
-        |fault| match fault {
+    crate::catalog_imagery::describe_imagery(canonical, kind, version, None, today, fetch, None)
+        .map_err(|fault| match fault {
             ServiceFault::Malformed { location, what } => invalid(
                 "/url",
                 "unsupported",
                 format!("{location} is not a {} 1.x service: {what}", kind.title()),
             ),
             other => other.into_describe_error(),
-        },
-    )
+        })
 }
 
 /// [`describe_service`] with the requests made by `fetch` and the date
@@ -1456,12 +1534,27 @@ pub(crate) fn describe_with(
     today: &str,
     fetch: &mut Fetch<'_>,
 ) -> Result<ServiceDescription, SessionError> {
+    describe_indexed(canonical, only, today, fetch, None)
+}
+
+fn describe_indexed(
+    canonical: &str,
+    only: Option<&str>,
+    today: &str,
+    fetch: &mut Fetch<'_>,
+    index: Option<&mut intake::Index>,
+) -> Result<ServiceDescription, SessionError> {
     // OGC API Features answers its landing page with JSON links.
     let landing = match fetch_json(fetch, &ogc_url(canonical, ""), CAPABILITIES_LIMIT) {
         // A STAC API landing page or static catalog (#347).
         Ok((object, response, at)) if crate::stac::is_stac_landing(&object) => {
             let description = crate::stac::describe_stac_from(
-                canonical, only, today, fetch, object, &response, &at,
+                canonical,
+                only,
+                today,
+                fetch,
+                (object, &response, &at),
+                index,
             )
             .map_err(ServiceFault::into_describe_error)?;
             if let Some(name) = only
@@ -1482,13 +1575,19 @@ pub(crate) fn describe_with(
         Ok(_) => None,
         Err(ServiceFault::SignIn) => return Err(invalid("/url", "auth_required", SIGN_IN)),
         Err(ServiceFault::Session(SessionError::Cancelled)) => return Err(SessionError::Cancelled),
+        Err(ServiceFault::Session(error)) if index.is_some() => return Err(error),
         Err(_) => None,
     };
     let result = match landing {
-        Some((object, response, at)) => {
-            describe_ogc(canonical, only, today, fetch, object, &response, &at)
-        }
-        None => describe_wfs(canonical, only, today, fetch),
+        Some((object, response, at)) => describe_ogc(
+            canonical,
+            only,
+            today,
+            fetch,
+            (object, &response, &at),
+            index,
+        ),
+        None => describe_wfs(canonical, only, today, fetch, index),
     };
     let description = result.map_err(ServiceFault::into_describe_error)?;
     if let Some(name) = only
@@ -1509,17 +1608,24 @@ fn describe_ogc(
     only: Option<&str>,
     today: &str,
     fetch: &mut Fetch<'_>,
-    landing: serde_json::Map<String, serde_json::Value>,
-    landing_response: &HttpResponse,
-    landing_url: &str,
+    (landing, landing_response, landing_url): (
+        serde_json::Map<String, serde_json::Value>,
+        &HttpResponse,
+        &str,
+    ),
+    mut index: Option<&mut intake::Index>,
 ) -> Result<ServiceDescription, ServiceFault> {
     let capabilities = document_asset(landing_url, landing_response);
     let (conformance, _, _) =
         fetch_json(fetch, &ogc_url(base, "/conformance"), CAPABILITIES_LIMIT)?;
     let classes = ogc_conformance(&conformance);
     ogc_conformance_check(&classes).map_err(ServiceFault::Unsupported)?;
-    let (collections, _, _) =
-        fetch_json(fetch, &ogc_url(base, "/collections"), CAPABILITIES_LIMIT)?;
+    let collections = match index.as_deref_mut() {
+        Some(list) => intake::collections(base, fetch, list)?,
+        None => ogc_collections(
+            &fetch_json(fetch, &ogc_url(base, "/collections"), CAPABILITIES_LIMIT)?.0,
+        ),
+    };
     let title = landing
         .get("title")
         .and_then(|t| t.as_str())
@@ -1536,10 +1642,23 @@ fn describe_ogc(
     };
     let mut datasets = Vec::new();
     let mut unsupported = Vec::new();
-    let listed = ogc_collections(&collections)
+    let listed = collections
         .into_iter()
         .filter(|c| only.is_none_or(|name| c.id == name));
     for (i, c) in listed.enumerate() {
+        if only.is_none()
+            && let Some(list) = index.as_deref_mut()
+        {
+            if c.item_type.as_deref().is_some_and(|kind| kind != "feature") {
+                unsupported.push(UnsupportedCollection {
+                    name: c.id,
+                    reason: "Not a feature collection.".into(),
+                });
+            } else {
+                list.list(c.id, c.title);
+            }
+            continue;
+        }
         if i >= MAX_COLLECTIONS {
             unsupported.push(UnsupportedCollection {
                 name: c.id,
@@ -1640,6 +1759,7 @@ fn describe_wfs(
     only: Option<&str>,
     today: &str,
     fetch: &mut Fetch<'_>,
+    mut index: Option<&mut intake::Index>,
 ) -> Result<ServiceDescription, ServiceFault> {
     let url = wfs_capabilities_url(base);
     let response = fetch(&url, CAPABILITIES_LIMIT)?;
@@ -1682,6 +1802,16 @@ fn describe_wfs(
         };
         if let Some(notice) = caps.fee_notice {
             unsupported.push(skip(notice.into()));
+            continue;
+        }
+        if only.is_none()
+            && let Some(list) = index.as_deref_mut()
+        {
+            if format.is_none() || !gml_ok {
+                unsupported.push(skip("No supported feature format.".into()));
+            } else {
+                list.list(ft.name.clone(), ft.title.clone());
+            }
             continue;
         }
         if i >= MAX_COLLECTIONS {
@@ -1995,6 +2125,7 @@ impl Session {
                 },
             ),
         };
+        crate::outdoors::retain_credit(&mut updated);
         updated.attribution_required = true;
         let replacement = updated.clone();
         self.replace_service_descriptors(|_, existing| {
@@ -2014,7 +2145,7 @@ impl Session {
 
     /// Rebuild the catalog with each service kind's descriptors as `edit`
     /// gives them from the current ones.
-    fn replace_service_descriptors(
+    pub(crate) fn replace_service_descriptors(
         &mut self,
         mut edit: impl FnMut(ServiceKind, &[DatasetDescriptor]) -> Vec<DatasetDescriptor>,
     ) -> Result<(), SessionError> {
