@@ -237,6 +237,10 @@ pub(super) fn frame_group(
                         &vp,
                         scene.labels,
                         scene.turn.as_ref(),
+                        scene
+                            .required_names
+                            .map(|(_, names)| names)
+                            .unwrap_or_default(),
                         &mut |_| None,
                     )
                 }),
