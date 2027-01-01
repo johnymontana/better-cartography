@@ -1441,18 +1441,23 @@ struct Journey {
         }
         try await Task.sleep(for: .milliseconds(700))
         try capture(savedWindow, "catalog-library")
-        if savedWindow.backingScaleFactor > 1 {
-            // The physical SVG defaults to the drawable's pixel dimensions.
-            // Keep the two Final surfaces and the export worker in the shared
-            // budget with both panels docked at the supported minimum height.
-            var frame = libraryFrame
-            frame.size = NSSize(width: MapShellLayout.inspectorCollapseWidth,
-                                height: MapShellLayout.minimumWindowHeight)
-            savedWindow.setFrame(frame, display: true)
-        } else {
-            savedWindow.setFrame(libraryFrame, display: true)
+        // The default physical SVG follows the drawable in pixels. On Retina
+        // dock the table as well as the two side panels so both Final surfaces
+        // and the export worker fit the shared terrain budget.
+        let dockTable = savedWindow.backingScaleFactor > 1
+        var mapFrame = libraryFrame
+        if dockTable {
+            mapFrame.size = NSSize(width: MapShellLayout.inspectorCollapseWidth,
+                                   height: MapShellLayout.minimumWindowHeight)
         }
+        savedWindow.setFrame(mapFrame, display: true)
         savedController.showMap()
+        func toggleTable(expect visible: Bool) throws {
+            guard case .attributeTable(let actual)? = savedController.performNativeViewAction("host.view.toggle_attribute_table"),
+                  actual == visible else { throw Failure("Could not toggle the reopened map’s attribute table") }
+            savedWindow.contentView?.layoutSubtreeIfNeeded()
+        }
+        if dockTable { try toggleTable(expect: true) }
         // The library resize schedules a new terrain preview. Wait for that
         // final frame at the export viewport size before allocating the export tiles.
         try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
@@ -1461,6 +1466,7 @@ struct Journey {
         try await export(reopened)
         try log("Verified PNG and SVG exports.")
         try await wait("Dismiss the export sheet") { reopened.windowForSheet?.attachedSheet == nil }
+        if dockTable { try toggleTable(expect: false) }
         try await reviewBrief(reopened)
         try await inspectReopenedFirms()
         try await inspectRegionalImport()
