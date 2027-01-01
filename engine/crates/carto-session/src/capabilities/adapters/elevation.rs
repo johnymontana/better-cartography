@@ -40,6 +40,8 @@ fn query(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         search.excluded.len(),
         if search.stored {
             "the selection is the dataset's release now; preview the plan".to_string()
+        } else if search.dataset_id == carto_catalog::SEAMLESS_1M {
+            carto_catalog::S1M_ALTERNATIVES.into()
         } else if search.coarser_alternative.is_some() {
             format!(
                 "{} survey choices. Ask for a project and UTM zone, then preview. Coarser coverage requires a separate search for usgs.3dep-13as.",
@@ -182,6 +184,47 @@ mod tests {
             text.contains(fx::PROJECT) && text.contains(fx::OTHER) && text.contains("NAVD88"),
             "{text}"
         );
+        assert!(s.list_layers().is_empty());
+    }
+
+    #[test]
+    fn s1m_footprints_require_approval_and_strip_urls() {
+        use crate::tnm::tests::{route, session_at};
+        use carto_testkit::catalog::{
+            server::{FaultServer, Resource},
+            usgs_seamless as fx,
+        };
+        let server = FaultServer::start();
+        let path = route(&server, "3dep-s1m", fx::AREA, 0);
+        fx::serve(&server, &path, true);
+        let page =
+            fx::json(&server, "products.json").replace(".tif", ".tif?token=never-in-history");
+        server.set_resource(
+            &path,
+            Resource::new(page.into_bytes(), r#""tnm""#, "application/json"),
+        );
+        let mut s = session_at(&server, fx::AREA);
+        let request =
+            InvokeRequest::new(QUERY, json!({"dataset_id":fx::DATASET,"area":"map_extent"}));
+        assert!(matches!(
+            s.invoke(request.clone()),
+            Outcome::NeedsApproval { .. }
+        ));
+        assert!(server.requests().is_empty());
+        let outcome = crate::capabilities::conformance::invoke_approved(&mut s, request);
+        let text = outcome.to_json();
+        assert!(!text.contains("never-in-history"));
+        for label in [
+            "seamless_evidence",
+            "survey (lidar)",
+            "blend",
+            "coarser backfill",
+            "interpolated fill",
+            "unknown",
+            "EPSG:6350",
+        ] {
+            assert!(text.contains(label), "{text}");
+        }
         assert!(s.list_layers().is_empty());
     }
 }

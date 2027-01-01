@@ -716,6 +716,9 @@ fn stac_session_search_is_kept_and_pins_scenes_for_the_plan() {
             credential: carto_catalog::CredentialRef::None,
             zoom: None,
             service_options: Some(carto_catalog::ServiceOptions {
+                water: None,
+                survey: None,
+                overture: None,
                 imagery: Some(carto_catalog::ImageryRequest {
                     scenes: vec!["s2-32632".into()],
                     ..Default::default()
@@ -800,17 +803,25 @@ fn bundled_sentinel_2_is_found_offline_and_nothing_is_sent() {
             offset: 0,
         })
         .unwrap();
-    let hit = &page.hits[0];
-    assert_eq!(hit.dataset_id, BUNDLED_SENTINEL_2);
-    assert_eq!(hit.licence_status, LicenceStatus::Known);
+    // Collection 1 leads while the original collection stays selectable.
     assert_eq!(
-        hit.licence_name.as_deref(),
-        Some("Copernicus Sentinel data terms")
+        page.hits
+            .iter()
+            .map(|hit| hit.dataset_id.as_str())
+            .collect::<Vec<_>>(),
+        [carto_catalog::SENTINEL_C1_DATASET, BUNDLED_SENTINEL_2]
     );
-    assert_eq!(
-        hit.estimates.features.reason.as_deref(),
-        Some(carto_catalog::UNTIL_SCENES_CHOSEN)
-    );
+    for hit in &page.hits {
+        assert_eq!(hit.licence_status, LicenceStatus::Known);
+        assert_eq!(
+            hit.licence_name.as_deref(),
+            Some("Copernicus Sentinel data terms")
+        );
+        assert_eq!(
+            hit.estimates.features.reason.as_deref(),
+            Some(carto_catalog::UNTIL_SCENES_CHOSEN)
+        );
+    }
     let d = s.catalog_describe(BUNDLED_SENTINEL_2).unwrap();
     assert_eq!(d.service.as_ref().unwrap().kind, ServiceKind::Stac);
     let plan = s
@@ -903,6 +914,9 @@ fn bundled_sentinel_2_searches_scenes_without_a_describe() {
     };
     assert!(!s.catalog_plan(request.clone()).unwrap().acquirable);
     request.service_options = Some(carto_catalog::ServiceOptions {
+        water: None,
+        survey: None,
+        overture: None,
         imagery: Some(carto_catalog::ImageryRequest {
             scenes: vec!["S2B_32UNA_20260801_0_L2A".into()],
             ..carto_catalog::ImageryRequest::default()

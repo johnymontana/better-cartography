@@ -16,6 +16,21 @@ fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     // The area arguments of catalog.acquisition.preview (#778), refused at
     // the same argument paths; last, so every argument is read first.
     let area = plan_area_kind(a, area)?;
+    if let crate::AreaKind::SelectedPolygon { feature } = &area
+        && crate::catalog_proposal::district_outlines(&text)
+        && (!s.stale_selection().is_empty()
+            || !s.host_context().is_some_and(|context| {
+                context.revision == s.revision()
+                    && matches!(context.selected_feature_ids.as_slice(), [(layer, id)]
+                    if *id == feature.feature_id && layer == &feature.layer_id)
+            }))
+    {
+        return Err(SessionError::Validation(vec![crate::ValidationProblem {
+            path: "/feature".into(),
+            code: "stale".into(),
+            message: "Select one current district polygon and ask again.".into(),
+        }]));
+    }
     let proposal = s
         .catalog_propose(ProposalRequest {
             filters,
@@ -46,6 +61,24 @@ fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         summary.push_str(&format!(". {}", comparison.explanation()));
     }
     for candidate in &proposal.candidates {
+        if let Some(usage) = &candidate.service_use {
+            summary.push_str(&format!("; {}: {usage}", candidate.dataset_id));
+        }
+        if let Some(text) = candidate.review_text() {
+            summary.push_str(". ");
+            summary.push_str(text);
+        }
+        if candidate
+            .plan_request
+            .service_options
+            .as_ref()
+            .is_some_and(|o| o.overture.is_some())
+        {
+            summary.push_str(&format!(
+                ". {}. {}",
+                candidate.release_id, candidate.summary
+            ));
+        }
         if let Some(review) = &candidate.release_review {
             summary.push_str(". ");
             summary.push_str(&review.message);
@@ -87,6 +120,301 @@ mod tests {
 
     const GET: &str = "catalog.proposal.get";
     const TEXT: &str = "Get trails and huts for this valley";
+
+    #[test]
+    fn gbopen_commercial_and_restricted_goals_are_offline_and_redacted() {
+        let mut s = Session::new("Boundary comparison");
+        let before = s.revision();
+        for text in [
+            "US state boundaries for a commercial map",
+            "Download and package GADM",
+        ] {
+            let outcome = s.invoke(InvokeRequest::new(
+                GET,
+                json!({"text":text, "area":"map_extent"}),
+            ));
+            let Outcome::Success { result, .. } = &outcome else {
+                panic!("{}", outcome.to_json())
+            };
+            let choices = result["candidates"].as_array().unwrap();
+            assert_eq!(choices.len(), 2);
+            for entry in choices {
+                if entry["dataset_id"] == carto_catalog::boundary::GADM {
+                    assert_eq!(entry["acquirable"], false);
+                    assert!(entry["blockers"].to_string().contains("permission"));
+                } else {
+                    assert_eq!(entry["acquirable"], true);
+                    assert_eq!(entry["boundary"]["year"], 2018);
+                    assert_eq!(entry["boundary"]["level"], "ADM1");
+                    assert_eq!(entry["boundary"]["viewpoint"], "census");
+                    assert!(
+                        entry["attribution"]
+                            .as_str()
+                            .unwrap()
+                            .contains("geoBoundaries")
+                    );
+                }
+            }
+            assert_eq!(
+                choices[0]["dataset_id"],
+                if text.contains("GADM") {
+                    carto_catalog::boundary::GADM
+                } else {
+                    carto_catalog::boundary::FULL
+                }
+            );
+            assert!(serde_json::to_vec(result).unwrap().len() < 8192);
+        }
+        for text in [
+            "GADM https://example.test/?token=UNSAFE",
+            "Get gbOpen USA ADM2",
+            "Get gbOpen Canada ADM1",
+        ] {
+            let outcome = s.invoke(InvokeRequest::new(
+                GET,
+                json!({"text":text, "area":"map_extent"}),
+            ));
+            assert!(matches!(outcome, Outcome::ValidationError { .. }));
+            assert!(!outcome.to_json().contains("UNSAFE"));
+        }
+        assert_eq!(rule_for(find(GET).unwrap()), Rule::Allow);
+        assert!(matches!(
+            rule_for(find("catalog.acquisition.run").unwrap()),
+            Rule::Approve {
+                reason_code: "policy.download"
+            }
+        ));
+        assert_eq!(s.revision(), before);
+    }
+
+    #[test]
+    fn hydrosheds_proposal_is_offline_bounded_and_reports_unknown_links() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("Water");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(-110.85, 43.65, -110.70, 43.8))
+            .unwrap();
+        s.take_change_events();
+        let text = "rivers and lakes in this watershed";
+        let proposal = |s: &Session, text: &str| {
+            s.catalog_propose(ProposalRequest {
+                filters: Default::default(),
+                text: text.into(),
+                area: AreaKind::MapExtent,
+                dataset_ids: vec![],
+            })
+        };
+        let p = proposal(&s, text).unwrap();
+        let ids: Vec<_> = p.candidates.iter().map(|c| c.dataset_id.as_str()).collect();
+        assert_eq!(ids, ["hydrosheds.rivers-na", "hydrosheds.lakes"]);
+        assert!(p.candidates.iter().all(|c| c.acquirable
+            && c.summary.contains("unknown")
+            && c.attribution.as_ref().unwrap().contains("doi:")));
+        assert!(p.candidates[0].summary.contains("external"));
+        let encoded = serde_json::to_string(&p).unwrap();
+        assert!(
+            encoded.len() < 8192 && !encoded.contains("/Users/") && !encoded.contains("Bearer")
+        );
+        assert_eq!(rule_for(find(GET).unwrap()), Rule::Allow);
+        assert_inspect_matches(
+            &mut s,
+            GET,
+            json!({"text":text,"area":"map_extent"}),
+            result_json(&p).unwrap(),
+        );
+        let global = proposal(&s, "Get global HydroSHEDS lakes").unwrap();
+        assert!(global.natural_earth.is_none());
+        assert_eq!(global.candidates[0].dataset_id, "hydrosheds.lakes");
+        let trails =
+            proposal(&s, r#"Get trails for the valley named "watershed streams""#).unwrap();
+        assert!(
+            trails
+                .candidates
+                .iter()
+                .any(|c| c.matched.iter().any(|m| m.term == "trails"))
+        );
+        let small = proposal(&s, "Get small streams and ponds").unwrap();
+        assert!(small.candidates[0].summary.contains("0.1 m³/s"));
+        assert!(small.candidates[1].summary.contains("10 ha"));
+        let filtered = |filters| {
+            s.catalog_propose(
+                serde_json::from_value(json!({
+                    "text": text, "area":{"kind":"map_extent"}, "filters":filters
+                }))
+                .unwrap(),
+            )
+            .unwrap()
+        };
+        let lakes = filtered(json!({"dataset_ids": ["hydrosheds.lakes"]}));
+        assert_eq!(lakes.candidates.len(), 1);
+        assert_eq!(lakes.candidates[0].dataset_id, "hydrosheds.lakes");
+        // The two regional matches are supported. A blocked-only filter
+        // must not substitute a blocked archive from another continent.
+        let blocked = filtered(json!({"availability":"blocked"}));
+        assert!(blocked.candidates.is_empty());
+        assert!(s.job_list().is_empty());
+    }
+
+    #[test]
+    fn overture_district_proposal_requires_one_current_feature() {
+        use super::super::host::tests::context;
+        let mut s = Session::new("Selected polygon");
+        let data: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../../testdata/overture-district.json"
+        ))
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("district.geojson");
+        std::fs::write(&path, data["district"].to_string()).unwrap();
+        s.import_vector(&path, None).unwrap();
+        let layer = s.list_layers()[0].id.clone();
+        let before = s.job_list().len();
+        let args = json!({"text":"Get building outlines for this district","area":"selected_polygon",
+            "feature":{"layer_id":layer,"feature_id":0}});
+        let _offline = carto_data::http::NetworkDenied::enter();
+        assert!(matches!(
+            s.invoke(InvokeRequest::new(GET, args.clone())),
+            Outcome::ValidationError { .. }
+        ));
+        s.set_host_context(context(&s, &[&layer], &[(&layer, 0)], &[]))
+            .unwrap();
+        let Outcome::Success {
+            summary, result, ..
+        } = s.invoke(InvokeRequest::new(GET, args))
+        else {
+            panic!("selected polygon request refused")
+        };
+        assert_eq!(
+            result["candidates"][0]["plan_request"]["service_options"]["overture"],
+            json!({"fields":["id", "geometry"], "split":true})
+        );
+        assert!(summary.contains("256 MiB") && !summary.contains("https://"));
+        assert_eq!(s.job_list().len(), before);
+    }
+
+    #[test]
+    fn opentopography_proposal_discloses_blockers_without_substitution() {
+        let mut s = Session::new("Eligibility");
+        let text = "get a 1 m DEM via OpenTopography";
+        let request = ProposalRequest {
+            filters: Default::default(),
+            text: text.into(),
+            area: AreaKind::MapExtent,
+            dataset_ids: vec![],
+        };
+        let direct = s.catalog_propose(request.clone()).unwrap();
+        assert_eq!(direct.candidates.len(), 1);
+        let c = &direct.candidates[0];
+        assert!(!c.acquirable);
+        assert_eq!(c.dataset_id, "opentopography.usgs-1m");
+        for hint in [
+            "Enterprise",
+            "250 km²",
+            "quota",
+            "Separate option",
+            "USGS direct",
+        ] {
+            assert!(c.summary.contains(hint), "{hint}");
+        }
+        assert_inspect_matches(
+            &mut s,
+            GET,
+            json!({"text":text,"area":"map_extent"}),
+            result_json(&direct).unwrap(),
+        );
+        for text in [
+            "Add data: 1m DEM via OpenTopography",
+            "Find a 1 m DEM via Open Topography",
+            "Review OpenTopography terrain limits",
+            "Find OpenTopography quota",
+        ] {
+            let p = s
+                .catalog_propose(ProposalRequest {
+                    text: text.into(),
+                    ..request.clone()
+                })
+                .unwrap();
+            assert_eq!(p.text, text);
+            assert_eq!(p.candidates.len(), 1);
+            assert_eq!(p.candidates[0].dataset_id, c.dataset_id);
+            assert!(!p.candidates[0].acquirable);
+        }
+        for bad in [
+            ProposalRequest {
+                text: "Add data: 1m DEM via OpenTopography https://hidden-secret".into(),
+                ..request.clone()
+            },
+            ProposalRequest {
+                text: "Add data: 1m DEM via OpenTopography: hidden-secret".into(),
+                ..request.clone()
+            },
+            ProposalRequest {
+                dataset_ids: vec!["usgs.3dep-1m".into()],
+                ..request.clone()
+            },
+            ProposalRequest {
+                text: "Get a 1 m DEM via “OpenTopography” API_Key=hidden-secret".into(),
+                ..request.clone()
+            },
+            ProposalRequest {
+                text: format!("{text} API_Key=hidden-secret"),
+                ..request.clone()
+            },
+            ProposalRequest {
+                text: "Get a 30 m DEM via OpenTopography".into(),
+                ..request
+            },
+        ] {
+            let error = s.catalog_propose(bad).unwrap_err().to_string();
+            assert!(!error.contains("hidden-secret"));
+        }
+        assert!(s.job_list().is_empty() && s.list_layers().is_empty());
+    }
+
+    #[test]
+    fn swiss_proposal_is_offline_and_does_not_echo_pasted_keys() {
+        let mut s = Session::new("Swiss terrain");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(carto_catalog::swiss::ALPS.to_bbox())
+            .unwrap();
+        // Drain setup events before checking that the inspection emits none.
+        s.take_change_events();
+        let denied = carto_data::http::NetworkDenied::enter();
+        let text = "half-metre Alpine terrain";
+        let proposal = s
+            .catalog_propose(ProposalRequest {
+                text: text.into(),
+                area: AreaKind::MapExtent,
+                filters: Default::default(),
+                dataset_ids: vec![],
+            })
+            .unwrap();
+        assert_eq!(proposal.candidates[0].dataset_id, carto_catalog::swiss::ID);
+        assert_inspect_matches(
+            &mut s,
+            GET,
+            json!({"text":text,"area":"map_extent"}),
+            result_json(&proposal).unwrap(),
+        );
+        let bad = s.invoke(InvokeRequest::new(
+            GET,
+            json!({"text":"SwissALTI3D ?key=private-value","area":"map_extent"}),
+        ));
+        assert!(matches!(&bad, Outcome::ValidationError { .. }));
+        assert!(!bad.to_json().contains("private-value"));
+        for (id, args) in [
+            ("catalog.swiss.preview", json!({})),
+            (
+                "catalog.swiss.query",
+                json!({"request":proposal.candidates[0].plan_request}),
+            ),
+        ] {
+            assert!(matches!(s.invoke(InvokeRequest::new(id, args)),
+                Outcome::Unavailable{ref state,..} if state == "host-only"));
+        }
+        assert!(s.job_list().is_empty());
+        drop(denied);
+    }
 
     #[test]
     fn catalog_proposal_get_matches_session() {

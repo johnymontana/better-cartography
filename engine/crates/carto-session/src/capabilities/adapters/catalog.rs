@@ -52,6 +52,11 @@ pub(super) fn area_kind(
 }
 
 fn unknown_dataset(id: &str) -> Reply {
+    let id = if crate::catalog_service::contains_firms_key(id) {
+        "[private location]"
+    } else {
+        id
+    };
     Reply::Outcome(Outcome::problem(
         "/dataset_id",
         "missing_target",
@@ -132,6 +137,64 @@ fn transfer(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(result_json(&status)?, summary.to_owned()))
 }
 
+fn acs(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let request = a
+        .json("request")
+        .and_then(|v| serde_json::from_value(v).ok())
+        .ok_or_else(|| {
+            a.refuse(
+                "request",
+                "format",
+                "Choose an ACS estimate and Census boundary without a key or data rows.".into(),
+            )
+        })?;
+    let status = s.catalog_acs_describe(request).map_err(|_| {
+        a.refuse(
+            "request",
+            "incompatible",
+            "Use a listed ACS estimate and compatible 2024 Census cartographic boundaries.".into(),
+        )
+    })?;
+    Ok(Reply::value(result_json(&status)?, status.next))
+}
+
+fn census(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let request = a
+        .json("request")
+        .and_then(|v| serde_json::from_value(v).ok())
+        .ok_or_else(|| {
+            a.refuse(
+                "request",
+                "format",
+                "Expected a Census level, vintage and product, plus optional table metadata."
+                    .into(),
+            )
+        })?;
+    let review = s.catalog_census_review(request)?;
+    Ok(Reply::value(result_json(&review)?, review.statistics))
+}
+
+fn osm(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let review = s.catalog_osm(a.opt("request")?.unwrap_or_default())?;
+    let summary = review.blocker.clone().unwrap_or_else(|| {
+        format!(
+            "OpenStreetMap · {} cached regions. Review the entire extract before Add.",
+            review.total_regions
+        )
+    });
+    Ok(Reply::value(result_json(&review)?, summary))
+}
+
+fn firms(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let dataset = a.str("dataset_id")?;
+    let layer = a.opt_str("layer_id")?;
+    let report = s.catalog_firms(&dataset, layer.as_deref())?;
+    Ok(Reply::value(
+        result_json(&report)?,
+        format!("FIRMS · {:?} · {}", report.freshness, report.warning),
+    ))
+}
+
 fn lookouts(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let layer_id = a.opt_str("layer_id")?;
     let inventory = s.catalog_lookout_inventory(layer_id.as_deref())?;
@@ -169,7 +232,15 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         ),
         None => None,
     };
-    let service_options = imagery_options(a)?;
+    let mut service_options = imagery_options(a)?;
+    if let Some(options) = a.opt::<carto_catalog::OvertureOptions>("overture")? {
+        service_options
+            .get_or_insert_with(Default::default)
+            .overture = Some(options);
+    }
+    if let Some(water) = a.opt("water")? {
+        service_options.get_or_insert_default().water = Some(water);
+    }
     // WMS/WMTS options (#348), as catalog.schema.json's OgcImageryRequest.
     let ogc_imagery: Option<carto_catalog::OgcImageryRequest> = a.opt("ogc_imagery")?;
     // Last, so that every argument is read before an area argument is refused.
@@ -275,6 +346,9 @@ fn imagery_options(
         },
     };
     Ok(Some(carto_catalog::ServiceOptions {
+        water: None,
+        survey: None,
+        overture: None,
         imagery: Some(carto_catalog::ImageryRequest {
             scenes: scenes.unwrap_or_default(),
             priority: match priority.as_deref() {
@@ -380,7 +454,17 @@ pub(super) fn run_refusal(error: SessionError) -> Result<Reply, SessionError> {
     Ok(Reply::Outcome(outcome))
 }
 
-/// `catalog.connection.list` (#338): profile names, never a secret.
+fn places(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let query = crate::PlaceQuery {
+        text: a.str("text")?,
+        offset: a.opt::<usize>("offset")?.unwrap_or_default(),
+        ..Default::default()
+    };
+    let page = s.catalog_place_store().query(&query)?.candidates();
+    let summary = format!("{} offline place matches. {}", page.total, page.guidance);
+    Ok(Reply::value(result_json(&page)?, summary))
+}
+
 fn library(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let scope = a.str("scope")?;
     let text = a.str("text")?;
@@ -415,10 +499,15 @@ fn connections(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError
 
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("catalog.library.query", library),
+    ("catalog.place.query", places),
     ("catalog.connection.list", connections),
     ("catalog.dataset.query", query),
     ("catalog.dataset.describe", describe),
     ("catalog.registry.get", registry),
+    ("catalog.acs.describe", acs),
+    ("catalog.census.describe", census),
+    ("catalog.osm.get", osm),
+    ("catalog.firms.describe", firms),
     ("catalog.lookout.describe", lookouts),
     ("catalog.terrain.get", terrain),
     ("catalog.transfer.get", transfer),
@@ -520,6 +609,74 @@ mod tests {
     const RUN: &str = "catalog.acquisition.run";
 
     #[test]
+    fn catalog_place_query_is_a_redacted_offline_inspection() {
+        use carto_testkit::catalog::gazetteer;
+        let dir = tempfile::tempdir().unwrap();
+        gazetteer::isolated(dir.path(), || {
+            let _offline = carto_data::http::NetworkDenied::enter();
+            let mut session = Session::new("Place names");
+            let store = session.catalog_place_store();
+            let inputs: Vec<crate::PlaceExtract> =
+                serde_json::from_value(gazetteer::extracts().into()).unwrap();
+            let page = store.prepare("empty", &inputs).unwrap();
+            store
+                .label(&page.version, "gnis:1001", Some("Private wording".into()))
+                .unwrap();
+            let op = "catalog.place.query";
+            let args = json!({"text":"Springfield","offset":0});
+            let query: crate::PlaceQuery = serde_json::from_value(args.clone()).unwrap();
+            let local = store.query(&query).unwrap();
+            let revision = session.revision();
+            let plan = session
+                .catalog_plan(PlanRequest {
+                    area_rule: Default::default(),
+                    dataset_id: "overture.places".into(),
+                    area: local.hits[0].review_area.clone(),
+                    clip: true,
+                    layer_name: None,
+                    credential: Default::default(),
+                    zoom: None,
+                    service_options: None,
+                    ogc_imagery: None,
+                })
+                .unwrap();
+            assert_eq!(plan.area.kind, local.hits[0].review_area);
+            assert!(
+                !serde_json::to_string(&plan)
+                    .unwrap()
+                    .contains("Private wording")
+            );
+            assert_eq!(session.revision(), revision);
+            let result = local.candidates();
+            assert_eq!(result.total, 2);
+            assert_eq!(result.candidates[0].source_id, "gnis:1001");
+            assert!(result.guidance.contains("Ask which"));
+            let direct = result_json(&result).unwrap();
+            assert!(!direct.to_string().contains("Private wording"));
+            assert_inspect_matches(&mut session, op, args.clone(), direct);
+            assert_reads_every_argument(&mut session, op, args);
+            assert_eq!(rule_for(find(op).unwrap()), Rule::Allow);
+            for (id, input) in [
+                ("catalog.place.set", json!({"version":page.version})),
+                (op, json!({"text":"name","path":"private.txt"})),
+                (op, json!({"text":"name","offset":-1})),
+            ] {
+                assert!(!matches!(
+                    session.invoke(InvokeRequest::new(id, input)),
+                    Outcome::Success { .. }
+                ));
+            }
+            assert_eq!(
+                session
+                    .catalog_lookout_inventory(None)
+                    .unwrap()
+                    .accepted_rows,
+                82
+            );
+        });
+    }
+
+    #[test]
     fn catalog_library_query_is_an_offline_inspection() {
         let _offline = carto_data::http::NetworkDenied::enter();
         let mut s = Session::new("Library");
@@ -564,6 +721,17 @@ mod tests {
             }
             other => panic!("{}", other.to_json()),
         }
+    }
+
+    #[test]
+    fn catalog_replay_qualification_is_host_only() {
+        let mut s = Session::new("Catalog");
+        let result = s.invoke(InvokeRequest::new(
+            "catalog.replay.run",
+            json!({"rows":1000}),
+        ));
+        assert!(matches!(result, Outcome::Unavailable { state, .. } if state == "host-only"));
+        assert!(s.job_list().is_empty());
     }
 
     #[test]
@@ -675,6 +843,154 @@ mod tests {
             InvokeRequest::new("catalog.transfer.retry", json!({})),
         );
         assert!(!matches!(refused, Outcome::Success { .. }));
+        assert!(s.job_list().is_empty());
+    }
+
+    #[test]
+    fn catalog_acs_inspection_refuses_secret_fields_and_never_fetches() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("ACS");
+        let id = "catalog.acs.describe";
+        let args =
+            json!({"request":{"boundary_id":"census.county-2024-20m","estimate":"B01003_001E"}});
+        let status = s
+            .catalog_acs_describe(serde_json::from_value(args["request"].clone()).unwrap())
+            .unwrap();
+        assert!(!status.connected && status.join.is_none());
+        assert_inspect_matches(&mut s, id, args.clone(), result_json(&status).unwrap());
+        assert_reads_every_argument(&mut s, id, args.clone());
+        assert_eq!(rule_for(find(id).unwrap()), Rule::Allow);
+        for field in ["key", "secretfield", "private/token~name"] {
+            let mut invalid = args.clone();
+            invalid["request"][field] = json!("secret-token");
+            let refused = s.invoke(InvokeRequest::new(id, invalid));
+            let text = refused.to_json();
+            assert!(!text.contains("secret-token"));
+            assert!(!text.contains("secretfield") && !text.contains("private"));
+            assert_eq!(
+                problem(refused),
+                ("/request".into(), "unknown_field".into())
+            );
+        }
+        for action in ["catalog.acs.preview", "catalog.acs.apply"] {
+            assert!(matches!(
+                s.invoke(InvokeRequest::new(action, json!({}))),
+                Outcome::Unavailable { ref state, .. } if state == "host-only"
+            ));
+        }
+        assert!(s.job_list().is_empty() && s.list_layers().is_empty());
+    }
+
+    #[test]
+    fn catalog_census_describe_is_offline_and_rejects_a_vintage_mismatch() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("Census");
+        let id = "catalog.census.describe";
+        let mut args = json!({"request":{"level":"county","vintage":2025,"product":"20m"}});
+        let review = s
+            .catalog_census_review(serde_json::from_value(args["request"].clone()).unwrap())
+            .unwrap();
+        assert_inspect_matches(&mut s, id, args.clone(), result_json(&review).unwrap());
+        assert_reads_every_argument(&mut s, id, args.clone());
+        assert_eq!(rule_for(find(id).unwrap()), Rule::Allow);
+        args["request"]["table"] =
+            json!({"level":"county","vintage":2024,"geoid_text_width":5,"has_measure":true});
+        let refusal = s.invoke(InvokeRequest::new(id, args.clone()));
+        assert!(refusal.to_json().contains("GEOID vintage"));
+        assert_eq!(problem(refusal).0, "/request");
+        args["request"]["table"]["level"] = json!("https://invalid.example?secret=123");
+        assert!(
+            !s.invoke(InvokeRequest::new(id, args))
+                .to_json()
+                .contains("secret")
+        );
+        assert!(s.job_list().is_empty() && s.list_layers().is_empty());
+    }
+
+    #[test]
+    fn catalog_osm_is_metadata_only() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("PBF");
+        let request = json!({"region":"liechtenstein","budget_bytes":10});
+        let direct = s
+            .catalog_osm(serde_json::from_value(request.clone()).unwrap())
+            .unwrap();
+        assert!(direct.blocker.is_some());
+        let args = json!({"request":request});
+        assert_inspect_matches(
+            &mut s,
+            "catalog.osm.get",
+            args.clone(),
+            result_json(&direct).unwrap(),
+        );
+        assert_reads_every_argument(&mut s, "catalog.osm.get", args);
+        assert_eq!(rule_for(find("catalog.osm.get").unwrap()), Rule::Allow);
+        let refused = s.invoke(InvokeRequest::new(
+            "catalog.osm.get",
+            json!({"request":{"files":["/private/local.pbf"]}}),
+        ));
+        assert!(!matches!(refused, Outcome::Success { .. }));
+        let selection = s.invoke(InvokeRequest::new("catalog.osm.pick", json!({})));
+        assert!(matches!(selection, Outcome::Unavailable { state, .. } if state == "host-only"));
+        assert!(s.job_list().is_empty());
+    }
+
+    #[test]
+    fn firms_inspection_and_refusal_are_offline() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("FIRMS");
+        let id = carto_catalog::firms::TODAY;
+        assert_eq!(
+            rule_for(find("catalog.firms.describe").unwrap()),
+            Rule::Allow
+        );
+        assert_reads_every_argument(
+            &mut s,
+            "catalog.firms.describe",
+            json!({"dataset_id":id,"layer_id":"missing"}),
+        );
+        let result = s.invoke(InvokeRequest::new(
+            "catalog.firms.describe",
+            json!({"dataset_id":id}),
+        ));
+        assert!(matches!(result, Outcome::Success { .. }));
+        let private = format!(
+            "{}csv/never-echo/VIIRS_NOAA20_NRT/world/1",
+            carto_catalog::firms::ENDPOINT
+        );
+        for (op, args) in [
+            (
+                "catalog.firms.describe",
+                json!({"dataset_id":id,"layer_id":private}),
+            ),
+            (
+                "catalog.proposal.get",
+                json!({"text":format!("Show fires {private}"),"area":"map_extent"}),
+            ),
+            ("catalog.dataset.query", json!({"text":private})),
+            (
+                "catalog.dataset.query",
+                json!({"text":private.replace("/", "%252F")}),
+            ),
+            (
+                "catalog.dataset.query",
+                json!({"text":"MAP_KEY = never-echo"}),
+            ),
+            ("catalog.dataset.describe", json!({"dataset_id":private})),
+            (
+                "catalog.acquisition.preview",
+                json!({"dataset_id":id, "layer_name":private, "area":"map_extent"}),
+            ),
+        ] {
+            let result = s.invoke(InvokeRequest::new(op, args));
+            assert!(!result.is_ok());
+            assert!(!result.to_json().contains("never-echo"));
+        }
+        let denied = s.invoke(InvokeRequest::new(
+            "catalog.firms.describe",
+            json!({"dataset_id":"world"}),
+        ));
+        assert!(!matches!(denied, Outcome::Success { .. }));
         assert!(s.job_list().is_empty());
     }
 
@@ -1029,6 +1345,9 @@ mod tests {
                 credential: Default::default(),
                 zoom: None,
                 service_options: Some(carto_catalog::ServiceOptions {
+                    water: None,
+                    survey: None,
+                    overture: None,
                     imagery: Some(carto_catalog::ImageryRequest {
                         scenes: vec!["s2-32632".into(), "partial".into()],
                         priority: carto_catalog::ScenePriority::Newest,
@@ -1059,7 +1378,9 @@ mod tests {
                 "clip": true, "layer_name": "Imagery", "zoom": 1,
                 "scenes": ["s2-32632"], "priority": "newest", "max_cloud": 20.0,
                 "datetime": "2026-07-01T00:00:00Z/..", "max_scenes": 1, "stretch": "fixed",
-                "stretch_min": 0.0, "stretch_max": 0.3, "ogc_imagery": {},
+                "stretch_min": 0.0, "stretch_max": 0.3, "ogc_imagery": {}, "overture": {},
+                "water": {"station_ids": ["USGS-00000001"], "parameter_code": "00060",
+                    "start": "2024-05-01", "end": "2024-05-03"},
                 "bounds": {"west": 0, "south": 0, "east": 1, "north": 1}, "line": [[0, 0], [1, 1]],
                 "distance_m": 500.0, "feature": {"layer_id": "x", "feature_id": 0},
                 "area_rule": "intersect"}),
@@ -1116,6 +1437,44 @@ mod tests {
     }
 
     #[test]
+    fn water_preview_requires_confirmed_station_ids() {
+        let mut s = Session::new("Water");
+        let request = json!({"dataset_id":"usgs-water.continuous","area":"typed_bounds","bounds":{"west":-105.18,"south":40.05,"east":-105.17,"north":40.06},"water":{"station_ids":["USGS-00000001"],"parameter_code":"00060","start":"2024-05-01","end":"2024-05-03"}});
+        let result = s.invoke(InvokeRequest::new("catalog.acquisition.preview", request));
+        let Outcome::Success { result, .. } = result else {
+            panic!("water review failed")
+        };
+        assert_eq!(result["acquirable"], false);
+        assert_eq!(
+            result["water"]["collections"][20],
+            "coordinate-accuracy-codes"
+        );
+        assert!(s.job_list().is_empty() && s.list_layers().is_empty());
+    }
+
+    #[test]
+    fn overture_district_preview_matches_the_offline_plan_and_redacts_bad_fields() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../../testdata/overture-district.json"
+        ))
+        .unwrap();
+        let mut s = Session::new("District");
+        let request = &fixture["request"];
+        let direct = s
+            .catalog_plan(serde_json::from_value(request.clone()).unwrap())
+            .unwrap();
+        let id = "catalog.acquisition.preview";
+        let mut arguments = json!({"dataset_id":request["dataset_id"],"area":"typed_bounds",
+            "bounds":request["area"]["bounds"],"overture":request["service_options"]["overture"]});
+        assert_inspect_matches(&mut s, id, arguments.clone(), result_json(&direct).unwrap());
+        arguments["overture"]["fields"] = json!([fixture["invalid_field"]]);
+        let outcome = s.invoke(InvokeRequest::new(id, arguments));
+        assert!(!matches!(outcome, Outcome::Success { .. }));
+        assert!(!outcome.to_json().contains("not-a-field"));
+        assert!(s.job_list().is_empty());
+    }
+
+    #[test]
     fn catalog_acquisition_preview_matches_session_and_freezes_the_view() {
         let mut s = Session::new("Catalog");
         let view = Bbox::new(800_000.0, 5_700_000.0, 900_000.0, 5_800_000.0);
@@ -1156,7 +1515,7 @@ mod tests {
         // and catalog_acquisition_preview_passes_ogc_imagery cover their use).
         let tiled = json!({"dataset_id":"aws.terrain-tiles","area":"current_view","view_extent":view,"clip":false,"layer_name":"Relief","zoom":10,
             "scenes":["a"],"priority":"newest","max_cloud":10.0,"datetime":"2026-07-01T00:00:00Z/..",
-            "max_scenes":1,"stretch":"fixed","stretch_min":0.0,"stretch_max":0.3,"ogc_imagery":{},
+            "max_scenes":1,"stretch":"fixed","stretch_min":0.0,"stretch_max":0.3,"ogc_imagery":{},"overture":{},"water":{"station_ids":["USGS-00000001"],"parameter_code":"00060","start":"2024-05-01","end":"2024-05-03"},
             "bounds":{"west":0,"south":0,"east":1,"north":1},"line":[[0,0],[1,1]],"distance_m":500.0,
             "feature":{"layer_id":"x","feature_id":0},"area_rule":"clip"});
         assert_reads_every_argument(&mut s, "catalog.acquisition.preview", tiled);

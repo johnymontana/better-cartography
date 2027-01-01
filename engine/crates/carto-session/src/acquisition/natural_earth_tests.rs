@@ -566,6 +566,47 @@ fn natural_earth_prepare_offline_reuses_verified_file_and_names_corruption() {
     assert_eq!(server.requests_for(&route).len(), 2);
 }
 
+#[test]
+fn natural_earth_refresh_checks_the_pinned_edition_before_contact() {
+    const NAME: &str = "ne_110m_rivers_lake_centerlines";
+    let data = include_bytes!(
+        "../../../../../testdata/natural-earth-examples/ne_110m_rivers_lake_centerlines.geojson"
+    );
+    let server = FaultServer::start();
+    let (mut s, _dir) = session(&server, vec![]);
+    let cache = tempfile::tempdir().unwrap();
+    server.set_resource(
+        &format!("/{NAME}.geojson"),
+        Resource::new(data.to_vec(), ETAG, "application/geo+json"),
+    );
+    let added = s
+        .run_acquisition(
+            world_layer(&s, &format!("natural-earth.{NAME}")),
+            JobRequest::default(),
+            cached(cache.path()),
+        )
+        .unwrap()
+        .into_new()
+        .unwrap();
+    let id = &added.layer.id;
+    let _offline = carto_data::http::NetworkDenied::enter();
+    let info = s.refresh_review(id).unwrap();
+    assert!(info.can_compare && info.has_baseline);
+    let layer = s.project.layer_mut(id.parse().unwrap()).unwrap();
+    let Some(carto_core::LayerSource::Catalog { snapshot }) = &mut layer.source else {
+        panic!("missing source")
+    };
+    snapshot["resolved_assets"][0]["sha256"] = "0".repeat(64).into();
+    let before = s.project_json().unwrap();
+    let info = s.refresh_review(id).unwrap();
+    assert!(!info.can_compare && info.advice.contains("Natural Earth edition"));
+    let result = s.begin_refresh_preview(id, JobRequest::default(), cached(cache.path()));
+    assert!(
+        matches!(result, Err(SessionError::Validation(problems)) if problems.iter().any(|p| p.code == "conflict"))
+    );
+    assert_eq!(s.project_json().unwrap(), before);
+}
+
 /// Optional public files, always served on loopback. The default tests
 /// above need no public downloads or external network access.
 #[test]
@@ -576,6 +617,7 @@ fn natural_earth_50m_world_pack_once_then_airplane_mode() {
     let server = FaultServer::start();
     let cache = tempfile::tempdir().unwrap();
     let request = RecipePlanRequest {
+        choices: Default::default(),
         recipe_id: "natural-earth-50m-de-facto".into(),
         area: AreaKind::TypedBounds {
             bounds: carto_catalog::natural_earth::WORLD,
@@ -627,6 +669,7 @@ fn natural_earth_50m_world_pack_once_then_airplane_mode() {
                             refresh_id: String::new(),
                             edits: EditPolicy::KeepMine,
                             mapping: None,
+                            review: None,
                         },
                         JobRequest::default(),
                         cached(cache.path()),

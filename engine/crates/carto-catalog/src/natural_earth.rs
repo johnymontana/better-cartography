@@ -237,6 +237,8 @@ fn world_pack(id: String, scale: u16, policy: Option<BoundaryPolicy>) -> Basemap
     ]
     .into_iter()
     .map(|(role, label, source)| RecipeRole {
+        required: true,
+        alternatives: vec![],
         role: role.into(),
         title: label.into(),
         layer_name: label.into(),
@@ -246,6 +248,7 @@ fn world_pack(id: String, scale: u16, policy: Option<BoundaryPolicy>) -> Basemap
     })
     .collect();
     BasemapRecipe {
+        scale_denominator: Some(u32::from(scale) * 1_000_000),
         id,
         version: 1,
         title: title.clone(),
