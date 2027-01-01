@@ -6,6 +6,7 @@ use crate::{
     terrain_source::problem,
 };
 use carto_core::{
+    ArtKind,
     feature_override::SourcePath,
     measurement::{MeasurementMethod, MeasurementPolicy},
     scene_feature::{SceneHeight, SceneRole},
@@ -187,6 +188,12 @@ impl Session {
             policy: self.measurement_policy().policy,
             edges: targets.iter().map(|&id| (id, Vec::new())).collect(),
         };
+        // The settled page draws lettered placements on the native lattice
+        // and reduces it for other placements of the very same scene.
+        let lettering = matches!(
+            self.project.art(self.existing_art(art_id)?).map(|n| &n.kind),
+            Some(ArtKind::TerrainFrame { labels, .. }) if !labels.is_empty()
+        );
         Ok(self
             .capture_scene_surface(
                 &frame.scene_id,
@@ -194,7 +201,7 @@ impl Session {
                 expected_revision,
                 control,
                 request,
-                SurfaceTask::Routes,
+                SurfaceTask::Routes { lettering },
             )?
             .map(|surface| SceneRoutesSnapshot {
                 art_id: frame.art_id,

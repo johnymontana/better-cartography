@@ -215,7 +215,9 @@ enum SurfaceTask {
         focus: Option<SceneWindow>,
     },
     Compare,
-    Routes,
+    Routes {
+        lettering: bool,
+    },
     Labels,
     Page {
         lettering: bool,
@@ -385,6 +387,7 @@ impl Session {
             SurfaceTask::Plate
             | SurfaceTask::Labels
             | SurfaceTask::Preflight(_)
+            | SurfaceTask::Routes { lettering: true }
             | SurfaceTask::Page { lettering: true } => {
                 let native = native_window(grid, scene.crop)?;
                 if (2..=2048).contains(&native.width) && (2..=2048).contains(&native.height) {
@@ -536,7 +539,7 @@ impl Session {
                 "Compare terrain cameras",
                 true,
             ),
-            SurfaceTask::Routes => (
+            SurfaceTask::Routes { .. } => (
                 "art.terrain_frame.check_routes",
                 "Inspect terrain routes",
                 true,
