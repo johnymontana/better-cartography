@@ -9,6 +9,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 swift_platforms='s/^[[:space:]]*platforms:[[:space:]]*\[\.macOS("\([0-9.]*\)")\(,[[:space:]]*\.iOS("\1")\)\{0,1\}\].*/\1/p'
 CHECKS=(
   'app/project.yml|s/^[[:space:]]*MACOSX_DEPLOYMENT_TARGET:[[:space:]]*"\([0-9.]*\)".*/\1/p'
+  'deps/native/manifest.json|s/^[[:space:]]*"deployment_target":[[:space:]]*"\([0-9.]*\)".*/\1/p'
   'engine/.cargo/config.toml|s/^[[:space:]]*MACOSX_DEPLOYMENT_TARGET[[:space:]]*=[[:space:]]*"\([0-9.]*\)".*/\1/p|macOS'
   'engine/.cargo/config.toml|s/^[[:space:]]*IPHONEOS_DEPLOYMENT_TARGET[[:space:]]*=[[:space:]]*"\([0-9.]*\)".*/\1/p|iOS'
   "app/Packages/CartoEngine/Package.swift|$swift_platforms"
