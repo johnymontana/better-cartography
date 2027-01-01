@@ -20,6 +20,8 @@ pub const DATASET_ID_PATTERN: &str = r"^[a-z0-9-]+\.[a-z0-9_-]+$";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DatasetDescriptor {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boundary: Option<crate::boundary::BoundaryEdition>,
     /// `<provider_id>.<product>`, e.g. `overture.buildings`.
     #[schemars(regex(pattern = r"^[a-z0-9-]+\.[a-z0-9_-]+$"))]
     pub id: String,

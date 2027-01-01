@@ -1,0 +1,40 @@
+{
+  "features": [
+    {
+      "attributes": {
+        "x_nwcorner": 1510000,
+        "y_nwcorner": 450000,
+        "nwcorner": "n0450e1510",
+        "tile": "S1M_n0450e1510",
+        "production_date": "2026-08-21",
+        "spec": 0,
+        "tile_version": 1,
+        "current": 1,
+        "horiz_units": "Meters",
+        "vert_units": "Meters",
+        "horiz_crs_epsg": 6350,
+        "vert_crs_epsg": 5703,
+        "dataset_link": "{{base}}/StagedProducts/Elevation/S1M/n04e15/n0450e1510/S1M_n0450e1510_20260821.tif",
+        "spatial_metadata_link": "{{base}}/StagedProducts/Elevation/S1M/n04e15/n0450e1510/S1M_n0450e1510_20260821.gpkg"
+      }
+    },
+    {
+      "attributes": {
+        "x_nwcorner": 1520000,
+        "y_nwcorner": 450000,
+        "nwcorner": "n0450e1520",
+        "tile": "S1M_n0450e1520",
+        "production_date": "2026-08-21",
+        "spec": 0,
+        "tile_version": 1,
+        "current": 1,
+        "horiz_units": "Meters",
+        "vert_units": "Meters",
+        "horiz_crs_epsg": 6350,
+        "vert_crs_epsg": 5703,
+        "dataset_link": "{{base}}/StagedProducts/Elevation/S1M/n04e15/n0450e1520/S1M_n0450e1520_20260821.tif",
+        "spatial_metadata_link": "{{base}}/StagedProducts/Elevation/S1M/n04e15/n0450e1520/S1M_n0450e1520_20260821.gpkg"
+      }
+    }
+  ]
+}

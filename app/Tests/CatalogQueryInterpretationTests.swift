@@ -39,11 +39,12 @@ struct CatalogQueryInterpretationTests {
     nonisolated static let phrases: [Phrase] = [
         Phrase(text: "huts, viewpoints and water sources along the route",
                modelJSON: #"{"dataTerms":["places"],"categories":["huts","viewpoints","water"],"area":"route_corridor","placeName":null,"corridorM":500,"release":null}"#,
-               collection: .overture(product: "places"), keywordCollection: .suggested, categoryWords: "huts viewpoints water",
+               collection: .overture(product: "places"), categoryWords: "huts viewpoints water",
                areaTitle: "Map extent", release: nil, unresolved: true),
         Phrase(text: "rivers and lakes in the current view",
                modelJSON: #"{"dataTerms":["hydrography"],"categories":["rivers","lakes"],"area":"current_view","placeName":null,"corridorM":null,"release":null}"#,
-               collection: .naturalEarth, categoryWords: "rivers lakes", areaTitle: "Current view", release: nil, unresolved: false),
+               collection: .naturalEarth, keywordCollection: .suggested, categoryWords: "rivers lakes",
+               areaTitle: "Current view", release: nil, unresolved: false),
         Phrase(text: "elevation for this map",
                modelJSON: #"{"dataTerms":["elevation"],"categories":[],"area":"map_extent","placeName":null,"corridorM":null,"release":null}"#,
                collection: .elevation, categoryWords: "", areaTitle: "Map extent", release: nil, unresolved: false),
@@ -52,7 +53,8 @@ struct CatalogQueryInterpretationTests {
                collection: .overture(product: "buildings"), categoryWords: "footprints", areaTitle: "Map extent", release: nil, unresolved: false),
         Phrase(text: "roads and trails, latest release",
                modelJSON: #"{"dataTerms":["transportation"],"categories":["roads","trails"],"area":"none","placeName":null,"corridorM":null,"release":"latest"}"#,
-               collection: .overture(product: "transportation"), categoryWords: "roads trails", areaTitle: "Map extent",
+               collection: .overture(product: "transportation"), keywordCollection: .suggested,
+               categoryWords: "roads trails", areaTitle: "Map extent",
                release: "latest", unresolved: false),
     ]
 
@@ -111,6 +113,25 @@ struct CatalogQueryInterpretationTests {
         #expect(!model.visibleHits.isEmpty, "\(phrase.text)")
     }
 
+    @Test func hydrographyPublisherAloneDoesNotSupplyARiverOrLakeMatch() async throws {
+        let client = RecordingCatalogClient()
+        // A publisher-only match from USGS National Hydrography cannot
+        // supply an extra term to the global river and lake archives.
+        let words = ["hydrography", "rivers", "lakes"]
+        let page = await CatalogSearchModel.candidates(words: words.joined(separator: " "), client: client)
+        let groups = try #require(page?.collectionTerms)
+        #expect(groups["natural-earth"] == words)
+        #expect(groups["other"] == ["rivers", "lakes"])
+        #expect(CatalogSearchModel.resolveCollection(groups, named: ["hydrography"]) == .naturalEarth)
+
+        let broad = await CatalogSearchModel.candidates(words: "rivers lakes", client: client)
+        let tied = try #require(broad?.collectionTerms)
+        #expect(tied["natural-earth"] == ["rivers", "lakes"])
+        #expect(tied["other"] == ["rivers", "lakes"])
+        #expect(CatalogSearchModel.resolveCollection(tied, named: []) == .suggested)
+        #expect(CatalogSearchModel.resolveCollection(tied, named: ["natural earth"]) == .naturalEarth)
+    }
+
     @Test func keywordInterpreterIsDeterministic() {
         let route = CatalogKeywordInterpreter.interpret("huts, viewpoints and water sources along the route")
         #expect(route.dataTerms.isEmpty && route.categories == ["huts", "viewpoints", "water"])
@@ -126,6 +147,54 @@ struct CatalogQueryInterpretationTests {
         #expect(CatalogKeywordInterpreter.interpret("huts within 1.5 km of the route").area == .routeCorridor(distanceM: 1500))
         #expect(CatalogKeywordInterpreter.interpret("huts along the route 200m").area == .routeCorridor(distanceM: 200))
         #expect(CatalogKeywordInterpreter.interpret("Natural Earth rivers").dataTerms == ["natural earth"])
+    }
+
+    @Test func mixedKeywordsKeepTheFirstSubjectAcrossCollectionAndResultSearches() async throws {
+        let client = RecordingCatalogClient()
+        let (model, document) = model(client)
+        defer { document.close() }
+        model.submitQuery("Get trails and elevation here")
+        await model.settleInterpretation()
+        #expect(model.interpretation?.dataTerms == ["elevation"])
+        #expect(model.categoryWords == "trails here")
+        #expect(model.visibleHits.prefix(3).contains { $0.datasetId == "overture.transportation" })
+        let requests = try client.calls.compactMap { call -> String? in
+            guard case .search(let json) = call else {
+                Issue.record("Submission should only search offline")
+                return nil
+            }
+            return try CatalogJSON.decode(CatalogSearchRequest.self, from: json).text
+        }
+        #expect(requests.count >= 2)
+        #expect(requests.allSatisfy { $0 == "trails and elevation here" })
+
+        var chips = model.chips
+        chips[1].value = "rivers"
+        model.chips = chips
+        await model.settle()
+        #expect(model.searchTerms == ["elevation", "rivers"])
+        model.removeChip(.category)
+        await model.settle()
+        #expect(model.searchTerms == ["elevation"])
+
+        model.submitQuery("Get elevation and trails here")
+        await model.settleInterpretation()
+        #expect(model.searchTerms == ["elevation", "and", "trails", "here"])
+        model.removeChip(.data)
+        await model.settle()
+        #expect(model.searchTerms == ["trails here"])
+    }
+
+    @Test func orderedKeywordsKeepOnlyValidatedTermsAndNormalizedPhrases() {
+        let text = "rivers rivers and Natural Earth 1 metre DEM " + String(repeating: "x", count: 41)
+        let parsed = CatalogKeywordInterpreter.interpret(text)
+        #expect(parsed.dataTerms == ["natural earth", "dem"])
+        #expect(parsed.categories == ["rivers", "1m"])
+        #expect(parsed.keywordOrder == ["rivers", "and", "natural earth", "1m", "dem"])
+        let many = CatalogKeywordInterpreter.interpret(
+            "one two three four five six seven eight nine places buildings elevation divisions addresses poi dem")
+        #expect(many.keywordOrder.count == 14)
+        #expect(!many.keywordOrder.contains("nine") && !many.keywordOrder.contains("dem"))
     }
 
     // MARK: Validation
@@ -195,7 +264,11 @@ struct CatalogQueryInterpretationTests {
         #expect(model.interpretationState.isInterpreting)
         await model.settleInterpretation()
         #expect(!model.interpretationState.isInterpreting)
-        #expect(model.interpretation?.source == .keywords && model.collection == .overture(product: "transportation"))
+        // The regional OSM presets and Overture Transportation both match
+        // these words. A timeout supplies no explicit collection name.
+        #expect(model.interpretation?.source == .keywords && model.collection == .suggested)
+        #expect(model.visibleHits.contains { $0.datasetId == "overture.transportation" })
+        #expect(model.visibleHits.contains { $0.datasetId == "osm.liechtenstein-trails" })
         #expect(model.searchError == nil)
     }
 
@@ -253,6 +326,9 @@ struct CatalogQueryInterpretationTests {
         let client = RecordingCatalogClient()
         let (model, document) = model(client)
         defer { document.close() }
+        // Other providers also match both words. Keep the collection fixed to test category removal.
+        model.chooseCollection(.naturalEarth)
+        await model.settle()
         model.submitQuery("rivers and lakes in the current view")
         await model.settleInterpretation()
         #expect(model.collection == .naturalEarth && model.categoryWords == "rivers lakes")
@@ -283,7 +359,7 @@ struct CatalogQueryInterpretationTests {
         let client = RecordingCatalogClient()
         let (model, document) = model(client)
         defer { document.close() }
-        // Natural Earth matches "viewpoint" and "water" across its editions.
+        // Natural Earth still matches "viewpoint" after clearing the data chip.
         model.chooseCollection(.overture(product: "places"))
         await model.settle()
         model.submitQuery("huts, viewpoints and water sources along the route")
@@ -414,10 +490,27 @@ struct CatalogQueryInterpretationTests {
     @Test func composerRouteMatchesFindAndAddData() {
         let table: [(String, String?)] = [
             ("Find rivers", "rivers"),
+            ("Find editable trails here", nil),
+            ("Add data: editable trails", nil),
+            ("Find an OSM PBF within my budget", nil),
+            ("Find OpenStreetMap trails", "OpenStreetMap trails"),
+            ("Find “editable trails”", "“editable trails”"),
+            ("Find OpenTopography quota", nil),
+            ("Find 1 m DEM via OpenTopography", nil),
+            ("Add data: USGS 1m via Open Topography", nil),
+            ("Find OpenTopography", "OpenTopography"),
+            ("Find “OpenTopography quota”", "“OpenTopography quota”"),
+            ("Find Overture Buildings", "Overture Buildings"),
+            ("Find my saved Overture Buildings dataset", nil),
+            ("Get building outlines for this district", nil),
             ("Find my saved station collection", nil),
             ("Find my saved 1m DEM", nil),
             ("Find my paused 1 m survey", nil),
             ("Find 1m DEM", "1m DEM"),
+            ("Find my saved S1M", nil),
+            ("Find my paused S1M", nil),
+            ("Find S1M", "S1M"),
+            ("Find “my paused S1M”", "“my paused S1M”"),
             ("Find GEBCO source types", "GEBCO source types"),
             ("Find which depths here are measured", nil),
             ("Find “which depths here are measured”", "“which depths here are measured”"),
