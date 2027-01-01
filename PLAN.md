@@ -769,8 +769,11 @@ timeboxes, founder capacity and finite selection. Maintenance ([#423](https://gi
 migration extensions ([#424](https://github.com/johnymontana/better-cartography/issues/424)), original workflow packs/adjacent designers ([#425](https://github.com/johnymontana/better-cartography/issues/425)),
 permission-scoped local API/MCP ([#421](https://github.com/johnymontana/better-cartography/issues/421)), portable static web export ([#89](https://github.com/johnymontana/better-cartography/issues/89)), App Store
 feasibility ([#83](https://github.com/johnymontana/better-cartography/issues/83)), education validation ([#422](https://github.com/johnymontana/better-cartography/issues/422)), conditional 3D inspection ([#88](https://github.com/johnymontana/better-cartography/issues/88)),
-asynchronous revision-bound review ([#90](https://github.com/johnymontana/better-cartography/issues/90)), iPad discovery ([#86](https://github.com/johnymontana/better-cartography/issues/86)) and extension needs
-([#87](https://github.com/johnymontana/better-cartography/issues/87)) retain their bounds. [#84](https://github.com/johnymontana/better-cartography/issues/84)'s former deferred print scope is superseded by M5;
+asynchronous revision-bound review ([#90](https://github.com/johnymontana/better-cartography/issues/90)) and extension needs
+([#87](https://github.com/johnymontana/better-cartography/issues/87)) retain their bounds.
+[Milestone 22](https://github.com/johnymontana/better-cartography/milestone/22) superseded
+iPad discovery [#86](https://github.com/johnymontana/better-cartography/issues/86) on 2026-12-31 (§3.11).
+[#84](https://github.com/johnymontana/better-cartography/issues/84)'s former deferred print scope is superseded by M5;
 [#85](https://github.com/johnymontana/better-cartography/issues/85)'s bounded launch geographic-PDF subset is now owned by [#455](https://github.com/johnymontana/better-cartography/issues/455), while broader
 extensions remain candidates. Neither older backlog wording defers required launch
 work. Optional neural research remains a separate [milestone 10](https://github.com/johnymontana/better-cartography/milestone/10).
@@ -948,6 +951,10 @@ Original decisions remain in ADR history. The current approved interpretation is
 | 5 | Model distribution | Verified model downloads plus offline installation path, measured local profiles; no cloud fallback or universal zero-download assumption |
 | 6 | Neural dataset | Original in-house research direction retained as deferred optional work; no required M2/1.0 training or neural runtime |
 | 7 | Distribution | Direct notarized DMG/Sparkle first; standard Stripe commerce in M7; App Store subject to later feasibility, not a promised point release |
+
+**2026-12-31.** Rows 2, 3, 4 and 7 describe the Mac app.
+[ADR 0019](docs/adr/0019-iphone-reader-and-ipad-authoring.md) records the minimum OS,
+identifiers, licensing and distribution decisions for the Reader and iPad authoring apps.
 
 Later approved decisions include complete pre-launch CMYK/spot/PDF-X authoring,
 fully local collaborative agent v1 with stronger qualification, bounded format

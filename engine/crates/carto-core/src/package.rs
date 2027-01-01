@@ -203,6 +203,7 @@ const PROJECT_FIELDS: &[&str] = &[
     "pages",
     "parent_document_id",
     "revision",
+    "scenes",
     "schema_version",
     "swatches",
     "symbols",

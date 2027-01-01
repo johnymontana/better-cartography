@@ -7,7 +7,7 @@ extension MapWindowController {
     var hasMapCommandTarget: Bool {
         guard let window, window.attachedSheet == nil, let document = inspector?.document,
               !document.engine.documentLifecycleControl().isClosed() else { return false }
-        return studio.mode != .proof && !isCatalogVisible && !isProcessingVisible && !isLayoutVisible
+        return studio.mode != .proof && !isSceneVisible && !isCatalogVisible && !isProcessingVisible && !isLayoutVisible
     }
 
     var allowsCanvasInput: Bool {

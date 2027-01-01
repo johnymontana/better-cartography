@@ -63,6 +63,7 @@ This is the parity baseline at [43ad539b](https://github.com/johnymontana/better
 | View → Labels Tool | L on canvas | `toggleLabels` | Labels on current map | [D02](https://github.com/johnymontana/better-cartography/issues/1249) |
 | View → Edit Anchors Tool | A on canvas | `chooseAnchors` | Active map | [S06](https://github.com/johnymontana/better-cartography/issues/1226) |
 | View → Toggle Layers Sidebar | ⌃⌘L | `toggleLayersSidebar` | Layers dock or overlay | [W01](https://github.com/johnymontana/better-cartography/issues/1228) |
+| View → 3D Scenes | — | `toggleScenes` | Scene list and summary in Workbench | [S01](https://github.com/johnymontana/better-cartography/issues/1220) [#1269](https://github.com/johnymontana/better-cartography/issues/1269) |
 | View → Geoprocessing | — | `toggleProcessing` | Processing task | [C07](https://github.com/johnymontana/better-cartography/issues/1245) [C09](https://github.com/johnymontana/better-cartography/issues/1247) |
 | View → Catalog | ⇧⌘D | `toggleCatalog` | Catalog task | [C02](https://github.com/johnymontana/better-cartography/issues/1240) |
 | View → Layout | ⇧⌘L | `toggleLayout` | Map and page editor switching | [L01](https://github.com/johnymontana/better-cartography/issues/1254) |
