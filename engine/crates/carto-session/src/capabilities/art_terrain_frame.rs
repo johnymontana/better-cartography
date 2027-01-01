@@ -96,6 +96,7 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: false,
         owner: "#1317",
         tests: &[
+            "export_png_row_needs_approval_and_reports_the_published_file",
             "signed_off_native_plate_is_not_a_preview_or_a_reusable_draft",
             "short_writes_during_final_idat_iend_or_flush_refuse_and_release",
         ],
@@ -143,6 +144,7 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: false,
         owner: "#1316",
         tests: &[
+            "proof_preview_row_reports_the_session_usage_without_publishing",
             "proof_reads_stay_in_bounds_and_stale_pages_cannot_publish",
             "terrain_plate_full_size_boundary_crops",
         ],
@@ -326,7 +328,10 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: true,
         undoable: false,
         owner: "#1314",
-        tests: &["terrain_label_solver_keeps_pins_upright_and_holds_unapproved_leaders"],
+        tests: &[
+            "only_the_author_approves_a_visible_endpoint_and_camera_changes_require_review",
+            "terrain_label_solver_keeps_pins_upright_and_holds_unapproved_leaders",
+        ],
         bindings: Bindings {
             session: &[
                 "Session.review_terrain_labels",
@@ -374,6 +379,7 @@ pub(super) const ROWS: &[Capability] = &[
         undoable: true,
         owner: "#1315",
         tests: &[
+            "requirements_row_matches_the_session_and_undoes_as_one_step",
             "required_features_block_behind_a_ridge_and_recover_on_a_local_camera_edit",
             "requirements_are_revision_checked_and_clear_without_a_live_target",
         ],
@@ -416,7 +422,10 @@ pub(super) const ROWS: &[Capability] = &[
         cancellable: false,
         undoable: true,
         owner: "#1314",
-        tests: &["terrain_label_solver_keeps_pins_upright_and_holds_unapproved_leaders"],
+        tests: &[
+            "only_the_author_approves_a_visible_endpoint_and_camera_changes_require_review",
+            "terrain_label_solver_keeps_pins_upright_and_holds_unapproved_leaders",
+        ],
         bindings: Bindings {
             session: &[
                 "Session.set_terrain_label",

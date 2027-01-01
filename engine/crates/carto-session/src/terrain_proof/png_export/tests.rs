@@ -371,3 +371,79 @@ fn oversized_frame_review_is_shared_but_does_not_enable_the_ordinary_writer() {
     native.settings.preset.dpi = Some(150.);
     assert!(parse_terrain_png_review(&serde_json::to_string(&native).unwrap()).is_err());
 }
+
+/// `page.terrain_proof.export_png` through dispatch stages the overwrite
+/// for the author's approval, then publishes the file its result describes.
+#[test]
+fn export_png_row_needs_approval_and_reports_the_published_file() {
+    use crate::{
+        capabilities::conformance::invoke_approved,
+        invoke::{InvokeRequest, Outcome},
+    };
+    use serde_json::json;
+    let (dir, mut s, page, _) = fixture();
+    let before = s.project().clone();
+    let revision = s.revision();
+    let path = dir.path().join("row.png");
+    let call = |path: &Path, draft: bool| {
+        InvokeRequest::new(
+            "page.terrain_proof.export_png",
+            json!({"page_id":page,"expected_revision":revision,"path":path,
+                "draft":draft,"transparent":true}),
+        )
+    };
+    // Nothing is written until the author approves this file.
+    let staged = s.invoke(call(&path, true));
+    assert!(
+        matches!(
+            &staged,
+            Outcome::NeedsApproval { effect, scope, .. }
+                if *effect == crate::capabilities::Effect::FileOverwrite && scope == OPERATION
+        ),
+        "{staged:?}"
+    );
+    assert!(!path.exists());
+    let answer = invoke_approved(&mut s, call(&path, true));
+    let Outcome::Success {
+        result,
+        revision: after,
+        ..
+    } = answer
+    else {
+        panic!("{answer:?}")
+    };
+    assert_eq!(after, revision);
+    let data = fs::read(&path).unwrap();
+    assert_eq!(result["bytes"], data.len() as u64);
+    assert_eq!(result["sha256"], format!("{:x}", Sha256::digest(&data)));
+    assert_eq!(result["draft"], true);
+    decode(&data, png::ColorType::Rgba);
+    let job = result["job_id"].as_str().unwrap();
+    assert_eq!(s.job_record(job).unwrap().state, JobState::Completed);
+    // Final needs a matching approved review. A relative destination is
+    // refused. An existing file is kept unless replacement was requested.
+    let unreviewed = dir.path().join("final.png");
+    let refused = invoke_approved(&mut s, call(&unreviewed, false));
+    assert!(
+        matches!(&refused, Outcome::Failed { message } if message.contains("Proof preflight")),
+        "{refused:?}"
+    );
+    assert!(!unreviewed.exists());
+    let relative = invoke_approved(&mut s, call(Path::new("relative.png"), true));
+    let Outcome::ValidationError { errors } = relative else {
+        panic!("{relative:?}")
+    };
+    assert_eq!(
+        (errors[0].path.as_str(), errors[0].code.as_str()),
+        ("/path", "destination")
+    );
+    let kept = invoke_approved(&mut s, call(&path, true));
+    assert!(
+        matches!(&kept, Outcome::Failed { message } if message.contains("already exists")),
+        "{kept:?}"
+    );
+    assert_eq!(fs::read(&path).unwrap(), data);
+    assert_eq!(s.revision(), revision);
+    assert_eq!(s.project(), &before);
+    no_stage(dir.path());
+}
