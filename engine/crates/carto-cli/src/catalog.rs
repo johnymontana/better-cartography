@@ -450,22 +450,22 @@ pub(crate) enum CatalogAction {
         /// Plan from the loopback fixture pack served at this URL as well
         /// (`fixture.places`); for testing acquisition.
         #[arg(long, hide = true)]
-        fixture_base_url: Option<String>,
+        fixture_base_url: Option<Box<str>>,
         /// Read Natural Earth's pinned files from this URL
         /// (`<url>/<product>.geojson`) instead of raw.githubusercontent.com;
         /// for testing acquisition on loopback. Replaces
         /// --fixture-base-url's catalog when both are given.
         #[arg(long, hide = true)]
-        natural_earth_base_url: Option<String>,
+        natural_earth_base_url: Option<Box<str>>,
         /// Explicit loopback transport for Census fixtures.
         #[arg(long, hide = true)]
-        census_base_url: Option<String>,
+        census_base_url: Option<Box<str>>,
         /// Read Copernicus GLO-30's tiles from this URL
         /// (`<url>/<name>/<name>.tif`) instead of
         /// copernicus-dem-30m.s3.amazonaws.com; for testing acquisition on
         /// loopback. The last of the --*-base-url catalogs wins.
         #[arg(long, hide = true)]
-        copernicus_base_url: Option<String>,
+        copernicus_base_url: Option<Box<str>>,
         /// The tile zoom of a tiled dataset (aws.terrain-tiles: 0–15,
         /// default 13); refused for other datasets.
         #[arg(long, conflicts_with = "plan")]
@@ -477,14 +477,14 @@ pub(crate) enum CatalogAction {
         /// instead of S3; for testing acquisition on loopback. Like the
         /// other base URLs, the last one applied wins.
         #[arg(long, hide = true)]
-        terrain_tiles_base_url: Option<String>,
+        terrain_tiles_base_url: Option<Box<str>>,
         /// Read Overture from this URL instead of S3: Places from the
         /// fixture pack's two GeoParquet parts at
         /// `<url>/release/<release>/theme=places/type=place/part-{0,1}.parquet`;
         /// for testing acquisition on loopback. The last of the base-URL
         /// flags applied wins (fixture, Natural Earth, then Overture).
         #[arg(long, hide = true)]
-        overture_base_url: Option<String>,
+        overture_base_url: Option<Box<str>>,
         /// Describe this public ArcGIS REST layer or OGC service first, in
         /// this process, so its datasets can be added (#349). A service
         /// dataset's licence is `check` until you record the licence you
