@@ -77,9 +77,9 @@ extension Journey {
         XCTAssertTrue(document.installChatPresentationForTesting(chat))
         NSDocumentController.shared.addDocument(document)
         document.makeWindowControllers()
-        document.showWindows()
         let window = try XCTUnwrap(document.windowForSheet)
-        window.setContentSize(NSSize(width: 1320, height: 1260))
+        window.setContentSize(window.backingScaleFactor > 1 ? Self.retinaTerrainSize : NSSize(width: 1320, height: 1260))
+        document.showWindows()
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
         let relief = try XCTUnwrap(document.state.layers.first { $0.kind == "terrain" }).id
         let towns = try XCTUnwrap(document.state.layers.first { $0.name == "Towns" }).id
