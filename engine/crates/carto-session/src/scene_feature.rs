@@ -11,7 +11,7 @@ use carto_data::db::PendingDatabase;
 use serde::{Deserialize, Serialize};
 
 mod resolve;
-use resolve::Source;
+use resolve::{Source, SourceBudget};
 #[cfg(test)]
 mod tests;
 
@@ -68,7 +68,13 @@ impl Session {
         height: SceneHeight,
     ) -> Result<SceneFeature, SessionError> {
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
-        let source = Source::capture(&self.project, layer, key_column, key)?;
+        let source = Source::capture(
+            &self.project,
+            layer,
+            key_column,
+            key,
+            &mut SourceBudget::default(),
+        )?;
         let (binding, _) = source.read(db, scene, height)?;
         Ok(binding)
     }
@@ -150,10 +156,11 @@ impl Session {
         scene: &Scene,
     ) -> Result<Option<FeatureCapture>, SessionError> {
         let mut sources = Vec::new();
+        let mut budget = SourceBudget::default();
         for f in scene.features.iter().filter(|f| f.visible && !f.suppressed) {
             sources.push((
                 f.clone(),
-                Source::capture(&self.project, f.layer, &f.key_column, &f.key)?,
+                Source::capture(&self.project, f.layer, &f.key_column, &f.key, &mut budget)?,
             ));
         }
         if sources.is_empty() {
