@@ -20,6 +20,7 @@ use carto_core::command::SetFrameGrids;
 use carto_core::{Appearance, Crs};
 use carto_data::DataError;
 use carto_render::page::grid::{Untransformable, frame_grid_lines, planned_lines};
+use carto_render::page::north_arrow;
 use serde::{Deserialize, Serialize};
 
 use crate::{Session, SessionError, ValidationProblem};
@@ -64,6 +65,15 @@ pub struct FrameGrids {
     pub name: String,
     /// The frame CRS the grids are drawn in, as an authority string.
     pub crs: String,
+    /// Metres per projected frame unit. Absent for angular or unknown units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metres_per_unit: Option<f64>,
+    /// Grid north clockwise from page up, including placement and view rotation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid_north_deg: Option<f64>,
+    /// Meridian convergence in degrees at the frame centre, when measurable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub centre_convergence_deg: Option<f64>,
     pub grids: Vec<FrameGridRow>,
 }
 
@@ -187,14 +197,31 @@ impl Session {
                 },
             )
             .collect();
+        // Use the same CRS conversion and placed axes as the rendered
+        // page. Orientation is useful even before an arrow or grid exists.
+        let crs = view
+            .crs
+            .as_ref()
+            .unwrap_or(&self.project.crs)
+            .to_auth_string();
+        let placed = carto_core::art::group::find_placed(self.page_items_of(id), id);
+        let grid_north_deg = placed.map(|(_, world)| north_arrow::grid_north(&world, view));
+        let centre_convergence_deg = placed.and_then(|(node, _)| {
+            north_arrow::measure_frame(
+                &self.project,
+                node,
+                &carto_core::art::NorthReference::FrameCentre,
+            )
+            .and_then(Result::ok)
+            .map(|measure| measure.convergence_deg)
+        });
         Ok(FrameGrids {
             art_id: id,
             name,
-            crs: view
-                .crs
-                .as_ref()
-                .unwrap_or(&self.project.crs)
-                .to_auth_string(),
+            metres_per_unit: carto_data::generalization::linear_metres_per_unit(&crs),
+            crs,
+            grid_north_deg,
+            centre_convergence_deg,
             grids,
         })
     }
@@ -366,6 +393,20 @@ pub(crate) mod tests {
 
     fn km(v: f64) -> FrameGrid {
         FrameGrid::projected(None, GridInterval::Value(v * 1000.0))
+    }
+
+    #[test]
+    fn orientation_is_available_before_adding_any_grids_or_arrows() {
+        let (s, _page, frame) = utm_frame();
+        let before = content(&s);
+        let fields = s.frame_grids(&frame).unwrap();
+        assert!(fields.grids.is_empty());
+        assert_eq!(fields.metres_per_unit, Some(1.0));
+        assert_eq!(fields.grid_north_deg, Some(0.0));
+        // Independently approximate UTM convergence at 11 E, 47 N in zone 32.
+        let estimate = 2.0 * 47.0_f64.to_radians().sin();
+        assert!((fields.centre_convergence_deg.unwrap() - estimate).abs() < 0.01);
+        assert_eq!(content(&s), before);
     }
 
     #[test]

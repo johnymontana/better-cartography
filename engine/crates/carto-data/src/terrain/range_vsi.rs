@@ -398,9 +398,11 @@ unsafe extern "C" fn stat(
             return -1;
         };
         // GDAL's generated stat64 is opaque; libc owns the native platform ABI.
-        #[cfg(target_os = "macos")]
+        // Every Apple platform (macOS, iOS and its simulator) has one 64-bit
+        // `struct stat` and no `stat64` type.
+        #[cfg(target_vendor = "apple")]
         let native = buffer.cast::<libc::stat>();
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(target_vendor = "apple"))]
         let native = buffer.cast::<libc::stat64>();
         unsafe {
             std::ptr::write_bytes(native, 0, 1);

@@ -3,7 +3,7 @@
 This directory is the published `skia-bindings` 0.153.3 crate (rust-skia commit
 `b7f043e0b1e2a850e702245de811f01df1f6b0ff`), copied unmodified from the `.crate` file, with
 upstream's `LICENSE` from the same commit (the crate package leaves it out), and then changed
-in one place. Like upstream it is MIT-licensed, not covered by the repository's Apache-2.0
+in two places (one for #95, one for iOS builds). Like upstream it is MIT-licensed, not covered by the repository's Apache-2.0
 `LICENSE`. `engine/Cargo.toml` substitutes it for the crates.io crate through
 `[patch.crates-io]`; `skia-safe` 0.153.3 depends on it as before.
 
@@ -16,8 +16,8 @@ rebuild it and, after it, `skia-safe` and everything that links Skia.
 
 `build_support/binaries_config.rs`: `commit_to_cargo` calls `localize_private_externs` (at the
 bottom of the file, below the "not upstream" line) before it emits the link directives.
-Nothing else differs from upstream; `git log -p -- vendor/skia-bindings` shows the diff
-against the verbatim copy.
+Apart from the iOS guard described further down, nothing else differs from upstream;
+`git log -p -- vendor/skia-bindings` shows the diff against the verbatim copy.
 
 **Why.** The glue in the prebuilt `libskia-bindings.a` (`bindings.o`, `paragraph.o`) is
 compiled with `-fno-rtti`, so clang gives each object its own weak private external (hidden)
@@ -33,7 +33,8 @@ to prepare, a failed statement left its transaction open so the next statement f
 macros with untyped parameters could not be created, and a syntax error escaped DuckDB's
 statement extraction and aborted the process ("Rust cannot catch foreign exceptions").
 
-**What it does.** On a macOS host building for macOS, if `nm -m libskia-bindings.a` shows any
+**What it does.** On a macOS host building for macOS or iOS (`*-apple-darwin`, `*-apple-ios`,
+`*-apple-ios-sim`; see *iOS targets* below), if `nm -m libskia-bindings.a` shows any
 defined `private external` symbol, the build script extracts the archive (`ar x`), relinks
 each member on its own with `ld -r` and repacks the members in order (`libtool -static`).
 `ld -r` turns private externals into local symbols unless it is given
@@ -43,6 +44,32 @@ not affected (1 022 defined externals before and after, 62 private externals bef
 after). The tools run through `xcrun`, so Xcode's `ar`, `ld`, `nm` and `libtool` are used
 whatever comes first in `PATH`. An archive without private externals is left alone, and a
 failing tool fails the build: an unpatched archive would link but break DuckDB.
+
+## iOS targets
+
+The iOS engine also links Skia and DuckDB into one binary.
+
+- `localize_private_externs` runs for `aarch64-apple-ios` and `aarch64-apple-ios-sim` as it
+  does for macOS (`is_mach_o_target`). Draft #1501 reported these results for the prebuilt simulator archive
+  (`…-aarch64-apple-ios-sim-ganesh-jpegd-jpege-metal-pdf-textlayout`) on 2026-12-31: no
+  private external left, 90 symbols marked "was a private external", 894 exported `C_*`
+  entry points, the same three numbers as the macOS archive of that day. The device archive
+  goes through the same code; it was not measured.
+- `build.rs` calls `binaries_config::refuse_in_tree_source_build` before upstream's
+  from-source fallback. Upstream falls back to a full Skia build when the prebuilt archive
+  cannot be downloaded, and that build downloads the Skia sources into `skia/` under the
+  crate directory, which here is `vendor/skia-bindings/skia` inside the repository. For an
+  iOS target the build now fails with a message instead (network, or `SKIA_BINARIES_URL`
+  pointing at a local copy); `CARTO_SKIA_ALLOW_SOURCE_BUILD=1` restores upstream's
+  behaviour. Other targets are unchanged.
+
+To check an iOS archive (the build-script output is under the target's own directory):
+
+```sh
+cd engine
+nm -m target/aarch64-apple-ios-sim/*/build/skia-bindings-*/out/skia/libskia-bindings.a \
+  | grep 'private external' | grep -vc 'was a'      # 0
+```
 
 ## Checking it
 
@@ -82,5 +109,7 @@ crate graph" and builds the unpatched crate, and the tests above fail. To re-app
    `nm -m <OUT_DIR>/skia/libskia-bindings.a | grep 'private external' | grep -v 'was a'`
    listing `__ZTISt9exception`. If it does not, drop the vendored crate and the patch entry.
 4. Otherwise re-apply the change to `build_support/binaries_config.rs` (three imports, the
-   call at the top of `commit_to_cargo` and the functions below the "not upstream" line),
-   copy this file, restore the `[patch.crates-io]` entry, and run the checks above.
+   call at the top of `commit_to_cargo` and the functions below the "not upstream" line,
+   which include `is_mach_o_target` and `refuse_in_tree_source_build`) and the one call in
+   `build.rs` just before "STARTING A FULL BUILD", copy this file, restore the
+   `[patch.crates-io]` entry, and run the checks above.

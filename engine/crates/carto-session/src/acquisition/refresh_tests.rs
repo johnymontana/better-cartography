@@ -82,7 +82,16 @@ struct Fixture {
 /// A lon/lat document with a local layer and Fixture Places added from v1;
 /// D's name edited by hand (a Command) and label overrides on D and C.
 fn fixture(server: &FaultServer) -> Fixture {
-    serve(server, fixtures::read("vector/places-v1.geojson"), "\"v1\"");
+    fixture_with_source(server, None)
+}
+
+fn fixture_with_source(server: &FaultServer, source: Option<Vec<u8>>) -> Fixture {
+    let custom = source.is_some();
+    serve(
+        server,
+        source.unwrap_or_else(|| fixtures::read("vector/places-v1.geojson")),
+        "\"v1\"",
+    );
     let dir = tempfile::tempdir().unwrap();
     let local = dir.path().join("square.geojson");
     std::fs::write(
@@ -96,6 +105,9 @@ fn fixture(server: &FaultServer) -> Fixture {
     s.import_vector(&local, None).unwrap();
     s.set_catalog_fixture_base_url(Some(&server.base_url()))
         .unwrap();
+    if custom {
+        unpinned(&mut s, server);
+    }
     let staging = tempfile::tempdir().unwrap();
     let plan = s
         .catalog_plan(PlanRequest {
@@ -279,8 +291,16 @@ fn refresh_preview_reports_exact_counts_schema_and_edits() {
         (d.live.clone(), d.candidate.clone()),
         (json!("Dunmore Edited"), json!("Dunmore"))
     );
-    assert_eq!(p.edits.detection, "unknown");
-    assert_eq!(keys(&p.edits.candidates), ["A", "B", "D"]);
+    assert_eq!(p.edits.detection, "three_way");
+    assert!(p.analysis.has_baseline && p.analysis.requires_review());
+    assert_eq!(p.analysis.conflict_count, 0);
+    assert!(
+        p.analysis
+            .fields
+            .iter()
+            .any(|d| d.column == "name" && d.local == 1 && d.upstream == 0)
+    );
+    assert_eq!(keys(&p.edits.candidates), ["D"]);
     assert_eq!(p.edits.default, EditPolicy::KeepMine);
     let class = p.schema.mapping.iter().find(|m| m.from == "class").unwrap();
     assert_eq!(
@@ -330,6 +350,7 @@ fn refresh_apply_keeps_my_edits_and_undo_restores_the_old_snapshot() {
     let revision = f.s.revision();
     let outcome =
         f.s.apply_refresh(RefreshApplyRequest {
+            review: approved(&p),
             refresh_id: p.refresh_id.clone(),
             edits: EditPolicy::KeepMine,
             mapping: None,
@@ -338,7 +359,7 @@ fn refresh_apply_keeps_my_edits_and_undo_restores_the_old_snapshot() {
     assert_eq!(f.s.revision(), revision + 1, "one commit");
     assert_eq!(f.s.undo_label(), Some("Refresh “Fixture Places”"));
     assert_eq!(f.s.staged_refresh_preview(), None);
-    assert_eq!(outcome.kept, ["A", "B", "D"]);
+    assert_eq!(outcome.kept, ["D"]);
     assert_eq!(outcome.counts, p.counts);
     assert_eq!(outcome.previous_release.id, "v1");
     assert_ne!(outcome.table, old_table);
@@ -357,8 +378,8 @@ fn refresh_apply_keeps_my_edits_and_undo_restores_the_old_snapshot() {
     assert!(!columns.contains(&"kind".to_string()), "{columns:?}");
     let rows = rows_by_key(&f.s, &f.layer);
     assert_eq!(rows["D"], json!(["Dunmore Edited", 80, "hamlet", 10.05]));
-    assert_eq!(rows["A"], old_rows["A"], "A's population kept");
-    assert_eq!(rows["B"], old_rows["B"], "B's geometry kept");
+    assert_eq!(rows["A"][1], json!(1300));
+    assert_eq!(rows["B"][3], json!(10.022));
     assert_eq!(rows["G"], json!(["Greystone", 410, "village", 10.07]));
     assert!(!rows.contains_key("C"));
     // D's override follows D to its new rowid; C's is gone and reported.
@@ -395,7 +416,7 @@ fn refresh_apply_keeps_my_edits_and_undo_restores_the_old_snapshot() {
         [
             carto_catalog::KEPT_INTERSECTING_AREA,
             &format!("refreshed from release v1 (plan {})", old_source.plan_id),
-            "kept your values for 3 features",
+            "kept your values for 1 feature",
             "kept column class for provider column kind",
         ]
     );
@@ -438,18 +459,19 @@ fn refresh_apply_take_theirs_takes_the_new_values() {
     let p = preview(&mut f);
     let outcome =
         f.s.apply_refresh(RefreshApplyRequest {
+            review: approved(&p),
             refresh_id: p.refresh_id,
             edits: EditPolicy::TakeTheirs,
             mapping: None,
         })
         .unwrap();
-    assert!(outcome.kept.is_empty());
+    assert_eq!(outcome.kept, ["D"]);
     let rows = rows_by_key(&f.s, &f.layer);
-    assert_eq!(rows["D"], json!(["Dunmore", 80, "hamlet", 10.05]));
+    assert_eq!(rows["D"], json!(["Dunmore Edited", 80, "hamlet", 10.05]));
     assert_eq!(rows["A"], json!(["Alder", 1300, "town", 10.01]));
     assert_eq!(rows["B"][3], json!(10.022));
     assert!(
-        !outcome
+        outcome
             .snapshot
             .transformations
             .iter()
@@ -470,6 +492,7 @@ fn refresh_stale_preview_and_missing_columns_change_nothing() {
     let rows = rows_by_key(&f.s, &f.layer);
     let error =
         f.s.apply_refresh(RefreshApplyRequest {
+            review: approved(&p),
             refresh_id: p.refresh_id.clone(),
             edits: EditPolicy::KeepMine,
             mapping: None,
@@ -487,6 +510,7 @@ fn refresh_stale_preview_and_missing_columns_change_nothing() {
     // The stale preview is gone: its id is no longer staged.
     let error =
         f.s.apply_refresh(RefreshApplyRequest {
+            review: approved(&p),
             refresh_id: p.refresh_id,
             edits: EditPolicy::KeepMine,
             mapping: None,
@@ -507,6 +531,7 @@ fn refresh_stale_preview_and_missing_columns_change_nothing() {
     // and the name column has its own; a dropped class blocks.
     let error =
         f.s.apply_refresh(RefreshApplyRequest {
+            review: approved(&p),
             refresh_id: p.refresh_id.clone(),
             edits: EditPolicy::KeepMine,
             mapping: Some(vec![RefreshMappingChoice {
@@ -546,6 +571,7 @@ fn refresh_stale_preview_and_missing_columns_change_nothing() {
     let before = f.s.project_json().unwrap();
     let error =
         f.s.apply_refresh(RefreshApplyRequest {
+            review: approved(&p),
             refresh_id: p.refresh_id,
             edits: EditPolicy::KeepMine,
             mapping: None,
@@ -637,6 +663,77 @@ fn refresh_cancel_at_each_stage_stages_nothing() {
         SessionError::Cancelled
     ));
     assert_eq!(f.s.project_json().unwrap(), before);
+}
+
+#[test]
+fn refresh_late_cancel_rolls_back_the_database_and_history_together() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    let before = f.s.project_json().unwrap();
+    let rows = rows_by_key(&f.s, &f.layer);
+    let database = f.s.database().unwrap().id();
+    let undo = f.s.undo_label().map(str::to_owned);
+    let prepared =
+        f.s.begin_refresh_preview(&f.layer, JobRequest::default(), options(&f.staging))
+            .unwrap()
+            .into_new()
+            .unwrap()
+            .prepare()
+            .unwrap();
+    // Pause the one-step flow after the comparison, with its job still
+    // running. Stop must revoke final publication even at this boundary.
+    let (job, preview) = f.s.stage_unfinished(prepared).unwrap();
+    let id = job.id().to_string();
+    assert!(f.s.jobs().cancel(&id).unwrap());
+    let result = f.s.apply_refresh(RefreshApplyRequest {
+        review: approved(&preview),
+        refresh_id: preview.refresh_id,
+        edits: EditPolicy::KeepMine,
+        mapping: None,
+    });
+    assert!(matches!(
+        job.finish(result, vec![], None),
+        Err(SessionError::Command(
+            carto_core::command::CommandError::Cancelled
+        ))
+    ));
+    assert_eq!(f.s.job_record(&id).unwrap().state, JobState::Cancelled);
+    assert!(f.s.staged_refresh_preview().is_none());
+    assert_eq!(f.s.database().unwrap().id(), database);
+    assert_eq!(rows_by_key(&f.s, &f.layer), rows);
+    assert_eq!(f.s.project_json().unwrap(), before);
+    assert_eq!(f.s.undo_label().map(str::to_owned), undo);
+    assert!(f.s.take_change_events().is_empty());
+    assert!(
+        std::fs::read_dir(f.staging.path())
+            .unwrap()
+            .next()
+            .is_none()
+    );
+}
+
+#[test]
+fn refresh_late_preview_cannot_replace_a_newer_comparison() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    let older =
+        f.s.begin_refresh_preview(&f.layer, JobRequest::default(), options(&f.staging))
+            .unwrap()
+            .into_new()
+            .unwrap()
+            .prepare()
+            .unwrap();
+    let newer = preview(&mut f);
+    assert!(matches!(f.s.stage_refresh(older),
+        Err(SessionError::Validation(problems)) if problems.iter().any(|p| p.code == "stale_preview")));
+    assert_eq!(f.s.staged_refresh_preview(), Some(&newer));
+    assert!(f.s.discard_staged_refresh(Some(&newer.refresh_id)));
+    assert!(
+        std::fs::read_dir(f.staging.path())
+            .unwrap()
+            .next()
+            .is_none()
+    );
 }
 
 #[test]
@@ -885,8 +982,16 @@ fn scoped(list: &[RefreshFeatureOverride]) -> Vec<(String, String)> {
     out
 }
 
+fn approved(p: &RefreshPreview) -> Option<RefreshApproval> {
+    Some(RefreshApproval {
+        review_id: p.analysis.review_id.clone(),
+        decisions: vec![],
+    })
+}
+
 fn apply(f: &mut Fixture, p: &RefreshPreview) -> RefreshOutcome {
     f.s.apply_refresh(RefreshApplyRequest {
+        review: approved(p),
         refresh_id: p.refresh_id.clone(),
         edits: EditPolicy::KeepMine,
         mapping: None,
@@ -920,6 +1025,7 @@ fn refresh_holds_back_orphaned_and_ambiguous_feature_overrides_in_one_undo_step(
     );
     assert_eq!(keys(&p.removed), ["C"]);
     assert_eq!(keys(&p.ambiguous), ["E", "F"]);
+    assert_eq!(p.analysis.split_keys, ["F"]);
     let names = |v: &[(&str, &str)]| -> Vec<(String, String)> {
         v.iter()
             .map(|(s, k)| (s.to_string(), k.to_string()))
@@ -1227,14 +1333,14 @@ fn changed_source_geometry_is_held_and_reedited_atomically() {
             .collect::<Vec<_>>(),
         ["B"]
     );
-    // Keeping the previous actual row also keeps its path. The preview
-    // still discloses the provider difference before a policy is selected.
+    // A local override is independent of the working row. Accept the
+    // provider-only geometry change and hold the now incompatible path.
     let keep = apply(f, &p);
-    assert!(keep.overrides.geometry_changed.is_empty());
+    assert_eq!(keep.overrides.geometry_changed.len(), 1);
     assert!(
         f.s.feature_geometry_get(&layer, "B", None)
             .unwrap()
-            .representation
+            .held
             .is_some()
     );
     f.s.undo().unwrap();
@@ -1242,6 +1348,7 @@ fn changed_source_geometry_is_held_and_reedited_atomically() {
     let p = preview(f);
     let outcome =
         f.s.apply_refresh(RefreshApplyRequest {
+            review: approved(&p),
             refresh_id: p.refresh_id,
             edits: EditPolicy::TakeTheirs,
             mapping: None,
@@ -1334,6 +1441,7 @@ fn changed_source_geometry_is_held_and_reedited_atomically() {
     let third_preview = preview(f);
     let outcome =
         f.s.apply_refresh(RefreshApplyRequest {
+            review: approved(&third_preview),
             refresh_id: third_preview.refresh_id,
             edits: EditPolicy::TakeTheirs,
             mapping: None,
@@ -1356,6 +1464,7 @@ fn changed_source_geometry_is_held_and_reedited_atomically() {
     serve(&server, revised(), "\"v4-returned\"");
     let returned_preview = preview(f);
     f.s.apply_refresh(RefreshApplyRequest {
+        review: approved(&returned_preview),
         refresh_id: returned_preview.refresh_id,
         edits: EditPolicy::TakeTheirs,
         mapping: None,
@@ -1394,4 +1503,427 @@ fn changed_source_geometry_is_held_and_reedited_atomically() {
         reopened.undo().unwrap();
         assert_eq!(feature_overrides(&reopened, &layer), prior);
     }
+}
+
+#[test]
+fn refresh_refuses_a_provider_rowid_that_hides_label_identities() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    let mut doc: Value = serde_json::from_slice(&mutated()).unwrap();
+    for feature in doc["features"].as_array_mut().unwrap() {
+        feature["properties"]["RowID"] = json!(4);
+    }
+    serve(&server, serde_json::to_vec(&doc).unwrap(), "\"v2-rowid\"");
+    let before = overrides(&f.s, &f.layer);
+    let error =
+        f.s.run_refresh_preview(&f.layer, JobRequest::default(), options(&f.staging))
+            .err()
+            .expect("shadowed row IDs cannot support a refresh");
+    assert!(error.to_string().contains("rowid field"), "{error}");
+    assert_eq!(f.s.staged_refresh_preview(), None);
+    assert_eq!(overrides(&f.s, &f.layer), before);
+}
+
+#[test]
+fn refresh_preserves_provider_fields_named_like_sql_aliases() {
+    let server = FaultServer::start();
+    let add_key = |bytes: &[u8]| {
+        let mut doc: Value = serde_json::from_slice(bytes).unwrap();
+        for feature in doc["features"].as_array_mut().unwrap() {
+            feature["properties"]["__key"] = json!("original");
+        }
+        serde_json::to_vec(&doc).unwrap()
+    };
+    let initial = add_key(&fixtures::read("vector/places-v1.geojson"));
+    let mut f = fixture_with_source(&server, Some(initial));
+    serve(&server, add_key(&mutated()), "\"v2-key\"");
+    f.s.set_column(
+        &f.layer,
+        "__key",
+        "CASE WHEN id = 'D' THEN 'local' ELSE __key END",
+    )
+    .unwrap();
+    let p = preview(&mut f);
+    assert!(
+        p.analysis
+            .fields
+            .iter()
+            .any(|d| d.column == "__key" && d.local == 1 && d.upstream == 0)
+    );
+    let result =
+        f.s.apply_refresh(RefreshApplyRequest {
+            review: approved(&p),
+            refresh_id: p.refresh_id,
+            edits: EditPolicy::KeepMine,
+            mapping: None,
+        })
+        .unwrap();
+    let rows =
+        f.s.database()
+            .unwrap()
+            .query_json(&format!(
+                "SELECT __key AS kept FROM \"{}\" WHERE id = 'D'",
+                result.table
+            ))
+            .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&rows[0]).unwrap()["kept"],
+        "local"
+    );
+}
+
+#[test]
+fn refresh_review_distinguishes_document_forks_at_the_same_revision() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    let path = f._dir.path().join("original.bcarto");
+    f.s.save_package(&path).unwrap();
+    let mut review_fork = || {
+        f.s = Session::open_package(&path).unwrap();
+        f.s.fork_document_identity();
+        unpinned(&mut f.s, &server);
+        preview(&mut f)
+    };
+    let a = review_fork();
+    let b = review_fork();
+    assert_eq!(a.revision, b.revision);
+    assert_eq!(a.layer_id, b.layer_id);
+    assert_ne!(a.analysis.review_id, b.analysis.review_id);
+}
+
+#[test]
+fn refresh_long_conflicts_distinguish_hidden_edits_and_apply_the_full_value() {
+    let server = FaultServer::start();
+    let name = |suffix| format!("{}private-{suffix}", "山".repeat(256));
+    let places = |bytes: &[u8], suffix| {
+        let mut doc: Value = serde_json::from_slice(bytes).unwrap();
+        let d = doc["features"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|v| v["id"] == "D")
+            .unwrap();
+        d["properties"]["name"] = json!(name(suffix));
+        serde_json::to_vec(&doc).unwrap()
+    };
+    let initial = places(&fixtures::read("vector/places-v1.geojson"), "A");
+    let mut f = fixture_with_source(&server, Some(initial));
+    f.s.set_column(
+        &f.layer,
+        "name",
+        &format!("CASE WHEN id = 'D' THEN '{}' ELSE name END", name("B")),
+    )
+    .unwrap();
+    serve(&server, places(&mutated(), "C"), "\"v3\"");
+    let p = preview(&mut f);
+    assert_eq!(p.analysis.conflict_count, 1);
+    let conflict = &p.analysis.conflicts[0];
+    for (suffix, preview) in [
+        ("A", &conflict.base),
+        ("B", &conflict.live),
+        ("C", &conflict.candidate),
+    ] {
+        let fingerprint = crate::catalog_service::sha256_hex(name(suffix).as_bytes());
+        let text = preview.as_str().unwrap();
+        assert!(text.len() <= 256 && text.contains(&fingerprint));
+    }
+    let d = p.changed.iter().find(|row| row.key == "D").unwrap();
+    assert_eq!(d.attributes[0].live, conflict.live);
+    assert_eq!(d.attributes[0].candidate, conflict.candidate);
+    assert!(!serde_json::to_string(&p).unwrap().contains("private-"));
+    f.s.apply_refresh(RefreshApplyRequest {
+        refresh_id: p.refresh_id,
+        edits: EditPolicy::KeepMine,
+        mapping: None,
+        review: Some(RefreshApproval {
+            review_id: p.analysis.review_id,
+            decisions: vec![RefreshResolution {
+                key: "D".into(),
+                column: "name".into(),
+                choice: EditPolicy::TakeTheirs,
+            }],
+        }),
+    })
+    .unwrap();
+    assert_eq!(rows_by_key(&f.s, &f.layer)["D"][0], name("C"));
+    f.s.undo().unwrap();
+    assert_eq!(rows_by_key(&f.s, &f.layer)["D"][0], name("B"));
+}
+
+#[test]
+fn refresh_field_conflicts_bind_to_the_reviewed_values_and_survive_reopening() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    f.s.set_column(
+        &f.layer,
+        "population",
+        "CASE WHEN id = 'D' THEN 81 ELSE population END",
+    )
+    .unwrap();
+    let old = rows_by_key(&f.s, &f.layer);
+    let mut doc: Value = serde_json::from_slice(&mutated()).unwrap();
+    let d = doc["features"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|v| v["id"] == "D")
+        .unwrap();
+    d["properties"]["population"] = json!(82);
+    d["geometry"]["coordinates"] = json!([10.055, 50.052]);
+    serve(&server, serde_json::to_vec(&doc).unwrap(), "\"v3\"");
+    let p = preview(&mut f);
+    assert_eq!(p.analysis.conflict_count, 1);
+    let conflict = &p.analysis.conflicts[0];
+    assert_eq!(
+        (&conflict.key[..], &conflict.column[..]),
+        ("D", "population")
+    );
+    assert_eq!(
+        (&conflict.base, &conflict.live, &conflict.candidate),
+        (&json!("80"), &json!("81"), &json!("82"))
+    );
+    let decision = RefreshResolution {
+        key: "D".into(),
+        column: "population".into(),
+        choice: EditPolicy::TakeTheirs,
+    };
+    let review = RefreshApproval {
+        review_id: p.analysis.review_id.clone(),
+        decisions: vec![decision.clone()],
+    };
+    let request = |review| RefreshApplyRequest {
+        refresh_id: p.refresh_id.clone(),
+        edits: EditPolicy::KeepMine,
+        mapping: None,
+        review,
+    };
+    for invalid in [
+        None,
+        approved(&p),
+        Some(RefreshApproval {
+            review_id: "different".into(),
+            ..review.clone()
+        }),
+        Some(RefreshApproval {
+            decisions: vec![decision.clone(), decision.clone()],
+            ..review.clone()
+        }),
+    ] {
+        assert!(f.s.apply_refresh(request(invalid)).is_err());
+        assert_eq!(rows_by_key(&f.s, &f.layer), old);
+    }
+    f.s.apply_refresh(request(Some(review))).unwrap();
+    let new = rows_by_key(&f.s, &f.layer);
+    assert_eq!(new["D"], json!(["Dunmore Edited", 82, "hamlet", 10.055]));
+    f.s.undo().unwrap();
+    assert_eq!(rows_by_key(&f.s, &f.layer), old);
+    f.s.redo().unwrap();
+    let path = f._dir.path().join("resolved.bcarto");
+    f.s.save_package(&path).unwrap();
+    let opened = Session::open_package(&path).unwrap();
+    let history = opened.refresh_history(&f.layer).unwrap().unwrap();
+    assert_eq!(history.decisions, [decision]);
+    let d = history.records.iter().find(|r| r.key == "D").unwrap();
+    assert!(d.previous_geometry.as_deref().unwrap().contains("10.05"));
+    assert!(d.current_geometry.as_deref().unwrap().contains("10.055"));
+    assert_eq!(
+        d.previous_label.as_ref().unwrap().text.as_deref(),
+        Some("Dunmore (by hand)")
+    );
+    assert_eq!(d.previous_label, d.current_label);
+    let c = history.records.iter().find(|r| r.key == "C").unwrap();
+    assert!(c.previous_label.is_some() && c.current_label.is_none());
+    assert_eq!(history.review_id, p.analysis.review_id);
+    assert_eq!(rows_by_key(&opened, &f.layer), new);
+    assert_eq!(
+        overrides(&opened, &f.layer)
+            .values()
+            .next()
+            .unwrap()
+            .text
+            .as_deref(),
+        Some("Dunmore (by hand)")
+    );
+    let db = opened.database().unwrap();
+    for (table, population) in [(&history.previous_table, 81), (&history.current_table, 82)] {
+        let row = db
+            .query_json(&format!("SELECT population FROM \"{table}\" WHERE id='D'"))
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&row[0]).unwrap()["population"],
+            population
+        );
+    }
+    // The new provider rows are the next original, never the merged rows.
+    let p2 = preview(&mut f);
+    assert_eq!(p2.analysis.conflict_count, 0);
+    assert!(
+        p2.analysis
+            .fields
+            .iter()
+            .any(|d| d.column == "name" && d.local == 1 && d.upstream == 0)
+    );
+}
+#[test]
+fn refresh_without_a_baseline_requires_explicit_acknowledgement() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    let db = f.s.database().unwrap();
+    let row=db.query_json("SELECT table_name FROM duckdb_tables() WHERE starts_with(table_name, '__carto_refresh_base_')").unwrap();
+    let name = serde_json::from_str::<Value>(&row[0]).unwrap()["table_name"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    db.alter_table(&name, &format!("DROP TABLE \"{name}\";"))
+        .unwrap();
+    let p = preview(&mut f);
+    assert!(!p.analysis.has_baseline);
+    assert_eq!(p.edits.detection, "unknown");
+    assert!(
+        f.s.apply_refresh(RefreshApplyRequest {
+            refresh_id: p.refresh_id.clone(),
+            edits: EditPolicy::KeepMine,
+            mapping: None,
+            review: None
+        })
+        .is_err()
+    );
+    let outcome = apply(&mut f, &p);
+    assert_eq!(outcome.kept, ["A", "B", "D"]);
+}
+
+#[test]
+fn refresh_rejects_different_feature_identity_scope_before_requests() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    let layer = f.s.project.layer_mut(f.layer.parse().unwrap()).unwrap();
+    let Some(carto_core::LayerSource::Catalog { snapshot }) = &mut layer.source else {
+        panic!("missing source")
+    };
+    snapshot["feature_key"]["scope"] = json!("unrelated collection");
+    let before = f.s.project_json().unwrap();
+    let sent = server.requests().len();
+    let info = f.s.refresh_review(&f.layer).unwrap();
+    assert!(!info.can_compare && info.advice.contains("scope"));
+    let result =
+        f.s.begin_refresh_preview(&f.layer, JobRequest::default(), options(&f.staging));
+    assert!(
+        matches!(result, Err(SessionError::Validation(problems)) if problems.iter().any(|p| p.code == "key_changed"))
+    );
+    assert_eq!(server.requests().len(), sent);
+    assert_eq!(f.s.project_json().unwrap(), before);
+}
+
+#[test]
+fn refresh_changed_terms_and_replaced_descriptor_invalidate_approval() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    let layer = f.s.project.layer_mut(f.layer.parse().unwrap()).unwrap();
+    let Some(carto_core::LayerSource::Catalog { snapshot }) = &mut layer.source else {
+        panic!("missing source")
+    };
+    snapshot["licence"]["name"] = json!("Previous licence");
+    let sent = server.requests().len();
+    let offline = f.s.refresh_review(&f.layer).unwrap();
+    assert_eq!(offline.terms_changed, Some(true));
+    assert_eq!(server.requests().len(), sent);
+    let p = preview(&mut f);
+    assert!(
+        p.analysis
+            .warnings
+            .iter()
+            .any(|w| w.contains("Terms or credit changed"))
+    );
+    let before = f.s.project_json().unwrap();
+    f.s.set_catalog_fixture_base_url(Some(&server.base_url()))
+        .unwrap();
+    assert!(f.s.refresh_review(&f.layer).unwrap().staged.is_none());
+    let result = f.s.apply_refresh(RefreshApplyRequest {
+        review: approved(&p),
+        refresh_id: p.refresh_id.clone(),
+        edits: EditPolicy::KeepMine,
+        mapping: None,
+    });
+    assert!(result.is_err());
+    assert_eq!(f.s.project_json().unwrap(), before);
+}
+
+#[test]
+fn refresh_compares_saved_raster_grids_offline_without_overwriting() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    let mut saved = f.s.layer_source(&f.layer).unwrap().unwrap().snapshot;
+    saved.dataset_id = "stac.test-grid".into();
+    saved.provider_id = "stac".into();
+    let mut ids = Vec::new();
+    for (resolution_m, east) in [(10., 10.1), (20., 10.2)] {
+        let lonlat = GeographicBounds {
+            west: 10.,
+            east,
+            south: 50.,
+            north: 50.1,
+        };
+        saved.imagery = Some(carto_catalog::ImageryDelivered {
+            scenes: vec![],
+            priority: Default::default(),
+            rule: "test".into(),
+            stretch: Default::default(),
+            stretch_applied: [[0., 1.]; 3],
+            grid: carto_catalog::CompositeGrid {
+                crs: "EPSG:32632".into(),
+                resolution_m,
+                origin: [570000., 5540000.],
+                width: 500,
+                height: 500,
+                lonlat,
+            },
+            materialisation: "managed".into(),
+        });
+        let mut layer = carto_core::Layer::raster(
+            "Saved grid",
+            carto_core::RasterSource::File {
+                path: "grid.tif".into(),
+                managed: None,
+            },
+            Default::default(),
+        );
+        layer.source = Some(carto_core::LayerSource::Catalog {
+            snapshot: serde_json::to_value(&saved).unwrap(),
+        });
+        ids.push(layer.id.to_string());
+        f.s.project.layers.push(layer);
+    }
+    let sent = server.requests().len();
+    let before = f.s.project_json().unwrap();
+    let review = f.s.refresh_review(&ids[0]).unwrap();
+    assert!(review.raster && !review.can_compare);
+    assert_eq!(review.versions[0].grid_changed, Some(true));
+    assert_eq!(review.versions[0].footprint_changed, Some(true));
+    assert!(
+        f.s.begin_refresh_preview(&ids[0], JobRequest::default(), options(&f.staging))
+            .is_err()
+    );
+    assert_eq!(server.requests().len(), sent);
+    assert_eq!(f.s.project_json().unwrap(), before);
+}
+
+#[test]
+fn refresh_blocks_permuted_local_identities_even_when_the_key_set_is_unchanged() {
+    let server = FaultServer::start();
+    let mut f = fixture(&server);
+    f.s.set_column(
+        &f.layer,
+        "id",
+        "CASE WHEN id='A' THEN 'B' WHEN id='B' THEN 'A' ELSE id END",
+    )
+    .unwrap();
+    let before = rows_by_key(&f.s, &f.layer);
+    let p = preview(&mut f);
+    assert!(!p.applicable);
+    assert!(
+        p.blockers
+            .iter()
+            .any(|b| b.code == "local_identity_changed")
+    );
+    assert_eq!(before, rows_by_key(&f.s, &f.layer));
 }

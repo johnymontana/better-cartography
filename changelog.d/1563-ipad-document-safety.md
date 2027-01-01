@@ -1,0 +1,1 @@
+- Linked the iPad document-safety requirements to the milestone 22 work that will test them (#1563).

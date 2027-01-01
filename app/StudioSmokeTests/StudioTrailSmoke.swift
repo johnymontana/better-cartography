@@ -9,7 +9,8 @@ import XCTest
 extension StudioSmokeTests {
     @MainActor
     func testStudioTrail() async throws {
-        let output = URL(fileURLWithPath: try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String))
+        let screenshots = URL(fileURLWithPath: try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String))
+        let output = try fixtureDirectory(in: screenshots)
         let doc = MapDocument()
         var closed = false
         defer { if !closed { doc.close() } }
@@ -20,7 +21,7 @@ extension StudioSmokeTests {
         let host = try XCTUnwrap(doc.windowControllers.first as? MapWindowController)
         let window = try XCTUnwrap(host.window)
         window.makeKeyAndOrderFront(nil)
-        let ui = StudioSample(document: doc, window: window, controller: host, rivers: "", output: output)
+        let ui = StudioSample(document: doc, window: window, controller: host, rivers: "", output: screenshots)
         try await ui.resize(1340, 850)
         let m = try XCTUnwrap(host.layoutWorkspace?.model)
 
@@ -192,7 +193,7 @@ extension StudioSmokeTests {
         try await ui.capture("trail-profile")
 
         try await placeTrailMarks(ui, page: page.id, layout: m)
-        try await placeTrailImage(ui, page: page.id, layout: m)
+        try await placeTrailImage(ui, page: page.id, layout: m, output: output)
         let nodes = try engine.artList(pageId: page.id)
         let items = LayoutArtItem.decodeList(nodes)
         XCTAssertTrue(items.contains { $0.groupMask?.kind == "luminance" })
@@ -262,7 +263,7 @@ extension StudioSmokeTests {
         XCTAssertTrue(drawing.contains(#"data-name="Beacon" transform="matrix(1 0 0 1 562 252)""#))
         XCTAssertEqual(drawing.components(separatedBy: ##"stroke="#0c616f" stroke-width="3""##).count - 1, 2)
         XCTAssertFalse(drawing.contains("file://"))
-        XCTAssertFalse(drawing.contains(output.path))
+        XCTAssertFalse(drawing.contains(screenshots.path))
     }
 
     @MainActor
@@ -349,8 +350,8 @@ extension StudioSmokeTests {
     }
 
     @MainActor
-    private func placeTrailImage(_ ui: StudioSample, page: String, layout m: LayoutWorkspaceModel) async throws {
-        let doc = ui.document, output = ui.output
+    private func placeTrailImage(_ ui: StudioSample, page: String, layout m: LayoutWorkspaceModel, output: URL) async throws {
+        let doc = ui.document
         let linked = try studioSurface("Channel.png", true, in: output)
         let store = LinkedImageGrantStore(directory: output.appending(path: "SampleGrants"))
         doc.linkedImages.stop()

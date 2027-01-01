@@ -1,7 +1,9 @@
 //! Print preflight of one immutable document revision (#893).
 use super::prelude::*;
 
-pub(super) const ROWS: &[Capability] = &[Capability {
+pub(super) const ROWS: &[Capability] = &[PREFLIGHT, REQUIRED_NAMES];
+
+const PREFLIGHT: Capability = Capability {
     id: "page.preflight.run",
     version: 1,
     domain: Domain::Page,
@@ -72,4 +74,59 @@ pub(super) const ROWS: &[Capability] = &[Capability {
         cli: &["preflight"],
         native: &["LayoutPreflightInspector"],
     },
-}];
+};
+
+const REQUIRED_NAMES: Capability = Capability {
+    id: "page.required_names.get",
+    version: 1,
+    domain: Domain::Page,
+    kind: Kind::Inspect,
+    summary: "Check a short list of names or stable label IDs against the offline proof of one frame at the expected revision. Placement boxes do not certify readability.",
+    arguments: &[
+        arg(
+            "page_id",
+            ValueType::String,
+            Unit::None,
+            "Page UUID from page.tree.list.",
+        ),
+        arg(
+            "art_id",
+            ValueType::String,
+            Unit::None,
+            "Map frame UUID on that page.",
+        ),
+        arg(
+            "expected_revision",
+            ValueType::Integer,
+            Unit::Revision,
+            "Reject a proof if this document revision changed.",
+        ),
+        arg(
+            "names",
+            ValueType::Array {
+                of: &ValueType::String,
+            },
+            Unit::None,
+            "1–12 exact display names (case insensitive) or id:layerUUID:feature:rule:symbol, each 1–128 characters.",
+        ),
+    ],
+    result: ValueType::Object {
+        doc: "Page, frame, revision, size in points, opacity, evidence availability, page warning count, unplaced and clipped totals, and names in request order with counts and up to three matches (ID, source, decision, pin, opacity and frame-local bounds).",
+    },
+    availability: Availability::Implemented,
+    effect: Effect::Inspect,
+    prerequisites: &[Prerequisite::OpenDocument],
+    cancellable: false,
+    undoable: false,
+    owner: "#1461",
+    tests: &[
+        "required_names_checks_identity_limits_and_revision_without_edits",
+        "proof_finds_required_names_beyond_both_diagnostic_limits",
+    ],
+    bindings: Bindings {
+        session: &["Session.required_names"],
+        ffi: &["Engine.invoke"],
+        cli: &["capability invoke"],
+        native: &["AgentChatModel"],
+    },
+};
