@@ -77,6 +77,7 @@ fn package_check_reports_integrity_and_preserves_unknown_fields_on_edit() {
     let newer = check();
     assert_eq!(newer["status"], "needs_newer");
     assert_eq!(newer["stamp"], "torn");
+    assert_eq!(newer["unknown_keys"], serde_json::json!(["x_future"]));
     assert_eq!(newer["schema_version"], 99);
     assert_eq!(newer["reader_version"], carto_core::SCHEMA_VERSION);
 }

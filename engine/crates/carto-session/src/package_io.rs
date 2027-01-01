@@ -538,7 +538,7 @@ impl PackageContents {
             self.project.revision,
             self.project_json.as_bytes(),
             database,
-        ));
+        )?);
         write_new(
             &destination.join(package::PROJECT_FILE),
             self.project_json.as_bytes(),

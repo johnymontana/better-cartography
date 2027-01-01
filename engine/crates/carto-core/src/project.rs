@@ -76,7 +76,7 @@ pub const MAX_PROJECT_JSON_DEPTH: usize = 320;
 
 /// How deep `json`'s arrays and objects nest, brackets inside strings not
 /// counted. Malformed text is the parser's to refuse.
-fn json_depth(json: &str) -> usize {
+pub(crate) fn json_depth(json: &str) -> usize {
     let (mut depth, mut deepest) = (0usize, 0usize);
     let (mut in_string, mut escaped) = (false, false);
     for byte in json.bytes() {

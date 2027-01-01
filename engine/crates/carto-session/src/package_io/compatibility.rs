@@ -6,7 +6,7 @@ use super::{
 };
 use carto_core::{
     Project, SCHEMA_VERSION,
-    package::{Consistency, PackageError},
+    package::{Consistency, ManifestInfo, PackageError},
     project::supported_schema_version,
 };
 use serde::{Deserialize, Serialize};
@@ -54,22 +54,6 @@ struct ProjectInfo {
     schema_version: Option<u32>,
     document_id: Option<String>,
     revision: Option<u64>,
-}
-
-#[derive(Default, Deserialize)]
-struct ManifestInfo {
-    schema_version: Option<u32>,
-    engine_version: Option<String>,
-    #[serde(default, deserialize_with = "read_stamp")]
-    consistency: Option<Result<Consistency, serde_json::Error>>,
-}
-
-// A partial or null stamp is damage, never the legacy unstamped format.
-fn read_stamp<'de, D: serde::Deserializer<'de>>(
-    de: D,
-) -> Result<Option<Result<Consistency, serde_json::Error>>, D::Error> {
-    let value = serde_json::Value::deserialize(de)?;
-    Ok(Some(serde_json::from_value(value)))
 }
 
 pub(super) struct PackageHeader {
@@ -212,12 +196,26 @@ impl Session {
             )?;
             unknown_keys.extend(project.unknown_keys().cloned());
             requires_database |= contains_vectors(&project.layers);
-            for file in inventory(&project)? {
-                let path = contained(&root, Path::new(&file.path))?;
-                if !path.try_exists().map_err(|e| io(&path, e))? {
-                    missing_files.push(file.path);
+            let managed = inventory(&project)?.into_iter().map(|file| file.path);
+            let artwork = project
+                .art_asset_names()
+                .into_iter()
+                .map(|name| format!("{}/{name}", package::ASSETS_DIR));
+            for file in managed.chain(artwork) {
+                let path = contained(&root, Path::new(&file))?;
+                match fs::metadata(&path) {
+                    Ok(meta) if meta.is_file() => {}
+                    Ok(_) => missing_files.push(file),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => missing_files.push(file),
+                    Err(e) => return Err(io(&path, e)),
                 }
             }
+        } else if let Some(keys) = header
+            .bytes
+            .as_deref()
+            .and_then(package::inspect_unknown_keys)
+        {
+            unknown_keys = keys;
         }
         if database.is_none() && requires_database {
             missing_files.push(package::DATABASE_FILE.to_owned());
@@ -270,6 +268,77 @@ mod tests {
             Session::open_package(path),
             Err(SessionError::Package(PackageError::PackageTorn))
         ));
+    }
+
+    #[test]
+    fn package_compatibility_reports_one_missing_asset_for_grouped_embedded_images() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Images.bcarto");
+        let mut session = Session::new("Images");
+        let page = session
+            .add_page(crate::PageSpec {
+                name: None,
+                size_pt: [300., 400.],
+                margins_pt: None,
+                bleed_pt: None,
+                index: None,
+            })
+            .unwrap()
+            .id
+            .to_string();
+        let png = carto_data::placed_image::test_images::quadrants("PNG", 8, 4, &[]);
+        let ids = [20., 60.].map(|x| {
+            let spec = serde_json::from_value(serde_json::json!({
+                "path": "", "at_pt": [x,20.], "width_pt": 20.
+            }))
+            .unwrap();
+            session
+                .add_image_bytes(&page, "map.png", png.clone(), spec)
+                .unwrap()
+                .node
+                .id
+                .to_string()
+        });
+        session.art_group(&ids, None).unwrap();
+        session.save_package(&path).unwrap();
+        assert_eq!(
+            Session::package_compatibility(&path).unwrap().status,
+            CompatibilityStatus::Compatible
+        );
+        fs::remove_file(path.join("assets/map.png")).unwrap();
+        let report = Session::package_compatibility(&path).unwrap();
+        assert_eq!(report.status, CompatibilityStatus::MissingFiles);
+        assert_eq!(report.stamp, StampState::Consistent);
+        assert_eq!(report.missing_files, ["assets/map.png"]);
+    }
+
+    #[test]
+    fn package_compatibility_lists_unknown_keys_without_opening_future_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let project = root.join(package::PROJECT_FILE);
+        let manifest = root.join(package::MANIFEST_FILE);
+        let mut json = serde_json::to_value(Project::new("Future")).unwrap();
+        json["x_future"] = serde_json::json!({"futureData":42});
+        let upgraded = Project::from_json(&json.to_string()).unwrap();
+        let mut saved = package::save(&upgraded, root).unwrap();
+        saved.schema_version = 99;
+        fs::write(&manifest, saved.to_json().unwrap()).unwrap();
+        let report = Session::package_compatibility(root).unwrap();
+        assert_eq!(report.status, CompatibilityStatus::NeedsNewer);
+        assert_eq!(report.stamp, StampState::Consistent);
+        assert_eq!(report.unknown_keys, ["x_future"]);
+        assert!(Session::open_package(root).is_err());
+
+        // A future reader might use an entirely different layer representation.
+        json["schema_version"] = 99.into();
+        json["layers"] = serde_json::json!({"unknown_layout": ["nested"]});
+        fs::write(&project, json.to_string()).unwrap();
+        carto_testkit::unstamp_fixture(root);
+        let report = Session::package_compatibility(root).unwrap();
+        assert_eq!(report.status, CompatibilityStatus::NeedsNewer);
+        assert_eq!(report.unknown_keys, ["x_future"]);
+        assert!(Session::open_package(root).is_err());
     }
 
     #[test]
