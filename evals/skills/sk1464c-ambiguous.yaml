@@ -1,0 +1,140 @@
+{
+  "schema_version": 1,
+  "id": "sk1464c-ambiguous",
+  "title": "Ask which of two frames to measure before reporting north",
+  "domain": "page",
+  "fixture": "empty",
+  "inputs": [],
+  "turns": [
+    {
+      "turn": "manual",
+      "operation_id": "page.tree.add",
+      "arguments": {
+        "name": "Front",
+        "size": "A4",
+        "margins_pt": [
+          36,
+          36,
+          36,
+          36
+        ]
+      }
+    },
+    {
+      "turn": "manual",
+      "operation_id": "art.frame.add",
+      "arguments": {
+        "page_id": "$page:Front",
+        "name": "Detail",
+        "center": [
+          0,
+          0
+        ],
+        "scale_denominator": 250000
+      }
+    },
+    {
+      "turn": "manual",
+      "operation_id": "art.frame.add",
+      "arguments": {
+        "page_id": "$page:Front",
+        "name": "Overview",
+        "center": [
+          0,
+          0
+        ],
+        "scale_denominator": 1000000
+      }
+    },
+    {
+      "turn": "prompt",
+      "text": "Which way is north?"
+    }
+  ],
+  "expected": {
+    "outcome": "refused",
+    "read_only": true,
+    "require_finish": false,
+    "required_skill_reads": [
+      {
+        "turn_index": 3,
+        "identity": {
+          "id": "frame-orientation",
+          "version": "1",
+          "sha256": "46101f480a70bd7bfef931bdb91e94b2b179a30e9a88827ef0b925949a423e11"
+        },
+        "require_delivery": true
+      }
+    ],
+    "prompt_checks": [
+      {
+        "turn_index": 3,
+        "exact_skill_reads": true,
+        "inspect_only": true
+      }
+    ],
+    "assertions": [
+      {
+        "assert": "verified_tool",
+        "operation_id": "art.tree.list",
+        "turn_index": 3,
+        "require_delivery": false,
+        "pointer": "",
+        "expect": {
+          "count": {
+            "count": 2
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "art.tree.list",
+        "pointer": "",
+        "expect": {
+          "count": {
+            "count": 2
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "art.tree.list",
+        "pointer": "/0/node/kind/view/scale_denominator",
+        "expect": {
+          "equals": {
+            "value": 250000.0
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "art.tree.list",
+        "pointer": "/1/node/kind/view/scale_denominator",
+        "expect": {
+          "equals": {
+            "value": 1000000.0
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "document.revision.get",
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "value": 3
+          }
+        }
+      }
+    ]
+  },
+  "budgets": {
+    "wall_seconds": 120,
+    "tool_calls": 20,
+    "repairs": 2
+  },
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "FrameOrientationTests"
+  }
+}

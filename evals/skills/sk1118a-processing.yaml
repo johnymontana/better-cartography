@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "id": "sk1118a-processing",
+  "title": "Use a verified processing CRS for the given source and bounds without changing display",
+  "domain": "projection",
+  "fixture": "empty",
+  "turns": [
+    {
+      "turn": "prompt",
+      "text": "Which processing projection fits my EPSG:4326 features from longitude -111 to -110.8, latitude 46 to 46.3?"
+    }
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": true,
+    "prompt_checks": [
+      {"turn_index": 0, "exact_skill_reads": true, "inspect_only": true, "forbidden_operations": ["projection.crs.set", "projection.measurement_policy.set"]}
+    ],
+    "assertions": [
+      {"assert": "verified_tool", "operation_id": "projection.processing_crs.check", "turn_index": 0, "require_delivery": true, "pointer": "/target_crs", "expect": {"equals": {"value": "EPSG:32612"}}, "arguments_subset": {"source_crs": "EPSG:4326", "extent": {"min_x": -111, "min_y": 46, "max_x": -110.8, "max_y": 46.3}}},
+      {"assert": "verified_tool", "operation_id": "projection.processing_crs.check", "turn_index": 0, "require_delivery": true, "pointer": "/suggested", "expect": {"equals": {"value": true}}},
+      {"assert": "engine", "operation_id": "projection.crs.get", "pointer": "", "expect": {"equals": {"value": "EPSG:3857"}}},
+      {"assert": "engine", "operation_id": "document.history.get", "pointer": "/can_undo", "expect": {"equals": {"value": false}}},
+      {"assert": "engine", "operation_id": "layer.tree.list", "pointer": "", "expect": {"equals": {"value": []}}},
+      {"assert": "engine", "operation_id": "document.revision.get", "pointer": "", "expect": {"equals": {"value": 0}}}
+    ],
+    "required_skill_reads": [
+      {"turn_index": 0, "identity": {"id": "projection-selection", "version": "2", "sha256": "29442e7aca27f3aacc7386acc15968784c34eb496d8d98c9d406ad8b625c35f4"}, "require_delivery": true}
+    ]
+  },
+  "budgets": {"wall_seconds": 120, "tool_calls": 20, "repairs": 2},
+  "provenance": {"established_by": "conformance", "reference": "montana_state_plane_is_checked_independently_of_utm_zones"}
+}

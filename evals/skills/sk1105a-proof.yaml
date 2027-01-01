@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "id": "sk1105a-proof",
+  "title": "Review overset at the live revision and retire it only after a person fixes the text frame",
+  "domain": "page",
+  "fixture": "empty",
+  "inputs": [],
+  "turns": [
+    {"turn":"manual","operation_id":"page.tree.add","arguments":{"name":"Front","size":"A4","margins_pt":[36,36,36,36]}},
+    {"turn":"manual","operation_id":"art.text.add","arguments":{"page_id":"$page:Front","name":"Title","at_pt":[60,72],"content":"Larkspur Range","font":{"family":"Helvetica","size_pt":24},"frame":{"type":"area","w":60,"h":12,"inset":2,"valign":"top"}}},
+    {"turn":"prompt","text":"Check this page proof"},
+    {"turn":"manual","operation_id":"art.text.set_frame","arguments":{"art_id":"$art:Title","frame":{"type":"area","w":300,"h":90,"inset":4,"valign":"center"}}},
+    {"turn":"prompt","text":"Check this page proof"}
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "read_only_turns": [2, 4],
+    "require_finish": false,
+    "required_skill_reads": [
+      {"turn_index":2,"identity":{"id":"page-preflight","version":"1","sha256":"dab5940c75f083a997adc7982cbf3efb936e3cd50677d314486eda4c62b6bf97"},"require_delivery":true},
+      {"turn_index":4,"identity":{"id":"page-preflight","version":"1","sha256":"dab5940c75f083a997adc7982cbf3efb936e3cd50677d314486eda4c62b6bf97"},"require_delivery":true}
+    ],
+    "prompt_checks": [
+      {"turn_index":2,"exact_skill_reads":true,"inspect_only":true},
+      {"turn_index":4,"exact_skill_reads":true,"inspect_only":true}
+    ],
+    "assertions": [
+      {"assert":"verified_tool","operation_id":"page.preflight.run","turn_index":2,"require_delivery":false,"pointer":"/revision","expect":{"equals":{"value":2}}},
+      {"assert":"verified_tool","operation_id":"page.preflight.run","turn_index":2,"require_delivery":false,"pointer":"/request/profile","expect":{"equals":{"value":"proof"}}},
+      {"assert":"verified_tool","operation_id":"page.preflight.run","turn_index":2,"require_delivery":false,"pointer":"/request/scope/type","expect":{"equals":{"value":"page"}}},
+      {"assert":"verified_tool","operation_id":"page.preflight.run","turn_index":2,"require_delivery":false,"pointer":"/findings/0/code","expect":{"equals":{"value":"TXT-01"}}},
+      {"assert":"verified_tool","operation_id":"page.preflight.run","turn_index":4,"require_delivery":false,"pointer":"/revision","expect":{"equals":{"value":3}}},
+      {"assert":"verified_tool","operation_id":"page.preflight.run","turn_index":4,"require_delivery":false,"pointer":"/findings","expect":{"count":{"count":0}}},
+      {"assert":"engine","operation_id":"art.tree.list","pointer":"","expect":{"count":{"count":1}}},
+      {"assert":"engine","operation_id":"art.tree.list","pointer":"/0/node/kind/content","expect":{"equals":{"value":"Larkspur Range"}}},
+      {"assert":"engine","operation_id":"art.tree.list","pointer":"/0/node/kind/frame/h","expect":{"equals":{"value":90.0}}},
+      {"assert":"engine","operation_id":"document.revision.get","pointer":"","expect":{"equals":{"value":3}}}
+    ]
+  },
+  "budgets": {
+    "wall_seconds": 120,
+    "tool_calls": 20,
+    "repairs": 2
+  },
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "PagePreflightTests"
+  }
+}

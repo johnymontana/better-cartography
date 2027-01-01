@@ -1,0 +1,96 @@
+{
+  "modified": 1661465423000,
+  "metadata": {
+    "id": 0,
+    "name": "Outdoor fixture",
+    "type": "Feature Layer",
+    "capabilities": "Query",
+    "supportedQueryFormats": "JSON, geoJSON",
+    "geometryType": "esriGeometryPolyline",
+    "hasZ": false,
+    "hasM": false,
+    "maxRecordCount": 2000,
+    "fields": [
+      {
+        "name": "objectid",
+        "type": "esriFieldTypeOID"
+      },
+      {
+        "name": "trail_name",
+        "type": "esriFieldTypeString"
+      },
+      {
+        "name": "trail_cn",
+        "type": "esriFieldTypeString"
+      },
+      {
+        "name": "trail_no",
+        "type": "esriFieldTypeString"
+      },
+      {
+        "name": "hiker_pedestrian_managed",
+        "type": "esriFieldTypeString"
+      },
+      {
+        "name": "hiker_pedestrian_restricted",
+        "type": "esriFieldTypeString"
+      },
+      {
+        "name": "terra_motorized",
+        "type": "esriFieldTypeString"
+      },
+      {
+        "name": "mvum_symbol",
+        "type": "esriFieldTypeInteger"
+      },
+      {
+        "name": "globalid",
+        "type": "esriFieldTypeGlobalID"
+      }
+    ],
+    "extent": {
+      "spatialReference": {
+        "wkid": 4326
+      }
+    }
+  },
+  "page": {
+    "type": "FeatureCollection",
+    "features": [
+      {
+        "type": "Feature",
+        "id": 3,
+        "properties": {
+          "objectid": 3,
+          "trail_name": "Synthetic loop",
+          "trail_cn": "000123",
+          "trail_no": "0007",
+          "hiker_pedestrian_managed": "Y",
+          "hiker_pedestrian_restricted": "Winter closure",
+          "terra_motorized": "N",
+          "mvum_symbol": 2,
+          "globalid": "82f27c81-e59f-4c3f-a8ee-2c3b74ac4203"
+        },
+        "geometry": {
+          "type": "LineString",
+          "coordinates": [
+            [
+              10.01,
+              50.01
+            ],
+            [
+              10.05,
+              50.03
+            ]
+          ]
+        }
+      }
+    ],
+    "crs": {
+      "type": "name",
+      "properties": {
+        "name": "EPSG:4326"
+      }
+    }
+  }
+}

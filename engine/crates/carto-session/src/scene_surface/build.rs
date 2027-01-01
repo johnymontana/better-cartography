@@ -95,6 +95,29 @@ pub struct IssuedSceneBuild {
 }
 
 impl Session {
+    // The surface test reads the scene's visible water mask and records its
+    // fingerprint. An omitted layer is outside the profile's freshness key.
+    fn check_build_water(
+        &self,
+        scene_id: &str,
+        resolved: &ResolvedProfile,
+    ) -> Result<(), SessionError> {
+        let scene = crate::scene_view::target(&self.project, scene_id)?;
+        if let Some(water) = scene
+            .appearance
+            .filter(|style| style.water_visible)
+            .and_then(|style| style.water_layer)
+            && !resolved.profile.settings.layers.iter().any(|rule| {
+                rule.layer_id == water && rule.mode != carto_core::scene_profile::TransferMode::Omit
+            })
+        {
+            return Err(problem(
+                "The private test uses the visible water mask. Include it in the profile or hide water in the scene before building.",
+            ));
+        }
+        Ok(())
+    }
+
     /// Cheap profile review only. The worker subsequently verifies the actual
     /// source files and polygon data. No public artifact is authorized here.
     pub fn validate_scene_build(
@@ -104,6 +127,7 @@ impl Session {
         expected_revision: u64,
     ) -> Result<BuildValidation, SessionError> {
         let resolved = self.resolve_scene_profile(scene_id, profile_id, expected_revision)?;
+        self.check_build_water(scene_id, &resolved)?;
         Ok(BuildValidation {
             revision: expected_revision,
             fingerprint: resolved.fingerprint,
@@ -136,6 +160,7 @@ impl Session {
         probe: bool,
     ) -> Result<SceneBuild, SessionError> {
         control.check_cancelled()?;
+        self.check_build_water(scene_id, &resolved)?;
         let clip = resolved.profile.settings.clip;
         self.capture_surface_build(
             scene_id,

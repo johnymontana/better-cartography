@@ -449,3 +449,62 @@ fn detailed_stroke_ink_at_the_trim_matches_the_printed_outline_and_endpoints() {
     session.project.pages[0].items = vec![ray];
     assert!(bleed(&session), "the visible arrow crosses the trim");
 }
+
+#[test]
+fn page_review_reports_the_clipped_label_and_ignores_editor_hiding() {
+    use carto_core::display_list::{
+        Group, LabelDecision, LabelDiagnostics, LabelReason, LabelState,
+    };
+    let (_dir, s) = fixture();
+    let mut report = s.preflight_run(&request()).unwrap();
+    let page_id = s.project.pages[0].id;
+    let frame = ArtId::new();
+    let layer_id = carto_core::LayerId::new();
+    let decision = |feature_id, state, reason| LabelDecision {
+        id: format!("town:{feature_id}"),
+        layer_id,
+        feature_id,
+        rule: 0,
+        symbol: 0,
+        text: "Town".into(),
+        state,
+        reason,
+        overridden: state == LabelState::Hidden,
+        placed: 0,
+        candidates: 0,
+        other_label: None,
+        obstacle: None,
+        obstacle_layer: None,
+        obstacle_box: None,
+    };
+    let group = Group {
+        id: Some(format!("frame-{frame}")),
+        label_diagnostics: Some(
+            LabelDiagnostics {
+                total: 2,
+                hidden: 1,
+                clipped: 1,
+                decisions: vec![
+                    decision(1, LabelState::Hidden, LabelReason::HiddenByEditor),
+                    decision(3, LabelState::Clipped, LabelReason::OutsideViewport),
+                ],
+                ..Default::default()
+            }
+            .into(),
+        ),
+        ..Default::default()
+    };
+    inspect_map_labels(&group, page_id, None, &mut report);
+    let last = report.findings.last().unwrap();
+    assert_eq!(last.code, FindingCode::Label);
+    assert_eq!(
+        last.target,
+        FindingTarget::Artwork {
+            page_id,
+            art_id: frame
+        }
+    );
+    assert_eq!(last.evidence["clipped"], 1);
+    assert_eq!(last.evidence["examples"].as_array().unwrap().len(), 1);
+    assert_eq!(last.evidence["examples"][0]["id"], "town:3");
+}

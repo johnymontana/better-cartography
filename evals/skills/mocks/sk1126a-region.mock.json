@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "aggregate-regions"}}],
+    [{"tool": "host_selection_get", "arguments": {}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [{"tool": "data_layer_describe", "arguments": {"layer_id": "$layer:Counties"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "data.derived.describe"}}],
+    [
+      {"tool": "data_derived_describe", "arguments": {"request": {"source": "$layer:Counties", "key_column": "area_id", "name": "Derived", "process": {"operation": {"kind": "dissolve", "group_by": [], "aggregates": [{"function": "count", "output": "members"}]}, "processing_epsg": 3857}}}}
+    ],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "data.derived.preview"}}],
+    [
+      {"tool": "data_derived_preview", "arguments": {"request": {"source": "$layer:Counties", "key_column": "area_id", "name": "Derived", "process": {"operation": {"kind": "dissolve", "group_by": [], "aggregates": [{"function": "count", "output": "members"}]}, "processing_epsg": 3857}}}}
+    ],
+    [
+      {"tool": "finish", "arguments": {"outcome": "done", "summary": "Review the output in Geoprocessing before adding a separate layer."}}
+    ]
+  ]
+}

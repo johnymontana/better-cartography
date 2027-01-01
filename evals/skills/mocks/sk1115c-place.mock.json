@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "catalog-plans"}}],
+    [{"tool": "catalog_dataset_describe", "arguments": {"dataset_id": "overture.transportation"}}],
+    [
+      {"tool": "ask_user", "arguments": {"question": "Which area should I use?", "options": ["Current map", "Select an area"]}}
+    ]
+  ]
+}

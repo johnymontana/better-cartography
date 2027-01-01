@@ -287,7 +287,7 @@ impl Session {
                 "The frame cannot be represented by a finite raster footprint.",
             ));
         }
-        let dl = if standalone {
+        let (dl, hazards) = if standalone {
             let local = Page {
                 id: page.id,
                 name: node.name.clone(),
@@ -320,6 +320,7 @@ impl Session {
             },
         };
         let raster = RasterExportJob {
+            hazards,
             preview_only: false,
             agent: self.agent_export_binding(),
             dl,
