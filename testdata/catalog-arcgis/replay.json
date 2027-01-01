@@ -1,0 +1,147 @@
+{
+  "?f=json": {
+    "id": 0,
+    "name": "USFS trails (synthetic)",
+    "type": "Feature Layer",
+    "capabilities": "Query",
+    "supportedQueryFormats": "JSON, geoJSON",
+    "hasZ": false,
+    "hasM": false,
+    "geometryType": "esriGeometryPolyline",
+    "objectIdField": "OBJECTID",
+    "globalIdField": "GLOBALID",
+    "maxRecordCount": 2,
+    "extent": {
+      "spatialReference": {
+        "wkid": 4326
+      }
+    },
+    "fields": [
+      {
+        "name": "OBJECTID",
+        "type": "esriFieldTypeOID"
+      },
+      {
+        "name": "GLOBALID",
+        "type": "esriFieldTypeGlobalID"
+      },
+      {
+        "name": "CLASS",
+        "type": "esriFieldTypeInteger",
+        "domain": {
+          "codedValues": [
+            {
+              "code": 1,
+              "name": "Path"
+            }
+          ]
+        }
+      },
+      {
+        "name": "UPDATED",
+        "type": "esriFieldTypeDate"
+      }
+    ]
+  },
+  "/query?f=json&where=1%3D1&returnCountOnly=true": {
+    "count": 3
+  },
+  "/query?f=json&where=1%3D0&returnIdsOnly=true": {
+    "objectIdFieldName": "OBJECTID",
+    "objectIds": []
+  },
+  "/query?f=geojson&where=1%3D0&outFields=OBJECTID,GLOBALID,CLASS,UPDATED&returnGeometry=true&outSR=4326&returnZ=false&returnM=false": {
+    "type": "FeatureCollection",
+    "features": []
+  },
+  "/query?f=json&where=1%3D1&returnCountOnly=true&geometry=10,50,10.1,50.08&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects": {
+    "count": 3
+  },
+  "/query?f=json&where=1%3D1&returnIdsOnly=true&geometry=10,50,10.1,50.08&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects": {
+    "objectIdFieldName": "OBJECTID",
+    "objectIds": [
+      9,
+      4,
+      1
+    ]
+  },
+  "/query?f=geojson&objectIds=1,4&outFields=OBJECTID,GLOBALID,CLASS,UPDATED&returnGeometry=true&outSR=4326&returnZ=false&returnM=false": {
+    "type": "FeatureCollection",
+    "features": [],
+    "properties": {
+      "exceededTransferLimit": true
+    }
+  },
+  "/query?f=geojson&objectIds=1&outFields=OBJECTID,GLOBALID,CLASS,UPDATED&returnGeometry=true&outSR=4326&returnZ=false&returnM=false": {
+    "type": "FeatureCollection",
+    "features": [
+      {
+        "type": "Feature",
+        "id": 1,
+        "properties": {
+          "OBJECTID": 1,
+          "GLOBALID": "76dafa09-acaa-46cb-9358-888888888881",
+          "CLASS": 1,
+          "UPDATED": 1709164800000
+        },
+        "geometry": {
+          "type": "LineString",
+          "coordinates": [
+            [
+              10.01,
+              50.01
+            ],
+            [
+              10.05,
+              50.01
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "/query?f=geojson&objectIds=4&outFields=OBJECTID,GLOBALID,CLASS,UPDATED&returnGeometry=true&outSR=4326&returnZ=false&returnM=false": {
+    "type": "FeatureCollection",
+    "features": [
+      {
+        "type": "Feature",
+        "id": 4,
+        "properties": {
+          "OBJECTID": 4,
+          "GLOBALID": "76dafa09-acaa-46cb-9358-888888888884",
+          "CLASS": 1,
+          "UPDATED": 1709164800000
+        },
+        "geometry": {
+          "type": "LineString",
+          "coordinates": [
+            [
+              10.01,
+              50.01
+            ],
+            [
+              10.05,
+              50.04
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "/query?f=geojson&objectIds=9&outFields=OBJECTID,GLOBALID,CLASS,UPDATED&returnGeometry=true&outSR=4326&returnZ=false&returnM=false": {
+    "type": "FeatureCollection",
+    "features": [
+      {
+        "type": "Feature",
+        "id": 9,
+        "properties": {
+          "OBJECTID": 9,
+          "GLOBALID": "76dafa09-acaa-46cb-9358-888888888889",
+          "CLASS": 1,
+          "UPDATED": 1709164800000
+        },
+        "geometry": null
+      }
+    ]
+  }
+}

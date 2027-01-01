@@ -1,0 +1,116 @@
+[
+  {
+    "dataset_id": "qc.bassins",
+    "title": "Hydrographie - Bassins Versants",
+    "language": "fr",
+    "aliases": "Hydrography watersheds Québec Quebec Canada bassins versants",
+    "publisher": "Ville de Québec · Données Québec",
+    "edition": "CKAN b4893e20-3a65-44fe-a428-68c79e303fb4 · 2026-05-27",
+    "delivery": "GeoJSON · WGS84",
+    "host": "www.donneesquebec.ca",
+    "limits": "File · 119 basins in the city of Québec. Includes a one-basin extract. Service · none verified for this record. CKAN and HTML pages are metadata only.",
+    "bounds": {
+      "west": -71.62,
+      "south": 46.69,
+      "east": -71.12,
+      "north": 46.99
+    },
+    "credit": "Ville de Québec, Hydrographie - Bassins Versants, extrait adapté, CC BY 4.0",
+    "terms": "CC BY 4.0"
+  },
+  {
+    "dataset_id": "swisstopo.swissalti3d",
+    "title": "swissALTI3D · Höhenmodell",
+    "language": "de",
+    "aliases": "Modèle numérique de terrain Schweiz Suisse Svizzera modello altimetrico Switzerland",
+    "publisher": "swisstopo",
+    "edition": "Production survey by tile and year",
+    "delivery": "STAC · EPSG:2056, LN02",
+    "host": "data.geo.admin.ch",
+    "limits": "Review 0.5 m or 2 m production COGs. Posting is not measured accuracy. Demo files are excluded.",
+    "bounds": {
+      "west": 5.9503666,
+      "south": 45.7213375,
+      "east": 10.4998461,
+      "north": 47.8216742
+    },
+    "credit": "Federal Office of Topography swisstopo",
+    "terms": "swisstopo open government data · production only"
+  },
+  {
+    "dataset_id": "linz.rivers-50327",
+    "title": "NZ River Centrelines (Topo, 1:50k)",
+    "language": "en",
+    "aliases": "Aotearoa awa New Zealand rivers",
+    "publisher": "Toitū Te Whenua LINZ",
+    "edition": "50327 · version 448226 · 2026-09-30",
+    "delivery": "GeoJSON · WGS84 export of EPSG:2193",
+    "host": "data.linz.govt.nz",
+    "limits": "Choose a small export with t50_fid from the public layer (711,574 features). Mainland and nearby islands only. No personal data or pending approval layers.",
+    "bounds": {
+      "west": 166,
+      "south": -48,
+      "east": 179.99,
+      "north": -34
+    },
+    "credit": "Contains data sourced from the LINZ Data Service licensed for reuse under CC BY 4.0. Adapted to WGS84 GeoJSON.",
+    "terms": "CC BY 4.0"
+  },
+  {
+    "dataset_id": "dea.shorelines",
+    "title": "DEA Coastlines annual shorelines",
+    "language": "en",
+    "aliases": "Australia coastal change uncertainty",
+    "publisher": "Geoscience Australia",
+    "edition": "3.1.0 · annual lines",
+    "delivery": "GeoJSON · WFS EPSG:4326",
+    "host": "geoserver.dea.ga.gov.au",
+    "limits": "Preserve year, certainty and tidal datum. Includes one low-certainty 1999 line. Not a navigation or cadastral boundary.",
+    "bounds": {
+      "west": 112,
+      "south": -44,
+      "east": 154,
+      "north": -10
+    },
+    "credit": "Adapted from Bishop-Taylor et al. (2021), Digital Earth Australia Coastlines, Geoscience Australia, doi:10.26186/116268, CC BY 4.0",
+    "terms": "CC BY 4.0"
+  },
+  {
+    "dataset_id": "deafrica.clear-2023",
+    "title": "Water Observations from Space · count_clear",
+    "language": "en",
+    "aliases": "WOfS DEAfrica Africa eau observations Afrique maji água África water",
+    "publisher": "Digital Earth Africa",
+    "edition": "WOfS annual summary · 2023",
+    "delivery": "GeoTIFF · EPSG:6933 · 30 m",
+    "host": "deafrica-services.s3.af-south-1.amazonaws.com",
+    "limits": "Choose count_clear only. Zero means no valid observation. Do not infer dry land from zero or NoData. Excludes frequencies and wet counts.",
+    "bounds": {
+      "west": -18,
+      "south": -35,
+      "east": 52,
+      "north": 38
+    },
+    "credit": "Digital Earth Africa Water Observations from Space, 2023 clear observations, CC BY 4.0",
+    "terms": "CC BY 4.0"
+  },
+  {
+    "dataset_id": "mapbiomas.cover-11",
+    "title": "Cobertura e Uso da Terra",
+    "language": "pt",
+    "aliases": "Brasil Brazil land use coverage Floresta",
+    "publisher": "MapBiomas Brasil",
+    "edition": "Coleção 11 · 2024",
+    "delivery": "GeoTIFF · EPSG:4326 · 30 m nominal",
+    "host": "brasil.mapbiomas.org",
+    "limits": "Use the Collection 11 annual class band with the matching legend. No inference from colors or remapping across collections.",
+    "bounds": {
+      "west": -74,
+      "south": -34,
+      "east": -34,
+      "north": 6
+    },
+    "credit": "Projeto MapBiomas, Coleção 11 da Série Anual de Mapas de Cobertura e Uso da Terra do Brasil, 2024, CC BY 4.0",
+    "terms": "CC BY 4.0"
+  }
+]

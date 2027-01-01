@@ -1,6 +1,10 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import Foundation
+#if CARTO_MAC_UI_SMOKE
+import Synchronization
+#else
 import Security
+#endif
 
 /// A connection profile by name (#338): what the Keychain lists and the
 /// engine's `catalog_connections` returns. Never a secret.
@@ -25,6 +29,29 @@ protocol CatalogSecretStore: Sendable {
     func profiles() throws -> [CatalogConnectionProfile]
 }
 
+#if CARTO_MAC_UI_SMOKE
+/// The hosted smoke app automatically primes connections while browsing.
+/// Give each store its own process-local contents and compile out Keychain access.
+final class CatalogSmokeStore: CatalogSecretStore {
+    private let items = Mutex<[String: (CatalogConnectionProfile, String)]>([:])
+
+    func save(_ profile: CatalogConnectionProfile, secret: String) throws {
+        items.withLock { $0[profile.profileId] = (profile, secret) }
+    }
+
+    func secret(profileId: String) throws -> String? {
+        items.withLock { $0[profileId]?.1 }
+    }
+
+    func remove(profileId: String) throws {
+        items.withLock { $0[profileId] = nil }
+    }
+
+    func profiles() throws -> [CatalogConnectionProfile] {
+        items.withLock { $0.values.map(\.0).sorted { $0.profileId < $1.profileId } }
+    }
+}
+#else
 /// The Keychain as the store of record for provider keys (#338, CAT-05):
 /// one generic password per profile, service `com.betterCartography.catalog`,
 /// account the profile id, label the provider profile. The engine only ever
@@ -112,3 +139,4 @@ struct CatalogKeychain: CatalogSecretStore {
         .sorted { $0.profileId < $1.profileId }
     }
 }
+#endif

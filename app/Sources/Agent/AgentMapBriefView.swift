@@ -257,6 +257,8 @@ private struct BriefEditor: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let containsKey = [request.purpose, request.audience, request.area, request.medium, request.constraints]
+            .contains { CatalogFirmsReport.containsKeyPath($0) }
         VStack(alignment: .leading, spacing: 16) {
             Text("Edit map brief").font(.headline)
             Form {
@@ -266,10 +268,14 @@ private struct BriefEditor: View {
                 TextField("Medium", text: $request.medium)
                 TextField("Keep unchanged", text: $request.constraints, axis: .vertical).lineLimit(1...4)
             }
+            if containsKey {
+                Text(CatalogFirmsReport.keyHint).font(.caption).foregroundStyle(.orange)
+            }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Update brief") { save(request); dismiss() }.keyboardShortcut(.defaultAction)
+                    .disabled(containsKey)
             }
         }.padding(20).frame(width: 410)
     }

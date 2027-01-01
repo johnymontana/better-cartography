@@ -533,13 +533,21 @@ mod tests {
         page.items.push(node);
         let page_id = page.id;
         s.project.pages.push(page);
-        let mut dl = carto_render::page::compile_page(
-            &s.project,
-            Some(&db),
-            page_id,
-            &carto_render::page::PageCompileOptions::default(),
-        )
-        .unwrap();
+        let compile = |db| {
+            carto_render::page::compile_page(
+                &s.project,
+                db,
+                page_id,
+                &carto_render::page::PageCompileOptions::default(),
+            )
+            .unwrap()
+        };
+        let mut dl = compile(None);
+        assert_eq!(
+            dl,
+            compile(Some(&db)),
+            "terrain-only frames need no database"
+        );
         let mut framed = Vec::new();
         framed_maps(&mut dl.root, &mut framed);
         let [(name, map)] = framed.as_mut_slice() else {

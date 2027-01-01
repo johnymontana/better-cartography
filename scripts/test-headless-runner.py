@@ -97,6 +97,36 @@ def mock(crs="EPSG:4326", delay=0):
             "script": [steps, [{"text": "Continue from the verified edit."}]]}
 
 
+def generation_started(events):
+    # The CLI writes the JSON and its newline separately. Only a complete
+    # event is a start signal. The final Done record also has a boolean
+    # generation_started field, including when no generation took place.
+    try:
+        records = events.read_bytes().split(b"\n")[:-1]
+    except FileNotFoundError:
+        return False
+    for record in records:
+        message = json.loads(record)
+        if message.get("type") == "event" and message.get("event") == "generation_started":
+            return True
+    return False
+
+
+class EventLogTests(unittest.TestCase):
+    def test_only_a_complete_generation_event_can_trigger_termination(self):
+        with tempfile.TemporaryDirectory() as directory:
+            events = Path(directory) / "events.jsonl"
+            self.assertFalse(generation_started(events))
+            for started in (False, True):
+                events.write_text(json.dumps({"type": "done", "generation_started": started}) + "\n")
+                self.assertFalse(generation_started(events))
+            start = b'{"type":"ready"}\n{"type":"event","event":"generation_started"}'
+            events.write_bytes(start)
+            self.assertFalse(generation_started(events))
+            events.write_bytes(start + b"\n")
+            self.assertTrue(generation_started(events))
+
+
 class ExecutableTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -205,10 +235,13 @@ class ExecutableTests(unittest.TestCase):
                 f"--runner-arg={config}", "--out", str(output)],
                 stdout=subprocess.DEVNULL,stderr=errors)
             try:
-                deadline = time.monotonic() + 15
+                # Like Runner.wait, allow the task's 30 s plus 5 s for IPC.
+                # The CLI also prepares the fixture before its task clock
+                # starts. The exit deadline after SIGTERM stays at 5 s.
+                deadline = time.monotonic() + 35
+                events = output / "events.jsonl"
                 while time.monotonic() < deadline:
-                    events = output / "events.jsonl"
-                    if events.exists() and '"generation_started"' in events.read_text():
+                    if generation_started(events):
                         break
                     self.assertIsNone(process.poll(), "CLI exited before the actual generation started")
                     time.sleep(0.01)

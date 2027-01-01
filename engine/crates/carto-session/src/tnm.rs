@@ -29,6 +29,8 @@
 
 #[path = "tnm_project.rs"]
 pub(crate) mod project;
+#[path = "tnm_s1m.rs"]
+pub(crate) mod s1m;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -73,7 +75,7 @@ pub(crate) const DEFAULT_RETRY_WAIT_S: u64 = 1;
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ElevationProductQuery {
-    /// `usgs.3dep-1as`, `usgs.3dep-13as` or `usgs.3dep-1m`.
+    /// `usgs.3dep-1as`, `usgs.3dep-13as` `usgs.3dep-1m` or `usgs.3dep-s1m`.
     pub dataset_id: String,
     pub area: AreaKind,
     /// Blocking conflict codes the user accepts: `metadata_missing`,
@@ -176,7 +178,7 @@ impl Session {
             || q.utm_zone
                 .is_some_and(|zone| !(1..=23).contains(&zone) || q.project_id.is_none())
             || (q.project_id.is_some() && q.dataset_id != carto_catalog::PROJECT_1M)
-            || (!q.accept.is_empty() && q.dataset_id == carto_catalog::PROJECT_1M)
+            || (!q.accept.is_empty() && carto_catalog::is_usgs_window(&q.dataset_id))
         {
             return Err(invalid(
                 "/project_id",
@@ -217,7 +219,7 @@ impl Session {
         mut search: ElevationProductSearch,
     ) -> Result<ElevationProductSearch, SessionError> {
         search.stored = false;
-        if search.selection.is_none() && search.dataset_id != carto_catalog::PROJECT_1M {
+        if search.selection.is_none() && !carto_catalog::is_usgs_window(&search.dataset_id) {
             return Ok(search);
         }
         // A fresh project search must not silently leave an older overlapping
@@ -246,7 +248,7 @@ impl Session {
                 .with_selection(selection)
                 .map_err(|e| invalid("/selection", "range", e.to_string()))?
         } else {
-            provider.without_project()
+            provider.without_selection(&search.dataset_id)
         };
         let base = match &self.acquisition_catalog {
             Some(catalog) => catalog.clone(),
@@ -340,15 +342,26 @@ fn query_elevation_products_waiting(
 ) -> Result<ElevationProductSearch, SessionError> {
     let timeout = limits.request_timeout;
     let mut fetch = |at: &str, limit: usize| -> Result<HttpResponse, SessionError> {
+        // Only S1M explicitly verifies one byte of a listed COG during
+        // discovery. Reject an ignored range before accepting its body.
+        let probe = p.dataset_id == carto_catalog::SEAMLESS_1M
+            && at.starts_with(&p.prefix)
+            && at.ends_with(".tif")
+            && limit == 1;
         let request = HttpRequest {
             url: at,
-            range: None,
+            range: probe.then_some((0, 0)),
             if_match: None,
             bearer: None,
             limit,
             timeout,
         };
-        carto_data::http::fetch_same_origin(&request, cancel).map_err(|e| match e {
+        let response = if probe {
+            carto_data::http::partial_hop(&request, cancel)
+        } else {
+            carto_data::http::fetch_same_origin(&request, cancel)
+        };
+        response.map_err(|e| match e {
             HttpError::Cancelled => SessionError::Cancelled,
             HttpError::Timeout => AcquisitionFailure::Timeout {
                 location: without_query(at),
@@ -415,7 +428,7 @@ fn malformed(url: &str, what: impl Into<String>) -> SessionError {
 
 /// One GET, waiting out one 429: its `Retry-After` when that is at most
 /// `max_wait_s`, else [`DEFAULT_RETRY_WAIT_S`] when it gives none (or not
-/// as seconds). A longer wait, or a second 429, is throttled.
+/// as a valid delay or HTTP date). A longer wait, or a second 429, is throttled.
 pub(crate) fn get(
     url: &str,
     limits: &AcquisitionLimits,
@@ -430,9 +443,7 @@ pub(crate) fn get(
             check_response(url, &response).map_err(fault)?;
             return Ok(response);
         }
-        let retry = response
-            .header("retry-after")
-            .and_then(|v| v.trim().parse::<u64>().ok());
+        let retry = response.retry_after_seconds();
         if throttled >= limits.max_retries_after_429 || retry.is_some_and(|s| s > max_wait_s) {
             return Err(AcquisitionFailure::Throttled {
                 retry_after_s: retry,
@@ -495,7 +506,7 @@ pub(crate) fn query_with(
             _ => return Err(malformed(&url, "no `items` array")),
         };
         let mut page_record = document_asset(&url, &response);
-        if p.dataset_id == carto_catalog::PROJECT_1M {
+        if carto_catalog::is_usgs_window(&p.dataset_id) {
             // This page is identified by its digest, not by free-form response headers.
             page_record.etag = None;
             page_record.last_modified = None;
@@ -639,7 +650,13 @@ fn verified_metre_record(p: &PreparedElevationQuery, item: &Map<String, Value>) 
     }
     let url = without_query(field("downloadURL")?);
     let path = url.strip_prefix(&p.prefix)?;
-    let expected = carto_catalog::ProjectFootprint::parse(path)?.title();
+    let expected = if p.dataset_id == carto_catalog::SEAMLESS_1M {
+        let date = field("publicationDate")?;
+        let grid = carto_catalog::S1mGrid::parse(path, date)?;
+        format!("S1M {} {}", grid.name(), date.replace('-', ""))
+    } else {
+        carto_catalog::ProjectFootprint::parse(path)?.title()
+    };
     (field("title")? == expected).then_some(())
 }
 
@@ -648,7 +665,7 @@ fn candidate(
     p: &PreparedElevationQuery,
     item: &Map<String, Value>,
 ) -> Result<ElevationCandidate, ExcludedProduct> {
-    if p.dataset_id == carto_catalog::PROJECT_1M && verified_metre_record(p, item).is_none() {
+    if carto_catalog::is_usgs_window(&p.dataset_id) && verified_metre_record(p, item).is_none() {
         return Err(ExcludedProduct {
             source_id: None,
             title: "Unverified 1 m record".into(),
@@ -679,7 +696,7 @@ fn candidate(
             p.destination_host
         )));
     }
-    if p.dataset_id == carto_catalog::PROJECT_1M
+    if carto_catalog::is_usgs_window(&p.dataset_id)
         && (!url.starts_with(&p.prefix)
             || url.contains(['%', '\\', '@'])
             || url.split('/').any(|part| part == "." || part == ".."))
@@ -711,6 +728,14 @@ fn candidate(
     }
     let (horizontal_crs, cell) = if product.pixel_deg.is_some() {
         (product.horizontal_crs.to_string(), arc_cell(&path))
+    } else if p.dataset_id == carto_catalog::SEAMLESS_1M {
+        let grid = url
+            .strip_prefix(&p.prefix)
+            .and_then(|relative| {
+                carto_catalog::S1mGrid::parse(relative, &text(item, "publicationDate")?)
+            })
+            .ok_or_else(|| exclude("Not a dated S1M Albers tile".into()))?;
+        (carto_catalog::S1M_CRS.to_string(), Some(grid.name()))
     } else {
         let (zone, cell) = metre_tile(&title);
         let crs = zone.map_or_else(
@@ -724,7 +749,7 @@ fn candidate(
         title,
         publication_date: text(item, "publicationDate"),
         last_updated: text(item, "lastUpdated").filter(|s| {
-            p.dataset_id != carto_catalog::PROJECT_1M
+            !carto_catalog::is_usgs_window(&p.dataset_id)
                 || (s.len() <= 35
                     && s.get(..10).is_some_and(carto_catalog::valid_survey_date)
                     && s.bytes().all(|b| {
@@ -738,7 +763,7 @@ fn candidate(
         metadata_url: text(item, "metaUrl")
             .map(|u| without_query(&u))
             .filter(|url| {
-                p.dataset_id != carto_catalog::PROJECT_1M
+                !carto_catalog::is_usgs_window(&p.dataset_id)
                     || url == &format!("https://www.sciencebase.gov/catalog/item/{id}")
             }),
         cell,
@@ -775,6 +800,7 @@ fn classify(
     let mut conflicts = Vec::new();
     let mut surveys = Vec::new();
     let mut project_note = None;
+    let mut seamless_files = None;
     // The 1° cells of the area no selected file covers (`coverage_gap`).
     let mut gap_note: Option<String> = None;
     let accepted = |code: &str| p.accept.iter().any(|a| a == code);
@@ -871,6 +897,13 @@ fn classify(
                 gap_note = Some(uncovered_text(&gap));
             }
         }
+    } else if p.dataset_id == carto_catalog::SEAMLESS_1M {
+        let result = s1m::search(p, &mut candidates, fetch)?;
+        if let Some(reason) = result.blocker {
+            conflict("s1m_unavailable", true, reason);
+        }
+        seamless_files = Some(result.files);
+        project_note = Some(result.note);
     } else {
         surveys = project::choices(p, &mut candidates, fetch)?;
         let choices: Vec<_> = surveys
@@ -917,27 +950,30 @@ fn classify(
     let blocked = conflicts.iter().any(|c| c.blocking && !c.accepted);
     let selected: Vec<&ElevationCandidate> = candidates.iter().filter(|c| c.selected).collect();
     let selection = (p.product.addable && !blocked && !selected.is_empty()).then(|| {
-        let mut assets: Vec<ResolvedAsset> = selected
-            .iter()
-            .map(|c| ResolvedAsset {
-                location: c.download_url.clone(),
-                bytes: c.size_bytes,
-                sha256: None,
-                etag: None,
-                last_modified: None,
-                bbox: Some(c.bounds),
-                pinned: None,
-                item: Some(AssetItem {
-                    id: c.source_id.clone(),
-                    title: Some(c.title.clone()),
-                    published: c.publication_date.clone(),
-                    updated: c.last_updated.clone(),
-                    metadata_url: c.metadata_url.clone(),
-                    survey: c.survey.clone(),
-                }),
-                published_checksum: None,
-            })
-            .collect();
+        let mut assets: Vec<ResolvedAsset> = seamless_files.unwrap_or_else(|| {
+            selected
+                .iter()
+                .map(|c| ResolvedAsset {
+                    location: c.download_url.clone(),
+                    bytes: c.size_bytes,
+                    sha256: None,
+                    etag: None,
+                    last_modified: None,
+                    bbox: Some(c.bounds),
+                    pinned: None,
+                    item: Some(AssetItem {
+                        id: c.source_id.clone(),
+                        title: Some(c.title.clone()),
+                        published: c.publication_date.clone(),
+                        updated: c.last_updated.clone(),
+                        metadata_url: c.metadata_url.clone(),
+                        survey: c.survey.clone(),
+                        seamless: None,
+                    }),
+                    published_checksum: None,
+                })
+                .collect()
+        });
         assets.sort_by(|a, b| a.location.cmp(&b.location));
         let older = candidates
             .iter()
@@ -977,6 +1013,24 @@ fn classify(
             accepted: accepted_codes,
         }
     });
+    let mut seamless_evidence = Vec::new();
+    if p.dataset_id == carto_catalog::SEAMLESS_1M {
+        use carto_catalog::{S1M_ALTERNATIVES, S1M_CRS, S1M_DATUM, S1M_RULE};
+        seamless_evidence.push(format!(
+            "{S1M_RULE} {S1M_CRS} metre edges [west, south, east, north], {S1M_DATUM}."
+        ));
+        if let Some(s) = &selection {
+            for tile in s
+                .assets
+                .iter()
+                .filter_map(|a| a.item.as_ref()?.seamless.as_ref())
+            {
+                seamless_evidence.extend(tile.evidence_lines());
+            }
+        } else {
+            seamless_evidence.push(S1M_ALTERNATIVES.to_string());
+        }
+    }
     Ok(ElevationProductSearch {
         dataset_id: p.dataset_id.clone(),
         tnm_dataset: p.product.tnm_dataset.into(),
@@ -986,7 +1040,8 @@ fn classify(
         total,
         candidates,
         surveys,
-        coarser_alternative: (p.dataset_id == carto_catalog::PROJECT_1M)
+        seamless_evidence,
+        coarser_alternative: carto_catalog::is_usgs_window(&p.dataset_id)
             .then(|| carto_catalog::COARSER_3DEP.into()),
         excluded,
         conflicts,

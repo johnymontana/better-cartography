@@ -162,6 +162,7 @@ pub struct LayerSourceSummary {
     pub release_id: String,
     /// `YYYY-MM-DD`.
     pub retrieved_on: String,
+    pub feed_expires_at: Option<i64>,
     /// The exact credit text; `None` when none is given.
     pub attribution: Option<String>,
     /// `complete`, `partial` or `unknown`.
@@ -176,6 +177,7 @@ impl From<carto_session::LayerSourceSummary> for LayerSourceSummary {
             dataset_id: s.dataset_id,
             release_id: s.release_id,
             retrieved_on: s.retrieved_on,
+            feed_expires_at: s.feed_expires_at,
             attribution: s.attribution,
             completeness: s.completeness,
         }

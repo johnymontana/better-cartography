@@ -2,6 +2,33 @@
 import CartoEngine
 import SwiftUI
 
+/// One timer for the layer tree and Sources, including unselected layers.
+/// A clock adjustment restarts the schedule even after the last expiry.
+struct LayerFeedSchedule: Equatable {
+    let cutoffs: [Int64]
+    let clockRevision: Int
+
+    @MainActor
+    func observe(now: () -> TimeInterval = { Date.now.timeIntervalSince1970 },
+                 sleep: @MainActor (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
+                 update: (Int64) -> Void) async {
+        guard !cutoffs.isEmpty, !Task.isCancelled else { return }
+        var current = now()
+        update(Int64(current))
+        for end in cutoffs {
+            // A monotonic sleep can end before the wall-clock deadline.
+            while current < Double(end) {
+                do {
+                    try await sleep(Double(end) - current)
+                    try Task.checkCancellation()
+                } catch { return }
+                current = now()
+                update(Int64(current))
+            }
+        }
+    }
+}
+
 /// The Sources list under the layer tree (#57, CAT-06; board 06's sidebar
 /// "Sources"): every layer added from the catalog, with its provider and
 /// release, from the engine's layer rows (`LayerSummary.source`). Clicking
@@ -11,6 +38,7 @@ struct LayerSourcesList: View {
     @Bindable var state: DocumentState
     let document: MapDocument
     var visibleIDs: Set<String>?
+    let asOf: Int64
 
     @State private var expanded = true
 
@@ -30,7 +58,7 @@ struct LayerSourcesList: View {
                                             .foregroundStyle(.secondary)
                                         VStack(alignment: .leading, spacing: 0) {
                                             Text(layer.name).lineLimit(1)
-                                            Text(Self.subtitle(source))
+                                            Text(Self.subtitle(source, at: asOf))
                                                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                         }
                                         Spacer(minLength: 0)
@@ -42,7 +70,7 @@ struct LayerSourcesList: View {
                                 .background(state.selectedLayerIDs == [layer.id] ? Color.accentColor.opacity(0.15) : .clear,
                                             in: RoundedRectangle(cornerRadius: 4))
                                 .help("Added from the catalog: \(source.datasetId) \(source.releaseId)")
-                                .accessibilityLabel("\(layer.name), \(Self.subtitle(source))")
+                                .accessibilityLabel("\(layer.name), \(Self.subtitle(source, at: asOf))")
                             }
                         }
                     }
@@ -59,7 +87,11 @@ struct LayerSourcesList: View {
 
     /// `<provider> · <release>`: the provider's name when the dataset is
     /// bundled, else its id.
-    static func subtitle(_ source: LayerSourceSummary) -> String {
-        "\(source.providerName ?? source.providerId) · \(source.releaseId)"
+    static func subtitle(_ source: LayerSourceSummary, at: Int64 = Int64(Date.now.timeIntervalSince1970)) -> String {
+        if let end = source.feedExpiresAt {
+            if end <= at { return "Stale · \(source.providerName ?? source.providerId)" }
+            return "Expires \(CatalogFirmsReport.date(end))"
+        }
+        return "\(source.providerName ?? source.providerId) · \(source.releaseId)"
     }
 }

@@ -49,7 +49,39 @@ fn query(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(result_json(&search)?, summary))
 }
 
-pub(super) const HANDLERS: &[(&str, Handler)] = &[("catalog.stac.query", query)];
+fn evidence(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let page = s.catalog_scene_evidence_for(
+        a.opt::<u32>("offset")?.unwrap_or(0),
+        a.opt::<bool>("landsat")?.unwrap_or(false),
+    );
+    Ok(Reply::value(result_json(&page)?, page.guidance.clone()))
+}
+
+fn aerial(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let survey = s.catalog_naip(
+        &a.str("dataset_id")?,
+        a.opt::<bool>("rendered")?.unwrap_or(false),
+        a.opt::<bool>("nir")?.unwrap_or(false),
+    )?;
+    Ok(Reply::value(result_json(&survey)?, survey.cost.clone()))
+}
+
+fn cover(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let id = a.opt_str("dataset_id")?;
+    let compare = a.opt_str("compare_with")?;
+    let result = s.catalog_land_cover(
+        id.as_deref().unwrap_or("worldcover.map-2021-v200"),
+        compare.as_deref(),
+    )?;
+    Ok(Reply::value(result_json(&result)?, result.guidance.clone()))
+}
+
+pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("catalog.aerial.get", aerial),
+    ("catalog.legend.get", cover),
+    ("catalog.stac.query", query),
+    ("catalog.scene.get", evidence),
+];
 
 #[cfg(test)]
 mod tests {
@@ -65,6 +97,23 @@ mod tests {
     use carto_testkit::catalog::server::FaultServer;
 
     const QUERY: &str = "catalog.stac.query";
+    #[test]
+    fn naip_offline_inspection_matches_host() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("NAIP");
+        let id = "naip.co-2023-30cm";
+        let result = s.catalog_naip(id, false, true).unwrap();
+        let args = json!({"dataset_id":id,"rendered":false,"nir":true});
+        assert_inspect_matches(
+            &mut s,
+            "catalog.aerial.get",
+            args.clone(),
+            result_json(&result).unwrap(),
+        );
+        assert_reads_every_argument(&mut s, "catalog.aerial.get", args);
+        assert_eq!(rule_for(find("catalog.aerial.get").unwrap()), Rule::Allow);
+        assert!(s.catalog_naip(id, true, true).is_err());
+    }
 
     fn session(base: &str) -> (Session, String) {
         let mut s = Session::new("STAC");
@@ -76,7 +125,72 @@ mod tests {
         (s, d.datasets[0].id.clone())
     }
 
+    #[test]
+    fn catalog_legend_checks_methods_offline() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("Forest");
+        let other = "worldcover.map-2020-v100";
+        let result = s
+            .catalog_land_cover("worldcover.map-2021-v200", Some(other))
+            .unwrap();
+        assert_eq!(result.comparable, Some(false));
+        assert_inspect_matches(
+            &mut s,
+            "catalog.legend.get",
+            json!({"compare_with":other}),
+            result_json(&result).unwrap(),
+        );
+        // Reverse the editions to catch a handler that always chooses the default.
+        let current = "worldcover.map-2021-v200";
+        let explicit = json!({"dataset_id": other, "compare_with": current});
+        let reversed = s.catalog_land_cover(other, Some(current)).unwrap();
+        assert_inspect_matches(
+            &mut s,
+            "catalog.legend.get",
+            explicit.clone(),
+            result_json(&reversed).unwrap(),
+        );
+        assert_reads_every_argument(&mut s, "catalog.legend.get", explicit);
+        assert_eq!(rule_for(find("catalog.legend.get").unwrap()), Rule::Allow);
+        assert!(
+            s.catalog_land_cover("https://example.invalid/path", None)
+                .is_err()
+        );
+    }
+
     /// The row through invoke, once approved, is the direct call.
+    #[test]
+    fn catalog_scene_cached_evidence_is_offline_and_pixel_reads_are_host_only() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("July");
+        let expected = s.catalog_scene_evidence(0);
+        assert!(expected.scenes.is_empty() && expected.incomplete);
+        assert_inspect_matches(
+            &mut s,
+            "catalog.scene.get",
+            json!({"offset":0}),
+            result_json(&expected).unwrap(),
+        );
+        let paid = s.catalog_scene_evidence_for(0, true);
+        assert!(paid.scenes.is_empty() && paid.guidance.contains("No Landsat AWS credential"));
+        assert!(paid.guidance.contains(carto_catalog::LANDSAT_HOST));
+        let args = json!({"offset":0,"landsat":true});
+        assert_inspect_matches(
+            &mut s,
+            "catalog.scene.get",
+            args.clone(),
+            result_json(&paid).unwrap(),
+        );
+        assert_reads_every_argument(&mut s, "catalog.scene.get", args);
+        assert_eq!(rule_for(find("catalog.scene.get").unwrap()), Rule::Allow);
+        assert!(
+            matches!(s.invoke(InvokeRequest::new("catalog.acquisition.run_paid",json!({}))),Outcome::Unavailable{ref state,..} if state=="host-only")
+        );
+        assert!(
+            matches!(s.invoke(InvokeRequest::new("catalog.scene.preview",json!({}))),Outcome::Unavailable{ref state,..} if state=="host-only")
+        );
+    }
+
     #[test]
     fn catalog_stac_query_matches_session_after_approval() {
         let server = FaultServer::start();

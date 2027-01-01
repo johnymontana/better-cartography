@@ -2627,7 +2627,9 @@ pub(crate) fn open_cli_session_in(
     package: &std::path::Path,
     journal: Option<std::path::PathBuf>,
 ) -> Result<Session> {
-    let mut s = Session::open_package(package).context("opening package")?;
+    let mut s = carto_session::PreparedPackageRead::open_cli(package)
+        .and_then(carto_session::PreparedPackageRead::into_session)
+        .context("opening package")?;
     s.set_change_origin(carto_session::ChangeOrigin::Cli);
     s.set_job_journal_directory(journal);
     Ok(s)

@@ -10,6 +10,8 @@ struct StudioProviderTests {
                         "https://example.org/img#private-value", "https://example.org/wfs?x-api-key=private-value",
                         "https://example.org/a b?token=private-value", "https://example.org/wfs?private-value",
                         "https://example.org/token=private-value/{z}/{x}/{y}.png",
+                        "https://firms.modaps.eosdis.nasa.gov/api/area/csv/private-value/world",
+                        "https://example.org/api%252Fcountry%252Fgeojson%252Fprivate-value%252FUSA",
                         "https://example.org/%3Fkey%3Dprivate-value"] {
             for route in [StudioEndpoint.Route.service, .archive, .raster, .terms, .tiles] {
                 let check = StudioEndpoint(address, route: route)

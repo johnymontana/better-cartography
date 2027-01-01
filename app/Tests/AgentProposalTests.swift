@@ -873,6 +873,50 @@ extension AgentProposalTests {
         #expect(ProposalRefreshReview.widths(before: before, after: mixed, current: newInk) == nil)
     }
 
+    @Test func reprepareKeepsPrivateFirmsStepsOutOfChatWithoutDiscardingTheReview() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let backend = ChatPresentationBackend()
+        let incarnation = document.engine.documentLifecycleControl().incarnationId()
+        backend.documentID = document.engine.documentId()
+        backend.incarnation = UUID(uuidString: incarnation)
+        let chat = AgentChatModel(backend: backend)
+        #expect(document.installChatPresentationForTesting(chat))
+        chat.composer = "Unrelated draft"
+        let revision = document.engine.revision()
+        func rename(_ name: String) -> JSONValue {
+            .object(["operation": .string("layer.name.set"),
+                     "arguments": .object(["layer_id": .string(layer), "name": .string(name)])])
+        }
+        let name = "https://firms.modaps.eosdis.nasa.gov/api/area/csv/test-only/VIIRS/world/1"
+        let arguments: JSONValue = .object([
+            "operation_id": .string("private-rename"), "base_revision": .number(Double(revision)),
+            "title": .string("Rename trail"), "rationale": .string("Use the source name."),
+            "steps": .array([rename(name)])
+        ])
+        let outcome = Outcome.decode(try document.engine.invoke(operationId: "agent.proposal.begin",
+            argumentsJson: arguments.jsonText, expectedRevision: revision, idempotencyKey: nil))
+        let completion = AgentToolCompletion(key: .init(runID: UUID(), index: 1), operationID: "agent.proposal.begin",
+            arguments: arguments, expectedRevision: revision, outcome: outcome)
+        let context = ProposalRequestContext(humanRequest: "Use the source name", runID: completion.key.runID,
+            documentID: backend.documentID, incarnation: incarnation, targetLayerIDs: [layer])
+        let model = document.proposalModel
+        model.accept(completion, expectedIncarnation: incarnation, context: context)
+        try await settle(model)
+        let review = try #require(model.review)
+        let replay = try #require(model.record?.replay)
+        await model.reprepare()
+        #expect(model.message == CatalogFirmsReport.keyHint && model.review == review)
+        #expect(chat.rows.isEmpty && !chat.busy && backend.prepareCalls == 0)
+        #expect(chat.composer == "Unrelated draft" && document.engine.revision() == revision)
+
+        let safe = ProposalReplay(previousID: replay.previousID, steps: [rename("Trail")], alternative: nil)
+        #expect(AgentChatModel.ReprepareRequest(context, revision: revision, replay: safe) != nil)
+        let alternate = ProposalReplay(previousID: replay.previousID, steps: safe.steps, alternative: replay.steps)
+        #expect(AgentChatModel.ReprepareRequest(context, revision: revision, replay: alternate) == nil)
+        await model.discard()
+    }
+
     @Test func removingTheOriginalLayerCannotReprepareAgainstItsReplacement() async throws {
         let (document, layer, directory) = try fixture()
         defer { document.close(); try? FileManager.default.removeItem(at: directory) }

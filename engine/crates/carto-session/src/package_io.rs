@@ -790,6 +790,78 @@ type CacheCopyHook = Option<Box<dyn FnOnce(&Path)>>;
 #[cfg(test)]
 thread_local! {static CACHE_COPY_HOOK: std::cell::RefCell<CacheCopyHook> = const {std::cell::RefCell::new(None)};}
 
+/// A CLI edit can take minutes between opening a document and staging its
+/// replacement. Keep the directory alive to detect atomic exchanges, and
+/// compare the exact, pre-migration project bytes for in-place edits.
+pub(crate) struct CliOrigin {
+    directory: File,
+    lexical: PathBuf,
+    project_hash: [u8; 32],
+}
+
+impl CliOrigin {
+    fn open_directory(path: &Path) -> Result<File, SessionError> {
+        use std::os::unix::fs::OpenOptionsExt;
+        File::options()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY)
+            .open(path)
+            .map_err(|e| io(path, e))
+    }
+
+    fn pin(directory: File, lexical: PathBuf, project: &[u8]) -> Box<Self> {
+        use sha2::Digest;
+        Box::new(Self {
+            directory,
+            lexical,
+            project_hash: sha2::Sha256::digest(project).into(),
+        })
+    }
+
+    fn stale() -> SessionError {
+        fail("The package changed on disk. Reopen it and review the changes before retrying.")
+    }
+
+    fn verify_directory(&self, path: &Path) -> Result<(), SessionError> {
+        use std::os::unix::fs::MetadataExt;
+        let opened = self.directory.metadata().map_err(|e| io(path, e))?;
+        let current = fs::metadata(path).map_err(|_| Self::stale())?;
+        if (opened.dev(), opened.ino()) != (current.dev(), current.ino()) {
+            return Err(Self::stale());
+        }
+        Ok(())
+    }
+
+    /// Hold an advisory lock on the existing project file through publication,
+    /// never during acquisition. The stage checks the whole destination again.
+    fn lock_current(&self, path: &Path) -> Result<File, SessionError> {
+        use sha2::Digest;
+        use std::os::unix::fs::OpenOptionsExt;
+        let project = path.join(package::PROJECT_FILE);
+        let lock = File::options()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&project)
+            .map_err(|_| Self::stale())?;
+        if !lock.metadata().map_err(|e| io(&project, e))?.is_file() {
+            return Err(Self::stale());
+        }
+        lock.try_lock().map_err(|error| match error {
+            fs::TryLockError::WouldBlock => fail(
+                "Cannot lock the package for saving. Another writer is active. Reopen and retry.",
+            ),
+            fs::TryLockError::Error(error) => io(&project, error),
+        })?;
+        self.verify_directory(path)?;
+        let bytes = read_small(&project, MAX_JSON)?;
+        let digest: [u8; 32] = sha2::Sha256::digest(&bytes).into();
+        if digest != self.project_hash {
+            return Err(Self::stale());
+        }
+        Ok(lock)
+    }
+}
+
 /// An independently read package. The live session is untouched until this
 /// finishes; nested terrain files/database stay file-backed in private storage.
 pub struct PreparedPackageRead {
@@ -799,16 +871,32 @@ pub struct PreparedPackageRead {
     database: Option<PathBuf>,
     working: Arc<tempfile::TempDir>,
     original: PathBuf,
+    cli_origin: Option<Box<CliOrigin>>,
     diagnostics: Vec<String>,
     migrated_from_schema: Option<u32>,
 }
 impl PreparedPackageRead {
+    /// Open a CLI command's existing package for in-place edits. AppKit
+    /// coordinates its own saves and uses the ordinary package reader.
+    pub fn open_cli(directory: &Path) -> Result<Self, SessionError> {
+        let file = CliOrigin::open_directory(directory)?;
+        Self::read(directory, &control(), Some(file))
+    }
+
     pub fn open(directory: &Path) -> Result<Self, SessionError> {
         Self::open_with_control(directory, &control())
     }
     pub fn open_with_control(
         directory: &Path,
         control: &TerrainReadControl,
+    ) -> Result<Self, SessionError> {
+        Self::read(directory, control, None)
+    }
+
+    fn read(
+        directory: &Path,
+        control: &TerrainReadControl,
+        cli_directory: Option<File>,
     ) -> Result<Self, SessionError> {
         let original = fs::canonicalize(directory).map_err(|e| io(directory, e))?;
         let bytes = read_small(
@@ -894,6 +982,14 @@ impl PreparedPackageRead {
             database,
             working,
             original,
+            cli_origin: if let Some(file) = cli_directory {
+                let lexical = std::path::absolute(directory).map_err(|e| io(directory, e))?;
+                let origin = CliOrigin::pin(file, lexical, &bytes);
+                origin.verify_directory(directory)?;
+                Some(origin)
+            } else {
+                None
+            },
             diagnostics,
             migrated_from_schema,
         })
@@ -915,6 +1011,7 @@ impl PreparedPackageRead {
         }
         session.package_working = Some(self.working);
         session.package_dir = Some(self.original);
+        session.cli_origin = self.cli_origin;
         session.migrated_from_schema = self.migrated_from_schema;
         Ok(session)
     }
@@ -962,19 +1059,63 @@ impl Session {
         directory: &Path,
         request: crate::JobRequest,
     ) -> Result<crate::Started<Manifest>, SessionError> {
-        let saved=self.run_inline_staged(crate::JobSpec::export("document.package.save",request),
+        let saved = self.run_inline_staged(
+            crate::JobSpec::export("document.package.save", request),
             |session| {
-                let contents=session.complete_package_write(session.snapshot_package_write()?.prepare()?)?;
-                let stage=crate::publication::PublicationStage::new(directory)?;
-                let original=contents.original_package_dir().or_else(||directory.exists().then_some(directory));
-                let manifest=contents.write_contents(stage.candidate(),original)?;
-                let absolute=stage.destination().to_path_buf();
-                Ok((stage,(manifest,contents,absolute)))
+                let prepared = session.snapshot_package_write()?.prepare()?;
+                let contents = session.complete_package_write(prepared)?;
+                let stage = crate::publication::PublicationStage::new(directory)?;
+                let absolute = stage.destination().to_path_buf();
+                // Save As has its own destination basis. A missing or replaced
+                // original must never be mistaken for a new Save As target.
+                let lock = session
+                    .cli_origin
+                    .as_ref()
+                    .filter(|origin| {
+                        let original = contents.original_package_dir();
+                        origin.lexical == absolute
+                            || original == Some(absolute.as_path())
+                            || fs::canonicalize(&absolute)
+                                .is_ok_and(|path| original == Some(path.as_path()))
+                    })
+                    .map(|origin| origin.lock_current(&absolute))
+                    .transpose()?;
+                let original = contents
+                    .original_package_dir()
+                    .or_else(|| directory.exists().then_some(directory));
+                let manifest = contents.write_contents(stage.candidate(), original)?;
+                // An atomic exchange moves this exact directory into place.
+                // Retain it only if this save succeeds.
+                let next = if session.cli_origin.is_some() {
+                    let file = CliOrigin::open_directory(stage.candidate())?;
+                    Some(CliOrigin::pin(
+                        file,
+                        absolute.clone(),
+                        contents.project_json.as_bytes(),
+                    ))
+                } else {
+                    None
+                };
+                Ok((stage, (manifest, contents, absolute, lock, next)))
             },
-            |(manifest,contents,absolute)|serde_json::json!({"manifest":manifest,"document_id":contents.project.document_id,"written_revision":contents.project.revision,"path":absolute,"rollback_scope":"document-only"}),
-            |session,(_,contents,absolute)|{session.record_package_write(contents,absolute.clone());})?;
+            |(manifest, contents, absolute, ..)| {
+                serde_json::json!({
+                    "manifest":manifest,
+                    "document_id":contents.project.document_id,
+                    "written_revision":contents.project.revision,
+                    "path":absolute,
+                    "rollback_scope":"document-only"
+                })
+            },
+            |session, (_, contents, absolute, ..)| {
+                session.record_package_write(contents, absolute.clone());
+            },
+        )?;
         Ok(match saved {
-            crate::Started::New((manifest, _, _)) => crate::Started::New(manifest),
+            crate::Started::New((manifest, _, _, _lock, next)) => {
+                self.cli_origin = next;
+                crate::Started::New(manifest)
+            }
             crate::Started::Existing(record) => crate::Started::Existing(record),
         })
     }
@@ -985,6 +1126,62 @@ mod tests {
     use super::*;
     use crate::terrain::*;
     use gdal::{DriverManager, raster::Buffer, spatial_ref::SpatialRef};
+
+    #[test]
+    fn cli_saves_refuse_other_writers_and_in_place_edits_and_repin_after_publish() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("map.bcarto");
+        let project = path.join(package::PROJECT_FILE);
+        Session::new("Original").save_package(&path).unwrap();
+        let mut session = PreparedPackageRead::open_cli(&path)
+            .unwrap()
+            .into_session()
+            .unwrap();
+        session.set_crs("EPSG:3857").unwrap();
+        let original = fs::read(&project).unwrap();
+        let writer = File::open(&project).unwrap();
+        writer.try_lock().unwrap();
+        let error = session.save_package(&path).unwrap_err();
+        assert!(error.to_string().contains("Cannot lock"), "{error}");
+        assert_eq!(fs::read(&project).unwrap(), original);
+        drop(writer);
+
+        session.save_package(&path).unwrap();
+        session.set_crs("EPSG:4326").unwrap();
+        session.save_package(&path).unwrap();
+
+        // An in-place edit can retain the document id and revision.
+        let mut changed = fs::read(&project).unwrap();
+        changed.push(b' ');
+        fs::write(&project, &changed).unwrap();
+        let error = session.save_package(&path).unwrap_err();
+        assert!(error.to_string().contains("changed on disk"), "{error}");
+        assert_eq!(fs::read(&project).unwrap(), changed);
+    }
+
+    #[test]
+    fn cli_save_as_repins_the_copy_and_refuses_to_resurrect_it_after_removal() {
+        let root = tempfile::tempdir().unwrap();
+        let original = root.path().join("map.bcarto");
+        let copy = root.path().join("copy.bcarto");
+        Session::new("Original").save_package(&original).unwrap();
+        let before = fs::read(original.join(package::PROJECT_FILE)).unwrap();
+        let mut session = PreparedPackageRead::open_cli(&original)
+            .unwrap()
+            .into_session()
+            .unwrap();
+        session.set_crs("EPSG:3857").unwrap();
+        session.save_package(&copy).unwrap();
+        session.save_package(&copy).unwrap();
+        assert_eq!(
+            fs::read(original.join(package::PROJECT_FILE)).unwrap(),
+            before
+        );
+        fs::rename(&copy, root.path().join("moved.bcarto")).unwrap();
+        let error = session.save_package(&copy).unwrap_err();
+        assert!(error.to_string().contains("changed on disk"), "{error}");
+        assert!(!copy.exists());
+    }
 
     #[test]
     fn import_budget_matches_pretty_project_bytes_including_save_as() {

@@ -34,6 +34,102 @@ struct CatalogPresentationTests {
         return host
     }
 
+    /// Replay the Swift presentation of the two Collection 1 review fixtures
+    /// in stac_imagery/review.rs. No test evidence enters the engine cache.
+    @Test func collectionOneMaskAndStyledPreviewRenderOffline() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let engine = document.engine
+        let before = engine.revision()
+        let id = CatalogStac.sentinelC1ID
+        let july = "2026-07-01T00:00:00Z/2026-07-31T23:59:59Z"
+        let metadata = #"""
+        {"dataset_id":"\#(id)","search_id":"July","requests":2,"candidates":[
+          {"item_id":"earlier","datetime":"2026-07-02T12:00:00Z","cloud_cover":2,
+           "assets":[{"key":"scl","role":"info","href":"https://example.invalid/earlier/SCL.tif"}]},
+          {"item_id":"later","datetime":"2026-07-22T12:00:00Z","cloud_cover":78,
+           "assets":[{"key":"scl","role":"info","href":"https://example.invalid/later/SCL.tif"}]},
+          {"item_id":"missing","cloud_cover":0}]}
+        """#
+        let client = RecordingCatalogClient(engine: engine, sceneReply: metadata, pixelReply: { request in
+            let fields: String
+            switch (request.itemId, request.purpose) {
+            case ("earlier", .mask):
+                fields = #""coverage":{"observed":4,"inside":4,"clear":1,"clear_percent":25}"#
+            case ("later", .mask):
+                fields = #""coverage":{"observed":4,"inside":4,"clear":3,"clear_percent":75}"#
+            case ("later", .preview):
+                // The two RGBA samples from sentinel_c1_preview_uses_export_scaling_before_stretch.
+                fields = #"""
+                "preview_png":"iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAD0lEQVR4nGMIZVj1nwEIAAuoAf9S7KHMAAAAAElFTkSuQmCC",
+                "band_ranges":[[0.1,0.1],[0,0],[0.2,0.2]]
+                """#
+            default:
+                throw EngineError.Failed(message: "Unexpected scene or pixel request.")
+            }
+            return #"{"request":\#(try CatalogJSON.encodeText(request)),"bytes_read":32,\#(fields)}"#
+        })
+        let launcher = RecordingLauncher()
+        let model = CatalogSearchModel(document: document, client: client, launcher: launcher)
+        model.select(id)
+        model.chooseTypedBounds(.init(west: -105.3, south: 40, east: -105.28, north: 40.02))
+        await model.settle()
+        model.setSceneDates(july)
+        await model.settle()
+        model.findScenes()
+        await model.settle()
+        let search = try #require(model.sceneSearch)
+        #expect(search.candidates.allSatisfy { $0.coverage == nil })
+        let token = try #require(search.searchId)
+        #expect(client.pixelRequests.isEmpty)
+        let reads = [
+            CatalogSceneRead(searchId: token, itemId: "earlier", purpose: .mask, area: model.areaKind),
+            CatalogSceneRead(searchId: token, itemId: "later", purpose: .mask, area: model.areaKind),
+            CatalogSceneRead(searchId: token, itemId: "later", purpose: .preview, area: model.areaKind)
+        ]
+        for request in reads {
+            model.readScene(request)
+            await model.settle()
+            #expect(model.sceneSearchError == nil)
+        }
+        #expect(client.pixelRequests == reads)
+        let rows = try #require(model.sceneSearch?.candidates)
+        #expect(rows.map(\.itemId) == ["later", "earlier", "missing"])
+        #expect(rows.map { $0.coverage?.clearPercent } == [75, 25, nil])
+        let later = try #require(rows.first)
+        let preview = try #require(model.scenePreviews[later.itemId])
+        let png = try #require(preview.previewPng)
+        let bytes = try #require(Data(base64Encoded: png))
+        let image = try #require(NSBitmapImageRep(data: bytes))
+        #expect(image.pixelsWide == 2 && image.pixelsHigh == 1)
+        #expect(preview.bandRanges == [[0.1, 0.1], [0, 0], [0.2, 0.2]])
+        func review(_ result: CatalogSceneReadResult?) -> some View {
+            VStack(alignment: .leading) {
+                ForEach(rows) { row in
+                    CatalogSceneRow(candidate: row, position: nil, toggle: {})
+                    CatalogSceneActions(candidate: row, preview: row.itemId == result?.request.itemId ? result : nil,
+                                        request: { _ in Issue.record("Unexpected pixel read") }, use: {})
+                }
+            }
+        }
+        let masks = try render(review(nil), width: 420, name: "sentinel-mask-fixture")
+        let styled = try render(review(preview), width: 420, name: "sentinel-rgb-fixture")
+        #expect(styled.bounds.height > masks.bounds.height)
+        #expect(!model.canAdd && model.scenePreviews.count == 1)
+        model.setStretch(.fixed(min: 0, max: 0.3))
+        model.setScenes([later.itemId])
+        await model.settle()
+        let imagery = try #require(model.plan?.serviceOptions?.imagery)
+        #expect(imagery.datetime == july && imagery.scenes == [later.itemId])
+        #expect(imagery.stretch == .fixed(min: 0, max: 0.3))
+        model.findScenes()
+        model.cancelSceneSearch()
+        await model.settle()
+        #expect(!model.canAdd && model.scenePreviews.isEmpty && client.pixelRequests == reads)
+        #expect(try engine.catalogSceneEvidence(offset: 0).contains(#""scenes":[]"#))
+        #expect(launcher.planIds.isEmpty && engine.jobList().isEmpty && engine.revision() == before)
+    }
+
     @Test func areaAndTransferActionsWrapBesideTheInspector() async throws {
         _ = NSApplication.shared
         let document = MapDocument()
@@ -52,6 +148,35 @@ struct CatalogPresentationTests {
         #expect(minimum.bounds.height >= split.bounds.height)
         #expect(minimum.bounds.height > wide.bounds.height)
         #expect(model.plan?.planId == plan.planId)
+        #expect(launcher.planIds.isEmpty)
+    }
+
+    @Test func waterBeforeAddIsLocalAndNeedsConfirmedStations() async throws {
+        _ = NSApplication.shared
+        let document = MapDocument()
+        defer { document.close() }
+        let launcher = RecordingLauncher()
+        let model = CatalogSearchModel(document: document, client: RecordingCatalogClient(engine: document.engine),
+                                       launcher: launcher)
+        model.chooseArea(.typedBounds(bounds: .init(west: -105.18, south: 40.05, east: -105.17, north: 40.06)))
+        model.browse(.water)
+        await model.settle()
+        let sites = try #require(model.plan)
+        #expect(sites.datasetId == CatalogWater.stations)
+        let review = try #require(sites.water)
+        #expect(review.collections.dropFirst(20).first == "coordinate-accuracy-codes")
+        #expect(review.stationIds.isEmpty)
+        try render(CatalogWaterSection(model: model, plan: sites, review: review), width: 360, name: "water-minimum")
+        let selection = CatalogWaterSelection(stationIds: ["USGS-00000001"], parameterCode: "00060",
+                                              start: "2024-05-01", end: "2024-05-03")
+        model.chooseWater(selection)
+        await model.settle()
+        #expect(model.plan?.serviceOptions?.water == selection)
+        #expect(!model.canAdd)
+        #expect(model.add() == nil)
+        model.chooseArea(.typedBounds(bounds: .init(west: -105.19, south: 40.05, east: -105.17, north: 40.06)))
+        await model.settle()
+        #expect(model.plan?.serviceOptions?.water == nil)
         #expect(launcher.planIds.isEmpty)
     }
 

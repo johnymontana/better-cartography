@@ -30,11 +30,13 @@ struct AgentActivityToolbarView: View {
                 let preview = jobs.hasPreview(job)
                 let title = single ? (preview ? "Review" : job.category) : "\(jobs.active.count) jobs"
                 let stop: (() -> Void)? = single && job.canStop ? { _ = jobs.stop(job) } : nil
+                let stopLabel = job.operation == NetworkJobPresentation.operationID
+                    ? (job.network ? "Cancel Download" : "Cancel Import") : "Stop " + job.title
                 CartoActivityPill(title: title, detail: single ? job.title + " · " + job.detail : "Show all activity",
                     systemImage: "checkmark.circle", progress: single ? job.fraction : nil, isBusy: !preview || !single,
                     onShow: onActivity, onStop: stop,
                     showAccessibilityLabel: single ? job.category + " job: " + job.title : "Show \(title)",
-                    stopAccessibilityLabel: preview ? "Discard " + job.title : "Stop " + job.title,
+                    stopAccessibilityLabel: preview ? "Discard " + job.title : stopLabel,
                     showHelp: "Show Activity", stopHelp: (preview ? "Discard " : "Request Stop for ") + job.title)
                     .frame(width: single ? 147 : 102)
                 icon("sparkles", title: "Show Assistant", action: onShow)

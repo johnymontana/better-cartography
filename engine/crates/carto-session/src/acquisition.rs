@@ -66,6 +66,12 @@ use crate::{
     TerrainSourceOwnership, ValidationProblem, VectorImportSnapshot,
 };
 
+mod arcgis;
+#[cfg(test)]
+mod boundary_tests;
+mod census;
+#[cfg(test)]
+mod census_tests;
 pub(crate) mod checkpoint;
 mod cog;
 mod copernicus;
@@ -73,7 +79,10 @@ mod copernicus;
 mod copernicus_tests;
 #[cfg(test)]
 mod credential_tests;
+mod firms;
 mod gebco;
+mod hydrosheds;
+mod lookout;
 mod natural_earth;
 mod natural_earth_cache;
 #[cfg(test)]
@@ -85,21 +94,32 @@ mod ogc_features;
 #[cfg(test)]
 mod ogc_features_tests;
 mod transfer;
+mod water;
+#[cfg(test)]
+mod water_tests;
 // WMS/WMTS imagery (#348).
-mod lookout;
 mod ogc_imagery;
 #[cfg(test)]
 mod ogc_imagery_tests;
+pub(crate) mod osm;
 mod overture;
 #[cfg(test)]
 mod overture_tests;
 mod pinned_files;
 // Service imagery → a managed raster layer (#347; #348 calls it).
+mod land_cover;
 mod raster_commit;
+mod regional;
 mod runner;
+pub use land_cover::LocalCover;
+pub use regional::{PreparedRegion, RegionalFile, RegionalVector};
+pub(crate) mod naip;
+mod requester_pays;
 // A STAC true-colour composite (#347).
 mod stac_imagery;
+pub(crate) mod swiss;
 pub(crate) use stac_imagery::envelope as project_envelope;
+pub use stac_imagery::review::{PreparedSceneRead, VerifiedSceneRead};
 #[cfg(test)]
 mod stac_imagery_tests;
 mod terrain;
@@ -133,14 +153,27 @@ pub const ACQUISITION_OPERATION: &str = "catalog.acquisition.run";
 pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "fixture",
     "natural-earth",
+    "gbopen",
+    "census",
     "gnis",
+    "firms",
+    "usgs-water",
+    "usgs-hydro",
+    "fws-nwi",
+    "osm",
+    "osm-local",
+    "hydrosheds",
     "copernicus",
+    "swisstopo",
     "gebco",
     "aws",
     "overture",
+    "arcgis",
     "ogc-features",
     "wfs",
     "stac",
+    "naip",
+    "worldcover",
     "usgs",
     "wms",
     "wmts",
@@ -189,6 +222,9 @@ pub trait Sleeper: Send + Sync {
 /// stage under their locked checkpoint, all others in temporary storage.
 #[derive(Clone, Default)]
 pub struct AcquisitionOptions {
+    /// Fresh, explicit approval for this Add on the named AWS profile.
+    /// Never read from a plan, project, previous attempt or model request.
+    pub aws_payer: Option<String>,
     #[cfg(test)]
     pub natural_earth_cache: Option<PathBuf>,
     pub limits: AcquisitionLimits,
@@ -230,6 +266,10 @@ pub enum AcquisitionFailure {
     },
     #[error("{location} changed while it was downloaded, again after a restart; try later")]
     Changed { location: String },
+    #[error(
+        "An RGB band changed since preview or could not be verified. Find scenes and preview the bands again."
+    )]
+    PreviewChanged,
     #[error("verification failed: {reason}")]
     Verify { reason: String },
     /// The delivered data holds no feature in the area (after clipping, or
@@ -296,7 +336,7 @@ impl AcquisitionFailure {
             AcquisitionFailure::SizeCap { .. } => "size_cap",
             AcquisitionFailure::Timeout { .. } => "timeout",
             AcquisitionFailure::Transport { .. } => "transport",
-            AcquisitionFailure::Changed { .. } => "changed",
+            AcquisitionFailure::Changed { .. } | AcquisitionFailure::PreviewChanged => "changed",
             AcquisitionFailure::Verify { .. } => "verify",
             AcquisitionFailure::NoFeatures => "no_features",
         }
@@ -322,6 +362,7 @@ pub struct AcquisitionSnapshot {
 /// cancel flag, the document basis, the resolved credential and the tile
 /// index. A recipe (#361) captures one per role under one job.
 pub(crate) struct RoleCapture {
+    local_osm: Option<Vec<std::path::PathBuf>>,
     transfer: Option<checkpoint::Request>,
     cancel: Arc<AtomicBool>,
     plan: AcquisitionPlan,
@@ -424,12 +465,17 @@ fn problem(path: &str, code: &str, message: impl Into<String>) -> SessionError {
 fn pending_owner(provider_id: &str, stages: &[Stage]) -> &'static str {
     match provider_id {
         "natural-earth" => "#339",
+        "hydrosheds" => "#345",
+        "census" => "#344",
         "gnis" | "ffla" => "#991",
+        "osm" | "osm-local" => "#342",
         "overture" => "#340",
         "copernicus" => "#353",
         "gebco" => "#357",
         "aws" => "#352",
+        "worldcover" => "#1160",
         "stac" => "#347",
+        "naip" => "#1156",
         "usgs" => "#354",
         "wms" | "wmts" => "#348",
         _ if stages.contains(&Stage::ReadFooters) => "#340",
@@ -471,13 +517,20 @@ const LIVE_STAGES: &[Stage] = &[Stage::ResolveRelease, Stage::Verify, Stage::Add
 /// cannot be by stages alone.
 fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner> {
     let runner = match descriptor.provider_id.as_str() {
+        "swisstopo" => Runner::Terrain(&swiss::SwissRunner),
         "natural-earth" if descriptor.id == carto_catalog::natural_earth::RELIEF_ID => {
             Runner::Raster(&natural_earth::ReliefRunner)
         }
+        "gadm" => return None,
         "gebco" => Runner::Terrain(&gebco::GebcoRunner),
         "copernicus" => Runner::Terrain(&copernicus::CopernicusRunner),
+        "firms" => Runner::Vector(&firms::FirmsRunner),
+        "usgs-water" | "usgs-hydro" | "fws-nwi" => Runner::Vector(&water::WaterRunner),
         "overture" => Runner::Vector(&overture::OvertureRunner),
+        "arcgis" => Runner::Vector(&arcgis::ArcgisRunner),
         "ogc-features" | "wfs" => Runner::Vector(&ogc_features::OgcFeaturesRunner),
+        "naip" => Runner::Raster(&naip::Naip),
+        "worldcover" => Runner::Raster(&land_cover::WorldCover),
         "stac" => Runner::Raster(&stac_imagery::StacImageryRunner),
         "usgs" => Runner::Terrain(&usgs_3dep::ThreeDepRunner),
         "wms" | "wmts" if stages == LIVE_STAGES => {
@@ -502,10 +555,21 @@ pub(crate) fn planned_delivery(
     plan: &AcquisitionPlan,
 ) -> carto_catalog::Estimate<String> {
     use carto_catalog::Estimate;
+    if let Some(boundary) = &descriptor.boundary
+        && descriptor.unavailable.is_none()
+    {
+        return Estimate::known(boundary.detail());
+    }
     if let Some(edition) = &descriptor.natural_earth {
         return Estimate::known(edition.detail());
     }
     match descriptor.provider_id.as_str() {
+        "worldcover" => Estimate::known(land_cover::DETAIL.to_owned()),
+        "swisstopo" => plan
+            .requested_detail
+            .clone()
+            .map(Estimate::known)
+            .unwrap_or_else(|| Estimate::unknown("Review the survey and spacing.")),
         "gebco" => Estimate::known(gebco::detail(descriptor)),
         "copernicus" => {
             let Some(product) = carto_catalog::CopernicusProduct::from_id(&descriptor.id) else {
@@ -522,6 +586,10 @@ pub(crate) fn planned_delivery(
                 Estimate::known(copernicus::delivered_detail(product).to_owned())
             }
         }
+        carto_catalog::hydrosheds::PROVIDER => match &descriptor.detail {
+            Some(detail) => Estimate::known_with(detail.clone(), descriptor.summary.clone()),
+            None => Estimate::unknown(DELIVERY_MEASURED_DURING_ADD),
+        },
         "overture" => Estimate::known_with(
             overture::OVERTURE_DELIVERED_CLAUSE.to_string(),
             "the bytes read are measured from the parts' footers during the add",
@@ -887,6 +955,19 @@ impl Session {
         // running the normal catalog, revision and transfer checks.
         transfer::refresh_service_dates(self, &mut plan);
         let mut capture = self.capture_role(&plan)?;
+        if plan.dataset_id == carto_catalog::LANDSAT_DATASET
+            || carto_catalog::naip::IDS.contains(&plan.dataset_id.as_str())
+        {
+            requester_pays::check_consent(
+                &plan,
+                capture.credential.as_ref(),
+                options.aws_payer.as_deref(),
+            )?;
+        } else if options.aws_payer.is_some() {
+            return Err(SessionError::Other(
+                "Only bundled Landsat and NAIP imagery accept Requester Pays approval.".into(),
+            ));
+        }
         if let Some(limit) = plan.transfer.as_ref().and_then(|t| t.max_download_bytes) {
             options.limits.max_download_bytes = options.limits.max_download_bytes.min(limit);
         }
@@ -906,12 +987,18 @@ impl Session {
         let flag = capture.cancel.clone();
         // A job Cancel and the document lifecycle share this gate. Controlled
         // Agent dispatch keeps its own, independent Stop and ordering permit.
-        let publication =
-            if plan.dataset_id == carto_catalog::lookout::DATASET || capture.transfer.is_some() {
-                Some(self.agent_document_control().native_commit_control()?)
-            } else {
-                None
-            };
+        // Paid S3 reads cannot resume, so they have no transfer checkpoint
+        // to supply this gate when Cancel arrives during raster adoption.
+        let publication = if plan.dataset_id == carto_catalog::lookout::DATASET
+            || matches!(plan.provider_id.as_str(), "osm" | "osm-local")
+            || capture.descriptor.provider_id == "firms"
+            || capture.transfer.is_some()
+            || options.aws_payer.is_some()
+        {
+            Some(self.agent_document_control().native_commit_control()?)
+        } else {
+            None
+        };
         let stop = publication.clone();
         let mut spec = JobSpec::import(ACQUISITION_OPERATION, request)
             .labelled(format!("Adding {}", plan.layer_name))
@@ -970,6 +1057,7 @@ impl Session {
             .provider(&plan.provider_id)
             .and_then(|p| p.tile_index(&plan.dataset_id));
         Ok(RoleCapture {
+            local_osm: self.osm_paths(&descriptor)?,
             transfer: None,
             cancel,
             descriptor,
@@ -992,8 +1080,10 @@ impl Session {
     /// are the tiles, filled in after the download.
     fn terrain_spec(&self, plan: &AcquisitionPlan) -> Result<TerrainImportSpec, SessionError> {
         // 3DEP files are NAD83 lon/lat: a NAD83 UTM zone needs no datum
-        // shift (#354); every other source is WGS 84.
-        let crs = if plan.provider_id == carto_catalog::USGS_PROVIDER_ID {
+        // shift (#354). Federal terrain stays entirely on its LV95 lattice.
+        let crs = if plan.dataset_id == carto_catalog::swiss::ID {
+            Some("EPSG:2056".to_string())
+        } else if plan.provider_id == carto_catalog::USGS_PROVIDER_ID {
             carto_catalog::nad83_utm_crs_for(&plan.area.bounds)
         } else {
             terrain::processing_crs_for(&plan.area.bounds)
@@ -1011,6 +1101,13 @@ impl Session {
             .describe(&plan.dataset_id)
             .and_then(|d| d.elevation.as_ref())
             .and_then(|e| e.native_resolution_m)
+            .or_else(|| {
+                plan.service_options
+                    .as_ref()?
+                    .survey
+                    .as_ref()
+                    .map(|s| s.choice.spacing.metres())
+            })
             // GEBCO cells span 15 arc-seconds, about 464 m north-south.
             // Keep the projected display close to this spacing. The native
             // geographic grid remains untouched in the managed source.
@@ -1077,6 +1174,14 @@ impl Session {
             credential: credential.clone(),
             reason: AuthReason::NotConnected,
         };
+        if needed == "firms"
+            && (descriptor.provider_id != "firms"
+                || carto_catalog::firms::days(&descriptor.id).is_err()
+                || descriptor.source_location != carto_catalog::firms::ENDPOINT
+                || descriptor.network.destination_host != carto_catalog::firms::HOST)
+        {
+            return Err(refused().into());
+        }
         let expected = crate::ConnectionProfile {
             profile_id: profile_id.clone(),
             provider_profile: needed.to_owned(),
@@ -1107,6 +1212,8 @@ impl Session {
         plan: &AcquisitionPlan,
         recorded: Option<&carto_catalog::Area>,
     ) -> Result<(DatasetDescriptor, Runner), SessionError> {
+        crate::catalog_service::check_firms_input("/plan/dataset_id", &plan.dataset_id)?;
+        crate::catalog_service::check_firms_input("/plan/layer_name", &plan.layer_name)?;
         let recomputed = plan.expected_id();
         if plan.plan_id != recomputed {
             return Err(problem(
@@ -1136,13 +1243,16 @@ impl Session {
             }
             .into());
         }
-        let descriptor = self.catalog().describe(&plan.dataset_id).ok_or_else(|| {
-            problem(
-                "/plan/dataset_id",
-                "missing_target",
-                format!("no catalog dataset {}", plan.dataset_id),
-            )
-        })?;
+        let descriptor = self
+            .catalog_for_dataset(&plan.dataset_id)
+            .describe(&plan.dataset_id)
+            .ok_or_else(|| {
+                problem(
+                    "/plan/dataset_id",
+                    "missing_target",
+                    format!("no catalog dataset {}", plan.dataset_id),
+                )
+            })?;
         if descriptor.release.id != plan.release.id || descriptor.provider_id != plan.provider_id {
             if descriptor.provider_id == plan.provider_id
                 && let Some(review) =
@@ -1163,6 +1273,7 @@ impl Session {
             return Err(problem("/plan/release", "stale", reason));
         }
         self.check_plan_matches_catalog(plan)?;
+        self.check_scene_previews(plan)?;
         // A plan ID covers the frozen envelope, but cannot prove the
         // envelope was derived from these inputs in this document. The
         // same review applies even when no checkpoint may be stored.
@@ -1213,7 +1324,8 @@ impl Session {
     /// plan id covers only the request, so a hand-edited plan could
     /// otherwise drop a blocker or record a licence, attribution,
     /// destination or stage list the catalog never gave (#731, from #808).
-    /// Estimates and `cached_on` may differ and are not compared.
+    /// Live estimates and `cached_on` may differ. Pinned file sizes and
+    /// survey tile counts are part of their respective reviews.
     fn check_plan_matches_catalog(&self, plan: &AcquisitionPlan) -> Result<(), SessionError> {
         let request = carto_catalog::PlanRequest {
             dataset_id: plan.dataset_id.clone(),
@@ -1238,13 +1350,14 @@ impl Session {
                     elevation: i.elevation.clone(),
                     resolution: Some(i.requested_resolution),
                     tile_matrix_set: i.tile_matrix_set.clone(),
+                    tile_matrix: i.tile_matrix.clone(),
                     transparent: Some(i.transparent),
                     storage: Some(i.storage.mode),
                     keep_partial: i.keep_partial,
                 }),
         };
         let expected = self
-            .catalog()
+            .catalog_for_dataset(&plan.dataset_id)
             .plan(&request, plan.area.clone())
             .map_err(|_| {
                 problem(
@@ -1254,12 +1367,31 @@ impl Session {
                 )
             })?;
         let mut expected = self.refine_imagery_plan(&request, expected)?;
+        if expected.provider_id == "naip" {
+            naip::qualify(&mut expected);
+        }
+        self.review_water(&mut expected)?;
         if let Some(limit) = plan.transfer.as_ref().and_then(|t| t.max_download_bytes) {
             crate::catalog_terrain::limit_terrain(&mut expected, limit)?;
         }
         let differs = [
+            (
+                expected.provider_id == "naip"
+                    && (expected.requested_detail != plan.requested_detail
+                        || expected.estimates.tiles != plan.estimates.tiles),
+                "survey coverage",
+            ),
+            (expected.water != plan.water, "station review"),
+            (
+                expected.water.is_some() && expected.requested_detail != plan.requested_detail,
+                "water measurement",
+            ),
             (expected.blockers != plan.blockers, "blockers"),
             (expected.acquirable != plan.acquirable, "acquirable"),
+            (
+                expected.opentopography != plan.opentopography,
+                "eligibility review",
+            ),
             (expected.licence != plan.licence, "licence"),
             (expected.rights != plan.rights, "rights"),
             (
@@ -1269,6 +1401,12 @@ impl Session {
             (expected.attribution != plan.attribution, "attribution"),
             (expected.destination != plan.destination, "destination"),
             (expected.transfer != plan.transfer, "transfer budget"),
+            (
+                expected.provider_id == "osm"
+                    && expected.estimates.download_bytes.value
+                        != plan.estimates.download_bytes.value,
+                "whole PBF size",
+            ),
             (expected.stages != plan.stages, "stages"),
             (expected.release != plan.release, "release"),
             (expected.provider_id != plan.provider_id, "provider"),
@@ -1525,6 +1663,7 @@ pub(crate) fn prepare_role(
     options: &AcquisitionOptions,
 ) -> Result<RolePrepared, SessionError> {
     let RoleCapture {
+        local_osm,
         transfer,
         cancel,
         plan,
@@ -1556,8 +1695,10 @@ pub(crate) fn prepare_role(
         provider_id: &plan.provider_id,
         checkpoint: checkpoint.as_ref(),
         local_budget: std::cell::Cell::new(
-            (checkpoint.is_none() && (plan.provider_id == "gebco" || download_cap.is_some()))
-                .then(|| runner::LocalBudget::new(&options.limits, download_cap)),
+            (checkpoint.is_none()
+                && (matches!(plan.provider_id.as_str(), "gebco" | "osm")
+                    || download_cap.is_some()))
+            .then(|| runner::LocalBudget::new(&options.limits, download_cap)),
         ),
         job,
         cancel: &cancel,
@@ -1574,6 +1715,19 @@ pub(crate) fn prepare_role(
         reached: Vec::new(),
         credential: credential.as_ref(),
         credential_host: &descriptor.network.destination_host,
+        aws: if (plan.dataset_id == carto_catalog::LANDSAT_DATASET
+            || carto_catalog::naip::IDS.contains(&plan.dataset_id.as_str()))
+            && role.is_none()
+        {
+            requester_pays::check_consent(
+                &plan,
+                credential.as_ref(),
+                options.aws_payer.as_deref(),
+            )?;
+            Some(requester_pays::Allowance::default())
+        } else {
+            None
+        },
         progress_offset: 0,
         progress_total: None,
         tile_index,
@@ -1582,7 +1736,11 @@ pub(crate) fn prepare_role(
     let result = (|| {
         let written = match (runner, working) {
             (Runner::Vector(runner), Working::Vector(vector)) => {
-                let delivered = runner.run(&plan, &descriptor, &mut cx)?;
+                let delivered = if let Some(paths) = local_osm {
+                    osm::local(&descriptor, paths, &mut cx)?
+                } else {
+                    runner.run(&plan, &descriptor, &mut cx)?
+                };
                 cx.enter(Stage::ClipWrite)?;
                 let (prepared, snapshot, duplicate_ids) =
                     write_working_copy(&plan, &descriptor, vector, delivered, &cx)?;
@@ -1674,6 +1832,10 @@ fn write_working_copy(
     cx: &StageContext<'_>,
 ) -> Result<(PreparedVectorImport, SourceSnapshot, Vec<String>), SessionError> {
     vector.set_source(&delivered.file);
+    let hydro = descriptor.provider_id == carto_catalog::hydrosheds::PROVIDER;
+    if hydro && plan.clip {
+        vector.set_source_window(plan.area.bounds.to_bbox());
+    }
     let mut prepared = vector.prepare().map_err(|error| match error {
         SessionError::Cancelled => SessionError::Cancelled,
         SessionError::PrivatePreparation { message, .. } => AcquisitionFailure::Verify {
@@ -1688,6 +1850,9 @@ fn write_working_copy(
     if cx.cancelled() {
         return Err(SessionError::Cancelled);
     }
+    if descriptor.provider_id == "census" {
+        census::validate(descriptor, &prepared)?;
+    }
     if delivered.lookout.is_some() {
         lookout::type_observer_height(&prepared)?;
     }
@@ -1698,11 +1863,14 @@ fn write_working_copy(
         // corridor or polygon is tested against its shape, and area_rule
         // clip cuts every feature to the area.
         let cut = plan.area_rule == carto_catalog::AreaRule::Clip;
-        count = Some(if plan.area.footprint.is_none() && !cut {
-            prepared.clip_to_lonlat_bounds(plan.area.bounds)?
-        } else {
-            prepared.clip_to_lonlat_shape(&crate::catalog_area::clip_shape_wkt(&plan.area), cut)?
-        });
+        count = Some(
+            if plan.area.footprint.is_none() && !cut && descriptor.provider_id != "census" {
+                prepared.clip_to_lonlat_bounds(plan.area.bounds)?
+            } else {
+                prepared
+                    .clip_to_lonlat_shape(&crate::catalog_area::clip_shape_wkt(&plan.area), cut)?
+            },
+        );
         transformations.push(if cut {
             carto_catalog::CUT_TO_AREA.into()
         } else {
@@ -1712,6 +1880,18 @@ fn write_working_copy(
     if count == Some(0) {
         return Err(AcquisitionFailure::NoFeatures.into());
     }
+    if hydro {
+        transformations.extend(hydrosheds::annotate(&prepared, descriptor)?);
+    }
+    if descriptor.provider_id == "census" {
+        let (table, _) = prepared.table().ok_or(AcquisitionFailure::NoFeatures)?;
+        let edition =
+            carto_catalog::census::archive(&descriptor.id).ok_or(AcquisitionFailure::NoFeatures)?;
+        let keys = prepared
+            .candidate()
+            .census_geoids(table, edition.level == "county")?;
+        transformations.push(crate::acs::boundary_identity(&keys));
+    }
     let mut duplicate_ids = delivered.duplicate_ids;
     if let Some(key) = &descriptor.feature_key {
         for id in duplicate_keys(&prepared, &key.column)? {
@@ -1719,6 +1899,12 @@ fn write_working_copy(
                 duplicate_ids.push(id);
             }
         }
+    }
+    if hydro && !duplicate_ids.is_empty() {
+        return Err(AcquisitionFailure::Verify {
+            reason: "Duplicate HydroSHEDS source IDs prevent reliable link classification.".into(),
+        }
+        .into());
     }
     let delivered_area = prepared
         .lonlat_extent()?
@@ -1730,7 +1916,39 @@ fn write_working_copy(
         }
         .into());
     }
+    let overture = if plan.provider_id == carto_catalog::OVERTURE_PROVIDER_ID {
+        let (table, geometry) = prepared.table().ok_or(AcquisitionFailure::NoFeatures)?;
+        let options =
+            plan.overture_options()
+                .cloned()
+                .unwrap_or_else(|| carto_catalog::OvertureOptions {
+                    fields: descriptor.columns.iter().map(|c| c.name.clone()).collect(),
+                    split: false,
+                });
+        let local_sha256 = overture::subset_checksum(
+            prepared.candidate(),
+            table,
+            geometry,
+            &options.fields,
+            cx.cancel,
+        )?;
+        Some(carto_catalog::OvertureSubset {
+            options,
+            local_sha256,
+        })
+    } else {
+        None
+    };
+    let retrieved_on = delivered
+        .firms
+        .as_ref()
+        .and_then(carto_catalog::firms::retrieval_date)
+        .unwrap_or_else(utc_today);
     let snapshot = SourceSnapshot {
+        firms: delivered.firms,
+        class_legend: None,
+        survey: None,
+        overture,
         lookout: delivered.lookout,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),
@@ -1739,7 +1957,9 @@ fn write_working_copy(
         requested_area: plan.area.clone(),
         delivered_area,
         requested_detail: plan.requested_detail.clone(),
-        delivered_detail: delivered.delivered_detail,
+        delivered_detail: delivered
+            .delivered_detail
+            .or_else(|| crate::outdoors::coverage(descriptor, &prepared, count)),
         delivered_count: count,
         completeness: delivered.completeness,
         resolved_assets: delivered.assets,
@@ -1747,14 +1967,27 @@ fn write_working_copy(
         feature_key: descriptor.feature_key.clone(),
         licence: plan.licence.clone(),
         attribution: plan.attribution.clone(),
-        retrieved_on: utc_today(),
+        retrieved_on,
         credential: plan.credential.clone(),
         imagery: None,
         ogc_imagery: None,
     };
+    carto_catalog::firms::verify_snapshot(&snapshot).map_err(|reason| {
+        AcquisitionFailure::Verify {
+            reason: reason.into(),
+        }
+    })?;
     snapshot
         .validate_lookout_receipt()
         .map_err(|reason| AcquisitionFailure::Verify { reason })?;
+    if snapshot.feature_key.is_some()
+        && let Some((table, _)) = prepared.table()
+    {
+        refresh::retain_baseline(prepared.candidate(), table, &snapshot)?;
+        if cx.cancelled() {
+            return Err(SessionError::Cancelled);
+        }
+    }
     Ok((prepared, snapshot, duplicate_ids))
 }
 
@@ -1868,7 +2101,7 @@ pub(crate) fn utc_today() -> String {
 
 /// The proleptic Gregorian date `days` after 1970-01-01 (H. Hinnant's
 /// `civil_from_days`).
-fn civil_date(days: i64) -> String {
+pub(crate) fn civil_date(days: i64) -> String {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -1901,10 +2134,12 @@ impl Sleeper for CancellableSleep {
 mod refresh;
 pub use refresh::{
     EditPolicy, PreparedRefresh, REFRESH_APPLY_OPERATION, REFRESH_COMPARE_STAGE,
-    REFRESH_PREVIEW_OPERATION, RefreshAddedColumn, RefreshApplyRequest, RefreshAttributeChange,
-    RefreshBlocker, RefreshChange, RefreshColumnMapping, RefreshCounts, RefreshEdits,
-    RefreshLabelOverrides, RefreshMappingChoice, RefreshOutcome, RefreshPreview, RefreshReference,
-    RefreshSchema, RefreshSnapshot,
+    REFRESH_PREVIEW_OPERATION, RefreshAddedColumn, RefreshAnalysis, RefreshApplyRequest,
+    RefreshApproval, RefreshAttributeChange, RefreshBlocker, RefreshChange, RefreshColumnMapping,
+    RefreshConflict, RefreshCounts, RefreshDiff, RefreshEdits, RefreshFieldDelta, RefreshGrid,
+    RefreshHistory, RefreshInspection, RefreshLabelOverrides, RefreshMappingChoice, RefreshOutcome,
+    RefreshPreview, RefreshRecord, RefreshReference, RefreshResolution, RefreshSchema,
+    RefreshSnapshot, RefreshVersion,
 };
 pub use refresh::{RefreshFeatureOverride, RefreshFeatureOverrides};
 #[cfg(test)]
