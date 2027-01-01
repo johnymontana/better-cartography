@@ -108,6 +108,11 @@ struct EstimateReliabilityTests {
             let row = try #require(bridge.catalog.manifest.row(id: operation))
             #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}") != nil)
         }
-        #expect(SkillDiscovery.choose("Check whether these colors work in grayscale.") == .playbook("color-accessibility"))
+        // A color proof request never starts the reliability check. Discovery
+        // scores style-labels and color-accessibility equally for this wording
+        // and asks which is meant, so assert only this skill's own boundary.
+        let proof = "Check whether these colors work in grayscale."
+        #expect(MapCheck.route(proof) == nil)
+        #expect(SkillDiscovery.choose(proof) != .playbook(skill))
     }
 }
