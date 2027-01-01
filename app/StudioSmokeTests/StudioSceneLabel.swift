@@ -88,7 +88,10 @@ extension StudioSmokeTests {
             return editor
         }
         @MainActor func close() async throws {
+            let dismissed = try XCTUnwrap(layout.lettering)
             layout.lettering = nil
+            XCTAssertTrue(dismissed.stale)
+            XCTAssertFalse(dismissed.ready)
             for _ in 0..<25 where sample.window.attachedSheet != nil { try await sample.settle() }
             XCTAssertNil(sample.window.attachedSheet)
         }
