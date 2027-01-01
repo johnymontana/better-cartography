@@ -901,6 +901,7 @@ mod tests {
     fn descriptor() -> DatasetDescriptor {
         let product = service_product_id(API, "sentinel-2-l2a");
         DatasetDescriptor {
+            natural_earth: None,
             id: format!("stac.{product}"),
             provider_id: STAC_PROVIDER_ID.into(),
             provider_name: "Earth Search".into(),

@@ -26,7 +26,59 @@ close a map in the app before you change the same package with the CLI.
   the source (GeoJSON features with integer `id`s). A format's own id column, such as a
   GeoPackage's `fid`, is kept.
 
+## Natural Earth
+
+Open **Catalog → Natural Earth → Compare scales**. Choose a theme and
+enter the width on the ground and the width on paper. A 40,075 km world
+sheet printed 350 mm wide calls for strongly generalized 1:110M geography.
+A 1,500 km inset on 150 mm of paper suggests 1:10M for finer detail.
+Zooming the canvas preserves the source you selected. In this collection
+`10m` means 1:10 million.
+
+Choose a **Boundary policy** for countries or pick a physical pack without
+political boundaries. De facto is available at all three scales. The pinned
+ISO and United Kingdom viewpoints are 1:10M only. The detail panel explains
+any missing variants. Each layer has its own edition. The 1:50M rivers are
+5.0.0 and the coastline is 4.1.0 according to the pinned layer version files.
+Roads and rail are offered at 1:10M. Shaded relief is the verified 1:50M
+2.0.0 grayscale image, useful as a backdrop. Its world file and GeoTIFF
+must agree on pixel centres. For numeric elevation choose **Elevation**.
+
+Choose a row and review **Add to Map**, or expand **Offline world pack**
+to review land or countries, lakes, rivers, coast and places together.
+**Add World Pack to Map** uses the whole world and adds one undoable
+group. A repeated Add in a different document can use the same files
+without contacting the provider. Prepare Offline in a layer's inspector
+also copies that source into the saved package for another Mac.
+
+The cache stores public files by SHA-256 under
+`natural-earth-cache-v1` in the app configuration directory. A failed
+digest check discards the damaged file and names the layer and expected
+digest. Review the same request again online to repair only that file.
+Other cached files remain usable. Deleting this cache while the app is
+closed only affects future reuse. Saved working copies stay in the map.
+
+The CLI can compare editions offline and preview a named pack before
+authorizing any downloads. For example, from a closed world map use
+
+```sh
+carto catalog natural-earth rivers --ground-km 40075 --width-mm 350
+carto catalog natural-earth boundaries --ground-km 1500 --width-mm 150 --scale 10m --boundary iso --json
+carto catalog recipe preview World.bcarto natural-earth-50m-de-facto
+carto catalog recipe add World.bcarto natural-earth-50m-de-facto
+```
+
 ## Terrain authoring
+
+Ask Assistant to “Import a local elevation GeoTIFF”. Choose an existing
+visible terrain layer to check its sources, or choose the local file. Confirm
+the band contains heights, check scale, offset, nodata and units, and supply a
+projected metric processing CRS and cell size. The guided review uses a managed
+copy at 1:25,000, up to 64 million output cells, and the native local file
+inspector's limits. **Prepare** leaves the document unchanged. **Add to Map**
+publishes the reviewed grid and rechecks the source. Check source bounds and
+nodata gaps against the intended area before using it for measurements.
+For other formats, larger datasets or custom map scales use Import Terrain.
 
 Use **File → Import Terrain…** for a numeric GeoTIFF, a VRT or a Cloud Optimized
 GeoTIFF (COG) over HTTPS. Select the band, choose **Inspect**, and supply height

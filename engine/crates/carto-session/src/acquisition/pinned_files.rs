@@ -56,91 +56,9 @@ impl AcquisitionRunner for PinnedFilesRunner {
         descriptor: &DatasetDescriptor,
         cx: &mut StageContext<'_>,
     ) -> Result<Delivered, SessionError> {
-        let pinned: Vec<(String, Option<String>)> = if descriptor.pinned_assets.is_empty() {
-            vec![(descriptor.source_location.clone(), None)]
-        } else {
-            descriptor
-                .pinned_assets
-                .iter()
-                .map(|a| (a.location.clone(), a.sha256.clone()))
-                .collect()
-        };
-        if pinned.len() != 1 {
-            // A product of several files (a shapefile's parts) is read
-            // through one of them; no bundled product has that shape yet.
-            return Err(AcquisitionFailure::Verify {
-                reason: format!(
-                    "{} has {} files; this build adds products of one file",
-                    plan.dataset_id,
-                    pinned.len()
-                ),
-            }
-            .into());
-        }
-        let (location, digest) = &pinned[0];
-        let transport = location.as_str();
-        // Preserve the real release identity in the GNIS fault-server fixture.
-        // All HTTP operations, including a HEAD fallback or a range restart,
-        // are served by the test transport. Production has no override.
-        #[cfg(test)]
-        let fixture = descriptor
-            .network
-            .destination_host
-            .parse::<std::net::SocketAddr>()
-            .ok()
-            .filter(|host| host.ip().is_loopback() && transport == carto_catalog::lookout::URL)
-            .map(|host| format!("http://{host}/montana.txt"));
-        #[cfg(test)]
-        let transport = fixture.as_deref().unwrap_or(transport);
-        let client = Client {
-            credential: &plan.credential,
-        };
-
-        cx.enter(Stage::ResolveRelease)?;
-        let mut probe = client.probe(cx, transport)?;
-
-        cx.enter(Stage::Download)?;
-        let file = cx.staging().join(file_name(location));
-        let mut downloaded = match client.download(cx, transport, &probe, &file) {
-            Err(Fetch::Changed) => {
-                // The file changed under us: start it again, once.
-                probe = client.probe(cx, transport)?;
-                match client.download(cx, transport, &probe, &file) {
-                    Err(Fetch::Changed) => {
-                        return Err(AcquisitionFailure::Changed {
-                            location: without_query(location),
-                        }
-                        .into());
-                    }
-                    other => other.map_err(Fetch::into_error)?,
-                }
-            }
-            other => other.map_err(Fetch::into_error)?,
-        };
-
-        cx.enter(Stage::Verify)?;
-        let sha256 = sha256_file(&file).map_err(|e| AcquisitionFailure::Verify {
-            reason: format!("reading the downloaded file: {e}"),
-        })?;
-        if let Some(expected) = digest
-            && !expected.eq_ignore_ascii_case(&sha256)
-        {
-            return Err(AcquisitionFailure::Verify {
-                reason: format!(
-                    "{} is not the pinned file: its SHA-256 is {sha256}, the release's is \
-                     {expected}",
-                    without_query(location)
-                ),
-            }
-            .into());
-        }
+        let (file, asset) = verified_file(plan, descriptor, cx)?;
         if descriptor.id == carto_catalog::lookout::DATASET {
-            #[cfg(test)]
-            if fixture.is_some() {
-                downloaded.asset.location = location.clone();
-            }
-            downloaded.asset.sha256 = Some(sha256);
-            return super::lookout::prepare(&file, downloaded.asset, cx);
+            return super::lookout::prepare(&file, asset, cx);
         }
         let info = carto_data::vector_info(&file).map_err(|e| AcquisitionFailure::Verify {
             reason: format!("the download is not readable vector data: {e}"),
@@ -159,18 +77,126 @@ impl AcquisitionRunner for PinnedFilesRunner {
         }
         let count = layer.feature_count;
         cx.bytes(count, Some(count))?;
-        downloaded.asset.sha256 = Some(sha256);
         Ok(Delivered {
             lookout: None,
             file,
-            assets: vec![downloaded.asset],
-            delivered_detail: None,
+            assets: vec![asset],
+            delivered_detail: descriptor.natural_earth.as_ref().map(|e| e.detail()),
             delivered_count: Some(count),
             duplicate_ids: Vec::new(),
             transformations: Vec::new(),
             completeness: Completeness::Complete,
         })
     }
+}
+
+pub(super) fn verified_file(
+    plan: &AcquisitionPlan,
+    descriptor: &DatasetDescriptor,
+    cx: &mut StageContext<'_>,
+) -> Result<(PathBuf, ResolvedAsset), SessionError> {
+    let pinned: Vec<(String, Option<String>)> = if descriptor.pinned_assets.is_empty() {
+        vec![(descriptor.source_location.clone(), None)]
+    } else {
+        descriptor
+            .pinned_assets
+            .iter()
+            .map(|a| (a.location.clone(), a.sha256.clone()))
+            .collect()
+    };
+    if pinned.len() != 1 {
+        // A product of several files (a shapefile's parts) is read
+        // through one of them; no bundled product has that shape yet.
+        return Err(AcquisitionFailure::Verify {
+            reason: format!(
+                "{} has {} files; this build adds products of one file",
+                plan.dataset_id,
+                pinned.len()
+            ),
+        }
+        .into());
+    }
+    let (location, digest) = &pinned[0];
+    let transport = location.as_str();
+    // Preserve the real release identity in the GNIS fault-server fixture.
+    // All HTTP operations, including a HEAD fallback or a range restart,
+    // are served by the test transport. Production has no override.
+    #[cfg(test)]
+    let fixture = descriptor
+        .network
+        .destination_host
+        .parse::<std::net::SocketAddr>()
+        .ok()
+        .filter(|host| host.ip().is_loopback() && transport == carto_catalog::lookout::URL)
+        .map(|host| format!("http://{host}/montana.txt"));
+    #[cfg(test)]
+    let transport = fixture.as_deref().unwrap_or(transport);
+    let client = Client {
+        credential: &plan.credential,
+    };
+
+    cx.enter(Stage::ResolveRelease)?;
+    let file = cx.staging().join(file_name(location));
+    let cache = super::natural_earth_cache::Entry::open(
+        cx,
+        &descriptor.id,
+        location,
+        digest.as_deref(),
+        &plan.credential,
+    )?;
+    if let Some(cache) = &cache
+        && let Some(hit) = cache.restore(location, &file)?
+    {
+        cx.enter(Stage::Download)?;
+        cx.bytes(hit.bytes.unwrap_or_default(), hit.bytes)?;
+        cx.enter(Stage::Verify)?;
+        return Ok((file, hit));
+    }
+    let mut probe = client.probe(cx, transport)?;
+
+    cx.enter(Stage::Download)?;
+    let mut downloaded = match client.download(cx, transport, &probe, &file) {
+        Err(Fetch::Changed) => {
+            // The file changed under us: start it again, once.
+            probe = client.probe(cx, transport)?;
+            match client.download(cx, transport, &probe, &file) {
+                Err(Fetch::Changed) => {
+                    return Err(AcquisitionFailure::Changed {
+                        location: without_query(location),
+                    }
+                    .into());
+                }
+                other => other.map_err(Fetch::into_error)?,
+            }
+        }
+        other => other.map_err(Fetch::into_error)?,
+    };
+
+    cx.enter(Stage::Verify)?;
+    let sha256 = sha256_file(&file).map_err(|e| AcquisitionFailure::Verify {
+        reason: format!("reading the downloaded file: {e}"),
+    })?;
+    if let Some(expected) = digest
+        && !expected.eq_ignore_ascii_case(&sha256)
+    {
+        return Err(AcquisitionFailure::Verify {
+            reason: format!(
+                "{} is not the pinned file: its SHA-256 is {sha256}, the release's is \
+                     {expected}",
+                without_query(location)
+            ),
+        }
+        .into());
+    }
+    #[cfg(test)]
+    if fixture.is_some() {
+        downloaded.asset.location = location.clone();
+    }
+    downloaded.asset.sha256 = Some(sha256);
+    if let Some(cache) = cache {
+        cache.publish(&file)?;
+    }
+    Ok((file, downloaded.asset))
 }
 
 /// A file's size and validators, from its HEAD.
@@ -253,6 +279,49 @@ pub(super) fn strong(etag: Option<&str>) -> Option<&str> {
     })
 }
 
+/// Validate an identity-encoded slice of the exact approved object. A 200
+/// response to a partial request must never be used as a full-file fallback.
+pub(super) fn check_interval(
+    response: &HttpResponse,
+    url: &str,
+    etag: &str,
+    bytes: u64,
+    at: u64,
+    len: u64,
+) -> Result<(), SessionError> {
+    let last = at + len - 1;
+    if response.status == 412
+        || (response.status == 206 && strong(response.header("etag")) != Some(etag))
+    {
+        return Err(AcquisitionFailure::Changed {
+            location: without_query(url),
+        }
+        .into());
+    }
+    if response.status != 206 {
+        return Err(Client::failed(url, response).into());
+    }
+    let expected = format!("bytes {at}-{last}/{}", bytes);
+    if response.header("content-range") != Some(expected.as_str())
+        || response.bytes.len() as u64 != len
+        || (response.headers.contains_key("content-length")
+            && response
+                .header("content-length")
+                .and_then(|v| v.parse::<u64>().ok())
+                != Some(len))
+        || (response.headers.contains_key("content-encoding")
+            && !response
+                .header("content-encoding")
+                .is_some_and(|s| s.eq_ignore_ascii_case("identity")))
+    {
+        return Err(AcquisitionFailure::Verify {
+            reason: "Invalid pinned byte range or encoding.".into(),
+        }
+        .into());
+    }
+    Ok(())
+}
+
 /// `Retry-After` in whole seconds (the HTTP-date form is not read).
 fn retry_after(response: &HttpResponse) -> Option<u64> {
     response.header("retry-after")?.parse().ok()
@@ -281,6 +350,15 @@ impl Client<'_> {
         self.send_as(cx, request, false, true)
     }
 
+    /// A conditional interval. Refuse 200 at the headers, before any body.
+    pub(super) fn send_partial(
+        &self,
+        cx: &StageContext<'_>,
+        request: HttpRequest<'_>,
+    ) -> Result<HttpResponse, SessionError> {
+        self.retry(cx, request, false, |cx, req| cx.fetch_partial(req))
+    }
+
     fn send_as(
         &self,
         cx: &StageContext<'_>,
@@ -288,15 +366,27 @@ impl Client<'_> {
         head: bool,
         same_origin: bool,
     ) -> Result<HttpResponse, SessionError> {
+        self.retry(cx, request, head, |cx, req| {
+            if head {
+                cx.head(req)
+            } else if same_origin {
+                cx.fetch_same_origin(req)
+            } else {
+                cx.fetch(req)
+            }
+        })
+    }
+
+    fn retry(
+        &self,
+        cx: &StageContext<'_>,
+        request: HttpRequest<'_>,
+        head: bool,
+        send: impl Fn(&StageContext<'_>, HttpRequest<'_>) -> Result<HttpResponse, SessionError>,
+    ) -> Result<HttpResponse, SessionError> {
         let mut throttled = 0;
         loop {
-            let response = if head {
-                cx.head(request)?
-            } else if same_origin {
-                cx.fetch_same_origin(request)?
-            } else {
-                cx.fetch(request)?
-            };
+            let response = send(cx, request)?;
             match response.status {
                 429 => {
                     let wait = retry_after(&response);
@@ -380,6 +470,9 @@ impl Client<'_> {
     ) -> Result<Probe, SessionError> {
         let response = self.send(cx, self.request(cx, location, 0), true)?;
         let (response, length) = if matches!(response.status, 403 | 405 | 501) {
+            if cap.is_none() {
+                return super::cog::probe_window(cx, self, location);
+            }
             self.range_probe(cx, location)?
         } else {
             let length = response
@@ -503,8 +596,10 @@ impl Client<'_> {
                 cx.bytes(done, total)?;
                 continue;
             }
-            // An unapproved full file is never a fallback on a tracked job.
-            let limit = if cx.checkpoint.is_some() {
+            // A reviewed body limit can span several files. Reserve only
+            // this interval against the buffer and remaining body budget.
+            let bounded = cx.checkpoint.is_some() || cx.local_budget.get().is_some();
+            let limit = if bounded {
                 requested as usize
             } else if done == 0 {
                 usize::try_from(cap).unwrap_or(usize::MAX)
@@ -580,7 +675,7 @@ impl Client<'_> {
                         total = Some(done);
                     }
                 }
-                200 if done == 0 && (cx.checkpoint.is_none() || total == Some(requested)) => {
+                200 if done == 0 && (!bounded || total == Some(requested)) => {
                     if etag.is_some() && served_etag.is_some() && served_etag != etag {
                         return Err(Fetch::Changed);
                     }

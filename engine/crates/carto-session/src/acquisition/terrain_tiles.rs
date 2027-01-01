@@ -212,6 +212,7 @@ impl TerrainRunner for TerrainTilesRunner {
         let lonlat = bounds_3857_to_lonlat(mosaic.bounds_3857);
         Ok(TerrainDelivered {
             tiles: vec![StagedTerrainTile {
+                cropped: false,
                 path: file,
                 cell_bounds: lonlat,
                 // Terrain provenance holds https locations only; a loopback

@@ -5,7 +5,7 @@ import Foundation
 /// tool. In particular, a proposal, a manual preference and a verified input
 /// are three different facts.
 public struct MapWorkflowPlan: Sendable, Equatable {
-    public struct Origin: Sendable, Equatable {
+    public struct Origin: Sendable, Equatable, Codable {
         public let documentID: String
         public let incarnation: UUID
         public let conversationID: UUID

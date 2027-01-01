@@ -2,6 +2,12 @@
 import CartoEngine
 import SwiftUI
 
+extension CatalogAcquisitionPlan {
+    var transferSource: NetworkJobPresentation.Source {
+        usesBundledSolent ? .bundled : .network
+    }
+}
+
 /// Frozen offer. Changing even a field and changing it back invalidates
 /// the sheet. Only the model holding the reviewed JSON can launch it.
 struct StudioTransferOffer: Identifiable {
@@ -14,12 +20,14 @@ struct StudioTransferOffer: Identifiable {
     var live: Bool { plan.result == "live_service_link" }
 
     var effects: String {
-        live ? "Links this map to the service. Viewing the map sends further image requests that can reveal your area. Undo cannot recall requests."
+        if plan.transferSource != .network { return "Adds a copy from this Mac. Undo removes the copy." }
+        return live ? "Links this map to the service. Viewing the map sends further image requests that can reveal your area. Undo cannot recall requests."
              : "Adds a copy to this map. Refresh is manual. Undo removes the copy and cannot recall requests."
     }
 
     var consent: String {
-        live ? "Add authorizes requests as you view the map." : "Add authorizes this transfer only."
+        if plan.transferSource != .network { return "Add imports this copy without a network request." }
+        return live ? "Add authorizes requests as you view the map." : "Add authorizes this transfer only."
     }
 }
 
@@ -86,7 +94,8 @@ struct StudioTransferSheet: View {
                 StudioHeading("Review Transfer", isTarget: true)
                     .focusable().focused($titleFocused).accessibilityFocused($heading)
                 Spacer()
-                Label("Network", systemImage: "network").font(.callout)
+                Label(plan.transferSource.rawValue, systemImage: plan.transferSource == .network ? "network" : "doc")
+                    .font(.callout)
             }.padding(16)
             Divider()
             ScrollView {
@@ -104,7 +113,7 @@ struct StudioTransferSheet: View {
                                 Label("Keep partial coverage if tiles are missing", systemImage: "exclamationmark.triangle")
                             }
                         }
-                        column("Provider access") {
+                        column(plan.transferSource == .network ? "Provider access" : "Local access") {
                             ForEach(CatalogPlanForm.networkRows(plan), id: \.title) { row in
                                 Text("\(Text(row.title).fontWeight(.medium))  \(row.value)")
                             }
@@ -117,13 +126,16 @@ struct StudioTransferSheet: View {
                             Text(CatalogText.licence(plan.licence))
                             if let credit = plan.attribution { Text(credit) }
                             else if offer.attributionRequired == true { Text("Credit required · consult provider terms") }
+                            if let notice = plan.rights?.notice { Text(notice) }
                             ForEach(plan.licence.restrictions, id: \.self) { Text($0) }
                         }
                         column("Estimated use") {
                             ForEach(CatalogPlanForm.estimateRows(plan), id: \.title) { row in
                                 Text("\(Text(row.title).fontWeight(.medium))  \(row.value)")
                             }
-                            Text("Provider fees · \(offer.fees ?? "Unknown")").foregroundStyle(.secondary)
+                            if plan.transferSource == .network {
+                                Text("Provider fees · \(offer.fees ?? "Unknown")").foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }.font(.callout).padding(16).textSelection(.enabled)

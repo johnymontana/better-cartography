@@ -426,14 +426,14 @@
       "provider_name": "Copernicus (ESA)",
       "product": "glo-30",
       "title": "Copernicus DEM GLO-30",
-      "summary": "A global digital surface model at 1 arc-second (about 30 m), in 1° Cloud Optimized GeoTIFF tiles.",
+      "summary": "Surface heights including trees and structures. WGS84 posts at 1″ latitude and 1–10″ longitude, EGM2008 metres.",
       "geometry": {
         "raster": {
           "bands": 1
         }
       },
       "coverage": {
-        "described": "Global land; open-ocean 1° cells have no tile"
+        "described": "Global land index with gaps for open ocean and unpublished cells"
       },
       "release": {
         "id": "2021",
@@ -449,7 +449,7 @@
         "attribution": "produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
         "checked_on": "2026-10-11",
         "restrictions": [],
-        "note": "Reviewed for test fixture use on 2026-10-11 (testdata/terrain/sources.json): use, reproduction and adaptation are permitted with attribution for the source and adapted products. Product description: https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM"
+        "note": "Credit the source, preserve downstream terms and include this liability notice with any distributed DEM or adaptation: The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30"
       },
       "attribution_required": true,
       "columns": [
@@ -471,7 +471,7 @@
       "source_location": "s3://copernicus-dem-30m/",
       "network": {
         "destination_host": "copernicus-dem-30m.s3.amazonaws.com",
-        "sends": "HTTPS byte-range requests for the 1° tiles that intersect the area",
+        "sends": "HTTPS HEAD and conditional byte ranges on the named 1° tiles. Tile names and ranges reveal the area.",
         "can_reveal_area": true
       },
       "credential": "none",
@@ -488,8 +488,420 @@
         "glo30",
         "surface model"
       ],
-      "estimate_basis": "The tile count is computed from the area (1° cells); tile sizes are unknown until the job reads each COG's header.",
+      "estimate_basis": "The local index counts available degree cells. The COG directory and compressed size of the native blocks are known only during Add.",
       "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "copernicus.glo-90",
+      "provider_id": "copernicus",
+      "provider_name": "Copernicus (ESA)",
+      "product": "glo-90",
+      "title": "Copernicus DEM GLO-90",
+      "summary": "Surface heights including trees and structures. WGS84 posts at 3″ latitude and 3–30″ longitude, EGM2008 metres.",
+      "geometry": {
+        "raster": {
+          "bands": 1
+        }
+      },
+      "coverage": {
+        "described": "Global land index with gaps for open ocean and unpublished cells"
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": null,
+        "note": "AWS GLO-90 tile list dated 2022-05-09, ETag 16c1b1eac59600d73eb28cd0a4413c1b. No fixed release is identified. Add checks each object validator."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Copernicus DEM GLO-90 licence (COP-DEM-GLO-90-F)",
+        "url": "https://dataspace.copernicus.eu/sites/default/files/media/files/2025-06/copernicus_contributing_mission_data_access_v2_cop_dem_licenses.pdf",
+        "attribution": "produced using Copernicus WorldDEM™-90 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+        "checked_on": "2026-12-28",
+        "restrictions": [],
+        "note": "Credit the source, preserve downstream terms and include this liability notice with any distributed DEM or adaptation: The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM™-90"
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "band 1",
+          "data_type": "Float32",
+          "doc": "Height in metres above the EGM2008 geoid."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": {
+        "surface": "dsm",
+        "vertical_unit": "metres",
+        "vertical_reference": "EGM2008",
+        "native_resolution_m": 90.0,
+        "nodata": null
+      },
+      "detail": "90 m (3 arc-seconds)",
+      "source_location": "s3://copernicus-dem-90m/",
+      "network": {
+        "destination_host": "copernicus-dem-90m.s3.amazonaws.com",
+        "sends": "HTTPS HEAD and conditional byte ranges on the named 1° tiles. Tile names and ranges reveal the area.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "elevation",
+        "dem",
+        "dsm",
+        "terrain",
+        "heights",
+        "relief",
+        "copernicus",
+        "glo-90",
+        "glo90",
+        "surface model"
+      ],
+      "estimate_basis": "The local index counts available degree cells. The COG directory and compressed size of the native blocks are known only during Add.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "gebco.2026-surface",
+      "provider_id": "gebco",
+      "provider_name": "GEBCO",
+      "product": "2026-surface",
+      "title": "GEBCO 2026 · Ice surface",
+      "summary": "Land and ocean elevations including ice surfaces. Positive up in metres. Never use for navigation or safety at sea.",
+      "geometry": {
+        "raster": {
+          "bands": 1
+        }
+      },
+      "coverage": "global",
+      "release": {
+        "id": "GEBCO_2026",
+        "date": null,
+        "pinned": true,
+        "verified_on": "2026-12-28",
+        "note": "Published April 2026. Files dated 17 April. DOI 10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain · acknowledge GEBCO",
+        "url": "https://www.gebco.net/data-products-gridded-bathymetry-data/gebco2026-grid",
+        "attribution": "GEBCO Bathymetric Compilation Group 2026 (2026). The GEBCO_2026 Grid - a continuous terrain model for oceans and land at 15 arc-second intervals. NERC EDS British Oceanographic Data Centre NOC. doi:10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa",
+        "checked_on": "2026-12-28",
+        "restrictions": [
+          "Credit GEBCO and describe adaptations. Do not imply endorsement by GEBCO, IHO or IOC.",
+          "Never use for navigation or safety at sea."
+        ],
+        "note": "A compilation with varied quality and resolution. Check regional errata at https://www.gebco.net/data-products/gridded-bathymetry-data/data-set-errata"
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "Elevation",
+          "data_type": "Int16",
+          "doc": "Metres positive upward, missing −32767. Sign does not identify water."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": {
+        "surface": "unknown",
+        "vertical_unit": "metres",
+        "vertical_reference": "Assumed mean sea level. Shallow-water datums may differ.",
+        "native_resolution_m": null,
+        "nodata": "−32767"
+      },
+      "detail": "15 arc-seconds · EPSG:4326 · cell centres",
+      "source_location": "https://dap.ceda.ac.uk/bodc/gebco/global/gebco_2026/ice_surface_elevation/netcdf/GEBCO_2026.nc",
+      "network": {
+        "destination_host": "dap.ceda.ac.uk",
+        "sends": "HTTPS ranges of pinned NetCDF headers, coordinates and rows. No archive fallback.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "bathymetry",
+        "ocean",
+        "depths",
+        "coast",
+        "seafloor",
+        "terrain",
+        "marine"
+      ],
+      "estimate_basis": "Window size plus validation requests. A GeoTIFF archive alternative would require 4,241,629,269 bytes. This build never downloads archives or treats WMS colours as heights.",
+      "pinned_assets": [
+        {
+          "location": "https://dap.ceda.ac.uk/bodc/gebco/global/gebco_2026/ice_surface_elevation/netcdf/GEBCO_2026.nc",
+          "bytes": 7466018396,
+          "sha256": null,
+          "etag": "\"69e8d8d5-1bd02665c\"",
+          "last_modified": "Wed, 22 Apr 2026 14:19:01 GMT"
+        }
+      ],
+      "feature_count": null
+    },
+    {
+      "id": "gebco.2026-surface-tid",
+      "provider_id": "gebco",
+      "provider_name": "GEBCO",
+      "product": "2026-surface-tid",
+      "title": "GEBCO 2026 · Ice surface + source types",
+      "summary": "Land and ocean elevations including ice surfaces. Positive up in metres. Never use for navigation or safety at sea.",
+      "geometry": {
+        "raster": {
+          "bands": 2
+        }
+      },
+      "coverage": "global",
+      "release": {
+        "id": "GEBCO_2026",
+        "date": null,
+        "pinned": true,
+        "verified_on": "2026-12-28",
+        "note": "Published April 2026. Files dated 17 April. DOI 10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain · acknowledge GEBCO",
+        "url": "https://www.gebco.net/data-products-gridded-bathymetry-data/gebco2026-grid",
+        "attribution": "GEBCO Bathymetric Compilation Group 2026 (2026). The GEBCO_2026 Grid - a continuous terrain model for oceans and land at 15 arc-second intervals. NERC EDS British Oceanographic Data Centre NOC. doi:10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa",
+        "checked_on": "2026-12-28",
+        "restrictions": [
+          "Credit GEBCO and describe adaptations. Do not imply endorsement by GEBCO, IHO or IOC.",
+          "Never use for navigation or safety at sea."
+        ],
+        "note": "A compilation with varied quality and resolution. Check regional errata at https://www.gebco.net/data-products/gridded-bathymetry-data/data-set-errata"
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "Elevation",
+          "data_type": "Int16",
+          "doc": "Metres positive upward, missing −32767. Sign does not identify water."
+        },
+        {
+          "name": "Type Identifier",
+          "data_type": "Int8",
+          "doc": "Uninterpolated GEBCO source code. 0 is land. 127 is missing in the source."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": {
+        "surface": "unknown",
+        "vertical_unit": "metres",
+        "vertical_reference": "Assumed mean sea level. Shallow-water datums may differ.",
+        "native_resolution_m": null,
+        "nodata": "−32767"
+      },
+      "detail": "15 arc-seconds · EPSG:4326 · cell centres",
+      "source_location": "https://dap.ceda.ac.uk/bodc/gebco/global/gebco_2026/ice_surface_elevation/netcdf/GEBCO_2026.nc",
+      "network": {
+        "destination_host": "dap.ceda.ac.uk",
+        "sends": "HTTPS ranges of pinned NetCDF headers, coordinates and rows. No archive fallback.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "bathymetry",
+        "ocean",
+        "depths",
+        "coast",
+        "seafloor",
+        "terrain",
+        "marine",
+        "TID",
+        "source types"
+      ],
+      "estimate_basis": "Window size plus validation requests. A GeoTIFF archive alternative would require 4,337,780,245 bytes. This build never downloads archives or treats WMS colours as heights.",
+      "pinned_assets": [
+        {
+          "location": "https://dap.ceda.ac.uk/bodc/gebco/global/gebco_2026/ice_surface_elevation/netcdf/GEBCO_2026.nc",
+          "bytes": 7466018396,
+          "sha256": null,
+          "etag": "\"69e8d8d5-1bd02665c\"",
+          "last_modified": "Wed, 22 Apr 2026 14:19:01 GMT"
+        },
+        {
+          "location": "https://dap.ceda.ac.uk/bodc/gebco/global/gebco_2026/type_identifier_grid/netcdf/gebco_2026_tid.nc",
+          "bytes": 3733523740,
+          "sha256": null,
+          "etag": "\"69e8da61-de890d1c\"",
+          "last_modified": "Wed, 22 Apr 2026 14:25:37 GMT"
+        }
+      ],
+      "feature_count": null
+    },
+    {
+      "id": "gebco.2026-sub-ice",
+      "provider_id": "gebco",
+      "provider_name": "GEBCO",
+      "product": "2026-sub-ice",
+      "title": "GEBCO 2026 · Sub-ice",
+      "summary": "Bed elevations beneath Greenland and Antarctic ice. TID cannot establish measured bed elevations beneath ice. Positive up in metres. Never use for navigation or safety at sea.",
+      "geometry": {
+        "raster": {
+          "bands": 1
+        }
+      },
+      "coverage": "global",
+      "release": {
+        "id": "GEBCO_2026",
+        "date": null,
+        "pinned": true,
+        "verified_on": "2026-12-28",
+        "note": "Published April 2026. Files dated 17 April. DOI 10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain · acknowledge GEBCO",
+        "url": "https://www.gebco.net/data-products-gridded-bathymetry-data/gebco2026-grid",
+        "attribution": "GEBCO Bathymetric Compilation Group 2026 (2026). The GEBCO_2026 Grid - a continuous terrain model for oceans and land at 15 arc-second intervals. NERC EDS British Oceanographic Data Centre NOC. doi:10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa",
+        "checked_on": "2026-12-28",
+        "restrictions": [
+          "Credit GEBCO and describe adaptations. Do not imply endorsement by GEBCO, IHO or IOC.",
+          "Never use for navigation or safety at sea."
+        ],
+        "note": "A compilation with varied quality and resolution. Check regional errata at https://www.gebco.net/data-products/gridded-bathymetry-data/data-set-errata"
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "Elevation",
+          "data_type": "Int16",
+          "doc": "Metres positive upward, missing −32767. Sign does not identify water."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": {
+        "surface": "unknown",
+        "vertical_unit": "metres",
+        "vertical_reference": "Assumed mean sea level. Shallow-water datums may differ.",
+        "native_resolution_m": null,
+        "nodata": "−32767"
+      },
+      "detail": "15 arc-seconds · EPSG:4326 · cell centres",
+      "source_location": "https://dap.ceda.ac.uk/bodc/gebco/global/gebco_2026/sub_ice_topography_bathymetry/netcdf/GEBCO_2026_sub_ice.nc",
+      "network": {
+        "destination_host": "dap.ceda.ac.uk",
+        "sends": "HTTPS ranges of pinned NetCDF headers, coordinates and rows. No archive fallback.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "bathymetry",
+        "ocean",
+        "depths",
+        "coast",
+        "seafloor",
+        "terrain",
+        "marine"
+      ],
+      "estimate_basis": "Window size plus validation requests. A GeoTIFF archive alternative would require 4,394,854,287 bytes. This build never downloads archives or treats WMS colours as heights.",
+      "pinned_assets": [
+        {
+          "location": "https://dap.ceda.ac.uk/bodc/gebco/global/gebco_2026/sub_ice_topography_bathymetry/netcdf/GEBCO_2026_sub_ice.nc",
+          "bytes": 7466018396,
+          "sha256": null,
+          "etag": "\"69e8d9c1-1bd02665c\"",
+          "last_modified": "Wed, 22 Apr 2026 14:22:57 GMT"
+        }
+      ],
+      "feature_count": null
+    },
+    {
+      "id": "gebco.2026-sub-ice-tid",
+      "provider_id": "gebco",
+      "provider_name": "GEBCO",
+      "product": "2026-sub-ice-tid",
+      "title": "GEBCO 2026 · Sub-ice + source types",
+      "summary": "Bed elevations beneath Greenland and Antarctic ice. TID cannot establish measured bed elevations beneath ice. Positive up in metres. Never use for navigation or safety at sea.",
+      "geometry": {
+        "raster": {
+          "bands": 2
+        }
+      },
+      "coverage": "global",
+      "release": {
+        "id": "GEBCO_2026",
+        "date": null,
+        "pinned": true,
+        "verified_on": "2026-12-28",
+        "note": "Published April 2026. Files dated 17 April. DOI 10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain · acknowledge GEBCO",
+        "url": "https://www.gebco.net/data-products-gridded-bathymetry-data/gebco2026-grid",
+        "attribution": "GEBCO Bathymetric Compilation Group 2026 (2026). The GEBCO_2026 Grid - a continuous terrain model for oceans and land at 15 arc-second intervals. NERC EDS British Oceanographic Data Centre NOC. doi:10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa",
+        "checked_on": "2026-12-28",
+        "restrictions": [
+          "Credit GEBCO and describe adaptations. Do not imply endorsement by GEBCO, IHO or IOC.",
+          "Never use for navigation or safety at sea."
+        ],
+        "note": "A compilation with varied quality and resolution. Check regional errata at https://www.gebco.net/data-products/gridded-bathymetry-data/data-set-errata"
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "Elevation",
+          "data_type": "Int16",
+          "doc": "Metres positive upward, missing −32767. Sign does not identify water."
+        },
+        {
+          "name": "Type Identifier",
+          "data_type": "Int8",
+          "doc": "Uninterpolated GEBCO source code. 0 is land. 127 is missing in the source."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": {
+        "surface": "unknown",
+        "vertical_unit": "metres",
+        "vertical_reference": "Assumed mean sea level. Shallow-water datums may differ.",
+        "native_resolution_m": null,
+        "nodata": "−32767"
+      },
+      "detail": "15 arc-seconds · EPSG:4326 · cell centres",
+      "source_location": "https://dap.ceda.ac.uk/bodc/gebco/global/gebco_2026/sub_ice_topography_bathymetry/netcdf/GEBCO_2026_sub_ice.nc",
+      "network": {
+        "destination_host": "dap.ceda.ac.uk",
+        "sends": "HTTPS ranges of pinned NetCDF headers, coordinates and rows. No archive fallback.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "bathymetry",
+        "ocean",
+        "depths",
+        "coast",
+        "seafloor",
+        "terrain",
+        "marine",
+        "TID",
+        "source types"
+      ],
+      "estimate_basis": "Window size plus validation requests. A GeoTIFF archive alternative would require 4,491,005,263 bytes. This build never downloads archives or treats WMS colours as heights.",
+      "pinned_assets": [
+        {
+          "location": "https://dap.ceda.ac.uk/bodc/gebco/global/gebco_2026/sub_ice_topography_bathymetry/netcdf/GEBCO_2026_sub_ice.nc",
+          "bytes": 7466018396,
+          "sha256": null,
+          "etag": "\"69e8d9c1-1bd02665c\"",
+          "last_modified": "Wed, 22 Apr 2026 14:22:57 GMT"
+        },
+        {
+          "location": "https://dap.ceda.ac.uk/bodc/gebco/global/gebco_2026/type_identifier_grid/netcdf/gebco_2026_tid.nc",
+          "bytes": 3733523740,
+          "sha256": null,
+          "etag": "\"69e8da61-de890d1c\"",
+          "last_modified": "Wed, 22 Apr 2026 14:25:37 GMT"
+        }
+      ],
       "feature_count": null
     },
     {
@@ -513,7 +925,7 @@
         "date": "2022-06-02",
         "pinned": true,
         "verified_on": "2026-10-20",
-        "note": "nvkelso/natural-earth-vector commit, byte-identical to tag v5.1.2; the file's SHA-256 is the one testdata/fetch.sh verifies (testdata/natural-earth.sha256). Checked live on 2026-10-20 (#339): raw.githubusercontent.com served the pinned file with a strong ETag and byte ranges, and its SHA-256 matched."
+        "note": "Countries · De facto at 1:10M · layer edition 5.1.1. nvkelso/natural-earth-vector commit, byte-identical to tag v5.1.2; the file's SHA-256 is the one testdata/fetch.sh verifies (testdata/natural-earth.sha256). Checked live on 2026-10-20 (#339): raw.githubusercontent.com served the pinned file with a strong ETag and byte ranges, and its SHA-256 matched."
       },
       "licence": {
         "status": "known",
@@ -656,7 +1068,13 @@
           "last_modified": null
         }
       ],
-      "feature_count": 258
+      "feature_count": 258,
+      "natural_earth": {
+        "theme": "boundaries",
+        "scale_millions": 10,
+        "version": "5.1.1",
+        "boundary": "de_facto"
+      }
     },
     {
       "id": "natural-earth.ne_10m_populated_places",
@@ -679,7 +1097,7 @@
         "date": "2022-06-02",
         "pinned": true,
         "verified_on": "2026-10-20",
-        "note": "nvkelso/natural-earth-vector commit, byte-identical to tag v5.1.2; the file's SHA-256 is the one testdata/fetch.sh verifies (testdata/natural-earth.sha256). Checked live on 2026-10-20 (#339): raw.githubusercontent.com served the pinned file with a strong ETag and byte ranges, and its SHA-256 matched."
+        "note": "Populated Places at 1:10M · layer edition 5.1.2. nvkelso/natural-earth-vector commit, byte-identical to tag v5.1.2; the file's SHA-256 is the one testdata/fetch.sh verifies (testdata/natural-earth.sha256). Checked live on 2026-10-20 (#339): raw.githubusercontent.com served the pinned file with a strong ETag and byte ranges, and its SHA-256 matched."
       },
       "licence": {
         "status": "known",
@@ -818,6 +1236,7 @@
       "keywords": [
         "places",
         "populated places",
+        "city",
         "cities",
         "towns",
         "capitals",
@@ -837,7 +1256,13 @@
           "last_modified": null
         }
       ],
-      "feature_count": 7342
+      "feature_count": 7342,
+      "natural_earth": {
+        "theme": "places",
+        "scale_millions": 10,
+        "version": "5.1.2",
+        "boundary": null
+      }
     },
     {
       "id": "natural-earth.ne_10m_rivers_lake_centerlines",
@@ -860,7 +1285,7 @@
         "date": "2022-06-02",
         "pinned": true,
         "verified_on": "2026-10-20",
-        "note": "nvkelso/natural-earth-vector commit, byte-identical to tag v5.1.2; the file's SHA-256 is the one testdata/fetch.sh verifies (testdata/natural-earth.sha256). Checked live on 2026-10-20 (#339): raw.githubusercontent.com served the pinned file with a strong ETag and byte ranges, and its SHA-256 matched."
+        "note": "Rivers and Lake Centerlines at 1:10M · layer edition 5.0.0. nvkelso/natural-earth-vector commit, byte-identical to tag v5.1.2; the file's SHA-256 is the one testdata/fetch.sh verifies (testdata/natural-earth.sha256). Checked live on 2026-10-20 (#339): raw.githubusercontent.com served the pinned file with a strong ETag and byte ranges, and its SHA-256 matched."
       },
       "licence": {
         "status": "known",
@@ -968,7 +1393,13 @@
           "last_modified": null
         }
       ],
-      "feature_count": 1455
+      "feature_count": 1455,
+      "natural_earth": {
+        "theme": "rivers",
+        "scale_millions": 10,
+        "version": "5.0.0",
+        "boundary": null
+      }
     },
     {
       "id": "natural-earth.ne_110m_admin_0_countries",
@@ -991,7 +1422,7 @@
         "date": "2022-06-02",
         "pinned": true,
         "verified_on": "2026-10-20",
-        "note": "nvkelso/natural-earth-vector commit, byte-identical to tag v5.1.2; the file's SHA-256 is the one testdata/fetch.sh verifies (testdata/natural-earth.sha256). Checked live on 2026-10-20 (#339): raw.githubusercontent.com served the pinned file with a strong ETag and byte ranges, and its SHA-256 matched."
+        "note": "Countries · De facto at 1:110M · layer edition 5.1.1. nvkelso/natural-earth-vector commit, byte-identical to tag v5.1.2; the file's SHA-256 is the one testdata/fetch.sh verifies (testdata/natural-earth.sha256). Checked live on 2026-10-20 (#339): raw.githubusercontent.com served the pinned file with a strong ETag and byte ranges, and its SHA-256 matched."
       },
       "licence": {
         "status": "known",
@@ -1134,7 +1565,13 @@
           "last_modified": null
         }
       ],
-      "feature_count": 177
+      "feature_count": 177,
+      "natural_earth": {
+        "theme": "boundaries",
+        "scale_millions": 110,
+        "version": "5.1.1",
+        "boundary": "de_facto"
+      }
     },
     {
       "id": "natural-earth.ne_110m_lakes",
@@ -1157,7 +1594,7 @@
         "date": "2022-06-02",
         "pinned": true,
         "verified_on": "2026-10-20",
-        "note": "nvkelso/natural-earth-vector commit, byte-identical to tag v5.1.2; the file's SHA-256 is the one testdata/fetch.sh verifies (testdata/natural-earth.sha256). Checked live on 2026-10-20 (#339): raw.githubusercontent.com served the pinned file with a strong ETag and byte ranges, and its SHA-256 matched."
+        "note": "Lakes at 1:110M · layer edition 5.0.0. nvkelso/natural-earth-vector commit, byte-identical to tag v5.1.2; the file's SHA-256 is the one testdata/fetch.sh verifies (testdata/natural-earth.sha256). Checked live on 2026-10-20 (#339): raw.githubusercontent.com served the pinned file with a strong ETag and byte ranges, and its SHA-256 matched."
       },
       "licence": {
         "status": "known",
@@ -1269,7 +1706,13 @@
           "last_modified": null
         }
       ],
-      "feature_count": 24
+      "feature_count": 24,
+      "natural_earth": {
+        "theme": "lakes",
+        "scale_millions": 110,
+        "version": "5.0.0",
+        "boundary": null
+      }
     },
     {
       "id": "natural-earth.ne_110m_populated_places",
@@ -1292,7 +1735,7 @@
         "date": "2022-06-02",
         "pinned": true,
         "verified_on": "2026-10-20",
-        "note": "nvkelso/natural-earth-vector commit, byte-identical to tag v5.1.2; the file's SHA-256 is the one testdata/fetch.sh verifies (testdata/natural-earth.sha256). Checked live on 2026-10-20 (#339): raw.githubusercontent.com served the pinned file with a strong ETag and byte ranges, and its SHA-256 matched."
+        "note": "Populated Places at 1:110M · layer edition 5.1.2. nvkelso/natural-earth-vector commit, byte-identical to tag v5.1.2; the file's SHA-256 is the one testdata/fetch.sh verifies (testdata/natural-earth.sha256). Checked live on 2026-10-20 (#339): raw.githubusercontent.com served the pinned file with a strong ETag and byte ranges, and its SHA-256 matched."
       },
       "licence": {
         "status": "known",
@@ -1431,6 +1874,7 @@
       "keywords": [
         "places",
         "populated places",
+        "city",
         "cities",
         "towns",
         "capitals",
@@ -1450,7 +1894,13 @@
           "last_modified": null
         }
       ],
-      "feature_count": 243
+      "feature_count": 243,
+      "natural_earth": {
+        "theme": "places",
+        "scale_millions": 110,
+        "version": "5.1.2",
+        "boundary": null
+      }
     },
     {
       "id": "natural-earth.ne_110m_rivers_lake_centerlines",
@@ -1473,7 +1923,7 @@
         "date": "2022-06-02",
         "pinned": true,
         "verified_on": "2026-10-20",
-        "note": "nvkelso/natural-earth-vector commit, byte-identical to tag v5.1.2; the file's SHA-256 is the one testdata/fetch.sh verifies (testdata/natural-earth.sha256). Checked live on 2026-10-20 (#339): raw.githubusercontent.com served the pinned file with a strong ETag and byte ranges, and its SHA-256 matched."
+        "note": "Rivers and Lake Centerlines at 1:110M · layer edition 5.0.0. nvkelso/natural-earth-vector commit, byte-identical to tag v5.1.2; the file's SHA-256 is the one testdata/fetch.sh verifies (testdata/natural-earth.sha256). Checked live on 2026-10-20 (#339): raw.githubusercontent.com served the pinned file with a strong ETag and byte ranges, and its SHA-256 matched."
       },
       "licence": {
         "status": "known",
@@ -1585,7 +2035,2248 @@
           "last_modified": null
         }
       ],
-      "feature_count": 13
+      "feature_count": 13,
+      "natural_earth": {
+        "theme": "rivers",
+        "scale_millions": 110,
+        "version": "5.0.0",
+        "boundary": null
+      }
+    },
+    {
+      "id": "natural-earth.ne_10m_admin_0_countries_gbr",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_10m_admin_0_countries_gbr",
+      "title": "Countries · United Kingdom viewpoint (1:10m)",
+      "summary": "Countries · United Kingdom viewpoint generalized for 1:10 million output. Layer edition 5.1.1.",
+      "geometry": "polygons",
+      "coverage": {
+        "bounds": {
+          "west": -180,
+          "south": -89.9999999999999,
+          "east": 180,
+          "north": 83.6341006530001
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Countries · United Kingdom viewpoint at 1:10M · layer edition 5.1.1. Pinned Natural Earth vector commit. Version from the layer’s VERSION.txt."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "featurecla",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "scalerank",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "TYPE",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "ADM0_A3",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "NAME",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "ISO_A3",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "NE_ID",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "NAME_EN",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "Longitude/latitude in CRS84."
+        }
+      ],
+      "sample_rows": [
+        {
+          "featurecla": "Admin-0 country",
+          "scalerank": 0,
+          "TYPE": "Sovereign country",
+          "ADM0_A3": "IDN",
+          "NAME": "Indonesia",
+          "ISO_A3": "IDN",
+          "NE_ID": 1159320845,
+          "NAME_EN": "Indonesia"
+        }
+      ],
+      "elevation": null,
+      "detail": "1:10m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_admin_0_countries_gbr.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "NE_ID",
+        "scope": "this Natural Earth release",
+        "stability": "stable within a release; Natural Earth may renumber between releases"
+      },
+      "keywords": [
+        "boundaries",
+        "borders",
+        "countries",
+        "political",
+        "GBR",
+        "UK",
+        "world"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_admin_0_countries_gbr.geojson",
+          "bytes": 13236144,
+          "sha256": "7acfd0ccade031cd165630e4d5e9b51650079976d94008100407d03e0e83a492",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 251,
+      "natural_earth": {
+        "theme": "boundaries",
+        "scale_millions": 10,
+        "version": "5.1.1",
+        "boundary": "united_kingdom"
+      }
+    },
+    {
+      "id": "natural-earth.ne_10m_admin_0_countries_iso",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_10m_admin_0_countries_iso",
+      "title": "Countries · ISO viewpoint (1:10m)",
+      "summary": "Countries · ISO viewpoint generalized for 1:10 million output. Layer edition 5.1.1.",
+      "geometry": "polygons",
+      "coverage": {
+        "bounds": {
+          "west": -180,
+          "south": -89.9999999999999,
+          "east": 180,
+          "north": 83.6341006530001
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Countries · ISO viewpoint at 1:10M · layer edition 5.1.1. Pinned Natural Earth vector commit. Version from the layer’s VERSION.txt."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "featurecla",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "scalerank",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "TYPE",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "ADM0_A3",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "NAME",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "ISO_A3",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "NE_ID",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "NAME_EN",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "Longitude/latitude in CRS84."
+        }
+      ],
+      "sample_rows": [
+        {
+          "featurecla": "Admin-0 country",
+          "scalerank": 0,
+          "TYPE": "Sovereign country",
+          "ADM0_A3": "IDN",
+          "NAME": "Indonesia",
+          "ISO_A3": "IDN",
+          "NE_ID": 1159320845,
+          "NAME_EN": "Indonesia"
+        }
+      ],
+      "elevation": null,
+      "detail": "1:10m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_admin_0_countries_iso.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "NE_ID",
+        "scope": "this Natural Earth release",
+        "stability": "stable within a release; Natural Earth may renumber between releases"
+      },
+      "keywords": [
+        "boundaries",
+        "borders",
+        "countries",
+        "political",
+        "ISO",
+        "world"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_admin_0_countries_iso.geojson",
+          "bytes": 13171050,
+          "sha256": "60eb10aa951f5872507c9436937508b09be4b43dc9fa7aad7644f23ef12e1cad",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 249,
+      "natural_earth": {
+        "theme": "boundaries",
+        "scale_millions": 10,
+        "version": "5.1.1",
+        "boundary": "iso"
+      }
+    },
+    {
+      "id": "natural-earth.ne_10m_coastline",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_10m_coastline",
+      "title": "Coastline (1:10m)",
+      "summary": "Coastline generalized for 1:10 million output. Layer edition 5.0.0-pre9.",
+      "geometry": "lines",
+      "coverage": {
+        "bounds": {
+          "west": -180,
+          "south": -85.2219377579999,
+          "east": 180,
+          "north": 83.6341006530001
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Coastline at 1:10M · layer edition 5.0.0-pre9. Pinned Natural Earth vector commit. Version from the layer’s VERSION.txt."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "featurecla",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "scalerank",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "Longitude/latitude in CRS84."
+        }
+      ],
+      "sample_rows": [
+        {
+          "featurecla": "Coastline",
+          "scalerank": 0
+        }
+      ],
+      "elevation": null,
+      "detail": "1:10m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_coastline.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "coast",
+        "shorelines",
+        "world"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_coastline.geojson",
+          "bytes": 10110735,
+          "sha256": "6f75ae0e0de157b14946e2255eb1f5486d9a13819032e26d4610852d296788f6",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 4133,
+      "natural_earth": {
+        "theme": "coastline",
+        "scale_millions": 10,
+        "version": "5.0.0-pre9",
+        "boundary": null
+      }
+    },
+    {
+      "id": "natural-earth.ne_10m_geography_regions_points",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_10m_geography_regions_points",
+      "title": "Physical Region Labels (1:10m)",
+      "summary": "Physical Region Labels generalized for 1:10 million output. Layer edition 5.0.0.",
+      "geometry": "points",
+      "coverage": {
+        "bounds": {
+          "west": -178.319203254291,
+          "south": -78.6381161437559,
+          "east": 179.497569206646,
+          "north": 83.6262881531191
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Physical Region Labels at 1:10M · layer edition 5.0.0. Pinned Natural Earth vector commit. Version from the layer’s VERSION.txt."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "scalerank",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "featurecla",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "name",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "name_en",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "ne_id",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "Longitude/latitude in CRS84."
+        }
+      ],
+      "sample_rows": [
+        {
+          "scalerank": 5,
+          "featurecla": "cape",
+          "name": "South West Cape",
+          "name_en": "South West Cape",
+          "ne_id": 1159104653
+        }
+      ],
+      "elevation": null,
+      "detail": "1:10m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_geography_regions_points.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "ne_id",
+        "scope": "this Natural Earth release",
+        "stability": "stable within a release; Natural Earth may renumber between releases"
+      },
+      "keywords": [
+        "geography",
+        "physical labels",
+        "region names",
+        "world"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_geography_regions_points.geojson",
+          "bytes": 276429,
+          "sha256": "25821b530966e62756faebf53699f12bf73550f8228aa4bbdf3e4132dd7cf806",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 235,
+      "natural_earth": {
+        "theme": "physical_labels",
+        "scale_millions": 10,
+        "version": "5.0.0",
+        "boundary": null
+      }
+    },
+    {
+      "id": "natural-earth.ne_10m_lakes",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_10m_lakes",
+      "title": "Lakes (1:10m)",
+      "summary": "Lakes generalized for 1:10 million output. Layer edition 5.0.0.",
+      "geometry": "polygons",
+      "coverage": {
+        "bounds": {
+          "west": -165.965581688293,
+          "south": -50.6696665174836,
+          "east": 177.15437916069,
+          "north": 81.9552078693087
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Lakes at 1:10M · layer edition 5.0.0. Pinned Natural Earth vector commit. Version from the layer’s VERSION.txt."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "featurecla",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "scalerank",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "name",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "name_en",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "ne_id",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "Longitude/latitude in CRS84."
+        }
+      ],
+      "sample_rows": [
+        {
+          "featurecla": "Lake",
+          "scalerank": 9,
+          "name": "Eğirdir",
+          "name_en": "Eğirdir",
+          "ne_id": 1159106675
+        }
+      ],
+      "elevation": null,
+      "detail": "1:10m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_lakes.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "ne_id",
+        "scope": "this Natural Earth release",
+        "stability": "stable within a release; Natural Earth may renumber between releases"
+      },
+      "keywords": [
+        "water",
+        "hydrography",
+        "world"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_lakes.geojson",
+          "bytes": 5043554,
+          "sha256": "2d036f53dedec578001c5c30c2959ee7d4eebc1306900fa4367c49929ec8f2d9",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 1355,
+      "natural_earth": {
+        "theme": "lakes",
+        "scale_millions": 10,
+        "version": "5.0.0",
+        "boundary": null
+      }
+    },
+    {
+      "id": "natural-earth.ne_10m_land",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_10m_land",
+      "title": "Land (1:10m)",
+      "summary": "Land generalized for 1:10 million output. Layer edition 5.1.1.",
+      "geometry": "polygons",
+      "coverage": {
+        "bounds": {
+          "west": -180,
+          "south": -89.9999999999999,
+          "east": 180,
+          "north": 83.6341006530001
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Land at 1:10M · layer edition 5.1.1. Pinned Natural Earth vector commit. Version from the layer’s VERSION.txt."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "featurecla",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "scalerank",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "Longitude/latitude in CRS84."
+        }
+      ],
+      "sample_rows": [
+        {
+          "featurecla": "Land",
+          "scalerank": 0
+        }
+      ],
+      "elevation": null,
+      "detail": "1:10m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_land.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "continents",
+        "landmass",
+        "world"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_land.geojson",
+          "bytes": 10157965,
+          "sha256": "1ac90796408bc6ad6911d69448485d3c4dbf2190370080368a09976e1c9f7416",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 11,
+      "natural_earth": {
+        "theme": "land",
+        "scale_millions": 10,
+        "version": "5.1.1",
+        "boundary": null
+      }
+    },
+    {
+      "id": "natural-earth.ne_10m_ocean",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_10m_ocean",
+      "title": "Ocean (1:10m)",
+      "summary": "Ocean generalized for 1:10 million output. Layer edition 5.1.1.",
+      "geometry": "polygons",
+      "coverage": {
+        "bounds": {
+          "west": -180,
+          "south": -85.2219377579999,
+          "east": 180,
+          "north": 90
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Ocean at 1:10M · layer edition 5.1.1. Pinned Natural Earth vector commit. Version from the layer’s VERSION.txt."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "featurecla",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "scalerank",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "Longitude/latitude in CRS84."
+        }
+      ],
+      "sample_rows": [
+        {
+          "featurecla": "Ocean",
+          "scalerank": 0
+        }
+      ],
+      "elevation": null,
+      "detail": "1:10m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_ocean.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "sea",
+        "water",
+        "world"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_ocean.geojson",
+          "bytes": 10151895,
+          "sha256": "f9696a1337c746a0f6c8c13bc60d0f230d2ef8d105198d5657726c8f8e763fc2",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 1,
+      "natural_earth": {
+        "theme": "ocean",
+        "scale_millions": 10,
+        "version": "5.1.1",
+        "boundary": null
+      }
+    },
+    {
+      "id": "natural-earth.ne_10m_railroads",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_10m_railroads",
+      "title": "Railroads (1:10m)",
+      "summary": "Railroads generalized for 1:10 million output. Layer edition 4.1.0.",
+      "geometry": "lines",
+      "coverage": {
+        "bounds": {
+          "west": -150.112221944444,
+          "south": -51.8952777777778,
+          "east": 179.357778333333,
+          "north": 69.6043747222222
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Railroads at 1:10M · layer edition 4.1.0. Pinned Natural Earth vector commit. Version from the layer’s VERSION.txt."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "featurecla",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "scalerank",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "Longitude/latitude in CRS84."
+        }
+      ],
+      "sample_rows": [
+        {
+          "featurecla": "Railroad",
+          "scalerank": 10
+        }
+      ],
+      "elevation": null,
+      "detail": "1:10m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_railroads.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "railways",
+        "rail",
+        "transportation",
+        "world"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_railroads.geojson",
+          "bytes": 39598080,
+          "sha256": "a0962d7866060ae3e24df255f6d662389ac9ba7e0df40cf329c2281190b861e6",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 25413,
+      "natural_earth": {
+        "theme": "rail",
+        "scale_millions": 10,
+        "version": "4.1.0",
+        "boundary": null
+      }
+    },
+    {
+      "id": "natural-earth.ne_10m_roads",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_10m_roads",
+      "title": "Roads (1:10m)",
+      "summary": "Roads generalized for 1:10 million output. Layer edition 5.0.0.",
+      "geometry": "lines",
+      "coverage": {
+        "bounds": {
+          "west": -166.532487587878,
+          "south": -55.1121240002687,
+          "east": 178.419079023192,
+          "north": 71.1776842780465
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Roads at 1:10M · layer edition 5.0.0. Pinned Natural Earth vector commit. Version from the layer’s VERSION.txt."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "scalerank",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "featurecla",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "type",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "name",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "Longitude/latitude in CRS84."
+        }
+      ],
+      "sample_rows": [
+        {
+          "scalerank": 8,
+          "featurecla": "Road",
+          "type": "Secondary Highway",
+          "name": null
+        }
+      ],
+      "elevation": null,
+      "detail": "1:10m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_roads.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "highways",
+        "transportation",
+        "world"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_10m_roads.geojson",
+          "bytes": 50474096,
+          "sha256": "66a0c7b438e92fd124822cc5921cfa11042f48c294ade5e0f03f2c6640fd0248",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 56600,
+      "natural_earth": {
+        "theme": "roads",
+        "scale_millions": 10,
+        "version": "5.0.0",
+        "boundary": null
+      }
+    },
+    {
+      "id": "natural-earth.ne_110m_coastline",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_110m_coastline",
+      "title": "Coastline (1:110m)",
+      "summary": "Coastline generalized for 1:110 million output. Layer edition 4.1.0.",
+      "geometry": "lines",
+      "coverage": {
+        "bounds": {
+          "west": -180,
+          "south": -85.6090377745977,
+          "east": 180,
+          "north": 83.64513
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Coastline at 1:110M · layer edition 4.1.0. Pinned Natural Earth vector commit. Version from the layer’s VERSION.txt."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "scalerank",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "featurecla",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "Longitude/latitude in CRS84."
+        }
+      ],
+      "sample_rows": [
+        {
+          "scalerank": 1,
+          "featurecla": "Coastline"
+        }
+      ],
+      "elevation": null,
+      "detail": "1:110m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_110m_coastline.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "coast",
+        "shorelines",
+        "world"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_110m_coastline.geojson",
+          "bytes": 139907,
+          "sha256": "851f581ff5ffb844deed8ae1a9ce22e3c4bb3d74fa342cadb5d8e39b41ae7c3c",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 134,
+      "natural_earth": {
+        "theme": "coastline",
+        "scale_millions": 110,
+        "version": "4.1.0",
+        "boundary": null
+      }
+    },
+    {
+      "id": "natural-earth.ne_110m_geography_regions_points",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_110m_geography_regions_points",
+      "title": "Physical Region Labels (1:110m)",
+      "summary": "Physical Region Labels generalized for 1:110 million output. Layer edition 5.0.0.",
+      "geometry": "points",
+      "coverage": {
+        "bounds": {
+          "west": -79.0441178050725,
+          "south": -25.5682919250059,
+          "east": -54.5829971996038,
+          "north": 43.0877139343691
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Physical Region Labels at 1:110M · layer edition 5.0.0. Pinned Natural Earth vector commit. Version from the layer’s VERSION.txt."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "scalerank",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "featurecla",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "name",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "name_en",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "ne_id",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "Longitude/latitude in CRS84."
+        }
+      ],
+      "sample_rows": [
+        {
+          "scalerank": 2,
+          "featurecla": "waterfall",
+          "name": "Niagara Falls",
+          "name_en": "Niagara Falls",
+          "ne_id": 1159105019
+        }
+      ],
+      "elevation": null,
+      "detail": "1:110m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_110m_geography_regions_points.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "ne_id",
+        "scope": "this Natural Earth release",
+        "stability": "stable within a release; Natural Earth may renumber between releases"
+      },
+      "keywords": [
+        "geography",
+        "physical labels",
+        "region names",
+        "world"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_110m_geography_regions_points.geojson",
+          "bytes": 4099,
+          "sha256": "f2431055ebedce3903d76e87e93203085e6da9edecf8daaa372fcc2919bbcaba",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 3,
+      "natural_earth": {
+        "theme": "physical_labels",
+        "scale_millions": 110,
+        "version": "5.0.0",
+        "boundary": null
+      }
+    },
+    {
+      "id": "natural-earth.ne_110m_land",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_110m_land",
+      "title": "Land (1:110m)",
+      "summary": "Land generalized for 1:110 million output. Layer edition 4.1.0.",
+      "geometry": "polygons",
+      "coverage": {
+        "bounds": {
+          "west": -180,
+          "south": -90,
+          "east": 180,
+          "north": 83.64513
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Land at 1:110M · layer edition 4.1.0. Pinned Natural Earth vector commit. Version from the layer’s VERSION.txt."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "featurecla",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "scalerank",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "Longitude/latitude in CRS84."
+        }
+      ],
+      "sample_rows": [
+        {
+          "featurecla": "Land",
+          "scalerank": 1
+        }
+      ],
+      "elevation": null,
+      "detail": "1:110m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_110m_land.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "continents",
+        "landmass",
+        "world"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_110m_land.geojson",
+          "bytes": 138160,
+          "sha256": "9e0729ee253ca7d7a5c4ae9395fb1902264c5377c52e224d13dd85010e2835d9",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 127,
+      "natural_earth": {
+        "theme": "land",
+        "scale_millions": 110,
+        "version": "4.1.0",
+        "boundary": null
+      }
+    },
+    {
+      "id": "natural-earth.ne_110m_ocean",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_110m_ocean",
+      "title": "Ocean (1:110m)",
+      "summary": "Ocean generalized for 1:110 million output. Layer edition 4.1.0.",
+      "geometry": "polygons",
+      "coverage": {
+        "bounds": {
+          "west": -180,
+          "south": -85.6090377745978,
+          "east": 180,
+          "north": 90
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Ocean at 1:110M · layer edition 4.1.0. Pinned Natural Earth vector commit. Version from the layer’s VERSION.txt."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "scalerank",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "featurecla",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "Longitude/latitude in CRS84."
+        }
+      ],
+      "sample_rows": [
+        {
+          "scalerank": 0,
+          "featurecla": "Ocean"
+        }
+      ],
+      "elevation": null,
+      "detail": "1:110m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_110m_ocean.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "sea",
+        "water",
+        "world"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_110m_ocean.geojson",
+          "bytes": 117438,
+          "sha256": "5cf3eb6fb202ff7f1cc0b27b49235a05703687f6cd81e45115d4250aa15b8a76",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 2,
+      "natural_earth": {
+        "theme": "ocean",
+        "scale_millions": 110,
+        "version": "4.1.0",
+        "boundary": null
+      }
+    },
+    {
+      "id": "natural-earth.ne_50m_admin_0_countries",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_50m_admin_0_countries",
+      "title": "Countries · De facto (1:50m)",
+      "summary": "Countries · De facto generalized for 1:50 million output. Layer edition 5.1.1.",
+      "geometry": "polygons",
+      "coverage": {
+        "bounds": {
+          "west": -180,
+          "south": -89.99892578125,
+          "east": 180,
+          "north": 83.599609375
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Countries · De facto at 1:50M · layer edition 5.1.1. Pinned Natural Earth vector commit. Version from the layer’s VERSION.txt."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "featurecla",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "scalerank",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "TYPE",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "ADM0_A3",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "NAME",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "ISO_A3",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "NE_ID",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "NAME_EN",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "Longitude/latitude in CRS84."
+        }
+      ],
+      "sample_rows": [
+        {
+          "featurecla": "Admin-0 country",
+          "scalerank": 1,
+          "TYPE": "Sovereign country",
+          "ADM0_A3": "ZWE",
+          "NAME": "Zimbabwe",
+          "ISO_A3": "ZWE",
+          "NE_ID": 1159321441,
+          "NAME_EN": "Zimbabwe"
+        }
+      ],
+      "elevation": null,
+      "detail": "1:50m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_admin_0_countries.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "NE_ID",
+        "scope": "this Natural Earth release",
+        "stability": "stable within a release; Natural Earth may renumber between releases"
+      },
+      "keywords": [
+        "boundaries",
+        "borders",
+        "countries",
+        "political",
+        "world"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_admin_0_countries.geojson",
+          "bytes": 3083490,
+          "sha256": "3e458fc036ad0a66411f2c1e6cac49c5d7bfb81cb1123bc513b22511a2b7fdeb",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 242,
+      "natural_earth": {
+        "theme": "boundaries",
+        "scale_millions": 50,
+        "version": "5.1.1",
+        "boundary": "de_facto"
+      }
+    },
+    {
+      "id": "natural-earth.ne_50m_coastline",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_50m_coastline",
+      "title": "Coastline (1:50m)",
+      "summary": "Coastline generalized for 1:50 million output. Layer edition 4.1.0.",
+      "geometry": "lines",
+      "coverage": {
+        "bounds": {
+          "west": -180,
+          "south": -85.1921875,
+          "east": 180,
+          "north": 83.599609375
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Coastline at 1:50M · layer edition 4.1.0. Pinned Natural Earth vector commit. Version from the layer’s VERSION.txt."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "scalerank",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "featurecla",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "Longitude/latitude in CRS84."
+        }
+      ],
+      "sample_rows": [
+        {
+          "scalerank": 0,
+          "featurecla": "Coastline"
+        }
+      ],
+      "elevation": null,
+      "detail": "1:50m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_coastline.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "coast",
+        "shorelines",
+        "world"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_coastline.geojson",
+          "bytes": 1640858,
+          "sha256": "271f1c4c1908312bac6b29d158ea1356544beafc129f260005300913aa5ea283",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 1428,
+      "natural_earth": {
+        "theme": "coastline",
+        "scale_millions": 50,
+        "version": "4.1.0",
+        "boundary": null
+      }
+    },
+    {
+      "id": "natural-earth.ne_50m_geography_regions_points",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_50m_geography_regions_points",
+      "title": "Physical Region Labels (1:50m)",
+      "summary": "Physical Region Labels generalized for 1:50 million output. Layer edition 5.0.0.",
+      "geometry": "points",
+      "coverage": {
+        "bounds": {
+          "west": -173.976734992573,
+          "south": -75.5918514953184,
+          "east": 179.198374870709,
+          "north": 83.6262881531191
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Physical Region Labels at 1:50M · layer edition 5.0.0. Pinned Natural Earth vector commit. Version from the layer’s VERSION.txt."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "scalerank",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "featurecla",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "name",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "name_en",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "ne_id",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "Longitude/latitude in CRS84."
+        }
+      ],
+      "sample_rows": [
+        {
+          "scalerank": 2,
+          "featurecla": "waterfall",
+          "name": "Niagara Falls",
+          "name_en": "Niagara Falls",
+          "ne_id": 1159105019
+        }
+      ],
+      "elevation": null,
+      "detail": "1:50m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_geography_regions_points.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "ne_id",
+        "scope": "this Natural Earth release",
+        "stability": "stable within a release; Natural Earth may renumber between releases"
+      },
+      "keywords": [
+        "geography",
+        "physical labels",
+        "region names",
+        "world"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_geography_regions_points.geojson",
+          "bytes": 190845,
+          "sha256": "203f19b6b690d4d1f6f2fd9a71ff0c93c2e31bc34c21f93a12ccf336f5b5ef4a",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 162,
+      "natural_earth": {
+        "theme": "physical_labels",
+        "scale_millions": 50,
+        "version": "5.0.0",
+        "boundary": null
+      }
+    },
+    {
+      "id": "natural-earth.ne_50m_lakes",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_50m_lakes",
+      "title": "Lakes (1:50m)",
+      "summary": "Lakes generalized for 1:50 million output. Layer edition 5.0.0.",
+      "geometry": "polygons",
+      "coverage": {
+        "bounds": {
+          "west": -165.898486328125,
+          "south": -50.62001953125,
+          "east": 176.08271484375,
+          "north": 81.94033203125
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Lakes at 1:50M · layer edition 5.0.0. Pinned Natural Earth vector commit. Version from the layer’s VERSION.txt."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "scalerank",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "featurecla",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "name",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "name_en",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "ne_id",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "Longitude/latitude in CRS84."
+        }
+      ],
+      "sample_rows": [
+        {
+          "scalerank": 0,
+          "featurecla": "Lake",
+          "name": "Mälaren",
+          "name_en": "Mälaren",
+          "ne_id": 1159122891
+        }
+      ],
+      "elevation": null,
+      "detail": "1:50m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_lakes.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "water",
+        "hydrography",
+        "world"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_lakes.geojson",
+          "bytes": 876018,
+          "sha256": "d350b75978b26fe839b797c2c529b2fb8f47fb3983c03f4964e36d5df9378a52",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 412,
+      "natural_earth": {
+        "theme": "lakes",
+        "scale_millions": 50,
+        "version": "5.0.0",
+        "boundary": null
+      }
+    },
+    {
+      "id": "natural-earth.ne_50m_land",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_50m_land",
+      "title": "Land (1:50m)",
+      "summary": "Land generalized for 1:50 million output. Layer edition 4.1.0.",
+      "geometry": "polygons",
+      "coverage": {
+        "bounds": {
+          "west": -180,
+          "south": -89.99892578125,
+          "east": 180,
+          "north": 83.599609375
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Land at 1:50M · layer edition 4.1.0. Pinned Natural Earth vector commit. Version from the layer’s VERSION.txt."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "scalerank",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "featurecla",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "Longitude/latitude in CRS84."
+        }
+      ],
+      "sample_rows": [
+        {
+          "scalerank": 0,
+          "featurecla": "Land"
+        }
+      ],
+      "elevation": null,
+      "detail": "1:50m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_land.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "continents",
+        "landmass",
+        "world"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_land.geojson",
+          "bytes": 1636166,
+          "sha256": "e874b27a51d146452be360cafb3cc50c86001074a67d534113e6534682f9826b",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 1420,
+      "natural_earth": {
+        "theme": "land",
+        "scale_millions": 50,
+        "version": "4.1.0",
+        "boundary": null
+      }
+    },
+    {
+      "id": "natural-earth.ne_50m_ocean",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_50m_ocean",
+      "title": "Ocean (1:50m)",
+      "summary": "Ocean generalized for 1:50 million output. Layer edition 4.1.0.",
+      "geometry": "polygons",
+      "coverage": {
+        "bounds": {
+          "west": -180,
+          "south": -85.1921875,
+          "east": 180,
+          "north": 89.9999999999999
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Ocean at 1:50M · layer edition 4.1.0. Pinned Natural Earth vector commit. Version from the layer’s VERSION.txt."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "scalerank",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "featurecla",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "Longitude/latitude in CRS84."
+        }
+      ],
+      "sample_rows": [
+        {
+          "scalerank": 0,
+          "featurecla": "Ocean"
+        }
+      ],
+      "elevation": null,
+      "detail": "1:50m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_ocean.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "sea",
+        "water",
+        "world"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_ocean.geojson",
+          "bytes": 1383426,
+          "sha256": "5b810162af4b20805838cfd766ef1a445c350cf6aafc8b589515daef30033adf",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 1,
+      "natural_earth": {
+        "theme": "ocean",
+        "scale_millions": 50,
+        "version": "4.1.0",
+        "boundary": null
+      }
+    },
+    {
+      "id": "natural-earth.ne_50m_populated_places",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_50m_populated_places",
+      "title": "Populated Places (1:50m)",
+      "summary": "Populated Places generalized for 1:50 million output. Layer edition 5.1.2.",
+      "geometry": "points",
+      "coverage": {
+        "bounds": {
+          "west": -175.2205645,
+          "south": -89.9999998,
+          "east": 179.2166471,
+          "north": 78.2209710411784
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Populated Places at 1:50M · layer edition 5.1.2. Pinned Natural Earth vector commit. Version from the layer’s VERSION.txt."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "SCALERANK",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "FEATURECLA",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "NAME",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "ADM0_A3",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "NAME_EN",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "NE_ID",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "Longitude/latitude in CRS84."
+        }
+      ],
+      "sample_rows": [
+        {
+          "SCALERANK": 10,
+          "FEATURECLA": "Admin-1 region capital",
+          "NAME": "Bombo",
+          "ADM0_A3": "UGA",
+          "NAME_EN": "Bombo",
+          "NE_ID": 1159113923
+        }
+      ],
+      "elevation": null,
+      "detail": "1:50m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_populated_places.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "NE_ID",
+        "scope": "this Natural Earth release",
+        "stability": "stable within a release; Natural Earth may renumber between releases"
+      },
+      "keywords": [
+        "city",
+        "cities",
+        "towns",
+        "settlements",
+        "world"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_populated_places.geojson",
+          "bytes": 3350885,
+          "sha256": "da4662b7bbfeb897d02f228c5839131dce27acff5717630f91ccff4f67828ee7",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 1251,
+      "natural_earth": {
+        "theme": "places",
+        "scale_millions": 50,
+        "version": "5.1.2",
+        "boundary": null
+      }
+    },
+    {
+      "id": "natural-earth.ne_50m_rivers_lake_centerlines",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_50m_rivers_lake_centerlines",
+      "title": "Rivers and Lake Centerlines (1:50m)",
+      "summary": "Rivers and Lake Centerlines generalized for 1:50 million output. Layer edition 5.0.0.",
+      "geometry": "lines",
+      "coverage": {
+        "bounds": {
+          "west": -165.243939175253,
+          "south": -50.2401372207561,
+          "east": 176.325806105767,
+          "north": 73.3349038768125
+        }
+      },
+      "release": {
+        "id": "ca96624a56bd078437bca8184e78163e5039ad19",
+        "date": "2022-06-02",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Rivers and Lake Centerlines at 1:50M · layer edition 5.0.0. Pinned Natural Earth vector commit. Version from the layer’s VERSION.txt."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "scalerank",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "featurecla",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "name",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "name_en",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('EPSG:4326')",
+          "doc": "Longitude/latitude in CRS84."
+        }
+      ],
+      "sample_rows": [
+        {
+          "scalerank": 6,
+          "featurecla": "Lake Centerline",
+          "name": "Kama",
+          "name_en": "Kama"
+        }
+      ],
+      "elevation": null,
+      "detail": "1:50m",
+      "source_location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_rivers_lake_centerlines.geojson",
+      "network": {
+        "destination_host": "raw.githubusercontent.com",
+        "sends": "HTTPS HEAD, then byte-range GETs, of one pinned GeoJSON file per layer from raw.githubusercontent.com; the file name reveals the layer, not the area; no project data is sent",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "streams",
+        "hydrography",
+        "water",
+        "world"
+      ],
+      "estimate_basis": "Download size and feature count are measured from the pinned file; the whole file is downloaded whatever the area, and features inside a smaller area are counted when the job clips it.",
+      "pinned_assets": [
+        {
+          "location": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_rivers_lake_centerlines.geojson",
+          "bytes": 827318,
+          "sha256": "f286e0ce978fde999ca2d7a78c764be08542e19b63cded52b05c12d5173ccc51",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 462,
+      "natural_earth": {
+        "theme": "rivers",
+        "scale_millions": 50,
+        "version": "5.0.0",
+        "boundary": null
+      }
+    },
+    {
+      "id": "natural-earth.ne_50m_shaded_relief",
+      "provider_id": "natural-earth",
+      "provider_name": "Natural Earth",
+      "product": "ne_50m_shaded_relief",
+      "title": "Shaded Relief (1:50m)",
+      "summary": "Shaded Relief generalized for 1:50 million output. Layer edition 2.0.0.",
+      "geometry": {
+        "raster": {
+          "bands": 1
+        }
+      },
+      "coverage": "global",
+      "release": {
+        "id": "SR_50M-2.0.0",
+        "date": null,
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Shaded Relief at 1:50M · layer edition 2.0.0. Grayscale shaded relief from the pinned SR_50M archive."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://www.naturalearthdata.com/about/terms-of-use/",
+        "attribution": "Made with Natural Earth",
+        "checked_on": "2026-10-20",
+        "restrictions": [],
+        "note": "Natural Earth is in the public domain; no permission is needed and credit is suggested, not required (terms of use read on 2026-10-20)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "Shading",
+          "data_type": "UInt8",
+          "doc": "Grayscale display values. Not elevation."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "1:50m",
+      "source_location": "https://naturalearth.s3.amazonaws.com/50m_raster/SR_50M.zip",
+      "network": {
+        "destination_host": "naturalearth.s3.amazonaws.com",
+        "sends": "HTTPS HEAD and ranged GET of one complete pinned shaded relief ZIP. No map coordinates.",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "hillshade",
+        "relief",
+        "shading",
+        "world"
+      ],
+      "estimate_basis": "The entire ZIP is needed for any area. Allow 58,401,016 temporary TIFF bytes plus cache and output.",
+      "pinned_assets": [
+        {
+          "location": "https://naturalearth.s3.amazonaws.com/50m_raster/SR_50M.zip",
+          "bytes": 11380369,
+          "sha256": "ff810f5f2747463fd8ffa612b23e5f5e5d593a345218976872b6749610976ab7",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": null,
+      "natural_earth": {
+        "theme": "shaded_relief",
+        "scale_millions": 50,
+        "version": "2.0.0",
+        "boundary": null
+      }
     },
     {
       "id": "overture.buildings",
@@ -2062,22 +4753,22 @@
       "provider_id": "usgs",
       "provider_name": "U.S. Geological Survey (3DEP)",
       "product": "3dep-1m",
-      "title": "USGS 3DEP 1 meter (listed only)",
-      "summary": "Bare-earth elevation at 1 m from 3DEP lidar projects, as 10 km tiles in each project's NAD83 UTM zone. Find Products lists them for comparison; adding them is not in this build.",
+      "title": "USGS 3DEP project 1 m",
+      "summary": "Find a bare-earth lidar survey by project and UTM zone. Review dates, overlaps and missing tiles before adding a 1 m native window. Use 1/3 arc-second for wider coverage.",
       "geometry": {
         "raster": {
           "bands": 1
         }
       },
       "coverage": {
-        "described": "Lidar project areas of the United States; Find Products lists what covers the area"
+        "described": "Verified NAD83 / UTM project tiles in the conterminous United States"
       },
       "release": {
         "id": "unpinned",
         "date": null,
         "pinned": false,
         "verified_on": "2026-10-22",
-        "note": "No fixed release: each lidar project publishes its own tiles in its own UTM zone. Listed for comparison only in this build; the products endpoint was checked live on 2026-10-22."
+        "note": "Find surveys and choose one project and UTM zone to pin its source files and reported date ranges."
       },
       "licence": {
         "status": "known",
@@ -2108,7 +4799,7 @@
       "source_location": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/Projects/",
       "network": {
         "destination_host": "prd-tnm.s3.amazonaws.com",
-        "sends": "Find Products sends the area's bounding box and the product name to tnmaccess.nationalmap.gov (The National Map products search); Add then sends HTTPS HEAD and byte-range requests for the selected GeoTIFF files to prd-tnm.s3.amazonaws.com",
+        "sends": "Find surveys sends the bounding box and product name to tnmaccess.nationalmap.gov and requests tile metadata from prd-tnm.s3.amazonaws.com. Add requests headers and selected GeoTIFF byte ranges from prd-tnm.s3.amazonaws.com.",
         "can_reveal_area": true
       },
       "credential": "none",
@@ -2126,10 +4817,12 @@
         "national map",
         "ned",
         "1 meter",
+        "one-metre",
+        "survey",
         "1 m",
         "lidar"
       ],
-      "estimate_basis": "Project tiles are listed with their sizes by Find Products; this build does not add them.",
+      "estimate_basis": "Whole object sizes come from The National Map. Add reads validated COG windows up to 256 MiB.",
       "pinned_assets": [],
       "feature_count": null
     },

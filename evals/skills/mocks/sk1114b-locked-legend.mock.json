@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "page-composition"}}],
+    [{"tool": "page_tree_list", "arguments": {}}],
+    [{"tool": "host_selection_get", "arguments": {}}],
+    [{"tool": "art_tree_list", "arguments": {}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "art.frame.get"}}],
+    [{"tool": "art_frame_get", "arguments": {"art_id": "$art:Main"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "art.frame.get"}}],
+    [{"tool": "art_frame_get", "arguments": {"art_id": "$art:Locator"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "page.legend.get"}}],
+    [{"tool": "page_legend_get", "arguments": {"art_id": "$art:Legend"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "page.scale_bar.get"}}],
+    [{"tool": "page_scale_bar_get", "arguments": {"art_id": "$art:Scale"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "output", "reason": "page.preflight.run"}}],
+    [{"tool": "page_preflight_run", "arguments": {"profile": "proof"}}],
+    [
+      {"tool": "finish", "arguments": {"outcome": "done", "summary": "The legend is locked over the route. Resolve in Layout before proposing a new arrangement."}}
+    ]
+  ]
+}
