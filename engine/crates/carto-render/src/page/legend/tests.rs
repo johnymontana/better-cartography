@@ -642,3 +642,75 @@ fn magnitude_legend_and_map_use_the_same_diameters_at_two_scales_and_dpis() {
         }
     }
 }
+
+#[test]
+fn catalog_legend_restores_each_class_as_a_named_swatch() {
+    let legend = carto_core::raster_style::ClassLegend {
+        dataset_id: "worldcover.map-2021-v200".into(),
+        classes: vec![
+            (10, "#006400".into(), "Tree cover".into()),
+            (80, "#0064c8".into(), "Permanent water bodies".into()),
+        ],
+    };
+    let mut grid = Layer::raster(
+        "Cover",
+        RasterSource::File {
+            path: "classes.tif".into(),
+            managed: None,
+        },
+        legend.style().unwrap(),
+    );
+    grid.source = Some(carto_core::LayerSource::Catalog {
+        snapshot: serde_json::json!({"dataset_id": legend.dataset_id, "class_legend": legend}),
+    });
+    let saved = serde_json::to_vec(&grid).unwrap();
+    let loaded: Layer = serde_json::from_slice(&saved).unwrap();
+    let mut rows = Vec::new();
+    let mut diagnostics = Vec::new();
+    candidates(
+        "Key",
+        &[loaded],
+        LegendPolicy::AllRules,
+        1.,
+        &[],
+        &mut rows,
+        &mut diagnostics,
+    );
+    assert!(diagnostics.is_empty());
+    assert_eq!(rows.len(), 2);
+    for (row, (n, rgb, label)) in rows.iter().zip(&legend.classes) {
+        assert_eq!(row.label, format!("{n} · {label}"));
+        assert!(
+            matches!(row.sample, Sample::Class { color, .. } if color == Color::from_hex(rgb).unwrap())
+        );
+    }
+
+    // An override changes the printed text, never the source offered for restoration.
+    let (p, mut node) = project(vec![grid], 1, None);
+    let items = &p.pages[0].items;
+    let original = override_list(&p, &node, items).unwrap();
+    let tree = &original.entries[0];
+    assert_eq!(tree.source_label, "10 · Tree cover");
+    assert_eq!(tree.label, tree.source_label);
+    if let ArtKind::Legend { overrides, .. } = &mut node.kind {
+        overrides.insert(
+            model::LegendOverrideId::new_v4(),
+            model::LegendEntryOverride {
+                entry: tree.entry_id.clone(),
+                detached: false,
+                label: Some("Woodland".into()),
+                order: None,
+                hidden: false,
+            },
+        );
+    }
+    let edited = override_list(&p, &node, items).unwrap();
+    assert_eq!(edited.entries[0].source_label, tree.source_label);
+    assert_eq!(edited.entries[0].label, "Woodland");
+    assert_eq!(laid(&p, &node).entries[0].label, "Woodland");
+    if let ArtKind::Legend { overrides, .. } = &mut node.kind {
+        overrides.clear();
+    }
+    assert_eq!(override_list(&p, &node, items).unwrap(), original);
+    assert_eq!(laid(&p, &node).entries[0].label, tree.source_label);
+}

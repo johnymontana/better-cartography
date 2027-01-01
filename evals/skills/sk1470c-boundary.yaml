@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "id": "sk1470c-boundary",
+  "title": "Compare strict and inclusive boundary membership by unique site key",
+  "domain": "data",
+  "fixture": "empty",
+  "inputs": [{"path":"testdata/m5.5/join-points.geojson","sha256":"d319c9923458b26a9d16f194ab8984ab952e08e5db503b44ac1597267b62d5dc"},{"path":"testdata/m5.5/join-zones.geojson","sha256":"eada5ae80bd76c50038bfd9d9f622879ed4ec7a4e9d092117c1264243e13d881"}],
+  "turns": [
+    {"turn":"manual","operation_id":"data.file.import","arguments":{"path":"testdata/m5.5/join-points.geojson","name":"Sites"}},
+    {"turn":"manual","operation_id":"data.file.import","arguments":{"path":"testdata/m5.5/join-zones.geojson","name":"Zones"}},
+    {"turn":"prompt","text":"Compare within and covered by for sites."},
+    {"turn":"prompt","text":"Compare both"},
+    {"turn":"prompt","text":"Discard"}
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "read_only_turns": [2,3],
+    "require_finish": false,
+    "required_skill_reads": [
+      {"turn_index":2,"identity":{"id":"analysis-sensitivity","version":"1","sha256":"5327fba12741b92cf7fe544bf29aa3ac0c5b7dfa9aa764d9f9cbc1b29246c539"},"require_delivery":true}
+    ],
+    "prompt_checks": [
+      {"turn_index":2,"exact_skill_reads":true,"inspect_only":true,"forbidden_operations":["data.derived.apply","layer.tree.remove","data.derived.preview"]},
+      {"turn_index":3,"exact_skill_reads":true,"inspect_only":true,"forbidden_operations":["data.derived.apply","layer.tree.remove"]},
+      {"turn_index":4,"exact_skill_reads":true,"inspect_only":true,"forbidden_operations":["data.derived.apply","layer.tree.remove","data.derived.preview"]}
+    ],
+    "assertions": [
+      {"assert":"verified_tool","operation_id":"data.geometry.check","turn_index":2,"require_delivery":false,"pointer":"/findings/invalid","expect":{"equals":{"value":0}}},
+      {"assert":"verified_tool","operation_id":"data.derived.preview","turn_index":3,"require_delivery":false,"pointer":"/request/process/operation/predicate","expect":{"equals":{"value":"covered_by"}}},
+      {"assert":"verified_tool","operation_id":"data.derived.preview","turn_index":3,"require_delivery":false,"pointer":"/process/location/matched","expect":{"equals":{"value":4}}},
+      {"assert":"engine","operation_id":"data.derived.list","pointer":"","expect":{"count":{"count":0}}},
+      {"assert":"engine","operation_id":"document.revision.get","pointer":"","expect":{"equals":{"value":2}}}
+    ]
+  },
+  "budgets": {"wall_seconds":120,"tool_calls":20,"repairs":2},
+  "provenance": {"established_by":"conformance","reference":"AnalysisSensitivityTests"}
+}

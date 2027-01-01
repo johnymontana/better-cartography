@@ -532,6 +532,7 @@ impl Drop for DropColumn {
 /// Bring columns from an immutable imported table into a layer, in one undo step.
 #[derive(Debug)]
 pub struct JoinColumns {
+    pub(crate) census: Option<carto_data::join::CensusJoin>,
     pub(crate) link: DataLink,
     /// The layer whose table changes, for its revision (#496).
     pub layer: LayerId,
@@ -572,13 +573,21 @@ impl Command for JoinColumns {
                 }
                 _ => false,
             };
-            let result = db.join_columns(
-                &self.table,
-                &self.key,
-                &self.other_table,
-                &self.other_key,
-                &self.columns,
-            );
+            // Check the immutable snapshot too. A path may have been
+            // replaced after preflight but before the private import.
+            let result = (|| {
+                if let Some(rule) = self.census {
+                    db.census_geoids(&self.table, rule.county)?;
+                    rule.check_snapshot(db, &self.other_table, &self.other_key)?;
+                }
+                db.join_columns(
+                    &self.table,
+                    &self.key,
+                    &self.other_table,
+                    &self.other_key,
+                    &self.columns,
+                )
+            })();
             if result.is_err() && imported {
                 // A join that fails leaves no untracked snapshot behind.
                 let _ = db.execute_batch(&format!(
@@ -693,6 +702,7 @@ mod tests {
         let before = rows(&db, "name");
         let mut project = Project::new("join");
         let mut command = JoinColumns {
+            census: None,
             link,
             layer: LayerId::new(),
             table: "places".into(),

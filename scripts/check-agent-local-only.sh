@@ -19,6 +19,8 @@
 #   - a package URL containing "anthropic", or an MLXHuggingFace product (its macros
 #     download), in the agent's Package.swift or app/project.yml (comments excepted).
 # Install/ is the only agent directory allowed to import HuggingFace and download (#42).
+# Both iOS hosts are local-only. Only CartoTransport may use networking, and the
+# Reader and its shared libraries also exclude embedded browsers (PL-40, RD-02).
 # CI's Engine job ("Agent local-only guard") and `make test` run it.
 #
 #   scripts/check-agent-local-only.sh [ROOT]   # ROOT defaults to the repository
@@ -26,7 +28,9 @@ set -euo pipefail
 ROOT="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
 AGENT="app/Packages/CartoAgent"
 
-PATTERN='PrivateCloudCompute|privateCloudCompute|[Aa]nthropic|HubClient|HubDownloader|HubApi|downloadSnapshot|snapshot\(from|from\(pretrained|#hubDownloader|URLSession|URLRequest|NWConnection|import[[:space:]]+(HuggingFace|Hub|Network|MLXHuggingFace)([[:space:];]|$)'
+INFERENCE='PrivateCloudCompute|privateCloudCompute|[Aa]nthropic|HubClient|HubDownloader|HubApi|downloadSnapshot|snapshot\(from|from\(pretrained|#hubDownloader|import[[:space:]]+(HuggingFace|Hub|MLXHuggingFace)([[:space:];.]|$)'
+PATTERN="$INFERENCE"'|URLSession|URLRequest|NWConnection|import[[:space:]]+Network([[:space:];.]|$)'
+READER='WKWebView|WebKit|CFNetwork|NSURLConnection|import[[:space:]]+CartoTransport'
 SCANNED=(
   "$AGENT/Sources/CartoAgent/Providers"
   "$AGENT/Sources/CartoAgent/Conversation"
@@ -42,6 +46,12 @@ SCANNED=(
   "$AGENT/Sources/CartoAgent/Runner"
   "$AGENT/Sources/CartoAgent/Skills"
   "app/Sources"
+  "app/iOS/Reader"
+  "app/iOS/Authoring"
+  "app/iOS/Packages/FieldKit"
+  "app/iOS/Packages/CartoTransport"
+  "app/Packages/PublishedMapKit"
+  "app/Packages/CartoResources/Sources"
 )
 
 status=0
@@ -49,8 +59,13 @@ found_any=0
 for dir in "${SCANNED[@]}"; do
   [[ -d "$ROOT/$dir" ]] || continue
   found_any=1
-  if hits="$(grep -rnE --include='*.swift' "$PATTERN" "$ROOT/$dir")"; then
-    echo "error: cloud or download reference in the agent's inference path ($dir):" >&2
+  case "$dir" in
+    app/iOS/Reader|app/iOS/Packages/FieldKit|app/Packages/PublishedMapKit) pattern="$PATTERN|$READER" ;;
+    app/iOS/Packages/CartoTransport) pattern="$INFERENCE" ;;
+    *) pattern="$PATTERN" ;;
+  esac
+  if hits="$(grep -rnE --include='*.swift' "$pattern" "$ROOT/$dir")"; then
+    echo "error: cloud, network or download reference in $dir:" >&2
     echo "${hits//$ROOT\//}" >&2
     status=1
   fi
@@ -73,6 +88,27 @@ for dir in "${SCANNED[@]}"; do
     status=1
   fi
 done
+
+# Every iOS source root and package must have an explicit policy above. The
+# generated Xcode project and local build products are never source roots.
+for base in app/iOS app/iOS/Packages; do
+  [[ -d "$ROOT/$base" ]] || continue
+  while IFS= read -r entry; do
+    path="${entry#$ROOT/}"
+    case "$path" in
+      app/iOS/Reader|app/iOS/Authoring|app/iOS/Packages|app/iOS/Packages/FieldKit|app/iOS/Packages/CartoTransport) ;;
+      app/iOS/BetterCartographyMobile.xcodeproj|app/iOS/build) ;;
+      *) echo "error: $path is not covered by the iOS local-only guard" >&2; status=1 ;;
+    esac
+  done < <(find "$ROOT/$base" -mindepth 1 -maxdepth 1 \( -type d -o -type l -o -name '*.swift' \))
+done
+
+spec=app/iOS/project.yml
+if [[ -f "$ROOT/$spec" ]] && hits="$(grep -nE "$PATTERN|$READER|MLXHuggingFace|ModelFetch|Network\.framework" "$ROOT/$spec" | grep -vE '^[0-9]+:[[:space:]]*#')"; then
+  echo "error: $spec references a network or cloud model dependency:" >&2
+  echo "$hits" >&2
+  status=1
+fi
 
 # The probe's preparation compiles into debug builds only.
 fetch="$ROOT/$AGENT/Sources/CartoAgent/Install/ModelFetch.swift"

@@ -277,12 +277,29 @@ struct CatalogShellTests {
         model.interpreter = nil
         let chat = document.chatModel
         let rows = chat.rows
-        for draft in ["Find my saved station collection", "Find my paused download"] {
+        for draft in ["Find my saved station collection", "Find my paused download",
+                      "Find editable trails", "Add data: editable trails",
+                      "Find public hiking trails here", "Get public hiking trails here",
+                      "Find editable USFS trails", "Get public editable USFS trails", "Find editable OSM trails",
+                      "Find streamflow in this watershed last month", "Add data: streamflow last month in this watershed",
+                      "Find county population map", "Find county population with uncertainty",
+                      "Find public saved stations", "Find public download status",
+                      "Get public saved stations", "Get public paused transfers",
+                      "Find a downloadable version of this layer",
+                      "Add data: a downloadable version of this layer",
+                      "Get public building outlines in this district",
+                      "Search public catalogs for my saved stations"] {
             chat.composer = draft
             #expect(controller.composerPresentation.catalogQuery(chat) == nil)
             #expect(!controller.composerPresentation.submitCatalogRoute(chat))
             #expect(!controller.isCatalogVisible && chat.composer == draft && chat.rows == rows)
         }
+        for name in ["USFS trails", "OSM trails", "“public hiking trails”"] {
+            chat.composer = "Find " + name
+            #expect(controller.composerPresentation.catalogQuery(chat) == name)
+        }
+        chat.composer = "Find streamflow"
+        #expect(controller.composerPresentation.catalogQuery(chat) == "streamflow")
         chat.composer = "Find rivers and lakes…"
         #expect(controller.composerPresentation.catalogQuery(chat) == "rivers and lakes")
         #expect(controller.composerPresentation.submitCatalogRoute(chat))

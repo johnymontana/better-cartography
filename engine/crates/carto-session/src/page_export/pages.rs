@@ -23,6 +23,7 @@ use carto_render::pdf::{PdfOptions, PdfPage, PdfPageLayers, optional_content_nam
 use serde::Serialize;
 
 use super::{PageExportFormat, pdf, refuse, run_export_job};
+use crate::catalog_rights::HazardWindow;
 use crate::export_presets::{self, PdfxReport, PdfxRequest, ResolvedPdfx};
 use crate::{
     ExportProgress, JobRegistry, JobRequest, JobSpec, Session, SessionError, Started,
@@ -100,6 +101,7 @@ struct CompiledPage {
 #[derive(Debug, Clone)]
 pub struct PagesExportJob {
     pub(crate) review: Option<crate::PrintReview>,
+    hazards: HazardWindow,
     agent: Option<publication::AgentExportBinding>,
     pages: Vec<CompiledPage>,
     /// The document's name: the PDF's title.
@@ -197,14 +199,16 @@ impl Session {
             }
         }
         let pdfx = pdfx.map(|r| self.resolve_pdfx(r)).transpose()?;
+        let mut hazards = HazardWindow::default();
         let mut pages = Vec::with_capacity(ids.len());
         let mut warnings = Vec::new();
         for (i, id) in ids.iter().enumerate() {
             let page = self.project.page(*id).expect("checked above");
             let n = i + 1;
-            let dl = self
+            let (dl, window) = self
                 .compile_page_for_export(*id, options.include_bleed)
                 .map_err(|e| on_page(n, &page.name, e))?;
+            hazards.include(window);
             pdf::refuse_unsupported(&dl, options.fonts).map_err(|e| on_page(n, &page.name, e))?;
             let layers = pdf::page_layers(page);
             let size_pt = output_size(page, options.include_bleed);
@@ -244,6 +248,7 @@ impl Session {
         }
         Ok(PagesExportJob {
             review: None,
+            hazards,
             agent: self.agent_export_binding(),
             pages,
             profiles,
@@ -339,6 +344,7 @@ impl PagesExportJob {
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Started<PagesExport>, SessionError> {
         run_export_job(
+            self.hazards,
             self.review.as_ref(),
             self.agent.as_ref(),
             jobs,
