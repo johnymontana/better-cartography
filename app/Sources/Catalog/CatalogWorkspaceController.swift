@@ -85,20 +85,21 @@ final class MapSidebarController: NSViewController {
     let layerList: NSViewController
     let catalog: NSViewController
     /// The Layout workspace's pages (#841).
-    let layout: NSViewController?
-    let processing: NSViewController?
+    let layout: NSViewController
+    let processing: NSViewController
     private(set) var workspace: MapWorkspace = .map
     /// Whether the Layout segment is offered.
     private(set) var layoutAvailable: Bool
     private let control = NSSegmentedControl(labels: ["Layers", "Catalog"], trackingMode: .selectOne, target: nil, action: nil)
     /// The user chose a segment; the window controller switches the workspace.
-    var onChoose: ((MapWorkspace) -> Void)?
+    private let onChoose: (MapWorkspace) -> Void
 
-    init(layerList: NSViewController, catalog: NSViewController, layout: NSViewController? = nil,
-         layoutAvailable: Bool = false, processing: NSViewController? = nil) {
+    init(layerList: NSViewController, catalog: NSViewController, layout: NSViewController,
+         layoutAvailable: Bool, processing: NSViewController, onChoose: @escaping (MapWorkspace) -> Void) {
+        self.onChoose = onChoose
         self.processing = processing
         self.layerList = layerList; self.catalog = catalog; self.layout = layout
-        self.layoutAvailable = layoutAvailable && layout != nil
+        self.layoutAvailable = layoutAvailable
         super.init(nibName: nil, bundle: nil)
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
@@ -108,7 +109,7 @@ final class MapSidebarController: NSViewController {
     var segments: [MapWorkspace] {
         var items: [MapWorkspace] = [.map, .catalog]
         if layoutAvailable { items.append(.layout) }
-        if processing != nil { items.append(.processing) }
+        items.append(.processing)
         return items
     }
 
@@ -131,7 +132,7 @@ final class MapSidebarController: NSViewController {
             content.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             content.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
-        for child in [layerList, catalog] + [layout, processing].compactMap({ $0 }) {
+        for child in [layerList, catalog, layout, processing] {
             addChild(child)
             child.view.frame = content.bounds; child.view.autoresizingMask = [.width, .height]
             content.addSubview(child.view)
@@ -143,7 +144,6 @@ final class MapSidebarController: NSViewController {
     /// Offer or withdraw the Layout segment. The window controller leaves
     /// the Layout workspace before withdrawing it.
     func setLayoutAvailable(_ available: Bool) {
-        let available = available && layout != nil
         guard available != layoutAvailable else { return }
         layoutAvailable = available
         guard isViewLoaded else { return }
@@ -177,15 +177,16 @@ final class MapSidebarController: NSViewController {
         layerList.view.setAccessibilityHidden(workspace != .map)
         catalog.view.isHidden = workspace != .catalog
         catalog.view.setAccessibilityHidden(workspace != .catalog)
-        layout?.view.isHidden = workspace != .layout
-        layout?.view.setAccessibilityHidden(workspace != .layout)
-        processing?.view.isHidden = workspace != .processing
-        processing?.view.setAccessibilityHidden(workspace != .processing)
+        layout.view.isHidden = workspace != .layout
+        layout.view.setAccessibilityHidden(workspace != .layout)
+        processing.view.isHidden = workspace != .processing
+        processing.view.setAccessibilityHidden(workspace != .processing)
     }
 
     @objc private func choose(_ sender: NSSegmentedControl) {
-        let chosen = segments.indices.contains(sender.selectedSegment) ? segments[sender.selectedSegment] : .map
-        if let onChoose { onChoose(chosen) } else { show(chosen) }
+        if segments.indices.contains(sender.selectedSegment) {
+            onChoose(segments[sender.selectedSegment])
+        }
         // A refused switch leaves the control on the workspace still shown.
         control.selectedSegment = segments.firstIndex(of: workspace) ?? 0
     }
@@ -199,14 +200,13 @@ final class MapCenterController: NSViewController {
     private(set) var review: NSViewController?
     let map: NSViewController
     let catalog: NSViewController
-    let layout: NSViewController?
-    let processing: NSViewController?
+    let layout: NSViewController
+    let processing: NSViewController
+    let scenes: NSViewController
     private(set) var workspace: MapWorkspace = .map
 
-    let scenes: NSViewController?
-
-    init(map: NSViewController, catalog: NSViewController, layout: NSViewController? = nil,
-         processing: NSViewController? = nil, scenes: NSViewController? = nil) {
+    init(map: NSViewController, catalog: NSViewController, layout: NSViewController,
+         processing: NSViewController, scenes: NSViewController) {
         self.scenes = scenes
         self.processing = processing
         self.map = map; self.catalog = catalog; self.layout = layout
@@ -216,7 +216,7 @@ final class MapCenterController: NSViewController {
 
     override func loadView() {
         let root = NSView()
-        for child in [map, catalog] + [layout, processing, scenes].compactMap({ $0 }) {
+        for child in [map, catalog, layout, processing, scenes] {
             addChild(child)
             child.view.frame = root.bounds; child.view.autoresizingMask = [.width, .height]
             root.addSubview(child.view)
@@ -230,8 +230,8 @@ final class MapCenterController: NSViewController {
         loadViewIfNeeded()
         for (space, child) in [(MapWorkspace.map, map), (.catalog, catalog), (.layout, layout), (.processing, processing), (.scenes, scenes)] {
             let hidden = review != nil || workspace != space
-            child?.view.isHidden = hidden
-            child?.view.setAccessibilityHidden(hidden)
+            child.view.isHidden = hidden
+            child.view.setAccessibilityHidden(hidden)
         }
     }
 

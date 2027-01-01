@@ -12,7 +12,7 @@ extension StudioSmokeTests {
         let output = URL(fileURLWithPath: try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String))
         let doc = MapDocument()
         defer { doc.close() }
-        let source = output.appending(path: "WestFork.geojson")
+        let source = try fixtureDirectory(in: output).appending(path: "WestFork.geojson")
         try #"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"West Fork"},"geometry":{"type":"LineString","coordinates":[[0,0],[0.4,0.24],[0.64,0.6],[1,1]]}}]}"#
             .write(to: source, atomically: true, encoding: .utf8)
         let river = try doc.engine.importVector(path: source.path, name: "Rivers")
