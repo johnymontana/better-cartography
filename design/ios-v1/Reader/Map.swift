@@ -134,7 +134,7 @@ extension Reader {
     }
 
     @ViewBuilder private var status: some View {
-        if recording {
+        if recording && variant != "paused" {
             Button {
                 demo = Demo(.recording)
             } label: {
