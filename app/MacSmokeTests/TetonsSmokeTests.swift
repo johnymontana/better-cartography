@@ -3883,7 +3883,7 @@ fileprivate extension Journey {
         NSDocumentController.shared.addDocument(document)
         defer { document.close() }
         let ids = try nativeEdit(document) {
-            let ids = try ["district-rates", "districts"].map { name in
+            let ids = try ["district-rates", "districts"].map { (name: String) in
                 try document.engine.importVector(path: skillTasks.appending(path: "data/\(name).geojson").path, name: name).id
             }
             document.consumeNativeHistory()
