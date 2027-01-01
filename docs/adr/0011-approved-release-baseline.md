@@ -156,3 +156,18 @@ source refresh #360 and acceptance #58 build on its refresh and relink interface
 v2 remains a required pre-1.0 obligation; no requirement is waived. Beta 0.5 is a feedback
 milestone and gates no milestone. The earlier amendment text above remains history.
 
+## Amendment — 2026-12-31 (owner): iOS apps as an independent milestone
+
+Decision 8 keeps iPad among the conditional Post-1.0 candidates governed by #420. By owner
+direction of 2026-12-31 ([ADR 0019](0019-iphone-reader-and-ipad-authoring.md)) iPad leaves
+that list: an iPad authoring app and a free Reader for published maps, for iPhone and iPad, are
+[milestone 22](https://github.com/johnymontana/better-cartography/milestone/22) (index #1500).
+The milestone runs independently of the feature sequence (the owner revision of 2026-12-28 in
+PLAN.md section 5), whose order is unchanged: no gate in it waits on the milestone, and the
+milestone waives none. The owner waived the #420 admission gates for these apps on the same
+day. That is an owner decision, not validation evidence, and #420 still governs the other
+candidates. #86 (iPad discovery) is superseded by the milestone; its document-safety tasks are
+carried into slices. PLAN.md gains section 3.11 and keeps its existing section numbers.
+Decision 7 is not changed by inference: the Reader is free, and iPad pricing is an open owner
+decision. The text above remains history.
+
