@@ -213,6 +213,15 @@ Use the route owner in the menu table to find the corresponding issue. The PR co
 
 **Delta through 9f7191aae.** View → 3D Scenes (#1443) brings the menu to 96 declarations and 99 commands. The Layers entry reaches the same scene list. Return to the map before using map tools. Scene editing has its own build and terrain prerequisites. Check both routes with StudioSceneTests and the app-hosted testStudioTerrainScenes journey.
 
+**Delta through bfa557d26.** The Mac commands and shortcuts are unchanged. The shared document session keeps the same Save and Undo routes. The twelve workflow skills in #1487–#1498 add contextual reviews. See the [native journeys](../mac-ui-smoke.md) for their fixture and output checks.
+
+| Entry | Prerequisite and action | Verification |
+| --- | --- | --- |
+| Ask with a Layout selection | Check required names against the selected frame, review its orientation and check the linked legend. Inspect the actual sheet before accepting print legibility. | RequiredNamesTests, FrameOrientationSmoke, LegendReviewSmoke |
+| Ask or Brief with selected data | Confirm the measure for a map form. Review estimate reliability, source compatibility and sensitivity to analysis choices before drawing conclusions. Compare classification breaks across maps. | MapFormSmoke, EstimateReliabilityTests, SourceCompatibilityTests, AnalysisSensitivityTests, MapComparisonSmoke |
+| Chat with a current draft | Review map descriptions… opens editable alternative text. Review class polygons… needs current elevation data and leads to the terrain review for slope or aspect. | MapDescriptionSmoke, TerrainClassSmoke |
+| Map or page review | Compare a quieter basemap while preserving pinned names. Choose a press profile to review colors without editing the document. | QuietBasemapSmoke, PressColorSmoke |
+
 **Keys scoped to the current presentation.** The sheet or focused workspace owns these actions while it is visible. Check the enabled state before and after changing focus.
 
 | Key | Owner and prerequisite | Verification and PR |
