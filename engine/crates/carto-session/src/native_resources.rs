@@ -5,7 +5,19 @@ pub use carto_terrain::{
     NativeResourceAdmission, NativeResourceCapacityNotifier, NativeResourceContext,
     NativeResourceGrant, NativeResourceKind, NativeResourcePriority, NativeResourceRequest,
 };
+pub use carto_terrain::{ProcessResourceProfile, configure_process_resources};
 use std::sync::Arc;
+
+/// Backing files retained by the document must survive a purge of scratch.
+/// Hosts without a separate working directory keep the old temporary location.
+pub(crate) fn retained_directory(prefix: &str) -> std::io::Result<tempfile::TempDir> {
+    let mut directory = tempfile::Builder::new();
+    directory.prefix(prefix);
+    match &carto_terrain::process_resources().working_copy_root {
+        Some(root) => directory.tempdir_in(root),
+        None => directory.tempdir(),
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeResourceFailure {
