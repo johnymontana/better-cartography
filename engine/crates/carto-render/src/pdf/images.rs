@@ -58,12 +58,16 @@ impl Writer<'_> {
 
     /// The image XObject of `item`, written the first time it is met.
     fn image(&mut self, item: &ImageItem) -> Option<Ref> {
-        let key = ImageKey::Item(
-            item.rgba.cache_identity(),
-            item.width,
-            item.height,
-            self.mask_colors,
-        );
+        let id = item.rgba.cache_identity();
+        if let Some(slot) = self.plate_slots.get(&id).copied() {
+            if let Some(image) = slot {
+                return Some(image);
+            }
+            let image = self.alloc();
+            self.plate_slots.insert(id, Some(image));
+            return Some(image);
+        }
+        let key = ImageKey::Item(id, item.width, item.height, self.mask_colors);
         self.image_xobject(key, item.width, item.height, &item.rgba)
     }
 
@@ -107,11 +111,29 @@ impl Writer<'_> {
         let mask = alpha.iter().any(|a| *a < 255).then(|| self.alloc());
         let data = deflate(&rgb);
         drop(rgb);
+        let interpolate = self.write_rgb(image, [width, height], &data, mask, interpolate);
+        drop(data);
+        if let Some(mask) = mask {
+            let data = deflate(&alpha);
+            self.write_alpha(mask, [width, height], &data, interpolate);
+        }
+        self.images.insert(key, image);
+        Some(image)
+    }
+
+    pub(super) fn write_rgb(
+        &mut self,
+        image: Ref,
+        [width, height]: [i32; 2],
+        data: &[u8],
+        mask: Option<Ref>,
+        interpolate: bool,
+    ) -> bool {
         // PDF/X (#899): the pixels are sRGB, ICCBased, and not
         // interpolated.
         let srgb = self.srgb_stream();
         let interpolate = interpolate && srgb.is_none();
-        let mut xobject = self.pdf.image_xobject(image, &data);
+        let mut xobject = self.pdf.image_xobject(image, data);
         xobject
             .width(width)
             .height(height)
@@ -126,20 +148,25 @@ impl Writer<'_> {
             xobject.s_mask(mask);
         }
         xobject.finish();
-        if let Some(mask) = mask {
-            let data = deflate(&alpha);
-            let mut smask = self.pdf.image_xobject(mask, &data);
-            smask
-                .width(width)
-                .height(height)
-                .bits_per_component(8)
-                .interpolate(interpolate);
-            smask.filter(Filter::FlateDecode);
-            smask.color_space().device_gray();
-            smask.finish();
-        }
-        self.images.insert(key, image);
-        Some(image)
+        interpolate
+    }
+
+    pub(super) fn write_alpha(
+        &mut self,
+        mask: Ref,
+        [width, height]: [i32; 2],
+        data: &[u8],
+        interpolate: bool,
+    ) {
+        let mut smask = self.pdf.image_xobject(mask, data);
+        smask
+            .width(width)
+            .height(height)
+            .bits_per_component(8)
+            .interpolate(interpolate);
+        smask.filter(Filter::FlateDecode);
+        smask.color_space().device_gray();
+        smask.finish();
     }
 }
 

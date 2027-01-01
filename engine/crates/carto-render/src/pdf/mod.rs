@@ -117,6 +117,7 @@ mod images;
 mod ocg;
 mod pattern;
 mod pdfx;
+mod plates;
 mod shading;
 mod text;
 
@@ -131,6 +132,7 @@ pub use pdfx::{
     OutputProfile, PDFX_VERSION, PdfxDate, PdfxProfile, PdfxRefusal, pdfx_content_refusal,
     pdfx_refusal, read_output_profile, srgb_icc,
 };
+pub use plates::{PdfPlateSource, write_pdf_plates};
 pub(crate) use text::embeddability;
 pub use text::{FontRefusal, FontRefusalReason};
 
@@ -229,6 +231,8 @@ pub enum PdfError {
     Cancelled,
     #[error("PDF effect fallback: {0}")]
     Effect(String),
+    #[error("Terrain PDF: {0}")]
+    Plate(String),
     #[error(
         "PDF needs too many nested knockout passes; enable Symbol Levels to combine adjacent erasers"
     )]
@@ -326,6 +330,17 @@ pub fn write_pdf_controlled(
     pdfx: Option<&PdfxProfile>,
     keep_going: &mut dyn FnMut() -> bool,
 ) -> Result<Vec<u8>, PdfError> {
+    write_document(pages, opts, profiles, pdfx, keep_going, None)
+}
+
+fn write_document(
+    pages: &[(&DisplayList, PdfPage, PdfPageLayers)],
+    opts: &PdfOptions,
+    profiles: &IccProfiles,
+    pdfx: Option<&PdfxProfile>,
+    keep_going: &mut dyn FnMut() -> bool,
+    plates: Option<&mut plates::Job<'_>>,
+) -> Result<Vec<u8>, PdfError> {
     if pages.is_empty() {
         return Err(PdfError::NoPages);
     }
@@ -342,7 +357,9 @@ pub fn write_pdf_controlled(
     let count = i32::try_from(pages.len()).map_err(|_| PdfError::NoPages)?;
     let mut writer = Writer {
         keep_going,
-        pdf: Pdf::new(),
+        pdf: plates
+            .as_ref()
+            .map_or_else(Pdf::new, |job| Pdf::with_capacity(job.capacity)),
         next: 3 + 2 * count,
         gstates: BTreeMap::new(),
         inverse_transfer: None,
@@ -354,6 +371,7 @@ pub fn write_pdf_controlled(
         fonts: text::Fonts::default(),
         compress: opts.compress,
         images: BTreeMap::new(),
+        plate_slots: plates.as_ref().map(|p| p.slots()).unwrap_or_default(),
         ocgs: Vec::new(),
         wraps: HashMap::new(),
         outline_text: opts.fonts == FontPolicy::OutlineAll,
@@ -400,6 +418,9 @@ pub fn write_pdf_controlled(
         }
     }
     writer.write_fonts();
+    if let Some(job) = plates {
+        job.embed(&mut writer)?;
+    }
 
     if writer.finish_pdfx(opts.title.as_deref()) {
         return Ok(writer.pdf.finish());
@@ -628,6 +649,9 @@ struct Writer<'a> {
     compress: bool,
     /// Every image XObject written, shared by every item showing it.
     images: BTreeMap<images::ImageKey, Ref>,
+    /// Plate samples are streamed only after their exact clipped image op
+    /// has made it into the page. No sampling in a filter or luminosity mask.
+    plate_slots: BTreeMap<u64, Option<Ref>>,
     /// The document's optional content groups, in order.
     ocgs: Vec<Ref>,
     /// The current page's groups wrapped in optional content
@@ -756,6 +780,15 @@ impl Writer<'_> {
     }
 
     fn write_item(&mut self, item: &Item, content: &mut Content, res: &mut Res) {
+        if !self.plate_slots.is_empty() {
+            if self.failure.is_some() {
+                return;
+            }
+            if !(self.keep_going)() {
+                self.failure = Some(PdfError::Cancelled);
+                return;
+            }
+        }
         match item {
             Item::Group(g) => {
                 let opened = self.begin_optional(g, content, res);

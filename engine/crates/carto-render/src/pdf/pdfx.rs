@@ -260,7 +260,7 @@ pub fn srgb_icc() -> Arc<[u8]> {
 }
 
 /// The first box problem of `page`, if its boxes do not nest.
-fn box_problem(page: &PdfPage) -> Option<String> {
+pub(super) fn box_problem(page: &PdfPage) -> Option<String> {
     let [w, h] = page.size_pt;
     let media = [0.0, 0.0, w, h];
     let finite = |b: &[f64; 4]| b.iter().all(|v| v.is_finite());

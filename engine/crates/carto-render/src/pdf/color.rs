@@ -57,6 +57,10 @@ use super::{GsKey, Res, Writer, drawn};
 pub struct IccProfiles(BTreeMap<String, Arc<[u8]>>);
 
 impl IccProfiles {
+    pub(super) fn bytes(&self) -> u64 {
+        self.0.values().map(|p| p.len() as u64).sum()
+    }
+
     pub fn insert(&mut self, reference: impl Into<String>, bytes: Arc<[u8]>) {
         self.0.insert(reference.into(), bytes);
     }
