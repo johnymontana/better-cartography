@@ -107,6 +107,13 @@ struct AgentMapBriefTests {
         #expect(brief.question == nil && brief.request.orientation == nil)
         chat.changeBriefOrientation("Landscape")
         var edited = try #require(chat.mapBrief?.request)
+        var privateEdit = edited
+        privateEdit.audience = "Hikers"
+        privateEdit.constraints = "Keep https://firms.modaps.eosdis.nasa.gov/api/area/csv/test-only/VIIRS/world/1"
+        let rowCount = chat.rows.count
+        chat.updateBrief(privateEdit)
+        #expect(chat.mapBrief?.request == edited)
+        #expect(chat.rows.count == rowCount)
         edited.audience = "Hikers"
         chat.updateBrief(edited)
         chat.reload()

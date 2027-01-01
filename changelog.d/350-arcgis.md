@@ -1,0 +1,1 @@
+- Inspect public ArcGIS layers in Catalog. Review the actual feature query support, selected fields and costs before adding an editable local copy. The remote service stays read-only.

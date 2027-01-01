@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "map-form"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "control", "reason": "host.selection.get"}}],
+    [{"tool": "host_selection_get", "arguments": {}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "layer.tree.list"}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "data.layer.describe"}}],
+    [{"tool": "data_layer_describe", "arguments": {"layer_id": "$layer:Towns"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "style_labels", "reason": "style.thematic.list"}}],
+    [{"tool": "style_thematic_list", "arguments": {"layer_id": "$layer:Towns"}}],
+    [{"tool": "ask_user", "arguments": {"question": "Do you want circle area to show the number of visitors at each town? Check overlap before styling.", "options": ["Review fields", "Pause"]}}]
+  ]
+}

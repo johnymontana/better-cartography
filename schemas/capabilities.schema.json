@@ -863,7 +863,7 @@
           ]
         },
         {
-          "description": "Exists only through AppKit (a file picker, a window toggle): reached\nthrough the narrow native-host adapter (#326), never by simulated\nclicks, and reported to the user as a host step.",
+          "description": "Exists only through the native host (a file picker, a window toggle): reached\nthrough the narrow native-host adapter (#326), never by simulated\nclicks, and reported to the user as a host step.",
           "type": "object",
           "properties": {
             "state": {

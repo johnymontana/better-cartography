@@ -355,6 +355,7 @@ fn unrepresentable_positive_knockout_width_never_becomes_a_filled_polygon() {
             .contains_knockout()
     );
     let path = package.join("project.json");
+    carto_testkit::unstamp_fixture(&package);
     let mut external: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let width = "/layers/0/style/rules/0/symbol/layers/0/width_pt";
     assert_eq!(external.pointer(width), Some(&json!(4.0)));

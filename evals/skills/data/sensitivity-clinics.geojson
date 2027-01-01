@@ -1,0 +1,10 @@
+{
+  "type": "FeatureCollection",
+  "crs": {"type":"name","properties":{"name":"EPSG:32631"}},
+  "features": [
+    {"type":"Feature","properties":{"clinic_id":"C499"},"geometry":{"type":"Point","coordinates":[500499,4000000]}},
+    {"type":"Feature","properties":{"clinic_id":"C500"},"geometry":{"type":"Point","coordinates":[500500,4000001]}},
+    {"type":"Feature","properties":{"clinic_id":"C501"},"geometry":{"type":"Point","coordinates":[500501,4000000]}},
+    {"type":"Feature","properties":{"clinic_id":"C801"},"geometry":{"type":"Point","coordinates":[500801,4000001]}}
+  ]
+}

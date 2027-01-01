@@ -85,6 +85,7 @@ mod tests {
         };
         let copy = result["scene_id"].as_str().unwrap();
         assert_ne!(id, copy);
+        s.take_change_events();
         assert!(matches!(s.invoke(duplicate), Outcome::StaleRevision { .. }));
         let references = s.scene_references(copy).unwrap();
         assert_eq!(references.users.len(), 2);
