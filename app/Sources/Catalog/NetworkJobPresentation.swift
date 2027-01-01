@@ -16,8 +16,29 @@ struct NetworkJobPresentation: Equatable {
     /// The jobs that add to the map when they complete.
     static let addingOperationIDs: Set<String> = ["catalog.acquisition.run", "catalog.recipe.run"]
 
-    /// "Adding Places".
     let title: String
+    enum Source: String {
+        case network = "Network"
+        case bundled = "Offline"
+        case localFiles = "Local files"
+        case savedLayers = "Saved layers"
+    }
+    let source: Source
+    var bundled: Bool { source == .bundled }
+
+    init?(record: JobRecord, stages: [String], bundled: Bool, stopSent: Bool = false) {
+        self.init(record: record, stages: stages, source: bundled ? .bundled : .network, stopSent: stopSent)
+    }
+    var sourceLabel: String { source.rawValue }
+
+    /// A finished job shows the outcome instead of an active checklist.
+    let liveStages: [String]
+    let isLive: Bool
+
+    func displayedStage(_ stage: String) -> String {
+        Self.stageTitle(stage, source: source)
+    }
+
     /// "download · 23,552 of 38,912 bytes", or the terminal outcome.
     let detail: String
     let systemImage: String
@@ -32,18 +53,30 @@ struct NetworkJobPresentation: Equatable {
 
     /// The job card's line for each engine stage name. A recipe role's
     /// stage (`places/download`) reads "Places · Downloading".
-    static func stageTitle(_ stage: String) -> String {
+    static func stageTitle(_ stage: String, source: Source = .network) -> String {
         if let slash = stage.firstIndex(of: "/") {
             let role = stage[..<slash].replacingOccurrences(of: "_", with: " ")
-            return role.prefix(1).uppercased() + role.dropFirst() + " · " + stageTitle(String(stage[stage.index(after: slash)...]))
+            return role.prefix(1).uppercased() + role.dropFirst() + " · " + stageTitle(String(stage[stage.index(after: slash)...]), source: source)
         }
         return switch stage {
         case "resolve_release": "Resolving release"
         case "read_footers": "Reading GeoParquet footers"
         case "list_tiles": "Listing tiles"
-        case "download": "Downloading"
-        case "verify": "Verifying schema, CRS and feature counts"
-        case "clip_write": "Keeping features in the area · writing working copy"
+        case "download":
+            switch source {
+            case .localFiles: "Opening local files"
+            case .savedLayers: "Reading saved layers"
+            case .bundled: "Reading bundled cells"
+            case .network: "Downloading"
+            }
+        case "verify":
+            switch source {
+            case .localFiles: "Verifying files and extracting features"
+            case .savedLayers: "Verifying saved layers"
+            case .bundled: "Verifying grid and source"
+            case .network: "Verifying schema, CRS and feature counts"
+            }
+        case "clip_write": source == .bundled ? "Writing terrain cells" : "Keeping features in the area · writing working copy"
         case "add_layer": "Adding layer to the map"
         case "compare": "Comparing with your layer"
         case "add_group": "Adding group to the map"
@@ -56,8 +89,9 @@ struct NetworkJobPresentation: Equatable {
     }
 
     /// `nil` for a job that is not a catalog acquisition.
-    init?(record: JobRecord, stages: [String], stopSent: Bool = false) {
+    init?(record: JobRecord, stages: [String], source: Source = .network, stopSent: Bool = false) {
         guard let operation = record.operationId, Self.operationIDs.contains(operation) else { return nil }
+        self.source = source
         let recipe = operation == Self.recipeOperationID ? record.resultJson.flatMap {
             try? CatalogJSON.decode(CatalogRecipeOutcome.self, from: $0)
         } : nil
@@ -66,22 +100,29 @@ struct NetworkJobPresentation: Equatable {
         } : nil
         let incomplete = receipt.map { $0.snapshot.completeness != .complete } ?? false
         partial = recipe?.partial == true || incomplete
-        title = record.label
         state = record.state
+        isLive = record.state == .queued || record.state == .running || record.state == .cancelling
+        liveStages = isLive ? stages : []
+        let prefix = "Adding "
+        if !isLive, Self.addingOperationIDs.contains(operation), record.label.hasPrefix(prefix) {
+            title = String(record.label.dropFirst(prefix.count))
+        } else {
+            title = record.label
+        }
         let stage = record.progress?.stage
         let index = stage.flatMap { stages.firstIndex(of: $0) } ?? 0
         currentStageIndex = record.state == .completed ? stages.count : index
         canCancel = (record.state == .queued || record.state == .running) && !record.cancelRequested
         switch record.state {
         case .queued:
-            detail = "Waiting to start"
-            systemImage = "arrow.down.circle"
+            detail = record.cancelRequested ? "Stop requested · waiting for the result" : "Waiting to start"
+            systemImage = source == .network ? "arrow.down.circle" : "doc"
             progress = nil
         case .running, .cancelling:
-            let name = stage.map(Self.stageTitle) ?? "Starting"
+            let name = stage.map { Self.stageTitle($0, source: source) } ?? "Starting"
             if record.state == .cancelling || record.cancelRequested {
                 detail = "Stop requested · waiting for the result"
-            } else if stage.map(Self.isDownload) == true, let progress = record.progress {
+            } else if source == .network, stage.map(Self.isDownload) == true, let progress = record.progress {
                 let total = progress.total.map(Self.bytes) ?? "an unknown size"
                 detail = "\(name) · \(progress.done.formatted(.number)) of \(total)"
             } else if stage.map(Self.baseStage) == "list_tiles", let progress = record.progress, let total = progress.total {
@@ -90,8 +131,8 @@ struct NetworkJobPresentation: Equatable {
             } else {
                 detail = name
             }
-            systemImage = "arrow.down.circle"
-            if stage.map({ Self.isDownload($0) || Self.baseStage($0) == "list_tiles" }) == true,
+            systemImage = source == .network ? "arrow.down.circle" : "doc"
+            if source == .network, stage.map({ Self.isDownload($0) || Self.baseStage($0) == "list_tiles" }) == true,
                let p = record.progress, let total = p.total, total > 0 {
                 progress = min(1, Double(p.done) / Double(total))
             } else {
@@ -102,8 +143,9 @@ struct NetworkJobPresentation: Equatable {
             if let receipt, incomplete {
                 result = "Added with limited coverage · \(LayerSourceText.delivered(receipt.snapshot))"
             } else if let recipe, recipe.partial {
-                let missing = recipe.roles.filter { $0.status != "added" }.map { $0.role + " (" + $0.status + ")" }
-                result = "Partial basemap · " + missing.joined(separator: ", ")
+                let missing = recipe.roles.filter { $0.status != "added" && $0.status != "omitted" }
+                    .map { $0.role + " (" + $0.status + ")" }
+                result = missing.isEmpty ? "Partial basemap" : "Partial basemap · " + missing.joined(separator: ", ")
             } else {
                 result = Self.addingOperationIDs.contains(operation) ? "Added to the map" : "Preview ready · nothing changed yet"
             }
@@ -131,7 +173,4 @@ struct NetworkJobPresentation: Equatable {
     }
 
     static func isDownload(_ stage: String) -> Bool { baseStage(stage) == "download" }
-
-    /// Whether the job is still running (the pill shows it).
-    var isLive: Bool { state == .queued || state == .running || state == .cancelling }
 }

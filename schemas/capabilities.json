@@ -10342,10 +10342,10 @@
     },
     {
       "id": "catalog.elevation_products.query",
-      "version": 1,
+      "version": 2,
       "domain": "catalog",
       "kind": "inspect",
-      "summary": "Find USGS 3DEP elevation products for the area in The National Map: lists each product it returns (title, publication date, size, bounding box, native resolution, CRS), selects the newest publication of each 1° cell, lists older versions as superseded and anything of another resolution, host or format as excluded with the reason, and reports conflicts (missing metadata, outside NAVD88's area, mixed 1 m projects) the user must accept, and as a warning the 1° cells of the area no listed file covers (an add leaves them empty and its source record is partial). When every blocking conflict is accepted the selection becomes the dataset's pinned release, so catalog.acquisition.preview then plans exactly those files. Contacts tnmaccess.nationalmap.gov, so it asks first; nothing reaches the document. 1 m tiles are listed only; 1/9 arc-second, 2 arc-second and IFSAR are not supported.",
+      "summary": "Find USGS 3DEP products. Ask before sending an area to tnmaccess.nationalmap.gov and requesting 1 m tile metadata from prd-tnm.s3.amazonaws.com. For usgs.3dep-1m show survey choices, reported date ranges, UTM zones, vertical reference and uncovered footprints. Ask the user to choose project_id and utm_zone, then search with that choice. Missing coverage and incompatible grids block selection. Actual pixel coverage is checked during Add. Offer usgs.3dep-13as separately. Arc-second products select the newest publication per cell and list conflicts. Preview is offline. Only the user starts Add.",
       "arguments": [
         {
           "name": "dataset_id",
@@ -10372,6 +10372,20 @@
           "unit": "map_units",
           "required": false,
           "doc": "The current view's extent in map CRS units, as the app's host context reports it: required when area is current_view, refused otherwise."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "For 1 m only. Use the exact survey ID chosen by the user. Omit to list choices."
+        },
+        {
+          "name": "utm_zone",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "NAD83 UTM zone of the chosen project (1 to 23). Required for multi-zone projects."
         },
         {
           "name": "accept",
@@ -10404,6 +10418,12 @@
       "undoable": false,
       "owner": "#354",
       "tests": [
+        "boulder_choices_require_approval_and_hide_query_credentials",
+        "boulder_requires_an_explicit_project_and_keeps_the_exact_choice",
+        "boulder_interrupt_resumes_verified_blocks_with_identical_seam_and_halo",
+        "boulder_refuses_vertical_conflicts_gaps_and_ignored_ranges",
+        "catalog_cli_boulder_project_choice_and_refusal",
+        "catalog_ffi_boulder_project_choice_and_refusal",
         "catalog_elevation_products_query_matches_session_after_approval",
         "catalog_elevation_products_query_unapproved_makes_no_request",
         "tnm_query_pages_until_total",
@@ -10445,6 +10465,107 @@
         ],
         "native": [
           "CatalogElevationProductsSection"
+        ]
+      }
+    },
+    {
+      "id": "catalog.gebco.describe",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Which depths here are measured? Count native GEBCO source categories and edition for exactly one selected layer, offline. Unknown without matching evidence. Never infer safe navigation, water or shoreline from elevation.",
+      "arguments": [],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/GebcoEvidence"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#357",
+      "tests": [
+        "catalog_gebco_inspection_uses_selection_and_export_is_host_only",
+        "gebco_refuses_mismatched_or_absent_source_types_and_redacts_evidence",
+        "catalog_gebco_ffi_and_export",
+        "catalog_gebco_cli_and_export"
+      ],
+      "bindings": {
+        "session": [
+          "Session.gebco_evidence",
+          "Session.selected_gebco_evidence"
+        ],
+        "ffi": [
+          "Engine.catalog_gebco_evidence"
+        ],
+        "cli": [
+          "catalog gebco-evidence"
+        ],
+        "native": [
+          "LayerSourceSection"
+        ]
+      }
+    },
+    {
+      "id": "catalog.gebco.export",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "action",
+      "summary": "Copy the selected native elevation window and its optional categorical band to a new local GeoTIFF. Only the user chooses the destination.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "A new local GeoTIFF path."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Successful creation of the numeric GeoTIFF."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#357",
+      "tests": [
+        "catalog_gebco_inspection_uses_selection_and_export_is_host_only",
+        "gebco_preserves_native_signed_cells_types_and_credits_after_reopen",
+        "catalog_gebco_ffi_and_export",
+        "catalog_gebco_cli_and_export"
+      ],
+      "bindings": {
+        "session": [
+          "Session.export_gebco"
+        ],
+        "ffi": [
+          "Engine.catalog_export_gebco"
+        ],
+        "cli": [
+          "catalog export-gebco"
+        ],
+        "native": [
+          "LayerSourceSection"
         ]
       }
     },
@@ -10573,10 +10694,12 @@
       "bindings": {
         "session": [
           "Session.catalog_library_edit",
+          "Session.catalog_register_selection",
           "Session.catalog_folder_bookmark"
         ],
         "ffi": [
           "Engine.catalog_library_edit",
+          "Engine.catalog_accept_inspection",
           "Engine.catalog_folder_bookmark",
           "PreparedPackageContents.catalog_folder_bookmarks"
         ],
@@ -10633,6 +10756,54 @@
         ],
         "native": [
           "CatalogLookoutInventorySection"
+        ]
+      }
+    },
+    {
+      "id": "catalog.natural_earth.get",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Compare Natural Earth scales and per-layer editions for intended ground and print widths. Explain unavailable variants without changing the boundary viewpoint. Offline, no job or change.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "catalog.schema.json#/$defs/NaturalEarthRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Theme, ground_width_km and print_width_mm. Optional scale_millions is 110, 50 or 10. For countries require explicit boundary de_facto, iso or united_kingdom."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/NaturalEarthComparison"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1148",
+      "tests": [
+        "catalog_natural_earth_policy_and_shared_fixtures",
+        "catalog_ffi_natural_earth_round_trips",
+        "catalog_cli_natural_earth_round_trips"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_natural_earth_compare"
+        ],
+        "ffi": [
+          "Engine.catalog_natural_earth_compare"
+        ],
+        "cli": [
+          "catalog natural-earth"
+        ],
+        "native": [
+          "CatalogNaturalEarthView"
         ]
       }
     },
@@ -11542,6 +11713,70 @@
       }
     },
     {
+      "id": "catalog.service_url.list",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Add Source lists uninspected collections after explicit contact approval. Inspect one collection separately. No registration, storage or map change. The host owns the address, results and every selection.",
+      "arguments": [
+        {
+          "name": "url",
+          "type": "url",
+          "unit": "none",
+          "required": true,
+          "doc": "The user-reviewed service address."
+        },
+        {
+          "name": "collection",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "One identifier from the listing."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/ServiceInspection"
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "network",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1146",
+      "tests": [
+        "intake_lists_forty_and_only_registers_collection_31_after_review",
+        "intake_refuses_secrets_and_does_not_follow_foreign_or_arbitrary_links",
+        "intake_wfs_lists_types_before_any_schema_request",
+        "intake_is_host_only_and_sends_nothing_from_assistant",
+        "catalog_cli_service_describe_and_add_on_loopback",
+        "catalog_ffi_describes_a_service_off_lock"
+      ],
+      "bindings": {
+        "session": [
+          "inspect_service",
+          "Session.catalog_inspection_duplicates"
+        ],
+        "ffi": [
+          "Engine.catalog_inspect_service",
+          "Engine.catalog_inspection_duplicates",
+          "CatalogInspection.report_json",
+          "ServiceDescribeControl.cancel"
+        ],
+        "cli": [
+          "catalog service inspect"
+        ],
+        "native": [
+          "CatalogServiceSheet"
+        ]
+      }
+    },
+    {
       "id": "catalog.source.describe",
       "version": 1,
       "domain": "catalog",
@@ -11745,6 +11980,147 @@
         ],
         "native": [
           "CatalogStacScenePicker"
+        ]
+      }
+    },
+    {
+      "id": "catalog.terrain.get",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Compare Copernicus GLO-30, GLO-90 and Terrarium for a download budget. Reports gaps, surface, datum, spacing, zoom and byte estimates. Offline. Use bare_earth for ground-only requests. Only the user can start Add.",
+      "arguments": [
+        {
+          "name": "bounds",
+          "type": "json",
+          "schema": "catalog.schema.json#/$defs/GeographicBounds",
+          "unit": "degrees",
+          "required": false,
+          "doc": "Optional west, south, east, north bounds. Default to the map extent. A local date-line crossing yields two separate review areas."
+        },
+        {
+          "name": "max_download_bytes",
+          "type": "integer",
+          "unit": "bytes",
+          "required": false,
+          "doc": "HTTP body budget. Defaults to the build limit, 256 MiB.",
+          "minimum": 1,
+          "maximum": 268435456
+        },
+        {
+          "name": "zoom",
+          "type": "integer",
+          "unit": "zoom_level",
+          "required": false,
+          "doc": "Terrarium zoom. Without it choose the finest zoom that fits.",
+          "minimum": 0,
+          "maximum": 15
+        },
+        {
+          "name": "bare_earth",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "True when the user requires bare earth. Never substitute surface or mixed elevations."
+        },
+        {
+          "name": "require_known_datum",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Exclude sources without one verified vertical datum."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/TerrainOptions"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1155",
+      "tests": [
+        "catalog_terrain_inspection_preserves_limits_and_redaction",
+        "catalog_terrain_ffi_matches_session",
+        "catalog_terrain_cli_matches_session"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_terrain_options"
+        ],
+        "ffi": [
+          "Engine.catalog_terrain_options"
+        ],
+        "cli": [
+          "catalog terrain"
+        ],
+        "native": [
+          "CatalogTerrainReview"
+        ]
+      }
+    },
+    {
+      "id": "catalog.terrain.preview",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Freeze a reviewed Copernicus or Terrarium plan with the user's HTTP body limit. Changing the limit changes the plan ID. This offline preview starts no download.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "catalog.schema.json#/$defs/PlanRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "Selected global terrain source and area."
+        },
+        {
+          "name": "max_download_bytes",
+          "type": "integer",
+          "unit": "bytes",
+          "required": true,
+          "doc": "Maximum total response body bytes.",
+          "minimum": 1,
+          "maximum": 268435456
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/AcquisitionPlan"
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1155",
+      "tests": [
+        "catalog_terrain_budget_gaps_and_two_reviews_match_the_mac",
+        "catalog_terrain_ffi_matches_session",
+        "catalog_terrain_inspection_preserves_limits_and_redaction"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_plan_with_limit"
+        ],
+        "ffi": [
+          "Engine.catalog_terrain_plan"
+        ],
+        "cli": [
+          "catalog plan"
+        ],
+        "native": [
+          "CatalogSearchModel"
         ]
       }
     },

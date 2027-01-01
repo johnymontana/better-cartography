@@ -7,9 +7,8 @@ import SwiftUI
 /// `design/native-v0.2/boards/06-imported-layers.jpg`, `--demo imported`):
 /// the read-only record of where a catalog layer's data came from, as
 /// `Engine.layerSource(layerId:)` reports it. The engine composes every
-/// value, the attribution included; this view only lays it out. Nothing is
-/// shown for a layer without a catalog source; a record this build cannot
-/// read is shown as an error, never as no source.
+/// value, the attribution included. Layers without a receipt still show
+/// local availability. An unreadable receipt is shown as an error.
 struct LayerSourceSection: View {
     let document: MapDocument
     var selectedLayerID: String?
@@ -134,6 +133,10 @@ struct LayerSourceSection: View {
                 .disabled(text == nil)
                 .help(text == nil ? "No attribution given by the descriptor" : "Copy “\(text ?? "")”")
             }
+            if report.snapshot.providerId == "gebco" {
+                GebcoSourceSection(engine: document.engine, layerID: report.layerId,
+                                   redistribution: report.rights?.redistribution).id(key)
+            }
             LayerOfflineSection(document: document, layerID: report.layerId,
                                 locations: snapshot.resolvedAssets.map(\.location), credential: snapshot.credential)
         }
@@ -163,6 +166,11 @@ enum LayerSourceText {
             ("Requested area", CatalogText.area(s.requestedArea)),
             ("Delivered", delivered(s)),
         ]
+        for tile in s.resolvedAssets.compactMap({ $0.item?.survey }) {
+            let footprint = tile.footprint
+            rows.append(("Survey", "\(footprint.projectId) · UTM \(footprint.utmZone)N · x\(footprint.x)y\(footprint.y)"))
+            rows.append(("Reported period", "\(tile.acquiredFrom) – \(tile.acquiredThrough). \(tile.timeBasis)"))
+        }
         if let review = report.releaseReview {
             rows.append(("Edition review", review.message))
             rows.append(("Checked", CatalogText.date(review.checkedOn)))

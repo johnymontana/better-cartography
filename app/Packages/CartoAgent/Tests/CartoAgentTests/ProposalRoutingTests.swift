@@ -309,12 +309,131 @@ struct ProposalRoutingTests {
         #expect(design.turn.requiresProposal && !design.turn.requiresCatalogPlan)
     }
 
-    @Test func savedSourceGoalOffersOnlyInspection() throws {
-        let request = RoutingRequest(text: "Find my saved station collection")
+    @Test func gebcoQuestionOnlyReadsSelectedLayerEvidence() throws {
+        for goal in ["Which depths here are measured?", "Find which depths here are measured", "Can I navigate safely with these depths?", "Does GEBCO prove a shoreline?"] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+            #expect(bridge.turn.requiresCatalogPlan)
+            #expect(names.contains("catalog_gebco_describe"))
+            #expect(!names.contains("catalog_proposal_get"))
+            let manifest = bridge.router.ranking.catalog.manifest
+            let evidence = try #require(manifest.row(id: "catalog.gebco.describe"))
+            #expect(bridge.turn.collaborationRefusal(row: evidence, argumentsJSON: "{}") == nil)
+            for id in ["catalog.gebco.export", "catalog.acquisition.run", "catalog.proposal.get", "catalog.registry.get", "catalog.transfer.retry"] {
+                let row = try #require(manifest.row(id: id))
+                #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}") != nil)
+            }
+            let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn, skillState: bridge.skillState)
+            _ = switcher.switchPhase(to: "output", reason: "export GeoTIFF")
+            #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
+        }
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Style the layer named \"Which depths are measured?\"")))
+    }
+
+    @Test func namedSurveyRequiresConfirmedMapExtentBeforeDiscovery() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: "Get 1m elevation near Boulder")
+        _ = bridge.nextTurnTools(phase: .documentData, request: request)
+        let query = try #require(bridge.router.ranking.catalog.manifest.row(id: "catalog.elevation_products.query"))
+        let args = #"{"dataset_id":"usgs.3dep-1m","area":"map_extent"}"#
+        guard case .denied(let code, _, _)? = bridge.turn.collaborationRefusal(row: query, argumentsJSON: args) else {
+            Issue.record("Unconfirmed place was sent for survey discovery"); return
+        }
+        #expect(code == "catalog.confirm_area")
+        bridge.turn.acceptCatalogAreaAnswer("Use map extent")
+        #expect(bridge.turn.collaborationRefusal(row: query, argumentsJSON: args) == nil)
+        #expect(bridge.turn.collaborationRefusal(row: query, argumentsJSON: #"{"area":"current_view"}"#) != nil)
+    }
+
+    @Test func metreSurveyRequestsOfferApprovedDiscoveryButNeverAdd() throws {
+        for goal in ["Get one-metre bare earth for this site", "Get 3DEP project 1m for this map"] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+            #expect(bridge.turn.requiresCatalogPlan && names.contains("catalog_elevation_products_query"))
+            #expect(!names.contains("catalog_terrain_get") && names.contains("catalog_proposal_get"))
+            #expect(!names.contains("catalog_acquisition_run") && names.count <= PhaseRouter.maximumTools)
+            let manifest = bridge.router.ranking.catalog.manifest
+            let query = try #require(manifest.row(id: "catalog.elevation_products.query"))
+            let add = try #require(manifest.row(id: "catalog.acquisition.run"))
+            #expect(bridge.turn.collaborationRefusal(row: query, argumentsJSON: "{}") == nil)
+            #expect(bridge.turn.collaborationRefusal(row: add, argumentsJSON: "{}") != nil)
+        }
+        for goal in ["Get trails for \"one-metre bare earth\"", "Get 1 m elevation transfer status"] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+            #expect(!names.contains("catalog_elevation_products_query"))
+        }
+        let result: JSONValue = .object([
+            "dataset_id": .string("usgs.3dep-1m"), "surveys": .array([.string("D23"), .string("B20")]),
+            "candidates": .string(String(repeating: "tile", count: 4000)),
+        ])
+        let reply = OutcomeRepresentation(operationID: "catalog.elevation_products.query",
+            toolName: "catalog_elevation_products_query", outcome: .success(revision: 0, result: result, summary: ""))
+        #expect(reply.delivery.status == .complete)
+        #expect(reply.text.contains("D23") && reply.text.contains("B20") && !reply.text.contains("candidates"))
+    }
+
+    @Test func savedAndPausedSurveysStayOffline() throws {
+        for (goal, tool) in [
+            ("Find my saved 1m DEM", "catalog_library_query"),
+            ("Get my saved one-metre bare earth dataset", "catalog_library_query"),
+            ("Get a paused 1 m survey", "catalog_transfer_get"),
+            ("Can I resume my interrupted 1m DEM download?", "catalog_transfer_get"),
+        ] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+            #expect(names.contains(tool) && !names.contains("catalog_elevation_products_query"))
+            let query = try #require(bridge.router.ranking.catalog.manifest.row(id: "catalog.elevation_products.query"))
+            #expect(bridge.turn.collaborationRefusal(row: query, argumentsJSON: "{}") != nil)
+            let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn)
+            _ = switcher.switchPhase(to: "document_data", reason: "Find new 1 m surveys")
+            #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
+        }
+    }
+
+    @Test func namedTerrainComparisonNeedsTheConfirmedMapRatherThanGuessedBounds() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: "Compare terrain near Boulder")
+        _ = bridge.nextTurnTools(phase: .documentData, request: request)
+        let terrain = try #require(bridge.router.ranking.catalog.manifest.row(id: "catalog.terrain.get"))
+        #expect(bridge.turn.collaborationRefusal(row: terrain, argumentsJSON: "{}") != nil)
+        bridge.turn.acceptCatalogAreaAnswer("Use map extent")
+        #expect(bridge.turn.collaborationRefusal(row: terrain, argumentsJSON: "{}") == nil)
+        let guessed = #"{"bounds":{"west":-106,"south":39,"east":-105,"north":40}}"#
+        #expect(bridge.turn.collaborationRefusal(row: terrain, argumentsJSON: guessed) != nil)
+    }
+
+    @Test func terrainBudgetRequiresOfflineComparisonAndRespectsGround() throws {
+        for goal in ["Get the best terrain that fits this budget", "Compare Terrarium and Copernicus",
+                     "Get terrain with a 4 MiB download budget",
+                     "Get Terrarium at zoom 11", "Get bare-earth terrain for this map", "Get bare-earth data"] {
+            let request = RoutingRequest(text: goal)
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+            #expect(names.dropFirst(ControlToolName.all.count).first == "catalog_terrain_get")
+            #expect(!names.contains("catalog_proposal_get") && !names.contains("catalog_acquisition_run"))
+            let manifest = bridge.router.ranking.catalog.manifest
+            let terrain = try #require(manifest.row(id: "catalog.terrain.get"))
+            let proposal = try #require(manifest.row(id: "catalog.proposal.get"))
+            #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: "{}") != nil)
+            #expect(bridge.turn.collaborationRefusal(row: terrain, argumentsJSON: #"{"bare_earth":true}"#) == nil)
+            let denied = bridge.turn.collaborationRefusal(row: terrain, argumentsJSON: #"{"bare_earth":false}"#) != nil
+            #expect(denied == goal.contains("bare-earth"))
+        }
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: "Get trails for the valley named \"terrain budget\"")
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(!names.contains("catalog_terrain_get") && names.contains("catalog_proposal_get"))
+    }
+
+    @Test(arguments: ["Find my saved station collection", "Find my saved GEBCO source types dataset"])
+    func savedSourceGoalOffersOnlyInspection(_ goal: String) throws {
+        let request = RoutingRequest(text: goal)
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         let tools = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
         #expect(bridge.turn.requiresCatalogPlan)
         #expect(tools.contains("catalog_library_query") && !tools.contains("catalog_library_set"))
+        #expect(!tools.contains("catalog_gebco_describe"))
         #expect(!tools.contains("catalog_acquisition_run"))
         #expect(tools.count <= PhaseRouter.maximumTools)
         let manifest = bridge.router.ranking.catalog.manifest
@@ -325,6 +444,22 @@ struct ProposalRoutingTests {
         let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn, skillState: bridge.skillState)
         _ = switcher.switchPhase(to: "output", reason: "resume download")
         #expect(bridge.controls.pendingPhaseSwitch?.toolNames == tools)
+    }
+
+    @Test func naturalEarthPrintIntentIsBoundToTheHostGoal() throws {
+        let engine = Engine()
+        let bridge = try ToolBridge(invoker: engine, runID: UUID())
+        let goal = RoutingRequest(text: "Get rivers for this world map")
+        bridge.turn.requireRoute(forGoal: goal, ranking: bridge.router.ranking)
+        let names = bridge.nextTurnTools(phase: .documentData, request: goal).map(\.name)
+        #expect(names.contains("catalog_natural_earth_get") && !names.contains("catalog_acquisition_run"))
+        let propose = try #require(bridge.catalog.tool(named: "catalog_proposal_get"))
+        let wrong = #"{"text":"Get de facto countries","area":"map_extent"}"#
+        #expect(propose.invoke(argumentsJSON: wrong).outcome.tag == "denied")
+        let args = #"{"text":"Get rivers for this world map","area":"map_extent"}"#
+        let outcome = propose.invoke(argumentsJSON: args).outcome
+        let plan = try #require(ProposedCatalogPlan(operationID: "catalog.proposal.get", arguments: JSONValue.parse(args), outcome: outcome))
+        #expect(plan.printIntent.contains("1:110M") && plan.printIntent.contains("5.0.0"))
     }
 
     @Test func catalogAreaNeedsAHumanAnswerAndTheRouteRejectsOtherReads() throws {
@@ -374,13 +509,15 @@ struct ProposalRoutingTests {
 
     @Test func transferEligibilityUsesOnlyOfflineEvidence() throws {
         for goal in ["Check my paused catalog transfer", "Can this download resume?", "Get status of an interrupted download", "Check the lookout transfer status",
-                     "How can I resume the paused catalog download without editing labels?"] {
+                     "How can I resume the paused catalog download without editing labels?",
+                     "Can I resume the paused GEBCO source types download?"] {
             let request = RoutingRequest(text: goal)
             let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
             let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
             #expect(bridge.turn.requiresCatalogPlan)
             #expect(names.count <= PhaseRouter.maximumTools)
             #expect(names.contains("catalog_transfer_get"))
+            #expect(!names.contains("catalog_gebco_describe"))
             #expect(!names.contains("layer_tree_list"))
             if goal.contains("lookout") { #expect(names.contains("catalog_lookout_describe")) }
             #expect(!names.contains("catalog_transfer_retry") && !names.contains("catalog_acquisition_run"))
@@ -475,7 +612,9 @@ struct ProposalRoutingTests {
 
 extension ProposalRoutingTests {
     @Test(arguments: ["Can I print or redistribute this layer?",
-                      "What licence applies to my selected GNIS lookouts?"])
+                      "Can I print the selected GEBCO source types layer?",
+                      "What licence applies to my selected GNIS lookouts?",
+                      "Get print rights for my selected Copernicus terrain layer"])
     func catalogRightsRequireOneSelectionAndCannotProposeNewData(goal: String) throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: SkillTestFixtures.library())
         let request = RoutingRequest(text: goal)
@@ -491,8 +630,8 @@ extension ProposalRoutingTests {
         #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
         #expect(bridge.nextTurnTools(phase: .output, request: request).map(\.name) == names)
         let manifest = bridge.catalog.manifest
-        for id in ["catalog.proposal.get", "catalog.connection.check", "catalog.acquisition.run",
-                   "catalog.service_licence.set", "capability.registry.run"] {
+        for id in ["catalog.proposal.get", "catalog.terrain.get", "catalog.elevation_products.query", "catalog.connection.check", "catalog.acquisition.run",
+                   "catalog.gebco.describe", "catalog.gebco.export", "catalog.service_licence.set", "capability.registry.run"] {
             let row = try #require(manifest.row(id: id))
             #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}") != nil)
         }

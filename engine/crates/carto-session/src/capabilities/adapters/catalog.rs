@@ -84,6 +84,27 @@ fn query(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(result_json(&page)?, summary))
 }
 
+fn terrain(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let bounds: Option<GeographicBounds> = a.opt("bounds")?;
+    let options = s.catalog_terrain_options(carto_catalog::TerrainOptionsRequest {
+        area: bounds.map_or(AreaKind::MapExtent, |bounds| AreaKind::TypedBounds {
+            bounds,
+        }),
+        max_download_bytes: a.opt_u64("max_download_bytes")?,
+        zoom: a.opt("zoom")?,
+        bare_earth: a.opt_bool("bare_earth")?.unwrap_or(false),
+        require_known_datum: a.opt_bool("require_known_datum")?.unwrap_or(false),
+    })?;
+    let summary = match &options.recommended_dataset_id {
+        Some(id) => format!("Review {id} within the estimated budget. Nothing downloaded."),
+        None => {
+            "No eligible global terrain source for the requested constraints. Nothing downloaded."
+                .to_string()
+        }
+    };
+    Ok(Reply::value(result_json(&options)?, summary))
+}
+
 fn registry(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let id = a.str("dataset_id")?;
     if carto_catalog::Catalog::bundled().describe(&id).is_none() {
@@ -399,6 +420,7 @@ pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("catalog.dataset.describe", describe),
     ("catalog.registry.get", registry),
     ("catalog.lookout.describe", lookouts),
+    ("catalog.terrain.get", terrain),
     ("catalog.transfer.get", transfer),
     ("catalog.acquisition.preview", preview),
     ("catalog.acquisition.run", run),
@@ -542,6 +564,56 @@ mod tests {
             }
             other => panic!("{}", other.to_json()),
         }
+    }
+
+    #[test]
+    fn catalog_terrain_inspection_preserves_limits_and_redaction() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("Private test project");
+        let id = "catalog.terrain.get";
+        assert_eq!(rule_for(find(id).unwrap()), Rule::Allow);
+        let bounds = json!({"west":7.52,"south":46.10,"east":7.62,"north":46.22});
+        let args = json!({"bounds":bounds,"max_download_bytes":33554432,"zoom":11,"bare_earth":true,"require_known_datum":true});
+        let direct = s
+            .catalog_terrain_options(carto_catalog::TerrainOptionsRequest {
+                area: AreaKind::TypedBounds {
+                    bounds: serde_json::from_value(bounds).unwrap(),
+                },
+                max_download_bytes: Some(33554432),
+                zoom: Some(11),
+                bare_earth: true,
+                require_known_datum: true,
+            })
+            .unwrap();
+        assert!(direct.recommended_dataset_id.is_none());
+        assert!(
+            direct
+                .choices
+                .iter()
+                .all(|c| !c.eligible && !c.reasons.is_empty())
+        );
+        let text = serde_json::to_string(&direct).unwrap();
+        for secret in [
+            "Private test project",
+            "https://",
+            "s3://",
+            "profile_id",
+            "credential",
+            "ETag",
+            "source_location",
+        ] {
+            assert!(!text.contains(secret));
+        }
+        assert_inspect_matches(&mut s, id, args.clone(), result_json(&direct).unwrap());
+        assert!(matches!(
+            s.invoke(InvokeRequest::new("catalog.terrain.preview", json!({
+                "request":{"dataset_id":"copernicus.glo-30", "area":{"kind":"map_extent"}},
+                "max_download_bytes":33554432
+            }))),
+            Outcome::Unavailable{ref state,..} if state == "host-only"
+        ));
+        assert_reads_every_argument(&mut s, id, args);
+        assert!(s.job_list().is_empty());
     }
 
     #[test]

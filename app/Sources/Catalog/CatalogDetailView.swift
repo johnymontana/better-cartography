@@ -17,13 +17,30 @@ struct CatalogDetailView: View {
         if let d = model.descriptor {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    if let transfer = model.document.catalogJobs.transfer(for: d.id),
+                    if model.transferPlanChanged {
+                        Label("The plan changed. Check the area and source before starting a new transfer. Saved ranges belong to the original plan.",
+                              systemImage: "exclamationmark.triangle")
+                            .font(.callout)
+                    }
+                    if let transfer = model.displayedTransfer,
                        let record = transfer.record {
                         CatalogJobCard(model: model.document.catalogJobs,
-                                       stages: transfer.plan.stages.map(\.rawValue), transferRecord: record)
+                                       stages: transfer.plan.stages.map(\.rawValue), datasetId: d.id, transferRecord: record)
                             .background(.regularMaterial, in: .rect(cornerRadius: 10))
                     }
+                    if let edition = d.naturalEarth {
+                        CatalogNaturalEarthView(model: model, edition: edition)
+                    }
+                    if let choice = CatalogGebco(id: d.id) {
+                        CatalogGebcoOptions(model: model, choice: choice, descriptor: d)
+                    }
+                    if CatalogTerrainOptions.includes(d.id) {
+                        CatalogTerrainReview(model: model)
+                    }
                     CatalogRegistrySection(engine: model.document.engine, datasetID: d.id, onChange: model.replan).id(d.id)
+                    if d.id == CatalogSurveyChoice.dataset {
+                        CatalogSurveySection(model: model, descriptor: d)
+                    }
                     CatalogDescriptorFacts(descriptor: d, plan: model.isPlanning ? nil : model.plan,
                                            cachedOn: model.plan?.cachedOn ?? model.page?.cachedOn,
                                            preview: preview, areaKind: model.areaKind,
@@ -45,17 +62,13 @@ struct CatalogDetailView: View {
                         CatalogLookoutInventorySection(engine: model.document.engine, onEdit: onEdit)
                     }
                     // #354: USGS 3DEP finds its files in The National Map.
-                    if d.providerId == "usgs", d.pinnedAssets.isEmpty || d.release.id.hasPrefix("tnm-") {
+                    if d.providerId == "usgs", d.pinnedAssets.isEmpty || d.release.id.hasPrefix("tnm-"), d.id != CatalogSurveyChoice.dataset {
                         CatalogElevationProductsSection(model: model, descriptor: d, client: model.document.engine)
                     }
                 }
                 .padding(20)
             }
-            .safeAreaInset(edge: .bottom) {
-                VStack(alignment: .trailing, spacing: 0) {
-                    CatalogActionBar(model: model)
-                }
-            }
+            .safeAreaInset(edge: .bottom) { CatalogActionBar(model: model) }
             .task { await CatalogConnections.shared.primeOnce(engine: model.document.engine) }
         } else if let error = model.describeError {
             ContentUnavailableView {
@@ -228,8 +241,8 @@ struct CatalogDescriptorFacts: View {
         }
         if let e = d.elevation {
             facts += [
-                ("Surface", CatalogText.surface(e.surface)), ("Vertical", "\(e.verticalUnit) · \(e.verticalReference)"),
-                ("Native resolution", e.nativeResolutionM.map { "\(CatalogText.degrees($0)) m" } ?? "Unknown · not in the descriptor"),
+                ("Surface", CatalogGebco(id: d.id).map { $0.subIce ? "Sub-ice" : "Ice surface" } ?? CatalogText.surface(e.surface)), ("Vertical", "\(e.verticalUnit) · \(e.verticalReference)"),
+                ("Native resolution", d.providerId == "gebco" ? "15 arc-seconds" : e.nativeResolutionM.map { "\(CatalogText.degrees($0)) m" } ?? "Unknown · not in the descriptor"),
                 ("Nodata", e.nodata ?? "None declared"),
             ]
         }
@@ -308,7 +321,8 @@ struct CatalogActionBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !model.isPlanning, let attempt = current?.attempt, attempt.state != "committed",
+            if !model.isPlanning, !model.reviewingOlderAttempt(current),
+               let attempt = current?.attempt, attempt.state != "committed",
                model.document.catalogJobs.live == nil || model.document.catalogJobs.live?.id == attempt.jobId {
                 let usage = attempt.usage
                 CatalogTransferMeasurements(usage: usage, providerId: model.plan?.providerId)
@@ -422,13 +436,17 @@ struct CatalogActionBar: View {
 
     @ViewBuilder private var clipControls: some View {
         Toggle("Clip to area", isOn: $model.clip)
+            .fixedSize()
         if !CatalogAreaChoices.isRaster(model.descriptor) {
             CatalogAreaRulePicker(model: model)
         }
     }
 
     @ViewBuilder private var addButton: some View {
-        if let profile = connectProfile {
+        if model.reviewingOlderAttempt(current) {
+            Text("A newer attempt owns this plan. Review the latest transfer in Activity.")
+                .font(.caption).fixedSize(horizontal: false, vertical: true)
+        } else if let profile = connectProfile {
             // #338: a dataset needing a key no profile provides gets
             // Connect… in place of Add to Map (board 15).
             Button { connecting = true } label: { Label("Connect…", systemImage: "key.fill") }

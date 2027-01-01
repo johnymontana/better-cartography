@@ -676,7 +676,9 @@ struct NativeAgentChatTests {
         try await eventually(model: chat) { !chat.loadingHistory }
         chat.composer = goal; chat.send()
         try await eventually(model: chat) { !chat.busy }
-        #expect(chat.stage == .completed)
+        #expect(chat.stage == .completed, "Catalog handoff failed: \(chat.rows.last?.text.prefix(200) ?? "no status")")
+        let continuation = try #require(probe.provider?.lastInstructions)
+        #expect(continuation.contains(goal) && !continuation.contains("style.simple.set"))
         #expect(probe.provider?.model.turnsPlayed == 2, "the host ends the turn at the proposal")
         let skill = try library.read(id: "catalog-plans").identity
         let expected = "\(skill.id) v\(skill.version) · \(skill.sha256)"

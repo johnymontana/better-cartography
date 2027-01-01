@@ -181,3 +181,98 @@ struct CatalogElevationProductsSection: View {
         }
     }
 }
+
+/// The 1 m product is a survey choice, independent of publication order.
+/// Keep the choice and overlap review above the descriptor and Add bar.
+@MainActor
+struct CatalogSurveySection: View {
+    @Bindable var model: CatalogSearchModel
+    let descriptor: CatalogDatasetDescriptor
+
+    var body: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Button { model.findSurveys() } label: {
+                        Label("Find surveys", systemImage: "magnifyingglass")
+                    }
+                    .disabled(model.findingSurveys)
+                    if model.findingSurveys {
+                        ProgressView().controlSize(.small)
+                        Button("Cancel") { model.cancelSurveySearch() }
+                    }
+                }
+                Text(descriptor.network.sends)
+                    .font(.caption).foregroundStyle(.secondary)
+                if let error = model.surveyError {
+                    Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                }
+                if let search = model.surveySearch {
+                    let choices = search.surveys ?? []
+                    if choices.isEmpty {
+                        Text("No verified 1 m surveys here. Try a smaller area or a coarser source.")
+                    } else {
+                        Text("Choose one project · \(choices.count) surveys")
+                            .font(.headline)
+                        Text("Choosing checks The National Map again. Reported periods come from USGS tile records. Exact capture days are unknown.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        ForEach(choices) { choice in
+                            survey(choice, in: search)
+                            Divider()
+                        }
+                        if let rule = choices.first?.overlapPriority {
+                            Label("Review overlap", systemImage: "square.2.layers.3d")
+                                .font(.subheadline.weight(.medium))
+                            Text(rule)
+                            Text("Tile footprints may contain gaps. Add checks actual pixels and stops if none are usable. Only the selected window is read, up to 256 MiB.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    if let other = search.coarserAlternative {
+                        Button("View 1/3 arc-second coverage separately") { model.select(other) }
+                    }
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(6)
+        } label: {
+            Label("USGS 3DEP project 1 m", systemImage: "mountain.2")
+        }
+        .onDisappear { model.cancelSurveySearch() }
+    }
+
+    private func survey(_ choice: CatalogSurveyChoice, in search: CatalogElevationProductSearch) -> some View {
+        let tiles = search.candidates.filter { choice.sourceIds.contains($0.sourceId) }
+        let chosen = model.surveyError == nil && search.stored && tiles.contains(where: \.selected)
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(choice.projectId).font(.callout.weight(.semibold)).textSelection(.enabled)
+                Spacer()
+                if chosen {
+                    Label("Chosen", systemImage: "checkmark.circle.fill").foregroundStyle(Color.accentColor)
+                } else {
+                    Button("Choose project") { model.findSurveys(choosing: choice) }
+                        .accessibilityLabel("Choose \(choice.projectId), UTM \(choice.utmZone) north")
+                        .disabled(choice.blocker != nil)
+                }
+            }
+            Text("\(choice.period) · UTM \(choice.utmZone)N · \(choice.horizontalCrs)")
+                .font(.callout.monospacedDigit())
+            Text("\(choice.verticalReference) · \(choice.verticalUnit)")
+            ForEach(tiles) { tile in
+                if let record = tile.survey,
+                   record.acquiredFrom != choice.acquiredFrom || record.acquiredThrough != choice.acquiredThrough {
+                    Text("\(tile.cell ?? tile.sourceId) · \(record.acquiredFrom) – \(record.acquiredThrough)")
+                        .font(.caption)
+                }
+                Text("\(tile.cell ?? tile.sourceId) · Published \(tile.publicationDate ?? "unknown") · \(tile.sizeBytes.map(CatalogText.bytes) ?? "Unknown size") whole file")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let reason = choice.blocker {
+                Label(reason, systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+        }
+    }
+}

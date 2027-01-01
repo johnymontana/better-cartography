@@ -71,6 +71,7 @@ mod art_text_style;
 mod asset;
 mod catalog;
 mod catalog_compare;
+mod catalog_natural_earth;
 mod catalog_proposal;
 mod changeset;
 mod color;
@@ -638,6 +639,7 @@ pub fn manifest() -> &'static [Capability] {
             stac::ROWS,
             elevation::ROWS,
             catalog_compare::ROWS,
+            catalog_natural_earth::ROWS,
             catalog_proposal::ROWS,
             page::ROWS,
             art::ROWS,

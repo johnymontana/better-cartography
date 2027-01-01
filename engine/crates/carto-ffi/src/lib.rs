@@ -3681,6 +3681,7 @@ mod usgs;
 
 // Compare up to three catalog datasets for one area, as JSON text (#779).
 mod catalog_compare;
+mod catalog_natural_earth;
 
 // The assistant's catalog plan proposal, as JSON text (#362).
 mod catalog_proposal;

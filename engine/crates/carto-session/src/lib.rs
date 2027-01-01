@@ -11917,7 +11917,11 @@ pub use carto_catalog::{EditionRights, PublicationReview, UseDecision};
 pub use catalog::CatalogSearchRequest;
 // Compare up to three catalog datasets for one area, offline (#779).
 mod catalog_compare;
+mod catalog_natural_earth;
+mod catalog_terrain;
+pub use carto_catalog::natural_earth::{NaturalEarthComparison, NaturalEarthRequest};
 pub use carto_catalog::{CompareRequest, Comparison, ComparisonEntry};
+pub use carto_catalog::{TerrainChoice, TerrainOptions, TerrainOptionsRequest};
 // The assistant's catalog plan proposal, offline (#362, CAT-07).
 mod catalog_proposal;
 mod catalog_registry;
@@ -11927,12 +11931,13 @@ pub use carto_catalog::{CatalogProposal, ProposalCandidate, ProposalRequest};
 mod catalog_service;
 // WMS/WMTS capabilities and imagery plans (#348).
 mod catalog_imagery;
+pub use carto_catalog::ServiceInspection;
 pub use carto_catalog::{
     ImageryAxisOrder, OgcImageryDelivery, OgcImageryPlan, OgcImageryRequest, OgcImageryStorageMode,
     RESULT_LIVE_SERVICE_LINK, RESULT_SERVICE_IMAGE,
 };
 pub use carto_catalog::{ServiceDescription, ServiceEndpoint, ServiceKind};
-pub use catalog_service::{ServiceLicence, describe_service};
+pub use catalog_service::{ServiceLicence, describe_service, inspect_service};
 // STAC discovery and scene search (#347), reusable by #355.
 mod stac;
 pub use carto_catalog::{
