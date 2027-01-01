@@ -65,6 +65,7 @@ pub(super) const ROWS: &[Capability] = &[Capability {
         "hydrosheds_ffi_replans_and_refuses_uncovered_archives",
         "hydrosheds_cli_proposal_preserves_credit_and_regional_refusal",
         "catalog_proposal_get_matches_session",
+        "opentopography_proposal_discloses_blockers_without_substitution",
         "map_service_get_editable_trails_excludes_raster_even_by_id",
         "catalog_proposal_get_reviews_retired_buildings_without_a_download",
         "catalog_proposal_get_is_an_allowed_offline_inspection",

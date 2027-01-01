@@ -28,6 +28,9 @@ struct CatalogDetailView: View {
                                        stages: transfer.plan.stages.map(\.rawValue), datasetId: d.id, transferRecord: record)
                             .background(.regularMaterial, in: .rect(cornerRadius: 10))
                     }
+                    if let review = model.plan?.opentopography, model.plan?.datasetId == d.id {
+                        CatalogOpenTopographyCard(review: review) { model.reviewDirectUSGS() }
+                    }
                     if let edition = d.naturalEarth {
                         CatalogNaturalEarthView(model: model, edition: edition)
                     }
@@ -55,7 +58,7 @@ struct CatalogDetailView: View {
                     // #347: a STAC dataset's scenes, searched on request;
                     // one this build cannot add (#835, Landsat) says why
                     // instead of offering a search.
-                    if let reason = d.unavailable {
+                    if let reason = d.unavailable, model.plan?.opentopography == nil {
                         CatalogUnavailableNote(reason: reason)
                     } else if CatalogStac.isStac(d.id) {
                         CatalogStacScenePicker(model: model)

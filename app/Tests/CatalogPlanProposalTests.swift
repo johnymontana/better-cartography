@@ -22,6 +22,46 @@ struct CatalogPlanProposalTests {
                             arguments: .object([:]), expectedRevision: nil, outcome: outcome)
     }
 
+    @Test func openTopographyCannotSilentlySubstituteAProvider() throws {
+        let engine = Engine()
+        let revision = engine.revision()
+        let (_, result) = try proposal(engine, text: "get a 1 m DEM via OpenTopography")
+        let candidate = try #require(result.candidates.first)
+        #expect(result.candidates.count == 1)
+        #expect(candidate.datasetId == CatalogOpenTopographyReview.dataset && !candidate.acquirable)
+        #expect(candidate.summary.contains("250 km²") && candidate.summary.contains("USGS direct"))
+        let text = try engine.catalogPlan(requestJson: CatalogJSON.encodeText(candidate.planRequest))
+        let plan = try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: text)
+        let review = try #require(plan.opentopography)
+        #expect(review.limitKm2 == 250 && review.directDatasetId == "usgs.3dep-1m")
+        #expect(!plan.acquirable && plan.transfer == nil && !review.eligible)
+        #expect(engine.revision() == revision)
+    }
+
+    @Test func directReviewReplacesOnlyThePinnedOpenTopographyResultAndKeepsTheArea() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let revision = document.engine.revision()
+        let (_, result) = try proposal(document.engine, text: "get a 1 m DEM via OpenTopography",
+            area: #"{"kind":"typed_bounds","bounds":{"west":-105.27,"south":40,"east":-105.26,"north":40.01}}"#)
+        let launcher = RecordingLauncher()
+        let catalog = CatalogSearchModel(document: document, client: RecordingCatalogClient(engine: document.engine),
+                                         launcher: launcher)
+        CatalogPlanProposal.apply(result, to: catalog)
+        await catalog.settleInterpretation()
+        #expect(catalog.visibleHits.map(\.datasetId) == [CatalogOpenTopographyReview.dataset])
+        #expect(catalog.plan?.opentopography?.withinLimit == true)
+        #expect(catalog.add() == nil)
+        catalog.reviewDirectUSGS()
+        await catalog.settle()
+        #expect(catalog.visibleHits.map(\.datasetId) == [CatalogSurveyChoice.dataset])
+        #expect(catalog.plan?.datasetId == CatalogSurveyChoice.dataset)
+        #expect(catalog.areaKind == result.areaRequest)
+        #expect(catalog.surveySearch == nil && !catalog.findingSurveys)
+        #expect(catalog.add() == nil && launcher.planIds.isEmpty)
+        #expect(document.engine.revision() == revision && document.engine.jobList().isEmpty)
+    }
+
     @Test func reviewTextIsLimitedToLocalGuidance() throws {
         let (_, p) = try proposal(Engine())
         var c = try #require(p.candidates.first)

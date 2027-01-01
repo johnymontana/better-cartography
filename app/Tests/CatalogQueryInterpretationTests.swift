@@ -418,6 +418,11 @@ struct CatalogQueryInterpretationTests {
     @Test func composerRouteMatchesFindAndAddData() {
         let table: [(String, String?)] = [
             ("Find rivers", "rivers"),
+            ("Find OpenTopography quota", nil),
+            ("Find 1 m DEM via OpenTopography", nil),
+            ("Add data: USGS 1m via Open Topography", nil),
+            ("Find OpenTopography", "OpenTopography"),
+            ("Find “OpenTopography quota”", "“OpenTopography quota”"),
             ("Find Overture Buildings", "Overture Buildings"),
             ("Find my saved Overture Buildings dataset", nil),
             ("Get building outlines for this district", nil),

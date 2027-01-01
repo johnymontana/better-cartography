@@ -989,6 +989,9 @@ fn describe_into(
     let Some(url) = service else {
         return Ok(None);
     };
+    if dataset_id == Some(carto_session::opentopography::DATASET) {
+        bail!("OpenTopography eligibility is offline. Remove --service.");
+    }
     let description = session
         .catalog_describe_service(url)
         .context("describing the requested service")?;
@@ -1995,6 +1998,11 @@ fn dispatch(action: CatalogAction, open: &dyn Fn(&Path) -> Result<Session>) -> R
             profile,
             stdin,
         } => {
+            if provider_profile == carto_session::opentopography::PROVIDER {
+                bail!(
+                    "OpenTopography integration is disabled. A key cannot authorize commercial access."
+                );
+            }
             let secret = read_secret(stdin, std::env::var_os(SECRET_ENV), || {
                 let mut line = String::new();
                 std::io::stdin()
@@ -3085,6 +3093,22 @@ pub(crate) fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
         format!("release {}", release_text(&p.release)),
         format!("area {}", area_text(&p.area)),
     ];
+    if let Some(review) = &p.opentopography {
+        out.push(format!(
+            "eligibility {} · {} · checked {}",
+            review.product, review.catalog_id, review.checked_on
+        ));
+        out.push(review.summary());
+        out.push(format!(
+            "formats {} · profile {} · 0 calls",
+            review.output_formats.join(", "),
+            if review.profile_present == Some(true) {
+                "present, unverified"
+            } else {
+                "absent"
+            }
+        ));
+    }
     if let Some(limit) = p.transfer.as_ref().and_then(|t| t.max_download_bytes) {
         out.push(format!("download limit {limit} bytes"));
     }
@@ -4068,6 +4092,43 @@ mod tests {
         );
         assert!(out[0].starts_with("stac.sentinel-2-c1-l2a-a7f9cdcd  "));
         assert!(out[1].starts_with("stac.sentinel-2-l2a-01fccd95  "));
+    }
+
+    #[test]
+    fn opentopography_cli_explains_quota_and_refuses_the_service_override() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("m.bcarto");
+        Session::new("Catalog").save_package(&package).unwrap();
+        let path = package.to_str().unwrap();
+        let id = carto_session::opentopography::DATASET;
+        let lines_out = run_lines(&[
+            "plan",
+            path,
+            id,
+            "--area",
+            "typed-bounds",
+            "--bounds=-105.27,40,-105.26,40.01",
+        ]);
+        let all = lines_out.join(" ");
+        for text in [
+            "250 km²",
+            "Enterprise",
+            "quota",
+            "USGS direct",
+            "0 calls",
+            "acquirable no",
+        ] {
+            assert!(all.contains(text), "{all}");
+        }
+        let error = lines(
+            action(&["plan", path, id, "--service", "https://example.invalid/wms"]),
+            |p| crate::open_cli_session_in(p, None),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("offline"));
+        let refusal =
+            lines(action(&["connect", "opentopography"]), |_| unreachable!()).unwrap_err();
+        assert!(refusal.to_string().contains("integration is disabled"));
     }
 
     #[test]

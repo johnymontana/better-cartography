@@ -58,6 +58,8 @@ struct CatalogPlanInspector: View {
                     }
                 }
             }.formStyle(.grouped)
+        } else if let plan = model.plan, let review = plan.opentopography {
+            CatalogOpenTopographyInspector(plan: plan, review: review)
         } else if let plan = model.plan {
             CatalogPlanForm(plan: plan, layerName: $model.layerName,
                             layerNames: Dictionary(model.document.state.layers.map { ($0.id, $0.name) },

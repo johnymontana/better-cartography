@@ -11924,7 +11924,7 @@ pub use carto_catalog::{TerrainChoice, TerrainOptions, TerrainOptionsRequest};
 // The assistant's catalog plan proposal, offline (#362, CAT-07).
 mod catalog_proposal;
 mod catalog_registry;
-pub use carto_catalog::{CatalogProposal, ProposalCandidate, ProposalRequest};
+pub use carto_catalog::{CatalogProposal, ProposalCandidate, ProposalRequest, opentopography};
 // Connect a Service (#349): WFS 2.0.0 and OGC API Features descriptors,
 // described on request and kept in the session.
 mod catalog_service;

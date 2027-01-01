@@ -123,7 +123,7 @@ impl SearchFilters {
 
     pub fn matches(&self, d: &DatasetDescriptor, area: Option<&Area>) -> bool {
         let role = match self.role {
-            Some(SearchRole::Elevation) => d.elevation.is_some(),
+            Some(SearchRole::Elevation) => is_elevation_listing(d),
             Some(SearchRole::Imagery) => d.provider_id == crate::STAC_PROVIDER_ID,
             Some(SearchRole::Services) => matches!(
                 d.provider_id.as_str(),
@@ -286,11 +286,17 @@ impl Ranked<'_> {
     }
 }
 
+// Eligibility belongs in Elevation even though the upstream grid and
+// its vertical reference are unverified and cannot be used as terrain.
+fn is_elevation_listing(d: &DatasetDescriptor) -> bool {
+    d.elevation.is_some() || d.id == crate::opentopography::DATASET
+}
+
 fn collection(d: &DatasetDescriptor) -> &str {
     match d.provider_id.as_str() {
         crate::OVERTURE_PROVIDER_ID => &d.id,
         crate::NATURAL_EARTH_PROVIDER_ID => "natural-earth",
-        _ if d.elevation.is_some() => "elevation",
+        _ if is_elevation_listing(d) => "elevation",
         _ => "other",
     }
 }

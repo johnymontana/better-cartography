@@ -204,6 +204,14 @@ impl Session {
         // A WMS/WMTS plan's style, CRS, dimensions and size (#348).
         let mut plan = self.refine_imagery_plan(&request, plan)?;
         self.check_scene_previews(&plan)?;
+        if let Some(review) = &mut plan.opentopography {
+            // Profile names are the only local evidence. Never retrieve a
+            // key or infer entitlement from a name or a previous connection.
+            review.profile_present = Some(
+                self.connected_profile_for(carto_catalog::opentopography::PROVIDER)
+                    .is_some(),
+            );
+        }
         if let Some(reason) = self.registry_blocker(&plan.dataset_id) {
             plan.acquirable = false;
             plan.blockers
@@ -589,6 +597,68 @@ mod tests {
             }
             other => panic!("expected a /view_extent range error: {other:?}"),
         }
+    }
+
+    #[test]
+    fn opentopography_never_resolves_personal_or_expired_keys_or_starts_a_job() {
+        use crate::{ConnectionProfile, CredentialError, CredentialStore, Secret};
+        use carto_catalog::opentopography::{DATASET, PROVIDER};
+        struct Expired;
+        impl CredentialStore for Expired {
+            fn profiles(&self) -> Vec<ConnectionProfile> {
+                vec![ConnectionProfile {
+                    profile_id: "private-expired".into(),
+                    provider_profile: PROVIDER.into(),
+                }]
+            }
+            fn resolve(&self, _: &str) -> Result<Secret, CredentialError> {
+                panic!("unexpected key lookup")
+            }
+            fn resolve_for(
+                &self,
+                _: &ConnectionProfile,
+                _: &str,
+            ) -> Result<Secret, CredentialError> {
+                panic!("unexpected credential dispatch")
+            }
+        }
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("Eligibility");
+        let area = AreaKind::TypedBounds {
+            bounds: carto_catalog::GeographicBounds {
+                west: -105.27,
+                south: 40.,
+                east: -105.26,
+                north: 40.01,
+            },
+        };
+        let before = s.revision();
+        let initial = plan(&s, DATASET, area.clone()).unwrap();
+        assert_eq!(initial.opentopography.unwrap().profile_present, Some(false));
+        s.set_credential_store(Some(std::sync::Arc::new(Expired)));
+        let mut p = plan(&s, DATASET, area).unwrap();
+        let review = p.opentopography.as_ref().unwrap();
+        assert_eq!(review.profile_present, Some(true));
+        assert_eq!(review.within_limit, Some(true));
+        assert!(!p.acquirable && !review.eligible);
+        assert!(
+            !serde_json::to_string(&p)
+                .unwrap()
+                .contains("private-expired")
+        );
+        assert!(
+            s.run_acquisition(p.clone(), Default::default(), Default::default())
+                .is_err()
+        );
+        p.blockers.clear();
+        p.acquirable = true;
+        p.opentopography.as_mut().unwrap().eligible = true;
+        assert!(
+            s.run_acquisition(p, Default::default(), Default::default())
+                .is_err()
+        );
+        assert_eq!(s.revision(), before);
+        assert!(s.job_list().is_empty() && s.list_layers().is_empty());
     }
 
     /// The frozen area is the rectangle the user saw, not a padded query

@@ -179,7 +179,11 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
             });
         }
         // Listed for discovery only (#835): no plan of it can be added.
-        if let Some(reason) = &descriptor.unavailable {
+        let opentopography = (descriptor.provider_id == crate::opentopography::PROVIDER)
+            .then(|| crate::opentopography::OpenTopographyReview::new(&area));
+        if let Some(review) = &opentopography {
+            blockers.extend(review.blockers());
+        } else if let Some(reason) = &descriptor.unavailable {
             blockers.push(Blocker::ProviderUnavailable {
                 owner: reason.clone(),
             });
@@ -200,6 +204,7 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
             _ => descriptor.detail.clone(),
         };
         let mut plan = AcquisitionPlan {
+            opentopography,
             transfer: Some(crate::TransferPlan::new(
                 descriptor,
                 &credential,
@@ -244,6 +249,10 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
             },
             area_outline: None,
         };
+        if plan.opentopography.is_some() {
+            plan.transfer = None;
+            plan.result = "eligibility_review".into();
+        }
         if descriptor.provider_id == "gebco"
             && crate::gebco::Window::covering(plan.area.bounds)
                 .is_some_and(crate::gebco::Window::cached)
@@ -295,6 +304,7 @@ pub(crate) enum Family {
     Gebco,
     /// Terrarium PNG tiles by zoom (#352).
     AwsTerrain,
+    OpenTopography,
 }
 
 impl Family {
@@ -307,6 +317,7 @@ impl Family {
             "copernicus" => Some(Family::Copernicus),
             "gebco" => Some(Family::Gebco),
             "aws" => Some(Family::AwsTerrain),
+            crate::opentopography::PROVIDER => Some(Family::OpenTopography),
             _ => None,
         }
     }
@@ -378,6 +389,7 @@ impl Provider for BundledProvider {
     fn stages(&self, _descriptor: &DatasetDescriptor) -> Vec<Stage> {
         use Stage::*;
         match self.family {
+            Family::OpenTopography => vec![],
             Family::Overture => vec![
                 ResolveRelease,
                 ReadFooters,
@@ -407,6 +419,7 @@ impl Provider for BundledProvider {
             return Estimates::unknown(NO_AREA);
         };
         match self.family {
+            Family::OpenTopography => crate::opentopography::estimates(),
             Family::Overture => {
                 // Only the pinned parts' bboxes are known offline: they
                 // bound which parts the job reads, not how much of them.
@@ -649,7 +662,10 @@ impl Provider for BundledProvider {
                 }
             }
             Family::Gebco => crate::gebco::blockers(descriptor, area.bounds),
-            Family::Overture | Family::PinnedVector | Family::AwsTerrain => Vec::new(),
+            Family::Overture
+            | Family::PinnedVector
+            | Family::AwsTerrain
+            | Family::OpenTopography => Vec::new(),
         }
     }
 }

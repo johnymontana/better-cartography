@@ -137,9 +137,9 @@ for mode in ("before", "before-metal", "workbench", "drawing-board", "map-review
         sys.exit(f"Missing or invalid capture: {image.name}")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 33
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 34
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly 33 passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly 34 passed Mac smoke tests, with no failures or skips")
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
              "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-places", "catalog-connections", "catalog-terrain",
              "overture-district", "overture-subset",
@@ -172,7 +172,8 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "catalog-intake", "catalog-intake-cancel", "catalog-refresh", "catalog-directory",
              "catalog-records", "catalog-dcat",
              "catalog-layer-200", "catalog-display-plan",
-             "natural-earth-scales", "natural-earth-inset", "natural-earth-offline", "natural-earth-rivers"):
+             "natural-earth-scales", "natural-earth-inset", "natural-earth-offline", "natural-earth-rivers",
+             "catalog-opentopography"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")
 PY

@@ -430,6 +430,23 @@ extension PhaseRouter {
 /// phase ranking. Several precise edits can still execute directly.
 public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal }
 extension PhaseRouter {
+    static func namesOpenTopography(_ words: [String]) -> Bool {
+        words.contains("opentopography") || zip(words, words.dropFirst()).contains {
+            $0.0 == "open" && $0.1 == "topography"
+        }
+    }
+
+    static func asksForOpenTopography(_ words: [String]) -> Bool {
+        let terms = Set(words)
+        guard namesOpenTopography(words),
+              terms.isDisjoint(with: ["export", "png", "pdf", "svg", "hide", "rename", "delete", "style", "layer", "layers"]) else { return false }
+        // Plain Find OpenTopography remains a descriptor search. Reviewing a
+        // product from this distributor cannot start direct USGS discovery.
+        return !terms.isDisjoint(with: ["get", "download", "fetch", "review", "check", "eligibility", "quota", "access", "limits"])
+            || ((words.first == "find" || words.starts(with: ["add", "data"]))
+                && !terms.isDisjoint(with: ["dem", "terrain", "usgs", "usgs1m", "3dep", "elevation", "1m"]))
+    }
+
     static func asksForSourceRefresh(_ words: [String]) -> Bool {
         let terms = Set(words)
         return terms.contains("refresh") && terms.isDisjoint(with: ["derived", "derivation", "rerun", "render", "canvas"])
@@ -592,7 +609,7 @@ extension PhaseRouter {
         // A public district request needs the selected polygon before proposing data.
         if words.first == "get", asksForDistrictOutlines(words) { return true }
         return asksForLibrary(words) || asksForTransfer(words) || asksForGebcoEvidence(words) || asksForCensus(words) || asksForACS(words) || asksForPlaces(request)
-            || asksForSourceRefresh(words) || asksForDownloadableLayer(words)
+            || asksForSourceRefresh(words) || asksForDownloadableLayer(words) || asksForOpenTopography(words)
             || (asksForScenes(words) && !qualityWords.isDisjoint(with: words))
             || ((words.contains("editable") || namesDirectoryFeed(words)) && isCatalogDataRequest(request))
     }
@@ -603,7 +620,7 @@ extension PhaseRouter {
         let text = catalogRequestText(request)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
-        if asksForSourceRefresh(words) { return true }
+        if asksForSourceRefresh(words) || asksForOpenTopography(words) { return true }
         if asksForTransfer(words) || asksForGebcoEvidence(words) || asksForCensus(words) || asksForACS(words) { return true }
         if asksForLibrary(words) || asksForPlaces(request) || asksForDownloadableLayer(words) || asksForScenes(words) { return true }
         if first == "where", asksForSurvey(words), nonCatalogWords.isDisjoint(with: words),

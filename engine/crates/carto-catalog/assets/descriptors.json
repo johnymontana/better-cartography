@@ -5119,6 +5119,71 @@
       "feature_count": null
     },
     {
+      "id": "opentopography.usgs-1m",
+      "provider_id": "opentopography",
+      "provider_name": "OpenTopography",
+      "product": "usgs-1m",
+      "title": "OpenTopography · USGS 1 m",
+      "summary": "Review eligibility for a USGS 3DEP elevation subset via OpenTopography. Commercial integration and access to the restricted 1 m product are unconfirmed.",
+      "geometry": {
+        "raster": {
+          "bands": 1
+        }
+      },
+      "coverage": {
+        "described": "USGS 3DEP project areas. Gaps and current availability are unknown."
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": null,
+        "note": "The USGS1m API option does not identify the upstream survey edition, a job or a pinned asset. No raster has been acquired."
+      },
+      "licence": {
+        "status": "check",
+        "name": "OpenTopography API Agreement",
+        "url": "https://opentopography.org/usageterms",
+        "attribution": "U.S. Geological Survey, 3D Elevation Program. This work is based on API services provided by the OpenTopography Facility with support from the National Science Foundation under NSF Award Numbers 2410799, 2410800 & 2410801.",
+        "checked_on": "2026-12-29",
+        "restrictions": [],
+        "note": "The data and API have separate terms. Enterprise permission and USGS 1 m eligibility require owner confirmation. No shared or embedded personal keys."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "band 1",
+          "data_type": "unverified",
+          "doc": "Nominal 1 m terrain. Validate CRS, height datum, units and NoData on an authorized asset before use."
+        }
+      ],
+      "sample_rows": [],
+      "detail": "1 m nominal (USGS1m)",
+      "source_location": "https://portal.opentopography.org/API/usgsdem",
+      "network": {
+        "destination_host": "portal.opentopography.org",
+        "sends": "Nothing. Eligibility review is offline. A future authorized request would disclose the WGS 84 bounding box, dataset, format and API credential.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "elevation",
+        "dem",
+        "terrain",
+        "usgs",
+        "3dep",
+        "1 meter",
+        "1 m",
+        "opentopography",
+        "usgs1m"
+      ],
+      "estimate_basis": "One uncompressed Float32 sample per square metre of the envelope, for comparison only.",
+      "pinned_assets": [],
+      "feature_count": null,
+      "unavailable": "Review eligibility. Restricted to academic users. Commercial access needs Enterprise authorization for USGS 1 m."
+    },
+    {
       "id": "usgs.3dep-1as",
       "provider_id": "usgs",
       "provider_name": "U.S. Geological Survey (3DEP)",

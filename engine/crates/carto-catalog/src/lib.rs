@@ -37,6 +37,7 @@ pub mod hydrosheds;
 pub mod lookout;
 pub mod natural_earth;
 mod ogc_imagery;
+pub mod opentopography;
 mod overture;
 pub mod places;
 mod plan;

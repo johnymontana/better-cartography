@@ -223,6 +223,51 @@ impl Session {
             ));
         }
         let (goal, quoted_qualifier) = unquoted_goal(&request.text);
+        // Keep quoted product qualifiers for matching and validation. A
+        // quoted area name on its own does not request a second dataset.
+        let original = request.text.to_lowercase();
+        let search_text = if quoted_qualifier { &original } else { &goal };
+        // Handle the named distributor before generic search ranking. A
+        // distributor change or a split request is never an alternative plan.
+        let ot = carto_catalog::opentopography::DATASET;
+        let words: Vec<_> = search_text
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        if words.contains(&"opentopography")
+            || words.windows(2).any(|pair| pair == ["open", "topography"])
+            || request.dataset_ids.iter().any(|id| id == ot)
+            || request.filters.provider.as_deref() == Some(carto_catalog::opentopography::PROVIDER)
+            || request.filters.dataset_ids == [ot]
+        {
+            let text = original.trim_start();
+            let text = text.strip_prefix("add data:").unwrap_or(text);
+            let mut terms = text
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|t| !t.is_empty());
+            // The proposal echoes its text. Do not reflect pasted URLs,
+            // secrets, unknown products or unsupported resolutions.
+            const REVIEW: &str = "get download fetch find add show check review data for the a an via through from with on of map this my current view extent here area open topography opentopography elevation terrain dem usgs 3dep 1 1m usgs1m m meter meters metre metres eligibility quota limits access please";
+            if text.contains(['=', '/', ':', '@'])
+                || terms.any(|t| !REVIEW.split_whitespace().any(|w| w == t))
+            {
+                return Err(invalid(
+                    "/text",
+                    "conflict",
+                    "Only offline OpenTopography USGS 1 m eligibility is supported. Omit credentials and URLs.",
+                ));
+            }
+            if !request.dataset_ids.is_empty()
+                && (request.dataset_ids.len() != 1 || request.dataset_ids[0] != ot)
+            {
+                return Err(invalid(
+                    "/dataset_ids",
+                    "conflict",
+                    "Review OpenTopography USGS 1 m separately. Switching to USGS direct requires a separate request.",
+                ));
+            }
+            request.dataset_ids = vec![ot.into()];
+        }
         let district_outlines = district_goal(&goal);
         if district_outlines {
             if !matches!(
@@ -509,7 +554,7 @@ impl Session {
             }
             Frozen::Unsupported { envelope, .. } => (envelope, false),
         };
-        let words = proposal_words(&request.text);
+        let words = proposal_words(search_text);
         let editable = carto_catalog::wants_editable_features(&goal);
         request
             .filters
@@ -631,6 +676,8 @@ impl Session {
                     "Outlines for the selected polygon. Keep id and geometry. Split local batches. Up to {} MiB including metadata. The total is unknown until Add checks the footers. Ask before changing any limit.",
                     carto_catalog::DEFAULT_TRANSFER_CAP / (1024 * 1024)
                 );
+            } else if let Some(review) = &plan.opentopography {
+                candidate.summary = review.summary();
             } else if let Some(note) = &statistics {
                 candidate.summary.push(' ');
                 candidate.summary.push_str(note);
@@ -658,7 +705,7 @@ impl Session {
             proposal_id: proposal_id(&request.text, &words, &frozen, &plan_ids),
             unmatched: unmatched_words(&words, &hits),
             uncovered: uncovered_words(&words, &hits, &reasons),
-            not_searched: unsearched_words(&request.text),
+            not_searched: unsearched_words(search_text),
             text: request.text,
             words,
             filters: request.filters,
@@ -875,6 +922,20 @@ mod tests {
         assert!(super::district_outlines(
             "Get building outlines for this district named ‘West’"
         ));
+        for goal in [
+            "Get a 1 m DEM for the area named “OpenTopography”",
+            "Get a 1 m DEM for MyOpenTopography",
+            "Get a 1 m DEM for Open Topographyville",
+        ] {
+            let p = s.catalog_propose(request(goal)).unwrap();
+            assert_eq!(p.text, goal);
+            assert_eq!(p.candidates[0].dataset_id, "usgs.3dep-1m");
+            assert!(
+                p.candidates
+                    .iter()
+                    .all(|c| c.dataset_id != carto_catalog::opentopography::DATASET)
+            );
+        }
         let goal = r#"Get places for a world map named "An \"Overture\"""#;
         let p = s.catalog_propose(request(goal)).unwrap();
         assert_eq!(

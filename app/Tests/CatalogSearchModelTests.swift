@@ -519,6 +519,7 @@ struct CatalogSearchModelTests {
         #expect(Set(model.visibleHits.map(\.datasetId)) == [
             "aws.terrain-tiles", "copernicus.glo-30", "copernicus.glo-90",
             "gebco.2026-sub-ice", "gebco.2026-sub-ice-tid", "gebco.2026-surface", "gebco.2026-surface-tid",
+            "opentopography.usgs-1m",
             // #354: USGS 3DEP through The National Map.
             "usgs.3dep-13as", "usgs.3dep-1as", "usgs.3dep-1as-tetons", "usgs.3dep-1m", "usgs.3dep-s1m",
         ])

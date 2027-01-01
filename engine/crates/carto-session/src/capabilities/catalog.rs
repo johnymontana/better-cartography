@@ -651,7 +651,7 @@ pub(super) const ROWS: &[Capability] = &[
         version: 1,
         domain: Domain::Catalog,
         kind: Kind::Inspect,
-        summary: "Prepare an acquisition plan without acquiring, offline: the area frozen as EPSG:4326 lon/lat bounds at this revision, release, destination and what is sent, credential by reference, estimates or unknown with a reason, licence and attribution, job stages, and whether it can be acquired (a licence to check blocks it, with the reason). Commits nothing; catalog.acquisition.run runs a plan.",
+        summary: "Prepare an acquisition plan without acquiring, offline: the area frozen as EPSG:4326 lon/lat bounds at this revision, release, destination and what is sent, credential by reference, estimates or unknown with a reason, licence and attribution, job stages, and whether it can be acquired (a licence to check blocks it, with the reason). OpenTopography USGS 1 m returns an eligibility review only, including the envelope limit, quota and direct USGS option. No key can authorize this integration. Commits nothing.",
         arguments: &[
             arg(
                 "dataset_id",
@@ -823,6 +823,7 @@ pub(super) const ROWS: &[Capability] = &[
             "area_choices_refuse_invalid_input",
             "corridor_estimate_changes_with_distance",
             "clip_rule_cuts_features_to_the_area",
+            "opentopography_never_resolves_personal_or_expired_keys_or_starts_a_job",
         ],
         bindings: Bindings {
             session: &["Session.catalog_plan"],

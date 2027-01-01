@@ -3562,6 +3562,17 @@
             }
           ]
         },
+        "opentopography": {
+          "description": "Local eligibility only. No credentials are resolved or supplied.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OpenTopographyReview"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "dataset_id": {
           "type": "string"
         },
@@ -3813,6 +3824,99 @@
         "buffer_bytes",
         "scratch_bytes",
         "approved_charge_cents"
+      ]
+    },
+    "OpenTopographyReview": {
+      "type": "object",
+      "properties": {
+        "checked_on": {
+          "type": "string"
+        },
+        "product": {
+          "type": "string"
+        },
+        "catalog_id": {
+          "type": "string"
+        },
+        "resolution_m": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "output_formats": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "limit_km2": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "envelope_km2": {
+          "description": "A local spherical approximation, not a provider acceptance.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "within_limit": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "estimated_raw_bytes": {
+          "description": "One nominal Float32 sample per square metre, before compression,\nprojection, edge padding and gaps. No download is requested.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "profile_present": {
+          "description": "Profile metadata only. None when no store was consulted.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "eligible": {
+          "type": "boolean"
+        },
+        "access": {
+          "type": "string"
+        },
+        "quota": {
+          "type": "string"
+        },
+        "processing": {
+          "type": "string"
+        },
+        "direct_dataset_id": {
+          "type": "string"
+        },
+        "api_documentation": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "checked_on",
+        "product",
+        "catalog_id",
+        "resolution_m",
+        "output_formats",
+        "limit_km2",
+        "eligible",
+        "access",
+        "quota",
+        "processing",
+        "direct_dataset_id",
+        "api_documentation"
       ]
     },
     "Estimates": {

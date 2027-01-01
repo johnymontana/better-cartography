@@ -1279,6 +1279,10 @@ impl Session {
         let differs = [
             (expected.blockers != plan.blockers, "blockers"),
             (expected.acquirable != plan.acquirable, "acquirable"),
+            (
+                expected.opentopography != plan.opentopography,
+                "eligibility review",
+            ),
             (expected.licence != plan.licence, "licence"),
             (expected.rights != plan.rights, "rights"),
             (

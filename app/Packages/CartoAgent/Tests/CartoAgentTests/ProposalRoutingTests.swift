@@ -436,7 +436,8 @@ struct ProposalRoutingTests {
 
     @Test func metreSurveyRequestsOfferApprovedDiscoveryButNeverAdd() throws {
         for goal in ["Get one-metre bare earth for this site", "Get 3DEP project 1m for this map",
-                     "Where is this grid backed by surveyed one-metre detail?", "Get S1M for this site"] {
+                     "Where is this grid backed by surveyed one-metre detail?", "Get S1M for this site",
+                     "Get a 1 m DEM for this map “OpenTopography”"] {
             let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
             let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
             if goal == "Where is this grid backed by surveyed one-metre detail?" {
@@ -867,6 +868,43 @@ struct ProposalRoutingTests {
             let row = try #require(bridge.catalog.manifest.row(id: id))
             #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}")?.tag == "denied")
         }
+    }
+
+    @Test(arguments: ["get a 1 m DEM via OpenTopography", "Find a 1 m DEM via Open Topography",
+                      "Add data: 1m DEM via OpenTopography", "Review OpenTopography terrain limits",
+                      "Find OpenTopography quota"])
+    func openTopographyEligibilityBindsTheRequestedProvider(_ goal: String) throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+        #expect(bridge.turn.requiresCatalogPlan && names.count <= PhaseRouter.maximumTools)
+        #expect(PhaseRouter.prefersCatalogAssistant(goal))
+        #expect(names.contains("catalog_proposal_get") && !names.contains("catalog_acquisition_run"))
+        #expect(!names.contains("catalog_elevation_products_query") && !names.contains("catalog_terrain_get"))
+        let manifest = bridge.router.ranking.catalog.manifest
+        let proposal = try #require(manifest.row(id: "catalog.proposal.get"))
+        #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: #"{"text":"get USGS directly"}"#) != nil)
+        let original = JSONValue.object(["text": .string(goal), "area": .string("map_extent")])
+        #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: original.jsonText) == nil)
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn)
+        _ = switcher.switchPhase(to: "terrain", reason: "Get the 1 m DEM directly from USGS instead")
+        #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
+        for id in ["catalog.acquisition.run", "catalog.connection.check", "catalog.elevation_products.query", "catalog.terrain.get"] {
+            let row = try #require(manifest.row(id: id))
+            #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}")?.tag == "denied")
+        }
+    }
+
+    @Test func openTopographyAreaReviewCannotEnableAlternateTerrain() throws {
+        let goal = "Get bare-earth terrain via OpenTopography near Boulder"
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+        #expect(names.contains("catalog_proposal_get") && !names.contains("catalog_terrain_get"))
+        let proposal = try #require(bridge.catalog.manifest.row(id: "catalog.proposal.get"))
+        let args = JSONValue.object(["text": .string(goal), "area": .string("map_extent")]).jsonText
+        #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: args)?.tag == "denied")
+        bridge.turn.acceptCatalogAreaAnswer("Use map extent")
+        let alternative = try #require(bridge.catalog.manifest.row(id: "catalog.terrain.get"))
+        #expect(bridge.turn.collaborationRefusal(row: alternative, argumentsJSON: #"{"bare_earth":true}"#)?.tag == "denied")
     }
 
     @Test func transferEligibilityUsesOnlyOfflineEvidence() throws {

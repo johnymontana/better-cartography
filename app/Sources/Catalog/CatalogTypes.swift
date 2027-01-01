@@ -752,6 +752,7 @@ struct CatalogPlanRequest: Codable, Equatable, Sendable {
 
 /// What adding a dataset would do, disclosed before anything is sent.
 struct CatalogAcquisitionPlan: Codable, Equatable, Sendable {
+    var opentopography: CatalogOpenTopographyReview?
     var transfer: CatalogTransferPlan?
     var planId: String
     var datasetId: String

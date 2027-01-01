@@ -518,6 +518,12 @@ impl Engine {
         secret: String,
         destination_host: Option<String>,
     ) -> Result<(), EngineError> {
+        if provider_profile == carto_session::opentopography::PROVIDER {
+            return Err(EngineError::Failed(
+                "OpenTopography integration is disabled. A key cannot authorize commercial access."
+                    .into(),
+            ));
+        }
         let secret = carto_session::Secret::new(secret).map_err(credential_error)?;
         CREDENTIALS
             .set_scoped(
@@ -955,6 +961,38 @@ mod tests {
         let plan: carto_session::AcquisitionPlan = serde_json::from_str(&capped).unwrap();
         assert_eq!(plan.transfer.unwrap().max_download_bytes, Some(33554432));
         assert!(engine.catalog_terrain_plan(req.to_string(), 0).is_err());
+    }
+
+    #[test]
+    fn opentopography_ffi_rejects_add_without_resolving_a_profile() {
+        let engine = Engine::new();
+        let denied = engine
+            .set_catalog_credential(
+                "private".into(),
+                "opentopography".into(),
+                "test-secret".into(),
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(denied.contains("disabled") && !denied.contains("test-secret"));
+        for (east, north, within) in [(-105.26, 40.01, true), (-105., 40.3, false)] {
+            let request = json!({"dataset_id":"opentopography.usgs-1m","area":{"kind":"typed_bounds",
+                "bounds":{"west":-105.27,"south":40.,"east":east,"north":north}}});
+            let json = engine.catalog_plan(request.to_string()).unwrap();
+            let plan: AcquisitionPlan = serde_json::from_str(&json).unwrap();
+            assert!(!plan.acquirable && plan.transfer.is_none());
+            let review = plan.opentopography.unwrap();
+            assert_eq!(review.limit_km2, 250);
+            assert_eq!(review.within_limit, Some(within));
+            assert_eq!(review.direct_dataset_id, "usgs.3dep-1m");
+            assert!(engine.clone().catalog_acquisition_run(json, None).is_err());
+        }
+        engine
+            .with(|s| {
+                assert!(s.job_list().is_empty() && s.list_layers().is_empty());
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[test]
