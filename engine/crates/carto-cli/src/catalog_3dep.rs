@@ -1,8 +1,8 @@
-//! `carto catalog 3dep query|add` (#354): find USGS 3DEP elevation
+//! `carto catalog 3dep query|add|cell` (#354): find USGS 3DEP elevation
 //! products for a package's area in The National Map, and add the selection
 //! as one terrain layer.
 //!
-//! `query` sends the products search (the only request; it saves nothing)
+//! `query` sends a products search and any required 1 m metadata checks
 //! and prints `search <dataset> <tnm dataset> bbox <w,s,e,n> total <n>`,
 //! one `candidate <sourceId> <publicationDate|undated> <bytes|unknown>
 //! <selected|superseded by <id>|listed> <cell> <title>` per product, one
@@ -28,7 +28,7 @@ use clap::{Subcommand, ValueEnum};
 #[derive(clap::Args, Debug, Clone)]
 pub(crate) struct ThreeDepArgs {
     package: PathBuf,
-    /// usgs.3dep-1as, usgs.3dep-13as, usgs.3dep-1m, or (add only) the
+    /// usgs.3dep-1as, usgs.3dep-13as, usgs.3dep-1m, usgs.3dep-s1m, or (add only) the
     /// pinned usgs.3dep-1as-tetons.
     #[arg(long)]
     dataset: String,
@@ -64,6 +64,16 @@ pub(crate) enum ThreeDepAction {
     Query {
         #[command(flatten)]
         args: ThreeDepArgs,
+    },
+    /// Read a saved S1M cell's source evidence offline. Supply the integral
+    /// west and south cell edges in EPSG:6350 metres. Returns the exact
+    /// centre, production version and any known source attributes as JSON.
+    Cell {
+        package: PathBuf,
+        layer_id: String,
+        #[arg(allow_negative_numbers = true)]
+        easting: i32,
+        northing: i32,
     },
     /// Search, then add the selection to the package as one terrain layer
     /// and save it once. Prints the search, the plan, `job <id>`, one
@@ -155,6 +165,7 @@ pub(crate) fn search_lines(s: &ElevationProductSearch) -> Vec<String> {
             c.title
         ));
     }
+    out.extend(s.seamless_evidence.iter().cloned());
     for survey in &s.surveys {
         out.push(format!(
             "survey --project-id {} --utm-zone {} {} {} {} {} to {}. {} {}",
@@ -205,6 +216,9 @@ pub(crate) fn search_lines(s: &ElevationProductSearch) -> Vec<String> {
             sel.assets.len(),
             if s.stored { "" } else { " (not stored)" }
         ),
+        None if s.dataset_id == carto_catalog::SEAMLESS_1M => {
+            "selection none: no verified S1M coverage for this area".into()
+        }
         None if s.coarser_alternative.is_some() => {
             "selection none: choose a verified survey with --project-id and --utm-zone".into()
         }
@@ -225,6 +239,25 @@ pub(crate) fn run(
     sink: Sink,
 ) -> Result<()> {
     match action {
+        ThreeDepAction::Cell {
+            package,
+            layer_id,
+            easting,
+            northing,
+        } => {
+            let source = open(&package)?
+                .layer_source(&layer_id)?
+                .filter(|s| s.snapshot.dataset_id == carto_catalog::SEAMLESS_1M)
+                .context("choose a USGS Seamless 1 m layer")?;
+            let cell = source
+                .snapshot
+                .resolved_assets
+                .iter()
+                .find_map(|a| a.item.as_ref()?.seamless.as_ref()?.cell(easting, northing))
+                .context("outside the saved S1M footprint window")?;
+            sink(serde_json::to_string(&cell)?);
+            Ok(())
+        }
         ThreeDepAction::Query { args } => {
             let mut session = open_with(&args, &open)?;
             let found = query(&mut session, &args)?;
@@ -506,5 +539,70 @@ mod tests {
             .unwrap();
         assert_eq!(tile.footprint.project_id, fx::PROJECT);
         assert_eq!(tile.acquired_from, "2023-07-26");
+    }
+
+    #[test]
+    fn catalog_cli_s1m_seam_and_refusal() {
+        use carto_testkit::catalog::{server::FaultServer, usgs_seamless as fx};
+        let server = FaultServer::start();
+        let base = server.base_url();
+        let [west, south, east, north] = fx::AREA;
+        let area = carto_session::GeographicBounds {
+            west,
+            south,
+            east,
+            north,
+        };
+        let path = carto_session::tnm_products_url("/api/v1/products", fx::TNM, &area, 0);
+        fx::serve(&server, &path, true);
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("Florida.bcarto");
+        let mut s = Session::new("Florida");
+        s.set_crs("EPSG:4326").unwrap();
+        s.save_package(&package).unwrap();
+        let file = package.to_str().unwrap();
+        let mut args = vec![
+            "query",
+            file,
+            "--dataset",
+            fx::DATASET,
+            "--area",
+            "place",
+            "--place-bounds",
+            "-80.89748,25.96560,-80.89726,25.96577",
+            "--tnm-base-url",
+            &base,
+            "--project-id",
+            "NotASeamlessTile",
+        ];
+        assert!(run_lines(&args).is_err());
+        assert!(server.requests().is_empty());
+        args.truncate(args.len() - 2);
+        let options = run_lines(&args).unwrap().join("\n");
+        for label in [
+            "survey (lidar)",
+            "blend",
+            "coarser backfill",
+            "interpolated fill",
+            "unknown",
+            "EPSG:6350",
+        ] {
+            assert!(options.contains(label), "{options}");
+        }
+        args[0] = "add";
+        let added = run_lines(&args).unwrap();
+        let id = added.iter().find_map(|l| l.strip_prefix("added ")).unwrap();
+        drop(server);
+        let inspect = |x: &str| run_lines(&["cell", file, id, x, "445000"]);
+        for (x, kind) in [
+            ("1519999", "blend"),
+            ("1520000", "backfill"),
+            ("1520009", "unknown"),
+        ] {
+            let cell: serde_json::Value = serde_json::from_str(&inspect(x).unwrap()[0]).unwrap();
+            assert_eq!(cell["kind"], kind);
+            assert_eq!(cell["centre"][1], 445000.5);
+        }
+        assert!(inspect("1000000").is_err());
     }
 }

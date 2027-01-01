@@ -122,13 +122,36 @@ pub fn read_project_window(
     offset: [usize; 2],
     size: [usize; 2],
 ) -> Result<Vec<f32>, DataError> {
+    read_usgs_window(path, Some(epsg), origin, offset, size)
+}
+
+/// S1M has no overlap border. The source must be the USGS compound
+/// horizontal and vertical reference, not an arbitrary metre-based CRS.
+pub fn read_s1m_window(
+    path: &Path,
+    origin: [i32; 2],
+    offset: [usize; 2],
+    size: [usize; 2],
+) -> Result<Vec<f32>, DataError> {
+    read_usgs_window(path, None, origin, offset, size)
+}
+
+fn read_usgs_window(
+    path: &Path,
+    epsg: Option<u32>,
+    origin: [i32; 2],
+    offset: [usize; 2],
+    size: [usize; 2],
+) -> Result<Vec<f32>, DataError> {
     use gdal::Metadata;
-    const SIDE: usize = 10_012;
+    let side = if epsg.is_some() { 10_012 } else { 10_000 };
     let invalid = || {
-        DataError::Other("Expected a 10012 × 10012 north-up 3DEP 1 m Float32 COG, matching NAD83 / UTM zone, metre heights and NoData −999999".into())
+        DataError::Other(format!(
+            "Expected a {side} × {side} north-up 3DEP 1 m Float32 COG, matching horizontal and vertical reference, metre heights and NoData −999999"
+        ))
     };
     if size.contains(&0)
-        || (0..2).any(|i| offset[i].saturating_add(size[i]) > SIDE)
+        || (0..2).any(|i| offset[i].saturating_add(size[i]) > side)
         || size[0] * size[1] > 16 * 1024 * 1024
     {
         return Err(invalid());
@@ -138,16 +161,26 @@ pub fn read_project_window(
     let crs = ds.spatial_ref()?;
     let gt = ds.geo_transform()?;
     let (bw, bh) = band.block_size();
+    let matches_grid = match epsg {
+        Some(code) => {
+            !crs.is_compound()
+                && crs.axes_count() == 2
+                && crs.auth_name().as_deref() == Some("EPSG")
+                && crs.auth_code()? as u32 == code
+        }
+        None => {
+            crs.is_compound()
+                && crs == gdal::spatial_ref::SpatialRef::from_definition("EPSG:6350+5703")?
+                && !band.unit().trim().is_empty()
+        }
+    };
     if ds.metadata_item("LAYOUT", "IMAGE_STRUCTURE").as_deref() != Some("COG")
         || ds.metadata_item("AREA_OR_POINT", "").as_deref() != Some("Area")
         || ds.raster_count() != 1
-        || ds.raster_size() != (SIDE, SIDE)
+        || ds.raster_size() != (side, side)
         || !(128..=1024).contains(&bw)
         || !(128..=1024).contains(&bh)
-        || crs.is_compound()
-        || crs.axes_count() != 2
-        || crs.auth_name().as_deref() != Some("EPSG")
-        || crs.auth_code()? as u32 != epsg
+        || !matches_grid
         || !gt.iter().all(|v| v.is_finite())
         || (gt[0] - f64::from(origin[0])).abs() > 0.001
         || (gt[3] - f64::from(origin[1])).abs() > 0.001

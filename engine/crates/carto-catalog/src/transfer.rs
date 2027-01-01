@@ -81,7 +81,7 @@ impl TransferPlan {
         tiles: Option<u64>,
     ) -> Self {
         let provider = descriptor.provider_id.as_str();
-        let project = descriptor.id == crate::PROJECT_1M;
+        let project = crate::is_usgs_window(&descriptor.id);
         let unit = if project {
             TransferUnit::CogWindow
         } else {

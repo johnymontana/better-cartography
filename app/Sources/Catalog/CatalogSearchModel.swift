@@ -435,8 +435,8 @@ final class CatalogSearchModel {
     }
 
     private var requiresSurveyChoice: Bool {
-        guard selectedDatasetId == CatalogSurveyChoice.dataset else { return false }
-        guard !findingSurveys, surveyError == nil, let found = surveySearch, found.stored,
+        guard selectedDatasetId == CatalogSurveyChoice.dataset || selectedDatasetId == CatalogSeamlessTile.dataset else { return false }
+        guard !findingSurveys, surveyError == nil, let found = surveySearch, found.datasetId == selectedDatasetId, found.stored,
               let selection = found.selection, let plan, found.area.bounds == plan.area.bounds,
               plan.release.id == selection.release.id else { return true }
         return false
@@ -496,7 +496,11 @@ final class CatalogSearchModel {
         if let earthReviewReason { return earthReviewReason }
         if let planError { return planError }
         if needsProductReview { return "Find products and resolve conflicts before adding this release." }
-        if requiresSurveyChoice { return "Find surveys and choose a project for this area." }
+        if requiresSurveyChoice {
+            return selectedDatasetId == CatalogSeamlessTile.dataset
+                ? "Show source footprints to check S1M coverage for this area."
+                : "Find surveys and choose a project for this area."
+        }
         guard let plan else { return nil }
         if let blocker = plan.blockers.first { return blocker.reason }
         if let reason = terrainReviewReason(plan) { return reason }
@@ -1081,12 +1085,20 @@ final class CatalogSearchModel {
         catch { addError = CatalogText.message(error); return nil }
     }
 
-    // MARK: USGS 1 m project selection
+    // MARK: USGS 1 m project selection and seamless coverage
+
+    func showSourceFootprints() {
+        searchMetreProduct(CatalogSeamlessTile.dataset, choosing: nil)
+    }
 
     /// Find and Choose are separate authorized searches. Recheck metadata
     /// for the exact chosen id and zone, then preview the returned selection.
     func findSurveys(choosing choice: CatalogSurveyChoice? = nil) {
-        guard selectedDatasetId == CatalogSurveyChoice.dataset, !findingSurveys else { return }
+        searchMetreProduct(CatalogSurveyChoice.dataset, choosing: choice)
+    }
+
+    private func searchMetreProduct(_ dataset: String, choosing choice: CatalogSurveyChoice?) {
+        guard selectedDatasetId == dataset, !findingSurveys else { return }
         if let choice {
             guard choice.blocker == nil, surveySearch?.surveys?.contains(choice) == true else { return }
         }
@@ -1096,7 +1108,7 @@ final class CatalogSearchModel {
         surveyError = nil
         findingSurveys = true
         surveySearch = nil
-        let query = CatalogElevationProductQuery(datasetId: CatalogSurveyChoice.dataset, area: areaKind,
+        let query = CatalogElevationProductQuery(datasetId: dataset, area: areaKind,
                                                  accept: [], projectId: choice?.projectId, utmZone: choice?.utmZone)
         let engine = document.engine
         track { [weak self] in

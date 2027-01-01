@@ -397,10 +397,17 @@ public struct PhaseRouter: Sendable {
 }
 
 extension PhaseRouter {
+    enum SourceInspection: String, Sendable {
+        case rights = "selected_rights_only"
+        case seamless = "selected_s1m_only"
+
+        var tools: [String] { ["host.selection.get", "catalog.source.describe"] }
+    }
+
     /// Rights questions concern an existing source. Keep selection and the
     /// edition report available even when the goal also names GNIS lookouts.
     /// A quoted layer name or URL cannot turn an edit into a rights inquiry.
-    static func catalogRightsInspections(_ request: RoutingRequest) -> [String]? {
+    static func sourceInspection(_ request: RoutingRequest) -> SourceInspection? {
         let text = request.text.lowercased()
             .replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
             .replacingOccurrences(of: #"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s]+"#, with: " ", options: .regularExpression)
@@ -414,8 +421,8 @@ extension PhaseRouter {
               !terms.isDisjoint(with: ["rights", "licence", "license", "terms", "credit", "attribution", "permission",
                                       "permissions", "permitted", "allowed", "licensed", "restrictions", "redistribute", "redistribution", "reuse",
                                       "embed", "embedding", "share", "sharing", "publish", "print", "printing", "cache", "caching"])
-        else { return nil }
-        return ["host.selection.get", "catalog.source.describe"]
+        else { return asksForSeamlessEvidence(words) ? .seamless : nil }
+        return .rights
     }
 }
 
@@ -448,16 +455,29 @@ extension PhaseRouter {
 
     private static func mentionsSurvey(_ words: [String]) -> Bool {
         let terms = Set(words)
+        if terms.contains("s1m") { return true }
         let metre = terms.contains("1m") ||
             zip(words, words.dropFirst()).contains { number, unit in
                 ["1", "one"].contains(number) && ["m", "meter", "metre"].contains(unit)
             }
         return metre && (terms.isSuperset(of: ["bare", "earth"]) ||
-            !terms.isDisjoint(with: ["3dep", "dem", "dtm", "elevation", "lidar", "survey", "surveys"]))
+            !terms.isDisjoint(with: ["3dep", "dem", "dtm", "elevation", "lidar", "survey", "surveys", "surveyed", "seamless"]))
     }
 
     static func asksForSurvey(_ words: [String]) -> Bool {
         mentionsSurvey(words) && !asksForLibrary(words) && !asksForTransfer(words)
+    }
+
+    /// Questions about this grid refer to the selected delivery, which
+    /// may have a different extent or generation from today's TNM listing.
+    static func asksForSeamlessEvidence(_ words: [String]) -> Bool {
+        guard let first = words.first, ["where", "which", "what", "inspect", "explain"].contains(first),
+              asksForSurvey(words), nonCatalogWords.subtracting(["layer", "fill"]).isDisjoint(with: words) else { return false }
+        let terms = Set(words)
+        return !terms.isDisjoint(with: ["this", "selected"])
+            && !terms.isDisjoint(with: ["grid", "s1m", "seamless"])
+            && !terms.isDisjoint(with: ["surveyed", "lidar", "measured", "backfill", "blend", "blended",
+                                       "interpolated", "footprints", "quality", "sources"])
     }
 
     static func catalogRequestText(_ request: RoutingRequest) -> String {
@@ -506,6 +526,8 @@ extension PhaseRouter {
         guard let first = words.first else { return false }
         if asksForTransfer(words) || asksForGebcoEvidence(words) { return true }
         if asksForLibrary(words) { return true }
+        if first == "where", asksForSurvey(words), nonCatalogWords.isDisjoint(with: words),
+           words.contains("grid") || words.contains("s1m") { return true }
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
         let terrain = asksForTerrain(words)

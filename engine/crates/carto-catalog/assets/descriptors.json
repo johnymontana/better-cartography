@@ -4827,6 +4827,87 @@
       "feature_count": null
     },
     {
+      "id": "usgs.3dep-s1m",
+      "provider_id": "usgs",
+      "provider_name": "U.S. Geological Survey (3DEP)",
+      "product": "3dep-s1m",
+      "title": "USGS Seamless 1 m (limited coverage)",
+      "summary": "Inspect source footprints on the 1 m Albers grid. Check survey dates, blends, interpolated gaps and coarser backfill. Posting interval alone does not establish measured detail or accuracy.",
+      "geometry": {
+        "raster": {
+          "bands": 1
+        }
+      },
+      "coverage": {
+        "described": "Limited coverage in the conterminous United States. Check the current USGS tile index for this area."
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": "2026-12-29",
+        "note": "Show source footprints to check coverage and pin each tile’s current processing generation."
+      },
+      "licence": {
+        "status": "known",
+        "name": "U.S. Public Domain (USGS-authored data)",
+        "url": "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits",
+        "attribution": "U.S. Geological Survey, 3D Elevation Program",
+        "checked_on": "2026-10-22",
+        "restrictions": [],
+        "note": "USGS-authored or produced data and information are considered to be in the U.S. Public Domain; USGS asks that proper credit be given (copyrights-and-credits page, read 2026-10-22). Attribution is requested, not required. Owner review of this wording is pending (#354)."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "band 1",
+          "data_type": "Float32",
+          "doc": "Elevation in metres. NAVD88 (GEOID18), NoData −999999."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": {
+        "surface": "dtm",
+        "vertical_unit": "metres",
+        "vertical_reference": "NAVD88 (EPSG:5703), GEOID18",
+        "native_resolution_m": 1.0,
+        "nodata": "-999999"
+      },
+      "detail": "1 m postings · NAD83(2011) Conus Albers · EPSG:6350",
+      "source_location": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/S1M/",
+      "network": {
+        "destination_host": "prd-tnm.s3.amazonaws.com",
+        "sends": "Show source footprints sends area bounds to tnmaccess.nationalmap.gov, tile names to index.nationalmap.gov and requests source metadata and one byte per GeoTIFF from prd-tnm.s3.amazonaws.com. Add reads verified GeoTIFF windows.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "elevation",
+        "dem",
+        "dtm",
+        "terrain",
+        "heights",
+        "relief",
+        "bare earth",
+        "usgs",
+        "3dep",
+        "national map",
+        "ned",
+        "1 meter",
+        "1 m",
+        "one-metre",
+        "seamless",
+        "s1m",
+        "source footprints",
+        "backfill",
+        "blend"
+      ],
+      "estimate_basis": "USGS listing sizes are estimates. Show source footprints verifies the object length and validator with a one-byte probe. Add reads only validated COG windows, up to 256 MiB.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
       "id": "usgs.3dep-1as-tetons",
       "provider_id": "usgs",
       "provider_name": "U.S. Geological Survey (3DEP)",

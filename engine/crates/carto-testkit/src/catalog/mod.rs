@@ -77,3 +77,4 @@ pub mod fixtures;
 pub mod redact;
 pub mod server;
 pub mod usgs_project;
+pub mod usgs_seamless;

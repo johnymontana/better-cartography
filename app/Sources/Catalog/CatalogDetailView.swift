@@ -40,6 +40,8 @@ struct CatalogDetailView: View {
                     CatalogRegistrySection(engine: model.document.engine, datasetID: d.id, onChange: model.replan).id(d.id)
                     if d.id == CatalogSurveyChoice.dataset {
                         CatalogSurveySection(model: model, descriptor: d)
+                    } else if d.id == CatalogSeamlessTile.dataset {
+                        CatalogSeamlessSection(model: model, descriptor: d)
                     }
                     CatalogDescriptorFacts(descriptor: d, plan: model.isPlanning ? nil : model.plan,
                                            cachedOn: model.plan?.cachedOn ?? model.page?.cachedOn,
@@ -62,7 +64,8 @@ struct CatalogDetailView: View {
                         CatalogLookoutInventorySection(engine: model.document.engine, onEdit: onEdit)
                     }
                     // #354: USGS 3DEP finds its files in The National Map.
-                    if d.providerId == "usgs", d.pinnedAssets.isEmpty || d.release.id.hasPrefix("tnm-"), d.id != CatalogSurveyChoice.dataset {
+                    if d.providerId == "usgs", d.pinnedAssets.isEmpty || d.release.id.hasPrefix("tnm-"),
+                       d.id != CatalogSurveyChoice.dataset, d.id != CatalogSeamlessTile.dataset {
                         CatalogElevationProductsSection(model: model, descriptor: d, client: model.document.engine)
                     }
                 }

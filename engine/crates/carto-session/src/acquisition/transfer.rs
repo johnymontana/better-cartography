@@ -112,7 +112,7 @@ pub(super) fn scope(
     descriptor: &DatasetDescriptor,
 ) -> Result<String, SessionError> {
     let mut identity = std::borrow::Cow::Borrowed(descriptor);
-    if descriptor.id == carto_catalog::PROJECT_1M && descriptor.release.pinned {
+    if carto_catalog::is_usgs_window(&descriptor.id) && descriptor.release.pinned {
         // A renewed survey search can cross midnight. Keep every source
         // id, object length, publication, FGDC digest and grid in scope.
         identity.to_mut().release.verified_on = None;

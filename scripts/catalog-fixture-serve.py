@@ -38,6 +38,24 @@ PACK = Path(__file__).resolve().parent.parent / "testdata" / "catalog-fixtures"
 SURVEY = PACK.parent / "terrain" / "usgs-project"
 PRODUCTS = "/api/v1/products"
 PROJECTS = "/StagedProducts/Elevation/1m/Projects/"
+SEAMLESS = PACK.parent / "terrain" / "usgs-seamless"
+S1M_PATH = "/StagedProducts/Elevation/S1M/"
+S1M_INDEX = "/s1m/index"
+
+
+def seamless_fixture(route, port):
+    """Serve the two Florida seam windows, current grid index and source polygons."""
+    if route in (PRODUCTS, S1M_INDEX):
+        name = "products.json" if route == PRODUCTS else "index.json"
+        return (SEAMLESS / name).read_text(encoding="utf-8").replace(
+            "{{base}}", f"http://127.0.0.1:{port}").encode()
+    for tile in ("n0450e1510", "n0450e1520"):
+        stem = f"{S1M_PATH}n04e15/{tile}/S1M_{tile}_20260821"
+        if route == stem + ".tif":
+            return (SEAMLESS / f"{tile}.tif").read_bytes().ljust(1048576, b"\0")
+        if route == stem + ".gpkg":
+            return (SEAMLESS / f"{tile}.gpkg").read_bytes()
+    return None
 
 
 def survey_fixture(route, port):
@@ -67,9 +85,12 @@ def handler(rate: int, key):
 
         def resolve(self):
             route = self.path.split("?", 1)[0]
-            self.survey = route == PRODUCTS or route.startswith(PROJECTS)
+            seamless = (route == S1M_INDEX or route.startswith(S1M_PATH)
+                        or (route == PRODUCTS and "S1M" in self.path))
+            self.survey = seamless or route == PRODUCTS or route.startswith(PROJECTS)
             if self.survey:
-                body = survey_fixture(route, self.server.server_port)
+                reply = seamless_fixture if seamless else survey_fixture
+                body = reply(route, self.server.server_port)
                 if body is None:
                     self.send_error(404)
                 return body

@@ -102,7 +102,7 @@ impl TerrainRunner for ThreeDepRunner {
                 listed.len()
             )));
         }
-        if descriptor.id == carto_catalog::PROJECT_1M {
+        if carto_catalog::is_usgs_window(&descriptor.id) {
             return super::usgs_project::run(plan, descriptor, cx);
         }
         let n = listed.len() as u64;

@@ -79,6 +79,10 @@ struct LayerSourceSection: View {
         VStack(alignment: .leading, spacing: 6) {
             Divider()
             StudioHeading("Source receipt")
+            if report.snapshot.datasetId == CatalogSeamlessTile.dataset {
+                CatalogFootprintInspector(assets: report.snapshot.resolvedAssets)
+                    .id(report.snapshot.planId)
+            }
             let rows = LayerSourceText.rows(report)
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 StudioSourceRow(row.0, row.1)

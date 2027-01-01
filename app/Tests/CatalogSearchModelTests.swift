@@ -140,6 +140,43 @@ struct CatalogSearchModelTests {
         #expect(client.calls.count == before + 1)
     }
 
+    @Test func seamlessSelectionStaysOfflineAndNeverInheritsProjectReadiness() async {
+        let client = RecordingCatalogClient()
+        let (model, document) = model(client)
+        defer { document.close() }
+        let before = document.engine.revision()
+        model.select(CatalogSeamlessTile.dataset)
+        await model.settle()
+        #expect(model.descriptor?.id == CatalogSeamlessTile.dataset)
+        #expect(model.addDisabledReason?.contains("Show source footprints") == true)
+        #expect(model.surveySearch == nil && !model.canAdd)
+        #expect(client.calls.count == 2)
+        model.select(CatalogSurveyChoice.dataset)
+        await model.settle()
+        #expect(model.addDisabledReason?.contains("Find surveys") == true)
+        #expect(model.surveySearch == nil && !model.canAdd)
+        #expect(client.calls.count == 4)
+        #expect(document.engine.revision() == before)
+    }
+
+    @Test func seamlessCellUsesSignedAlbersMetresAndExclusiveUpperEdges() throws {
+        typealias Tile = CatalogSeamlessTile
+        let tile = try CatalogJSON.decode(Tile.self, from: #"""
+        {"grid":{"west":-10000,"north":450000},"window":[-2,445000,0,445002],
+         "production_date":"2026-08-21","tile_version":1,"spec":0,
+         "listed_bytes":447032905,"verified_bytes":447032917,
+         "footprint_sha256":"0000000000000000000000000000000000000000000000000000000000000000",
+         "footprints":[{"kind":"backfill","resolution_m":10.0,"rectangles":[[-2,445000,-1,445002]]}]}
+        """#)
+        #expect(tile.valid)
+        #expect(tile.name == "n0450w0010")
+        let cell = try #require(tile.example(of: .backfill))
+        #expect(cell.centre == "-1.5 E · 445000.5 N")
+        #expect(tile.footprint(at: cell)?.resolutionM == 10)
+        #expect(tile.footprint(at: .init(x: -1, y: 445000)) == nil)
+        #expect(tile.footprint(at: .init(x: -2, y: 445002)) == nil)
+    }
+
     @Test func coverageOutlineIsTheAreaInsideTheWidenedImage() {
         let frame = CGSize(width: 480, height: 250)
         // A square area is grown sideways: it covers 250/480 of the width.
@@ -432,7 +469,7 @@ struct CatalogSearchModelTests {
             "aws.terrain-tiles", "copernicus.glo-30", "copernicus.glo-90",
             "gebco.2026-sub-ice", "gebco.2026-sub-ice-tid", "gebco.2026-surface", "gebco.2026-surface-tid",
             // #354: USGS 3DEP through The National Map.
-            "usgs.3dep-13as", "usgs.3dep-1as", "usgs.3dep-1as-tetons", "usgs.3dep-1m",
+            "usgs.3dep-13as", "usgs.3dep-1as", "usgs.3dep-1as-tetons", "usgs.3dep-1m", "usgs.3dep-s1m",
         ])
         model.chooseCollection(.naturalEarth)
         await model.settle()

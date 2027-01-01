@@ -1033,6 +1033,17 @@
               "type": "null"
             }
           ]
+        },
+        "seamless": {
+          "description": "A seamless tile with verified object identity and native cell evidence.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/S1mTile"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -1119,6 +1130,163 @@
         "utm_zone",
         "x",
         "y"
+      ]
+    },
+    "S1mTile": {
+      "type": "object",
+      "properties": {
+        "grid": {
+          "$ref": "#/$defs/S1mGrid"
+        },
+        "window": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "production_date": {
+          "type": "string"
+        },
+        "tile_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "spec": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "listed_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "verified_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "footprint_sha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "footprints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/S1mFootprint"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "grid",
+        "window",
+        "production_date",
+        "tile_version",
+        "spec",
+        "listed_bytes",
+        "verified_bytes",
+        "footprints"
+      ]
+    },
+    "S1mGrid": {
+      "description": "A 10 km tile with nominal north-west corner in NAD83(2011) Conus Albers.\nTile names give signed kilometres. East and south boundaries are exclusive.",
+      "type": "object",
+      "properties": {
+        "west": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "north": {
+          "type": "integer",
+          "format": "int32"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "west",
+        "north"
+      ]
+    },
+    "S1mFootprint": {
+      "description": "Native cell-edge rectangles, [west,south,east,north), rasterized at\ncell centres from the source GeoPackage. Excludes neighboring cells.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/S1mKind"
+        },
+        "workunit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "secondary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resolution_m": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "quality_level": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "collected_from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "collected_through": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rectangles": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "minItems": 4,
+            "maxItems": 4
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "rectangles"
+      ]
+    },
+    "S1mKind": {
+      "type": "string",
+      "enum": [
+        "survey",
+        "blend",
+        "backfill_blend",
+        "interpolated",
+        "backfill",
+        "unknown"
       ]
     },
     "XyzTiles": {
@@ -5949,6 +6117,13 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/SurveyChoice"
+          }
+        },
+        "seamless_evidence": {
+          "description": "Compact per-tile source evidence. Selection assets retain the exact masks.",
+          "type": "array",
+          "items": {
+            "type": "string"
           }
         },
         "coarser_alternative": {

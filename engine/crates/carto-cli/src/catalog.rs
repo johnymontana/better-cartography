@@ -1400,6 +1400,23 @@ pub(crate) fn add(
     )
 }
 
+fn transfer_failure_context(dataset: &str, id: &str) -> String {
+    let (action, review) = match dataset {
+        "usgs.3dep-1m" => (
+            "adding the survey",
+            "review the same project, zone and area before using `catalog 3dep add`",
+        ),
+        "usgs.3dep-s1m" => (
+            "adding the seamless grid",
+            "review the same area and layer name before using `catalog 3dep add <PACKAGE> --dataset usgs.3dep-s1m`",
+        ),
+        _ => ("adding to the map", "review --plan for the paused job"),
+    };
+    format!(
+        "{action} (inspect with `carto catalog transfer <PACKAGE> {id}`, then {review} with --resume <JOB_ID> or --restart <JOB_ID>)"
+    )
+}
+
 /// Both generic Add and 3DEP invoke the same reviewed transfer entry point.
 /// For 3DEP the search has just re-pinned the explicit survey in this session.
 pub(crate) fn add_session(
@@ -1412,7 +1429,6 @@ pub(crate) fn add_session(
     review: (Option<String>, Option<String>),
 ) -> Result<()> {
     let (resume, restart) = review;
-    let is_survey = plan.dataset_id == "usgs.3dep-1m";
     if !plan.acquirable {
         let reasons: Vec<String> = plan.blockers.iter().map(|b| b.reason()).collect();
         bail!("the plan cannot be acquired: {}", reasons.join("; "));
@@ -1425,11 +1441,11 @@ pub(crate) fn add_session(
     if !json {
         session.set_job_observer(Some(stages.clone()));
     }
-    let transfer_plan_id = plan
+    let transfer_review = plan
         .transfer
         .as_ref()
         .and_then(|t| t.checkpoint_budget.as_ref())
-        .map(|_| plan.plan_id.clone());
+        .map(|_| (plan.dataset_id.clone(), plan.plan_id.clone()));
     let result = match (resume, restart) {
         (Some(prior), None) => session
             .resume_acquisition(plan, &prior, AcquisitionOptions::default())
@@ -1444,9 +1460,8 @@ pub(crate) fn add_session(
     };
     session.set_job_observer(None);
     stages.flush();
-    let outcome = match result.with_context(|| match transfer_plan_id {
-        Some(id) if is_survey => format!("adding the survey (inspect with `carto catalog transfer <PACKAGE> {id}`, then review the same project, zone and area before using `catalog 3dep add` with --resume <JOB_ID> or --restart <JOB_ID>)"),
-        Some(id) => format!("adding to the map (inspect with `carto catalog transfer <PACKAGE> {id}`, then review --plan and choose --resume <JOB_ID> or --restart <JOB_ID> for a paused job)"),
+    let outcome = match result.with_context(|| match transfer_review {
+        Some((dataset, id)) => transfer_failure_context(&dataset, &id),
         None => "adding to the map".to_owned(),
     })? {
         Started::New(outcome) => outcome,
@@ -2894,6 +2909,31 @@ mod tests {
 
     use super::*;
     use crate::{Cli, Command};
+
+    #[test]
+    fn seamless_recovery_points_to_the_supported_command() {
+        let advice = transfer_failure_context("usgs.3dep-s1m", "plan123");
+        assert!(advice.contains("transfer <PACKAGE> plan123"));
+        assert!(advice.contains("3dep add <PACKAGE> --dataset usgs.3dep-s1m"));
+        assert!(!advice.contains("--plan") && !advice.contains("project"));
+        for flag in ["--resume", "--restart"] {
+            assert!(advice.contains(flag));
+            Cli::try_parse_from([
+                "carto",
+                "catalog",
+                "3dep",
+                "add",
+                "map.carto",
+                "--dataset",
+                "usgs.3dep-s1m",
+                flag,
+                "job123",
+            ])
+            .unwrap();
+        }
+        assert!(transfer_failure_context("usgs.3dep-1m", "id").contains("project, zone"));
+        assert!(transfer_failure_context("fixture.places", "id").contains("--plan"));
+    }
 
     #[test]
     fn saved_plan_rejects_even_explicit_area_defaults() {

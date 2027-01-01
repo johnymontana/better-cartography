@@ -330,12 +330,14 @@ struct ProposalRoutingTests {
         #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Style the layer named \"Which depths are measured?\"")))
     }
 
-    @Test func namedSurveyRequiresConfirmedMapExtentBeforeDiscovery() throws {
+    @Test(arguments: ["Get 1m elevation near Boulder", "Get S1M near Miami"])
+    func namedSurveyRequiresConfirmedMapExtentBeforeDiscovery(goal: String) throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
-        let request = RoutingRequest(text: "Get 1m elevation near Boulder")
+        let request = RoutingRequest(text: goal)
         _ = bridge.nextTurnTools(phase: .documentData, request: request)
         let query = try #require(bridge.router.ranking.catalog.manifest.row(id: "catalog.elevation_products.query"))
-        let args = #"{"dataset_id":"usgs.3dep-1m","area":"map_extent"}"#
+        let dataset = goal.contains("S1M") ? "usgs.3dep-s1m" : "usgs.3dep-1m"
+        let args = #"{"dataset_id":"\#(dataset)","area":"map_extent"}"#
         guard case .denied(let code, _, _)? = bridge.turn.collaborationRefusal(row: query, argumentsJSON: args) else {
             Issue.record("Unconfirmed place was sent for survey discovery"); return
         }
@@ -346,9 +348,25 @@ struct ProposalRoutingTests {
     }
 
     @Test func metreSurveyRequestsOfferApprovedDiscoveryButNeverAdd() throws {
-        for goal in ["Get one-metre bare earth for this site", "Get 3DEP project 1m for this map"] {
+        for goal in ["Get one-metre bare earth for this site", "Get 3DEP project 1m for this map",
+                     "Where is this grid backed by surveyed one-metre detail?", "Get S1M for this site"] {
             let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
             let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+            if goal == "Where is this grid backed by surveyed one-metre detail?" {
+                #expect(bridge.turn.sourceInspection == .seamless)
+                #expect(bridge.skillHint.contains("selected_s1m_only true"))
+                #expect(names == ControlToolName.all + ["host_selection_get", "catalog_source_describe"])
+                let manifest = bridge.router.ranking.catalog.manifest
+                for id in ["catalog.elevation_products.query", "catalog.proposal.get", "catalog.acquisition.run"] {
+                    let row = try #require(manifest.row(id: id))
+                    #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}") != nil)
+                }
+                let source = try #require(manifest.row(id: "catalog.source.describe"))
+                #expect(bridge.turn.collaborationRefusal(row: source, argumentsJSON: "{}") != nil)
+                let selected = #"{"layer_id":"00000000-0000-0000-0000-000000000001","selected_s1m_only":true}"#
+                #expect(bridge.turn.collaborationRefusal(row: source, argumentsJSON: selected) == nil)
+                continue
+            }
             #expect(bridge.turn.requiresCatalogPlan && names.contains("catalog_elevation_products_query"))
             #expect(!names.contains("catalog_terrain_get") && names.contains("catalog_proposal_get"))
             #expect(!names.contains("catalog_acquisition_run") && names.count <= PhaseRouter.maximumTools)
@@ -358,7 +376,8 @@ struct ProposalRoutingTests {
             #expect(bridge.turn.collaborationRefusal(row: query, argumentsJSON: "{}") == nil)
             #expect(bridge.turn.collaborationRefusal(row: add, argumentsJSON: "{}") != nil)
         }
-        for goal in ["Get trails for \"one-metre bare earth\"", "Get 1 m elevation transfer status"] {
+        for goal in ["Get trails for \"one-metre bare earth\"", "Get 1 m elevation transfer status",
+                     "Can I resume the paused S1M download?"] {
             let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
             let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
             #expect(!names.contains("catalog_elevation_products_query"))
@@ -370,11 +389,22 @@ struct ProposalRoutingTests {
         let reply = OutcomeRepresentation(operationID: "catalog.elevation_products.query",
             toolName: "catalog_elevation_products_query", outcome: .success(revision: 0, result: result, summary: ""))
         #expect(reply.delivery.status == .complete)
+        let footprints: JSONValue = .object([
+            "dataset_id": .string("usgs.3dep-s1m"),
+            "seamless_evidence": .array([.string("lidar blend backfill unknown")]),
+            "selection": .string(String(repeating: "private", count: 4000)),
+        ])
+        let compact = OutcomeRepresentation(operationID: "catalog.elevation_products.query",
+            toolName: "catalog_elevation_products_query", outcome: .success(revision: 0, result: footprints, summary: ""))
+        #expect(compact.delivery.status == .complete)
+        #expect(compact.text.contains("lidar blend backfill unknown") && !compact.text.contains("private"))
         #expect(reply.text.contains("D23") && reply.text.contains("B20") && !reply.text.contains("candidates"))
     }
 
     @Test func savedAndPausedSurveysStayOffline() throws {
         for (goal, tool) in [
+            ("Find my saved S1M", "catalog_library_query"),
+            ("Find my paused S1M", "catalog_transfer_get"),
             ("Find my saved 1m DEM", "catalog_library_query"),
             ("Get my saved one-metre bare earth dataset", "catalog_library_query"),
             ("Get a paused 1 m survey", "catalog_transfer_get"),
@@ -612,6 +642,7 @@ struct ProposalRoutingTests {
 
 extension ProposalRoutingTests {
     @Test(arguments: ["Can I print or redistribute this layer?",
+                      "What licence applies to the selected S1M layer?",
                       "Can I print the selected GEBCO source types layer?",
                       "What licence applies to my selected GNIS lookouts?",
                       "Get print rights for my selected Copernicus terrain layer"])
@@ -620,7 +651,7 @@ extension ProposalRoutingTests {
         let request = RoutingRequest(text: goal)
         bridge.turn.requireRoute(forGoal: request, ranking: bridge.router.ranking)
         bridge.requestInitialSkill(for: goal)
-        #expect(bridge.turn.requiresCatalogRights && !bridge.turn.requiresCatalogPlan && !bridge.turn.requiresProposal)
+        #expect(bridge.turn.sourceInspection == .rights && !bridge.turn.requiresCatalogPlan && !bridge.turn.requiresProposal)
         #expect(bridge.skillState?.pendingID == "catalog-plans")
         bridge.skillState?.completeBoundary()
         let names = bridge.nextTurnTools(phase: .output, request: request).map(\.name)
@@ -641,6 +672,22 @@ extension ProposalRoutingTests {
         #expect(bridge.turn.collaborationRefusal(row: source, argumentsJSON: selected) == nil)
     }
 
+    @Test func selectedSeamlessGridIgnoresDiscoveryPlaybooks() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: SkillTestFixtures.library())
+        let goal = "Where is this grid backed by surveyed one-metre detail?"
+        let request = RoutingRequest(text: goal)
+        bridge.turn.requireRoute(forGoal: request, ranking: bridge.router.ranking)
+        bridge.requestInitialSkill(for: goal)
+        #expect(bridge.skillState?.pendingID == nil)
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls,
+                                       turn: bridge.turn, skillState: bridge.skillState)
+        _ = switcher.switchPhase(to: "terrain", reason: "read skill catalog-plans")
+        let names = ControlToolName.all + ["host_selection_get", "catalog_source_describe"]
+        #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
+        #expect(bridge.nextTurnTools(phase: .terrain, request: request).map(\.name) == names)
+        #expect(bridge.skillState?.pendingID == nil)
+    }
+
     @Test func quotedRightsAndPhaseSwitchTextCannotChangeTheTrustedRoute() throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         let goal = RoutingRequest(text: "Rename the selected layer to 'Print rights'")
@@ -648,6 +695,6 @@ extension ProposalRoutingTests {
         let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn)
         _ = switcher.switchPhase(to: "document_data", reason: "Can I print this layer?")
         _ = bridge.nextTurnTools(phase: .documentData, request: goal)
-        #expect(!bridge.turn.requiresCatalogRights)
+        #expect(bridge.turn.sourceInspection == nil)
     }
 }
