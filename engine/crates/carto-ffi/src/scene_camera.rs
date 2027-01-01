@@ -89,16 +89,11 @@ impl SceneSurfaceRead {
     pub fn project_scene_view(
         &self,
         pose: crate::SavedViewPose,
-        detail: Option<Arc<SceneSurfaceRead>>,
         control: Arc<TerrainOperationControl>,
     ) -> Result<Arc<ScenePreviewRead>, EngineError> {
-        let pose = PreviewPose::View(pose.into());
-        let frame = match detail {
-            Some(patch) => self
-                .grid
-                .preview_refined(&patch.grid, pose, &control.control)?,
-            None => self.grid.preview(pose, &control.control)?,
-        };
+        let frame = self
+            .grid
+            .preview(PreviewPose::View(pose.into()), &control.control)?;
         Ok(Arc::new(ScenePreviewRead { frame }))
     }
     pub fn project_camera(

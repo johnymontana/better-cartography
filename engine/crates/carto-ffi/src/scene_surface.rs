@@ -45,18 +45,6 @@ pub struct SceneSample {
 
 #[uniffi::export]
 impl SceneSurfaceRead {
-    /// A retained grid must not enter a later edit or a reopened copy of the
-    /// project, even when the copy has the same scene ID and revision.
-    pub fn matches_document(
-        &self,
-        owner: Arc<crate::DocumentLifecycleControl>,
-        revision: u64,
-    ) -> bool {
-        !owner.is_closed()
-            && self.grid.incarnation_id == owner.control.incarnation_id()
-            && self.grid.revision == revision
-    }
-
     pub fn coverage(&self, tint: bool) -> SceneCoverage {
         let s = &self.grid;
         let mut rgba = s.rgba.clone();

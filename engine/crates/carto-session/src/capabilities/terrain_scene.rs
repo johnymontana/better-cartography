@@ -63,7 +63,7 @@ pub(super) const ROWS: &[Capability] = &[
             REVISION,
         ],
         result: ValueType::Object {
-            doc: "Job ID, camera in metres and degrees, optional original-metre terrain hit, triangle count, sample spacing and optional focus_spacing_m for a finer patch in metres, render time in microseconds, reserved bytes, backend and fallback warning. Replays return the original job record.",
+            doc: "Job ID, camera in metres and degrees, optional original-metre terrain hit, triangle count, sample spacing in metres, render time in microseconds, reserved bytes, backend and fallback warning. Replays return the original job record.",
         },
         availability: Availability::Implemented,
         effect: Effect::Inspect,
@@ -134,7 +134,6 @@ pub(super) const ROWS: &[Capability] = &[
             ffi: &[
                 "Engine.read_scene_surface",
                 "SceneSurfaceRead.scene_id",
-                "SceneSurfaceRead.matches_document",
                 "SceneSurfaceRead.coverage",
                 "SceneSurfaceRead.appearance_textures",
                 "SceneSurfaceRead.sample",

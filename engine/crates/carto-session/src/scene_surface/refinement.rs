@@ -1,92 +1,13 @@
-//! A settled view reads at most one native lattice in addition to the overview.
-//! Replace the entire view only when its footprint is known. In a close oblique
-//! view the target selects a patch, never a bound on visible elevations.
+//! A settled view can replace its overview with one verified fine lattice.
+//! No independently projected tiles, transition triangles or interpolated
+//! elevations. The two-cell halo includes all triangles incident to each
+//! visible vertex so normals and tint agree when a window moves.
 use super::{
     LIMIT, SceneSurface, SceneWindow,
     preview::{PREVIEW_HEIGHT, PREVIEW_WIDTH, PreviewPose},
 };
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub(super) enum Refinement {
-    Whole(SceneWindow),
-    Focus {
-        window: SceneWindow,
-        start: [u32; 2],
-    },
-}
-
-impl Refinement {
-    fn window(self) -> SceneWindow {
-        match self {
-            Self::Whole(window) | Self::Focus { window, .. } => window,
-        }
-    }
-}
-
-pub(super) fn plan(
-    pose: PreviewPose,
-    overview: SceneWindow,
-    stride: u32,
-    center: [f64; 2],
-    resolution: f64,
-) -> Option<Refinement> {
-    if let Some(window) = detail_window(pose, overview, stride, center, resolution) {
-        return Some(Refinement::Whole(window));
-    }
-    let camera = match pose {
-        PreviewPose::Custom(camera) => camera,
-        PreviewPose::View(view) => {
-            if let Some(b) = view.crop
-                && (!b.is_valid()
-                    || !(b.min_x..=b.max_x).contains(&view.camera.target_e_m)
-                    || !(b.min_y..=b.max_y).contains(&view.camera.target_n_m))
-            {
-                return None;
-            }
-            view.camera
-        }
-        _ => return None,
-    };
-    camera.validate().ok()?;
-    if stride <= 1 || camera.depression_deg == 90. || !resolution.is_finite() || resolution <= 0. {
-        return None;
-    }
-    // Reserve a coarse cell on either side for the shared edge transition.
-    // Refine only once the focus can cover a substantial part of the film.
-    let capacity = (LIMIT - 1) / stride;
-    if capacity < 3 || camera.width_m > 2. * f64::from((capacity - 2) * stride) * resolution {
-        return None;
-    }
-    let axis = |distance: f64, count: u32, offset: u32| {
-        let last = count.checked_sub(1)?;
-        let span = capacity.min(last);
-        let target = distance / (resolution * f64::from(stride));
-        if span < 3 || !(0.0..=f64::from(last)).contains(&target) {
-            return None;
-        }
-        // Snap small pans to the same read. Always start and end on overview
-        // samples, including when the scene crop starts at a nonzero phase.
-        let block = f64::from((32 / stride).max(1));
-        let start = (((target - f64::from(span) * 0.5) / block).round() * block)
-            .clamp(0., f64::from(last - span)) as u32;
-        let first = offset.checked_add(start.checked_mul(stride)?)?;
-        first.checked_add(span * stride)?;
-        Some((first, span * stride + 1, start))
-    };
-    let (x, width, col) = axis(camera.target_e_m - center[0], overview.width, overview.x)?;
-    let (y, height, row) = axis(center[1] - camera.target_n_m, overview.height, overview.y)?;
-    Some(Refinement::Focus {
-        window: SceneWindow {
-            x,
-            y,
-            width,
-            height,
-        },
-        start: [col, row],
-    })
-}
-
-fn detail_window(
+pub(super) fn detail_window(
     pose: PreviewPose,
     overview: SceneWindow,
     stride: u32,
@@ -158,11 +79,7 @@ fn detail_window(
 
 impl SceneSurface {
     pub fn refinement_window(&self, pose: PreviewPose) -> Option<SceneWindow> {
-        self.refinement_plan(pose).map(Refinement::window)
-    }
-
-    pub(super) fn refinement_plan(&self, pose: PreviewPose) -> Option<Refinement> {
-        plan(
+        detail_window(
             pose,
             SceneWindow {
                 x: self.x,
@@ -174,40 +91,6 @@ impl SceneSurface {
             [self.easting_m, self.northing_m],
             self.resolution_m,
         )
-    }
-
-    pub(super) fn checked_refinement(
-        &self,
-        detail: &Self,
-        pose: PreviewPose,
-    ) -> Result<Refinement, crate::SessionError> {
-        let stale = || {
-            crate::terrain_source::problem(
-                "/window",
-                "source_changed",
-                "The detail belongs to a different view or terrain read. Refresh the scene.",
-            )
-        };
-        let plan = self.refinement_plan(pose).ok_or_else(stale)?;
-        let window = plan.window();
-        // Mask fingerprints include the sampling grid, so compare the
-        // logical data epoch rather than hashes across different resolutions.
-        if self.incarnation_id != detail.incarnation_id
-            || self.scene_id != detail.scene_id
-            || self.revision != detail.revision
-            || self.generation != detail.generation
-            || self.data != detail.data
-            || self.grid_crs != detail.grid_crs
-            || self.datum != detail.datum
-            || self.resolution_m != detail.resolution_m
-            || self.textures.is_some() != detail.textures.is_some()
-            || detail.stride != 1
-            || (detail.x, detail.y, detail.width, detail.height)
-                != (window.x, window.y, window.width, window.height)
-        {
-            return Err(stale());
-        }
-        Ok(plan)
     }
 }
 
@@ -239,7 +122,7 @@ mod tests {
     use super::*;
     use carto_render::scene_mesh::SceneCamera;
     #[test]
-    fn only_a_known_footprint_can_replace_the_whole_overview() {
+    fn rotating_swaps_bounds_and_uncertainty_keeps_the_overview() {
         let camera = SceneCamera {
             target_e_m: 1512.,
             target_n_m: 3488.,
@@ -300,61 +183,5 @@ mod tests {
             }),
             None
         );
-    }
-
-    #[test]
-    fn oblique_focus_is_bounded_aligned_and_stable_under_small_pans() {
-        let overview = SceneWindow {
-            x: 5,
-            y: 11,
-            width: 173,
-            height: 127,
-        };
-        let camera = SceneCamera {
-            target_e_m: 1516.,
-            target_n_m: 3622.,
-            target_h_m: 100.,
-            heading_deg: 40.,
-            depression_deg: 25.,
-            width_m: 200.,
-            pivot_m: 0.,
-            exaggeration: 2.,
-        };
-        let choose = |pose, stride| plan(pose, overview, stride, [1000., 4000.], 1.);
-        let selected = choose(PreviewPose::Custom(camera), 6);
-        let Some(Refinement::Focus { window, start }) = selected else {
-            panic!("Expected an aligned patch");
-        };
-        assert_eq!(window.width, 253);
-        assert_eq!(window.height, 253);
-        assert_eq!(window.x, overview.x + start[0] * 6);
-        assert_eq!(window.y, overview.y + start[1] * 6);
-        assert_eq!(
-            choose(
-                PreviewPose::Custom(SceneCamera {
-                    target_e_m: 1517.,
-                    ..camera
-                }),
-                6
-            ),
-            selected
-        );
-        assert_eq!(choose(PreviewPose::Custom(camera), 86), None);
-        assert_eq!(
-            choose(
-                PreviewPose::Custom(SceneCamera {
-                    width_m: 2000.,
-                    ..camera
-                }),
-                6
-            ),
-            None
-        );
-        let clipped = PreviewPose::View(carto_core::scene_view::ScenePose {
-            camera,
-            crop: Some(carto_core::Bbox::new(1500., 3600., 1560., 3650.)),
-            show_colors: true,
-        });
-        assert!(matches!(choose(clipped, 6), Some(Refinement::Whole(_))));
     }
 }
