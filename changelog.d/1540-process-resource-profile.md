@@ -1,0 +1,1 @@
+Hosts can configure native caches, terrain budgets, database limits and storage locations before opening a project. Native terrain admission now works without the assistant. Mac defaults stay the same.

@@ -22,6 +22,7 @@ class DeploymentTargetTest(unittest.TestCase):
             "app/iOS/project.yml",
             "app/Packages/CartoEngine/Package.swift",
             "app/Packages/CartoAgent/Package.swift",
+            "app/Packages/CartoResources/Package.swift",
             "deps/triplets/arm64-osx-release.cmake",
         ):
             target = self.root / name
@@ -84,3 +85,10 @@ class DeploymentTargetTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         package.write_text('    platforms: [.macOS("27.0"), .iOS("26.0")],\n')
         self.assertNotEqual(self.check().returncode, 0)
+
+    def test_resources_requires_both_platforms(self):
+        package = self.root / "app/Packages/CartoResources/Package.swift"
+        for platforms in ('.macOS("27.0")', '.macOS("27.0"), .iOS("26.0")'):
+            with self.subTest(platforms=platforms):
+                package.write_text(f'    platforms: [{platforms}],\n')
+                self.assertNotEqual(self.check().returncode, 0)

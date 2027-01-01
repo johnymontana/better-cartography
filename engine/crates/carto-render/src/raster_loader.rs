@@ -13,7 +13,6 @@ use crate::cache::SceneObserver;
 use crate::scene::{Fragment, Viewport};
 
 const WINDOWS_PER_LAYER: usize = 64;
-const WINDOW_BYTES: usize = 256 * 1024 * 1024;
 type Task = Box<dyn FnOnce() + Send>;
 type Reader = Arc<dyn Fn(&Request) -> Fragment + Send + Sync>;
 
@@ -394,7 +393,9 @@ fn evict(state: &mut State) {
             .layers
             .iter()
             .find_map(|(id, layer)| (layer.windows.len() > WINDOWS_PER_LAYER).then_some(*id));
-        if state.bytes <= WINDOW_BYTES && over_layer.is_none() {
+        if state.bytes <= carto_terrain::process_resources().raster_window_bytes as usize
+            && over_layer.is_none()
+        {
             break;
         }
         let oldest = state
