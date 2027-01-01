@@ -241,18 +241,25 @@ impl Session {
                 ));
             }
         }
-        // A global Overture request is not a request for a generalized
-        // Natural Earth layer. Keep explicit scale and viewpoint checks.
-        let names_overture = goal
-            .split(|c: char| !c.is_alphanumeric())
-            .any(|word| word == carto_catalog::OVERTURE_PROVIDER_ID);
+        // Keep named providers on a world map. Explicit Natural Earth
+        // requests still require scale and viewpoint checks.
+        let names_other_provider = goal.split(|c: char| !c.is_alphanumeric()).any(|word| {
+            matches!(
+                word,
+                carto_catalog::OVERTURE_PROVIDER_ID
+                    | carto_catalog::hydrosheds::PROVIDER
+                    | "hydrolakes"
+                    | "hydrorivers"
+                    | "hydrobasins"
+            )
+        });
         let names_natural_earth = goal.contains("natural earth");
         // A population map needs a boundary and an independently reviewed
         // statistics table. The search tokenizer drops numeric years, so
         // choose the named vintage explicitly before ranking generic hits.
         let census = CensusIntent::parse(&goal)?;
         if let Some(intent) = &census {
-            if names_overture || names_natural_earth {
+            if names_other_provider || names_natural_earth {
                 return Err(invalid(
                     "/text",
                     "conflict",
@@ -325,7 +332,7 @@ impl Session {
         }
         // A Census boundary ratio belongs to the requested vintage, even
         // when the same words could describe Natural Earth print scales.
-        let natural_earth = if census.is_some() || (names_overture && !names_natural_earth) {
+        let natural_earth = if census.is_some() || (names_other_provider && !names_natural_earth) {
             None
         } else {
             self.natural_earth_intent(&goal)?
@@ -372,8 +379,8 @@ impl Session {
         }
         // The area once, before any plan: a view snapshot that is not one
         // lon/lat rectangle is refused here as catalog_plan refuses it.
-        let frozen = match self.freeze_area(request.area.clone())? {
-            Frozen::Area(area) => area,
+        let (frozen, has_footprint) = match self.freeze_area(request.area.clone())? {
+            Frozen::Area(area) => (area, true),
             // An unsupported map extent has a placeholder envelope for
             // blocked plans. It cannot provide footprint evidence.
             Frozen::Unsupported { .. } if request.filters.intersects_area => {
@@ -383,7 +390,7 @@ impl Session {
                     "choose one supported area to filter by footprint",
                 ));
             }
-            Frozen::Unsupported { envelope, .. } => envelope,
+            Frozen::Unsupported { envelope, .. } => (envelope, false),
         };
         let words = proposal_words(&request.text);
         request
@@ -401,19 +408,52 @@ impl Session {
                 ));
             }
         }
-        let hits =
-            self.catalog()
-                .proposal_hits(&words, &request.filters, &frozen, &request.dataset_ids);
+        // A regional suggestion narrows the offline search only. It must
+        // never replace a named source or bypass the user's search filters.
+        let hydro = if has_footprint
+            && request.dataset_ids.is_empty()
+            && request.filters.dataset_ids.is_empty()
+            && request
+                .filters
+                .provider
+                .as_deref()
+                .is_none_or(|p| p == carto_catalog::hydrosheds::PROVIDER)
+            && matches!(
+                request.filters.role,
+                None | Some(carto_catalog::SearchRole::Vector | carto_catalog::SearchRole::Bundled)
+            )
+            && self
+                .catalog()
+                .provider(carto_catalog::hydrosheds::PROVIDER)
+                .is_some()
+            && let Some(ids) =
+                carto_catalog::hydrosheds::watershed_products(&proposal_words(&goal), frozen.bounds)
+                    .map_err(|reason| invalid("/area", "conflict", reason))?
+        {
+            Some(
+                ids.into_iter()
+                    .filter(|id| {
+                        self.catalog()
+                            .describe(id)
+                            .is_some_and(|d| request.filters.matches(d, Some(&frozen)))
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        } else {
+            None
+        };
+        let ids = hydro.as_deref().unwrap_or(&request.dataset_ids);
+        let hits = self
+            .catalog()
+            .proposal_hits(&words, &request.filters, &frozen, ids);
         let chosen: Vec<(String, Vec<carto_catalog::MatchReason>)> =
-            if request.dataset_ids.is_empty() {
+            if hydro.is_none() && ids.is_empty() {
                 choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES)
                     .into_iter()
                     .map(|h| (h.dataset_id.clone(), h.matched.clone()))
                     .collect()
             } else {
-                request
-                    .dataset_ids
-                    .iter()
+                ids.iter()
                     .map(|id| {
                         let matched = hits
                             .iter()
@@ -567,6 +607,7 @@ mod tests {
             "generalized county population map 2026",
             "Get Census county boundaries and Natural Earth roads",
             "Get Census county boundaries and Overture places",
+            "Get Census county boundaries and HydroRIVERS",
         ] {
             assert!(session.catalog_propose(request(text)).is_err());
         }

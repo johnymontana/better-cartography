@@ -4425,6 +4425,83 @@ mod tests {
         assert_eq!(v["outcome"]["layer"]["name"], "Second");
     }
 
+    #[test]
+    fn catalog_cli_hydrosheds_saves_verified_geometry_and_credit_only() {
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let bounds = parse_lonlat_bounds("-110.9,43.6,-110.7,43.8").unwrap();
+        for (product, corrupt) in [("rivers-na", false), ("lakes", false), ("rivers-na", true)] {
+            let dir = tempfile::tempdir().unwrap();
+            let package = dir.path().join("water.bcarto");
+            Session::new("Water").save_package(&package).unwrap();
+            let project = package.join("project.json");
+            let before = std::fs::read(&project).unwrap();
+            let mut session = crate::open_cli_session_in(&package, None).unwrap();
+            let server = FaultServer::start();
+            let mut zip = session.hydro_fixture_for_test(product, &server.base_url());
+            if corrupt {
+                zip[80] ^= 1;
+            }
+            let route = format!("/{product}.zip");
+            server.set_resource(&route, Resource::new(zip, "\"v1\"", "application/zip"));
+            let dataset = format!("hydrosheds.{product}");
+            let location = session.catalog_describe(&dataset).unwrap().source_location;
+            let request = serde_json::from_value(json!({
+                "dataset_id": dataset, "area": {"kind": "typed_bounds", "bounds": bounds},
+                "clip": true, "area_rule": "clip"
+            }))
+            .unwrap();
+            let plan = session.catalog_plan(request).unwrap();
+            assert!(plan.acquirable && server.requests().is_empty());
+            let credit = plan.licence.attribution.clone().unwrap();
+            let output = Arc::new(Mutex::new(Vec::new()));
+            let into = output.clone();
+            let sink: Sink = Arc::new(move |line| into.lock().unwrap().push(line));
+            let result = add_session(session, &package, plan, true, false, sink, (None, None));
+            let requests = server.requests_for(&route);
+            assert!(requests.iter().any(|r| r.method == "GET"));
+            drop(server);
+            let saved = crate::open_cli_session_in(&package, None).unwrap();
+            let output = output.lock().unwrap();
+            if corrupt {
+                let error = format!("{:#}", result.unwrap_err());
+                assert!(error.contains("checksum"), "{error}");
+                assert!(output.is_empty());
+                assert_eq!(std::fs::read(&project).unwrap(), before);
+                assert!(saved.list_layers().is_empty());
+                continue;
+            }
+            result.unwrap();
+            assert_eq!(output.len(), 1);
+            let added: serde_json::Value = serde_json::from_str(&output[0]).unwrap();
+            assert_eq!(added["job"]["state"], "completed");
+            let id = added["outcome"]["layer"]["id"].as_str().unwrap();
+            assert_eq!(saved.list_layers().len(), 1);
+            let schema = saved.describe_layer(id).unwrap();
+            assert_eq!(schema.row_count, 1);
+            assert_eq!(schema.crs, "EPSG:4326");
+            let geometry = schema.geometry_type.as_deref().unwrap();
+            if product == "lakes" {
+                assert_eq!(geometry, "POINT");
+                assert!(credit.contains("Messager"));
+            } else {
+                assert!(matches!(geometry, "LINESTRING" | "MULTILINESTRING"));
+                assert!(credit.contains("Lehner & Grill"));
+            }
+            let source = run_lines(&["source", package.to_str().unwrap(), id, "--json"]);
+            let report: serde_json::Value = serde_json::from_str(&source[0]).unwrap();
+            assert_eq!(report["attribution_text"], credit);
+            let snapshot = &report["snapshot"];
+            assert_eq!(snapshot, &added["outcome"]["snapshot"]);
+            assert_eq!(snapshot["dataset_id"], dataset);
+            assert_eq!(snapshot["delivered_count"], 1);
+            let asset = &snapshot["resolved_assets"][0];
+            assert_eq!(asset["location"], location);
+            assert_eq!(asset["sha256"].as_str().unwrap().len(), 64);
+            let published = asset["published_checksum"].as_str().unwrap();
+            assert!(published.starts_with("sha1:"));
+        }
+    }
+
     /// Natural Earth on loopback (#339): `--natural-earth-base-url` serves
     /// the committed pinned file; the plan says public domain and no
     /// credentials, the job's stages count the measured bytes, the layer is

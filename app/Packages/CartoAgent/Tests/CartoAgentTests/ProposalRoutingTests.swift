@@ -276,7 +276,8 @@ struct ProposalRoutingTests {
                      "Add data: elevation for the selected polygon"] {
             #expect(PhaseRouter.isCatalogDataRequest(.init(text: goal)), "\(goal)")
         }
-        for goal in ["Get roads for the map extent", "Fetch buildings in the visible area", "Get a satellite image of this valley"] {
+        for goal in ["rivers and lakes in this watershed", "Get rivers and lakes in this watershed",
+                     "Get roads for the map extent", "Fetch buildings in the visible area", "Get a satellite image of this valley"] {
             #expect(PhaseRouter.isCatalogDataRequest(.init(text: goal)), "\(goal)")
         }
         for goal in ["Find rivers", "Get the stroke width of the selected layer", "Make this map easier to read",

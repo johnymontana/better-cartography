@@ -651,6 +651,38 @@ struct Journey {
             try await inspectDirectory(sample, model: catalog, window: window)
         }
 
+        do {
+            let prior = sample.engine.revision()
+            let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
+            // Review the real publisher metadata. This test authorizes no downloads.
+            let comparison = try XCTUnwrap(controller.catalogWorkspace?.compare)
+            catalog.chooseArea(.typedBounds(bounds: .init(west: -110.85, south: 43.65, east: -110.70, north: 43.8)))
+            catalog.browse(.hydrosheds)
+            await catalog.settle()
+            catalog.chooseHydro(.na, level: "12")
+            await catalog.settle()
+            XCTAssertEqual(catalog.plan?.datasetId, "hydrosheds.rivers-na")
+            XCTAssertEqual(catalog.visibleHits.map(\.datasetId), catalog.hydroIDs)
+            XCTAssertTrue(catalog.canAdd, catalog.addDisabledReason ?? "HydroRIVERS is not ready")
+            XCTAssertTrue(catalog.canCompareHydro)
+            try await Task.sleep(for: .milliseconds(400))
+            try capture(window, "catalog-hydrosheds")
+            catalog.compareHydro(using: comparison)
+            await comparison.settle()
+            XCTAssertEqual(comparison.comparison?.entries.map(\.datasetId), catalog.hydroIDs)
+            try await wait("HydroSHEDS comparison did not open") { window.attachedSheet?.isVisible == true }
+            try await Task.sleep(for: .milliseconds(400))
+            try capture(XCTUnwrap(window.attachedSheet), "catalog-hydro-compare")
+            comparison.isPresented = false
+            try await wait("HydroSHEDS comparison did not dismiss") { window.attachedSheet == nil }
+            comparison.clear()
+            XCTAssertEqual(sample.engine.revision(), prior)
+            catalog.select(nil)
+            catalog.chooseArea(.mapExtent)
+            catalog.browse(.suggested)
+            await catalog.settle()
+        }
+
         try await inspectConnections(sample, window)
     }
 

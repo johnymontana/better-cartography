@@ -206,6 +206,10 @@ struct CatalogPlanForm: View {
                         Text(notice).font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                if plan.providerId == "hydrosheds", let note = plan.licence.note {
+                    Label(note, systemImage: "doc.text")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if let checked = plan.licence.checkedOn {
                     LabeledContent("Terms reviewed", value: CatalogText.date(checked))
                 }

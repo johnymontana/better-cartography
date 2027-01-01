@@ -517,6 +517,18 @@ impl Database {
     /// render makes of the old table while the file is read is dropped
     /// with the others.
     pub fn import_vector(&self, path: &Path, table: &str) -> Result<ImportSummary, DataError> {
+        self.import_vector_window(path, table, None)
+    }
+
+    /// For a verified single-geometry source, skip rows with disjoint
+    /// envelopes before building its table and R-tree. The caller still
+    /// applies the exact area filter to this superset of candidates.
+    pub fn import_vector_window(
+        &self,
+        path: &Path,
+        table: &str,
+        bounds: Option<Bbox>,
+    ) -> Result<ImportSummary, DataError> {
         crate::vector::guard_kml(path)?;
         check_user_identifier(table)?;
         let t = quote_ident(table);
@@ -537,8 +549,16 @@ impl Database {
         for column in columns {
             check_user_identifier(&column)?;
         }
+        let window = match bounds {
+            Some(b) if b.is_valid() => format!(
+                " WHERE ST_Intersects_Extent(geom, ST_MakeEnvelope({}, {}, {}, {}))",
+                b.min_x, b.min_y, b.max_x, b.max_y
+            ),
+            Some(_) => return Err(DataError::Other("Invalid vector window".into())),
+            None => String::new(),
+        };
         self.execute_batch(&format!(
-            "CREATE OR REPLACE TABLE {t} AS SELECT * FROM {reader}({p});"
+            "CREATE OR REPLACE TABLE {t} AS SELECT * FROM {reader}({p}){window};"
         ))?;
         {
             // After the table is replaced, under the lock copies are made

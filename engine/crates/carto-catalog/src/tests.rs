@@ -105,6 +105,9 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
         } else if d.provider_id == "census" {
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-12-29"));
             assert_eq!(d.licence.status, LicenceStatus::Known);
+        } else if d.provider_id == hydrosheds::PROVIDER {
+            assert_eq!(d.release.verified_on.as_deref(), Some("2026-12-29"));
+            assert_eq!(d.licence.checked_on.as_deref(), Some("2026-12-29"));
         } else if d.provider_id == NATURAL_EARTH_PROVIDER_ID {
             assert!(matches!(
                 d.release.verified_on.as_deref(),
@@ -295,6 +298,8 @@ fn search_explains_matches_and_lists_all_on_empty_text() {
             "usgs.3dep-1as-tetons",
             "usgs.3dep-1m",
             "usgs.3dep-s1m",
+            // HydroLAKES exposes a surface Elevation column on outlet points.
+            "hydrosheds.lakes",
             // The Earth Search imagery (#835) is raster, not elevation.
             "natural-earth.ne_50m_shaded_relief",
             "stac.landsat-c2-l2-4f81f7d4",
@@ -827,7 +832,9 @@ fn every_family_declares_its_stage_table() {
     for d in catalog.descriptors() {
         let expected: &[&str] = match d.provider_id.as_str() {
             "overture" => &overture,
-            "gebco" | "natural-earth" | "gnis" | "ffla" | "census" => &pinned,
+            "gebco" | "natural-earth" | "gnis" | "ffla" | "census" | hydrosheds::PROVIDER => {
+                &pinned
+            }
             "copernicus" | "aws" | "usgs" => &tiles,
             // STAC composites (#347; bundled by #835).
             "stac" => &pinned,
@@ -2961,6 +2968,111 @@ fn census_preflight_names_the_failed_key_without_echoing_untrusted_values() {
     ] {
         assert!(rebased(unsafe_base).is_err());
     }
+}
+
+#[test]
+fn hydro_river_ties_use_the_frozen_area_without_replacing_a_named_region() {
+    let catalog = Catalog::bundled();
+    let tetons = area(-110.9, 43.6, -110.7, 43.8);
+    let africa = area(20., -6., 21., -5.);
+    let mut query: SearchRequest = serde_json::from_value(json!({
+        "text": "rivers", "area": {"kind":"map_extent"}
+    }))
+    .unwrap();
+    let first = |query: &SearchRequest, area: &Area| {
+        catalog.search(query, Some(area)).unwrap().hits.remove(0)
+    };
+    assert_eq!(first(&query, &tetons).dataset_id, "hydrosheds.rivers-na");
+    let hits = catalog.proposal_hits(&proposal_words("Get rivers"), &query.filters, &tetons, &[]);
+    assert_eq!(hits[0].dataset_id, "hydrosheds.rivers-na");
+    // Africa has an archive but no publisher checksum. A generic request
+    // can use the global Natural Earth layer instead.
+    assert!(
+        first(&query, &africa)
+            .dataset_id
+            .starts_with("natural-earth.")
+    );
+    query.text = "HydroRIVERS Africa".into();
+    let named = first(&query, &tetons);
+    assert_eq!(named.dataset_id, "hydrosheds.rivers-af");
+    assert_eq!(named.listing, ListingStatus::Blocked);
+    assert_eq!(named.coverage_match, CoverageMatch::Outside);
+}
+
+#[test]
+fn hydro_products_have_independent_coverage_identity_and_print_credit() {
+    let c = Catalog::bundled();
+    let selected = area(-110.9, 43.6, -110.7, 43.8);
+    let a = hydrosheds::archives();
+    assert_eq!(a.len(), 28);
+    for (product, archive) in a {
+        let d = c.describe(&format!("hydrosheds.{product}")).unwrap();
+        assert!(d.elevation.is_none());
+        assert!(archive.expanded < 450 * 1024 * 1024);
+        assert!(archive.bytes <= crate::transfer::DEFAULT_TRANSFER_CAP);
+        assert_eq!(d.network.destination_host, "data.hydrosheds.org");
+        assert!(d.licence.attribution.as_ref().unwrap().contains("doi:"));
+        assert_eq!(d.edition_rights().printing, UseDecision::Conditional);
+        assert_eq!(d.edition_rights().redistribution, UseDecision::Conditional);
+        assert_eq!(archive.sha1.is_none(), d.unavailable.is_some());
+        assert!(!archive.verify(&b"substituted file"[..], || false));
+        assert!(serde_json::to_vec(d).unwrap().len() < 8192);
+    }
+    for (product, key, bytes) in [
+        ("rivers-na", "HYRIV_ID", 66_335_898),
+        ("basins-na-06", "HYBAS_ID", 11_716_414),
+        ("basins-na-12", "HYBAS_ID", 65_261_324),
+        ("lakes", "Hylak_id", 78_725_399),
+    ] {
+        let id = format!("hydrosheds.{product}");
+        let d = c.describe(&id).unwrap();
+        let p = c.plan(&request(&id), selected.clone()).unwrap();
+        assert!(p.acquirable && p.release.pinned);
+        assert_eq!(p.estimates.download_bytes.value, Some(bytes));
+        assert_eq!(p.transfer.unwrap().unit, TransferUnit::FileRange);
+        assert_eq!(d.feature_key.as_ref().unwrap().column, key);
+        assert_eq!(
+            d.licence.name.as_deref() == Some("CC BY 4.0"),
+            product == "lakes"
+        );
+        assert!(p.requested_detail.is_some());
+        assert!(d.summary.contains("unknown"));
+    }
+    assert!(
+        !c.plan(&request("hydrosheds.rivers-gr"), selected)
+            .unwrap()
+            .acquirable
+    );
+    let africa = area(20., -6., 21., -5.);
+    assert!(
+        !c.plan(&request("hydrosheds.rivers-af"), africa)
+            .unwrap()
+            .acquirable
+    );
+    assert!(
+        c.describe("hydrosheds.basins-na-12")
+            .unwrap()
+            .columns
+            .iter()
+            .any(|v| v.name == "PFAF_ID" && v.data_type == "text")
+    );
+}
+
+#[test]
+fn hydrosheds_survives_service_catalog_rebuilds() {
+    let rebuilt = Catalog::from_json(BUNDLED_DESCRIPTORS).unwrap();
+    for product in hydrosheds::archives().keys() {
+        let id = format!("hydrosheds.{product}");
+        assert_eq!(
+            rebuilt.describe(&id).unwrap(),
+            Catalog::bundled().describe(&id).unwrap()
+        );
+    }
+    // Custom bundles do not inherit external providers implicitly.
+    let custom =
+        Catalog::from_json(r#"{"schema_version":1,"cached_on":"2026-12-29","descriptors":[]}"#)
+            .unwrap();
+    assert!(custom.describe("hydrosheds.lakes").is_none());
 }
 
 #[test]

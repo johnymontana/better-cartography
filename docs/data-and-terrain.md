@@ -26,6 +26,53 @@ close a map in the app before you change the same package with the CLI.
   the source (GeoJSON features with integer `id`s). A format's own id column, such as a
   GeoPackage's `fid`, is kept.
 
+### HydroSHEDS vectors
+
+In **Catalog → HydroSHEDS**, select a region and basin level. Set the map area
+to keep and choose **Compare HydroSHEDS Products**. Return to the list, select
+one product and check its size, coverage, destination and licence. Planning is
+offline. **Add to Map** downloads the complete archive for local selection.
+The request reveals the archive name and region. Downloading HydroRIVERS or
+HydroBASINS accepts the [HydroSHEDS v1 licence (Appendix A)](https://data.hydrosheds.org/file/technical-documentation/HydroSHEDS_TechDoc_v1_4.pdf).
+Keep the WWF notice and product citation on derived maps. Do not redistribute
+standalone data.
+
+- [HydroRIVERS](https://www.hydrosheds.org/products/hydrorivers) v1.0 covers
+  reaches with catchments of at least 10 km² or mean flow of at least 0.1 m³/s.
+  Smaller streams may be absent. Keep `HYRIV_ID`, original orders and flow for
+  analysis. The display column `river_style_role` groups `ORD_FLOW` ranks
+  1–4 as large, 5–6 as medium and 7–10 as small.
+- [HydroBASINS](https://www.hydrosheds.org/products/hydrobasins) v1c offers
+  standard levels 06 and 12 without lake splits. Each polygon keeps its
+  `HYBAS_ID`, basin level and text `PFAF_ID`. Both river and basin products use
+  a 15 arc-second drainage grid with coarser source data north of 60°N.
+- [HydroLAKES](https://www.hydrosheds.org/products/hydrolakes) v1.0 provides
+  global pour points for lakes and reservoirs of at least 10 ha. A lake is
+  selected by its outlet. Shoreline geometry is unavailable. Credit Messager
+  et al. (2016) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+  and indicate changes. Each `Hylak_id` retains its source attributes.
+  `depth_basis` identifies reported or modelled volume. Average depth in metres
+  is derived from volume and area. Never use it as a sounding or for navigation.
+
+Coverage boxes are approximate. Add requires a pinned archive and checks the
+publisher checksum before opening it. The receipt records the observed SHA-256.
+All three products are EPSG:4326 vectors. The collection supplies no terrain or
+other rasters. Clipping retains original measurements and `NEXT_DOWN`.
+For rivers and basins, `downstream_link` identifies downstream IDs inside or
+outside the retained set, or a terminal reach or basin. Networks are never
+repaired. Cross-product compatibility is unknown. Keep different releases
+separate and defer HydroATLAS joins.
+
+To inspect the same offline plan for a saved map, run
+
+```sh
+carto catalog plan map.bcarto hydrosheds.rivers-na --area typed-bounds \
+  --bounds=-110.85,43.65,-110.70,43.8 --area-rule clip --json > water.json
+```
+
+Review `water.json` and the licence. To authorize the download and add the
+layer, run `carto catalog add map.bcarto --plan water.json`.
+
 ## Natural Earth
 
 Open **Catalog → Natural Earth → Compare scales**. Choose a theme and

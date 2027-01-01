@@ -9,6 +9,7 @@ enum CatalogCollection: Hashable, Sendable {
     case overture(product: String)
     case census
     case naturalEarth
+    case hydrosheds
     case elevation
     /// STAC imagery (#347): the bundled Earth Search collections (#835) and
     /// any STAC collection described in this window.
@@ -25,6 +26,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .overture(let product): "Overture · \(product.replacingOccurrences(of: "_", with: " ").capitalized)"
         case .census: "US Census"
         case .naturalEarth: "Natural Earth"
+        case .hydrosheds: "HydroSHEDS"
         case .elevation: "Elevation"
         case .imagery: "Imagery"
         case .mySources: "My Sources"
@@ -41,6 +43,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .overture(let product): result.datasetIds = ["overture.\(product)"]
         case .census: result.provider = "census"
         case .naturalEarth: result.role = "natural_earth"
+        case .hydrosheds: result.provider = result.provider ?? "hydrosheds"
         case .elevation: result.role = "elevation"
         case .imagery: result.role = "imagery"
         case .services: result.role = "services"
@@ -56,6 +59,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .overture(let product): hit.datasetId == "overture.\(product)"
         case .census: hit.datasetId.hasPrefix("census.")
         case .naturalEarth: hit.datasetId.hasPrefix("natural-earth.")
+        case .hydrosheds: hit.datasetId.hasPrefix("hydrosheds.")
         // STAC imagery (#347) is raster too, but it is not elevation.
         case .elevation: hit.geometry.isRaster && !Self.naturalEarth.contains(hit) && !CatalogStac.isStac(hit.datasetId) && !Self.services.contains(hit)
         case .imagery: CatalogStac.isStac(hit.datasetId)
@@ -159,7 +163,14 @@ final class CatalogSearchModel {
     var query = ""
     /// Extra words from the category chip, appended to the search text.
     var categoryWords = ""
-    var collection: CatalogCollection = .suggested
+    var collection: CatalogCollection = .suggested {
+        didSet {
+            if collection == .hydrosheds, oldValue != collection,
+               !(oldValue == .projectFolder && beforeProjectFolder == collection) { select(nil) }
+        }
+    }
+    var hydroRegion: CatalogHydroRegion?
+    var hydroLevel = "06"
     var manualCollection = false
     var filters = CatalogSearchFilters()
     private(set) var isSearching = false
@@ -329,7 +340,13 @@ final class CatalogSearchModel {
     // MARK: Derived presentation
 
     /// The page's hits in the chosen collection, in the engine's order.
-    var visibleHits: [CatalogSearchHit] { showingLocalCollection || comparingCensus ? [] : page?.hits ?? [] }
+    var visibleHits: [CatalogSearchHit] {
+        guard !showingLocalCollection, !comparingCensus else { return [] }
+        let hits = page?.hits ?? []
+        guard collection == .hydrosheds else { return hits }
+        guard loadedRequest == searchRequest else { return [] }
+        return hydroIDs.compactMap { id in hits.first { $0.datasetId == id } }
+    }
 
     private var showingLocalCollection: Bool { collection == .mySources || collection == .projectFolder || collection == .placeNames }
 
@@ -456,7 +473,7 @@ final class CatalogSearchModel {
         if chip.editable { interpretationState.userEdited = true }
         switch chip.kind {
         case .data:
-            let all: [CatalogCollection] = [.suggested, .census, .naturalEarth, .elevation, .imagery, .mySources, .placeNames, .projectFolder, .services]
+            let all: [CatalogCollection] = [.suggested, .census, .naturalEarth, .hydrosheds, .elevation, .imagery, .mySources, .placeNames, .projectFolder, .services]
                 + overtureProducts.map { .overture(product: $0.product) }
             let match = all.first { $0.title.localizedCaseInsensitiveCompare(value) == .orderedSame }
             if value.isEmpty { chooseCollection(.suggested) } else if let match { chooseCollection(match) }
@@ -471,6 +488,11 @@ final class CatalogSearchModel {
             }
         case .release: break
         }
+    }
+
+    private var hydroSelectionHidden: Bool {
+        collection == .hydrosheds && selectedDatasetId != nil
+            && !visibleHits.contains { $0.datasetId == selectedDatasetId }
     }
 
     private var requiresSurveyChoice: Bool {
@@ -522,7 +544,7 @@ final class CatalogSearchModel {
         if comparingCensus, censusReview?.choices.contains(where: { $0.datasetId == selectedDatasetId }) != true {
             return false
         }
-        guard earthReviewReason == nil, !requiresSurveyChoice else { return false }
+        guard earthReviewReason == nil, !requiresSurveyChoice, !hydroSelectionHidden else { return false }
         guard collection != .projectFolder, !document.isLocked, !needsProductReview,
               let plan, plan.datasetId == selectedDatasetId, planJSON != nil,
               planError == nil, !isPlanning, plan.acquirable, plan.blockers.isEmpty else { return false }
@@ -538,6 +560,7 @@ final class CatalogSearchModel {
         if let earthReviewReason { return earthReviewReason }
         if let planError { return planError }
         if needsProductReview { return "Find products and resolve conflicts before adding this release." }
+        if hydroSelectionHidden { return "Choose a HydroSHEDS product that matches the current region and filters." }
         if requiresSurveyChoice {
             return selectedDatasetId == CatalogSeamlessTile.dataset
                 ? "Show source footprints to check S1M coverage for this area."
@@ -602,6 +625,20 @@ final class CatalogSearchModel {
                   self.selectSequence == selection, self.searchError == nil,
                   let first = self.visibleHits.first else { return }
             self.select(first.datasetId)
+        }
+    }
+
+    func chooseHydro(_ region: CatalogHydroRegion?, level: String) {
+        guard collection == .hydrosheds else { return }
+        let family = selectedDatasetId?.split(separator: "-").first
+        hydroRegion = region
+        hydroLevel = level
+        select(nil)
+        let selection = selectSequence
+        startSearch { [weak self] in
+            guard let self, self.collection == .hydrosheds, self.selectSequence == selection else { return }
+            let matches = self.visibleHits.map(\.datasetId)
+            self.select(matches.first { $0.split(separator: "-").first == family } ?? matches.first)
         }
     }
 
@@ -676,7 +713,8 @@ final class CatalogSearchModel {
 
     /// Append in place. Existing row IDs, selection and the scroll anchor survive.
     var canLoadNextPage: Bool {
-        !showingLocalCollection && !comparingCensus && !isSearching && page?.nextCursor != nil && loadedRequest == searchRequest
+        !showingLocalCollection && !comparingCensus && collection != .hydrosheds && !isSearching && page?.nextCursor != nil
+            && loadedRequest == searchRequest
             && loadedRevision == UInt64(clamping: document.state.revision)
     }
 
@@ -688,9 +726,16 @@ final class CatalogSearchModel {
     private var searchRequest: CatalogSearchRequest {
         let words = [searchText, categoryWords].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }.joined(separator: " ")
+        var effective = collection.applying(to: filters)
+        var limit = pageSize
+        if collection == .hydrosheds, let region = hydroRegion {
+            // Filter before paging. The three family rows form one comparison.
+            effective.datasetIds = region.ids(level: hydroLevel)
+            limit = max(limit, UInt32(effective.datasetIds.count))
+        }
         // A host proposal may explicitly name candidates that did not match a word.
         return CatalogSearchRequest(text: filters.datasetIds.isEmpty ? words : "", area: areaKind,
-                                    limit: pageSize, filters: collection.applying(to: filters))
+                                    limit: limit, filters: effective)
     }
 
     /// Fill `index` from its own search with no words and no area, once.
@@ -1052,7 +1097,8 @@ final class CatalogSearchModel {
                collection: collection, query: query, category: categoryWords,
                filters: filters, manualCollection: manualCollection,
                terrain: terrainPreferences, earth: earth,
-               overture: overture, census: censusRequest)
+               overture: overture, census: censusRequest,
+               hydroRegion: hydroRegion, hydroLevel: hydroLevel)
     }
 
     struct Review {
@@ -1073,6 +1119,8 @@ final class CatalogSearchModel {
         let earth: CatalogNaturalEarthIntent
         let overture: CatalogOvertureOptions?
         let census: CatalogCensusRequest
+        let hydroRegion: CatalogHydroRegion?
+        let hydroLevel: String
     }
 
     /// Return to the original inputs. A fresh inspection is mandatory, and
@@ -1137,6 +1185,8 @@ final class CatalogSearchModel {
         collection = inputs.collection
         manualCollection = inputs.manualCollection
         filters = inputs.filters
+        hydroRegion = inputs.hydroRegion
+        hydroLevel = inputs.hydroLevel
         terrainPreferences = inputs.terrain
         earth = inputs.earth
         query = inputs.query

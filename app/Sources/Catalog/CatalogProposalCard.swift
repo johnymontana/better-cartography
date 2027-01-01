@@ -90,6 +90,16 @@ struct CatalogProposalCard: View {
                 .font(.caption).fixedSize(horizontal: false, vertical: true)
             Text(Self.licence(c)).font(.caption)
                 .foregroundStyle(c.licenceStatus == .known ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+            if c.datasetId.hasPrefix("hydrosheds.") {
+                Text(c.summary).font(.caption).fixedSize(horizontal: false, vertical: true)
+                if let credit = c.attribution {
+                    DisclosureGroup("Source credit") {
+                        ScrollView {
+                            Text(verbatim: credit).font(.caption2).textSelection(.enabled)
+                        }.frame(maxHeight: 84)
+                    }
+                }
+            }
             if let review = Self.reviewText(c) {
                 ScrollView {
                     Text(verbatim: review).font(.callout)

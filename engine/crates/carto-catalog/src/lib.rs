@@ -32,6 +32,7 @@ mod copernicus;
 mod descriptor;
 pub mod directory;
 pub mod gebco;
+pub mod hydrosheds;
 pub mod lookout;
 pub mod natural_earth;
 mod ogc_imagery;

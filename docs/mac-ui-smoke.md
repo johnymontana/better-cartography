@@ -6,8 +6,11 @@ exact revision to a branch under `codex/mac-ui-smoke/`. Each such push starts on
 Ordinary pull requests, approvals and pushes to main do not trigger it. It is separate
 from the required merge checks and never installs a model.
 
-The standard `xcode-27` runner builds the shipping app sources in Debug with the release
+The standard `xcode-27` runner builds the shipping app sources in Debug with a release-profile
 Rust engine, the verified Tetons sample and one test-only Metal readback hook.
+The smoke build enables a loopback replay of the synthetic HydroRIVERS archive.
+It exercises Add without contacting the publisher or accepting data terms.
+Rebuild with `scripts/build-engine.sh release` for normal app use.
 `app/project-smoke.yml` includes the normal XcodeGen project. The MacSmoke scheme loads
 XCTest inside the running AppKit application. The normal `make app-test` stays hostless.
 
@@ -204,7 +207,7 @@ The hosted workflow checks [the audited PROJ version](../.github/actions/native-
 From the repository root run
 
 ```sh
-scripts/build-engine.sh release
+scripts/build-engine.sh smoke
 python3 scripts/prepare-beta-sample.py --fetch-inputs
 python3 scripts/prepare-beta-sample.py --profile release
 scripts/mac-ui-smoke.sh

@@ -301,7 +301,9 @@ impl Family {
     pub(crate) fn of(provider_id: &str) -> Option<Family> {
         match provider_id {
             "overture" => Some(Family::Overture),
-            "natural-earth" | "gnis" | "ffla" | "census" => Some(Family::PinnedVector),
+            "natural-earth" | "gnis" | "ffla" | "census" | crate::hydrosheds::PROVIDER => {
+                Some(Family::PinnedVector)
+            }
             "copernicus" => Some(Family::Copernicus),
             "gebco" => Some(Family::Gebco),
             "aws" => Some(Family::AwsTerrain),

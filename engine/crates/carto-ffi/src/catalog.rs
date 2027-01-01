@@ -370,6 +370,31 @@ impl Engine {
     }
 }
 
+#[cfg(feature = "mac-smoke")]
+#[uniffi::export]
+impl Engine {
+    /// Replace this smoke engine's catalog with the pinned HydroRIVERS fixture.
+    /// Only the local listener port varies. Planning and Add remain separate.
+    pub fn install_hydro_smoke_river(&self, port: u16) -> Result<(), EngineError> {
+        if port == 0 {
+            return Err(EngineError::Failed("Missing loopback fixture port.".into()));
+        }
+        self.with(|s| {
+            // The test helper assumes an intact bundled descriptor. Check it
+            // under the same lock and refuse a missing or rebound dataset.
+            let id = "hydrosheds.rivers-na";
+            let current = s.catalog_describe(id)?;
+            if Some(&current) != carto_session::Catalog::bundled().describe(id) {
+                return Err(SessionError::Other(
+                    "Expected the bundled North American HydroRIVERS edition.".into(),
+                ));
+            }
+            let _ = s.hydro_fixture_for_test("rivers-na", &format!("http://127.0.0.1:{port}"));
+            Ok(())
+        })
+    }
+}
+
 impl Engine {
     fn spawn_catalog_transfer(
         self: Arc<Self>,
@@ -1506,6 +1531,111 @@ mod tests {
             }
             assert!(std::time::Instant::now() < deadline, "{record:?}");
             std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[cfg(feature = "mac-smoke")]
+    #[test]
+    fn hydro_smoke_installs_only_the_pinned_river_without_network_or_credentials() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let e = Engine::new();
+        let id = "hydrosheds.rivers-na";
+        let revision = e.revision();
+        let mut expected: DatasetDescriptor =
+            serde_json::from_str(&e.catalog_describe(id.into()).unwrap()).unwrap();
+        assert!(e.install_hydro_smoke_river(0).is_err());
+        e.install_hydro_smoke_river(49321).unwrap();
+        assert!(e.install_hydro_smoke_river(49322).is_err());
+        assert!(e.catalog_describe("hydrosheds.lakes".into()).is_err());
+        expected.network.destination_host = "127.0.0.1:49321".into();
+        let actual: DatasetDescriptor =
+            serde_json::from_str(&e.catalog_describe(id.into()).unwrap()).unwrap();
+        assert_eq!(actual, expected);
+        let request = json!({
+            "dataset_id": id, "credential": {"kind":"profile", "profile_id":"smoke"},
+            "area": {"kind":"typed_bounds","bounds":{
+                "west":-110.9,"south":43.6,"east":-110.7,"north":43.8
+            }}
+        });
+        let plan: AcquisitionPlan =
+            serde_json::from_str(&e.catalog_plan(request.to_string()).unwrap()).unwrap();
+        assert!(plan.acquirable && plan.connection_scope.is_none());
+        assert_eq!(plan.credential, carto_session::CredentialRef::None);
+        assert_eq!(plan.destination.destination_host, "127.0.0.1:49321");
+        assert_eq!(e.revision(), revision);
+        assert!(e.job_list().is_empty());
+    }
+
+    #[test]
+    fn ffi_hydrosheds_clips_pinned_products_and_refuses_a_changed_zip() {
+        use crate::jobs::JobState;
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+
+        for (product, damaged) in [("rivers-na", false), ("lakes", false), ("rivers-na", true)] {
+            let server = FaultServer::start();
+            let engine = Engine::new();
+            let mut bytes = engine
+                .with(|s| Ok(s.hydro_fixture_for_test(product, &server.base_url())))
+                .unwrap();
+            if damaged {
+                bytes[80] ^= 1;
+            }
+            server.set_resource(
+                &format!("/{product}.zip"),
+                Resource::new(bytes, "\"v1\"", "application/zip"),
+            );
+            let id = format!("hydrosheds.{product}");
+            let request = json!({
+                "dataset_id":id, "area_rule":"clip", "clip":true,
+                "area":{"kind":"typed_bounds","bounds":{
+                    "west":-110.9,"south":43.6,"east":-110.7,"north":43.8
+                }}
+            });
+            let plan = engine.catalog_plan(request.to_string()).unwrap();
+            let reviewed: AcquisitionPlan = serde_json::from_str(&plan).unwrap();
+            assert!(reviewed.acquirable && server.requests().is_empty());
+            let before = engine.project_json().unwrap();
+            let revision = engine.revision();
+            let job = engine.clone().catalog_acquisition_run(plan, None).unwrap();
+            let record = wait_for(&engine, &job);
+            assert!(!server.requests().is_empty());
+            if damaged {
+                assert_eq!(record.state, JobState::Failed, "{record:?}");
+                assert!(
+                    record
+                        .diagnostic
+                        .as_deref()
+                        .is_some_and(|s| s.contains("checksum")),
+                    "{record:?}"
+                );
+                assert!(engine.list_layers().is_empty());
+                assert_eq!(engine.revision(), revision);
+                assert_eq!(engine.project_json().unwrap(), before);
+                continue;
+            }
+            assert_eq!(record.state, JobState::Completed, "{record:?}");
+            let layers = engine.list_layers();
+            assert_eq!(layers.len(), 1);
+            let layer = &layers[0].id;
+            let source = engine.layer_source(layer.clone()).unwrap().unwrap();
+            let report: carto_session::LayerSourceReport = serde_json::from_str(&source).unwrap();
+            assert_eq!(report.snapshot.dataset_id, id);
+            assert_eq!(report.snapshot.plan_id, reviewed.plan_id);
+            assert_eq!(report.snapshot.release, reviewed.release);
+            assert_eq!(report.snapshot.licence, reviewed.licence);
+            assert_eq!(report.snapshot.delivered_count, Some(1));
+            let filter = match product {
+                "rivers-na" => "HYRIV_ID = 70000001 AND downstream_link = 'external'",
+                "lakes" => "Hylak_id = 1188 AND depth_basis = 'modelled volume'",
+                _ => unreachable!(),
+            };
+            let query = crate::table::TableQuery {
+                offset: 0,
+                limit: 1,
+                sort: None,
+                filter: Some(filter.into()),
+            };
+            assert_eq!(engine.query_table(layer.clone(), query).unwrap().total, 1);
         }
     }
 

@@ -38,6 +38,9 @@ pub struct DescriptorBundle {
     /// Include the compact, edition-specific U.S. Census archive index.
     #[serde(default)]
     pub include_census: bool,
+    /// Include the compact HydroSHEDS regional archive index.
+    #[serde(default)]
+    pub include_hydrosheds: bool,
 }
 
 fn default_limit() -> u32 {
@@ -167,7 +170,7 @@ impl Catalog {
         static BUNDLED: OnceLock<Catalog> = OnceLock::new();
         BUNDLED.get_or_init(|| {
             Catalog::from_json(BUNDLED_DESCRIPTORS)
-                .unwrap_or_else(|e| panic!("assets/descriptors.json: {e}"))
+                .unwrap_or_else(|e| panic!("bundled catalog: {e}"))
         })
     }
 
@@ -195,6 +198,9 @@ impl Catalog {
                     .iter()
                     .map(crate::census::Archive::descriptor),
             );
+        }
+        if bundle.include_hydrosheds {
+            entries.extend(crate::hydrosheds::descriptors());
         }
         for d in entries {
             if !crate::is_dataset_id(&d.id) || d.id != format!("{}.{}", d.provider_id, d.product) {

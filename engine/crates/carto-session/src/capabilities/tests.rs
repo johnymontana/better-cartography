@@ -61,6 +61,10 @@ const EXCLUDED: &[(&str, &str)] = &[
         "#728 exact-origin finish of off-lock ordinary SQL inspection; no model authority",
     ),
     (
+        "Session.hydro_fixture_for_test",
+        "#345 test-support-only pinned HydroSHEDS archives on loopback. Unavailable to clients and models in production.",
+    ),
+    (
         "Session.set_database_query_test_configuration",
         "#728 test-support-only per-Session native execution fixture; absent from production and model authority",
     ),

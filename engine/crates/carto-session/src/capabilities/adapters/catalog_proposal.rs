@@ -119,6 +119,74 @@ mod tests {
     const TEXT: &str = "Get trails and huts for this valley";
 
     #[test]
+    fn hydrosheds_proposal_is_offline_bounded_and_reports_unknown_links() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("Water");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(-110.85, 43.65, -110.70, 43.8))
+            .unwrap();
+        s.take_change_events();
+        let text = "rivers and lakes in this watershed";
+        let proposal = |s: &Session, text: &str| {
+            s.catalog_propose(ProposalRequest {
+                filters: Default::default(),
+                text: text.into(),
+                area: AreaKind::MapExtent,
+                dataset_ids: vec![],
+            })
+        };
+        let p = proposal(&s, text).unwrap();
+        let ids: Vec<_> = p.candidates.iter().map(|c| c.dataset_id.as_str()).collect();
+        assert_eq!(ids, ["hydrosheds.rivers-na", "hydrosheds.lakes"]);
+        assert!(p.candidates.iter().all(|c| c.acquirable
+            && c.summary.contains("unknown")
+            && c.attribution.as_ref().unwrap().contains("doi:")));
+        assert!(p.candidates[0].summary.contains("external"));
+        let encoded = serde_json::to_string(&p).unwrap();
+        assert!(
+            encoded.len() < 8192 && !encoded.contains("/Users/") && !encoded.contains("Bearer")
+        );
+        assert_eq!(rule_for(find(GET).unwrap()), Rule::Allow);
+        assert_inspect_matches(
+            &mut s,
+            GET,
+            json!({"text":text,"area":"map_extent"}),
+            result_json(&p).unwrap(),
+        );
+        let global = proposal(&s, "Get global HydroSHEDS lakes").unwrap();
+        assert!(global.natural_earth.is_none());
+        assert_eq!(global.candidates[0].dataset_id, "hydrosheds.lakes");
+        let trails =
+            proposal(&s, r#"Get trails for the valley named "watershed streams""#).unwrap();
+        assert!(
+            trails
+                .candidates
+                .iter()
+                .any(|c| c.matched.iter().any(|m| m.term == "trails"))
+        );
+        let small = proposal(&s, "Get small streams and ponds").unwrap();
+        assert!(small.candidates[0].summary.contains("0.1 m³/s"));
+        assert!(small.candidates[1].summary.contains("10 ha"));
+        let filtered = |filters| {
+            s.catalog_propose(
+                serde_json::from_value(json!({
+                    "text": text, "area":{"kind":"map_extent"}, "filters":filters
+                }))
+                .unwrap(),
+            )
+            .unwrap()
+        };
+        let lakes = filtered(json!({"dataset_ids": ["hydrosheds.lakes"]}));
+        assert_eq!(lakes.candidates.len(), 1);
+        assert_eq!(lakes.candidates[0].dataset_id, "hydrosheds.lakes");
+        // The two regional matches are supported. A blocked-only filter
+        // must not substitute a blocked archive from another continent.
+        let blocked = filtered(json!({"availability":"blocked"}));
+        assert!(blocked.candidates.is_empty());
+        assert!(s.job_list().is_empty());
+    }
+
+    #[test]
     fn overture_district_proposal_requires_one_current_feature() {
         use super::super::host::tests::context;
         let mut s = Session::new("Selected polygon");

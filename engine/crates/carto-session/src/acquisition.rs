@@ -77,6 +77,7 @@ mod copernicus_tests;
 #[cfg(test)]
 mod credential_tests;
 mod gebco;
+mod hydrosheds;
 mod lookout;
 mod natural_earth;
 mod natural_earth_cache;
@@ -138,6 +139,7 @@ pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "natural-earth",
     "census",
     "gnis",
+    "hydrosheds",
     "copernicus",
     "gebco",
     "aws",
@@ -428,6 +430,7 @@ fn problem(path: &str, code: &str, message: impl Into<String>) -> SessionError {
 fn pending_owner(provider_id: &str, stages: &[Stage]) -> &'static str {
     match provider_id {
         "natural-earth" => "#339",
+        "hydrosheds" => "#345",
         "census" => "#344",
         "gnis" | "ffla" => "#991",
         "overture" => "#340",
@@ -527,6 +530,10 @@ pub(crate) fn planned_delivery(
                 Estimate::known(copernicus::delivered_detail(product).to_owned())
             }
         }
+        carto_catalog::hydrosheds::PROVIDER => match &descriptor.detail {
+            Some(detail) => Estimate::known_with(detail.clone(), descriptor.summary.clone()),
+            None => Estimate::unknown(DELIVERY_MEASURED_DURING_ADD),
+        },
         "overture" => Estimate::known_with(
             overture::OVERTURE_DELIVERED_CLAUSE.to_string(),
             "the bytes read are measured from the parts' footers during the add",
@@ -1679,6 +1686,10 @@ fn write_working_copy(
     cx: &StageContext<'_>,
 ) -> Result<(PreparedVectorImport, SourceSnapshot, Vec<String>), SessionError> {
     vector.set_source(&delivered.file);
+    let hydro = descriptor.provider_id == carto_catalog::hydrosheds::PROVIDER;
+    if hydro && plan.clip {
+        vector.set_source_window(plan.area.bounds.to_bbox());
+    }
     let mut prepared = vector.prepare().map_err(|error| match error {
         SessionError::Cancelled => SessionError::Cancelled,
         SessionError::PrivatePreparation { message, .. } => AcquisitionFailure::Verify {
@@ -1723,6 +1734,9 @@ fn write_working_copy(
     if count == Some(0) {
         return Err(AcquisitionFailure::NoFeatures.into());
     }
+    if hydro {
+        transformations.extend(hydrosheds::annotate(&prepared, descriptor)?);
+    }
     let mut duplicate_ids = delivered.duplicate_ids;
     if let Some(key) = &descriptor.feature_key {
         for id in duplicate_keys(&prepared, &key.column)? {
@@ -1730,6 +1744,12 @@ fn write_working_copy(
                 duplicate_ids.push(id);
             }
         }
+    }
+    if hydro && !duplicate_ids.is_empty() {
+        return Err(AcquisitionFailure::Verify {
+            reason: "Duplicate HydroSHEDS source IDs prevent reliable link classification.".into(),
+        }
+        .into());
     }
     let delivered_area = prepared
         .lonlat_extent()?

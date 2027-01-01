@@ -190,6 +190,10 @@ struct CatalogWorkspaceView: View {
 
     private var results: some View {
         VStack(spacing: 0) {
+            if model.collection == .hydrosheds {
+                CatalogHydroView(model: model, compare: compare)
+                Divider()
+            }
             List(selection: Binding(get: { model.selectedDatasetId }, set: { id in
                 // Refiltering a List can emit nil for a hidden row. Keep the
                 // existing plan visible until an actual choice supersedes it.
@@ -205,6 +209,10 @@ struct CatalogWorkspaceView: View {
                             Label(error, systemImage: "exclamationmark.triangle")
                             Button("Retry Dataset Search") { model.search() }
                         }.selectionDisabled()
+                    } else if model.collection == .hydrosheds, model.hydroRegion == nil {
+                        Label("Select a region to see available editions.", systemImage: "water.waves")
+                            .font(.callout).foregroundStyle(.secondary)
+                            .selectionDisabled()
                     } else if model.page != nil, model.visibleHits.isEmpty {
                         Text("No cached descriptor matches. Try fewer words or another collection.")
                             .font(.callout).foregroundStyle(.secondary)
@@ -213,7 +221,8 @@ struct CatalogWorkspaceView: View {
                     ForEach(model.searchError == nil ? model.visibleHits : []) { hit in
                         CatalogResultRow(hit: hit).tag(hit.datasetId)
                     }
-                    if model.collection != .projectFolder, let page = model.page {
+                    if model.collection != .projectFolder,
+                       model.collection != .hydrosheds || model.hydroRegion != nil, let page = model.page {
                         HStack {
                             Text("\(page.hits.count) of \(page.total)").monospacedDigit()
                                 .help("Exact resolution first, then matched words, imagery support, matching fields, title and dataset ID.")
@@ -345,6 +354,7 @@ private struct CatalogChipView: View {
                 }
                 Text(CatalogCollection.census.title).tag(CatalogCollection.census)
                 Text(CatalogCollection.naturalEarth.title).tag(CatalogCollection.naturalEarth)
+                Text(CatalogCollection.hydrosheds.title).tag(CatalogCollection.hydrosheds)
                 Text(CatalogCollection.elevation.title).tag(CatalogCollection.elevation)
                 Text(CatalogCollection.imagery.title).tag(CatalogCollection.imagery)
                 Text(CatalogCollection.placeNames.title).tag(CatalogCollection.placeNames)
@@ -543,6 +553,7 @@ struct CatalogCollectionsView: View {
                     Label(CatalogCollection.imagery.title, systemImage: "photo.on.rectangle.angled").tag(CatalogCollection.imagery)
                     Label(CatalogCollection.census.title, systemImage: "map").tag(CatalogCollection.census)
                     Label(CatalogCollection.naturalEarth.title, systemImage: "globe.europe.africa").tag(CatalogCollection.naturalEarth)
+                    Label(CatalogCollection.hydrosheds.title, systemImage: "water.waves").tag(CatalogCollection.hydrosheds)
                     if model.hasServices {
                         Label(CatalogCollection.services.title, systemImage: "network").tag(CatalogCollection.services)
                     }

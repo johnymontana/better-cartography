@@ -256,6 +256,11 @@
           "description": "Include the compact, edition-specific U.S. Census archive index.",
           "type": "boolean",
           "default": false
+        },
+        "include_hydrosheds": {
+          "description": "Include the compact HydroSHEDS regional archive index.",
+          "type": "boolean",
+          "default": false
         }
       },
       "additionalProperties": false,

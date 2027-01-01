@@ -16,6 +16,7 @@ pub mod generalization;
 pub mod gml;
 // Bounded, cancellable HTTP GET for data acquisition (#336).
 pub mod http;
+pub mod hydrosheds;
 pub mod join;
 pub mod local;
 // OGC service CRS identifiers, axis order and units (#348).

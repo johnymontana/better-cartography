@@ -89,9 +89,12 @@ def handler(rate: int, key, census=None):
 
         def resolve(self):
             route = self.path.split("?", 1)[0]
-            self.census = census is not None and route == CENSUS_ROUTE
-            if self.census:
-                return census
+            self.archive = route == "/rivers-na.zip" or (census is not None and route == CENSUS_ROUTE)
+            if self.archive:
+                if route == CENSUS_ROUTE:
+                    return census
+                hydro = json.loads((PACK.parent / "hydrosheds/fixtures.json").read_text())
+                return base64.b64decode(hydro["rivers-na"]["zip"], validate=True)
             seamless = (route == S1M_INDEX or route.startswith(S1M_PATH)
                         or (route == PRODUCTS and "S1M" in self.path))
             self.survey = seamless or route == PRODUCTS or route.startswith(PROJECTS)
@@ -131,7 +134,7 @@ def handler(rate: int, key, census=None):
                 return False
             self.send_response(status)
             mime = "application/vnd.apache.parquet" if self.path.endswith(".parquet") else "application/geo+json"
-            if self.census:
+            if self.archive:
                 mime = "application/zip"
             self.send_header("Content-Type", mime)
             self.send_header("ETag", etag)
@@ -163,7 +166,7 @@ def handler(rate: int, key, census=None):
             if not self.headers_for(body, status, start, end):
                 return
             # Throttle the transfer Stop fixture independently of the larger replays.
-            replay = self.census or self.survey or self.path.startswith("/district-v1/")
+            replay = self.archive or self.survey or self.path.startswith("/district-v1/")
             step = 262144 if replay else max(1, rate // 10)
             try:
                 for offset in range(start, end, step):

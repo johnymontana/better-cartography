@@ -242,7 +242,7 @@ struct Ranked<'a> {
     // One bit per query term in each field. No descriptor clones while ranking.
     fields: [u64; FIELDS.len()],
     matched: u64,
-    rank: (bool, u32, bool, u32, bool, bool, bool),
+    rank: (bool, u32, bool, u32, bool, bool, bool, u8),
 }
 
 impl Ranked<'_> {
@@ -352,6 +352,25 @@ impl Catalog {
                     && words
                         .iter()
                         .any(|word| descriptor.title.eq_ignore_ascii_case(word)),
+                // Regional archives often match exactly the same words. Keep
+                // a stronger named match, but don't break a tie by choosing
+                // an unsupported or out-of-area HydroSHEDS archive by ID.
+                if descriptor.provider_id == crate::hydrosheds::PROVIDER
+                    && area.is_some()
+                    && !words.is_empty()
+                {
+                    match coverage(descriptor, area) {
+                        CoverageMatch::Contains
+                            if listing(descriptor) == ListingStatus::Supported =>
+                        {
+                            2
+                        }
+                        CoverageMatch::Contains | CoverageMatch::Partial => 1,
+                        _ => 0,
+                    }
+                } else {
+                    2
+                },
             );
             rows.push(Ranked {
                 descriptor,
@@ -395,7 +414,8 @@ impl Catalog {
     }
 
     /// Sort by exact native resolution, distinct matched terms, imagery
-    /// support, field count, title, exact title and stable dataset ID. The full filtered
+    /// support, field count, title, exact title, regional HydroSHEDS coverage
+    /// and stable dataset ID. The full filtered
     /// result determines both counts and interpretation, independent of page.
     pub fn search(
         &self,
