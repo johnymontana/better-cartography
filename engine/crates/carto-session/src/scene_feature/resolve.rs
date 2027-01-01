@@ -25,12 +25,41 @@ fn invalid(message: impl Into<String>) -> SessionError {
     problem("/key", "type", message.into())
 }
 
+// Keep half of the surface's 16 MiB feature allowance for paths and query
+// scratch. Count every owned source, including repeated uses of one layer.
+// A budget failure must not be mistaken for a missing link during label repair.
+#[derive(Default)]
+pub(super) struct SourceBudget(usize);
+
+impl SourceBudget {
+    fn charge(&mut self, bytes: usize) -> std::io::Result<()> {
+        self.0 = self.0.checked_add(bytes)
+            .filter(|&size| size <= 8 * 1024 * 1024)
+            .ok_or_else(|| std::io::Error::other(
+                "Scene feature metadata exceeds the preview budget. Hide some features or simplify their styles.",
+            ))?;
+        Ok(())
+    }
+}
+
+impl std::io::Write for SourceBudget {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        // Allow for nested coordinates, string storage and signature encoding.
+        self.charge(bytes.len().saturating_mul(4))?;
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 impl Source {
     pub(super) fn capture(
         project: &Project,
         layer: LayerId,
         column: &str,
         key: &str,
+        budget: &mut SourceBudget,
     ) -> Result<Self, SessionError> {
         validate_key(column, key).map_err(invalid)?;
         let l = project.layer(layer).ok_or_else(|| {
@@ -66,11 +95,24 @@ impl Source {
                 "Use the persistent key column for this layer’s edits. Repair row-only overrides in Map before linking a feature.",
             ));
         }
-        let edit = if overrides.key_column.as_deref() == Some(column) {
-            overrides.layer.get(key).cloned().unwrap_or_default()
-        } else {
-            FeatureOverride::default()
-        };
+        let edit = overrides.layer.get(key);
+        // Measure borrowed inputs before cloning even the geometry override.
+        let slots = style
+            .rules
+            .iter()
+            .fold(size_of::<(SceneFeature, Source)>(), |bytes, rule| {
+                bytes
+                    .saturating_add(size_of::<carto_core::Rule>())
+                    .saturating_add(std::mem::size_of_val(rule.symbol.layers.as_slice()))
+            });
+        budget
+            .charge(slots)
+            .map_err(|e| SessionError::Other(e.to_string()))?;
+        serde_json::to_writer(
+            budget,
+            &(table, geometry_column, crs, style, column, key, edit),
+        )
+        .map_err(|e| SessionError::Other(e.to_string()))?;
         Ok(Self {
             layer,
             column: column.to_owned(),
@@ -80,7 +122,7 @@ impl Source {
             crs: crs.to_auth_string(),
             style: style.clone(),
             opacity: l.opacity,
-            edit,
+            edit: edit.cloned().unwrap_or_default(),
         })
     }
 
