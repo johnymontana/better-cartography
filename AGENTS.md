@@ -168,7 +168,9 @@ Cartography Reader (`com.bettercartography.reader`), which opens published maps 
 the engine, and Better Cartography for iPad (`com.bettercartography.ipad`), authoring at Mac
 parity in phases P1 to P4. Start with [`docs/ios-status.md`](docs/ios-status.md) and
 [the index #1500](https://github.com/johnymontana/better-cartography/issues/1500), then pick
-`agent-ready` issues of milestone 22 with satisfied dependencies. The references are
+`agent-ready` issues of milestone 22 with satisfied dependencies. The three tracks use
+`[iOS F nn]` for foundation, `[iOS R nn]` for publish and Reader, and `[iOS P nn]` for iPad
+authoring. The references are
 [ADR 0019](docs/adr/0019-iphone-reader-and-ipad-authoring.md), the [contract](docs/design/ios.md),
 the [published-map format](docs/design/published-map.md) and the
 [roadmap](docs/design/ios-roadmap.md), from which the slices are filed. Sources live under `app/`
