@@ -46,8 +46,6 @@ pub struct PictureKeys {
 
 /// Scenes whose pictures are kept, at most.
 const MAX_SCENES: usize = 4;
-/// Bytes of pictures kept, at most (Skia's estimate).
-const MAX_BYTES: usize = 512 << 20;
 
 /// Everything outside the scene's own viewport is recorded too (the layers
 /// read one view size around it), and drawn under a transform during a
@@ -131,7 +129,7 @@ impl Pictures {
     }
 
     /// Keep the [`MAX_SCENES`] scenes drawn last, and the layer pictures
-    /// drawn since the oldest of them, within [`MAX_BYTES`].
+    /// drawn since the oldest of them, within the host's picture budget.
     fn evict(&mut self) {
         if self.scenes.len() > MAX_SCENES {
             let mut used: Vec<u64> = self.scenes.values().map(|c| c.used).collect();
@@ -143,7 +141,7 @@ impl Pictures {
         let bytes = |c: &Cached| c.picture.approximate_bytes_used();
         let mut total: usize = self.scenes.values().map(bytes).sum::<usize>()
             + self.layers.values().map(bytes).sum::<usize>();
-        while total > MAX_BYTES {
+        while total > carto_terrain::process_resources().picture_cache_bytes as usize {
             // The least recently drawn, layer or scene.
             let layer = self
                 .layers
