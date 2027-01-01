@@ -28,7 +28,9 @@ extension StudioSmokeTests {
             // Check live objects separately from the process allocator's
             // high-water mark. Leave one run-loop turn for window teardown.
             try await Task.sleep(for: .milliseconds(250))
-            row["liveAfterClose"] = Double(visits.allObjects.count)
+            // A snapshot of the weak table temporarily owns every survivor.
+            // Release it before the next visit, even in a long XCTest event.
+            row["liveAfterClose"] = autoreleasepool { Double(visits.allObjects.count) }
             samples.append(row)
             let bytes = try JSONEncoder().encode(samples)
             try bytes.write(to: root.appending(path: "cycles.json"), options: .atomic)
@@ -85,7 +87,7 @@ extension StudioSmokeTests {
         }
         let open = CACurrentMediaTime()
         let terrain = try await BundledSampleLoader.makeDocument()
-        defer { terrain.close() }
+        defer { autoreleasepool { terrain.close() } }
         NSDocumentController.shared.addDocument(terrain)
         autoreleasepool { terrain.makeWindowControllers() }
         let terrainHost = try XCTUnwrap(terrain.windowControllers.first as? MapWindowController)
@@ -162,7 +164,7 @@ extension StudioSmokeTests {
         renderer.capturePresentation = nil
         renderer.captureSettledTexture = nil
         let doc = MapDocument()
-        defer { doc.close() }
+        defer { autoreleasepool { doc.close() } }
         try doc.read(from: file, ofType: type)
         doc.fileType = type
         doc.fileURL = file
@@ -196,6 +198,9 @@ extension StudioSmokeTests {
         result["reviewMs"] = elapsed(begin)
         let first = try XCTUnwrap(proof.displayedDetail?.crop)
         for (index, choice) in ["B", "A", "B", "A"].enumerated() {
+            // Give SwiftUI a frame to finish the previous onChange before
+            // the next input. Measure from the actual selection as before.
+            try await Task.sleep(for: .milliseconds(35))
             let flip = clock.now
             preview.selectedVariant = choice
             try await wait("flip") { proof.candidateVisible(operation, choice) }
