@@ -252,7 +252,7 @@ pub enum Availability {
     /// ([`RESERVED`], no bindings yet) for the M3 issue `owner` that adds
     /// it; `owner` (an issue such as `#326`) owes the agent path.
     PendingAdapter { owner: &'static str },
-    /// Exists only through AppKit (a file picker, a window toggle): reached
+    /// Exists only through the native host (a file picker, a window toggle): reached
     /// through the narrow native-host adapter (#326), never by simulated
     /// clicks, and reported to the user as a host step.
     HostOnly,

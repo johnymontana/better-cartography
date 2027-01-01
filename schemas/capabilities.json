@@ -16751,6 +16751,51 @@
       }
     },
     {
+      "id": "document.package.check",
+      "version": 1,
+      "domain": "document",
+      "kind": "inspect",
+      "summary": "Inspect a local .bcarto package for compatibility and incomplete synchronization without opening it.",
+      "arguments": [
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "The absolute local package directory."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Package status, schema and reader versions, engine version, document identity, revision, database bytes, stamp, unknown keys and missing files."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "file_read"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1569",
+      "tests": [
+        "package_compatibility_matches_session"
+      ],
+      "bindings": {
+        "session": [
+          "Session.package_compatibility"
+        ],
+        "ffi": [
+          "Engine.package_compatibility"
+        ],
+        "cli": [
+          "package check"
+        ],
+        "native": []
+      }
+    },
+    {
       "id": "document.package.open",
       "version": 1,
       "domain": "document",
