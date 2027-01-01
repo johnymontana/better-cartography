@@ -184,7 +184,7 @@ Use the route owner in the menu table to find the corresponding issue. The PR co
 | Catalog with a Natural Earth dataset | Compare scales by theme, boundary policy, ground width and print width. Choose a scale. Add World Pack to Map adds five layers in one group. | CatalogNaturalEarthTests · #1359 |
 | Catalog with Copernicus or Terrarium elevation | Compare Elevation with Limit per Add, Terrarium zoom, Bare earth only and a required vertical reference. Review selects one source. Review both sides of 180° splits a crossing area. A changed plan asks for the area and source to be checked before a new transfer. | Activity, Sources, CatalogTerrainTests, StudioTransferTests · #1353 |
 | Catalog with USGS 3DEP 1 m | Find surveys, then Choose project by footprint and reported period. Cancel stops the search. Data shows the survey and its reported period. | CatalogSearchModelTests · #1354 |
-| Catalog with GEBCO | Choose Ice surface or Sub-ice and Include source types. Use Solent coast · Offline sample adds without network requests and shows as Offline in Activity. On Data, Export Numeric GeoTIFF… needs permitted redistribution. | CatalogJobPresentationTests, CatalogSearchModelTests · #1355 |
+| Catalog with GEBCO | Choose Ice surface or Sub-ice and Include source types. Use Solent coast · Offline sample selects the bundled window. Its plan makes no requests, and its job shows as Offline in Activity. On Data, Export Numeric GeoTIFF… needs permitted redistribution. | CatalogJobPresentationTests, CatalogSearchModelTests · #1355 |
 | Catalog job card and Activity | Stop names a download, an import or a group. An older attempt points to the latest transfer in Activity. Review in Catalog opens network and bundled jobs. | StudioActivityTests, CatalogJobPresentationTests · #1353 #1355 |
 
 **Keys scoped to the current presentation.** The sheet or focused workspace owns these actions while it is visible. Check the enabled state before and after changing focus.
@@ -196,7 +196,7 @@ Use the route owner in the menu table to find the corresponding issue. The PR co
 | ⌥⌘[ and ⌥⌘] | Move to the previous or next Preflight finding. Disable at the respective end. | Preflight · #1433 |
 | ⌥⌘J | Locate a supported finding. In the page editor return to the active finding. | Preflight · #1433 |
 | ⌥↑ and ⌥↓ | Move Layer Up and Move Layer Down in the Layers context menu. They need one unlocked layer with a neighbour in that direction. | Layers, LayerProtectionTests · #1363 |
-| ⌘. | Stop in the raster preparation sheet and in a running source refresh. Dismiss keeps the layer and discards the finished preview. | RasterRecipes, Sources · #1403 #1401 |
+| ⌘. | Stop in the raster preparation sheet adds no layer. Stop in a running source refresh cancels its preview job. Dismiss there keeps the layer and discards the finished preview. | RasterRecipes, Sources · #1403 #1401 |
 
 ## Sheets, inspectors and recovery
 
