@@ -42,7 +42,7 @@ struct CatalogTerrainTests {
         let inputs = WorkflowData(requested: [.elevation], revision: area.frozenAtRevision, area: area.kind, crs: area.sourceCrs)
         #expect(!inputs.needs("natural-earth.ne_50m_shaded_relief"))
         #expect(!inputs.needs("gebco.2026-surface-tid"))
-        for datasetID in [CatalogSeamlessTile.dataset] {
+        for datasetID in [CatalogSeamlessTile.dataset, CatalogSwissSurvey.dataset] {
             var source = reference
             source.datasetId = datasetID
             #expect(inputs.needs(datasetID))

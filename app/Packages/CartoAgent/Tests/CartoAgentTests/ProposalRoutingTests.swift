@@ -544,6 +544,35 @@ struct ProposalRoutingTests {
         #expect(!names.contains("catalog_terrain_get") && names.contains("catalog_proposal_get"))
     }
 
+    @Test func swissGoalKeepsTheHumanSpacingAndAllowsOnlyInspection() throws {
+        let request = RoutingRequest(text: "half-metre Alpine terrain")
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        bridge.turn.requireRoute(forGoal: request, ranking: bridge.router.ranking)
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(bridge.turn.requiresCatalogPlan && names.contains("catalog_proposal_get"))
+        #expect(!names.contains("catalog_acquisition_run"))
+        let row = try #require(bridge.router.ranking.catalog.manifest.row(id: "catalog.proposal.get"))
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: #"{"text":"2 m Alpine terrain"}"#) != nil)
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: #"{"text":"half-metre Alpine terrain"}"#) == nil)
+        for text in ["1m Alpine terrain", "5m Alpine terrain", "25 cm Alpine terrain",
+                     "Get a 1 m Alpine DEM", "Get swissALTI3D 1m DEM", "Find half-metre Alpine bare earth terrain"] {
+            let compact = try ToolBridge(invoker: Engine(), runID: UUID())
+            compact.turn.requireRoute(forGoal: .init(text: text), ranking: compact.router.ranking)
+            #expect(compact.turn.requiresCatalogPlan)
+            let tools = compact.generationTools(phase: .documentData, request: .init(text: text)).map(\.name)
+            #expect(tools.contains("catalog_proposal_get") && !tools.contains("catalog_terrain_get"))
+            #expect(!tools.contains("catalog_elevation_products_query"))
+            let exact = JSONValue.object(["text": .string(text), "area": .string("map_extent")]).jsonText
+            #expect(compact.turn.collaborationRefusal(row: row, argumentsJSON: exact) == nil)
+            for id in ["catalog.elevation_products.query", "catalog.terrain.get", "catalog.stac.query", "catalog.acquisition.run"] {
+                let other = try #require(compact.catalog.manifest.row(id: id))
+                #expect(compact.turn.collaborationRefusal(row: other, argumentsJSON: "{}")?.tag == "denied")
+            }
+            #expect(compact.turn.collaborationRefusal(row: row, argumentsJSON: #"{"text":"2 m Alpine terrain"}"#) != nil)
+        }
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Export Swiss terrain as PDF")))
+    }
+
     @Test(arguments: ["Get", "Find", "Add data:"])
     func clearestImageryGoalUsesCachedMasksOnly(_ verb: String) throws {
         let request = RoutingRequest(text: verb + " the clearest image over my trail in July")
@@ -574,6 +603,25 @@ struct ProposalRoutingTests {
         #expect(names.contains("catalog_proposal_get") && !names.contains("catalog_scene_get"))
         let scene = try #require(bridge.catalog.manifest.row(id: "catalog.scene.get"))
         #expect(bridge.turn.collaborationRefusal(row: scene, argumentsJSON: "{}")?.tag == "denied")
+    }
+
+    @Test func savedAndPausedRequestsKeepTheirOfflineRoute() throws {
+        for (goal, tool) in [
+            ("Find my saved swissALTI3D dataset", "catalog_library_query"),
+            ("Find my paused swissALTI3D download", "catalog_transfer_get")
+        ] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+            #expect(names.contains(tool) && !names.contains("catalog_scene_get"))
+            let words = PhaseRouter.catalogRequestText(.init(text: goal)).split { !$0.isLetter && !$0.isNumber }.map(String.init)
+            #expect(!PhaseRouter.asksForSwissSurvey(words))
+            #expect(!names.contains("catalog_elevation_products_query") && !names.contains("catalog_terrain_get"))
+            let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn)
+            _ = switcher.switchPhase(to: "terrain", reason: "Get a fresh 1 m survey from USGS")
+            #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
+            let scene = try #require(bridge.catalog.manifest.row(id: "catalog.scene.get"))
+            #expect(bridge.turn.collaborationRefusal(row: scene, argumentsJSON: "{}") != nil)
+        }
     }
 
     @Test func savedAndPausedSentinelRequestsKeepTheirOfflineRoute() throws {
@@ -857,7 +905,8 @@ struct ProposalRoutingTests {
 
     @Test(arguments: ["Check the selected Sentinel-2 layer for refresh conflicts",
                       "Find refresh conflicts for this public OGC Records source",
-                      "Check the selected GEBCO source refresh"])
+                      "Check the selected GEBCO source refresh",
+                      "Refresh the selected swissALTI3D layer"])
     func providerNamesCannotBroadenSourceRefresh(_ goal: String) throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)

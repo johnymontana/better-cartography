@@ -306,6 +306,51 @@ mod tests {
     }
 
     #[test]
+    fn swiss_proposal_is_offline_and_does_not_echo_pasted_keys() {
+        let mut s = Session::new("Swiss terrain");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(carto_catalog::swiss::ALPS.to_bbox())
+            .unwrap();
+        // Drain setup events before checking that the inspection emits none.
+        s.take_change_events();
+        let denied = carto_data::http::NetworkDenied::enter();
+        let text = "half-metre Alpine terrain";
+        let proposal = s
+            .catalog_propose(ProposalRequest {
+                text: text.into(),
+                area: AreaKind::MapExtent,
+                filters: Default::default(),
+                dataset_ids: vec![],
+            })
+            .unwrap();
+        assert_eq!(proposal.candidates[0].dataset_id, carto_catalog::swiss::ID);
+        assert_inspect_matches(
+            &mut s,
+            GET,
+            json!({"text":text,"area":"map_extent"}),
+            result_json(&proposal).unwrap(),
+        );
+        let bad = s.invoke(InvokeRequest::new(
+            GET,
+            json!({"text":"SwissALTI3D ?key=private-value","area":"map_extent"}),
+        ));
+        assert!(matches!(&bad, Outcome::ValidationError { .. }));
+        assert!(!bad.to_json().contains("private-value"));
+        for (id, args) in [
+            ("catalog.swiss.preview", json!({})),
+            (
+                "catalog.swiss.query",
+                json!({"request":proposal.candidates[0].plan_request}),
+            ),
+        ] {
+            assert!(matches!(s.invoke(InvokeRequest::new(id, args)),
+                Outcome::Unavailable{ref state,..} if state == "host-only"));
+        }
+        assert!(s.job_list().is_empty());
+        drop(denied);
+    }
+
+    #[test]
     fn catalog_proposal_get_matches_session() {
         let mut s = Session::new("Propose");
         let direct = s

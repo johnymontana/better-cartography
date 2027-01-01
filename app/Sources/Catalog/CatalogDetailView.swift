@@ -41,7 +41,9 @@ struct CatalogDetailView: View {
                         CatalogTerrainReview(model: model)
                     }
                     CatalogRegistrySection(engine: model.document.engine, datasetID: d.id, onChange: model.replan).id(d.id)
-                    if d.id == CatalogSurveyChoice.dataset {
+                    if d.id == CatalogSwissSurvey.dataset {
+                        CatalogSwissReview(model: model)
+                    } else if d.id == CatalogSurveyChoice.dataset {
                         CatalogSurveySection(model: model, descriptor: d)
                     } else if d.id == CatalogSeamlessTile.dataset {
                         CatalogSeamlessSection(model: model, descriptor: d)

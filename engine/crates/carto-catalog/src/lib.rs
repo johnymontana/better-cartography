@@ -52,6 +52,7 @@ mod search;
 mod service;
 mod snapshot;
 mod stac;
+pub mod swiss;
 mod terrain_options;
 mod transfer;
 mod usgs;

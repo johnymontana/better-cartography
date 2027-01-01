@@ -300,6 +300,7 @@ pub(crate) enum Family {
     PinnedVector,
     /// 1° Cloud Optimized GeoTIFF tiles (#353).
     Copernicus,
+    Swiss,
     /// Registered numeric windows, with optional source types.
     Gebco,
     /// Terrarium PNG tiles by zoom (#352).
@@ -315,6 +316,7 @@ impl Family {
                 Some(Family::PinnedVector)
             }
             "copernicus" => Some(Family::Copernicus),
+            "swisstopo" => Some(Family::Swiss),
             "gebco" => Some(Family::Gebco),
             "aws" => Some(Family::AwsTerrain),
             crate::opentopography::PROVIDER => Some(Family::OpenTopography),
@@ -401,7 +403,7 @@ impl Provider for BundledProvider {
             Family::PinnedVector | Family::Gebco => {
                 vec![ResolveRelease, Download, Verify, ClipWrite, AddLayer]
             }
-            Family::Copernicus | Family::AwsTerrain => {
+            Family::Copernicus | Family::Swiss | Family::AwsTerrain => {
                 vec![
                     ResolveRelease,
                     ListTiles,
@@ -552,6 +554,9 @@ impl Provider for BundledProvider {
                     tiles: Some(Estimate::known_with(present.len() as u64, tiles_reason)),
                 }
             }
+            Family::Swiss => {
+                Estimates::unknown("Review the chosen survey and spacing to count the tiles.")
+            }
             Family::AwsTerrain => {
                 let zoom = descriptor.xyz.as_ref().map(|t| t.default_zoom);
                 self.estimate_at(descriptor, Some(area), zoom)
@@ -665,6 +670,7 @@ impl Provider for BundledProvider {
             Family::Overture
             | Family::PinnedVector
             | Family::AwsTerrain
+            | Family::Swiss
             | Family::OpenTopography => Vec::new(),
         }
     }

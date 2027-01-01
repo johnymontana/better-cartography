@@ -131,6 +131,9 @@ pub struct SourceSnapshot {
     /// The WMS/WMTS request identity and what it delivered (#348).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ogc_imagery: Option<crate::ogc_imagery::OgcImageryDelivery>,
+    /// Reviewed production tile identities, year priority and known gaps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub survey: Option<crate::swiss::Survey>,
     /// Source-exact selected GNIS lines, their archive positions, release hashes and acquisition time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lookout: Option<crate::lookout::LookoutDelivery>,

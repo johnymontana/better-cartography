@@ -3065,6 +3065,16 @@
       "description": "Provider-specific plan options. Each service family adds its own field\nhere, never on [`PlanRequest`](crate::PlanRequest).",
       "type": "object",
       "properties": {
+        "survey": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Survey"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "imagery": {
           "anyOf": [
             {
@@ -3087,6 +3097,119 @@
         }
       },
       "additionalProperties": false
+    },
+    "Survey": {
+      "type": "object",
+      "properties": {
+        "choice": {
+          "$ref": "#/$defs/Choice"
+        },
+        "tiles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Tile"
+          },
+          "default": []
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Cell"
+          },
+          "default": []
+        },
+        "searched": {
+          "description": "False with an empty selection means no offline evidence for this area.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "choice"
+      ]
+    },
+    "Choice": {
+      "description": "A fallback year is always explicit. It can fill an absent tile only,\nnever an invalid tile, a NoData pixel or a change of spacing.",
+      "type": "object",
+      "properties": {
+        "year": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "spacing": {
+          "$ref": "#/$defs/Spacing"
+        },
+        "fallback": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "year",
+        "spacing"
+      ]
+    },
+    "Spacing": {
+      "type": "string",
+      "enum": [
+        "0.5",
+        "2"
+      ]
+    },
+    "Tile": {
+      "type": "object",
+      "properties": {
+        "cell": {
+          "$ref": "#/$defs/Cell"
+        },
+        "year": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "checksum": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "cell",
+        "year",
+        "checksum"
+      ]
+    },
+    "Cell": {
+      "description": "South-west corner of a 1 km federal grid cell in LV95 kilometres.",
+      "type": "object",
+      "properties": {
+        "east": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "north": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "east",
+        "north"
+      ]
     },
     "ImageryRequest": {
       "description": "The imagery a plan asks of a STAC dataset: explicit scenes, or filters\nthe job searches with.",
@@ -4822,6 +4945,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/OgcImageryDelivery"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "survey": {
+          "description": "Reviewed production tile identities, year priority and known gaps.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Survey"
             },
             {
               "type": "null"

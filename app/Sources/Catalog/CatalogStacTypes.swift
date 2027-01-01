@@ -97,9 +97,10 @@ struct CatalogImageryRequest: Codable, Equatable, Sendable {
     }
 }
 
-/// Provider-specific plan options; a STAC dataset's imagery.
+/// Provider-specific plan options for imagery, surveys and Overture fields.
 struct CatalogServiceOptions: Codable, Equatable, Sendable {
     var imagery: CatalogImageryRequest?
+    var survey: CatalogSwissSurvey?
     var overture: CatalogOvertureOptions?
 }
 

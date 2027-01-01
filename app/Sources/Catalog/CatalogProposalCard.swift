@@ -138,10 +138,15 @@ struct CatalogProposalCard: View {
     /// Only engine-generated guidance. Never render a connected service's
     /// abstract as trusted advice or parse the content as Markdown.
     static func reviewText(_ c: CatalogProposalCandidate) -> String? {
-        guard c.datasetId.hasPrefix("census.") || c.datasetId == "opentopography.usgs-1m",
-              !c.summary.isEmpty, c.summary.utf8.count <= 2048,
-              c.summary.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
-        return c.summary
+        let review: String
+        if c.datasetId == CatalogSwissSurvey.dataset, let detail = c.detail {
+            review = detail
+        } else if c.datasetId.hasPrefix("census.") || c.datasetId == CatalogOpenTopographyReview.dataset {
+            review = c.summary
+        } else { return nil }
+        guard !review.isEmpty, review.utf8.count <= 2048,
+              review.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        return review
     }
 
     /// The words the plan leaves out (none matched, past the dataset cap,

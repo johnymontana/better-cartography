@@ -103,6 +103,7 @@ mod raster_commit;
 mod runner;
 // A STAC true-colour composite (#347).
 mod stac_imagery;
+pub(crate) mod swiss;
 pub(crate) use stac_imagery::envelope as project_envelope;
 pub use stac_imagery::review::{PreparedSceneRead, VerifiedSceneRead};
 #[cfg(test)]
@@ -142,6 +143,7 @@ pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "gnis",
     "hydrosheds",
     "copernicus",
+    "swisstopo",
     "gebco",
     "aws",
     "overture",
@@ -484,6 +486,7 @@ const LIVE_STAGES: &[Stage] = &[Stage::ResolveRelease, Stage::Verify, Stage::Add
 /// cannot be by stages alone.
 fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner> {
     let runner = match descriptor.provider_id.as_str() {
+        "swisstopo" => Runner::Terrain(&swiss::SwissRunner),
         "natural-earth" if descriptor.id == carto_catalog::natural_earth::RELIEF_ID => {
             Runner::Raster(&natural_earth::ReliefRunner)
         }
@@ -519,6 +522,11 @@ pub(crate) fn planned_delivery(
         return Estimate::known(edition.detail());
     }
     match descriptor.provider_id.as_str() {
+        "swisstopo" => plan
+            .requested_detail
+            .clone()
+            .map(Estimate::known)
+            .unwrap_or_else(|| Estimate::unknown("Review the survey and spacing.")),
         "gebco" => Estimate::known(gebco::detail(descriptor)),
         "copernicus" => {
             let Some(product) = carto_catalog::CopernicusProduct::from_id(&descriptor.id) else {
@@ -1009,8 +1017,10 @@ impl Session {
     /// are the tiles, filled in after the download.
     fn terrain_spec(&self, plan: &AcquisitionPlan) -> Result<TerrainImportSpec, SessionError> {
         // 3DEP files are NAD83 lon/lat: a NAD83 UTM zone needs no datum
-        // shift (#354); every other source is WGS 84.
-        let crs = if plan.provider_id == carto_catalog::USGS_PROVIDER_ID {
+        // shift (#354). Federal terrain stays entirely on its LV95 lattice.
+        let crs = if plan.dataset_id == carto_catalog::swiss::ID {
+            Some("EPSG:2056".to_string())
+        } else if plan.provider_id == carto_catalog::USGS_PROVIDER_ID {
             carto_catalog::nad83_utm_crs_for(&plan.area.bounds)
         } else {
             terrain::processing_crs_for(&plan.area.bounds)
@@ -1028,6 +1038,13 @@ impl Session {
             .describe(&plan.dataset_id)
             .and_then(|d| d.elevation.as_ref())
             .and_then(|e| e.native_resolution_m)
+            .or_else(|| {
+                plan.service_options
+                    .as_ref()?
+                    .survey
+                    .as_ref()
+                    .map(|s| s.choice.spacing.metres())
+            })
             // GEBCO cells span 15 arc-seconds, about 464 m north-south.
             // Keep the projected display close to this spacing. The native
             // geographic grid remains untouched in the managed source.
@@ -1805,6 +1822,7 @@ fn write_working_copy(
         None
     };
     let snapshot = SourceSnapshot {
+        survey: None,
         overture,
         lookout: delivered.lookout,
         dataset_id: plan.dataset_id.clone(),

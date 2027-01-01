@@ -56,6 +56,7 @@ struct ManifestFixtureTests {
     private static let catalogPreviewKeys: [(operation: String, field: String)] = [
         ("catalog.acquisition.run", "plan"),
         ("catalog.recipe.run", "plan"),
+        ("catalog.swiss.query", "request"),
         ("catalog.terrain.preview", "request"),
         ("catalog.transfer.retry", "plan"),
     ]

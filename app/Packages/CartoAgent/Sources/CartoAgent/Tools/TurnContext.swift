@@ -89,6 +89,7 @@ public final class TurnContext: Sendable {
         var catalogDownloadableLayer = false
         var catalogCensus = false
         var censusGoal: String?
+        var swissGoal: String?
         var openTopographyGoal: String?
         var editableGoal: String?
         var districtOutlinesGoal: String?
@@ -148,12 +149,14 @@ public final class TurnContext: Sendable {
         let district = PhaseRouter.asksForDistrictOutlines(words)
         let editable = words.contains("editable")
         let openTopography = PhaseRouter.namesOpenTopography(words)
+        let swiss = PhaseRouter.asksForSwissSurvey(words)
         let asksForHealth = words.contains { ["availability", "available", "retired", "health", "registry"].contains($0) }
         let asksForLookouts = words.contains { ["gnis", "lookout", "lookouts"].contains($0) }
         state.withLock {
             if !$0.proposalRequired {
                 $0.catalogPlanRequired = true
                 if openTopography, $0.openTopographyGoal == nil { $0.openTopographyGoal = request.text }
+                if swiss, $0.swissGoal == nil { $0.swissGoal = request.text }
                 if editable, $0.editableGoal == nil { $0.editableGoal = request.text }
                 if district, $0.districtOutlinesGoal == nil { $0.districtOutlinesGoal = request.text }
                 if naturalEarth, $0.naturalEarthGoal == nil { $0.naturalEarthGoal = request.text }
@@ -169,10 +172,10 @@ public final class TurnContext: Sendable {
                 if ($0.catalogACS || $0.catalogCensus) && $0.censusGoal == nil {
                     $0.censusGoal = request.text
                 }
-                // A raster-only comparison cannot enforce an editable request.
-                // Neither the alternate terrain sources nor direct USGS survey
-                // discovery can stand in for OpenTopography eligibility.
-                $0.catalogTerrain = $0.catalogTerrain || (!editable && !openTopography && PhaseRouter.asksForTerrain(words))
+                // Keep explicit providers and editable data on the original
+                // proposal, including unsupported Swiss survey spacings.
+                let allowTerrainAlternatives = !editable && !openTopography && !swiss
+                $0.catalogTerrain = $0.catalogTerrain || (allowTerrainAlternatives && PhaseRouter.asksForTerrain(words))
                 $0.catalogBareEarth = $0.catalogBareEarth || PhaseRouter.asksForBareEarth(words)
                 $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
                 // District outlines require a selected polygon and Overture Buildings.
@@ -181,7 +184,7 @@ public final class TurnContext: Sendable {
                     (words.contains("public") || words.contains("records") || words.contains("dcat")))
                 $0.catalogDownloadableLayer = $0.catalogDownloadableLayer || PhaseRouter.asksForDownloadableLayer(words)
                 $0.catalogLibrary = $0.catalogLibrary || PhaseRouter.asksForLibrary(words)
-                $0.catalogSurvey = $0.catalogSurvey || (!editable && !openTopography && PhaseRouter.asksForSurvey(words))
+                $0.catalogSurvey = $0.catalogSurvey || (allowTerrainAlternatives && PhaseRouter.asksForSurvey(words))
             }
         }
     }
@@ -443,6 +446,11 @@ public final class TurnContext: Sendable {
            (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal {
             return .denied(reasonCode: "catalog.opentopography_goal", scope: row.id,
                 diagnostic: "Keep the original OpenTopography request. A direct provider requires a separate user choice.")
+        }
+        if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.swissGoal }),
+           (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal {
+            return .denied(reasonCode: "catalog.swiss_goal", scope: row.id,
+                diagnostic: "Pass the original survey request verbatim so its year and spacing can be checked.")
         }
         if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.censusGoal }),
            (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal {

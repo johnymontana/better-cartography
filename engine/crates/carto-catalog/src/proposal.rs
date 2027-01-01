@@ -235,11 +235,14 @@ impl ProposalCandidate {
     /// Limit the separate review line to local, engine-authored guidance.
     /// A connected service's abstract may contain arbitrary provider text.
     pub fn review_text(&self) -> Option<&str> {
-        ((self.dataset_id.starts_with("census.") || self.dataset_id == "opentopography.usgs-1m")
-            && !self.summary.is_empty()
-            && self.summary.len() <= 2048
-            && !self.summary.chars().any(char::is_control))
-        .then_some(self.summary.as_str())
+        let text = match self.dataset_id.as_str() {
+            crate::swiss::ID => self.detail.as_deref()?,
+            crate::opentopography::DATASET => &self.summary,
+            id if id.starts_with("census.") => &self.summary,
+            _ => return None,
+        };
+        (!text.is_empty() && text.len() <= 2048 && !text.chars().any(char::is_control))
+            .then_some(text)
     }
 
     /// `d` with its plan, made from `request`.

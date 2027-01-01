@@ -268,6 +268,18 @@ impl Session {
             }
             request.dataset_ids = vec![ot.into()];
         }
+        // A provider or dataset filter must not turn an unsupported
+        // posting into the default half-metre recipe.
+        if request.dataset_ids.is_empty()
+            && (request.filters.provider.as_deref() == Some("swisstopo")
+                || request.filters.dataset_ids == [carto_catalog::swiss::ID])
+        {
+            request.dataset_ids.push(carto_catalog::swiss::ID.into());
+        }
+        let survey = crate::acquisition::swiss::proposal_choice(search_text, &request.dataset_ids)?;
+        if survey.is_some() {
+            request.dataset_ids = vec![carto_catalog::swiss::ID.to_string()];
+        }
         let district_outlines = district_goal(&goal);
         if district_outlines {
             if !matches!(
@@ -643,7 +655,7 @@ impl Session {
             // with intersecting features kept whole, the dataset's own name
             // and defaults, no credential (a connected profile is filled in
             // by catalog_plan, as for every plan).
-            let plan_request = PlanRequest {
+            let mut plan_request = PlanRequest {
                 dataset_id: dataset_id.clone(),
                 area: request.area.clone(),
                 clip: true,
@@ -652,6 +664,7 @@ impl Session {
                 credential: CredentialRef::None,
                 zoom: None,
                 service_options: district_outlines.then(|| carto_catalog::ServiceOptions {
+                    survey: None,
                     overture: Some(carto_catalog::OvertureOptions {
                         fields: vec!["id".into(), "geometry".into()],
                         split: true,
@@ -660,6 +673,9 @@ impl Session {
                 }),
                 ogc_imagery: None,
             };
+            if let Some(choice) = survey {
+                plan_request = Self::swiss_recipe(request.area.clone(), choice);
+            }
             let plan = self.catalog_plan(plan_request.clone())?;
             debug_assert_eq!(plan.area, frozen, "every candidate is planned for one area");
             let descriptor = self
@@ -667,6 +683,10 @@ impl Session {
                 .describe(&dataset_id)
                 .ok_or_else(|| SessionError::Other(format!("no catalog dataset {dataset_id}")))?;
             let mut candidate = ProposalCandidate::new(descriptor, matched, plan_request, &plan);
+            if descriptor.id == carto_catalog::swiss::ID {
+                candidate.detail = plan.requested_detail;
+                candidate.plan_request.service_options = plan.service_options;
+            }
             if editable && candidate.service_use.is_none() {
                 candidate.service_use =
                     Some("Editable features · completeness unknown until Add".into());
@@ -903,6 +923,75 @@ mod tests {
         assert!(session.job_list().is_empty() && session.list_layers().is_empty());
     }
 
+    #[test]
+    fn swiss_proposal_uses_exact_survey_and_refuses_accuracy_promises() {
+        use carto_catalog::swiss::{ALPS, ID};
+        let mut s = Session::new("Matterhorn");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(ALPS.to_bbox()).unwrap();
+        let plan = s
+            .catalog_propose(request("half-metre Alpine terrain"))
+            .unwrap();
+        assert_eq!(plan.candidates.len(), 1);
+        let c = &plan.candidates[0];
+        assert_eq!(c.dataset_id, ID);
+        let detail = c.detail.as_deref().unwrap();
+        assert_eq!(c.review_text(), Some(detail));
+        let mut bad = c.clone();
+        for text in ["\x1b[0m".into(), "x".repeat(2049)] {
+            bad.detail = Some(text);
+            assert_eq!(bad.review_text(), None);
+        }
+        bad.detail = Some(detail.to_owned());
+        bad.dataset_id.push_str(".untrusted");
+        assert_eq!(bad.review_text(), None);
+        for word in [
+            "LV95",
+            "LN02",
+            "0.5 m",
+            "oversampled",
+            "2024-01-01",
+            "0 gaps",
+        ] {
+            assert!(detail.contains(word), "{detail}");
+        }
+        assert_eq!(
+            c.plan_id,
+            s.catalog_plan(c.plan_request.clone()).unwrap().plan_id
+        );
+        let coarse = s
+            .catalog_propose(request("Get 2 m Alpine terrain"))
+            .unwrap();
+        let coarse = &coarse.candidates[0];
+        assert!(coarse.review_text().unwrap().starts_with("2 m posting"));
+        assert_ne!(coarse.plan_id, c.plan_id);
+        let mut excluded = request("half-metre Alpine terrain");
+        excluded.filters.role = Some(carto_catalog::SearchRole::Vector);
+        assert!(s.catalog_propose(excluded).is_err());
+        let mut unsupported = request("Get 1 m terrain");
+        unsupported.filters.dataset_ids = vec![ID.into()];
+        assert!(s.catalog_propose(unsupported).is_err());
+        let mut substituted = request("half-metre Alpine terrain");
+        substituted.dataset_ids = vec!["copernicus.glo-30".into()];
+        assert!(s.catalog_propose(substituted).is_err());
+        for t in [
+            "1 m Alpine terrain",
+            "Get half-metre Alpine terrain via Copernicus",
+            "Get swissALTI3D and GEBCO",
+            "1m Alpine terrain",
+            "5m Alpine terrain",
+            "25 cm Alpine terrain",
+            "SwissALTI3D 0.5 m accuracy",
+            "2018 SwissALTI3D",
+            "2 m or 0.5 m SwissALTI3D",
+            "SwissALTI3D ?key=private",
+        ] {
+            let err = s.catalog_propose(request(t)).unwrap_err().to_string();
+            assert!(!err.contains("private"));
+        }
+        assert!(s.job_list().is_empty());
+    }
+
     fn request(text: &str) -> ProposalRequest {
         ProposalRequest {
             filters: Default::default(),
@@ -924,6 +1013,7 @@ mod tests {
         ));
         for goal in [
             "Get a 1 m DEM for the area named “OpenTopography”",
+            "Get a 1 m DEM for the area named “swissALTI3D”",
             "Get a 1 m DEM for MyOpenTopography",
             "Get a 1 m DEM for Open Topographyville",
         ] {

@@ -224,6 +224,31 @@ impl Engine {
         encoded(serde_json::to_string(&plan))
     }
 
+    /// Read-only recipe for a new, independent edition. Sends nothing.
+    pub fn catalog_swiss_refresh(&self, layer_id: String) -> Result<String, EngineError> {
+        let request = self.with(|s| s.swiss_refresh_request(&layer_id))?;
+        encoded(serde_json::to_string(&request))
+    }
+
+    /// Host only, after the user approves sending the area for survey discovery.
+    pub fn catalog_swiss_find(
+        &self,
+        request_json: String,
+        control: Arc<ServiceDescribeControl>,
+    ) -> Result<String, EngineError> {
+        let request: PlanRequest = serde_json::from_str(&request_json)
+            .map_err(|_| EngineError::Failed("Invalid swissALTI3D survey options.".into()))?;
+        let search = self.with(|s| s.prepare_swiss_search(request))?;
+        let request = search.run(&control.cancelled).map_err(EngineError::from)?;
+        let plan = self.with(|s| {
+            if control.is_cancelled() {
+                return Err(carto_session::SessionError::Cancelled);
+            }
+            s.finish_swiss_search(search.area(), request)
+        })?;
+        encoded(serde_json::to_string(&plan))
+    }
+
     /// Offline names use their own index. Hold no engine lock during disk I/O.
     pub fn catalog_place_query(&self, query_json: String) -> Result<String, EngineError> {
         let query = serde_json::from_str(&query_json)
@@ -1255,6 +1280,46 @@ mod tests {
             assert!(e.catalog_place_prepare(latest, refused).is_err());
             assert_eq!(query("Springfield").total, 2);
         });
+    }
+
+    #[test]
+    fn catalog_ffi_swiss_review_and_preflight_are_offline() {
+        use carto_session::{
+            AreaKind, Session,
+            swiss::{ALPS, Choice},
+        };
+        let e = Engine::new();
+        let mut req = Session::swiss_recipe(
+            AreaKind::Place {
+                name: "Matterhorn".into(),
+                provider: "manual".into(),
+                bounds: ALPS,
+            },
+            Choice::default(),
+        );
+        let plan = e.with(|s| s.catalog_plan(req.clone())).unwrap();
+        assert!(plan.acquirable);
+        assert_eq!(
+            e.catalog_plan(serde_json::to_string(&req).unwrap())
+                .unwrap(),
+            serde_json::to_string(&plan).unwrap()
+        );
+        req.service_options
+            .as_mut()
+            .unwrap()
+            .survey
+            .as_mut()
+            .unwrap()
+            .choice
+            .year = 2018;
+        assert!(
+            e.catalog_swiss_find(
+                serde_json::to_string(&req).unwrap(),
+                ServiceDescribeControl::new()
+            )
+            .is_err()
+        );
+        assert!(e.job_list().is_empty());
     }
 
     #[test]

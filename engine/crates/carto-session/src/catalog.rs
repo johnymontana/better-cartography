@@ -184,6 +184,9 @@ impl Session {
             Frozen::Unsupported { envelope, reason } => (envelope, Some(reason)),
         };
         let mut request = self.with_connected_profile(request);
+        if request.dataset_id == carto_catalog::swiss::ID {
+            crate::acquisition::swiss::offline_options(&mut request, &area)?;
+        }
         // Explicit STAC scenes pin the identity the latest search reported
         // (#347): the job refuses an item that no longer matches it.
         if let Some(imagery) = request

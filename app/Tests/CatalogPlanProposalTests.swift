@@ -62,6 +62,33 @@ struct CatalogPlanProposalTests {
         #expect(document.engine.revision() == revision && document.engine.jobList().isEmpty)
     }
 
+    @Test func swissProposalShowsSurveyEvidenceAndRetainsItsOwnSpacing() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let revision = document.engine.revision()
+        let catalog = CatalogSearchModel(document: document, client: RecordingCatalogClient(engine: document.engine),
+                                         launcher: RecordingLauncher())
+        let area = try CatalogJSON.encodeText(CatalogSwissSurvey.matterhorn)
+        for (text, spacing) in [("half-metre Alpine terrain", "0.5"), ("Find swissALTI3D 2m 2024", "2")] {
+            let (_, result) = try proposal(document.engine, text: text, area: area)
+            let candidate = try #require(result.candidates.first)
+            #expect(candidate.datasetId == CatalogSwissSurvey.dataset)
+            let detail = try #require(CatalogProposalCard.reviewText(candidate))
+            #expect(detail.contains("\(spacing) m posting") && detail.contains("2024-01-01"))
+            #expect(detail.contains("LN02") && detail.contains("0 gaps") && detail.contains("oversampled"))
+            CatalogPlanProposal.apply(result, to: catalog)
+            await catalog.settleInterpretation()
+            #expect(catalog.plan?.planId == candidate.planId)
+            #expect(catalog.plan?.serviceOptions?.survey?.choice.spacing == spacing)
+            #expect(catalog.surveySearch == nil && !catalog.isFindingSwissSurveys && catalog.canAdd)
+        }
+        catalog.select(CatalogSurveyChoice.dataset)
+        await catalog.settle()
+        #expect(catalog.plan?.serviceOptions?.survey == nil && !catalog.canAdd)
+        #expect(catalog.addDisabledReason?.contains("Find surveys") == true)
+        #expect(document.engine.revision() == revision && document.engine.jobList().isEmpty)
+    }
+
     @Test func reviewTextIsLimitedToLocalGuidance() throws {
         let (_, p) = try proposal(Engine())
         var c = try #require(p.candidates.first)
@@ -69,6 +96,10 @@ struct CatalogPlanProposalTests {
         c.summary = "Check the GEOID"
         #expect(CatalogProposalCard.reviewText(c) == c.summary)
         c.datasetId = "wfs.untrusted"
+        c.detail = "Unsupported survey"
+        #expect(CatalogProposalCard.reviewText(c) == nil)
+        c.datasetId = CatalogSwissSurvey.dataset
+        c.detail = "Untrusted\nadvice"
         #expect(CatalogProposalCard.reviewText(c) == nil)
         c.datasetId = "opentopography.usgs-1m"
         c.summary = String(repeating: "a", count: 2049)

@@ -430,6 +430,21 @@ extension PhaseRouter {
 /// phase ranking. Several precise edits can still execute directly.
 public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal }
 extension PhaseRouter {
+    static func asksForSwissSurvey(_ words: [String]) -> Bool {
+        guard !asksForLibrary(words), !asksForTransfer(words) else { return false }
+        let terms = Set(words)
+        guard terms.isDisjoint(with: ["export", "print", "style", "render", "hide", "opacity", "delete", "rename", "png", "pdf", "svg"]) else { return false }
+        if terms.contains("swissalti3d") { return true }
+        // Keep compact spacings on the survey route, including unsupported requests like 1m.
+        let units: Set<String> = ["metre", "meter", "metres", "meters", "m", "cm"]
+        let hasSpacing = terms.contains { word in
+            units.contains(String(word.drop(while: { $0.isNumber })))
+        }
+        return !terms.isDisjoint(with: ["terrain", "dtm", "elevation", "dem", "heights"])
+            && !terms.isDisjoint(with: ["alpine", "alps", "switzerland", "swiss", "swisstopo", "matterhorn"])
+            && (hasSpacing || !terms.isDisjoint(with: ["half", "swisstopo"]))
+    }
+
     static func namesOpenTopography(_ words: [String]) -> Bool {
         words.contains("opentopography") || zip(words, words.dropFirst()).contains {
             $0.0 == "open" && $0.1 == "topography"
@@ -610,6 +625,7 @@ extension PhaseRouter {
         if words.first == "get", asksForDistrictOutlines(words) { return true }
         return asksForLibrary(words) || asksForTransfer(words) || asksForGebcoEvidence(words) || asksForCensus(words) || asksForACS(words) || asksForPlaces(request)
             || asksForSourceRefresh(words) || asksForDownloadableLayer(words) || asksForOpenTopography(words)
+            || (asksForSwissSurvey(words) && words != ["find", "swissalti3d"])
             || (asksForScenes(words) && !qualityWords.isDisjoint(with: words))
             || ((words.contains("editable") || namesDirectoryFeed(words)) && isCatalogDataRequest(request))
     }
@@ -620,7 +636,7 @@ extension PhaseRouter {
         let text = catalogRequestText(request)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
-        if asksForSourceRefresh(words) || asksForOpenTopography(words) { return true }
+        if asksForSourceRefresh(words) || asksForOpenTopography(words) || asksForSwissSurvey(words) { return true }
         if asksForTransfer(words) || asksForGebcoEvidence(words) || asksForCensus(words) || asksForACS(words) { return true }
         if asksForLibrary(words) || asksForPlaces(request) || asksForDownloadableLayer(words) || asksForScenes(words) { return true }
         if first == "where", asksForSurvey(words), nonCatalogWords.isDisjoint(with: words),

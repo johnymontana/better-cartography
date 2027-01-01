@@ -51,6 +51,7 @@ pub(crate) fn snapshot(dataset_id: &str) -> SourceSnapshot {
         )
         .unwrap();
     SourceSnapshot {
+        survey: None,
         overture: None,
         lookout: None,
         dataset_id: plan.dataset_id.clone(),

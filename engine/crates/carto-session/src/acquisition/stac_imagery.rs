@@ -125,17 +125,17 @@ struct Window {
 
 /// The composite's grid.
 #[derive(Debug, Clone)]
-struct Grid {
-    crs: String,
-    resolution: f64,
-    origin: [f64; 2],
-    width: usize,
-    height: usize,
-    lonlat: GeographicBounds,
+pub(super) struct Grid {
+    pub(super) crs: String,
+    pub(super) resolution: f64,
+    pub(super) origin: [f64; 2],
+    pub(super) width: usize,
+    pub(super) height: usize,
+    pub(super) lonlat: GeographicBounds,
 }
 
 impl Grid {
-    fn extent(&self) -> Bbox {
+    pub(super) fn extent(&self) -> Bbox {
         Bbox::new(
             self.origin[0],
             self.origin[1] - self.height as f64 * self.resolution,
@@ -144,7 +144,7 @@ impl Grid {
         )
     }
 
-    fn geo_transform(&self) -> [f64; 6] {
+    pub(super) fn geo_transform(&self) -> [f64; 6] {
         [
             self.origin[0],
             self.resolution,
@@ -576,11 +576,11 @@ fn bind_scenes(
     Ok(())
 }
 
-struct BandWindow {
-    values: Vec<f32>,
-    facts: carto_data::raster_crop::GridFacts,
-    asset: ResolvedAsset,
-    length: u64,
+pub(super) struct BandWindow {
+    pub(super) values: Vec<f32>,
+    pub(super) facts: carto_data::raster_crop::GridFacts,
+    pub(super) asset: ResolvedAsset,
+    pub(super) length: u64,
 }
 
 // The query can contain credentials. Only the public asset identity and
@@ -591,15 +591,15 @@ pub(super) fn preview_key(href: &str, etag: &str, length: u64) -> String {
     )
 }
 
-struct BandSource<'a> {
-    url: &'a str,
-    band: &'a BandRef,
-    preview: Option<&'a str>,
+pub(super) struct BandSource<'a> {
+    pub(super) url: &'a str,
+    pub(super) band_index: u32,
+    pub(super) preview: Option<&'a str>,
 }
 
 /// All GDAL range requests pass the same ledger as the STAC search and HEAD.
 /// Read the source facts while the same pinned, bounded VSI lease is alive.
-fn band_window(
+pub(super) fn band_window(
     cx: &mut StageContext<'_>,
     client: &Client<'_>,
     source: BandSource<'_>,
@@ -607,7 +607,11 @@ fn band_window(
     control: &TerrainReadControl,
     read_bytes: &mut u64,
 ) -> Result<BandWindow, SessionError> {
-    let BandSource { url, band, preview } = source;
+    let BandSource {
+        url,
+        band_index,
+        preview,
+    } = source;
     let location = without_query(url);
     let mut probe = client.probe_capped(cx, url, None)?;
     // Confirm the reviewed revision before binding or reusing any ranges.
@@ -639,7 +643,7 @@ fn band_window(
                     grid.extent(),
                     grid.width,
                     grid.height,
-                    &[band.band_index],
+                    &[band_index],
                     Resampling::Nearest,
                     true,
                 )
@@ -734,7 +738,7 @@ impl RasterRunner for StacImageryRunner {
                 }
                 let source = BandSource {
                     url: &href,
-                    band,
+                    band_index: band.band_index,
                     preview: request
                         .selection
                         .as_ref()

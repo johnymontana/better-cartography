@@ -495,6 +495,86 @@
       "feature_count": null
     },
     {
+      "id": "swisstopo.swissalti3d",
+      "provider_id": "swisstopo",
+      "provider_name": "Federal Office of Topography swisstopo",
+      "product": "swissalti3d",
+      "title": "swissALTI3D",
+      "summary": "Bare-earth Alpine terrain for Switzerland and Liechtenstein on the LV95 grid. Pick 0.5 m or 2 m spacing and a survey edition. Some cells are oversampled.",
+      "geometry": {
+        "raster": {
+          "bands": 1
+        }
+      },
+      "coverage": {
+        "bounds": {
+          "west": 5.9503666,
+          "south": 45.7213375,
+          "east": 10.4998461,
+          "north": 47.8216742
+        }
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": "2026-12-29",
+        "note": "STAC 1.0.0. Each reviewed survey pins the production item date, tile, spacing and published file checksum. An edition year is not a measurement date."
+      },
+      "licence": {
+        "status": "known",
+        "name": "swisstopo open government data (production only)",
+        "url": "https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices",
+        "attribution": "Federal Office of Topography swisstopo",
+        "checked_on": "2026-12-29",
+        "restrictions": [],
+        "note": "Use, adaptation and commercial distribution require credit. Only production COGs from data.geo.admin.ch are accepted. The product page’s demonstration files are for tests only and may not be included in products."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "band 1",
+          "data_type": "Float32",
+          "doc": "Terrain height in LN02 metres (EPSG:5728)."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": {
+        "surface": "dtm",
+        "vertical_unit": "metres",
+        "vertical_reference": "LN02 (EPSG:5728)",
+        "native_resolution_m": null,
+        "nodata": "-9999"
+      },
+      "detail": "0.5 m or 2 m posting · LV95 / LN02 metres",
+      "source_location": "https://data.geo.admin.ch/api/stac/v1/collections/ch.swisstopo.swissalti3d",
+      "network": {
+        "destination_host": "data.geo.admin.ch",
+        "sends": "HTTPS STAC search sends the area including a two-cell halo. Add rechecks metadata and reads conditional GeoTIFF ranges.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "swissALTI3D",
+        "swisstopo",
+        "elevation",
+        "switzerland",
+        "alpine",
+        "alps",
+        "matterhorn",
+        "half-metre",
+        "dem",
+        "dtm",
+        "lv95",
+        "ln02",
+        "terrain"
+      ],
+      "estimate_basis": "Review the matching 1 km tiles, then read only the native resolution windows needed by the analysis and its two-cell halo.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
       "id": "copernicus.glo-90",
       "provider_id": "copernicus",
       "provider_name": "Copernicus (ESA)",

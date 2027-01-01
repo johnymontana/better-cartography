@@ -633,6 +633,7 @@ impl Session {
                     .retain(|field| next.columns.iter().any(|c| &c.name == field));
             }
             carto_catalog::ServiceOptions {
+                survey: None,
                 imagery: None,
                 overture: Some(options),
             }

@@ -67,7 +67,7 @@ struct WorkflowData: Codable, Equatable, Sendable {
         switch datasetID {
         case "overture.transportation": .trails
         case _ where CatalogTerrainOptions.includes(datasetID): .elevation
-        case CatalogSeamlessTile.dataset: .elevation
+        case CatalogSeamlessTile.dataset, CatalogSwissSurvey.dataset: .elevation
         case "usgs.3dep-1as", "usgs.3dep-13as", "usgs.3dep-1m", "usgs.3dep-1as-tetons": .elevation
         default: nil
         }

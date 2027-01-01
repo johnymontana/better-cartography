@@ -214,6 +214,9 @@ final class CatalogPlanProposal {
             catalog.select(nil)
             catalog.resetImagery()
             catalog.select(first.datasetId)
+            if let survey = first.planRequest.serviceOptions?.survey, first.datasetId == CatalogSwissSurvey.dataset {
+                catalog.chooseSurvey(survey.choice)
+            }
             catalog.setOverture(first.planRequest.serviceOptions?.overture)
         }
     }

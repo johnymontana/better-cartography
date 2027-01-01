@@ -11939,6 +11939,8 @@ pub use carto_catalog::{ServiceDescription, ServiceEndpoint, ServiceKind};
 pub use catalog_service::{ServiceLicence, describe_service, inspect_service};
 // STAC discovery and scene search (#347), reusable by #355.
 mod stac;
+pub use acquisition::swiss::SwissSearch;
+pub use carto_catalog::swiss;
 pub use carto_catalog::{
     DisplayStretch, IMAGERY_RECIPES, ImageryDelivered, ImageryRecipe, ImageryRequest,
     SceneCandidate, ScenePriority, SceneSearch, SceneSearchRequest, ServiceOptions, StacCollection,

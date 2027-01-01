@@ -32,6 +32,28 @@ use clap::{Subcommand, ValueEnum};
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum CatalogAction {
+    /// Review swissALTI3D. With no area, use the offline Matterhorn seam.
+    /// Save the JSON plan and review it before catalog add PACKAGE --plan FILE.
+    Swiss {
+        /// EPSG:4326 west,south,east,north.
+        #[arg(long, value_parser = crate::parse_extent, allow_hyphen_values = true)]
+        bounds: Option<Bbox>,
+        #[arg(long, default_value_t = 2024)]
+        year: u16,
+        #[arg(long, default_value="0.5", value_parser=["0.5","2"])]
+        spacing: String,
+        /// Fill only missing tiles from this earlier edition at the same spacing.
+        #[arg(long)]
+        fallback: Option<u16>,
+        /// Authorize a bounded STAC search at data.geo.admin.ch, sending the area and halo.
+        #[arg(long)]
+        find_surveys: bool,
+        /// Reuse a saved terrain layer's exact year, spacing and bounds in a new edition.
+        #[arg(long, requires="package", conflicts_with_all=["year","spacing","fallback","bounds"])]
+        refresh: Option<String>,
+        #[arg(long, requires = "refresh")]
+        package: Option<PathBuf>,
+    },
     /// Search public distribution metadata. The JSON query contains terms,
     /// portals and optional WGS84 bounds. Offline unless --online is given.
     /// For "ogc_records" or "dcat", omit bounds. These fixed feeds filter
@@ -717,6 +739,7 @@ impl StacArgs {
                 bail!("Overture fields cannot be combined with STAC imagery options");
             }
             return Ok(Some(carto_session::ServiceOptions {
+                survey: None,
                 imagery: None,
                 overture: Some(carto_session::OvertureOptions {
                     fields: self.overture_fields.clone(),
@@ -743,6 +766,7 @@ impl StacArgs {
             (_, None) => carto_session::DisplayStretch::default(),
         };
         Ok(Some(carto_session::ServiceOptions {
+            survey: None,
             overture: None,
             imagery: Some(carto_session::ImageryRequest {
                 scenes: self.scenes.clone(),
@@ -1840,6 +1864,56 @@ fn dispatch(action: CatalogAction, open: &dyn Fn(&Path) -> Result<Session>) -> R
                 crate::save_cli_session(&mut session, &package, false)?;
             }
             Ok(vec![changed.to_string()])
+        }
+        CatalogAction::Swiss {
+            bounds,
+            year,
+            spacing,
+            fallback,
+            find_surveys,
+            refresh,
+            package,
+        } => {
+            use carto_session::swiss::{ALPS, Choice, Spacing};
+            let session = match package {
+                Some(p) => open(&p)?,
+                None => Session::new("Swiss Alps"),
+            };
+            let request = if let Some(layer) = refresh {
+                session.swiss_refresh_request(&layer)?
+            } else {
+                Session::swiss_recipe(
+                    AreaKind::Place {
+                        name: if bounds.is_some() {
+                            "Swiss survey"
+                        } else {
+                            "Matterhorn"
+                        }
+                        .into(),
+                        provider: "manual".into(),
+                        bounds: bounds
+                            .map(carto_session::GeographicBounds::from_bbox)
+                            .unwrap_or(ALPS),
+                    },
+                    Choice {
+                        year,
+                        spacing: if spacing == "2" {
+                            Spacing::Two
+                        } else {
+                            Spacing::Half
+                        },
+                        fallback,
+                    },
+                )
+            };
+            let plan = if find_surveys {
+                let search = session.prepare_swiss_search(request)?;
+                let request = search.run(&std::sync::atomic::AtomicBool::new(false))?;
+                session.finish_swiss_search(search.area(), request)?
+            } else {
+                session.catalog_plan(request)?
+            };
+            Ok(vec![serde_json::to_string(&plan)?])
         }
         CatalogAction::Lookouts { package, layer } => {
             let session = match package {
@@ -3588,6 +3662,72 @@ mod tests {
         let bad = fixture["invalid_field"].as_str().unwrap();
         let err = lines(plan(bad), |p| crate::open_cli_session_in(p, None)).unwrap_err();
         assert!(!err.to_string().contains(bad));
+    }
+
+    #[test]
+    fn catalog_cli_swiss_matterhorn_recipe_matches_engine_and_refuses_unavailable_spacing() {
+        use carto_session::swiss::{ALPS, Choice};
+        let request = Session::swiss_recipe(
+            AreaKind::Place {
+                name: "Matterhorn".into(),
+                provider: "manual".into(),
+                bounds: ALPS,
+            },
+            Choice::default(),
+        );
+        let plan = Session::new("Swiss Alps").catalog_plan(request).unwrap();
+        assert!(plan.acquirable);
+        assert_eq!(
+            run_lines(&["swiss"]),
+            [serde_json::to_string(&plan).unwrap()]
+        );
+        let two: AcquisitionPlan =
+            serde_json::from_str(&run_lines(&["swiss", "--spacing", "2"])[0]).unwrap();
+        assert_ne!(two.plan_id, plan.plan_id);
+        let options = two.service_options.unwrap();
+        assert!(options.imagery.is_none() && options.overture.is_none());
+        assert_eq!(
+            options.survey.unwrap().choice.spacing,
+            carto_session::swiss::Spacing::Two
+        );
+        assert!(Cli::try_parse_from(["carto", "catalog", "swiss", "--spacing", "1"]).is_err());
+        assert!(lines(action(&["swiss", "--year", "2018"]), |_| unreachable!()).is_err());
+        let outside: serde_json::Value =
+            serde_json::from_str(&run_lines(&["swiss", "--bounds", "1,1,2,2"])[0]).unwrap();
+        assert_eq!(outside["acquirable"], false);
+    }
+
+    #[test]
+    fn catalog_cli_swiss_refresh_keeps_saved_survey_and_requires_explicit_discovery() {
+        let refresh = ["swiss", "--refresh", "layer", "--package", "alps.bcarto"];
+        assert!(matches!(
+            action(&refresh),
+            CatalogAction::Swiss {
+                find_surveys: false,
+                ..
+            }
+        ));
+        let mut discover = refresh.to_vec();
+        discover.push("--find-surveys");
+        assert!(matches!(
+            action(&discover),
+            CatalogAction::Swiss {
+                find_surveys: true,
+                ..
+            }
+        ));
+        for option in [
+            ["--spacing", "0.5"],
+            ["--year", "2024"],
+            ["--fallback", "2022"],
+            ["--bounds", "1,1,2,2"],
+        ] {
+            let mut command = vec!["carto", "catalog"];
+            command.extend(refresh);
+            command.extend(option);
+            assert!(Cli::try_parse_from(command).is_err());
+        }
+        assert!(Cli::try_parse_from(["carto", "catalog", "swiss", "--refresh", "layer"]).is_err());
     }
 
     #[test]

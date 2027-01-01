@@ -173,7 +173,8 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "catalog-records", "catalog-dcat",
              "catalog-layer-200", "catalog-display-plan",
              "natural-earth-scales", "natural-earth-inset", "natural-earth-offline", "natural-earth-rivers",
-             "catalog-opentopography"):
+             "catalog-opentopography",
+             "catalog-swissalti3d"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")
 PY

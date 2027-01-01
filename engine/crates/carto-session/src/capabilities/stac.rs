@@ -172,4 +172,94 @@ pub(super) const ROWS: &[Capability] = &[
             native: &["CatalogStacScenePicker"],
         },
     },
+    Capability {
+        id: "catalog.swiss.preview",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Build a swissALTI3D recipe from a selected area and survey or reopen a saved layer's choices for independent review. Planning is offline. Existing layers remain unchanged.",
+        arguments: &[
+            opt(
+                "area",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/AreaKind",
+                },
+                Unit::None,
+                "Selected review area. The CLI defaults to the Matterhorn sample.",
+            ),
+            opt(
+                "choice",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/Choice",
+                },
+                Unit::None,
+                "Requested year, spacing and optional fallback year.",
+            ),
+            opt(
+                "layer_id",
+                ValueType::LayerId,
+                Unit::None,
+                "Reuse a saved layer's area and choices instead of supplying new ones.",
+            ),
+        ],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/PlanRequest",
+        },
+        availability: Availability::HostOnly,
+        effect: Effect::Inspect,
+        prerequisites: &[],
+        cancellable: false,
+        undoable: false,
+        owner: "#355",
+        tests: &[
+            "catalog_cli_swiss_matterhorn_recipe_matches_engine_and_refuses_unavailable_spacing",
+            "catalog_ffi_swiss_review_and_preflight_are_offline",
+            "swiss_pages_verified_cogs_one_layer_offline_and_refresh_keeps_edits",
+            "swiss_proposal_is_offline_and_does_not_echo_pasted_keys",
+        ],
+        bindings: Bindings {
+            session: &["Session.swiss_recipe", "Session.swiss_refresh_request"],
+            ffi: &["Engine.catalog_swiss_refresh"],
+            cli: &["catalog swiss"],
+            native: &["CatalogSwissReview", "CatalogSearchModel.reopenSurvey"],
+        },
+    },
+    Capability {
+        id: "catalog.swiss.query",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Find swissALTI3D surveys at data.geo.admin.ch only after the user approves sending the selected area and a two-cell halo. Review coverage and gaps before starting Add separately.",
+        arguments: &[arg(
+            "request",
+            ValueType::Json {
+                schema: "catalog.schema.json#/$defs/PlanRequest",
+            },
+            Unit::None,
+            "Reviewed swissALTI3D recipe, including the year and spacing.",
+        )],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/AcquisitionPlan",
+        },
+        availability: Availability::HostOnly,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::Network, Prerequisite::UserConsent],
+        cancellable: false,
+        undoable: false,
+        owner: "#355",
+        tests: &[
+            "catalog_ffi_swiss_review_and_preflight_are_offline",
+            "swiss_pages_verified_cogs_one_layer_offline_and_refresh_keeps_edits",
+            "swiss_proposal_is_offline_and_does_not_echo_pasted_keys",
+        ],
+        bindings: Bindings {
+            session: &[
+                "Session.prepare_swiss_search",
+                "Session.finish_swiss_search",
+            ],
+            ffi: &["Engine.catalog_swiss_find", "ServiceDescribeControl.cancel"],
+            cli: &["catalog swiss"],
+            native: &["CatalogSwissReview", "CatalogSearchModel.findSurveys"],
+        },
+    },
 ];

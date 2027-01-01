@@ -441,6 +441,11 @@ impl Catalog {
             .as_ref()
             .is_some_and(|e| e.stac.is_some());
         let options = match &request.service_options {
+            Some(options) if options.survey.is_some() && descriptor.id != crate::swiss::ID => {
+                return Err(CatalogError::InvalidRequest(
+                    "A survey applies only to swissALTI3D.".into(),
+                ));
+            }
             Some(options) if options.imagery.is_some() && !stac => {
                 return Err(CatalogError::InvalidRequest(format!(
                     "service_options.imagery applies only to STAC imagery datasets, not {}",
@@ -461,10 +466,16 @@ impl Catalog {
                     .as_ref()
                     .map(|o| o.normalized(descriptor))
                     .transpose()?;
-                Some(crate::stac::ServiceOptions { imagery, overture }).filter(|o| !o.is_empty())
+                Some(crate::stac::ServiceOptions {
+                    imagery,
+                    overture,
+                    survey: options.survey.clone(),
+                })
+                .filter(|o| !o.is_empty())
             }
             // A STAC plan always records its (default) imagery request.
             None if stac => Some(crate::stac::ServiceOptions {
+                survey: None,
                 overture: None,
                 imagery: Some(
                     crate::stac::normalize_imagery(&crate::stac::ImageryRequest::default())
@@ -479,6 +490,11 @@ impl Catalog {
             provider.plan(descriptor, area, &normalized, &self.cached_on)
         } else {
             provider.plan(descriptor, area, request, &self.cached_on)
+        };
+        let plan = if descriptor.id == crate::swiss::ID {
+            crate::swiss::qualify(plan)?
+        } else {
+            plan
         };
         let mut plan = with_area_estimate(plan);
         if descriptor.id == "overture.buildings" {
