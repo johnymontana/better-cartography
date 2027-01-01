@@ -17,13 +17,61 @@ struct CatalogDetailView: View {
         if let d = model.descriptor {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    if let transfer = model.document.catalogJobs.transfer(for: d.id),
+                    if model.transferPlanChanged {
+                        Label("The plan changed. Check the area and source before starting a new transfer. Saved ranges belong to the original plan.",
+                              systemImage: "exclamationmark.triangle")
+                            .font(.callout)
+                    }
+                    if let transfer = model.displayedTransfer,
                        let record = transfer.record {
                         CatalogJobCard(model: model.document.catalogJobs,
-                                       stages: transfer.plan.stages.map(\.rawValue), transferRecord: record)
+                                       stages: transfer.plan.stages.map(\.rawValue), datasetId: d.id, transferRecord: record)
                             .background(.regularMaterial, in: .rect(cornerRadius: 10))
                     }
-                    CatalogRegistrySection(engine: model.document.engine, datasetID: d.id, onChange: model.replan).id(d.id)
+                    if d.providerId == CatalogFirmsReport.provider {
+                        CatalogFirmsSection(engine: model.document.engine, dataset: d.id,
+                                            select: { model.reviewAlternative($0) }).id(d.id)
+                    }
+                    if d.providerId == "naip" {
+                        CatalogAerialReview(model: model, datasetID: d.id)
+                    }
+                    if let boundary = d.boundary {
+                        CatalogBoundaryControls(model: model, edition: boundary)
+                    }
+                    if let plan = model.plan, plan.datasetId == d.id, let review = plan.water {
+                        CatalogWaterSection(model: model, plan: plan, review: review).id(plan.planId)
+                    }
+                    if d.providerId == "worldcover" {
+                        CatalogLandCoverLegend(engine: model.document.engine, datasetID: d.id) {
+                            model.reviewAlternative($0)
+                        }.id(d.id)
+                    }
+                    if let review = model.plan?.opentopography, model.plan?.datasetId == d.id {
+                        CatalogOpenTopographyCard(review: review) { model.reviewDirectUSGS() }
+                    }
+                    if let edition = d.naturalEarth {
+                        CatalogNaturalEarthView(model: model, edition: edition)
+                    }
+                    if let choice = CatalogGebco(id: d.id) {
+                        CatalogGebcoOptions(model: model, choice: choice, descriptor: d)
+                    }
+                    if CatalogTerrainOptions.includes(d.id) {
+                        CatalogTerrainReview(model: model)
+                    }
+                    if d.providerId == "osm" || d.providerId == "osm-local" {
+                        // Keep the regional footprint and consent together with the reviewed area.
+                        CatalogOSMSection(model: model, descriptor: d).id(model.plan?.planId ?? d.id)
+                    }
+                    if d.providerId != "osm-local" {
+                        CatalogRegistrySection(engine: model.document.engine, datasetID: d.id, onChange: model.replan).id(d.id)
+                    }
+                    if d.id == CatalogSwissSurvey.dataset {
+                        CatalogSwissReview(model: model)
+                    } else if d.id == CatalogSurveyChoice.dataset {
+                        CatalogSurveySection(model: model, descriptor: d)
+                    } else if d.id == CatalogSeamlessTile.dataset {
+                        CatalogSeamlessSection(model: model, descriptor: d)
+                    }
                     CatalogDescriptorFacts(descriptor: d, plan: model.isPlanning ? nil : model.plan,
                                            cachedOn: model.plan?.cachedOn ?? model.page?.cachedOn,
                                            preview: preview, areaKind: model.areaKind,
@@ -32,11 +80,11 @@ struct CatalogDetailView: View {
                         StudioHeading("Already in this map")
                         StudioProductCoverage(inventory: inventory, dataset: d.id).font(.callout)
                     }
-                    CatalogSaveSources(document: model.document, ids: [d.id], endpoint: d.service).id(d.id)
-                    // #347: a STAC dataset's scenes, searched on request;
-                    // one this build cannot add (#835, Landsat) says why
-                    // instead of offering a search.
-                    if let reason = d.unavailable {
+                    if d.providerId != "osm-local" {
+                        CatalogSaveSources(document: model.document, ids: [d.id], endpoint: d.service).id(d.id)
+                    }
+                    // A STAC dataset searches for scenes only on request.
+                    if let reason = d.unavailable, model.plan?.opentopography == nil {
                         CatalogUnavailableNote(reason: reason)
                     } else if CatalogStac.isStac(d.id) {
                         CatalogStacScenePicker(model: model)
@@ -45,17 +93,14 @@ struct CatalogDetailView: View {
                         CatalogLookoutInventorySection(engine: model.document.engine, onEdit: onEdit)
                     }
                     // #354: USGS 3DEP finds its files in The National Map.
-                    if d.providerId == "usgs", d.pinnedAssets.isEmpty || d.release.id.hasPrefix("tnm-") {
+                    if d.providerId == "usgs", d.pinnedAssets.isEmpty || d.release.id.hasPrefix("tnm-"),
+                       d.id != CatalogSurveyChoice.dataset, d.id != CatalogSeamlessTile.dataset {
                         CatalogElevationProductsSection(model: model, descriptor: d, client: model.document.engine)
                     }
                 }
                 .padding(20)
             }
-            .safeAreaInset(edge: .bottom) {
-                VStack(alignment: .trailing, spacing: 0) {
-                    CatalogActionBar(model: model)
-                }
-            }
+            .safeAreaInset(edge: .bottom) { CatalogActionBar(model: model) }
             .task { await CatalogConnections.shared.primeOnce(engine: model.document.engine) }
         } else if let error = model.describeError {
             ContentUnavailableView {
@@ -228,8 +273,8 @@ struct CatalogDescriptorFacts: View {
         }
         if let e = d.elevation {
             facts += [
-                ("Surface", CatalogText.surface(e.surface)), ("Vertical", "\(e.verticalUnit) · \(e.verticalReference)"),
-                ("Native resolution", e.nativeResolutionM.map { "\(CatalogText.degrees($0)) m" } ?? "Unknown · not in the descriptor"),
+                ("Surface", CatalogGebco(id: d.id).map { $0.subIce ? "Sub-ice" : "Ice surface" } ?? CatalogText.surface(e.surface)), ("Vertical", "\(e.verticalUnit) · \(e.verticalReference)"),
+                ("Native resolution", d.providerId == "gebco" ? "15 arc-seconds" : e.nativeResolutionM.map { "\(CatalogText.degrees($0)) m" } ?? "Unknown · not in the descriptor"),
                 ("Nodata", e.nodata ?? "None declared"),
             ]
         }
@@ -271,13 +316,15 @@ struct CatalogDescriptorFacts: View {
 /// which opens the place search (#56).
 enum CatalogAreaPicker {
     static let findPlace = "find_place"
+    static let offlinePlace = "offline_place"
 
     @MainActor @ViewBuilder
     static func items(_ kind: CatalogAreaKind, polygonHelp: String? = nil) -> some View {
         Text(CatalogAreaKind.mapExtent.title).tag("map_extent")
         Text("Current view").tag("current_view")
         if case .place = kind { Text(kind.title).tag("place") }
-        Text("Place…").tag(findPlace)
+        Text("Place names on this Mac…").tag(offlinePlace)
+        Text("Place via Apple Maps…").tag(findPlace)
         choiceItems(kind, polygonHelp: polygonHelp)
     }
 }
@@ -308,7 +355,11 @@ struct CatalogActionBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !model.isPlanning, let attempt = current?.attempt, attempt.state != "committed",
+            if let notice = model.visibleHits.first(where: { $0.datasetId == model.selectedDatasetId })?.retiredEditionNotice {
+                Label(notice, systemImage: "clock.arrow.circlepath").font(.caption)
+            }
+            if !model.isPlanning, !model.reviewingOlderAttempt(current),
+               let attempt = current?.attempt, attempt.state != "committed",
                model.document.catalogJobs.live == nil || model.document.catalogJobs.live?.id == attempt.jobId {
                 let usage = attempt.usage
                 CatalogTransferMeasurements(usage: usage, providerId: model.plan?.providerId)
@@ -366,6 +417,20 @@ struct CatalogActionBar: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20).padding(.vertical, 12)
         .background(.bar)
+        .onChange(of: model.plan?.planId) { payerReview = nil; confirmingRestart = nil }
+        .confirmationDialog("Approve AWS charges for this Add?", isPresented: Binding(
+            get: { payerReview != nil }, set: { if !$0 { payerReview = nil } }
+        ), presenting: payerReview) { reviewed in
+            Button("Approve Charges and Add", role: .destructive) {
+                if model.add(approvedPlan: reviewed) == nil { refresh &+= 1 }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { reviewed in
+            if let scope = reviewed.connectionScope {
+                let scenes = reviewed.serviceOptions?.imagery?.scenes.joined(separator: ", ") ?? reviewed.requestedDetail ?? ""
+                Text("Payer profile · \(scope.profileId)\n\(scope.destinationHost)\n\(reviewed.title) · \(CatalogText.area(reviewed.area))\n\(scenes)\nAWS Requester Pays bills S3 requests and transfer at your account rates. Up to 4,096 requests and 256 MiB of payload. Stopping cannot undo charges already incurred.")
+            }
+        }
         .task(id: transferKey) {
             transfer = nil
             transferError = nil
@@ -405,6 +470,7 @@ struct CatalogActionBar: View {
             if CatalogAreaPicker.choose(name, model: model, choosing: $choosingArea) { return }
             switch name {
             case "current_view": model.chooseCurrentView()
+            case CatalogAreaPicker.offlinePlace: model.browse(.placeNames)
             case CatalogAreaPicker.findPlace: findingPlace = true
             case "place": break
             default: model.chooseArea(.mapExtent)
@@ -413,7 +479,7 @@ struct CatalogActionBar: View {
             CatalogAreaPicker.items(model.areaKind, polygonHelp: model.areaFeatureHelp(polygon: true))
         }
         .frame(minWidth: 122, idealWidth: 166, maxWidth: 208)
-        .help("Map extent follows the document; Current view is a snapshot of what the map shows now; Place… finds a place by name through Apple Maps.")
+        .help("Map extent follows the document; Current view is a snapshot of what the map shows now; Choose local place names or submit a name to Apple Maps.")
         .popover(isPresented: $findingPlace, arrowEdge: .top) {
             PlaceSearchPopover { candidate in model.choosePlace(candidate); findingPlace = false }
         }
@@ -422,13 +488,19 @@ struct CatalogActionBar: View {
 
     @ViewBuilder private var clipControls: some View {
         Toggle("Clip to area", isOn: $model.clip)
-        if !CatalogAreaChoices.isRaster(model.descriptor) {
+            .fixedSize()
+        if let id = model.selectedDatasetId, CatalogWater.isContext(id) {
+            Text("Cut to study area").font(.caption)
+        } else if !CatalogAreaChoices.isRaster(model.descriptor) {
             CatalogAreaRulePicker(model: model)
         }
     }
 
     @ViewBuilder private var addButton: some View {
-        if let profile = connectProfile {
+        if model.reviewingOlderAttempt(current) {
+            Text("A newer attempt owns this plan. Review the latest transfer in Activity.")
+                .font(.caption).fixedSize(horizontal: false, vertical: true)
+        } else if let profile = connectProfile {
             // #338: a dataset needing a key no profile provides gets
             // Connect… in place of Add to Map (board 15).
             Button { connecting = true } label: { Label("Connect…", systemImage: "key.fill") }
@@ -468,9 +540,13 @@ struct CatalogActionBar: View {
             Text(model.document.catalogJobs.live?.id == current?.attempt?.jobId
                  ? "Transfer in progress" : "Another transfer is using this plan.").font(.caption)
         } else {
-            Button { model.reviewingTransfer = model.offer() } label: {
-                Label("Review Add…", systemImage: "plus")
-            }
+            Button {
+                if let plan = model.plan, plan.connectionScope?.cost == "aws_requester_pays" {
+                    payerReview = plan
+                } else {
+                    model.reviewingTransfer = model.offer()
+                }
+            } label: { Label("Review Add…", systemImage: "plus") }
                 .buttonStyle(.borderedProminent).controlSize(.large)
                 .disabled(!model.canAdd || model.document.catalogJobs.live != nil ||
                           (model.plan?.transfer?.checkpointBudget != nil && current == nil))
@@ -479,6 +555,7 @@ struct CatalogActionBar: View {
         }
     }
 
+    @State private var payerReview: CatalogAcquisitionPlan?
     @State private var confirmingRestart: String?
     @State private var connecting = false
     @State private var findingPlace = false

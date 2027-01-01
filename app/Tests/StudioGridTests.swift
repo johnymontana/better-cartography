@@ -6,7 +6,7 @@ import Testing
 @MainActor @Suite(.serialized)
 struct StudioGridTests {
     @Test func gridAndMissingReasonsStaySeparate() {
-        let grid = RasterGridInput(epsg: 4326, affine: [10, 0.01, 0, 50.08, 0, -0.01],
+        let grid = RasterGridInput(classLegend: nil, epsg: 4326, affine: [10, 0.01, 0, 50.08, 0, -0.01],
             size: [8, 8], bands: [.init(band: 1, datatype: "Int16", nodata: "-9999",
                 scale: 1, offset: 0, unit: "m", masked: false, alpha: false)])
         #expect(StudioGridText.dimensions(grid.size) == "8 × 8")

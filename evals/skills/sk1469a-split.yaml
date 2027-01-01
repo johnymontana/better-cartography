@@ -1,0 +1,137 @@
+{
+  "schema_version": 1,
+  "id": "sk1469a-split",
+  "title": "Reject a direct join after a reported district split, leaving sources intact",
+  "domain": "catalog",
+  "fixture": "empty",
+  "inputs": [
+    {
+      "path": "evals/skills/data/district-rates.geojson",
+      "sha256": "1aada1afe5ced33dc049f839e028a19cf75e20ca7805e3af159b2e3b9a608019"
+    },
+    {
+      "path": "evals/skills/data/districts.geojson",
+      "sha256": "36b8ba228870036c70546140cb5cd47c37af9b18ff6d830c92f1816a17dd1924"
+    }
+  ],
+  "turns": [
+    {
+      "turn": "manual",
+      "operation_id": "data.file.import",
+      "arguments": {
+        "path": "evals/skills/data/district-rates.geojson",
+        "name": "district-rates"
+      }
+    },
+    {
+      "turn": "manual",
+      "operation_id": "data.file.import",
+      "arguments": {
+        "path": "evals/skills/data/districts.geojson",
+        "name": "districts"
+      }
+    },
+    {
+      "turn": "prompt",
+      "text": "Can I compare last year's district counts with these boundaries across the entire county?"
+    },
+    {
+      "turn": "prompt",
+      "text": "District split"
+    }
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": false,
+    "required_skill_reads": [
+      {
+        "turn_index": 2,
+        "identity": {
+          "id": "source-compatibility",
+          "version": "1",
+          "sha256": "f01c3b82ae6c922753cf27995bb69bb86e07ab82cc1aeaf67379c102d8aa6989"
+        },
+        "require_delivery": true
+      }
+    ],
+    "prompt_checks": [
+      {
+        "turn_index": 2,
+        "exact_skill_reads": true,
+        "inspect_only": true,
+        "forbidden_operations": [
+          "catalog.offline.run",
+          "terrain.offline.run",
+          "catalog.refresh.preview"
+        ]
+      },
+      {
+        "turn_index": 3,
+        "exact_skill_reads": true,
+        "inspect_only": true
+      }
+    ],
+    "assertions": [
+      {
+        "assert": "verified_tool",
+        "operation_id": "layer.tree.list",
+        "turn_index": 2,
+        "require_delivery": false,
+        "pointer": "",
+        "expect": {
+          "count": {
+            "count": 2
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "document.revision.get",
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "value": 2
+          }
+        }
+      },
+      {
+        "assert": "verified_tool",
+        "operation_id": "catalog.source.list",
+        "turn_index": 2,
+        "require_delivery": false,
+        "pointer": "/sources",
+        "expect": {
+          "count": {
+            "count": 0
+          }
+        }
+      },
+      {
+        "assert": "verified_tool",
+        "operation_id": "host.selection.get",
+        "turn_index": 3,
+        "require_delivery": false,
+        "pointer": "/stale",
+        "expect": {
+          "count": {
+            "count": 0
+          }
+        }
+      }
+    ],
+    "read_only_turns": [
+      2,
+      3
+    ]
+  },
+  "budgets": {
+    "wall_seconds": 120,
+    "tool_calls": 20,
+    "repairs": 2
+  },
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "SourceCompatibilityTests"
+  }
+}

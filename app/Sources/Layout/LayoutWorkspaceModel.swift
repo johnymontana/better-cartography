@@ -97,7 +97,7 @@ final class LayoutWorkspaceModel {
         didSet { if oldValue !== terrainReview { oldValue?.stop() } }
     }
     var lettering: TerrainLettering? {
-        didSet { if oldValue !== lettering { oldValue?.stop() } }
+        didSet { if oldValue !== lettering { oldValue?.retire() } }
     }
     var terrainPlacement: TerrainPlacement?
     @ObservationIgnored var terrainSpace = false

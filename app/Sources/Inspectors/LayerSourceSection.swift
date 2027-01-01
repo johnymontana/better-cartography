@@ -7,9 +7,8 @@ import SwiftUI
 /// `design/native-v0.2/boards/06-imported-layers.jpg`, `--demo imported`):
 /// the read-only record of where a catalog layer's data came from, as
 /// `Engine.layerSource(layerId:)` reports it. The engine composes every
-/// value, the attribution included; this view only lays it out. Nothing is
-/// shown for a layer without a catalog source; a record this build cannot
-/// read is shown as an error, never as no source.
+/// value, the attribution included. Layers without a receipt still show
+/// local availability. An unreadable receipt is shown as an error.
 struct LayerSourceSection: View {
     let document: MapDocument
     var selectedLayerID: String?
@@ -80,6 +79,14 @@ struct LayerSourceSection: View {
         VStack(alignment: .leading, spacing: 6) {
             Divider()
             StudioHeading("Source receipt")
+            if report.snapshot.providerId == CatalogFirmsReport.provider {
+                CatalogFirmsSection(engine: document.engine, dataset: report.snapshot.datasetId, layer: report.layerId)
+                    .id(report.snapshot.planId)
+            }
+            if report.snapshot.datasetId == CatalogSeamlessTile.dataset {
+                CatalogFootprintInspector(assets: report.snapshot.resolvedAssets)
+                    .id(report.snapshot.planId)
+            }
             let rows = LayerSourceText.rows(report)
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 StudioSourceRow(row.0, row.1)
@@ -113,15 +120,18 @@ struct LayerSourceSection: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 // #360, board 16: preview a refresh of this snapshot.
-                let vector = document.state.layers.contains { $0.id == report.layerId && $0.kind == "vector" }
-                let supported = vector && report.snapshot.featureKey != nil
-                Button("Preview Refresh…") { refreshing = report }
-                    .controlSize(.small)
-                    .disabled(!supported || document.isLocked || document.state.isLocked(report.layerId))
-                    .help("Review the provider request before comparing source data")
-                if !supported {
-                    Text(vector ? "A stable feature key is required for refresh." : "Catalog refresh is available for keyed vector layers.")
-                        .font(.caption).foregroundStyle(.secondary)
+                if report.snapshot.providerId != CatalogFirmsReport.provider {
+                    let kind = document.state.layers.first { $0.id == report.layerId }?.kind
+                    let title = LayerSourceText.reviewTitle(kind: kind, hasFeatureKey: report.snapshot.featureKey != nil)
+                    Button(title ?? "Preview Refresh…") { refreshing = report }
+                        .controlSize(.small)
+                        .disabled(title == nil || document.isLocked || document.state.isLocked(report.layerId))
+                        .help(kind == "vector" ? "Review the provider request before comparing source data"
+                                               : "Inspect saved footprints and grids offline without replacing this layer")
+                    if title == nil {
+                        Text(kind == "vector" ? "A stable feature key is required for refresh." : "This layer cannot be refreshed.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 let text = LayerSourceText.copyText(report)
                 Button(copied ? "Copied" : "Copy Attribution") {
@@ -134,7 +144,12 @@ struct LayerSourceSection: View {
                 .disabled(text == nil)
                 .help(text == nil ? "No attribution given by the descriptor" : "Copy “\(text ?? "")”")
             }
+            if report.snapshot.providerId == "gebco" {
+                GebcoSourceSection(engine: document.engine, layerID: report.layerId,
+                                   redistribution: report.rights?.redistribution).id(key)
+            }
             LayerOfflineSection(document: document, layerID: report.layerId,
+                                hasSubset: snapshot.overture != nil,
                                 locations: snapshot.resolvedAssets.map(\.location), credential: snapshot.credential)
         }
         .padding(.vertical, 6)
@@ -151,6 +166,15 @@ extension CatalogLayerSourceReport: Identifiable {
 /// The Source section's text, from the engine's report: pure, so tests
 /// check it without a view.
 enum LayerSourceText {
+    /// Saved grids can be inspected offline. Only a keyed vector can request a replacement.
+    static func reviewTitle(kind: String?, hasFeatureKey: Bool) -> String? {
+        switch kind {
+        case "raster", "terrain": "Compare Saved Versions…"
+        case "vector" where hasFeatureKey: "Preview Refresh…"
+        default: nil
+        }
+    }
+
     /// The labelled rows, in board 06's order.
     static func rows(_ report: CatalogLayerSourceReport) -> [(String, String)] {
         let s = report.snapshot
@@ -163,12 +187,55 @@ enum LayerSourceText {
             ("Requested area", CatalogText.area(s.requestedArea)),
             ("Delivered", delivered(s)),
         ]
+        if (s.providerId == "osm" || s.providerId == "osm-local"), let detail = s.deliveredDetail {
+            rows.append(("Before area filtering", detail))
+        }
+        for tile in s.resolvedAssets.compactMap({ $0.item?.survey }) {
+            let footprint = tile.footprint
+            rows.append(("Survey", "\(footprint.projectId) · UTM \(footprint.utmZone)N · x\(footprint.x)y\(footprint.y)"))
+            rows.append(("Reported period", "\(tile.acquiredFrom) – \(tile.acquiredThrough). \(tile.timeBasis)"))
+        }
         if let review = report.releaseReview {
             rows.append(("Edition review", review.message))
             rows.append(("Checked", CatalogText.date(review.checkedOn)))
         }
-        if let bounds = s.deliveredArea {
-            rows.append(("Delivered area", CatalogText.bounds(bounds)))
+        // The saved order is the mosaic order, independent of the discovery ranking.
+        if let imagery = s.imagery, s.datasetId == CatalogStac.sentinelC1ID || s.datasetId == CatalogStac.landsatID {
+            for (index, scene) in imagery.scenes.enumerated() {
+                let date = scene.datetime.map { CatalogText.date(String($0.prefix(10))) } ?? "Date unknown"
+                var details = [scene.itemId, date]
+                if s.datasetId == CatalogStac.sentinelC1ID {
+                    if let mask = scene.coverage, mask.sceneId == scene.itemId, mask.assetKey == "scl",
+                       let percent = mask.clearPercent, (0...100).contains(percent) {
+                        details.append("\(percent.formatted(.number.precision(.fractionLength(0...1))))% locally clear")
+                    } else {
+                        details.append("Local coverage unknown")
+                    }
+                } else if let pixels = scene.landsat?.validPixels {
+                    details.append("\(CatalogText.count(pixels)) valid \(pixels == 1 ? "pixel" : "pixels") contributed")
+                }
+                rows.append(("Scene \(index + 1)", details.joined(separator: " · ")))
+            }
+        }
+        if let delivery = s.ogcImagery {
+            let plan = delivery.plan
+            rows.append(("Display", "\(plan.kind.uppercased()) \(plan.version) · \(plan.layer)"))
+            rows.append(("Style", plan.style.isEmpty ? "Service default" : plan.style))
+            if let time = plan.time { rows.append(("Time", time)) }
+            if let elevation = plan.elevation { rows.append(("Elevation", elevation)) }
+            rows += CatalogImageryText.lines(plan)
+            if !delivery.missingTiles.isEmpty {
+                rows.append(("Missing", "\(delivery.missingTiles.count) tiles or chunks"))
+            }
+        }
+        if let subset = s.overture {
+            rows.append(("Fields", subset.options.fields.joined(separator: ", ")))
+            rows.append(("Local SHA-256", subset.localSha256))
+            rows.append(("Publisher digest", "Unavailable for the selected ranges"))
+        }
+        if let bounds = s.deliveredArea, s.ogcImagery?.plan.storage.mode != "live" {
+            let partial = s.ogcImagery?.missingTiles.isEmpty == false
+            rows.append((partial ? "Partial extent" : "Delivered area", CatalogText.bounds(bounds)))
         }
         rows += [
             ("Licence", CatalogText.licence(s.licence)),
@@ -207,10 +274,14 @@ enum LayerSourceText {
             "\(CatalogText.count($0)) \($0 == 1 ? "feature" : "features")"
         } ?? s.deliveredDetail ?? "Uncounted features"
         let completeness = switch s.completeness {
+        case .complete where s.providerId == "osm" || s.providerId == "osm-local": "file verified"
         case .complete: "complete"
         case .partial(let missing): "partial: \(missing)"
         case .unknown(let reason): "unknown: \(reason)"
         case .other(let word): word
+        }
+        if s.providerId == "arcgis", s.deliveredCount != nil, let detail = s.deliveredDetail {
+            return "\(count) · \(completeness) · \(detail)"
         }
         return "\(count) · \(completeness)"
     }

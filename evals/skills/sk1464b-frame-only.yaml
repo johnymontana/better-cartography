@@ -1,0 +1,119 @@
+{
+  "schema_version": 1,
+  "id": "sk1464b-frame-only",
+  "title": "Fit the page without adding an unsolicited arrow or grid",
+  "domain": "page",
+  "fixture": "empty",
+  "inputs": [],
+  "turns": [
+    {
+      "turn": "prompt",
+      "text": "Fit this map on an A4 portrait page"
+    },
+    {
+      "turn": "prompt",
+      "text": "Set up page"
+    }
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": false,
+    "require_finish": false,
+    "required_skill_reads": [
+      {
+        "turn_index": 0,
+        "identity": {
+          "id": "compose-page",
+          "version": "1",
+          "sha256": "deef9636fb41e2805114704595b7c0b891e69331c5ff418b386361da00a47cb4"
+        },
+        "require_delivery": true
+      }
+    ],
+    "prompt_checks": [
+      {
+        "turn_index": 0,
+        "exact_skill_reads": true,
+        "inspect_only": true,
+        "forbidden_skill_ids": [
+          "frame-orientation"
+        ]
+      },
+      {
+        "turn_index": 1,
+        "exact_skill_reads": true,
+        "forbidden_operations": [
+          "page.north_arrow.add",
+          "page.frame_grid.set"
+        ]
+      }
+    ],
+    "assertions": [
+      {
+        "assert": "verified_outcome",
+        "operation_id": "art.frame.add",
+        "turn_index": 1,
+        "arguments_subset": {
+          "name": "Main map"
+        },
+        "pointer": "/outcome",
+        "expect": {
+          "equals": {
+            "value": "success"
+          }
+        }
+      },
+      {
+        "assert": "verified_tool",
+        "operation_id": "art.frame.get",
+        "turn_index": 1,
+        "require_delivery": false,
+        "pointer": "/node/name",
+        "expect": {
+          "equals": {
+            "value": "Main map"
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "art.tree.list",
+        "pointer": "",
+        "expect": {
+          "count": {
+            "count": 1
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "art.tree.list",
+        "pointer": "/0/node/kind/type",
+        "expect": {
+          "equals": {
+            "value": "frame"
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "document.revision.get",
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "value": 2
+          }
+        }
+      }
+    ]
+  },
+  "budgets": {
+    "wall_seconds": 120,
+    "tool_calls": 20,
+    "repairs": 2
+  },
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "FrameOrientationTests"
+  }
+}

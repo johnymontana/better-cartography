@@ -27,14 +27,17 @@ public struct MapBriefRequest: Equatable, Sendable {
     public var measure: Measure?
     public let concernsPopulation: Bool
 
+    public var asksAboutForm: Bool { MapForm.matches(original) }
+
     public var question: String? {
-        concernsPopulation && measure == nil ? "Should the map show population totals or people per unit of area?" : nil
+        !asksAboutForm && concernsPopulation && measure == nil ? "Should the map show population totals or people per unit of area?" : nil
     }
 
     /// Route creation requests, leaving inspections, edits of the existing
     /// map, quoted names and explicit exports on the usual tool path. The
     /// composer also offers an explicit brief for less common phrasing.
     public static func recognizes(_ prompt: String) -> Bool {
+        if MapForm.matches(prompt) { return true }
         let text = prompt.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         let request = text.replacingOccurrences(
             of: #"^(?:please\s+|(?:can|could|would) you\s+)*"#, with: "", options: .regularExpression)
@@ -57,14 +60,15 @@ public struct MapBriefRequest: Equatable, Sendable {
         let density = mentions(["density", "densities"]) || humanRequest.lowercased().contains("people per ")
         let totals = mentions(["total", "totals", "counts", "count"])
         if concernsPopulation && totals != density { measure = density ? .density : .totals }
-        if concernsPopulation { purpose = "Population map" }
+        if MapForm.matches(humanRequest) { purpose = "Choose a map form" }
+        else if concernsPopulation { purpose = "Population map" }
         else if mentions(["visitor", "visitors", "tourist", "tourists"]) { purpose = "Visitor map" }
         else if mentions(["hike", "hiking", "hikers", "trails", "trail"]) { purpose = "Trail map" }
         else { purpose = "" }
 
         if mentions(["family", "families"]) { audience = "Families" }
-        else if mentions(["hikers", "visitors", "students", "residents"]) {
-            audience = ["hikers", "visitors", "students", "residents"].filter(words.contains).map(\.capitalized).joined(separator: ", ")
+        else if mentions(["hikers", "visitors", "students", "residents", "renters"]) {
+            audience = ["hikers", "visitors", "students", "residents", "renters"].filter(words.contains).map(\.capitalized).joined(separator: ", ")
         } else { audience = "" }
 
         // Retain the spelling of named areas. A place mentioned here does

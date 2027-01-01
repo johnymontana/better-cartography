@@ -178,6 +178,14 @@ final class TerrainLettering: Identifiable {
         control.cancel()
     }
 
+    // AppKit can keep a dismissed sheet alive through later page changes.
+    // Release its read and prevent its canvas from submitting more frames.
+    func retire() {
+        stale = true
+        read = nil
+        stop()
+    }
+
     @discardableResult
     func validate(in layout: LayoutWorkspaceModel) -> Bool {
         guard layout.lettering === self, !stale else { return false }
@@ -186,10 +194,8 @@ final class TerrainLettering: Identifiable {
               layout.selectedPage?.id == frame.pageId, layout.selectedTerrainItem?.id == frame.artId,
               layout.selectedTerrainItem?.isSelectable == true, layout.activeFrameContents?.gesture == nil,
               layout.document.engine.revision() == revision else {
-            stale = true
-            read = nil
+            retire()
             error = "This frame or its source changed. Copy any draft wording, then reopen Label Review."
-            stop()
             return false
         }
         return true

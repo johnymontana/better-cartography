@@ -63,6 +63,7 @@ impl Command for SetMapping {
 /// The worker owns a separate connection. Its commands only see a private
 /// copy, never the session's live connection or the document's Project.
 pub struct SheetCapture {
+    census: Option<CensusJoin>,
     live: Database,
     destination: DataLink,
     version: DataVersion,
@@ -122,6 +123,7 @@ impl Session {
         self.check_unlocked(layer)?;
         let (table, geometry, _) = self.layer_table(id)?;
         Ok(SheetCapture {
+            census: self.census_join(id)?,
             live: self
                 .db
                 .as_ref()
@@ -314,7 +316,11 @@ impl SheetCapture {
         let replacing = saved
             .as_ref()
             .map_or(&[][..], |prev| prev.review.targets.as_slice());
+        if let Some(rule) = self.census {
+            rule.check_snapshot(db, &snapshot, &mapping.other_key)?;
+        }
         let command = Session::build_join(
+            self.census,
             db,
             prepared.link.clone(),
             self.table.clone(),
@@ -553,8 +559,14 @@ impl SheetCapture {
         let db = &prepared.database;
         let snapshot = next_snapshot_name(db)?;
         db.import_join_snapshot(path, &snapshot)?;
+        // Validate the private copy that will be published, even when the
+        // file format does not support a saved worksheet mapping.
+        if let Some(rule) = self.census {
+            rule.check_snapshot(db, &snapshot, other_key)?;
+        }
         let fields = db.describe(&snapshot)?;
         let command = Session::build_join(
+            self.census,
             db,
             prepared.link.clone(),
             self.table,
