@@ -15,11 +15,13 @@ import json, os, pathlib, sys, time
 root = pathlib.Path(os.environ["RUNNER_TEMP"])
 name = pathlib.Path(sys.argv[0]).name
 args = sys.argv[1:]
-lane = "swift" if name == "xcodebuild" else "eval"
+lane = "swift" if name in ("xcodebuild", "make") else "eval"
 with (root / (lane + ".log")).open("a") as f:
     print(json.dumps([name, args]), file=f)
 print("\033[31m\r::error::fixture\n##[error]fixture")
-if lane == "swift":
+if name == "make":
+    assert args == ["-C", str(root.resolve()), "resource-test"]
+elif name == "xcodebuild":
     assert args[-1] == "test-without-building"
     pathlib.Path(args[args.index("-resultBundlePath")+1]).mkdir()
 else:
@@ -28,6 +30,14 @@ else:
             pathlib.Path(args[i+1]).mkdir()
         if arg in ("--runner", "--carto", "--binary"):
             assert pathlib.Path(args[i+1]).is_file()
+# Give the two lanes different shutdown times. The runner must wait for
+# the slower one even after the faster process has already exited.
+if os.environ.get("BLOCK") and lane == "eval":
+    import signal
+    def finish(_sig, _frame):
+        time.sleep(.6)
+        sys.exit(0)
+    signal.signal(signal.SIGTERM, finish)
 (root / lane).write_text(str(os.getpid()))
 if os.environ.get("BLOCK"):
     time.sleep(60)
@@ -52,7 +62,7 @@ class AppChecks(unittest.TestCase):
         self.root = Path(directory.name)
         self.env = {**os.environ, "RUNNER_TEMP": directory.name, "PATH": directory.name + ":" + os.environ["PATH"],
                     "CARTO_LOCAL_CI_SERIAL": "", "CARTO_APP_CHECKS_SERIAL": "", "CARTO_LOCAL_CI_BASE_SHA": ""}
-        for path in ["xcodebuild", "engine/target/debug/carto", "engine/target/release/carto",
+        for path in ["xcodebuild", "make", "engine/target/debug/carto", "engine/target/release/carto",
                      "app/build/Build/Products/Debug/carto-agent-runner", "scripts/test-headless-runner.py",
                      "scripts/test-headless-assertions.py", "scripts/test-fast-feedback.py",
                      "scripts/test-m5-evals.py", "scripts/skill_catalog.py", "scripts/test-skill-evals.py",
@@ -76,6 +86,8 @@ class AppChecks(unittest.TestCase):
         self.assertNotIn("\x1b", result.stdout)
         self.assertNotIn("##[", result.stdout)
         self.assertFalse(any(line.startswith("::") for line in result.stdout.splitlines()))
+        swift = [json.loads(line) for line in (self.root / "swift.log").read_text().splitlines()]
+        self.assertEqual([name for name, _ in swift], ["xcodebuild", "make"])
         commands = [json.loads(line) for line in (self.root / "eval.log").read_text().splitlines()]
         self.assertEqual([name for name, _ in commands], [
             "skill_catalog.py", "carto", "test-headless-runner.py", "test-headless-assertions.py", "carto", "carto",
@@ -90,12 +102,12 @@ class AppChecks(unittest.TestCase):
         self.assertEqual(len(list(self.root.glob("app-evals-*"))), 2)
 
     def test_either_lane_or_both_can_fail(self):
-        for failed in ("xcodebuild", "skill_catalog.py", "test-headless-runner.py", "test-m5-evals.py", "test-skill-evals.py", "xcodebuild,launch.py"):
+        for failed in ("xcodebuild", "make", "skill_catalog.py", "test-headless-runner.py", "test-m5-evals.py", "test-skill-evals.py", "xcodebuild,launch.py"):
             with self.subTest(failed=failed):
                 result = self.run_checks(FAIL=failed)
                 self.assertEqual(result.returncode, 1, result.stderr + result.stdout)
-                self.assertIn("Swift tests passed=" + str("xcodebuild" not in failed), result.stdout)
-                self.assertIn("evals passed=" + str(failed == "xcodebuild"), result.stdout)
+                self.assertIn("Swift tests passed=" + str("xcodebuild" not in failed and failed != "make"), result.stdout)
+                self.assertIn("evals passed=" + str(failed in ("xcodebuild", "make")), result.stdout)
 
     def test_cancellation_stops_both_lanes(self):
         with subprocess.Popen([sys.executable, self.script, "debug"], cwd=self.root,

@@ -63,9 +63,6 @@ pub use carto_core::print_preset::PAGE_TERRAIN_DPI;
 /// The most pixels one frame's terrain image has: the terrain renderer's
 /// limit for one output grid.
 pub const MAX_FRAME_TERRAIN_PIXELS: u64 = 16_777_216;
-/// The memory the terrain of one page export may hold, its images
-/// included.
-const TERRAIN_BUDGET: u64 = 1 << 30;
 
 /// One immutable comparison only. Layout proposals may edit the page
 /// and its artwork but never the layers or input data. Match every grid
@@ -204,7 +201,9 @@ impl Session {
                     continue;
                 }
                 if control.is_none() {
-                    control = Some(TerrainReadControl::new(TERRAIN_BUDGET)?);
+                    control = Some(TerrainReadControl::new(
+                        carto_terrain::process_resources().terrain_export_bytes,
+                    )?);
                 }
                 let Some(control) = &control else {
                     unreachable!("set above");

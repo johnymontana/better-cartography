@@ -27,10 +27,11 @@ public protocol MemoryPressureSource: Sendable {
 }
 
 /// Fans values out to every open stream (the coordinator's and the sources').
-final class Broadcaster<Value: Sendable>: Sendable {
+public final class Broadcaster<Value: Sendable>: Sendable {
+    public init() {}
     private let continuations = Mutex([UUID: AsyncStream<Value>.Continuation]())
 
-    func stream(bufferingPolicy: AsyncStream<Value>.Continuation.BufferingPolicy = .unbounded) -> AsyncStream<Value> {
+    public func stream(bufferingPolicy: AsyncStream<Value>.Continuation.BufferingPolicy = .unbounded) -> AsyncStream<Value> {
         let (stream, continuation) = AsyncStream.makeStream(of: Value.self, bufferingPolicy: bufferingPolicy)
         let key = UUID()
         continuation.onTermination = { [weak self] _ in
@@ -40,13 +41,13 @@ final class Broadcaster<Value: Sendable>: Sendable {
         return stream
     }
 
-    func send(_ value: Value) {
+    public func send(_ value: Value) {
         for continuation in continuations.withLock({ Array($0.values) }) {
             continuation.yield(value)
         }
     }
 
-    func finish() {
+    public func finish() {
         for continuation in continuations.withLock({ Array($0.values) }) {
             continuation.finish()
         }
