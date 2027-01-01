@@ -39,7 +39,9 @@ Known gaps go in the release notes.
 Better Cartography: a Mac-native cartography app. `PLAN.md` is the product and engineering
 plan; `docs/adr/` holds the architecture decisions. GitHub milestones M0–M7, their
 intermediate milestones and issues track execution. Each issue has Context, Tasks, Acceptance and Pointers sections and names
-the issues it depends on. Read `docs/m1-status.md` and `docs/m5-status.md` for the handoff.
+the issues it depends on. Read `docs/m1-status.md` and `docs/m5-status.md` for the handoff. For the 3D, M5.2,
+Studio UI and Catalog v2 work as it stood at the pause of 2026-12-31, read
+`docs/handover-2026-12-31.md` first.
 Use this execution sequence (owner revision of 2026-12-28) wherever older status records
 or scheduler notes differ. GitHub milestone numbers do not determine priority.
 
@@ -56,28 +58,35 @@ model and an independent review), #1107, #1109 and #1112, reopened for cartograp
 and the 24 skill issues filed on 2026-12-31 (#1461 to #1464 and #1466 to #1485).
 Check each issue's explicit dependencies.
 
-**Owner direction of 2026-12-31.** Four streams run in parallel. The relative order of the
-other milestones is unchanged.
+**Owner direction of 2026-12-31.** The owner selected four streams to run in parallel. Late
+the same day he paused implementation to hand the work to a new coding agent; the
+selections stand. The relative order of the other milestones is unchanged.
 
 - [3D cartographic scenes and publishing, milestone 21](https://github.com/johnymontana/better-cartography/milestone/21)
   ([index #1229](https://github.com/johnymontana/better-cartography/issues/1229)) is selected
   for implementation in full. Land the existing slices first (scenes and editing, publishing
   profiles and builds, the authoring gate in #1343, GLB export, terrain frames and
   PNG/SVG/PDF export), then physical relief (#1335, #1336, #1339), then survey,
-  photogrammetry, web, recovery and qualification. Slices land as one pull request per
+  photogrammetry, web, recovery and qualification. This is the order of the plan the owner
+  approved; his one-line confirmation of the step after the existing slices is still owed
+  (see the handover). Slices land as one pull request per
   issue, tested and merged in order as local CI trains. #1267 stays open as the owner's
   gate: it is not marked satisfied, and implementation proceeds while it is open. Issues
-  labelled `needs-human` stay the owner's.
-- M5.2 (milestone 19) continues as described above.
+  labelled `needs-human` stay open for the owner to accept: land their code, but do not
+  close them or mark them satisfied. Milestone 21 issues carry no `agent-ready` label; pick
+  from index #1229 and each issue's *Needs* list, in the order in `docs/3d-status.md`.
+- M5.2 (milestone 19) continues as described above. `docs/m5.2-status.md` has its state
+  and the plan for the remaining skills.
 - Studio UI (milestone 20) is active again. See *Product design and UX references*.
 - Catalog v2 (M8, [milestone 16](https://github.com/johnymontana/better-cartography/milestone/16)):
   its approved pull requests are being drained through local CI trains. The drain runs
   beside the other work and gates no milestone.
 
-One orchestrating session owns these four streams as of 2026-12-31. Earlier agent threads
-for them are retired. A thread that resumes does not continue on its earlier instructions;
-it first reads the comment headed "Owner decision recorded 2026-12-31" on its stream's
-index issue (#1229, #1091 or #1218; the Catalog v2 drain has no index issue).
+Implementation in these streams paused late on 2026-12-31 for the handover. An agent that
+takes them up does not continue on an earlier thread's instructions. It reads
+[the handover](docs/handover-2026-12-31.md) first, then the comment headed
+"Handover 2026-12-31" on its stream's index issue (#1229, #1091 or #1218; the Catalog v2
+drain has no index issue).
 
 M5 remains open for the offline package check (#913) and independent PDF/X-4 validation
 (#914). Technical qualification (#390) and then customer and print-shop acceptance (#391)
@@ -221,7 +230,10 @@ repository. Cache and artifact storage remain limited.
   and distribution builds retain the workspace release profile.
   `.github/actions/native-dependencies` pins the Homebrew bottle for the audited PROJ 9.8.1
   grid implementation (ADR 0009). Check both `pkg-config --modversion proj` and
-  `gdalinfo --build` when updating that pin.
+  `gdalinfo --build` when updating that pin. A Mac whose Homebrew PROJ is newer fails local
+  engine tests on the bounded grid path with `requires audited PROJ 9.8.1`;
+  `docs/handover-2026-12-31.md` describes the private 9.8.1 copy on the owner's development
+  Mac and how local CI is pointed at it.
 - For pushes and pull requests both workflows ignore `docs/`, `changelog.d/`, `website/`,
   root Markdown files and `.github/workflows/website.yml`. Three test inputs under `docs/`
   trigger both workflows under the usual approval rules. They are `docs/m3-status.md`,
@@ -376,6 +388,7 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   Private Cloud Compute or download in its inference path. `scripts/check-agent-local-only.sh`
   (CI and `make test`) enforces it; only `app/Packages/CartoAgent/Sources/CartoAgent/Install`
   may import HuggingFace. The local model profile used for assisted checks is
-  `qwen3-4b-pair` (owner decision of 2026-12-31).
+  `qwen3-4b-pair` (owner decision of 2026-12-31). It is installed on the owner's development
+  Mac through the app's Models window; agents do not fetch models any other way.
 - `NSDocument` writes packages atomically, so the database works on a per-document copy and is
   exported into the package on save (ADR 0003).
