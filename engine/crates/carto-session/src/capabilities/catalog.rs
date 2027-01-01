@@ -166,6 +166,43 @@ pub(super) const ROWS: &[Capability] = &[
         },
     },
     Capability {
+        id: "catalog.replay.run",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Replay the frozen search corpus against an isolated offline index in the qualification host or CLI. No access to the open document.",
+        arguments: &[opt(
+            "rows",
+            ValueType::Integer,
+            Unit::None,
+            "Index size of 1000, 10000 or 50000 records.",
+        )],
+        result: ValueType::Object {
+            doc: "Search observations for the frozen questions, including refused network requests.",
+        },
+        availability: Availability::HostOnly,
+        effect: Effect::Inspect,
+        prerequisites: &[],
+        cancellable: false,
+        undoable: false,
+        owner: "#1145",
+        tests: &[
+            "catalog_replay_qualification_is_host_only",
+            "catalog_replay_ffi_matches_session_and_denies_unbounded_queries",
+            "catalog_replay_cli_uses_the_frozen_rows_and_refuses_arbitrary_sizes",
+        ],
+        bindings: Bindings {
+            session: &[],
+            ffi: &[
+                "CatalogReplayIndex.catalog_search",
+                "CatalogReplayIndex.questions_json",
+                "CatalogReplayIndex.rejected_requests",
+            ],
+            cli: &["catalog replay"],
+            native: &["CatalogSearchModel.search"],
+        },
+    },
+    Capability {
         id: "catalog.terrain.preview",
         version: 1,
         domain: Domain::Catalog,

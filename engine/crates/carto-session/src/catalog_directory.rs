@@ -474,6 +474,62 @@ pub fn search_online(
     })
 }
 
+/// The isolated Mac host exercises the normal request builder, parser and
+/// cache. Only the fixture port can vary. Never fall back to a public host.
+#[cfg(feature = "test-support")]
+pub fn search_online_smoke(
+    query: &DirectoryQuery,
+    offset: u32,
+    cancel: &AtomicBool,
+) -> Result<DirectoryPage, SessionError> {
+    use carto_data::http::{HttpRequest, fetch_one};
+    let unavailable = || SessionError::Other("Expected the isolated CKAN fixture.".into());
+    if query.portals != [Portal::Canada]
+        || query.terms != "Tetons places"
+        || offset != 0
+        || ["http_proxy", "all_proxy", "ALL_PROXY"]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some_and(|s| !s.is_empty()))
+    {
+        return Err(unavailable());
+    }
+    let path = location();
+    let root = path
+        .parent()
+        .filter(|dir| dir.ends_with("source-test"))
+        .and_then(Path::parent)
+        .ok_or_else(unavailable)?;
+    let mut address = String::new();
+    File::open(root.join("ogc-address"))
+        .and_then(|file| file.take(64).read_to_string(&mut address))
+        .map_err(|_| unavailable())?;
+    let port = address
+        .strip_prefix("http://127.0.0.1:")
+        .and_then(|s| s.strip_suffix("/ogc"))
+        .and_then(|s| s.parse::<std::num::NonZeroU16>().ok())
+        .ok_or_else(unavailable)?;
+    search_at(&path, query, offset, cancel, |url| {
+        let path = url
+            .strip_prefix("https://open.canada.ca/")
+            .ok_or("Unexpected fixture portal.")?;
+        let response = fetch_one(
+            &HttpRequest {
+                url: &format!("http://127.0.0.1:{port}/{path}"),
+                range: None,
+                if_match: None,
+                bearer: None,
+                limit: REQUEST_BYTES,
+                timeout: Duration::from_secs(12),
+            },
+            cancel,
+        )
+        .map_err(|_| "CKAN fixture unavailable.")?;
+        (response.status == 200)
+            .then_some(response.bytes)
+            .ok_or("Unexpected CKAN fixture request.")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

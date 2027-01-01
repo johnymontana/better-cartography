@@ -483,7 +483,8 @@ struct CatalogResultRow: View {
 
     var licenceText: String { CatalogText.licence(status: hit.licenceStatus, name: hit.licenceName, checkedOn: nil) }
     var estimateText: String { CatalogText.inArea(hit.estimates) }
-    var matchedLines: [String] { CatalogText.matched(hit.matched) }
+    private var reasons: [CatalogMatchReason] { hit.matched.filter { $0.field != "retired_release" } }
+    var matchedLines: [String] { CatalogText.matched(reasons) }
 
     private var scopeText: String? {
         switch hit.coverageMatch {
@@ -502,8 +503,11 @@ struct CatalogResultRow: View {
         if let reason = hit.unavailable { parts.append("cannot be added: \(reason)") }
         else if hit.listing == "blocked" { parts.append("listed only") }
         if let credential = CatalogText.credentialNeed(hit.credential) { parts.append(credential) }
-        parts.append(hit.matched.isEmpty ? "matched all datasets"
-            : "matched " + hit.matched.map { "\(CatalogText.fieldTitle($0.field)) \($0.term)" }.joined(separator: ", "))
+        if let notice = hit.retiredEditionNotice { parts.append(notice) }
+        if hit.matched.isEmpty { parts.append("matched all datasets") }
+        else if !reasons.isEmpty {
+            parts.append("matched " + reasons.map { "\(CatalogText.fieldTitle($0.field)) \($0.term)" }.joined(separator: ", "))
+        }
         return parts.joined(separator: "; ")
     }
     private var licenceStatusWords: String {
@@ -536,6 +540,9 @@ struct CatalogResultRow: View {
                 }
                 else if hit.listing == "blocked" {
                     Label("Listed only", systemImage: "nosign").font(.caption)
+                }
+                if let notice = hit.retiredEditionNotice {
+                    Label(notice, systemImage: "clock.arrow.circlepath").font(.caption)
                 }
                 if let scopeText { Text(scopeText).font(.caption).foregroundStyle(.secondary) }
                 Text(estimateText).font(.caption).foregroundStyle(.secondary).lineLimit(2)

@@ -332,7 +332,10 @@ impl Session {
         let osm = request.filters.provider.as_deref() == Some("osm");
         // Keep named providers on a world map. Explicit Natural Earth
         // requests still require scale and viewpoint checks.
-        let names_other_provider = osm
+        let (content, edition) = carto_catalog::OvertureReleaseReview::query_parts(search_text);
+        let requested_retired = edition == Some(carto_catalog::RETIRED_OVERTURE_RELEASE);
+        let names_other_provider = edition.is_some()
+            || osm
             || goal.split(|c: char| !c.is_alphanumeric()).any(|word| {
                 matches!(
                     word,
@@ -601,6 +604,89 @@ impl Session {
             }
             request.dataset_ids = vec![id];
         }
+        // Trail names describe the target area for a clear-scene request.
+        // Keep the proposal on the same collection as catalog.scene.get.
+        let landsat = has(&["landsat"]);
+        let sentinel = has(&["sentinel"]);
+        let quality = has(&["image", "images", "imagery", "scene", "scenes"])
+            && has(&["clearest", "clear", "cloud", "clouds", "cloudless", "mask"]);
+        if (landsat || sentinel || quality)
+            && !has(&[
+                "saved", "library", "paused", "editable", "wms", "wmts", "wfs", "arcgis", "feed",
+                "aerial", "naip",
+            ])
+        {
+            // A mission name must not select another spacecraft's cache.
+            // Split the mission hyphen, preserving numeric date separators.
+            let normalized = goal
+                .replace("sentinel-", "sentinel ")
+                .replace("landsat-", "landsat ");
+            let tokens: Vec<_> = normalized
+                .split(|c: char| !c.is_alphanumeric() && !matches!(c, '-' | '/'))
+                .filter(|t| !t.is_empty())
+                .collect();
+            if tokens.windows(2).any(|pair| {
+                matches!(
+                    pair,
+                    [
+                        "sentinel",
+                        "1" | "1a"
+                            | "1b"
+                            | "1c"
+                            | "1d"
+                            | "3"
+                            | "3a"
+                            | "3b"
+                            | "4"
+                            | "5"
+                            | "5p"
+                            | "6"
+                            | "6a"
+                            | "6b"
+                    ] | ["landsat", "1" | "2" | "3" | "4" | "5" | "6" | "7"]
+                )
+            }) {
+                return Err(invalid(
+                    "/text",
+                    "unsupported",
+                    "This scene review covers Sentinel-2 and Landsat 8 or 9. Review another mission separately.",
+                ));
+            }
+            // Keep a specifically selected legacy Sentinel-2 recipe when
+            // the goal requires neither Collection 1 nor local masks.
+            const LEGACY: &str = "stac.sentinel-2-l2a-01fccd95";
+            let optical = if sentinel
+                && !quality
+                && !has(&["c1", "collection"])
+                && request
+                    .dataset_ids
+                    .iter()
+                    .chain(&request.filters.dataset_ids)
+                    .any(|d| d == LEGACY)
+            {
+                LEGACY
+            } else {
+                carto_catalog::SENTINEL_C1_DATASET
+            };
+            let wanted = match (landsat, sentinel) {
+                (true, true) => vec![carto_catalog::LANDSAT_DATASET, optical],
+                (true, false) => vec![carto_catalog::LANDSAT_DATASET],
+                (false, _) => vec![optical],
+            };
+            if request.dataset_ids.is_empty() {
+                request.dataset_ids = wanted.into_iter().map(String::from).collect();
+            } else if request
+                .dataset_ids
+                .iter()
+                .any(|id| !wanted.contains(&id.as_str()))
+            {
+                return Err(invalid(
+                    "/dataset_ids",
+                    "conflict",
+                    "Use the requested scene collection. Compare Landsat and Sentinel explicitly to review both.",
+                ));
+            }
+        }
         let mut seen = BTreeSet::new();
         for (i, id) in request.dataset_ids.iter().enumerate() {
             if !seen.insert(id.as_str()) {
@@ -633,7 +719,7 @@ impl Session {
             }
             Frozen::Unsupported { envelope, .. } => (envelope, false),
         };
-        let words = proposal_words(search_text);
+        let words = proposal_words(&content);
         let editable = carto_catalog::wants_editable_features(&goal);
         request
             .filters
@@ -651,7 +737,9 @@ impl Session {
                 ));
             }
             if let Some(d) = self.catalog().describe(id)
-                && !request.filters.matches(d, Some(&frozen))
+                && !request
+                    .filters
+                    .matches_for_request(d, Some(&frozen), requested_retired)
             {
                 return Err(invalid(
                     &format!("/dataset_ids/{i}"),
@@ -662,7 +750,8 @@ impl Session {
         }
         // A regional suggestion narrows the offline search only. It must
         // never replace a named source or bypass the user's search filters.
-        let hydro = if has_footprint
+        let hydro = if edition.is_none()
+            && has_footprint
             && request.dataset_ids.is_empty()
             && request.filters.dataset_ids.is_empty()
             && request
@@ -695,9 +784,14 @@ impl Session {
             None
         };
         let ids = hydro.as_deref().unwrap_or(&request.dataset_ids);
-        let hits =
-            self.catalog()
-                .proposal_hits_for(&words, &request.filters, &frozen, ids, editable);
+        let hits = self.catalog().proposal_hits_for_edition(
+            &words,
+            &request.filters,
+            &frozen,
+            ids,
+            requested_retired,
+            editable,
+        );
         let chosen: Vec<(String, Vec<carto_catalog::MatchReason>)> =
             if hydro.is_none() && ids.is_empty() {
                 choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES)
@@ -815,11 +909,7 @@ impl Session {
             }
             let retired = carto_catalog::RETIRED_OVERTURE_RELEASE;
             if descriptor.provider_id == carto_catalog::OVERTURE_PROVIDER_ID
-                && (request
-                    .text
-                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '.')
-                    .any(|word| word.trim_end_matches('.') == retired)
-                    || has_retired_source(&self.project.layers, &dataset_id))
+                && (requested_retired || has_retired_source(&self.project.layers, &dataset_id))
             {
                 candidate.release_review =
                     carto_catalog::OvertureReleaseReview::for_release(descriptor, retired);
@@ -836,7 +926,7 @@ impl Session {
             proposal_id: proposal_id(&request.text, &words, &frozen, &plan_ids),
             unmatched: unmatched_words(&words, &hits),
             uncovered: uncovered_words(&words, &hits, &reasons),
-            not_searched: unsearched_words(search_text),
+            not_searched: unsearched_words(&content),
             text: request.text,
             words,
             filters: request.filters,
@@ -1110,6 +1200,143 @@ mod tests {
             area: AreaKind::MapExtent,
             dataset_ids: vec![],
         }
+    }
+
+    #[test]
+    fn proposal_separates_literal_editions_from_the_subject() {
+        let s = Session::new("Edition lookup");
+        let missing = s
+            .catalog_propose(request(&format!(
+                "Show penguins from {}.",
+                carto_catalog::OVERTURE_RELEASE
+            )))
+            .unwrap();
+        assert!(missing.candidates.is_empty());
+        assert_eq!(missing.unmatched, ["penguins"]);
+        let mut req = request(&format!(
+            "buildings_{}",
+            carto_catalog::RETIRED_OVERTURE_RELEASE
+        ));
+        req.filters.availability = Some(carto_catalog::ListingStatus::Review);
+        let found = s.catalog_propose(req).unwrap();
+        assert_eq!(found.words, ["buildings"]);
+        assert_eq!(found.candidates[0].dataset_id, "overture.buildings");
+        assert!(found.candidates[0].release_review.is_some());
+        assert!(s.job_list().is_empty());
+    }
+
+    #[test]
+    fn retired_release_filters_agree_for_named_and_ranked_candidates() {
+        let s = Session::new("Release review");
+        let mut req = request(&format!(
+            "Get buildings from {}.",
+            carto_catalog::RETIRED_OVERTURE_RELEASE
+        ));
+        for named in [false, true] {
+            if named {
+                req.dataset_ids = vec!["overture.buildings".into()];
+            }
+            req.filters.availability = Some(carto_catalog::ListingStatus::Review);
+            let proposal = s.catalog_propose(req.clone()).unwrap();
+            assert_eq!(proposal.candidates.len(), 1);
+            assert!(proposal.candidates[0].release_review.is_some());
+            req.filters.availability = Some(carto_catalog::ListingStatus::Supported);
+            let result = s.catalog_propose(req.clone());
+            if named {
+                assert!(result.is_err());
+            } else {
+                assert!(result.unwrap().candidates.is_empty());
+            }
+        }
+        assert!(s.job_list().is_empty());
+    }
+
+    #[test]
+    fn retired_editions_cannot_be_replaced_by_world_or_watershed_defaults() {
+        let mut s = Session::new("Release review");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(-111., 43.5, -110.6, 43.9))
+            .unwrap();
+        let old = carto_catalog::RETIRED_OVERTURE_RELEASE;
+        let places = s
+            .catalog_propose(request(&format!("Get global places from {old}")))
+            .unwrap();
+        assert!(places.natural_earth.is_none());
+        assert_eq!(places.candidates.len(), 1);
+        assert_eq!(places.candidates[0].dataset_id, "overture.places");
+        assert!(places.candidates[0].release_review.is_some());
+
+        let streams = s
+            .catalog_propose(request(&format!(
+                "Get editable streams in this watershed from {old}"
+            )))
+            .unwrap();
+        assert!(streams.candidates.is_empty());
+
+        let title = s
+            .catalog_propose(request(&format!(
+                "Get rivers for a world map named “{old}”"
+            )))
+            .unwrap();
+        assert!(title.natural_earth.is_some());
+        assert!(s.job_list().is_empty());
+    }
+
+    #[test]
+    fn scene_proposals_preserve_the_reviewed_collection() {
+        use carto_catalog::{LANDSAT_DATASET as LANDSAT, SENTINEL_C1_DATASET as C1};
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let s = Session::new("Scene review");
+        for (goal, wanted, other) in [
+            ("Get the clearest image over my trail in July", C1, LANDSAT),
+            ("Find Sentinel-2 scenes in July", C1, LANDSAT),
+            ("Show Landsat here last summer", LANDSAT, C1),
+        ] {
+            let mut r = request(goal);
+            let p = s.catalog_propose(r.clone()).unwrap();
+            assert_eq!(p.candidates.len(), 1);
+            assert_eq!(p.candidates[0].dataset_id, wanted);
+            r.dataset_ids = vec![wanted.into()];
+            assert!(s.catalog_propose(r.clone()).is_ok());
+            r.dataset_ids = vec![other.into()];
+            assert!(s.catalog_propose(r).is_err());
+            let mut filtered = request(goal);
+            filtered.filters.dataset_ids = vec![other.into()];
+            assert!(s.catalog_propose(filtered).is_err());
+        }
+        for text in [
+            "Get Sentinel-1 radar imagery",
+            "Find Sentinel 5P scenes",
+            "Show Landsat 5 imagery",
+            "Compare Landsat-7 and Sentinel-2",
+        ] {
+            assert!(s.catalog_propose(request(text)).is_err(), "{text}");
+        }
+        for text in [
+            "Get Sentinel-2 Collection 1",
+            "Show Landsat 8 and 9",
+            "Find Sentinel scenes 2026-07-01",
+            "Show Landsat 5/1/2026",
+            "Get Sentinel 1-7-2026",
+            "Get Sentinel-2 over a park named “Landsat 5”",
+        ] {
+            assert!(s.catalog_propose(request(text)).is_ok(), "{text}");
+        }
+        let mut legacy = request("Get Sentinel-2 L2A");
+        legacy.dataset_ids = vec!["stac.sentinel-2-l2a-01fccd95".into()];
+        assert!(s.catalog_propose(legacy.clone()).is_ok());
+        legacy.text = "Get Sentinel-2 Collection 1".into();
+        assert!(s.catalog_propose(legacy).is_err());
+        let mut both = request("Compare Landsat and Sentinel scenes");
+        let p = s.catalog_propose(both.clone()).unwrap();
+        assert_eq!(p.candidates.len(), 2);
+        assert_eq!(p.candidates[0].dataset_id, LANDSAT);
+        assert_eq!(p.candidates[1].dataset_id, C1);
+        both.dataset_ids = vec![C1.into(), LANDSAT.into()];
+        assert_eq!(s.catalog_propose(both.clone()).unwrap().candidates.len(), 2);
+        both.dataset_ids = vec!["overture.transportation".into()];
+        assert!(s.catalog_propose(both).is_err());
+        assert!(s.job_list().is_empty());
     }
 
     #[test]

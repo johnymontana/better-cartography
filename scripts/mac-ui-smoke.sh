@@ -29,6 +29,35 @@ chip = tiff(12, 12, codes, [step, step, 0], [0, 0, 0, -105 - 6 * step, 40 + 6 * 
 Path(sys.argv[1]).write_bytes(chip)
 PY
 
+# Only the public metadata for the recorded Boulder item enters the app.
+python3 - "$root/landsat-review.json" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+item = json.loads(Path("../testdata/landsat/boulder.json").read_text())
+properties = item["properties"]
+if item["collection"] != "landsat-c2-l2" or not all(
+    asset.get("storage:requester_pays") is True and asset["href"].startswith("s3://usgs-landsat/")
+    for asset in item["assets"].values()
+):
+    sys.exit("Expected a recorded Requester Pays scene")
+west, south, east, north = item["bbox"]
+if not (west <= -105.3 < -105.28 <= east and south <= 40 < 40.02 <= north):
+    sys.exit("Expected Boulder inside the scene bounds")
+candidate = {
+    "item_id": item["id"], "collection": item["collection"], "datetime": properties["datetime"],
+    "cloud_cover": properties["eo:cloud_cover"], "covers_area": True, "epsg": properties["proj:epsg"],
+    "landsat": {"platform": properties["platform"], "level": properties["landsat:correction"],
+                "processed": properties["landsat:product_generated"],
+                "product_id": item["assets"]["red"]["href"].split("/")[-2],
+                "footprint": item["geometry"]["coordinates"][0]},
+}
+Path(sys.argv[1]).write_text(json.dumps({
+    "dataset_id": "stac.landsat-c2-l2-4f81f7d4", "requests": 0, "candidates": [candidate],
+}))
+PY
+
 cp ../testdata/overture-district.json "$root/overture-district.json"
 # Seed one public, immutable source without accessing any user cache.
 name=ne_110m_rivers_lake_centerlines.geojson
@@ -55,7 +84,7 @@ python3 ../scripts/catalog/connected_stac_smoke.py "$root" >"$root/stac.log" 2>&
 stac_pid=$!
 # Serve only the pinned fixture pack, slowly enough to stop between ranges.
 ../testdata/fetch.sh --census
-python3 ../scripts/catalog-fixture-serve.py --census --water --port 0 --port-file "$root/fixture-port" --rate 180 >"$root/fixture.log" 2>&1 &
+python3 ../scripts/catalog-fixture-serve.py --census --water --refresh --port 0 --port-file "$root/fixture-port" --rate 180 >"$root/fixture.log" 2>&1 &
 fixture_pid=$!
 stop_catalog_fixtures() {
   if [[ -n "${stac_pid:-}" ]]; then
@@ -116,18 +145,30 @@ xcodebuild test -project BetterCartographySmoke.xcodeproj -scheme MacSmoke \
   CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES \
   CARTO_SMOKE_ROOT="$root" CARTO_SMOKE_ID="$(uuidgen)" || status=$?
 
+# Score complete samples even if a different test, the result tool or a
+# capture check failed. The diagnostic report must not mask that failure.
+fail_smoke() {
+  local code=$1
+  if [[ -s "$evidence/catalog-replay-50000.json" ]]; then
+    python3 ../scripts/catalog/replay.py --native "$evidence" --output "$evidence/catalog-report" --failed-smoke ||
+      echo "Could not validate the replay measurements." | tee -a "$evidence/smoke.log"
+  fi
+  exit "$code"
+}
+
 # A build error, crash before launch, skipped test, empty test plan, or missing
 # capture must not look green. Do not publish the bundle, package or QA stores.
 if [[ ! -d "$result" ]]; then
   echo 'Xcode did not produce a result bundle.' | tee -a "$evidence/smoke.log"
-  exit 1
+  fail_smoke "${status:-1}"
 fi
-xcrun xcresulttool get test-results summary --path "$result" > "$evidence/summary.json"
+xcrun xcresulttool get test-results summary --path "$result" > "$evidence/summary.json" ||
+  fail_smoke "${status:-$?}"
 if [[ ${status:-0} -ne 0 ]]; then
   echo "xcodebuild failed ($status)." | tee -a "$evidence/smoke.log"
-  exit "$status"
+  fail_smoke "$status"
 fi
-python3 - "$evidence" <<'PY'
+python3 - "$evidence" <<'PY' || fail_smoke "$?"
 import json
 from pathlib import Path
 import sys
@@ -153,12 +194,13 @@ if set(visible_art(svg)) != {"relief", "vector"}:
     sys.exit("Expected embedded terrain and Lakes or Rivers vector geometry in the exported SVG")
 print("Verified embedded terrain PNG and named vector-layer paths in the SVG.")
 
-cover = ET.parse(evidence.parent / "catalog-worldcover-local-page.svg").getroot()
-labels = {"".join(node.itertext()) for node in cover.iter() if node.tag.rsplit("}", 1)[-1] == "text"}
 required = {"10 · Tree cover", "30 · Grassland", "50 · Built-up", "80 · Permanent water bodies",
             "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium"}
-if required - labels:
-    sys.exit(f"Missing WorldCover legend labels or printed edition credit: {sorted(required - labels)}")
+for route in ("local", "add"):
+    cover = ET.parse(evidence.parent / f"catalog-worldcover-{route}-page.svg").getroot()
+    labels = {"".join(node.itertext()) for node in cover.iter() if node.tag.rsplit("}", 1)[-1] == "text"}
+    if required - labels:
+        sys.exit(f"Missing WorldCover {route} legend labels or printed edition credit: {sorted(required - labels)}")
 
 # Verify the mode comparison independently of the domain journey below.
 for mode in ("before", "before-metal", "workbench", "drawing-board", "map-review"):
@@ -173,6 +215,8 @@ if (summary.get("result") != "Passed" or summary.get("passedTests") != 37
 def require_capture(filename):
     if not (evidence / filename).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {filename}")
+
+require_capture("catalog-landsat-review.png")
 
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
              "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-places", "catalog-connections", "catalog-terrain",
@@ -198,6 +242,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "symbols-key-before", "symbols-key-after", "symbols-key-grayscale",
              "name-placement", "name-frames",
              "visitor-plan", "visitor-plan-needs-elevation",
+             "catalog-replay", "catalog-assistant", "catalog-assistant-card", "catalog-add", "catalog-add-review",
              "catalog-water", "catalog-watershed-review", "catalog-watershed",
              "catalog-sentinel-c1", "catalog-connected-stac", "catalog-connected-stac-export",
              "catalog-landsat",
@@ -205,15 +250,18 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "catalog-acs-join", "catalog-acs-applied",
              "catalog-gebco-plan", "catalog-gebco",
              "catalog-3dep-surveys", "catalog-3dep-review", "catalog-s1m-footprints",
-             "catalog-intake", "catalog-intake-cancel", "catalog-refresh", "catalog-directory",
+             "catalog-intake", "catalog-intake-cancel", "catalog-saved-service", "catalog-saved-feature-plan",
+             "catalog-refresh", "catalog-directory", "catalog-directory-online",
              "catalog-records", "catalog-dcat",
              "catalog-layer-200", "catalog-display-plan",
              "natural-earth-scales", "natural-earth-inset", "natural-earth-offline", "natural-earth-rivers",
              "catalog-opentopography",
              "catalog-swissalti3d",
              "catalog-worldcover", "catalog-worldcover-local", "catalog-worldcover-local-page",
+             "catalog-worldcover-add-delivery", "catalog-worldcover-add", "catalog-worldcover-add-page",
              "catalog-osm", "catalog-osm-add"):
     require_capture(f"{name}.png")
 if (evidence.parent / "liechtenstein-260101.osm.pbf").exists():
     require_capture("catalog-osm-pinned-add.png")
 PY
+python3 ../scripts/catalog/replay.py --native "$evidence" --output "$evidence/catalog-report"

@@ -47,6 +47,7 @@ mod proposal;
 mod provider;
 mod recipe;
 pub mod registry;
+pub mod replay;
 mod rights;
 pub use rights::{EditionRights, PublicationReview, UseDecision};
 mod s1m;

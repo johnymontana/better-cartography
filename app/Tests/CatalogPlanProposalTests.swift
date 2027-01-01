@@ -124,6 +124,63 @@ struct CatalogPlanProposalTests {
         #expect(engine.jobList().isEmpty)
     }
 
+    @Test func retiredEditionNoticeSurvivesKeywordSearchAndOpenInCatalog() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let client = RecordingCatalogClient(engine: document.engine)
+        let model = CatalogSearchModel(document: document, client: client, launcher: NotInThisBuildLauncher())
+        model.interpreter = nil
+        let text = "Show buildings from 2026-09-23.1."
+        model.submitQuery(text)
+        await model.settleInterpretation()
+        await model.settle()
+        let hit = try #require(model.visibleHits.first)
+        #expect(hit.datasetId == "overture.buildings" && hit.listing == "review")
+        let value = CatalogResultRow(hit: hit).accessibilityValueText
+        #expect(value.contains("2026-09-23.1 retired") && value.contains(hit.releaseId))
+
+        let (_, proposalValue) = try proposal(document.engine, text: text)
+        CatalogPlanProposal.apply(proposalValue, to: model)
+        await model.settleInterpretation()
+        await model.settle()
+        #expect(model.visibleHits.first?.retiredEditionNotice == hit.retiredEditionNotice)
+        #expect(model.plan?.planId == proposalValue.candidates.first?.planId)
+        #expect(document.engine.jobList().isEmpty)
+
+        model.submitQuery("Show buildings")
+        await model.settleInterpretation()
+        await model.settle()
+        #expect(model.visibleHits.first?.listing == "supported")
+        #expect(model.visibleHits.first?.retiredEditionNotice == nil)
+    }
+
+    @Test func editionDigitsCannotSupplyAMissingSubjectAndUnderscoresKeepTheReview() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let model = CatalogSearchModel(document: document, client: RecordingCatalogClient(engine: document.engine),
+                                       launcher: NotInThisBuildLauncher())
+        model.interpreter = nil
+        model.submitQuery("Show penguins from 2026-12-16.0")
+        await model.settleInterpretation()
+        #expect(model.page?.total == 0)
+
+        let text = "buildings_2026-09-23.1"
+        model.submitQuery(text)
+        await model.settleInterpretation()
+        let hit = try #require(model.visibleHits.first)
+        #expect(hit.datasetId == "overture.buildings" && hit.listing == "review")
+        let notice = try #require(hit.retiredEditionNotice)
+
+        let request = #"{"text":"buildings_2026-09-23.1","area":{"kind":"map_extent"},"filters":{"availability":"review"}}"#
+        let json = try document.engine.catalogPropose(requestJson: request)
+        let proposed = try CatalogJSON.decode(CatalogProposalValue.self, from: json)
+        CatalogPlanProposal.apply(proposed, to: model)
+        await model.settleInterpretation()
+        #expect(model.visibleHits.first?.retiredEditionNotice == notice)
+        #expect(model.plan?.planId == proposed.candidates.first?.planId)
+        #expect(document.engine.jobList().isEmpty)
+    }
+
     /// The engine's JSON decodes into the mirror, field for field, and the
     /// chips are the matched words with the proposal's area.
     @Test func proposalDecodesAndMapsOntoTheChips() throws {

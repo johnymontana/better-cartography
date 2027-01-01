@@ -1701,6 +1701,7 @@ pub struct Session {
     /// operations that may already have replaced a table.
     data_revision: u64,
     package_dir: Option<PathBuf>,
+    cli_origin: Option<Box<package_io::CliOrigin>>,
     /// `Some(n)` when the source this session read had schema `n`, older
     /// than the current one, and this session has not itself written the
     /// package since: the document id and revision were assigned on load
@@ -1833,6 +1834,7 @@ impl Session {
             db: None,
             data_revision: 0,
             package_dir: None,
+            cli_origin: None,
             migrated_from_schema: None,
             inherited_identity_from: None,
             tile_cache_directory: None,
@@ -11919,7 +11921,7 @@ pub use carto_catalog::{
     UNTIL_SCENES_CHOSEN,
 };
 pub use carto_catalog::{EditionRights, OvertureOptions, PublicationReview, UseDecision};
-pub use catalog::CatalogSearchRequest;
+pub use catalog::{CatalogReplay, CatalogSearchRequest};
 // Compare up to three catalog datasets for one area, offline (#779).
 mod catalog_compare;
 mod catalog_natural_earth;

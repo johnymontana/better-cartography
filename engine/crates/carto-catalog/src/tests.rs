@@ -60,6 +60,111 @@ fn search_with_limit(text: &str, limit: u32) -> SearchPage {
 }
 
 #[test]
+fn coverage_and_time_alone_cannot_supply_a_missing_topic() {
+    let base = std::sync::Arc::new(Catalog::from_json(BUNDLED_DESCRIPTORS).unwrap());
+    let mut descriptor = test_descriptor("map", LicenceStatus::Check, CredentialNeed::None);
+    descriptor.provider_id = "wms".into();
+    descriptor.provider_name = "Fixture".into();
+    descriptor.id = "wms.lakes".into();
+    descriptor.product = "lakes".into();
+    descriptor.geometry = Geometry::Raster { bands: 1 };
+    descriptor.title = "Global pour points".into();
+    descriptor.keywords = vec!["Res_time".into()];
+    descriptor.columns.clear();
+    descriptor.set_part_index(Vec::new());
+    let catalog = Catalog::with_service_providers(
+        &base,
+        vec![ServiceProvider::new(ServiceKind::Wms, vec![descriptor])],
+    )
+    .unwrap();
+    let count = |text: &str| {
+        let request: SearchRequest = serde_json::from_value(json!({
+            "text":text,"filters":{"provider":"wms"}
+        }))
+        .unwrap();
+        catalog.search(&request, None).unwrap().total
+    };
+    assert_eq!(count("global seafloor bathymetry"), 0);
+    assert_eq!(count("real time bus arrivals"), 0);
+    assert_eq!(count("global pour points"), 1);
+    assert_eq!(count("Res_time"), 1);
+    assert_eq!(count("global"), 1);
+}
+
+#[test]
+fn repeated_publisher_keywords_do_not_outrank_subject_matches() {
+    let base = std::sync::Arc::new(Catalog::from_json(BUNDLED_DESCRIPTORS).unwrap());
+    let mut descriptor = test_descriptor("map", LicenceStatus::Check, CredentialNeed::None);
+    descriptor.provider_id = "wms".into();
+    descriptor.provider_name = "Fixture National Hydrography".into();
+    descriptor.id = "wms.watershed".into();
+    descriptor.product = "watershed".into();
+    descriptor.geometry = Geometry::Raster { bands: 1 };
+    descriptor.title = "Watershed boundaries".into();
+    descriptor.keywords = vec![descriptor.provider_name.clone()];
+    descriptor.columns.clear();
+    descriptor.set_part_index(Vec::new());
+    let catalog = Catalog::with_service_providers(
+        &base,
+        vec![ServiceProvider::new(ServiceKind::Wms, vec![descriptor])],
+    )
+    .unwrap();
+    let top = |text: &str| {
+        let request: SearchRequest = serde_json::from_value(json!({"text": text})).unwrap();
+        catalog
+            .search(&request, None)
+            .unwrap()
+            .hits
+            .remove(0)
+            .dataset_id
+    };
+    assert!(top("national boundaries").contains("admin_0_countries"));
+    assert!(top("hydrography").starts_with("natural-earth."));
+    assert_eq!(top("Fixture watershed boundaries"), "wms.watershed");
+    assert_eq!(top("Fixture National Hydrography"), "wms.watershed");
+}
+
+#[test]
+fn publisher_matches_do_not_supply_a_missing_topic() {
+    assert!(search("What does Overture offer?").total > 0);
+    assert!(search("What Natural Earth data is available?").total > 0);
+    assert!(search("Which Overture products are available?").total > 0);
+    let mut request: SearchRequest = serde_json::from_value(json!({
+        "text":"Show Overture and Natural Earth", "limit":3
+    }))
+    .unwrap();
+    let mut providers = BTreeSet::new();
+    let catalog = Catalog::bundled();
+    let mut seen = 0;
+    loop {
+        let page = catalog.search(&request, None).unwrap();
+        assert_eq!(page.offset as usize, seen);
+        assert!(!page.hits.is_empty());
+        seen += page.hits.len();
+        providers.extend(page.hits.into_iter().map(|hit| hit.provider_name));
+        let Some(cursor) = page.next_cursor else {
+            assert_eq!(page.total as usize, seen);
+            break;
+        };
+        request.cursor = Some(cursor);
+    }
+    for name in ["Natural Earth", "Overture Maps Foundation"] {
+        assert!(providers.contains(name));
+    }
+    assert_eq!(search("Overture solar tariffs").total, 0);
+    assert_eq!(search("Overture and Natural Earth solar tariffs").total, 0);
+    assert_eq!(
+        search("Overture transportation").hits[0].dataset_id,
+        "overture.transportation"
+    );
+    assert!(
+        search("national boundaries").hits[0]
+            .dataset_id
+            .contains("admin_0_countries")
+    );
+}
+
+#[test]
 fn bundled_descriptors_parse_and_have_unique_ids() {
     let bundle: DescriptorBundle = serde_json::from_str(BUNDLED_DESCRIPTORS).unwrap();
     assert_eq!(bundle.schema_version, BUNDLE_SCHEMA_VERSION);
@@ -3245,6 +3350,185 @@ fn catalog_ranking_keeps_exact_resolution_and_supported_imagery() {
     let oversized: SearchRequest =
         serde_json::from_value(json!({"text":"x".repeat(4097)})).unwrap();
     assert!(Catalog::bundled().search(&oversized, None).is_err());
+}
+
+#[test]
+fn search_requires_evidence_for_the_subject_of_a_question() {
+    let missing = search("Where can I find historical census income?");
+    assert!(
+        !missing
+            .hits
+            .iter()
+            .any(|h| h.dataset_id == "gnis.montana-lookout-sites")
+    );
+    assert!(
+        search("historical")
+            .hits
+            .iter()
+            .any(|h| h.dataset_id == "gnis.montana-lookout-sites")
+    );
+    let trails = search("Get trails and elevation here");
+    assert!(
+        trails
+            .hits
+            .iter()
+            .take(3)
+            .any(|h| h.dataset_id == "overture.transportation")
+    );
+    assert!(
+        !trails
+            .hits
+            .iter()
+            .any(|h| h.matched.iter().all(|r| r.term == "and"))
+    );
+    let translated = search("¿Qué límites de países hay disponibles?");
+    assert!(
+        translated
+            .hits
+            .iter()
+            .any(|h| h.dataset_id.ends_with("admin_0_countries")
+                && h.matched.iter().any(|reason| reason.term == "países"))
+    );
+}
+
+#[test]
+fn overture_edition_digits_do_not_match_unrelated_products() {
+    for id in [OVERTURE_RELEASE, RETIRED_OVERTURE_RELEASE] {
+        assert!(search(&format!("Show penguins from {id}.")).hits.is_empty());
+        let result = search(&format!("buildings_{id}"));
+        assert_eq!(result.hits[0].dataset_id, "overture.buildings");
+        assert!(result.hits.iter().all(|h| {
+            h.matched
+                .iter()
+                .all(|m| !m.term.bytes().all(|b| b.is_ascii_digit()))
+        }));
+    }
+    let current = search(OVERTURE_RELEASE);
+    assert!(!current.hits.is_empty());
+    assert!(
+        current
+            .hits
+            .iter()
+            .all(|hit| hit.release_id == OVERTURE_RELEASE)
+    );
+    let both = search(&format!(
+        "buildings {OVERTURE_RELEASE} {RETIRED_OVERTURE_RELEASE}"
+    ));
+    assert_eq!(both.hits[0].listing, ListingStatus::Review);
+
+    // Ordinary numbers, versions and longer IDs retain their original meaning.
+    for text in [
+        "Admin 0",
+        "Sentinel-2",
+        "v2026.09",
+        "2026-09-23.10",
+        "v2026-12-16.0",
+    ] {
+        let (content, edition) = OvertureReleaseReview::query_parts(text);
+        assert_eq!(content, text);
+        assert!(edition.is_none());
+    }
+    assert!(
+        search("Admin 0")
+            .hits
+            .iter()
+            .any(|hit| hit.matched.iter().any(|m| m.term == "0"))
+    );
+}
+
+#[test]
+fn retired_editions_cannot_be_satisfied_by_unrelated_supported_sources() {
+    let catalog = Catalog::bundled();
+    let extent = area(-111.0, 43.5, -110.6, 43.9);
+    let countries = catalog
+        .describe("natural-earth.ne_110m_admin_0_countries")
+        .unwrap();
+    let mut request: SearchRequest = serde_json::from_value(json!({
+        "text": "countries", "filters": {"availability": "supported"}
+    }))
+    .unwrap();
+    assert!(
+        catalog
+            .search(&request, None)
+            .unwrap()
+            .hits
+            .iter()
+            .any(|hit| hit.dataset_id == countries.id)
+    );
+    request.text = format!("countries from {RETIRED_OVERTURE_RELEASE}");
+    assert_eq!(catalog.search(&request, None).unwrap().total, 0);
+    assert!(
+        !request
+            .filters
+            .matches_for_request(countries, Some(&extent), true)
+    );
+    assert!(
+        catalog
+            .proposal_hits_for_edition(
+                &["countries".into()],
+                &request.filters,
+                &extent,
+                &[],
+                true,
+                false
+            )
+            .is_empty()
+    );
+}
+
+#[test]
+fn retired_editions_require_review_before_filtering_and_paging() {
+    let catalog = Catalog::bundled();
+    let old = RETIRED_OVERTURE_RELEASE;
+    for product in ["buildings", "places", "transportation"] {
+        let text = format!("Show {product} from {old}.");
+        let id = format!("overture.{product}");
+        let result = search(&text);
+        let hit = &result.hits[0];
+        assert_eq!(hit.dataset_id, id);
+        assert_eq!(hit.listing, ListingStatus::Review);
+        assert_eq!(hit.release_id, OVERTURE_RELEASE);
+        assert!(
+            hit.matched
+                .iter()
+                .any(|m| m.field == "retired_release" && m.term == old)
+        );
+        assert!(
+            !result
+                .hits
+                .iter()
+                .any(|h| h.dataset_id.starts_with("usgs."))
+        );
+        let mut request: SearchRequest = serde_json::from_value(json!({
+            "text": text, "filters": {"availability": "supported", "dataset_ids": [id]}
+        }))
+        .unwrap();
+        assert_eq!(catalog.search(&request, None).unwrap().total, 0);
+        request.filters.availability = Some(ListingStatus::Review);
+        assert_eq!(catalog.search(&request, None).unwrap().hits[0], *hit);
+        for text in [
+            format!("Get {product}"),
+            format!("{product} {OVERTURE_RELEASE}"),
+            format!("{product} {old}0"),
+            format!("{product} v{old}"),
+        ] {
+            let page = search(&text);
+            let current = page.hits.iter().find(|h| h.dataset_id == id).unwrap();
+            assert_eq!(current.listing, ListingStatus::Supported);
+        }
+    }
+    let mut query: SearchRequest = serde_json::from_value(json!({
+        "text": old, "filters": {"availability": "review"}, "limit": 1
+    }))
+    .unwrap();
+    let mut seen = BTreeSet::new();
+    for _ in 0..3 {
+        let page = catalog.search(&query, None).unwrap();
+        assert_eq!(page.total, 3);
+        assert!(seen.insert(page.hits[0].dataset_id.clone()));
+        query.cursor = page.next_cursor;
+    }
+    assert!(query.cursor.is_none());
 }
 
 #[test]

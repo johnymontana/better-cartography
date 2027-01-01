@@ -25,6 +25,43 @@ fn encoded(result: serde_json::Result<String>) -> Result<String, EngineError> {
     result.map_err(|e| EngineError::from(SessionError::from(e)))
 }
 
+/// Owned by a qualification run, isolated from every open map.
+#[derive(uniffi::Object)]
+pub struct CatalogReplayIndex(std::sync::Mutex<carto_session::CatalogReplay>);
+
+impl CatalogReplayIndex {
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, carto_session::CatalogReplay>, EngineError> {
+        self.0
+            .lock()
+            .map_err(|_| EngineError::Failed("The catalog replay stopped.".into()))
+    }
+}
+
+#[uniffi::export]
+impl CatalogReplayIndex {
+    #[uniffi::constructor]
+    pub fn new(rows: u32) -> Result<Arc<Self>, EngineError> {
+        Ok(Arc::new(Self(std::sync::Mutex::new(
+            carto_session::CatalogReplay::new(rows)?,
+        ))))
+    }
+
+    pub fn questions_json(&self) -> String {
+        carto_session::CatalogReplay::QUESTIONS.to_owned()
+    }
+
+    pub fn rejected_requests(&self) -> Result<u64, EngineError> {
+        Ok(self.lock()?.rejected_requests())
+    }
+
+    pub fn catalog_search(&self, request_json: String) -> Result<String, EngineError> {
+        let request: CatalogSearchRequest =
+            serde_json::from_str(&request_json).map_err(|e| invalid("catalog replay", e))?;
+        let page = self.lock()?.search(request)?;
+        encoded(serde_json::to_string(&page))
+    }
+}
+
 #[uniffi::export]
 impl Engine {
     /// The host may offer these bounds for local review. No network access.
@@ -60,6 +97,13 @@ impl Engine {
     ) -> Result<String, EngineError> {
         let query = serde_json::from_str(&query_json)
             .map_err(|_| EngineError::Failed("Invalid public catalog query.".into()))?;
+        #[cfg(feature = "mac-smoke")]
+        let page = carto_session::catalog_directory::search_online_smoke(
+            &query,
+            offset,
+            &control.cancelled,
+        )?;
+        #[cfg(not(feature = "mac-smoke"))]
         let page =
             carto_session::catalog_directory::search_online(&query, offset, &control.cancelled)?;
         encoded(serde_json::to_string(&page))
@@ -500,6 +544,41 @@ impl Engine {
 #[cfg(feature = "mac-smoke")]
 #[uniffi::export]
 impl Engine {
+    /// Limit WorldCover replay to one synthetic window on the smoke host.
+    pub fn install_world_cover_smoke(&self, port: u16) -> Result<(), EngineError> {
+        carto_session::Session::install_world_cover_smoke(port).map_err(Into::into)
+    }
+
+    /// Serve the second, independently pinned Places delivery only to this
+    /// smoke engine. The first delivery and offline copy keep their v1 pin.
+    pub fn install_refresh_smoke_places(&self, port: u16) -> Result<(), EngineError> {
+        use carto_session::{Catalog, FIXTURE_ASSET_PATH, FixtureProvider, ResolvedAsset};
+
+        if port == 0 {
+            return Err(EngineError::Failed("Missing loopback fixture port.".into()));
+        }
+        let base = format!("http://127.0.0.1:{port}/refresh");
+        let asset = ResolvedAsset {
+            location: format!("{base}{FIXTURE_ASSET_PATH}"),
+            bytes: Some(1235),
+            sha256: Some("df654143314cacc3bb2bcc2e85d7cdc7e70fe9cc01bba42bbc866624e0f58588".into()),
+            etag: None,
+            last_modified: None,
+            bbox: None,
+            pinned: None,
+            published_checksum: None,
+            item: None,
+        };
+        let provider = FixtureProvider::new(&base, vec![asset], Some(8));
+        let catalog =
+            Catalog::from_providers(vec![Box::new(provider)], Catalog::bundled().cached_on())
+                .map_err(|error| EngineError::Failed(error.to_string()))?;
+        self.with(|s| {
+            s.set_acquisition_catalog(Arc::new(catalog));
+            Ok(())
+        })
+    }
+
     /// Replace this smoke engine's catalog with the pinned HydroRIVERS fixture.
     /// Only the local listener port varies. Planning and Add remain separate.
     pub fn install_hydro_smoke_river(&self, port: u16) -> Result<(), EngineError> {
@@ -1018,6 +1097,7 @@ mod tests {
     use carto_session::{AcquisitionPlan, CatalogSearchPage, DatasetDescriptor};
     use serde_json::json;
 
+    use super::CatalogReplayIndex;
     use crate::Engine;
 
     include!("../../../../testdata/catalog-directory/check_feed.rs");
@@ -1333,6 +1413,31 @@ mod tests {
                 .catalog_layer_lookout_inventory("missing".into())
                 .is_err()
         );
+    }
+
+    #[test]
+    fn catalog_replay_ffi_matches_session_and_denies_unbounded_queries() {
+        let _denied = carto_data::http::NetworkDenied::enter();
+        let mut session = carto_session::CatalogReplay::new(1000).unwrap();
+        let replay = CatalogReplayIndex::new(1000).unwrap();
+        let questions = carto_catalog::replay::questions().unwrap();
+        assert_eq!(replay.questions_json(), carto_catalog::replay::QUESTIONS);
+        for q in questions {
+            let input = serde_json::json!({"text":q.text});
+            let expected = session
+                .search(serde_json::from_value(input.clone()).unwrap())
+                .unwrap();
+            let actual = replay.catalog_search(input.to_string()).unwrap();
+            assert_eq!(actual, serde_json::to_string(&expected).unwrap());
+        }
+        assert!(CatalogReplayIndex::new(1001).is_err());
+        assert!(replay.catalog_search(r#"{"limit":51}"#.into()).is_err());
+        assert!(
+            replay
+                .catalog_search(r#"{"endpoint":"https://invalid.test/"}"#.into())
+                .is_err()
+        );
+        assert_eq!(replay.rejected_requests().unwrap(), 0);
     }
 
     #[test]
@@ -2113,6 +2218,37 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "{record:?}");
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+    }
+
+    #[cfg(feature = "mac-smoke")]
+    #[test]
+    fn refresh_smoke_keeps_the_first_places_delivery_independently_pinned() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let e = Engine::new();
+        let base = "http://127.0.0.1:49321";
+        let places = || -> DatasetDescriptor {
+            serde_json::from_str(&e.catalog_describe("fixture.places".into()).unwrap()).unwrap()
+        };
+        e.set_catalog_fixture_base_url(Some(base.into())).unwrap();
+        let first = places();
+        assert!(e.install_refresh_smoke_places(0).is_err());
+        assert_eq!(first, places());
+        e.install_refresh_smoke_places(49321).unwrap();
+        let next = places();
+        assert_eq!(next.feature_key, first.feature_key);
+        assert_eq!(next.network, first.network);
+        assert_eq!(next.pinned_assets.len(), 1);
+        let pin = &next.pinned_assets[0];
+        assert_eq!(
+            pin.location,
+            format!("{base}/refresh/vector/places-v1.geojson")
+        );
+        assert_eq!(pin.bytes, Some(1235));
+        assert_ne!(pin.sha256, first.pinned_assets[0].sha256);
+        assert!(pin.sha256.is_some());
+        e.set_catalog_fixture_base_url(Some(base.into())).unwrap();
+        assert_eq!(first, places());
+        assert!(e.job_list().is_empty());
     }
 
     #[cfg(feature = "mac-smoke")]

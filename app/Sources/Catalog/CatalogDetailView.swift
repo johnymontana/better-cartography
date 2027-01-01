@@ -345,6 +345,9 @@ struct CatalogActionBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let notice = model.visibleHits.first(where: { $0.datasetId == model.selectedDatasetId })?.retiredEditionNotice {
+                Label(notice, systemImage: "clock.arrow.circlepath").font(.caption)
+            }
             if !model.isPlanning, !model.reviewingOlderAttempt(current),
                let attempt = current?.attempt, attempt.state != "committed",
                model.document.catalogJobs.live == nil || model.document.catalogJobs.live?.id == attempt.jobId {

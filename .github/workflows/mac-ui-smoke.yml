@@ -81,5 +81,7 @@ jobs:
             ${{ steps.smoke.outputs.evidence }}/*.png
             ${{ steps.smoke.outputs.evidence }}/smoke.log
             ${{ steps.smoke.outputs.evidence }}/summary.json
+            ${{ steps.smoke.outputs.evidence }}/catalog-report/index.html
+            ${{ steps.smoke.outputs.evidence }}/catalog-report/report.json
           retention-days: 3
           if-no-files-found: error

@@ -23,6 +23,7 @@ Usage (from the repository root):
 """
 import argparse
 import base64
+import functools
 import hashlib
 import hmac
 import http.server
@@ -42,6 +43,16 @@ PROJECTS = "/StagedProducts/Elevation/1m/Projects/"
 SEAMLESS = PACK.parent / "terrain" / "usgs-seamless"
 S1M_PATH = "/StagedProducts/Elevation/S1M/"
 S1M_INDEX = "/s1m/index"
+
+
+WORLD_COVER = "/v200/2021/map/ESA_WorldCover_10m_2021_v200_N39W108_Map.tif"
+
+
+@functools.lru_cache(maxsize=1)
+def worldcover_fixture():
+    """Generate one sparse synthetic tile on the first loopback request only."""
+    import runpy
+    return runpy.run_path(str(Path(__file__).with_name("catalog-fixtures.py")))["worldcover_smoke_tile"]()
 
 
 def seamless_fixture(route, port):
@@ -86,7 +97,7 @@ CENSUS_ROUTES = {
 }
 
 
-def handler(rate: int, key, census=None, water=None):
+def handler(rate: int, key, census=None, water=None, refresh=False):
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -94,9 +105,21 @@ def handler(rate: int, key, census=None, water=None):
             # One HTTP/1.1 connection may alternate archives and JSON pages.
             self.archive = self.survey = False
             self.water = water is not None and self.path in water
+            if self.path.split("?", 1)[0] == WORLD_COVER:
+                if self.path != WORLD_COVER or "Authorization" in self.headers:
+                    self.send_error(404)
+                    return None
+                self.survey = True
+                return worldcover_fixture()
             if self.water:
                 return water[self.path]
             route = self.path.split("?", 1)[0]
+            if refresh and route == "/refresh/vector/places-v1.geojson":
+                # The original delivery, including Prepare Offline, always
+                # reads v1. Only the smoke refresh reads the competing edit.
+                return (PACK / "vector/places-v1.geojson").read_bytes().replace(
+                    b'"name":"Dunmore","population":80',
+                    b'"name":"Dunmore Hill","population":92')
             self.archive = route == "/rivers-na.zip" or (census is not None and route in census)
             if self.archive:
                 if route != "/rivers-na.zip":
@@ -142,7 +165,9 @@ def handler(rate: int, key, census=None, water=None):
                 return False
             self.send_response(status)
             mime = "application/vnd.apache.parquet" if self.path.endswith(".parquet") else "application/geo+json"
-            if self.archive:
+            if self.path == WORLD_COVER:
+                mime = "image/tiff"
+            elif self.archive:
                 mime = "application/zip"
             self.send_header("Content-Type", mime)
             self.send_header("ETag", etag)
@@ -203,6 +228,7 @@ def main():
     parser.add_argument("--require-key", metavar="TOKEN",
                         help="serve /keyed/ only with Authorization: Bearer TOKEN")
     parser.add_argument("--water", action="store_true", help="serve exact synthetic USGS and USFWS page requests")
+    parser.add_argument("--refresh", action="store_true", help="also serve the pinned Places revision for refresh review")
     parser.add_argument("--census", action="store_true", help="also serve the pinned 2024 and 2025 county ZIPs")
     args = parser.parse_args()
     water = {}
@@ -222,7 +248,8 @@ def main():
                 parser.error("unexpected Census ZIP contents")
     print("fixture-start: bind loopback", file=sys.stderr, flush=True)
     server = LoopbackServer(
-        ("127.0.0.1", args.port), handler(args.rate, args.require_key, census=census, water=water))
+        ("127.0.0.1", args.port),
+        handler(args.rate, args.require_key, census=census, water=water, refresh=args.refresh))
     if args.port_file:
         print("fixture-start: publish port", file=sys.stderr, flush=True)
         with args.port_file.open("x", encoding="ascii") as out:

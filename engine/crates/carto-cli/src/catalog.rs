@@ -32,6 +32,14 @@ use clap::{Subcommand, ValueEnum};
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum CatalogAction {
+    /// Replay the fixed offline search corpus with synthetic WMS listings.
+    /// Outputs JSON observations. Use scripts/catalog/replay.py for scoring.
+    Replay {
+        #[arg(long, default_value_t = 1000)]
+        rows: u32,
+        #[arg(long, default_value_t = 3)]
+        repetitions: u32,
+    },
     /// Review swissALTI3D. With no area, use the offline Matterhorn seam.
     /// Save the JSON plan and review it before catalog add PACKAGE --plan FILE.
     Swiss {
@@ -1745,17 +1753,18 @@ pub(crate) fn add_session(
         Started::New(outcome) => outcome,
         Started::Existing(record) => bail!("job {} already ran", record.id),
     };
-    if json {
+    // Serialize before saving so a formatting error cannot follow a successful
+    // save. The CLI only delivers the layer once the package has been saved.
+    let receipt = if json {
         let record = session
             .job_record(outcome.job_id.as_str())
             .context("the job's record")?;
-        sink(serde_json::to_string(
-            &serde_json::json!({"job": record, "outcome": outcome}),
-        )?);
+        serde_json::to_string(&serde_json::json!({"job": record, "outcome": outcome}))?
     } else {
-        sink(format!("added {}", outcome.layer.id));
-    }
+        format!("added {}", outcome.layer.id)
+    };
     crate::save_cli_session(&mut session, package, events)?;
+    sink(receipt);
     Ok(())
 }
 
@@ -1770,6 +1779,10 @@ pub(crate) fn lines(
 // Keep one copy of the full dispatcher across callers and test fixtures.
 fn dispatch(action: CatalogAction, open: &dyn Fn(&Path) -> Result<Session>) -> Result<Vec<String>> {
     match action {
+        CatalogAction::Replay { rows, repetitions } => {
+            let run = carto_catalog::replay::measure(rows, repetitions)?;
+            Ok(vec![serde_json::to_string(&run)?])
+        }
         CatalogAction::Directory {
             query,
             online,
@@ -2759,17 +2772,13 @@ pub(crate) fn refresh(
             mapping: (!mapping.is_empty()).then_some(mapping),
         })
         .context("applying the refresh")?;
-    if json {
-        sink(serde_json::to_string(
-            &serde_json::json!({"preview": preview, "outcome": outcome}),
-        )?);
+    let receipt = if json {
+        serde_json::to_string(&serde_json::json!({"preview": preview, "outcome": outcome}))?
     } else {
-        sink(format!(
-            "refreshed {} table {}",
-            outcome.layer_id, outcome.table
-        ));
-    }
+        format!("refreshed {} table {}", outcome.layer_id, outcome.table)
+    };
     crate::save_cli_session(&mut session, &package, events)?;
+    sink(receipt);
     Ok(())
 }
 
@@ -3260,7 +3269,17 @@ fn search_lines(page: &CatalogSearchPage) -> Vec<String> {
         .iter()
         .zip(std::mem::take(&mut out))
         .flat_map(|(h, line)| {
-            std::iter::once(line).chain(
+            let edition = h
+                .matched
+                .iter()
+                .find(|m| m.field == "retired_release")
+                .map(|m| {
+                    format!(
+                        "  {} retired. Review replacement {} before Add.",
+                        m.term, h.release_id
+                    )
+                });
+            std::iter::once(line).chain(edition).chain(
                 h.unavailable
                     .as_ref()
                     .map(|r| format!("  unavailable: {r}")),
@@ -4050,6 +4069,48 @@ mod tests {
     }
 
     #[test]
+    fn catalog_replay_cli_uses_the_frozen_rows_and_refuses_arbitrary_sizes() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let output = lines(
+            action(&["replay", "--rows", "1000", "--repetitions", "1"]),
+            |_| unreachable!(),
+        )
+        .unwrap();
+        let run: serde_json::Value = serde_json::from_str(&output[0]).unwrap();
+        assert_eq!(run["network"], "no_network_client");
+        assert_eq!(run["model"], "none");
+        assert_eq!(run["rows"], 1000);
+        assert_eq!(run["warmups"], 1);
+        let corpus = carto_catalog::replay::questions().unwrap();
+        let samples = run["samples"].as_array().unwrap();
+        assert_eq!(samples.len(), corpus.len());
+        let index = carto_catalog::replay::index(1000).unwrap();
+        for (sample, q) in samples.iter().zip(corpus) {
+            let request = serde_json::from_value(json!({"text": q.text})).unwrap();
+            let page = index.search(&request, None).unwrap();
+            let expected: Vec<_> = page
+                .hits
+                .iter()
+                .take(3)
+                .map(|hit| json!({"id":hit.dataset_id,"listing":hit.listing}))
+                .collect();
+            assert_eq!(sample["id"], q.id);
+            assert_eq!(sample["hits"], json!(expected));
+            assert_eq!(sample["times_ms"].as_array().unwrap().len(), 1);
+        }
+        assert!(lines(action(&["replay", "--rows", "1001"]), |_| unreachable!()).is_err());
+        for invalid in ["0", "21"] {
+            assert!(
+                lines(
+                    action(&["replay", "--repetitions", invalid]),
+                    |_| unreachable!()
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
     fn catalog_cli_health_matches_the_engine() {
         let id = "overture.buildings";
         assert_eq!(
@@ -4711,6 +4772,26 @@ mod tests {
         );
     }
 
+    #[test]
+    fn catalog_cli_search_identifies_retired_and_replacement_editions() {
+        let old = carto_catalog::RETIRED_OVERTURE_RELEASE;
+        let text = format!("Show buildings from {old}.");
+        let lines = run_lines(&["search", &text]);
+        assert!(lines[1].contains(old) && lines[1].contains(carto_catalog::OVERTURE_RELEASE));
+        let raw = run_lines(&["search", &text, "--json"]);
+        let page: CatalogSearchPage = serde_json::from_str(&raw[0]).unwrap();
+        assert_eq!(page.hits[0].listing, carto_catalog::ListingStatus::Review);
+    }
+
+    #[test]
+    fn catalog_cli_search_ignores_overture_edition_digits() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let text = format!("Show penguins from {}.", carto_catalog::OVERTURE_RELEASE);
+        let raw = run_lines(&["search", &text, "--json"]);
+        let page: CatalogSearchPage = serde_json::from_str(&raw[0]).unwrap();
+        assert_eq!(page.total, 0);
+    }
+
     /// #835 (CAT-07): `carto catalog search sentinel --offline` prints the
     /// bundled Earth Search Sentinel-2 descriptor with its licence and the
     /// estimate unknown until scenes are chosen, and `--json` is exactly the
@@ -5345,6 +5426,137 @@ mod tests {
             feature(&["conflicts", p, &layer]).unwrap(),
             ["layer C orphaned from v1 fill=#cc0000 kept"]
         );
+    }
+
+    #[test]
+    fn catalog_cli_add_withholds_delivery_if_package_save_fails() {
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let server = FaultServer::start();
+        server.set_resource(
+            carto_session::FIXTURE_ASSET_PATH,
+            Resource::new(
+                carto_testkit::catalog::fixtures::read("vector/places-v1.geojson"),
+                "\"v1\"",
+                "application/geo+json",
+            ),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("original.bcarto");
+        let mut session = Session::new("Original");
+        session.set_crs("EPSG:4326").unwrap();
+        session
+            .set_view_extent(Bbox::new(10.0, 50.0, 10.1, 50.08))
+            .unwrap();
+        session.save_package(&original).unwrap();
+        let before = std::fs::read(original.join("project.json")).unwrap();
+
+        // Open a real session but make the destination's parent a regular file.
+        // This fails at save even when the test user can override permissions.
+        let parent = dir.path().join("unavailable");
+        std::fs::write(&parent, b"keep").unwrap();
+        let destination = parent.join("map.bcarto");
+        let base = server.base_url();
+        for json in [false, true] {
+            let mut args = vec![
+                "add",
+                destination.to_str().unwrap(),
+                "fixture.places",
+                "--fixture-base-url",
+                &base,
+            ];
+            if json {
+                args.push("--json");
+            }
+            let lines = Arc::new(Mutex::new(Vec::new()));
+            let output = lines.clone();
+            let error = add(
+                action(&args),
+                |_| crate::open_cli_session_in(&original, None),
+                false,
+                Arc::new(move |line| output.lock().unwrap().push(line)),
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("saving package"), "{error:#}");
+            let lines = lines.lock().unwrap();
+            if json {
+                assert!(lines.is_empty(), "{lines:?}");
+            } else {
+                assert!(lines.iter().any(|l| l == "stage add_layer"), "{lines:?}");
+                assert!(!lines.iter().any(|l| l.starts_with("added ")), "{lines:?}");
+            }
+            assert_eq!(std::fs::read(&parent).unwrap(), b"keep");
+            assert_eq!(
+                std::fs::read(original.join("project.json")).unwrap(),
+                before
+            );
+        }
+    }
+
+    #[test]
+    fn catalog_cli_add_preserves_a_concurrently_saved_package() {
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let server = FaultServer::start();
+        server.set_resource(
+            carto_session::FIXTURE_ASSET_PATH,
+            Resource::new(
+                carto_testkit::catalog::fixtures::read("vector/places-v1.geojson"),
+                "\"v1\"",
+                "application/geo+json",
+            ),
+        );
+        let base = server.base_url();
+        let dir = tempfile::tempdir().unwrap();
+        for json in [false, true] {
+            let package = dir.path().join(format!("map-{json}.bcarto"));
+            let project = package.join("project.json");
+            let mut session = Session::new("Original");
+            session.set_crs("EPSG:4326").unwrap();
+            session
+                .set_view_extent(Bbox::new(10.0, 50.0, 10.1, 50.08))
+                .unwrap();
+            session.save_package(&package).unwrap();
+
+            // A second command publishes between Add's open and its save.
+            let first = crate::open_cli_session_in(&package, None).unwrap();
+            let mut other = crate::open_cli_session_in(&package, None).unwrap();
+            other.set_crs("EPSG:3857").unwrap();
+            crate::save_cli_session(&mut other, &package, false).unwrap();
+            let changed = std::fs::read(&project).unwrap();
+            let stale = std::cell::RefCell::new(Some(first));
+            let mut args = vec![
+                "add",
+                package.to_str().unwrap(),
+                "fixture.places",
+                "--fixture-base-url",
+                &base,
+            ];
+            if json {
+                args.push("--json");
+            }
+            let lines = Arc::new(Mutex::new(Vec::new()));
+            let output = lines.clone();
+            let error = add(
+                action(&args),
+                |_| Ok(stale.borrow_mut().take().unwrap()),
+                false,
+                Arc::new(move |line| output.lock().unwrap().push(line)),
+            )
+            .unwrap_err();
+            assert!(
+                format!("{error:#}").contains("changed on disk"),
+                "{error:#}"
+            );
+            let lines = lines.lock().unwrap();
+            if json {
+                assert!(lines.is_empty(), "{lines:?}");
+            } else {
+                assert!(lines.iter().any(|l| l == "stage add_layer"), "{lines:?}");
+                assert!(!lines.iter().any(|l| l.starts_with("added ")), "{lines:?}");
+            }
+            assert_eq!(std::fs::read(&project).unwrap(), changed);
+            let reopened = Session::open_package(&package).unwrap();
+            assert!(reopened.project().layers.is_empty());
+        }
     }
 
     #[test]

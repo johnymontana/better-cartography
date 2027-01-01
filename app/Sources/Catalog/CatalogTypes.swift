@@ -599,6 +599,11 @@ struct CatalogSearchHit: Codable, Equatable, Identifiable, Sendable {
     var unavailable: String?
     var id: String { datasetId }
 
+    var retiredEditionNotice: String? {
+        guard let old = matched.first(where: { $0.field == "retired_release" }) else { return nil }
+        return "\(old.term) retired. Review the replacement \(releaseId) before Add."
+    }
+
     private enum CodingKeys: String, CodingKey {
         case datasetId, title, providerName, geometry, licenceStatus, licenceName, credential, releaseId
         case estimates, matched, score, unavailable, listing, coverageMatch
@@ -831,6 +836,7 @@ struct CatalogSourceSnapshot: Codable, Equatable, Sendable {
         var plan: CatalogOgcImageryPlan
         var missingTiles: [String]
     }
+    var imagery: CatalogImageryDelivered?
     var ogcImagery: Display?
     var overture: CatalogOvertureSubset?
     var datasetId: String

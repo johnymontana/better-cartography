@@ -48,6 +48,46 @@ pub(crate) fn invalid(path: &str, code: &str, message: impl Into<String>) -> Ses
     }])
 }
 
+/// Isolated QA search index. No attached credentials, document access,
+/// service endpoints, mutation methods or acquisition launcher.
+pub struct CatalogReplay {
+    session: Session,
+    rejected: u64,
+}
+
+impl CatalogReplay {
+    pub const QUESTIONS: &'static str = carto_catalog::replay::QUESTIONS;
+
+    pub fn new(rows: u32) -> Result<Self, SessionError> {
+        let index = carto_catalog::replay::index(rows)
+            .map_err(|e| invalid("/rows", "range", e.to_string()))?;
+        let mut session = Session::new("Catalog replay");
+        session.set_acquisition_catalog(std::sync::Arc::new(index));
+        Ok(Self {
+            session,
+            rejected: 0,
+        })
+    }
+
+    pub fn search(
+        &mut self,
+        request: CatalogSearchRequest,
+    ) -> Result<CatalogSearchPage, SessionError> {
+        use carto_data::http::NetworkDenied;
+        let _guard = NetworkDenied::enter();
+        let before = NetworkDenied::rejected_requests();
+        let result = self.session.catalog_search(request);
+        self.rejected = self
+            .rejected
+            .saturating_add(NetworkDenied::rejected_requests().saturating_sub(before));
+        result
+    }
+
+    pub fn rejected_requests(&self) -> u64 {
+        self.rejected
+    }
+}
+
 impl Session {
     /// Compare boundary editions and a proposed statistics key without any I/O.
     pub fn catalog_census_review(

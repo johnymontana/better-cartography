@@ -480,7 +480,8 @@ struct Journey {
             throw Failure("Add Source needs the isolated smoke configuration")
         }
         let address = try String(contentsOf: root.appending(path: "ogc-address"), encoding: .utf8)
-        guard address.hasPrefix("http://127.0.0.1:") else { throw Failure("Expected loopback address") }
+        guard let port = URLComponents(string: address)?.port, (1...65535).contains(port),
+              address == "http://127.0.0.1:\(port)/ogc" else { throw Failure("Expected loopback address") }
         let engine = sample.engine
         let before = engine.revision()
         let empty = try await CatalogLibraryPage.read(engine: engine, scope: "user")
@@ -524,7 +525,85 @@ struct Journey {
             let after = try await CatalogLibraryPage.read(engine: engine, scope: "user")
             XCTAssertEqual(after.items.compactMap(\.datasetId), shouldSave ? [record.id] : [])
             XCTAssertEqual(engine.revision(), before)
+            if shouldSave {
+                try await reviewSavedFeatures(model, window: window, collection: name, expectedID: record.id)
+                XCTAssertEqual(engine.revision(), before)
+            }
         }
+    }
+
+    /// Follow My Sources → Review Plan from the persisted row, after the
+    /// inspection sheet and its receipt are gone. Saving grants no licence.
+    private func reviewSavedFeatures(_ model: CatalogSearchModel, window: NSWindow,
+                                     collection: String, expectedID: String) async throws {
+        let engine = model.document.engine
+        let previousArea = model.areaKind
+        let layers = engine.listLayers().map(\.id)
+        func jobs() -> Set<String> {
+            Set(engine.jobList().filter { $0.operationId?.hasPrefix("catalog.") == true }.map(\.id))
+        }
+        let priorJobs = jobs()
+        window.setContentSize(NSSize(width: 1440, height: 960))
+        model.browse(.mySources)
+        await model.settle()
+        XCTAssertNil(model.selectedDatasetId)
+        XCTAssertTrue(model.visibleHits.isEmpty)
+        let saved = try await CatalogLibraryPage.read(engine: engine, scope: "user", text: collection)
+        XCTAssertEqual(saved.total, 1)
+        let item = try XCTUnwrap(saved.items.first)
+        let id = try XCTUnwrap(item.datasetId)
+        guard item.enabled, item.described, id == expectedID else { throw Failure("Missing saved service plan") }
+        XCTAssertEqual(item.dependencies, 0)
+        XCTAssertNil(item.offlineDraw)
+        // The visible library loads its own page after a debounce. The
+        // direct read above can finish before SwiftUI mounts the row.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+        let host = try XCTUnwrap(window.contentView)
+        while true {
+            let review = try await CatalogReplayAccessibility.control("Review Plan", role: .button,
+                                                                       host: host, in: window)
+            if review.element != nil { break }
+            // Some runners omit SwiftUI buttons from the window AX tree.
+            // This isolated library contains exactly one saved source.
+            if let list: NSTableView = find(host, matching: {
+                $0.numberOfRows == 1 && !$0.isHiddenOrHasHiddenAncestor && !$0.visibleRect.isEmpty
+            }) {
+                try log("Saved row mounted in the table (\(list.numberOfRows) row). \(review.detail)")
+                break
+            }
+            guard ContinuousClock.now < deadline else { throw Failure("Saved plan did not appear. \(review.detail)") }
+        }
+        try capture(window, "catalog-saved-service")
+
+        let bounds = CatalogGeographicBounds(west: 10, south: 50, east: 10.1, north: 50.08)
+        model.chooseArea(.typedBounds(bounds: bounds))
+        model.reviewSavedSource(id)
+        await model.settle()
+        XCTAssertEqual(model.visibleHits.map(\.datasetId), [id])
+        XCTAssertEqual(model.selectedDatasetId, id)
+        let descriptor = try XCTUnwrap(model.descriptor, model.describeError ?? "Missing saved collection")
+        XCTAssertEqual(descriptor.id, id)
+        XCTAssertEqual(descriptor.service?.collection, collection)
+        XCTAssertEqual(descriptor.geometry, .points)
+        XCTAssertEqual(descriptor.featureKey?.column, "feature_id")
+        let plan = try XCTUnwrap(model.plan, model.planError ?? "Missing saved feature plan")
+        XCTAssertEqual(plan.datasetId, id)
+        XCTAssertEqual(plan.release, descriptor.release)
+        XCTAssertEqual(plan.providerId, "ogc-features")
+        XCTAssertEqual(plan.area.bounds, bounds)
+        XCTAssertEqual(plan.result, "clipped_working_copy")
+        XCTAssertNil(plan.ogcImagery)
+        guard model.canRecordServiceLicence, !plan.acquirable, !model.canAdd else {
+            throw Failure("Saved features must still require a licence review")
+        }
+        XCTAssertNil(model.add())
+        try await Task.sleep(for: .milliseconds(500))
+        try capture(window, "catalog-saved-feature-plan")
+        XCTAssertEqual(jobs(), priorJobs)
+        XCTAssertEqual(engine.listLayers().map(\.id), layers)
+        model.select(nil)
+        model.chooseArea(previousArea)
+        await model.settle()
     }
 
     /// Use a separate document for each reviewed file so a previous selection
@@ -664,8 +743,82 @@ struct Journey {
         try log("Verified local OSM Add for \(rows) trail rows and digest \(digest).")
     }
 
-    /// Exercise the isolated cache through the visible sheet. This replay
-    /// has no authority to use a real account or contact a portal.
+    /// The smoke-only bridge routes the sheet's Search Online action to the
+    /// loopback CKAN fixture. Check the actual wire requests independently
+    /// of the displayed area. A stale cache fallback must fail this replay.
+    private func inspectDirectoryOnline(_ model: CatalogSearchModel, window: NSWindow) async throws {
+        let review = model.directory
+        let engine = model.document.engine
+        let logURL = root.appending(path: "directory-requests")
+        func requests() throws -> [String] {
+            try String(contentsOf: logURL, encoding: .utf8).split(separator: "\n").map(String.init)
+        }
+        let view = try XCTUnwrap(review.area, review.areaMessage ?? "No Tetons view")
+        let coarse = CatalogGeographicBounds(west: floor(view.west), south: floor(view.south),
+                                              east: ceil(view.east), north: ceil(view.north))
+        XCTAssertNotEqual(view, coarse)
+        let box = [coarse.west, coarse.south, coarse.east, coarse.north]
+            .map { String(Int($0)) }.joined(separator: "%2C")
+        let terms = "/data/api/3/action/package_search?q=Tetons+places&rows=12&start=0"
+        let expected = [terms, terms + "&ext_bbox=" + box]
+
+        review.terms = "Tetons places"
+        review.portals = [.canada]
+        XCTAssertFalse(review.useArea)
+        XCTAssertNil(review.query.bounds)
+        review.search(engine)
+        try await wait("Check local Tetons matches first") { review.control == nil }
+        XCTAssertNil(review.error)
+        XCTAssertEqual(review.pages.map(\.state), ["empty"])
+        XCTAssertTrue(try requests().isEmpty)
+
+        review.search(engine, contact: true)
+        try await wait("Search the fixture without disclosing an area") { review.control == nil }
+        XCTAssertEqual(try requests(), [terms])
+        XCTAssertEqual(review.pages.map(\.state), ["fresh"])
+        XCTAssertEqual(review.pages.first?.records.first?.publisherId, "tetons-places-all")
+        review.useArea = true
+        XCTAssertEqual(review.query.bounds, coarse)
+        XCTAssertTrue(review.pages.isEmpty && review.online.isEmpty)
+        XCTAssertEqual(try requests(), [terms])
+        review.search(engine, contact: true)
+        try await wait("Search the fixture with the reviewed coarse area") { review.control == nil }
+        XCTAssertEqual(try requests(), expected)
+        XCTAssertEqual(review.online, [.canada])
+        XCTAssertEqual(review.pages.map(\.state), ["fresh"])
+        let page = try XCTUnwrap(review.pages.first, review.error ?? "Missing CKAN result")
+        XCTAssertEqual(page.host, PublicPortal.canada.host)
+        XCTAssertEqual(page.records.map(\.publisherId), ["tetons-places-area"])
+        let record = try XCTUnwrap(page.records.first)
+        XCTAssertFalse(record.stale)
+        XCTAssertEqual(record.terms, "Synthetic CC0")
+        let item = try XCTUnwrap(record.distributions.first)
+        XCTAssertEqual(item.kind, "file")
+        XCTAssertEqual(item.format, "GeoJSON")
+        XCTAssertEqual(item.hosts, ["files.example.invalid"])
+        XCTAssertFalse(item.saved)
+        review.selected = item.id
+        review.save(engine, distribution: item)
+        try await wait("Save the inspected area result") { !review.saving }
+        XCTAssertNil(review.error)
+        XCTAssertEqual(review.pages.first?.records.first?.distributions.first?.saved, true)
+        try await Task.sleep(for: .milliseconds(450))
+        try capture(XCTUnwrap(window.attachedSheet), "catalog-directory-online")
+        review.search(engine, saved: true)
+        try await wait("Reopen the saved area result offline") { review.control == nil }
+        let saved = try XCTUnwrap(review.pages.first?.records.first?.distributions.first)
+        XCTAssertEqual(saved.id, item.id)
+        XCTAssertTrue(saved.saved)
+        review.selected = saved.id
+        review.save(engine, distribution: saved)
+        try await wait("Remove the saved area result") { !review.saving && review.control == nil }
+        XCTAssertNil(review.error)
+        XCTAssertTrue(review.pages.allSatisfy { $0.records.isEmpty })
+        XCTAssertEqual(try requests(), expected)
+        try log("Verified two loopback CKAN requests, first without bounds, then with \(box). Saving stayed offline.")
+    }
+
+    /// Exercise the isolated cache and loopback fixtures through the visible sheet.
     func inspectDirectory(_ sample: MapDocument, model: CatalogSearchModel, window: NSWindow) async throws {
         let config = try XCTUnwrap(ProcessInfo.processInfo.environment["CARTO_CONFIG_DIR"])
         guard URL(fileURLWithPath: config).standardizedFileURL.path == root.appending(path: "source-test").standardizedFileURL.path else {
@@ -699,6 +852,7 @@ struct Journey {
         try await wait("Remove public reference") { !review.saving && review.control == nil }
         XCTAssertTrue(review.pages.allSatisfy { $0.records.isEmpty })
         XCTAssertNil(review.error)
+        try await inspectDirectoryOnline(model, window: window)
         XCTAssertEqual(engine.revision(), before)
         model.showingDirectory = false
         try await wait("Close public catalogs") { window.attachedSheet == nil }
@@ -770,14 +924,22 @@ struct Journey {
         window.setContentSize(NSSize(width: 1440, height: 960))
         sample.showWindows()
         window.makeKeyAndOrderFront(nil)
+        let catalogFrame = window.frame
+        let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
         let coverage = try XCTUnwrap(controller.catalogWorkspace?.preview)
+        @MainActor func settleCoverage() async {
+            // The detail view can be hidden while the selection changes.
+            // Request the current area before awaiting its actual PNG.
+            coverage.update(for: catalog.areaKind)
+            await coverage.settle()
+        }
         do {
             // Inspect a real bundled product with no live provider contact.
             let beforeRegistry = sample.engine.revision()
-            let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
             let product = "overture.buildings"
             catalog.select(product)
             try await wait("Catalog source details") { catalog.descriptor?.id == product && catalog.plan != nil }
+            await settleCoverage()
             let health = try CatalogRegistryReview.decode(sample.engine.catalogRegistryStatus(datasetId: product))
             XCTAssertEqual(health.active.identity.product, product)
             XCTAssertEqual(sample.engine.revision(), beforeRegistry)
@@ -791,7 +953,6 @@ struct Journey {
                 try capture(window, "catalog-health-failure")
                 throw error
             }
-            await coverage.settle()
             try capture(window, "catalog-health")
         }
 
@@ -803,7 +964,6 @@ struct Journey {
                 requestJson: #"{"text":"Get buildings from 2026-09-23.1 here","area":{"kind":"typed_bounds","bounds":{"west":13.39,"south":52.51,"east":13.40,"north":52.52}}}"#))
             let buildings = try XCTUnwrap(candidate.candidates.first)
             let review = try XCTUnwrap(buildings.releaseReview)
-            let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
             CatalogPlanProposal.apply(candidate, to: catalog)
             try await wait("Overture replacement plan") {
                 catalog.plan?.planId == buildings.planId && catalog.plan?.release.id == review.replacement
@@ -811,19 +971,18 @@ struct Journey {
             guard catalog.plan?.acquirable == true, sample.engine.revision() == prior else {
                 throw Failure("The replacement plan was unavailable or changed the map")
             }
+            await settleCoverage()
             try await Task.sleep(for: .milliseconds(500))
-            await coverage.settle()
             try capture(window, "catalog-overture")
             // Restore the Tetons extent before searching for independent DEM coverage.
             catalog.select(nil)
             catalog.chooseArea(.mapExtent)
             await catalog.settle()
-            await coverage.settle()
+            await settleCoverage()
         }
 
         do {
             // #1140, board 04. The mounted workspace interprets without a model.
-            let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
             catalog.interpreter = nil
             let beforeSearch = sample.engine.revision()
             XCTAssertTrue(controller.showCatalog(query: "1 m DEM"))
@@ -839,9 +998,11 @@ struct Journey {
             XCTAssertFalse(catalog.canAdd)
             XCTAssertTrue(catalog.addDisabledReason?.contains("Find surveys") == true)
             XCTAssertEqual(sample.engine.revision(), beforeSearch)
+            await settleCoverage()
             try await wait("Catalog coverage map", timeout: .seconds(300)) { coverage.image != nil || coverage.error != nil }
             XCTAssertNil(coverage.error)
-            _ = try XCTUnwrap(coverage.image)
+            let image = try XCTUnwrap(coverage.image)
+            XCTAssertTrue(image.representations.contains { $0.pixelsWide == 960 && $0.pixelsHigh == 500 })
             try await Task.sleep(for: .milliseconds(250))
             try capture(window, "catalog-search")
             try await verifyOfflineCatalogPaging(sample)
@@ -900,6 +1061,7 @@ struct Journey {
             XCTAssertEqual(sample.engine.revision(), beforeSearch)
             try await Task.sleep(for: .milliseconds(500))
             try capture(window, "catalog-landsat")
+            try await reviewRecordedLandsat(in: window)
 
             // Board 14. Review the cached production seam without sending a request.
             catalog.browse(.elevation)
@@ -931,13 +1093,15 @@ struct Journey {
             XCTAssertEqual(catalog.plan?.transfer?.unit, "cog_window")
             XCTAssertTrue(catalog.canAdd, catalog.addDisabledReason ?? "Missing WorldCover plan")
             XCTAssertEqual(sample.engine.revision(), beforeSearch)
+            await settleCoverage()
             try await Task.sleep(for: .milliseconds(500))
             try capture(window, "catalog-worldcover")
         }
 
         do {
             let prior = sample.engine.revision()
-            let catalog = try XCTUnwrap(controller.catalogWorkspace?.model)
+            // Restore space after the preceding sheets without revealing the map.
+            window.setContentSize(NSSize(width: 1440, height: 960))
             // Review the real publisher metadata. This test authorizes no downloads.
             let comparison = try XCTUnwrap(controller.catalogWorkspace?.compare)
             catalog.chooseArea(.typedBounds(bounds: .init(west: -110.85, south: 43.65, east: -110.70, north: 43.8)))
@@ -949,6 +1113,7 @@ struct Journey {
             XCTAssertEqual(catalog.visibleHits.map(\.datasetId), catalog.hydroIDs)
             XCTAssertTrue(catalog.canAdd, catalog.addDisabledReason ?? "HydroRIVERS is not ready")
             XCTAssertTrue(catalog.canCompareHydro)
+            await settleCoverage()
             try await Task.sleep(for: .milliseconds(400))
             try capture(window, "catalog-hydrosheds")
             catalog.compareHydro(using: comparison)
@@ -965,6 +1130,10 @@ struct Journey {
             catalog.chooseArea(.mapExtent)
             catalog.browse(.suggested)
             await catalog.settle()
+            await settleCoverage()
+            window.setFrame(catalogFrame, display: true)
+            controller.showMap()
+            XCTAssertFalse(controller.isCatalogVisible)
         }
 
         try await inspectConnections(sample, window)
