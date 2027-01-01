@@ -4,6 +4,71 @@ use crate::{Engine, EngineError};
 use carto_session as core;
 use std::sync::Arc;
 
+/// After bundled runtime setup, install the profile before admission or engines.
+/// Paths must name absolute, existing directories. Nil preserves Mac defaults.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ProcessResourceProfile {
+    pub picture_cache_bytes: u64,
+    pub terrain_ledger_bytes: u64,
+    pub terrain_submission_bytes: u64,
+    pub placed_image_cache_bytes: u64,
+    pub raster_window_bytes: u64,
+    pub gdal_cache_mb: u32,
+    pub skia_gpu_cache_bytes: u64,
+    pub terrain_export_bytes: u64,
+    pub duckdb_memory_bytes: Option<u64>,
+    pub duckdb_threads: Option<u32>,
+    pub process_memory_limit_bytes: Option<u64>,
+    pub working_copy_root: Option<String>,
+    pub temp_root: Option<String>,
+    pub journal_root: Option<String>,
+    pub tile_cache_root: Option<String>,
+}
+
+#[uniffi::export]
+pub fn default_process_resources() -> ProcessResourceProfile {
+    let defaults = core::ProcessResourceProfile::default();
+    ProcessResourceProfile {
+        picture_cache_bytes: defaults.picture_cache_bytes,
+        terrain_ledger_bytes: defaults.terrain_ledger_bytes,
+        terrain_submission_bytes: defaults.terrain_submission_bytes,
+        placed_image_cache_bytes: defaults.placed_image_cache_bytes,
+        raster_window_bytes: defaults.raster_window_bytes,
+        gdal_cache_mb: defaults.gdal_cache_mb,
+        skia_gpu_cache_bytes: defaults.skia_gpu_cache_bytes,
+        terrain_export_bytes: defaults.terrain_export_bytes,
+        duckdb_memory_bytes: defaults.duckdb_memory_bytes,
+        duckdb_threads: defaults.duckdb_threads,
+        process_memory_limit_bytes: defaults.process_memory_limit_bytes,
+        working_copy_root: defaults.working_copy_root,
+        temp_root: defaults.temp_root,
+        journal_root: defaults.journal_root,
+        tile_cache_root: defaults.tile_cache_root,
+    }
+}
+
+#[uniffi::export]
+pub fn configure_process_resources(profile: ProcessResourceProfile) -> Result<(), EngineError> {
+    core::configure_process_resources(core::ProcessResourceProfile {
+        picture_cache_bytes: profile.picture_cache_bytes,
+        terrain_ledger_bytes: profile.terrain_ledger_bytes,
+        terrain_submission_bytes: profile.terrain_submission_bytes,
+        placed_image_cache_bytes: profile.placed_image_cache_bytes,
+        raster_window_bytes: profile.raster_window_bytes,
+        gdal_cache_mb: profile.gdal_cache_mb,
+        skia_gpu_cache_bytes: profile.skia_gpu_cache_bytes,
+        terrain_export_bytes: profile.terrain_export_bytes,
+        duckdb_memory_bytes: profile.duckdb_memory_bytes,
+        duckdb_threads: profile.duckdb_threads,
+        process_memory_limit_bytes: profile.process_memory_limit_bytes,
+        working_copy_root: profile.working_copy_root,
+        temp_root: profile.temp_root,
+        journal_root: profile.journal_root,
+        tile_cache_root: profile.tile_cache_root,
+    })
+    .map_err(|e| EngineError::Failed(e.to_string()))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum NativeResourceKind {
     TerrainRender,
@@ -204,6 +269,12 @@ mod tests {
         Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     };
+
+    #[test]
+    fn opening_an_engine_without_configuration_freezes_desktop_defaults() {
+        let _engine = Engine::new();
+        assert!(configure_process_resources(default_process_resources()).is_err());
+    }
 
     #[derive(Default)]
     struct Source {

@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -93,7 +94,14 @@ def prepare(profile: str, fetch) -> None:
                     ROOT / "docs/qa/tetons-fixture/rivers-style.json",
                     *sorted((ROOT / "testdata/tetons").glob("*.json")),
                     *sorted((ROOT / "testdata/tetons").glob("*.geojson"))]
-    key = hashlib.sha256("\n".join(digest(path) for path in dependencies).encode()).hexdigest()
+    # macOS can strip DYLD_* as make launches Python. The debug fixture and
+    # the test runner must record and load the same PROJ runtime.
+    env = os.environ.copy()
+    if profile == "debug" and env.get("TEST_RUNNER_DYLD_LIBRARY_PATH"):
+        env["DYLD_LIBRARY_PATH"] = env["TEST_RUNNER_DYLD_LIBRARY_PATH"]
+    inputs = [digest(path) for path in dependencies]
+    inputs.append(env.get("DYLD_LIBRARY_PATH", ""))
+    key = hashlib.sha256("\n".join(inputs).encode()).hexdigest()
     stamp = DESTINATION / "build-key.txt"
     if (DESTINATION / "Tetons.bcarto/manifest.json").is_file() and stamp.is_file() and stamp.read_text().strip() == key and current_outputs():
         print("Bundled Tetons sample is current.")
@@ -102,7 +110,7 @@ def prepare(profile: str, fetch) -> None:
     with tempfile.TemporaryDirectory(prefix="beta-sample-", dir=BUILD) as temp:
         staging = Path(temp)
         generated = staging / "generated"
-        subprocess.run([str(executable), str(generated)], check=True)
+        subprocess.run([str(executable), str(generated)], check=True, env=env)
         samples = staging / "Samples"
         samples.mkdir()
         shutil.move(generated / "tetons.bcarto", samples / "Tetons.bcarto")
