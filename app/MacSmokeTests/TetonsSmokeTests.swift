@@ -1712,7 +1712,7 @@ struct Journey {
     // Keep both side panels docked. At 2× a full-height canvas and its
     // multisample buffers can crowd out a simultaneous export or proposal
     // preview. Keep the engine budget and Final quality unchanged.
-    private static let retinaTerrainSize = NSSize(width: 1120, height: 600)
+    static let retinaTerrainSize = NSSize(width: 1120, height: 600)
 
     func reviewReliefAndLayout() async throws {
         // Layout proofs and a dual-surface export each own a full sample.
