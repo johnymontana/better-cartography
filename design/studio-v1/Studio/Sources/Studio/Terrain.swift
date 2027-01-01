@@ -121,6 +121,7 @@ struct MapArt: View {
   let view: Viewport
   var highlight: Set<Int> = []
   var proof = false
+  var showTowns = true
   func route() -> Path {
     Path { p in
       p.move(to: .init(x: 567, y: 568))
@@ -262,7 +263,7 @@ struct MapArt: View {
               angle: label.angle, face: label.face, tracking: 0.65, halo: 1.6 * art.halo)
           }
           for t in layers.towns
-          where !["Moose Wilson Road", "Moran", "Elk", "Grovont"].contains(t.name) {
+          where showTowns && !["Moose Wilson Road", "Moran", "Elk", "Grovont"].contains(t.name) {
             let pt = t.origin
             let span = CTLineGetTypographicBounds(
               lettering(t.name, font: "AvenirNext-DemiBold", size: 15.4 * bigger, tracking: 0), nil,
