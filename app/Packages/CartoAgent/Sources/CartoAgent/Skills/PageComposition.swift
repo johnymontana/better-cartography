@@ -9,6 +9,7 @@ struct PageComposition: Sendable {
     static let frameName = "Main map"
     enum Workflow: String, Sendable {
         case orientation = "frame-orientation"
+        case press = "press-color-review"
         case fit = "compose-page"
         case furniture = "map-furniture"
         case legend = "legend-review"
@@ -23,7 +24,7 @@ struct PageComposition: Sendable {
             case .orientation: ["page.frame_grid.set", "page.north_arrow.add"]
             case .fit: ["page.tree.add", "art.frame.add"]
             case .credits: ["page.attribution.add", "art.text.add"]
-            case .preflight, .requiredNames, .describe: []
+            case .preflight, .requiredNames, .describe, .press: []
             case .export: [PageExport.operation]
             case .legend: ["page.legend_override.apply"]
             case .furniture: ["art.text.add", "page.legend.add", "page.scale_bar.add", "page.legend_override.apply"]
@@ -52,6 +53,7 @@ struct PageComposition: Sendable {
         if let request = RequiredNames(goal) {
             return Self(workflow: .requiredNames, landscape: false, names: request)
         }
+        if PressColorReview.matches(text) { return Self(workflow: .press, landscape: false) }
         if let request = PageExport.Request(text) {
             return Self(workflow: .export, landscape: false, exportRequest: request)
         }
@@ -80,6 +82,7 @@ struct PageComposition: Sendable {
         let question: PendingQuestion
         var orientation: FrameOrientation?
         var namesFrame: String?
+        var press: PressColorReview?
         var furniture: MapFurniture?
         var legend: LegendReview?
         var credits: SourceCredits?
@@ -245,6 +248,9 @@ struct PageComposition: Sendable {
                 case .describe:
                     if let plan = confirmed?.description { return try plan.answer(reply, session: &session) }
                     return try MapDescription.inspect(layout, session: &session)
+                case .press:
+                    if let plan = confirmed?.press { return try plan.answer(reply, session: &session) }
+                    return try PressColorReview.inspect(layout, session: &session)
                 case .preflight:
                     let result = try PagePreflight.inspect(layout, proof: proof, session: &session)
                     return .done(result.message)

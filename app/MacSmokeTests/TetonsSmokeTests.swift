@@ -57,7 +57,10 @@ final class TetonsSmokeTests: XCTestCase {
 
     @MainActor
     func testWorkflowPageTypography() async throws {
-        try await exercise("Page typography") { try await $0.pageTypography() }
+        try await exercise("Page typography") {
+            try await $0.pageTypography()
+            try await $0.comparePressColors()
+        }
     }
 
     @MainActor
