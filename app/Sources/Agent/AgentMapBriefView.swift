@@ -45,7 +45,10 @@ struct AgentMapBriefView: View {
                     .help("Browse the local index without submitting the brief or starting a download. Return to the map and press ⌘K to review the plan.")
                 }
             }
-            if brief.request.concernsPopulation {
+            if brief.request.asksAboutForm {
+                MapFormReview(model: model, brief: brief, document: document)
+                    .id(brief.evidence.mapForm?.sourceID)
+            } else if brief.request.concernsPopulation {
                 if let question = brief.question { Text(question).bold() }
                 else { Text("Population measure").font(.subheadline.bold()) }
                 HStack {
@@ -66,7 +69,7 @@ struct AgentMapBriefView: View {
                 Button("Guide me through the hiking map") {
                     if current { model.startHike(brief, document: document) }
                 }.disabled(stale || !brief.hikingReady || !model.canResume)
-            } else if let plan = brief.plan {
+            } else if !brief.request.asksAboutForm, let plan = brief.plan {
                 AgentMapPlanView(plan: plan, changeManual: { step in
                     if current && !stale { model.toggleManualStep(step) }
                 }).disabled(stale || model.displayedWorkflow != nil)
@@ -87,9 +90,11 @@ struct AgentMapBriefView: View {
                 }
                 Divider()
             }
-            summary
-            Divider()
-            pins
+            if !brief.request.asksAboutForm {
+                summary
+                Divider()
+                pins
+            }
             if brief.request.planTarget == nil && brief.question == nil {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Which file should we plan first?").font(.subheadline.bold())
@@ -267,6 +272,8 @@ private struct BriefEditor: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let containsKey = [request.purpose, request.audience, request.area, request.medium, request.constraints]
+            .contains { CatalogFirmsReport.containsKeyPath($0) }
         VStack(alignment: .leading, spacing: 16) {
             Text("Edit map brief").font(.headline)
             Form {
@@ -276,10 +283,14 @@ private struct BriefEditor: View {
                 TextField("Medium", text: $request.medium)
                 TextField("Keep unchanged", text: $request.constraints, axis: .vertical).lineLimit(1...4)
             }
+            if containsKey {
+                Text(CatalogFirmsReport.keyHint).font(.caption).foregroundStyle(.orange)
+            }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Update brief") { save(request); dismiss() }.keyboardShortcut(.defaultAction)
+                    .disabled(containsKey)
             }
         }.padding(20).frame(width: 410)
     }

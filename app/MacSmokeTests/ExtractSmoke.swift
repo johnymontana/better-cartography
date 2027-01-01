@@ -81,10 +81,11 @@ final class ExtractSmoke: XCTestCase {
             XCTAssertNil(model.listingError)
         }
 
-        func closeCompletedRecipe() {
+        func closeCompletedRecipe() throws {
             // Add to Map and Replace finish the task. Show Map alone parks
             // the draft and would prompt before opening the saved result.
-            workspace.onClose?()
+            let close = try XCTUnwrap(workspace.onClose)
+            close()
             XCTAssertFalse(controller.isProcessingVisible)
             XCTAssertFalse(workspace.mounted)
             XCTAssertEqual(controller.studio.mode, .drawing)
@@ -146,7 +147,7 @@ final class ExtractSmoke: XCTestCase {
         let first = try await preview("extract")
         XCTAssertEqual(initial, document.engine.revision())
         guard edit({ model.apply() }) else { return XCTFail(model.notice ?? "No extract added") }
-        closeCompletedRecipe()
+        try closeCompletedRecipe()
         let id = try XCTUnwrap(document.state.selectedLayerID)
         func savedSource() throws -> DerivedVectorStatus {
             let rows = try CatalogJSON.decode([DerivedVectorStatus].self, from: document.engine.derivedResults())
@@ -179,7 +180,7 @@ final class ExtractSmoke: XCTestCase {
         XCTAssertEqual(rerun.changed, 2)
         XCTAssertNotEqual(rerun.snapshot, first.snapshot)
         guard edit({ model.apply() }) else { return XCTFail(model.notice ?? "Cannot replace") }
-        closeCompletedRecipe()
+        try closeCompletedRecipe()
         XCTAssertEqual(document.state.selectedLayerID, id)
         XCTAssertEqual(undo.undoActionName, "Replace Extract")
         let updated = try savedSource()

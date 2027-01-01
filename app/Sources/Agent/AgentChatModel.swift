@@ -115,6 +115,7 @@ final class AgentChatModel {
         return row.kind.rawValue + " · " + String(row.text.prefix(480))
     }
     private(set) var pageResult: AgentPageResult?
+    private(set) var mapDescription: MapDescriptionDraft?
     private(set) var targetWarning: (run: UUID, message: String)?
     @ObservationIgnored private var requestSubject: StudioAskSubject?
     @ObservationIgnored private var originalDraft: String?
@@ -186,6 +187,7 @@ final class AgentChatModel {
     private(set) var selectedCapabilityScopeName: String?
     private(set) var retainedConstraints = false
     private(set) var rateReview: AgentRateReview?
+    private(set) var classReview: AgentClassReview?
     private(set) var contourReview: AgentContourReview?
     private(set) var toolReview: GuidedMapTool?
     private(set) var imageReview: AgentImageReview?
@@ -218,8 +220,13 @@ final class AgentChatModel {
     @ObservationIgnored private var briefWrite: Task<Void, Never>?
     var composer = "" {
         didSet {
+            containsPrivateFeedKey = CatalogFirmsReport.containsKeyPath(composer)
             if composer != oldValue, areaQuestion != nil { areaQuestion = nil; unavailable = nil }
         }
+    }
+    private(set) var containsPrivateFeedKey = false
+    private var hasSendableDraft: Bool {
+        !containsPrivateFeedKey && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     private var attachesSelection = true
     /// The composer's removable selection chip (#507): read once when a
@@ -237,7 +244,7 @@ final class AgentChatModel {
 
     var canSubmitComposer: Bool {
         question != nil
-            ? question?.pageDestination == nil && stage == .waitingForInput && !stopping && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? question?.pageDestination == nil && stage == .waitingForInput && !stopping && hasSendableDraft
             : canSend
     }
     func submitComposer() {
@@ -306,11 +313,11 @@ final class AgentChatModel {
               let details = approvalDetails, details.reasonCode == Self.protectedLayerReason else { return nil }
         return AgentProtectionQuestion(approvalID: id, operationID: approval.operationID, layerIDs: details.targets)
     }
-    var canSend: Bool { targetWarning == nil && !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canSend: Bool { targetWarning == nil && !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight && hasSendableDraft }
     var canStop: Bool { busy && !stopping }
     var canResume: Bool { !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight }
     var canContinueNative: Bool { nativeInput != nil && stage == .waitingForInput && !stopping }
-    var canSteer: Bool { targetWarning == nil && visitor == nil && workflowStep == nil && busy && runReadyForCorrections && runner != nil && !stopping && !transitioning && !backend.nativePreparationInFlight && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canSteer: Bool { targetWarning == nil && visitor == nil && workflowStep == nil && busy && runReadyForCorrections && runner != nil && !stopping && !transitioning && !backend.nativePreparationInFlight && hasSendableDraft }
 
     func reload(conversationID selected: UUID? = nil) {
         guard !busy, !closed, !hasInFlightEffect else { return }
@@ -320,6 +327,7 @@ final class AgentChatModel {
         rateReview = nil
         joinReview = nil
         thematicReview = nil
+        mapDescription = nil
         let request = UUID(); historyGeneration = request
         loadingHistory = true
         actionTask = Task { [weak self] in
@@ -386,6 +394,13 @@ final class AgentChatModel {
             composer = ""
             beginAction(goal: goal, recovery: nil, attachSelection: includesSelection, subject: subject, draft: draft)
         }
+    }
+
+    /// A legacy request can contain a private URL even if today's composer
+    /// would reject it. Never use it as a button label or a new prompt.
+    static func recoveryGoal(for run: RunRecord) -> String? {
+        let goal = run.goal ?? "Resume interrupted run"
+        return CatalogFirmsReport.containsKeyPath(goal) ? nil : goal
     }
 
     func useCurrentArea() {
@@ -474,8 +489,12 @@ final class AgentChatModel {
     }
 
     func resume(_ run: RunRecord) {
-        guard canResume, recoveryRuns.contains(where: { $0.id == run.id }) else { return }
-        beginAction(goal: run.goal ?? "Resume interrupted run", recovery: run.id)
+        guard canResume, let saved = recoveryRuns.first(where: { $0.id == run.id }) else { return }
+        guard let goal = Self.recoveryGoal(for: saved) else {
+            unavailable = CatalogFirmsReport.keyHint
+            return
+        }
+        beginAction(goal: goal, recovery: saved.id)
     }
 
     var canReprepareProposal: Bool { !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight }
@@ -483,16 +502,36 @@ final class AgentChatModel {
         unavailable = "The map changed again. Check the current selection and request a fresh preview."
     }
 
-    func reprepareProposal(_ context: ProposalRequestContext, revision: UInt64, replay: ProposalReplay) {
+    /// Check the original draft and both stored treatments before retiring
+    /// the proposal. Only this checked request can enter Chat history.
+    @MainActor
+    struct ReprepareRequest {
+        let context: ProposalRequestContext
+        let revision: UInt64
+        let replay: ProposalReplay
+        let goal: String
+
+        init?(_ context: ProposalRequestContext, revision: UInt64, replay: ProposalReplay) {
+            let layout = context.targetLayerIDs.contains { $0.hasPrefix("art:") || $0.hasPrefix("setup:") }
+            let kind = layout ? "artwork or page IDs (prefix before the colon identifies the type)" : "layer IDs"
+            let values = JSONValue.array(replay.steps).jsonText
+            let other = replay.alternative.map { " Alternative steps: " + JSONValue.array($0).jsonText } ?? ""
+            guard ![context.humanRequest, replay.previousID, values, other].contains(where: {
+                CatalogFirmsReport.containsKeyPath($0)
+            }) else { return nil }
+            self.context = context
+            self.revision = revision
+            self.replay = replay
+            self.goal = "Re-prepare this original user request using current reads and ONLY these original \(kind): \(context.targetLayerIDs.joined(separator: ", ")). If any target is unavailable or ambiguous, ask the user. Use a new operation_id distinct from \(replay.previousID) and base_revision \(revision). Stage a fresh unapplied proposal with exactly these operations, targets and values. Steps: \(values)\(other) Original user request: \(context.humanRequest)"
+        }
+    }
+
+    func reprepareProposal(_ request: ReprepareRequest) {
+        let context = request.context
         guard canReprepareProposal, backend.documentID == context.documentID,
               backend.incarnation?.uuidString.lowercased() == context.incarnation else { return }
-        let layout = context.targetLayerIDs.contains { $0.hasPrefix("art:") || $0.hasPrefix("setup:") }
-        let kind = layout ? "artwork or page IDs (prefix before the colon identifies the type)" : "layer IDs"
-        let values = JSONValue.array(replay.steps).jsonText
-        let other = replay.alternative.map { " Alternative steps: " + JSONValue.array($0).jsonText } ?? ""
-        let goal = "Re-prepare this original user request using current reads and ONLY these original \(kind): \(context.targetLayerIDs.joined(separator: ", ")). If any target is unavailable or ambiguous, ask the user. Use a new operation_id distinct from \(replay.previousID) and base_revision \(revision). Stage a fresh unapplied proposal with exactly these operations, targets and values. Steps: \(values)\(other) Original user request: \(context.humanRequest)"
-        beginAction(goal: goal, recovery: nil, attachSelection: false, proposalContext: context,
-                    replay: .design(revision: revision, replay: replay))
+        beginAction(goal: request.goal, recovery: nil, attachSelection: false, proposalContext: context,
+                    replay: .design(revision: request.revision, replay: request.replay))
     }
 
     func advanceRateMap(_ progress: AgentRateReview, document: MapDocument, key: String? = nil) {
@@ -700,7 +739,8 @@ final class AgentChatModel {
     }
     func answer(_ text: String? = nil) {
         let answer = (text ?? composer).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !answer.isEmpty, let current = question, current.pageDestination == nil || answer == "Cancel",
+        guard !answer.isEmpty, !CatalogFirmsReport.containsKeyPath(answer),
+              let current = question, current.pageDestination == nil || answer == "Cancel",
               stage == .waitingForInput, !stopping, let runner else { return }
         if visitor?.step == .credits, answer == "Keep page unchanged" {
             visitor?.hold("The credits were declined. Check attribution before exporting.")
@@ -967,6 +1007,9 @@ final class AgentChatModel {
                 ? AttributeJoin(summary: summary, run: event.runID) : nil
             thematicReview = !stopping && !transitioning && joinIncludesSelection && fullCapabilityScope && !retainedConstraints
                 ? ThematicGoal(summary: summary, run: event.runID) : nil
+            mapDescription = !stopping && !transitioning && fullCapabilityScope && summary.stage == .completed
+                && summary.mapDescription?.id == event.runID && summary.mapDescription?.revision == summary.finalRevision
+                ? summary.mapDescription : nil
             pageResult = AgentPageResult(summary, runID: event.runID, incarnation: boundIncarnation)
             if visitor != nil {
                 if stopping { visitor?.hold("Stopped. Check History before restarting.") }
@@ -999,6 +1042,12 @@ final class AgentChatModel {
         !closed && !busy && !loadingHistory && !hasInFlightEffect && !transitioning &&
             fullCapabilityScope && backend.capabilityScope.isFull && backend.incarnation == boundIncarnation &&
             backend.documentID == boundDocumentID && review.id == currentRunID && spatialReview == review
+    }
+
+    func canReviewDescription(_ draft: MapDescriptionDraft) -> Bool {
+        !closed && !busy && !loadingHistory && !hasInFlightEffect &&
+            fullCapabilityScope && backend.capabilityScope.isFull && backend.incarnation == boundIncarnation &&
+            backend.documentID == boundDocumentID && draft.id == currentRunID && mapDescription == draft
     }
 
     func canReviewMeasure(_ review: ThematicGoal) -> Bool {
@@ -1334,6 +1383,28 @@ extension AgentChatModel {
         updateBrief(request)
     }
 
+    func confirmMapForm(_ choice: MapForm.Choice, for source: MapForm.Source, document: MapDocument) {
+        guard var brief = mapBrief, brief.request.asksAboutForm, includesSelection,
+              bindingIsCurrent, backend.capabilityScope == brief.evidence.scope,
+              brief.evidence.mapForm == .ready(source),
+              brief.context.documentId == document.engine.documentId(),
+              brief.context.revision == source.revision,
+              document.state.selectedLayerIDs == [source.layerID],
+              UInt64(clamping: document.state.revision) == source.revision,
+              case .success(let recommendation) = source.review(choice, request: brief.request.original) else {
+            unavailable = "Check the selected layer and measure again."
+            return
+        }
+        brief.form = recommendation
+        brief.manualSteps = []
+        saveBrief(brief, correction: "Confirmed \(choice.measure?.rawValue ?? "measure") · \(recommendation.skillID) · layer \(source.layerID)")
+    }
+
+    func clearMapForm() {
+        guard mapBrief?.form != nil else { return }
+        mapBrief?.form = nil
+    }
+
     func chooseBriefMeasure(_ measure: MapBriefRequest.Measure) {
         guard var request = mapBrief?.request, request.concernsPopulation else { return }
         request.measure = measure
@@ -1350,11 +1421,15 @@ extension AgentChatModel {
             ("Measure", old.measure?.rawValue ?? "", request.measure?.rawValue ?? ""),
             ("Constraints", old.constraints, request.constraints)
         ]
+        guard !fields.contains(where: { _, before, after in
+            before != after && CatalogFirmsReport.containsKeyPath(after)
+        }) else { return }
         let changes: [String] = fields.compactMap { field, before, after in
             before == after ? nil : "\(field) → \(after.isEmpty ? "unspecified" : after)"
         }
         guard !changes.isEmpty else { return }
         brief.request = request
+        brief.form = nil
         brief.suggestedFormat = nil
         saveBrief(brief, correction: changes.joined(separator: "\n"))
     }
@@ -1516,7 +1591,9 @@ extension AgentChatModel {
         spatialReview = nil
         joinReview = nil
         thematicReview = nil
+        mapDescription = nil
         pageResult = nil
+        classReview = nil
         contourReview?.discard()
         contourReview = nil
         toolReview = nil
@@ -1564,6 +1641,7 @@ extension AgentChatModel {
             if !transitioning, fullCapabilityScope, !retainedConstraints,
                proposalRequests[runID]?.human == summary.goal, let request = GuidedMapTool(summary: summary, run: runID) {
                 toolReview = request
+                if request.kind == .classes { classReview = AgentClassReview(request) }
                 if request.kind == .contours { contourReview = AgentContourReview(request) }
             }
             if !transitioning, fullCapabilityScope, !retainedConstraints,
@@ -1734,6 +1812,11 @@ extension AgentChatModel {
 
     func changeWorkflowTitle(_ id: UUID, title: String) {
         guard ownsWorkflow(id), canResume else { return }
+        guard !CatalogFirmsReport.containsKeyPath(title) else {
+            unavailable = CatalogFirmsReport.keyHint
+            return
+        }
+        if unavailable == CatalogFirmsReport.keyHint { unavailable = nil }
         workflow?.changeTitle(title.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 

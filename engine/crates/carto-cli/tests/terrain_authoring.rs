@@ -543,3 +543,74 @@ fn terrain_surface_cli_preview_keeps_package_bytes_until_explicit_add() {
     assert_eq!(recipe.source_layer.to_string(), id);
     assert_eq!(saved.list_layers().len(), 4);
 }
+
+#[test]
+fn named_scene_reopens_offline_and_rejected_edits_preserve_the_package() {
+    let (_dir, package, raster, layer) = fixture();
+    fs::remove_file(raster).unwrap();
+    let scene = |action: &str, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_carto"))
+            .env("CARTO_JOB_JOURNAL_DIR", "")
+            .args(["scene", action])
+            .arg(&package)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let ok = |out: Output| {
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    let before = files(&package);
+    let initial = ok(scene("list", &[]));
+    assert_eq!(initial["sources"][0]["layer_id"], layer);
+    assert!(initial["scenes"].as_array().unwrap().is_empty());
+    let revision = initial["revision"].to_string();
+    let create = [
+        "--layer-id",
+        &layer,
+        "--name",
+        "East face",
+        "--expected-revision",
+        &revision,
+        "--style-scale-denominator",
+        "50000",
+    ];
+    let mut invalid = create.to_vec();
+    invalid.extend(["--crop", "1,2,1,4"]);
+    assert!(!scene("create", &invalid).status.success());
+    assert_eq!(files(&package), before);
+
+    let created = ok(scene("create", &create));
+    assert_eq!(ok(scene("list", &[])), created);
+    assert_eq!(created["scenes"][0]["name"], "East face");
+    assert_eq!(created["scenes"][0]["style_scale_denominator"], 50_000.);
+    let id = created["scenes"][0]["scene_id"].as_str().unwrap();
+    let rename = |rev: &str| {
+        scene(
+            "rename",
+            &[
+                "--scene-id",
+                id,
+                "--name",
+                "Teton Range",
+                "--expected-revision",
+                rev,
+            ],
+        )
+    };
+    let saved = files(&package);
+    assert!(!rename(&revision).status.success());
+    assert_eq!(files(&package), saved);
+    let renamed = ok(rename(&created["revision"].to_string()));
+    assert_eq!(ok(scene("list", &[])), renamed);
+    assert_eq!(renamed["scenes"][0]["scene_id"], id);
+    assert_eq!(renamed["scenes"][0]["name"], "Teton Range");
+    let saved = files(&package);
+    assert_eq!(ok(rename(&renamed["revision"].to_string())), renamed);
+    assert_eq!(files(&package), saved);
+}

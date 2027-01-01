@@ -70,6 +70,27 @@ impl Session {
         )
     }
 
+    /// Native-only duplicate hints for this inspection. Compare IDs in
+    /// one pass without exposing any other library rows or private grants.
+    pub fn catalog_inspection_duplicates(
+        &self,
+        report: &crate::ServiceInspection,
+    ) -> Result<Vec<String>, SessionError> {
+        let user = read(&library_file())?;
+        let ids = user
+            .iter()
+            .chain(&self.project.catalog_sources)
+            .filter_map(|s| s.dataset_id.as_deref())
+            .collect::<std::collections::HashSet<_>>();
+        Ok(report
+            .description
+            .datasets
+            .iter()
+            .filter(|d| ids.contains(d.id.as_str()))
+            .map(|d| d.id.clone())
+            .collect())
+    }
+
     /// Read only the current account or this open document. The Assistant
     /// never sees disabled references, file grants or private service URLs.
     pub fn catalog_library_query(

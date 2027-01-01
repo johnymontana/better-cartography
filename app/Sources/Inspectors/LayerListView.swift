@@ -23,14 +23,22 @@ struct LayerListView: View {
     @FocusState private var searching: Bool
     @State private var missing: [String: LayerSourceNotice] = [:]
     @State private var lostRename = false
+    @State private var feedTime = Int64(Date.now.timeIntervalSince1970)
+    @State private var clockRevision = 0
     @Environment(\.inspectorPresentationContext) private var presentation
 
-    init(state: DocumentState, document: MapDocument, initialRenameID: String? = nil) {
+    let showScenes: (() -> Void)?
+
+    init(state: DocumentState, document: MapDocument, initialRenameID: String? = nil, showScenes: (() -> Void)? = nil) {
         self.state = state; self.document = document
+        self.showScenes = showScenes
         _renamingID = State(initialValue: initialRenameID)
     }
 
     var body: some View {
+        let schedule = LayerFeedSchedule(
+            cutoffs: Set(state.layers.compactMap { $0.source?.feedExpiresAt }).sorted(),
+            clockRevision: clockRevision)
         let filtering = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let nodes = LayerNode.matching(LayerNode.tree(state.layers), query: query, keeping: renamingID ?? retainedMatch)
         let shown = LayerNode.actionableIDs(nodes)
@@ -124,9 +132,21 @@ struct LayerListView: View {
                             .labelStyle(.iconOnly)
                     }.padding(8)
                 }
-                LayerSourcesList(state: state, document: document, visibleIDs: shown)
+                LayerSourcesList(state: state, document: document, visibleIDs: shown, asOf: feedTime)
                     .disabled(renamingID != nil)
+                if let showScenes {
+                    Divider()
+                    Button("3D Scenes", systemImage: "cube", action: showScenes)
+                        .buttonStyle(.borderless).disabled(renamingID != nil)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                }
             }.background(.bar)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange)) { _ in
+            clockRevision &+= 1
+        }
+        .task(id: schedule) {
+            await schedule.observe(update: { feedTime = $0 })
         }
         .modifier(StudioPanel())
         .navigationTitle("Layers")
@@ -138,7 +158,7 @@ struct LayerListView: View {
 
     private func row(_ node: LayerNode) -> some View {
         LayerRow(
-            node: node, document: document, missing: missing[node.id],
+            node: node, document: document, missing: missing[node.id], feedTime: feedTime,
             toggleProtection: { toggleProtection(node.id) },
             isSelected: state.selectedLayerIDs.contains(node.id),
             isRenaming: renamingID == node.id,
@@ -487,6 +507,7 @@ private struct LayerRow: View {
     let node: LayerNode
     let document: MapDocument
     let missing: LayerSourceNotice?
+    let feedTime: Int64
     let toggleProtection: () -> Void
     @State private var symbols: [SymbolLayerSpec] = []
     let isSelected: Bool
@@ -518,8 +539,9 @@ private struct LayerRow: View {
                 let visibilityReason = outOfScale ?? (layer.visible ? node.hiddenParent.map { "Hidden by " + $0 } : "Hidden")
                 let detail = node.contextOnly ? "Group · clear filter to edit" :
                     (missing?.unavailable == true ? missing?.text : nil) ?? visibilityReason ?? missing?.text
-                CartoLayerRow(title: layer.name, subtitle: detail ?? layer.source.map(LayerSourcesList.subtitle)
-                              ?? layer.kind.capitalized, systemImage: layer.kind == "terrain" ? "mountain.2" : "map",
+                let source = layer.source.map { LayerSourcesList.subtitle($0, at: feedTime) }
+                CartoLayerRow(title: layer.name, subtitle: detail ?? source ?? layer.kind.capitalized,
+                    systemImage: layer.kind == "terrain" ? "mountain.2" : "map",
                     isVisible: Binding(get: { layer.visible }, set: { _ in toggleVisibility() }),
                     isLocked: Binding(get: { node.isLocked }, set: { setLocked($0) }),
                     isSelected: isSelected, isMissing: missing?.unavailable == true, isGroup: node.isGroup, lockingEnabled: !node.inLockedGroup,

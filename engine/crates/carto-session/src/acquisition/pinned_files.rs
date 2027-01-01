@@ -56,91 +56,26 @@ impl AcquisitionRunner for PinnedFilesRunner {
         descriptor: &DatasetDescriptor,
         cx: &mut StageContext<'_>,
     ) -> Result<Delivered, SessionError> {
-        let pinned: Vec<(String, Option<String>)> = if descriptor.pinned_assets.is_empty() {
-            vec![(descriptor.source_location.clone(), None)]
-        } else {
-            descriptor
-                .pinned_assets
-                .iter()
-                .map(|a| (a.location.clone(), a.sha256.clone()))
-                .collect()
-        };
-        if pinned.len() != 1 {
-            // A product of several files (a shapefile's parts) is read
-            // through one of them; no bundled product has that shape yet.
-            return Err(AcquisitionFailure::Verify {
-                reason: format!(
-                    "{} has {} files; this build adds products of one file",
-                    plan.dataset_id,
-                    pinned.len()
-                ),
-            }
-            .into());
+        if descriptor.provider_id == carto_catalog::osm::LOCAL {
+            return Err(SessionError::Other(
+                "Choose the local OSM files again and review a new Add.".into(),
+            ));
         }
-        let (location, digest) = &pinned[0];
-        let transport = location.as_str();
-        // Preserve the real release identity in the GNIS fault-server fixture.
-        // All HTTP operations, including a HEAD fallback or a range restart,
-        // are served by the test transport. Production has no override.
-        #[cfg(test)]
-        let fixture = descriptor
-            .network
-            .destination_host
-            .parse::<std::net::SocketAddr>()
-            .ok()
-            .filter(|host| host.ip().is_loopback() && transport == carto_catalog::lookout::URL)
-            .map(|host| format!("http://{host}/montana.txt"));
-        #[cfg(test)]
-        let transport = fixture.as_deref().unwrap_or(transport);
-        let client = Client {
-            credential: &plan.credential,
-        };
-
-        cx.enter(Stage::ResolveRelease)?;
-        let mut probe = client.probe(cx, transport)?;
-
-        cx.enter(Stage::Download)?;
-        let file = cx.staging().join(file_name(location));
-        let mut downloaded = match client.download(cx, transport, &probe, &file) {
-            Err(Fetch::Changed) => {
-                // The file changed under us: start it again, once.
-                probe = client.probe(cx, transport)?;
-                match client.download(cx, transport, &probe, &file) {
-                    Err(Fetch::Changed) => {
-                        return Err(AcquisitionFailure::Changed {
-                            location: without_query(location),
-                        }
-                        .into());
-                    }
-                    other => other.map_err(Fetch::into_error)?,
-                }
-            }
-            other => other.map_err(Fetch::into_error)?,
-        };
-
-        cx.enter(Stage::Verify)?;
-        let sha256 = sha256_file(&file).map_err(|e| AcquisitionFailure::Verify {
-            reason: format!("reading the downloaded file: {e}"),
-        })?;
-        if let Some(expected) = digest
-            && !expected.eq_ignore_ascii_case(&sha256)
-        {
-            return Err(AcquisitionFailure::Verify {
-                reason: format!(
-                    "{} is not the pinned file: its SHA-256 is {sha256}, the release's is \
-                     {expected}",
-                    without_query(location)
-                ),
-            }
-            .into());
+        let hydro = (descriptor.provider_id == carto_catalog::hydrosheds::PROVIDER)
+            .then(|| super::hydrosheds::review(descriptor))
+            .transpose()?;
+        let (file, asset) = verified_file(plan, descriptor, cx, hydro.as_ref())?;
+        if descriptor.provider_id == "osm" {
+            return super::osm::prepare(descriptor, vec![file], vec![asset], cx);
+        }
+        if let Some(a) = hydro {
+            return super::hydrosheds::prepare(&a, descriptor, &file, asset, cx);
+        }
+        if descriptor.provider_id == "census" {
+            return super::census::prepare(&file, descriptor, asset, cx);
         }
         if descriptor.id == carto_catalog::lookout::DATASET {
-            #[cfg(test)]
-            if fixture.is_some() {
-                downloaded.asset.location = location.clone();
-            }
-            downloaded.asset.sha256 = Some(sha256);
-            return super::lookout::prepare(&file, downloaded.asset, cx);
+            return super::lookout::prepare(&file, asset, cx);
         }
         let info = carto_data::vector_info(&file).map_err(|e| AcquisitionFailure::Verify {
             reason: format!("the download is not readable vector data: {e}"),
@@ -158,19 +93,176 @@ impl AcquisitionRunner for PinnedFilesRunner {
             .into());
         }
         let count = layer.feature_count;
+        if let Some(edition) = &descriptor.boundary {
+            let source = std::fs::File::open(&file).map_err(|_| AcquisitionFailure::Verify {
+                reason: "Cannot read the verified boundary file".into(),
+            })?;
+            edition
+                .verify(
+                    std::io::BufReader::new(source),
+                    descriptor.feature_count.unwrap_or_default(),
+                )
+                .map_err(|reason| AcquisitionFailure::Verify {
+                    reason: reason.into(),
+                })?;
+        }
         cx.bytes(count, Some(count))?;
-        downloaded.asset.sha256 = Some(sha256);
         Ok(Delivered {
+            firms: None,
             lookout: None,
             file,
-            assets: vec![downloaded.asset],
-            delivered_detail: None,
+            assets: vec![asset],
+            delivered_detail: descriptor
+                .natural_earth
+                .as_ref()
+                .map(|e| e.detail())
+                .or_else(|| descriptor.boundary.as_ref().map(|b| b.detail())),
             delivered_count: Some(count),
             duplicate_ids: Vec::new(),
             transformations: Vec::new(),
             completeness: Completeness::Complete,
         })
     }
+}
+
+pub(super) fn verified_file(
+    plan: &AcquisitionPlan,
+    descriptor: &DatasetDescriptor,
+    cx: &mut StageContext<'_>,
+    hydro: Option<&carto_catalog::hydrosheds::Archive>,
+) -> Result<(PathBuf, ResolvedAsset), SessionError> {
+    let pinned: Vec<(String, Option<String>)> = if descriptor.pinned_assets.is_empty() {
+        vec![(descriptor.source_location.clone(), None)]
+    } else {
+        descriptor
+            .pinned_assets
+            .iter()
+            .map(|a| (a.location.clone(), a.sha256.clone()))
+            .collect()
+    };
+    if pinned.len() != 1 {
+        // A product of several files (a shapefile's parts) is read
+        // through one of them; no bundled product has that shape yet.
+        return Err(AcquisitionFailure::Verify {
+            reason: format!(
+                "{} has {} files; this build adds products of one file",
+                plan.dataset_id,
+                pinned.len()
+            ),
+        }
+        .into());
+    }
+    let (location, digest) = &pinned[0];
+    let osm = descriptor.provider_id == "osm";
+    if osm
+        && (location != carto_catalog::osm::SOURCE
+            || digest.as_deref() != Some(carto_catalog::osm::DIGEST))
+    {
+        return Err(SessionError::Other(
+            "This OSM edition has no verified download.".into(),
+        ));
+    }
+    let transport = location.as_str();
+    // Preserve the real release identity in the GNIS fault-server fixture.
+    // All HTTP operations, including a HEAD fallback or a range restart,
+    // are served by the test transport. Production has no override.
+    #[cfg(test)]
+    let fixture = descriptor
+        .network
+        .destination_host
+        .parse::<std::net::SocketAddr>()
+        .ok()
+        .filter(|host| host.ip().is_loopback() && transport == carto_catalog::lookout::URL)
+        .map(|host| format!("http://{host}/montana.txt"));
+    #[cfg(test)]
+    let transport = fixture.as_deref().unwrap_or(transport);
+    #[cfg(any(test, feature = "test-support"))]
+    let local = super::hydrosheds::test_transport(descriptor);
+    #[cfg(any(test, feature = "test-support"))]
+    let transport = local.as_deref().unwrap_or(transport);
+    let client = Client {
+        credential: &plan.credential,
+    };
+
+    cx.enter(Stage::ResolveRelease)?;
+    let file = cx.staging().join(file_name(location));
+    let cache = super::natural_earth_cache::Entry::open(
+        cx,
+        &descriptor.id,
+        location,
+        digest.as_deref(),
+        &plan.credential,
+    )?;
+    if let Some(cache) = &cache
+        && let Some(hit) = cache.restore(location, &file)?
+    {
+        cx.enter(Stage::Download)?;
+        cx.bytes(hit.bytes.unwrap_or_default(), hit.bytes)?;
+        cx.enter(Stage::Verify)?;
+        return Ok((file, hit));
+    }
+    let probe_archive = |cx: &StageContext<'_>| -> Result<Probe, SessionError> {
+        let probe = client.probe(cx, transport)?;
+        if osm && probe.length != Some(carto_catalog::osm::BYTES) {
+            return Err(AcquisitionFailure::Changed {
+                location: location.clone(),
+            }
+            .into());
+        }
+        super::census::check_size(descriptor, probe.length)?;
+        if let Some(a) = hydro {
+            super::hydrosheds::check_size(a, probe.length)?;
+        }
+        Ok(probe)
+    };
+    let mut probe = probe_archive(cx)?;
+
+    cx.enter(Stage::Download)?;
+    let mut downloaded = match client.download(cx, transport, &probe, &file) {
+        Err(Fetch::Changed) if !osm => {
+            // The file changed under us: start it again, once.
+            probe = probe_archive(cx)?;
+            match client.download(cx, transport, &probe, &file) {
+                Err(Fetch::Changed) => {
+                    return Err(AcquisitionFailure::Changed {
+                        location: without_query(location),
+                    }
+                    .into());
+                }
+                other => other.map_err(Fetch::into_error)?,
+            }
+        }
+        other => other.map_err(Fetch::into_error)?,
+    };
+
+    cx.enter(Stage::Verify)?;
+    let sha256 = sha256_file(&file).map_err(|e| AcquisitionFailure::Verify {
+        reason: format!("reading the downloaded file: {e}"),
+    })?;
+    if let Some(expected) = digest
+        && !expected.eq_ignore_ascii_case(&sha256)
+    {
+        return Err(AcquisitionFailure::Verify {
+            reason: format!(
+                "{} is not the pinned file: its SHA-256 is {sha256}, the release's is \
+                     {expected}",
+                without_query(location)
+            ),
+        }
+        .into());
+    }
+    #[cfg(test)]
+    if fixture.is_some() {
+        downloaded.asset.location = location.clone();
+    }
+    if hydro.is_some() {
+        downloaded.asset.location = location.clone();
+    }
+    downloaded.asset.sha256 = Some(sha256);
+    if let Some(cache) = cache {
+        cache.publish(&file)?;
+    }
+    Ok((file, downloaded.asset))
 }
 
 /// A file's size and validators, from its HEAD.
@@ -253,9 +345,47 @@ pub(super) fn strong(etag: Option<&str>) -> Option<&str> {
     })
 }
 
-/// `Retry-After` in whole seconds (the HTTP-date form is not read).
-fn retry_after(response: &HttpResponse) -> Option<u64> {
-    response.header("retry-after")?.parse().ok()
+/// Validate an identity-encoded slice of the exact approved object. A 200
+/// response to a partial request must never be used as a full-file fallback.
+pub(super) fn check_interval(
+    response: &HttpResponse,
+    url: &str,
+    etag: &str,
+    bytes: u64,
+    at: u64,
+    len: u64,
+) -> Result<(), SessionError> {
+    let last = at + len - 1;
+    if response.status == 412
+        || (response.status == 206 && strong(response.header("etag")) != Some(etag))
+    {
+        return Err(AcquisitionFailure::Changed {
+            location: without_query(url),
+        }
+        .into());
+    }
+    if response.status != 206 {
+        return Err(Client::failed(url, response).into());
+    }
+    let expected = format!("bytes {at}-{last}/{}", bytes);
+    if response.header("content-range") != Some(expected.as_str())
+        || response.bytes.len() as u64 != len
+        || (response.headers.contains_key("content-length")
+            && response
+                .header("content-length")
+                .and_then(|v| v.parse::<u64>().ok())
+                != Some(len))
+        || (response.headers.contains_key("content-encoding")
+            && !response
+                .header("content-encoding")
+                .is_some_and(|s| s.eq_ignore_ascii_case("identity")))
+    {
+        return Err(AcquisitionFailure::Verify {
+            reason: "Invalid pinned byte range or encoding.".into(),
+        }
+        .into());
+    }
+    Ok(())
 }
 
 impl Client<'_> {
@@ -320,7 +450,7 @@ impl Client<'_> {
             let response = send(cx, request)?;
             match response.status {
                 429 => {
-                    let wait = retry_after(&response);
+                    let wait = response.retry_after_seconds();
                     let retry = throttled < cx.limits().max_retries_after_429
                         && wait.is_some_and(|s| Duration::from_secs(s) <= MAX_RETRY_WAIT);
                     if !retry {
@@ -337,7 +467,14 @@ impl Client<'_> {
                 }
                 // A HEAD's 403 is often a GET-signed URL refusing the
                 // method: the probe falls back to a range GET.
-                403 if head => return Ok(response),
+                403 if head && cx.aws.is_none() => return Ok(response),
+                400 if cx.aws.is_some() => {
+                    return Err(AcquisitionFailure::AuthRequired {
+                        credential: self.credential.clone(),
+                        reason: super::AuthReason::Refused,
+                    }
+                    .into());
+                }
                 401 | 403 => {
                     return Err(AcquisitionFailure::AuthRequired {
                         credential: self.credential.clone(),
@@ -452,7 +589,7 @@ impl Client<'_> {
         match response.status {
             429 => {
                 return Err(AcquisitionFailure::Throttled {
-                    retry_after_s: retry_after(&response),
+                    retry_after_s: response.retry_after_seconds(),
                 }
                 .into());
             }
@@ -529,7 +666,10 @@ impl Client<'_> {
             }
             // A reviewed body limit can span several files. Reserve only
             // this interval against the buffer and remaining body budget.
-            let bounded = cx.checkpoint.is_some() || cx.local_budget.get().is_some();
+            let bounded = cx.checkpoint.is_some()
+                || cx.local_budget.get().is_some()
+                || cx.provider_id == "osm"
+                || cx.provider_id == carto_catalog::hydrosheds::PROVIDER;
             let limit = if bounded {
                 requested as usize
             } else if done == 0 {
@@ -568,7 +708,7 @@ impl Client<'_> {
                         || got == 0
                         || end.checked_sub(start).and_then(|n| n.checked_add(1)) != Some(got)
                         || end > last
-                        || (checkpoint.is_some()
+                        || ((checkpoint.is_some() || cx.provider_id == "osm")
                             && (end != last || length != total || served_etag != etag))
                     {
                         return Err(AcquisitionFailure::Transport {

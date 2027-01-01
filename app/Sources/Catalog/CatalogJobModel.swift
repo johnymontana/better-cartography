@@ -83,6 +83,16 @@ final class CatalogJobModel {
                               stages: plan.stages.map(\.rawValue))
     }
 
+    func rememberRecipeLaunch(_ id: String, plan: CatalogRecipePlan) {
+        // Match the engine's runnable roles. A missing or omitted download
+        // cannot turn a group of saved layers into a network transfer.
+        let saved = plan.roles.contains { $0.local != nil }
+        let downloads = plan.roles.contains { $0.missing == nil && $0.plan != nil }
+        launches[id] = Launch(operation: NetworkJobPresentation.recipeOperationID,
+                              source: saved && !downloads ? .savedLayers : .network,
+                              stages: plan.stages)
+    }
+
     private func launch(for record: JobRecord) -> Launch? {
         guard let launch = launches[record.id], launch.operation == record.operationId else { return nil }
         return launch

@@ -51,6 +51,10 @@ pub struct PreparedThematic {
 }
 
 impl PreparedThematic {
+    pub(crate) fn into_command(self) -> SetStyle {
+        self.command
+    }
+
     pub fn preview(&self) -> &Preview {
         &self.preview
     }
@@ -282,6 +286,16 @@ impl Session {
 }
 
 impl ThematicCapture {
+    /// A join-and-style transaction classifies the private joined copy, then
+    /// replays both commands against that same candidate under one admission.
+    pub(crate) fn prepare_joined(
+        mut self,
+        db: &carto_data::Database,
+    ) -> Result<PreparedThematic, SessionError> {
+        self.database = db.capture_read_snapshot()?;
+        self.prepare(Arc::default())
+    }
+
     pub fn prepare(self, cancel: Arc<AtomicBool>) -> Result<PreparedThematic, SessionError> {
         if cancel.load(Ordering::Acquire) {
             return Err(SessionError::Cancelled);

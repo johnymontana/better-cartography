@@ -260,6 +260,11 @@ impl JobJournal {
     }
 
     fn cancel_address(&self) -> Option<JobCancelAddress> {
+        // Keep cancel_target for exact in-process receipts. Skip the socket
+        // directory, listener and thread entirely on iOS.
+        if !crate::job_cancel::CROSS_PROCESS {
+            return None;
+        }
         let owner = self
             .cancel_owner
             .lock()

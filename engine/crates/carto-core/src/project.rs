@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use uuid::Uuid;
 
 use crate::art::text_style::{TextStyle, validate_text_style_links, validate_text_styles};
@@ -44,10 +45,11 @@ const RASTER_SAMPLE_SCHEMA_VERSION: u32 = 28;
 pub(crate) const COVERAGE_SCHEMA_VERSION: u32 = 29;
 pub(crate) const PROFILE_SCHEMA_VERSION: u32 = 30;
 const CATALOG_SCHEMA_VERSION: u32 = 31;
-pub const SCHEMA_VERSION: u32 = CATALOG_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–31";
+const SCENE_SCHEMA_VERSION: u32 = 32;
+pub const SCHEMA_VERSION: u32 = SCENE_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–32";
 
-pub(crate) fn supported_schema_version(version: u64) -> bool {
+pub fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(ART_PAINT_SCHEMA_VERSION)).contains(&version)
         || version == u64::from(STROKE_SCHEMA_VERSION)
         || version == u64::from(PRINT_PRESET_SCHEMA_VERSION)
@@ -66,6 +68,7 @@ pub(crate) fn supported_schema_version(version: u64) -> bool {
         || version == u64::from(RASTER_SAMPLE_SCHEMA_VERSION)
         || version == u64::from(PROFILE_SCHEMA_VERSION)
         || version == u64::from(CATALOG_SCHEMA_VERSION)
+        || version == u64::from(SCENE_SCHEMA_VERSION)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -75,7 +78,7 @@ pub const MAX_PROJECT_JSON_DEPTH: usize = 320;
 
 /// How deep `json`'s arrays and objects nest, brackets inside strings not
 /// counted. Malformed text is the parser's to refuse.
-fn json_depth(json: &str) -> usize {
+pub(crate) fn json_depth(json: &str) -> usize {
     let (mut depth, mut deepest) = (0usize, 0usize);
     let (mut in_string, mut escaped) = (false, false);
     for byte in json.bytes() {
@@ -505,13 +508,35 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
     );
     schema.insert("else".into(), older);
     variants.push(json!({"properties":{"schema_version":{"const":CATALOG_SCHEMA_VERSION}}}));
+    let older = json!({"if":schema.get("if"),"then":schema.get("then"),"else":schema.get("else")});
+    schema.insert("if".into(), json!({"required":["scenes"]}));
+    schema.insert(
+        "then".into(),
+        field("schema_version", json!({"const":SCENE_SCHEMA_VERSION})),
+    );
+    schema.insert("else".into(), older);
+    variants.push(json!({"properties":{"schema_version":{"const":SCENE_SCHEMA_VERSION}},"required":["scenes"]}));
     schema.insert("oneOf".into(), readers);
+}
+
+/// Opaque additive fields. Only the wire reader can populate the map, so
+/// document edits cannot inject a second copy of a known property.
+#[derive(Debug, Clone, Default)]
+pub struct UnknownProjectFields(BTreeMap<String, Box<RawValue>>);
+
+impl PartialEq for UnknownProjectFields {
+    fn eq(&self, other: &Self) -> bool {
+        self.0
+            .iter()
+            .map(|(k, v)| (k, v.get()))
+            .eq(other.0.iter().map(|(k, v)| (k, v.get())))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 #[schemars(transform = project_reader_schema)]
 pub struct Project {
-    #[schemars(range(min = 6, max = 31))]
+    #[schemars(range(min = 6, max = 32))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -526,6 +551,10 @@ pub struct Project {
     pub crs: Crs,
     pub view: View,
     pub layers: Vec<Layer>,
+    /// Named terrain compositions in authoring order, independent of pages.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(min = 1))]
+    pub scenes: Vec<crate::scene::Scene>,
     /// Saved references only. Older documents omit this field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(length(max = 512))]
@@ -566,11 +595,13 @@ pub struct Project {
     /// Named, reusable delivery contracts saved by the document author.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub export_presets: BTreeMap<String, crate::print_preset::ExportPreset>,
+    #[schemars(skip)]
+    pub unknown_fields: UnknownProjectFields,
 }
 
 // A single version gate covers package loading, native document JSON, session
-// replacement, raw serde and command payloads. project.json is authoritative;
-// manifest.json contains advisory package metadata, not an independent format.
+// replacement, raw serde and command payloads. The package reader also
+// checks the manifest's version and optional consistency stamp before open.
 #[derive(Deserialize)]
 struct ProjectWire {
     schema_version: u32,
@@ -584,6 +615,8 @@ struct ProjectWire {
     crs: Crs,
     view: View,
     layers: Vec<Layer>,
+    #[serde(default)]
+    scenes: Vec<crate::scene::Scene>,
     #[serde(default)]
     catalog_sources: Vec<crate::catalog_library::SavedSource>,
     #[serde(default)]
@@ -606,6 +639,8 @@ struct ProjectWire {
     measurement_policy: Option<crate::measurement::MeasurementPolicy>,
     #[serde(default)]
     export_presets: BTreeMap<String, crate::print_preset::ExportPreset>,
+    #[serde(flatten)]
+    unknown_fields: BTreeMap<String, serde_json::Value>,
 }
 impl<'de> Deserialize<'de> for Project {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -705,6 +740,11 @@ impl<'de> Deserialize<'de> for Project {
                 "project schema before 6 cannot contain pages",
             ));
         }
+        if version < u64::from(SCENE_SCHEMA_VERSION) && value.get("scenes").is_some() {
+            return Err(serde::de::Error::custom(
+                "stored 3D scenes require project schema 32",
+            ));
+        }
         if value.get("export_presets").is_some() && version < u64::from(PRINT_PRESET_SCHEMA_VERSION)
         {
             return Err(serde::de::Error::custom(
@@ -771,6 +811,7 @@ impl<'de> Deserialize<'de> for Project {
             crs: wire.crs,
             view: wire.view,
             layers: wire.layers,
+            scenes: wire.scenes,
             catalog_sources: wire.catalog_sources,
             terrain_presets: wire.terrain_presets,
             pages: wire.pages,
@@ -782,6 +823,15 @@ impl<'de> Deserialize<'de> for Project {
             visibility: wire.visibility,
             measurement_policy: wire.measurement_policy,
             export_presets: wire.export_presets,
+            unknown_fields: UnknownProjectFields(
+                wire.unknown_fields
+                    .into_iter()
+                    .map(|(key, value)| {
+                        serde_json::value::to_raw_value(&value).map(|raw| (key, raw))
+                    })
+                    .collect::<Result<_, _>>()
+                    .map_err(serde::de::Error::custom)?,
+            ),
         };
         project
             .validate_terrain_storage()
@@ -804,6 +854,8 @@ impl Serialize for Project {
             crs: &'a Crs,
             view: &'a View,
             layers: &'a [Layer],
+            #[serde(skip_serializing_if = "<[crate::scene::Scene]>::is_empty")]
+            scenes: &'a [crate::scene::Scene],
             #[serde(skip_serializing_if = "<[crate::catalog_library::SavedSource]>::is_empty")]
             catalog_sources: &'a [crate::catalog_library::SavedSource],
             terrain_presets: &'a BTreeMap<String, TerrainPreset>,
@@ -824,6 +876,8 @@ impl Serialize for Project {
             measurement_policy: Option<&'a crate::measurement::MeasurementPolicy>,
             #[serde(skip_serializing_if = "BTreeMap::is_empty")]
             export_presets: &'a BTreeMap<String, crate::print_preset::ExportPreset>,
+            #[serde(flatten)]
+            unknown_fields: &'a BTreeMap<String, Box<RawValue>>,
         }
         Wire {
             schema_version: self.schema_version,
@@ -834,6 +888,7 @@ impl Serialize for Project {
             crs: &self.crs,
             view: &self.view,
             layers: &self.layers,
+            scenes: &self.scenes,
             catalog_sources: &self.catalog_sources,
             terrain_presets: &self.terrain_presets,
             pages: &self.pages,
@@ -845,6 +900,7 @@ impl Serialize for Project {
             visibility: self.visibility.as_ref(),
             measurement_policy: self.measurement_policy.as_ref(),
             export_presets: &self.export_presets,
+            unknown_fields: &self.unknown_fields.0,
         }
         .serialize(serializer)
     }
@@ -852,6 +908,9 @@ impl Serialize for Project {
 
 impl Project {
     pub(crate) fn required_schema_version(&self) -> u32 {
+        if !self.scenes.is_empty() {
+            return SCENE_SCHEMA_VERSION;
+        }
         if !self.catalog_sources.is_empty() {
             return CATALOG_SCHEMA_VERSION;
         }
@@ -962,6 +1021,7 @@ impl Project {
     /// Validate before any project publication, replacement or package write.
     pub fn validate_terrain_storage(&self) -> Result<(), String> {
         crate::catalog_library::validate_sources(&self.catalog_sources)?;
+        crate::scene::validate_scenes(&self.scenes)?;
         let required = self.required_schema_version();
         if self.schema_version != required {
             return Err(format!(
@@ -1041,6 +1101,7 @@ impl Project {
             crs: Crs::default(),
             view: View::default(),
             layers: Vec::new(),
+            scenes: Vec::new(),
             catalog_sources: Vec::new(),
             terrain_presets: BTreeMap::new(),
             pages: Vec::new(),
@@ -1052,6 +1113,7 @@ impl Project {
             visibility: None,
             measurement_policy: None,
             export_presets: BTreeMap::new(),
+            unknown_fields: UnknownProjectFields::default(),
         }
     }
 
@@ -1076,9 +1138,24 @@ impl Project {
         }
         let mut deserializer = serde_json::Deserializer::from_str(json);
         deserializer.disable_recursion_limit();
-        let project = Project::deserialize(&mut deserializer)?;
+        let mut project = Project::deserialize(&mut deserializer)?;
         deserializer.end()?;
+        // A serde Value can round an unfamiliar number. Retain its original
+        // wire spelling, including nested objects, only for unknown fields.
+        if !project.unknown_fields.0.is_empty() {
+            let raw: BTreeMap<String, &RawValue> = serde_json::from_str(json)?;
+            for (name, value) in &mut project.unknown_fields.0 {
+                *value = (*raw
+                    .get(name)
+                    .ok_or_else(|| serde::de::Error::custom("missing extension value"))?)
+                .to_owned();
+            }
+        }
         Ok(project)
+    }
+
+    pub fn unknown_keys(&self) -> impl Iterator<Item = &String> {
+        self.unknown_fields.0.keys()
     }
 
     pub fn layer(&self, id: LayerId) -> Option<&Layer> {
@@ -1496,7 +1573,7 @@ impl Layer {
         {
             return Err("a managed spatial table requires a derived descriptor".into());
         }
-        if let Some(crate::LayerSource::RasterPreparationV1 { recipe }) = &self.source {
+        if let Some(crate::LayerSource::RasterPreparationV1 { recipe, .. }) = &self.source {
             recipe.validate_for(self)?;
         }
         if let Some(crate::LayerSource::TerrainSurfaceV1 { recipe }) = &self.source {

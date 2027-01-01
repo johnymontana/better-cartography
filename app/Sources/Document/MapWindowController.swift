@@ -48,6 +48,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
 
     private(set) var canvas: MapCanvasViewController?
     let studio = StudioPresentation()
+    private(set) var sceneModel: StudioSceneModel?
     private var toolControl: NSSegmentedControl?
     private var hidingMapTools = false
     var activityHost: AgentActivityToolbarHost?
@@ -122,7 +123,8 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
             returnFromStudioTask()
             if !isProcessingVisible { processingWorkspace?.retire() }
         }
-        let layers = MapSidebarController(layerList: NSHostingController(rootView: LayerListView(state: document.state, document: document, initialRenameID: initialRenameID)
+        let layers = MapSidebarController(layerList: NSHostingController(rootView: LayerListView(state: document.state, document: document, initialRenameID: initialRenameID,
+            showScenes: { [weak self] in self?.showScenes() })
             .environment(\.inspectorPresentationContext, layersContext)), catalog: catalogWorkspace.collections,
             layout: layoutWorkspace.pages, layoutAvailable: LayoutWorkspacePreference.isEnabled(preferences), processing: processing.makeSidebar())
         layers.onChoose = { [weak self] workspace in
@@ -131,6 +133,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
             case .processing: self?.showProcessing()
             case .layout: self?.showLayout()
             case .map: self?.showMap()
+            case .scenes: self?.showScenes()
             }
         }
         catalogWorkspace.sidebar = layers
@@ -147,6 +150,21 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         composerPresentation.onAsk = { [weak self] in self?.askAssistant(nil) }
         composerPresentation.onGoToPlace = { [weak self] in self?.goToPlace(nil) }
         composerPresentation.onOpenCatalog = { [weak self] query in self?.showCatalog(query: query) ?? false }
+        composerPresentation.onOpenDirectory = { [weak self] terms in
+            guard let self, self.window?.attachedSheet == nil else { return false }
+            self.showCatalog()
+            guard self.isCatalogVisible, let model = self.catalogWorkspace?.model else { return false }
+            model.openDirectory(terms: terms)
+            return true
+        }
+        composerPresentation.onAddSource = { [weak self] url in
+            guard let self, self.window?.attachedSheet == nil else { return false }
+            self.showCatalog()
+            guard self.isCatalogVisible, let model = self.catalogWorkspace?.model, !model.addingSource else { return false }
+            model.sourceCandidate = url
+            model.addingSource = true
+            return true
+        }
         composerPresentation.onOpenCatalogPlan = { [weak self] plan in self?.openCatalogPlan(plan) ?? false }
         let center = NSSplitViewController(); center.splitView.isVertical = false; self.center = center
         let canvasItem = NSSplitViewItem(viewController: canvas.makeSurface())
@@ -158,7 +176,13 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         let table = NSSplitViewItem(viewController: NSHostingController(rootView: AttributeTableView(document: document, model: model)))
         table.minimumThickness = 160; table.canCollapse = true; table.isCollapsed = true
         center.addSplitViewItem(table); attributeTable = table
-        let mapCenter = MapCenterController(map: center, catalog: catalogWorkspace.center, layout: layoutWorkspace.center, processing: processing.makeCenter())
+        let scenes = StudioSceneModel(document: document)
+        sceneModel = scenes
+        let sceneHost = NSHostingController(rootView: StudioScenes(model: scenes,
+            showMap: { [weak self] in self?.showMap() },
+            importTerrain: { [weak self] in self?.showProcessing(.importDEM) }))
+        let mapCenter = MapCenterController(map: center, catalog: catalogWorkspace.center,
+            layout: layoutWorkspace.center, processing: processing.makeCenter(), scenes: sceneHost)
         catalogWorkspace.mapCenter = mapCenter
         let content = NSSplitViewItem(viewController: mapCenter); content.minimumThickness = 160
         shell.split.addSplitViewItem(content)
@@ -290,8 +314,8 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         applyingLayout = true; defer { applyingLayout = false }
         // The catalog's acquisition plan is the inspector: shown while the
         // catalog is, without touching the saved request (#52).
-        studio.updateToolbar(width: window.frame.width, task: isCatalogVisible || isProcessingVisible)
-        let showsDocks = studio.mode == .workbench
+        studio.updateToolbar(width: window.frame.width, task: isCatalogVisible || isProcessingVisible, scene: targetsScene)
+        let showsDocks = studio.mode == .workbench && !isSceneVisible
         synchronizeBoard()
         // A completed control action can have a debounced style write.
         // Its visible overlay already protects that edit. Forcing it into
@@ -476,7 +500,10 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         canvas.board.layoutAvailable = isLayoutAvailable
         if active != canvas.board.active { canvas.showBoard(active) }
         guard let toolbar = window?.toolbar else { return }
-        let hide = active || isLayoutVisible
+        for item in toolbar.items where [Self.layersToolbar, Self.inspectorToolbar].contains(item.itemIdentifier) {
+            (item.view as? NSButton)?.isEnabled = !isSceneVisible
+        }
+        let hide = active || isLayoutVisible || isSceneVisible
         guard hide != hidingMapTools else { return }
         hidingMapTools = hide
         if hide {
@@ -492,7 +519,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         synchronizeBoard()
         updateAddDataItem()
         toolControl?.isEnabled = allowsCanvasTool
-        studio.updateToolbar(width: window?.frame.width ?? 0, task: isCatalogVisible || isProcessingVisible)
+        studio.updateToolbar(width: window?.frame.width ?? 0, task: isCatalogVisible || isProcessingVisible, scene: targetsScene)
     }
 
     // MARK: Document-targeted presentation
@@ -504,13 +531,13 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         return true
     }
     func showInspector(tab: MapInspectorTab) {
-        guard canPresentInspector() else { return }
+        guard !isSceneVisible, canPresentInspector() else { return }
         guard switchStudio(to: .workbench) else { return }
         // View › Style/Data/History/Assistant name a map tab: leave the
         // catalog first so the choice is visible.
         showMap()
         // Leaving the layout is refused while a page field is unfinished.
-        guard !isLayoutVisible, !isProcessingVisible else { return }
+        guard !isLayoutVisible, !isProcessingVisible, !isSceneVisible else { return }
         clearRefusal(); shellPreferences.tab = tab; shellPreferences.inspectorRequested = true
         inspector?.select(tab)
         if window?.frame.width ?? 0 < MapShellLayout.inspectorCollapseWidth,
@@ -520,7 +547,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     @IBAction func showAssistant(_ sender: Any?) { askAssistant(sender) }
 
     private var acceptsAsk: Bool {
-        guard let window, window.attachedSheet == nil, studio.mode != .proof,
+        guard let window, window.attachedSheet == nil, studio.mode != .proof, !isSceneVisible,
               !isCatalogVisible, !isProcessingVisible, let document = inspector?.document,
               !document.engine.documentLifecycleControl().isClosed() else { return false }
         if isLayoutVisible {
@@ -612,7 +639,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     }
 
     @IBAction func toggleInspector(_ sender: Any?) {
-        guard canPresentInspector() else { return }
+        guard !isSceneVisible, canPresentInspector() else { return }
         if drawingPage { togglePagePanel(.inspector); return }
         if studio.mode != .workbench {
             guard switchStudio(to: .workbench) else { return }
@@ -632,7 +659,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         applyShellLayout(); savePreferences()
     }
     @IBAction func toggleLayersSidebar(_ sender: Any?) {
-        guard canMovePanel() else { return }
+        guard !isSceneVisible, canMovePanel() else { return }
         if drawingPage { togglePagePanel(.layers); return }
         if studio.mode != .workbench {
             guard switchStudio(to: .workbench) else { return }
@@ -801,7 +828,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         if sender.selectedSegment == 2 { chooseAnchors(sender) } else { canvas?.setLabelsMode(sender.selectedSegment == 1) }
     }
     @IBAction func toggleAttributeTable(_ sender: Any?) {
-        guard canMovePanel() else { return }
+        guard !isSceneVisible, canMovePanel() else { return }
         if studio.mode != .workbench {
             guard switchStudio(to: .workbench) else { return }
             if attributeTable?.isCollapsed == false { return }
@@ -895,7 +922,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     #endif
     var isLayersVisible: Bool { layoutState.sidebarDocked || overlay == .layers }
     func performNativeViewAction(_ operationID: String) -> NativeViewReceipt? {
-        guard studio.mode != .proof else { return nil }
+        guard studio.mode != .proof, !isSceneVisible else { return nil }
         switch operationID {
         case "host.view.toggle_labels_tool":
             guard allowsCanvasTool, let canvas else { return nil }
@@ -929,6 +956,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     /// (#56): find a place through Apple Maps and frame it, one Undo step.
     /// Only the typed name is sent; composer text never is.
     @IBAction func goToPlace(_ sender: Any?) {
+        guard !isSceneVisible else { return }
         if isCatalogVisible || isLayoutVisible || isProcessingVisible { showMap() }
         // showMap refuses while a panel holds an unfinished field.
         guard !isCatalogVisible, !isLayoutVisible, !isProcessingVisible else { return }
@@ -936,10 +964,21 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(showActivity(_:)) { return window?.attachedSheet == nil }
+        if item.action == #selector(toggleScenes(_:)) {
+            item.state = isSceneVisible ? .on : .off
+            return window?.attachedSheet == nil
+        }
         if let enabled = validateCanvasCommand(item) { return enabled }
         if item.action == #selector(chooseStudioMode(_:)), let choice = StudioMode(rawValue: item.tag) {
             item.state = !isCatalogVisible && !isProcessingVisible && choice == studio.mode ? .on : .off
-            return window?.attachedSheet == nil
+            return window?.attachedSheet == nil && (!targetsScene || choice == .workbench)
+        }
+        if isSceneVisible, let action = item.action,
+           ![#selector(toggleLayout(_:)), #selector(toggleCatalog(_:)), #selector(toggleProcessing(_:)),
+             #selector(stopAssistant(_:)), Selector(("undo:")), Selector(("redo:"))].contains(action) {
+            if action == #selector(exportMap(_:)) { item.title = "Export…" }
+            item.state = .off
+            return false
         }
         if studio.mode == .proof, let action = item.action,
            ![ #selector(toggleLayout(_:)), #selector(toggleCatalog(_:)), #selector(toggleProcessing(_:)),
@@ -960,7 +999,11 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         }
         if item.action == #selector(exportPages(_:)) { return canExportPages }
         if item.action == #selector(exportMap(_:)) {
-            item.title = fileExportRoute == .map ? "Export Map…" : "Export Pages…"
+            item.title = switch fileExportRoute {
+            case .map: "Export Map…"
+            case .pages: "Export Pages…"
+            case .unavailable: "Export…"
+            }
             return canExportMapOrPages
         }
         if item.action == #selector(askAssistant(_:)) || item.action == #selector(showAssistant(_:)) {

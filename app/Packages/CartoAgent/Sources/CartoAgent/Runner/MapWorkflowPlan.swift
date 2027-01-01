@@ -27,12 +27,14 @@ public struct MapWorkflowPlan: Sendable, Equatable {
         case map, elevation = "elevation-surface", catalogProposal = "catalog-proposal"
         case page, frame = "map-frame", design = "reviewed-design", proof = "checked-proof"
         case pagePDF = "page-pdf", rasterMap = "raster-map", svgMap = "svg-map"
+        case measure = "confirmed-measure", mapForm = "map-form-review"
         case pagePNG = "page-png", pageSVG = "page-svg"
     }
 
     /// Only the native host supplies these IDs, from one document revision.
     public enum Binding: Sendable, Equatable {
         case layers([String])
+        case measure(MapForm.Recommendation)
         case elevation(layerID: String, sourceIDs: [String])
         case page(String)
         case frame(pageID: String, id: String)
@@ -40,6 +42,7 @@ public struct MapWorkflowPlan: Sendable, Equatable {
         var role: Role {
             switch self {
             case .layers: .map
+            case .measure: .measure
             case .elevation: .elevation
             case .page: .page
             case .frame: .frame
@@ -95,18 +98,31 @@ public struct MapWorkflowPlan: Sendable, Equatable {
         let title: String
         let operation: String?
         let review: Bool
+        let skillID: String?
 
-        init(_ inputs: [Role], _ title: String, _ operation: String? = nil, review: Bool = false) {
+        init(_ inputs: [Role], _ title: String, _ operation: String? = nil, review: Bool = false, skillID: String? = nil) {
             self.inputs = inputs
             self.title = title
             self.operation = operation
             self.review = review
+            self.skillID = skillID
         }
     }
 
     public init(origin: Origin, target: Role, request: MapBriefRequest,
                 bindings: [Binding], manifest: CapabilityManifest, scope: AgentCapabilityScope,
                 manual: Set<Role> = [], blockers: [Role: Stop] = [:]) {
+        if target == .mapForm {
+            let recommendation = bindings.compactMap { binding -> MapForm.Recommendation? in
+                guard case .measure(let confirmed) = binding else { return nil }
+                return confirmed
+            }.first
+            let rule = Rule([.measure], "Review \(recommendation?.choice.measure?.method ?? "map form")",
+                            "style.thematic.list", review: true, skillID: recommendation?.skillID)
+            self.init(origin: origin, target: target, bindings: bindings, manifest: manifest, scope: scope,
+                      manual: manual, blockers: blockers, rules: [.mapForm: rule])
+            return
+        }
         let pageOutput = [.pagePDF, .pagePNG, .pageSVG].contains(target)
         let intent = SkillDiscovery.intent(request.original)
         let omitRelief = ["no terrain", "without terrain", "without relief", "no relief", "without elevation"]
@@ -155,6 +171,12 @@ public struct MapWorkflowPlan: Sendable, Equatable {
             if let binding = bindings.first(where: { $0.role == role }) {
                 let title: String
                 switch binding {
+                case .measure(let recommendation):
+                    guard origin.revision == recommendation.source.revision,
+                          bindings.contains(.layers([recommendation.source.layerID])) else {
+                        throw .choice("Check the map again and confirm the measure on the current layer.")
+                    }
+                    title = recommendation.expression
                 case .layers(let ids):
                     guard !ids.isEmpty else { throw .missing(.map) }
                     title = "Reuse \(ids.count) map layer\(ids.count == 1 ? "" : "s")"
@@ -183,7 +205,9 @@ public struct MapWorkflowPlan: Sendable, Equatable {
                 guard manifest.row(id: id)?.isImplemented == true else { throw .unavailable(id) }
                 guard scope.allows(id) else { throw .outsideScope(id) }
             }
-            let skill = SkillCatalog.entries.first { $0.outputRoles.contains(role.rawValue) }
+            let skill = SkillCatalog.entries.first { entry in
+                rule.skillID.map { entry.id == $0 } ?? entry.outputRoles.contains(role.rawValue)
+            }
             let mode: Mode = manual.contains(role) ? .manual : (rule.review ? .review : .propose)
             ordered.append(Step(id: role, title: rule.title, inputs: rule.inputs, operationID: rule.operation,
                                 skill: skill?.identity, binding: nil, mode: mode))
@@ -203,6 +227,7 @@ extension MapBriefRequest {
     /// Explicit formats take precedence. Multiple formats need a human
     /// decision about which file to work on first.
     public var planTarget: MapWorkflowPlan.Role? {
+        if asksAboutForm { return .mapForm }
         let words = Set(medium.uppercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
         let formats = Format.allCases.filter { words.contains($0.rawValue) }
         guard formats.count == 1, let format = formats.first else { return nil }

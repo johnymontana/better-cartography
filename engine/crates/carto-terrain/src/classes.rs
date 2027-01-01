@@ -171,6 +171,7 @@ mod tests {
         let classifier = Classifier::new(&aspect).unwrap();
         for (value, expected) in [
             (359., 7),
+            (1., 7),
             (0., 7),
             (22.499, 7),
             (22.5, 0),
@@ -187,6 +188,9 @@ mod tests {
         let aspect = ClassSettings::aspect();
         let classifier = Classifier::new(&aspect).unwrap();
         for (east, north, expected) in [
+            // The two 3×3 grids descend at 359° and 1° clockwise from north.
+            (1_f32.to_radians().tan(), -1., 7),
+            (-1_f32.to_radians().tan(), -1., 7),
             (0., -1., 7),
             (-1., 0., 1),
             (0., 1., 3),
