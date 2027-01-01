@@ -75,6 +75,7 @@ mod art_text_style;
 mod art_text_style_tests;
 mod catalog;
 mod catalog_compare;
+mod catalog_natural_earth;
 mod catalog_proposal;
 mod changeset;
 mod color;
@@ -143,6 +144,7 @@ mod shared_tests;
 mod stac;
 mod style;
 mod terrain;
+mod terrain_scene;
 mod thematic;
 mod tile;
 mod view;
@@ -163,6 +165,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     changeset::HANDLERS,
     proposal::HANDLERS,
     terrain::HANDLERS,
+    terrain_scene::HANDLERS,
     style::HANDLERS,
     label::HANDLERS,
     data::HANDLERS,
@@ -182,6 +185,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     stac::HANDLERS,
     elevation::HANDLERS,
     catalog_compare::HANDLERS,
+    catalog_natural_earth::HANDLERS,
     catalog_proposal::HANDLERS,
     page::HANDLERS,
     art::HANDLERS,

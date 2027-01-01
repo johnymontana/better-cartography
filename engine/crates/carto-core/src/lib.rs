@@ -30,6 +30,7 @@ pub mod raster_preparation;
 pub mod raster_sampling;
 pub mod raster_source;
 pub mod raster_style;
+pub mod scene;
 pub mod schema;
 pub mod style;
 pub mod terrain;
@@ -46,6 +47,7 @@ pub use project::{
     Project, RasterSource, SCHEMA_VERSION, TileUrl, VectorSource, View,
 };
 pub use raster_style::{BandStyle, Levels, RampSpec, RasterStyle, Resampling};
+pub use scene::SceneId;
 pub use style::{
     Arrows, Color, Expr, FillSymbol, GradientShape, GradientSpec, HatchSymbol, LabelFont,
     LabelHalo, LabelObstacle, LabelShield, LabelSymbol, LineCap, LineJoin, MarkerPlacement,

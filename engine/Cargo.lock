@@ -566,6 +566,10 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "carto-core",
+ "chrono",
+ "flate2",
+ "icu_normalizer",
+ "icu_properties",
  "jsonschema",
  "ring",
  "schemars",
@@ -575,6 +579,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "uuid",
+ "zip",
 ]
 
 [[package]]
@@ -611,6 +616,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror 2.0.21",
  "unicode-segmentation",
@@ -635,6 +641,7 @@ dependencies = [
  "libc",
  "pkg-config",
  "png",
+ "prost",
  "quick-xml",
  "roxmltree 0.20.0",
  "ruzstd",

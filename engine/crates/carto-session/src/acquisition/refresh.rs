@@ -29,16 +29,11 @@
 //! a row without a key is *unkeyed*: neither is ever merged, the
 //! candidate's rows replace them.
 //!
-//! The engine keeps no per-feature edit history (data commands rewrite
-//! whole columns and the write journal is not saved) and no copy of the
-//! rows an add delivered, so a hand edit cannot be told from a provider
-//! update: `edits.detection` is `unknown` and every changed key is a
-//! candidate edit. Keep my edits (the default) keeps the live row's values
-//! of the mapped columns and geometry for every changed key, which also
-//! keeps the provider's update of those keys out; Take new values takes the
-//! candidate's. Label overrides are hand edits the engine does know: they
-//! are re-keyed old rowid → feature key → new rowid, and those whose key
-//! is gone, ambiguous or missing are reported lost.
+//! Newly acquired layers retain the selected provider rows. A refresh
+//! compares each field and geometry to this baseline. Local edits and
+//! independent upstream changes coexist. Every conflicting cell needs a
+//! reviewed decision. Older packages without a baseline disclose uncertain
+//! history and retain the explicit whole-row policy for their first refresh.
 //!
 //! A column the provider renamed is proposed as a rename when its values
 //! agree on at least 90 % of the matched features; applying renames the
@@ -71,7 +66,7 @@ use carto_catalog::{
     AcquisitionPlan, Area, CatalogError, DatasetDescriptor, FeatureKey, KEPT_INTERSECTING_AREA,
     NetworkDisclosure, PlanRequest, Release, SourceSnapshot, Stage,
 };
-use carto_core::command::SetLayerSource;
+use carto_core::command::{CommitControl, SetLayerSource};
 use carto_core::feature_override::{
     FeatureOverrideConflict, FeatureOverrideConflictReason, FeatureScope,
 };
@@ -89,6 +84,23 @@ use super::{
 };
 use crate::jobs::{JobRequest, JobSpec, JobTicket, Started};
 use crate::{JobHandle, JobId, PreparedVectorImport, Session, SessionError, VectorImportSnapshot};
+
+mod baseline;
+mod cells;
+mod inspection;
+pub use baseline::{RefreshHistory, RefreshRecord};
+pub use cells::{
+    RefreshAnalysis, RefreshApproval, RefreshConflict, RefreshFieldDelta, RefreshResolution,
+};
+pub use inspection::{RefreshDiff, RefreshGrid, RefreshInspection, RefreshVersion};
+
+pub(super) fn retain_baseline(
+    db: &Database,
+    table: &str,
+    snapshot: &SourceSnapshot,
+) -> Result<(), SessionError> {
+    baseline::capture(db, table, snapshot)
+}
 
 /// The preview's capability row and job operation id.
 pub const REFRESH_PREVIEW_OPERATION: &str = "catalog.refresh.preview";
@@ -112,9 +124,7 @@ const DROPPED_EVIDENCE: &str = "the new release has no such column: applying rem
                                     the layer under either edits policy, even a column you made; \
                                     Undo restores it";
 
-const EDITS_REASON: &str = "this build keeps no per-feature edit history and no copy of the \
-                            rows first delivered, so a hand edit cannot be told from a provider \
-                            update: every changed feature is listed";
+const EDITS_REASON: &str = "The original provider rows are unavailable for this layer. Local edit history is uncertain. Review the whole-row policy before applying.";
 
 /// What applying does with a changed feature.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,7 +177,7 @@ pub struct RefreshChange {
 /// What is known about hand edits.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RefreshEdits {
-    /// Always `unknown` in this build.
+    /// `three_way` for retained provider rows or `unknown` for a legacy package.
     pub detection: String,
     pub reason: String,
     /// The changed keys (at most fifty).
@@ -300,6 +310,7 @@ pub struct RefreshPreview {
     pub ambiguous: Vec<String>,
     pub changed: Vec<RefreshChange>,
     pub edits: RefreshEdits,
+    pub analysis: RefreshAnalysis,
     pub schema: RefreshSchema,
     pub references: Vec<RefreshReference>,
     pub label_overrides: RefreshLabelOverrides,
@@ -327,6 +338,8 @@ pub struct RefreshApplyRequest {
     /// Overrides of the proposed mapping; `None` keeps it.
     #[serde(default)]
     pub mapping: Option<Vec<RefreshMappingChoice>>,
+    #[serde(default)]
+    pub review: Option<RefreshApproval>,
 }
 
 /// A published refresh.
@@ -371,6 +384,7 @@ struct Live {
 pub struct RefreshSnapshot {
     job: JobHandle,
     cancel: Arc<AtomicBool>,
+    publication: Arc<CommitControl>,
     live: Live,
     plan: AcquisitionPlan,
     descriptor: DatasetDescriptor,
@@ -399,11 +413,15 @@ pub struct PreparedRefresh {
     /// Ended when the preview is staged.
     job: Option<JobHandle>,
     cancel: Arc<AtomicBool>,
+    publication: Arc<CommitControl>,
     prepared: PreparedVectorImport,
     preview: RefreshPreview,
     live: Live,
     /// The candidate's source record, before the refresh's notes.
     delivered: SourceSnapshot,
+    // Memory only, excluded from every report, journal, debug view and receipt.
+    grant: Option<String>,
+    descriptor: DatasetDescriptor,
     candidate_table: String,
     candidate_columns: Vec<carto_data::ColumnInfo>,
     /// Every changed key, not only the listed ones.
@@ -432,8 +450,7 @@ fn unavailable() -> SessionError {
     problem(
         "/layer_id",
         "unavailable",
-        "replacing a terrain or raster layer's source is M3.5 #318; this build refreshes vector \
-         snapshots only",
+        "Review saved footprints and pixel grids first. Add a new terrain or raster version separately to keep the original layer.",
     )
 }
 
@@ -446,6 +463,16 @@ fn stale() -> SessionError {
 }
 
 impl Session {
+    /// Inspect the retained table generation without contacting a provider.
+    pub fn refresh_history(&self, layer_id: &str) -> Result<Option<RefreshHistory>, SessionError> {
+        let live = self.refresh_live(layer_id)?;
+        baseline::history(
+            self.db.as_ref().ok_or(SessionError::NoDatabase)?,
+            &live.table,
+            &live.snapshot,
+        )
+    }
+
     /// The live layer `layer_id` and its source record, refused as the
     /// contract says: `no_source`, `unavailable` (terrain or raster),
     /// `no_feature_key`.
@@ -531,6 +558,42 @@ impl Session {
         })
     }
 
+    /// A reused column name does not imply the same identity domain.
+    /// Connected feature services bind the endpoint and collection in scope.
+    fn refresh_identity_issue(
+        old: &SourceSnapshot,
+        current: &DatasetDescriptor,
+    ) -> Option<(&'static str, &'static str)> {
+        if old.provider_id != current.provider_id
+            || old
+                .feature_key
+                .as_ref()
+                .zip(current.feature_key.as_ref())
+                .is_none_or(|(a, b)| a.column != b.column || a.scope != b.scope)
+        {
+            return Some((
+                "key_changed",
+                "The provider or feature key scope changed. Review the new source separately.",
+            ));
+        }
+        if let Some(edition) = &current.natural_earth
+            && (old.release.id != current.release.id
+                || old
+                    .delivered_detail
+                    .as_ref()
+                    .is_some_and(|detail| detail != &edition.detail())
+                || old.resolved_assets.len() != 1
+                || current.pinned_assets.len() != 1
+                || old.resolved_assets[0].sha256 != current.pinned_assets[0].sha256)
+        {
+            return Some((
+                "conflict",
+                "The pinned Natural Earth edition, scale or viewpoint has changed. Compare scales and review a new layer before replacing it.",
+            ));
+        }
+        None
+    }
+
     /// Check layer `layer_id` can be refreshed, plan its request again and
     /// register the preview job; see the module documentation. A retried
     /// idempotency key returns the recorded job.
@@ -555,8 +618,44 @@ impl Session {
         }
         let live = self.refresh_live(layer_id)?;
         let old = &live.snapshot;
+        // The original observation choices are review text, not a typed
+        // request to replay. NWI image object IDs may change across edits.
+        // Neither permits a safe automatic match.
+        if old.dataset_id == carto_catalog::water::READINGS {
+            return Err(problem(
+                "/layer_id",
+                "unsupported",
+                "Choose stations, measurement and dates again in USGS Water Data and add a separate observation layer.",
+            ));
+        }
+        if old.dataset_id == carto_catalog::water::IMAGERY {
+            return Err(problem(
+                "/layer_id",
+                "no_feature_key",
+                "Image date object IDs may change. Add the latest NWI image dates as a separate layer.",
+            ));
+        }
         let mut area = old.requested_area.clone();
         area.frozen_at_revision = self.revision();
+        // On a different Overture edition retain only the selected columns
+        // still offered. The preview reports dropped columns and held edits
+        // before Apply. Never substitute a broader projection or new fields.
+        let service_options = old.overture.as_ref().map(|subset| {
+            let mut options = subset.options.clone();
+            if let Some(next) = self.catalog().describe(&old.dataset_id)
+                && next.release.id != old.release.id
+            {
+                options
+                    .fields
+                    .retain(|field| next.columns.iter().any(|c| &c.name == field));
+            }
+            carto_catalog::ServiceOptions {
+                water: None,
+                survey: None,
+                imagery: None,
+                overture: Some(options),
+            }
+        });
         let plan_request = PlanRequest {
             dataset_id: old.dataset_id.clone(),
             area: area.kind.clone(),
@@ -577,10 +676,10 @@ impl Session {
             // The profile the add used, by reference: never a broader one.
             credential: old.credential.clone(),
             zoom: None,
-            service_options: None,
+            service_options,
             ogc_imagery: None,
         };
-        let plan = self
+        let mut plan = self
             .catalog()
             .plan(&plan_request, area.clone())
             .map_err(|e| match e {
@@ -591,7 +690,22 @@ impl Session {
                 ),
                 CatalogError::InvalidRequest(message) => problem("/layer_id", "range", message),
             })?;
+        if let Some(next) = self.catalog().describe(&old.dataset_id) {
+            carto_catalog::boundary::review_refresh(old, next)
+                .map_err(|reason| problem("/layer_id", "conflict", reason))?;
+        }
+        self.review_water(&mut plan)?;
         let (descriptor, runner) = self.check_plan_for_area(&plan, Some(&area))?;
+        if old.provider_id == "arcgis" && descriptor.feature_key.as_ref() != Some(&live.key) {
+            return Err(problem(
+                "/layer_id",
+                "missing_target",
+                "ArcGIS item, owner, endpoint, selected columns or global ID changed. Inspect and add a separate copy.",
+            ));
+        }
+        if let Some((code, reason)) = Self::refresh_identity_issue(old, &descriptor) {
+            return Err(problem("/layer_id", code, reason));
+        }
         let Runner::Vector(runner) = runner else {
             return Err(unavailable());
         };
@@ -599,9 +713,16 @@ impl Session {
         let vector = self.snapshot_vector_import(Path::new("refresh"), Some(&live.name))?;
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
+        // The one-step command can still be cancelled during comparison
+        // and merge, until the final database and history publication.
+        let publication = self.agent_document_control().native_commit_control()?;
+        let stop = publication.clone();
         let mut spec = JobSpec::import(REFRESH_PREVIEW_OPERATION, request)
             .labelled(format!("Refreshing {}", live.name))
-            .on_cancel(move || flag.store(true, Ordering::Release));
+            .on_cancel(move || {
+                stop.stop();
+                flag.store(true, Ordering::Release);
+            });
         if inline {
             spec = spec.run_inline();
         }
@@ -609,9 +730,11 @@ impl Session {
             JobTicket::New(handle) => handle,
             JobTicket::Existing(record) => return Ok(Started::Existing(record)),
         };
+        self.latest_refresh_job.replace(Some(job.id().clone()));
         Ok(Started::New(RefreshSnapshot {
             job,
             cancel,
+            publication,
             live,
             plan,
             descriptor,
@@ -652,7 +775,7 @@ impl Session {
     ///
     /// [`stage_refresh`]: Self::stage_refresh
     /// [`run_refresh`]: Self::run_refresh
-    fn stage_unfinished(
+    pub(super) fn stage_unfinished(
         &mut self,
         mut prepared: PreparedRefresh,
     ) -> Result<(JobHandle, RefreshPreview), SessionError> {
@@ -663,17 +786,32 @@ impl Session {
         };
         let checked = if prepared.cancel.load(Ordering::Acquire) || job.cancel_requested() {
             Err(SessionError::Cancelled)
+        } else if self.latest_refresh_job.borrow().as_ref() != Some(job.id()) {
+            Err(problem(
+                "/layer_id",
+                "stale_preview",
+                "A newer refresh was started. Review its comparison instead.",
+            ))
         } else if !self.refresh_basis_holds(&prepared) {
             Err(stale())
         } else {
-            Ok(())
+            self.check_refresh_grant(&prepared)
         };
         if let Err(error) = checked {
             drop(prepared);
             return job.finish(Err(error), Vec::new(), None);
         }
         let preview = prepared.preview.clone();
-        self.staged_refresh = Some(Box::new(prepared));
+        let publication = prepared.publication.clone();
+        let next = Box::new(prepared);
+        let previous = {
+            let Ok(_permit) = publication.admit() else {
+                drop(next);
+                return job.finish(Err(SessionError::Cancelled), Vec::new(), None);
+            };
+            self.staged_refresh.replace(next)
+        };
+        drop(previous);
         Ok((job, preview))
     }
 
@@ -698,6 +836,25 @@ impl Session {
             && prepared.basis.instance == self.terrain_instance()
             && prepared.prepared.basis_matches(self)
             && prepared.preview.revision == self.revision()
+            && self.catalog().describe(&prepared.preview.dataset_id) == Some(&prepared.descriptor)
+    }
+
+    // Check the grant only at host-authorized boundaries. An offline
+    // inspection of a comparison must never resolve a saved credential.
+    fn check_refresh_grant(&self, prepared: &PreparedRefresh) -> Result<(), SessionError> {
+        let current = self.credential_for(&prepared.delivered.credential, &prepared.descriptor)?;
+        if current
+            .as_ref()
+            .map(|key| super::checkpoint::digest(key.expose()))
+            != prepared.grant
+        {
+            return Err(problem(
+                "/credential",
+                "stale",
+                "The connection changed. Review the source and compare versions again.",
+            ));
+        }
+        Ok(())
     }
 
     /// The staged preview, if any.
@@ -751,6 +908,10 @@ impl Session {
             self.staged_refresh = None;
             return Err(stale());
         }
+        if let Err(error) = self.check_refresh_grant(staged) {
+            self.staged_refresh = None;
+            return Err(error);
+        }
         let mapping = resolve_mapping(staged, request.mapping.as_deref())?;
         let blockers = blockers_for(staged, &mapping);
         if let Some(blocker) = blockers.first() {
@@ -761,10 +922,32 @@ impl Session {
             };
             return Err(problem(path, &blocker.code, blocker.reason.clone()));
         }
+        if let Some(blocker) = staged
+            .preview
+            .blockers
+            .iter()
+            .find(|b| b.code != "missing_columns")
+        {
+            return Err(problem("/layer_id", &blocker.code, blocker.reason.clone()));
+        }
+        if staged.preview.analysis.has_baseline
+            && mapping
+                .iter()
+                .zip(&staged.preview.schema.mapping)
+                .any(|(a, b)| a.to != b.to)
+        {
+            return Err(problem(
+                "/mapping",
+                "stale_preview",
+                "Mapping changes require a fresh comparison. Do not apply decisions to unreviewed fields.",
+            ));
+        }
+        staged.preview.analysis.validate(request.review.as_ref())?;
         let Some(staged) = self.staged_refresh.take() else {
             return Err(SessionError::Other("the staged refresh went away".into()));
         };
-        self.publish_refresh(*staged, &mapping, request.edits)
+        let decisions = request.review.map(|r| r.decisions).unwrap_or_default();
+        self.publish_refresh(*staged, &mapping, request.edits, decisions)
     }
 
     fn publish_refresh(
@@ -772,14 +955,18 @@ impl Session {
         staged: PreparedRefresh,
         mapping: &[RefreshColumnMapping],
         edits: EditPolicy,
+        decisions: Vec<RefreshResolution>,
     ) -> Result<RefreshOutcome, SessionError> {
         let PreparedRefresh {
             job: _,
             cancel: _,
+            publication: gate,
             prepared,
             preview,
             live,
             delivered,
+            descriptor: _,
+            grant: _,
             candidate_table,
             candidate_columns,
             changed_keys,
@@ -794,6 +981,11 @@ impl Session {
             &candidate_columns,
             mapping,
             edits,
+            &delivered,
+            preview
+                .analysis
+                .has_baseline
+                .then_some(decisions.as_slice()),
         )?;
         let (overrides, label_overrides) = remap_overrides(db, &live, &candidate_table)?;
         let feature_overrides = carry_overrides(
@@ -803,19 +995,44 @@ impl Session {
             &live.geometry_column,
             &live.crs,
         )?;
-        let kept = match edits {
-            EditPolicy::KeepMine => changed_keys,
-            EditPolicy::TakeTheirs => Vec::new(),
+        let kept = if preview.analysis.has_baseline {
+            cells::kept_keys(db, &live, &candidate_table, &delivered, mapping)?
+        } else if edits == EditPolicy::KeepMine {
+            changed_keys
+        } else {
+            Vec::new()
         };
+        baseline::record(
+            db,
+            &RefreshHistory {
+                records: baseline::records(db, &live, &candidate_table, &preview, &overrides)?,
+                previous_table: live.table.clone(),
+                current_table: candidate_table.clone(),
+                previous_release: live.snapshot.release.clone(),
+                current_release: delivered.release.clone(),
+                previous_area: live.snapshot.delivered_area,
+                current_area: delivered.delivered_area,
+                previous_detail: live.snapshot.delivered_detail.clone(),
+                current_detail: delivered.delivered_detail.clone(),
+                revision: preview.revision,
+                counts: preview.counts.clone(),
+                review_id: preview.analysis.review_id.clone(),
+                decisions,
+                label_overrides: label_overrides.clone(),
+            },
+            &delivered,
+        )?;
         let mut snapshot = delivered;
         snapshot.transformations.push(format!(
             "refreshed from release {} (plan {})",
             live.snapshot.release.id, live.snapshot.plan_id
         ));
         if !kept.is_empty() {
-            snapshot
-                .transformations
-                .push(format!("kept your values for {} features", kept.len()));
+            snapshot.transformations.push(format!(
+                "kept your values for {} feature{}",
+                kept.len(),
+                if kept.len() == 1 { "" } else { "s" }
+            ));
         }
         for m in mapping.iter().filter(|m| m.kind == "renamed") {
             if let Some(to) = &m.to {
@@ -842,10 +1059,11 @@ impl Session {
         let mut link = self.data.publication_slot();
         let slot = &mut self.db;
         let revision = &mut self.data_revision;
-        let publication = self.history.transaction_for_with_publication(
+        let publication = self.history.transaction_for_with_job_publication(
             &mut self.project,
             label,
             None,
+            Some(&gate),
             |history, project| {
                 history.execute(project, Box::new(command))?;
                 Ok::<_, SessionError>(())
@@ -947,6 +1165,7 @@ impl RefreshSnapshot {
         let RefreshSnapshot {
             job,
             cancel,
+            publication,
             live,
             plan,
             descriptor,
@@ -983,6 +1202,8 @@ impl RefreshSnapshot {
             cancel: &cancel,
             staging: staging.path(),
             limits: &options.limits,
+            #[cfg(test)]
+            natural_earth_cache: options.natural_earth_cache.as_deref(),
             sleeper: options
                 .sleeper
                 .as_deref()
@@ -991,6 +1212,7 @@ impl RefreshSnapshot {
             stage: Stage::ResolveRelease,
             reached: Vec::new(),
             credential: credential.as_ref(),
+            aws: None,
             credential_host: &descriptor.network.destination_host,
             progress_offset: 0,
             progress_total: None,
@@ -1005,7 +1227,7 @@ impl RefreshSnapshot {
             if !job.progress(REFRESH_COMPARE_STAGE, 0, None) || cx.cancelled() {
                 return Err(SessionError::Cancelled);
             }
-            let comparison = compare(&prepared, &live)?;
+            let comparison = compare(&prepared, &live, descriptor.boundary.as_ref())?;
             if cx.cancelled() {
                 return Err(SessionError::Cancelled);
             }
@@ -1020,11 +1242,24 @@ impl RefreshSnapshot {
             }
         };
         let old = &live.snapshot;
-        let blockers = blockers_for_parts(
+        let mut blockers = blockers_for_parts(
             &comparison.schema,
             &comparison.references,
             &comparison.candidate_geometry,
         );
+        let (analysis, local_keys) = match cells::analyze(
+            prepared.candidate(),
+            &live,
+            &delivered,
+            &comparison,
+            basis.document_id,
+            revision,
+            &mut blockers,
+        ) {
+            Ok(result) if !cancel.load(Ordering::Acquire) => result,
+            Ok(_) => return job.finish(Err(SessionError::Cancelled), Vec::new(), None),
+            Err(error) => return job.finish(Err(error), Vec::new(), None),
+        };
         let preview = RefreshPreview {
             refresh_id: uuid::Uuid::new_v4().to_string(),
             job_id: job.id().to_string(),
@@ -1046,12 +1281,22 @@ impl RefreshSnapshot {
             added: comparison.added,
             removed: comparison.removed,
             ambiguous: comparison.ambiguous,
-            edits: RefreshEdits {
-                detection: "unknown".into(),
-                reason: EDITS_REASON.into(),
-                candidates: comparison.changed.iter().map(|c| c.key.clone()).collect(),
-                default: EditPolicy::KeepMine,
+            edits: if analysis.has_baseline {
+                RefreshEdits {
+                    detection: "three_way".into(),
+                    reason: "Compare each field with the original provider value. Keep independent local and provider changes. Resolve conflicts individually.".into(),
+                    candidates:local_keys,
+                    default: EditPolicy::KeepMine,
+                }
+            } else {
+                RefreshEdits {
+                    detection: "unknown".into(),
+                    reason: EDITS_REASON.into(),
+                    candidates: comparison.changed.iter().map(|c| c.key.clone()).collect(),
+                    default: EditPolicy::KeepMine,
+                }
             },
+            analysis,
             changed: comparison.changed,
             schema: comparison.schema,
             references: comparison.references,
@@ -1063,6 +1308,7 @@ impl RefreshSnapshot {
         Ok(PreparedRefresh {
             job: Some(job),
             cancel,
+            publication,
             candidate_table: comparison.candidate_table,
             candidate_columns: comparison.candidate_columns,
             changed_keys: comparison.changed_keys,
@@ -1070,6 +1316,10 @@ impl RefreshSnapshot {
             preview,
             live,
             delivered,
+            grant: credential
+                .as_ref()
+                .map(|key| super::checkpoint::digest(key.expose())),
+            descriptor,
             basis,
             _staging: staging,
         })
@@ -1110,11 +1360,12 @@ fn u64_of(v: &serde_json::Value) -> u64 {
         .unwrap_or(0)
 }
 
-/// `table`'s rows whose key occurs once, with the key as `__key`.
+/// Select rows whose key occurs once. Use the reserved namespace so a provider
+/// field such as `__key` cannot be shadowed by the normalized join key.
 fn unique_rows(table: &str, key: &str) -> String {
     let k = format!("CAST({} AS VARCHAR)", quote_ident(key));
     format!(
-        "SELECT {k} AS __key, * FROM {} WHERE {k} IS NOT NULL QUALIFY count(*) OVER (PARTITION \
+        "SELECT {k} AS __carto_refresh_key, * FROM {} WHERE {k} IS NOT NULL QUALIFY count(*) OVER (PARTITION \
          BY {k}) = 1",
         quote_ident(table)
     )
@@ -1130,7 +1381,11 @@ fn with_unique(live: &str, candidate: &str, key: &str) -> String {
 
 /// The diff of the candidate table against the live one, both in the
 /// candidate's private database.
-fn compare(prepared: &PreparedVectorImport, live: &Live) -> Result<Comparison, SessionError> {
+fn compare(
+    prepared: &PreparedVectorImport,
+    live: &Live,
+    boundary: Option<&carto_catalog::boundary::BoundaryEdition>,
+) -> Result<Comparison, SessionError> {
     let db = prepared.candidate();
     let (candidate_table, candidate_geometry) = prepared
         .table()
@@ -1148,11 +1403,60 @@ fn compare(prepared: &PreparedVectorImport, live: &Live) -> Result<Comparison, S
     let k = quote_ident(key);
     let live_columns = db.describe(l)?;
     let candidate_columns = db.describe(c)?;
+    // DuckDB resolves an explicit rowid column before its physical row ID.
+    // Repeated user values could collapse unrelated label overrides.
+    if live_columns
+        .iter()
+        .chain(&candidate_columns)
+        .any(|col| col.name.eq_ignore_ascii_case("rowid"))
+    {
+        return Err(problem(
+            "/layer_id",
+            "conflict",
+            "A rowid field hides the physical row IDs used for refresh. Keep the original layer and import the new version separately.",
+        ));
+    }
     if !candidate_columns.iter().any(|col| col.name == key) {
         return Err(super::AcquisitionFailure::Verify {
             reason: format!("the delivered data has no {key} column, its feature key"),
         }
         .into());
+    }
+    if let Some(b) = boundary {
+        // Compare complete identity tuples including duplicate multiplicity.
+        // Labels, original names and styling attributes never identify a unit.
+        let mut fields = vec![b.identity.as_str(), b.parent.as_str()];
+        if b.viewpoint == carto_catalog::boundary::BoundaryViewpoint::Census {
+            fields.push("shapeType");
+        }
+        let conflict = || {
+            problem(
+                "/layer_id",
+                "conflict",
+                "Boundary IDs or hierarchy changed. Keep the original and compare a new layer.",
+            )
+        };
+        if fields.iter().any(|f| {
+            !live_columns.iter().any(|col| col.name == *f)
+                || !candidate_columns.iter().any(|col| col.name == *f)
+        }) {
+            return Err(conflict());
+        }
+        let columns = fields
+            .into_iter()
+            .map(quote_ident)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let a = format!("SELECT {columns} FROM {}", quote_ident(l));
+        let b = format!("SELECT {columns} FROM {}", quote_ident(c));
+        if !rows(
+            db,
+            &format!("({a} EXCEPT ALL {b}) UNION ALL ({b} EXCEPT ALL {a}) LIMIT 1"),
+        )?
+        .is_empty()
+        {
+            return Err(conflict());
+        }
     }
     // Totals and unkeyed rows.
     let totals = rows(
@@ -1174,28 +1478,51 @@ fn compare(prepared: &PreparedVectorImport, live: &Live) -> Result<Comparison, S
             quote_ident(t)
         )
     };
+    // Summarise in DuckDB. A million unchanged identities must not
+    // become a million Rust JSON objects plus a second set of strings.
     let multiplicity = rows(
         db,
         &format!(
-            "WITH l AS ({}), c AS ({}) SELECT coalesce(l.key, c.key) AS key, coalesce(l.n, 0) AS \
-             ln, coalesce(c.n, 0) AS cn FROM l FULL OUTER JOIN c ON l.key = c.key ORDER BY 1",
+            "WITH l AS ({}), c AS ({}), classified AS (
+          SELECT coalesce(l.key,c.key) AS key,
+            CASE WHEN l.n=1 AND c.n=1 THEN 'matched'
+                 WHEN l.n IS NULL AND c.n=1 THEN 'added'
+                 WHEN c.n IS NULL AND l.n=1 THEN 'removed'
+                 ELSE 'ambiguous' END AS status
+          FROM l FULL OUTER JOIN c ON l.key=c.key)
+        SELECT key,status,count(*) OVER (PARTITION BY status) AS n FROM classified
+        QUALIFY row_number() OVER (PARTITION BY status ORDER BY key) <= {LISTED}
+        ORDER BY key",
             keyed(l),
             keyed(c)
         ),
     )?;
+    let mut counts = RefreshCounts {
+        live_total: u64_of(&totals["lt"]),
+        candidate_total: u64_of(&totals["ct"]),
+        unkeyed_live: u64_of(&totals["ln"]),
+        unkeyed_candidate: u64_of(&totals["cn"]),
+        ..RefreshCounts::default()
+    };
     let (mut added, mut removed, mut ambiguous) = (Vec::new(), Vec::new(), Vec::new());
     let mut matched = 0u64;
-    let mut unique_both: BTreeSet<String> = BTreeSet::new();
     for row in &multiplicity {
         let key = row["key"].as_str().unwrap_or_default().to_string();
-        match (u64_of(&row["ln"]), u64_of(&row["cn"])) {
-            (1, 1) => {
-                matched += 1;
-                unique_both.insert(key);
+        let n = u64_of(&row["n"]);
+        match row["status"].as_str() {
+            Some("matched") => matched = n,
+            Some("added") => {
+                counts.added = n;
+                added.push(key);
             }
-            (0, 1) => added.push(key),
-            (1, 0) => removed.push(key),
-            _ => ambiguous.push(key),
+            Some("removed") => {
+                counts.removed = n;
+                removed.push(key);
+            }
+            _ => {
+                counts.ambiguous = n;
+                ambiguous.push(key);
+            }
         }
     }
     // Schema: the mapping of each live column to the candidate.
@@ -1236,7 +1563,18 @@ fn compare(prepared: &PreparedVectorImport, live: &Live) -> Result<Comparison, S
         .cloned()
         .collect();
     let with = with_unique(l, c, key);
+    let original = baseline::base(l, &live.snapshot);
+    let baseline_columns = if baseline::present(db, &original)? {
+        db.describe(&original)?
+    } else {
+        Vec::new()
+    };
     for col in gone {
+        let with = if baseline_columns.iter().any(|b| b.name == col.name) {
+            with_unique(&original, c, key)
+        } else {
+            with.clone()
+        };
         let mut best: Option<(usize, u64, u64)> = None;
         for (i, candidate) in new_columns.iter().enumerate() {
             if candidate.data_type != col.data_type {
@@ -1247,7 +1585,7 @@ fn compare(prepared: &PreparedVectorImport, live: &Live) -> Result<Comparison, S
                 &format!(
                     "{with} SELECT count(*) AS n, count(*) FILTER (WHERE CAST(lu.{a} AS VARCHAR) \
                      IS NOT DISTINCT FROM CAST(cu.{b} AS VARCHAR)) AS same FROM lu JOIN cu ON \
-                     lu.__key = cu.__key",
+                     lu.__carto_refresh_key = cu.__carto_refresh_key",
                     a = quote_ident(&col.name),
                     b = quote_ident(&candidate.name)
                 ),
@@ -1305,7 +1643,7 @@ fn compare(prepared: &PreparedVectorImport, live: &Live) -> Result<Comparison, S
         .iter()
         .filter(|m| m.to.is_some() && m.from != key)
         .collect();
-    let mut select = vec!["lu.__key AS key".to_string()];
+    let mut select = vec!["lu.__carto_refresh_key AS key".to_string()];
     select.push(if geometry_comparable {
         format!(
             "(ST_AsWKB(lu.{g}) IS DISTINCT FROM ST_AsWKB(cu.{g})) AS g",
@@ -1321,23 +1659,33 @@ fn compare(prepared: &PreparedVectorImport, live: &Live) -> Result<Comparison, S
             b = quote_ident(m.to.as_deref().unwrap_or_default())
         ));
     }
+    // Only the legacy row policy needs all changed IDs on apply.
+    let limit = if baseline_columns.is_empty() {
+        String::new()
+    } else {
+        format!("LIMIT {LISTED}")
+    };
+    let columns = (0..compared.len())
+        .map(|i| format!("a{i}"))
+        .chain(std::iter::once("false".into()))
+        .collect::<Vec<_>>()
+        .join(" OR ");
     let diffs = rows(
         db,
         &format!(
-            "{with} SELECT {} FROM lu JOIN cu ON lu.__key = cu.__key ORDER BY 1",
+            "{with}, delta AS (SELECT {} FROM lu JOIN cu ON lu.__carto_refresh_key=cu.__carto_refresh_key)
+         SELECT *,count(*) OVER () AS changed_rows,
+            count(*) FILTER (WHERE g) OVER () AS changed_shapes,
+            count(*) FILTER (WHERE {columns}) OVER () AS changed_cells
+         FROM delta WHERE g OR {columns} ORDER BY key {limit}",
             select.join(", ")
         ),
     )?;
-    let mut counts = RefreshCounts {
-        live_total: u64_of(&totals["lt"]),
-        candidate_total: u64_of(&totals["ct"]),
-        unkeyed_live: u64_of(&totals["ln"]),
-        unkeyed_candidate: u64_of(&totals["cn"]),
-        added: added.len() as u64,
-        removed: removed.len() as u64,
-        ambiguous: ambiguous.len() as u64,
-        ..RefreshCounts::default()
-    };
+    if let Some(stats) = diffs.first() {
+        counts.changed = u64_of(&stats["changed_rows"]);
+        counts.changed_geometry = u64_of(&stats["changed_shapes"]);
+        counts.changed_attributes = u64_of(&stats["changed_cells"]);
+    }
     let mut changed_keys = Vec::new();
     let mut differing: Vec<(String, bool, Vec<usize>)> = Vec::new();
     for row in &diffs {
@@ -1349,9 +1697,6 @@ fn compare(prepared: &PreparedVectorImport, live: &Live) -> Result<Comparison, S
             continue;
         }
         let key = row["key"].as_str().unwrap_or_default().to_string();
-        counts.changed += 1;
-        counts.changed_geometry += u64::from(geometry);
-        counts.changed_attributes += u64::from(!columns.is_empty());
         if differing.len() < LISTED {
             differing.push((key.clone(), geometry, columns));
         }
@@ -1361,19 +1706,22 @@ fn compare(prepared: &PreparedVectorImport, live: &Live) -> Result<Comparison, S
     // The listed changes' values.
     let mut changed = Vec::new();
     if !differing.is_empty() {
-        let mut select = vec!["lu.__key AS key".to_string()];
+        let mut select = vec!["lu.__carto_refresh_key AS key".to_string()];
         for (i, m) in compared.iter().enumerate() {
             select.push(format!(
-                "lu.{a} AS l{i}, cu.{b} AS c{i}",
-                a = quote_ident(&m.from),
-                b = quote_ident(m.to.as_deref().unwrap_or_default())
+                "{} AS l{i}, {} AS c{i}",
+                cells::preview_value(&format!("lu.{}", quote_ident(&m.from))),
+                cells::preview_value(&format!(
+                    "cu.{}",
+                    quote_ident(m.to.as_deref().unwrap_or_default())
+                ))
             ));
         }
         let keys: Vec<String> = differing.iter().map(|(k, ..)| literal(k)).collect();
         let values = rows(
             db,
             &format!(
-                "{with} SELECT {} FROM lu JOIN cu ON lu.__key = cu.__key WHERE lu.__key IN ({})",
+                "{with} SELECT {} FROM lu JOIN cu ON lu.__carto_refresh_key = cu.__carto_refresh_key WHERE lu.__carto_refresh_key IN ({})",
                 select.join(", "),
                 keys.join(", ")
             ),
@@ -1401,7 +1749,7 @@ fn compare(prepared: &PreparedVectorImport, live: &Live) -> Result<Comparison, S
         }
     }
     let references = references(&live.style, &schema.mapping);
-    let label_overrides = lost_overrides(db, live, &unique_both)?;
+    let (_, label_overrides) = remap_overrides(db, live, c)?;
     let overrides = carry_overrides(db, live, c, &candidate_geometry, &candidate_crs)?;
     added.truncate(LISTED);
     removed.truncate(LISTED);
@@ -1622,6 +1970,7 @@ fn resolve_mapping(
 /// every uniquely matched key. One transaction; never `CREATE TABLE AS`,
 /// so rowids stay. The table's indexes are dropped first and made again
 /// after, so an update keeps each row in place.
+#[allow(clippy::too_many_arguments)]
 fn merge(
     db: &Database,
     live: &Live,
@@ -1629,8 +1978,11 @@ fn merge(
     candidate_columns: &[carto_data::ColumnInfo],
     mapping: &[RefreshColumnMapping],
     edits: EditPolicy,
+    incoming: &SourceSnapshot,
+    reviewed: Option<&[RefreshResolution]>,
 ) -> Result<(), SessionError> {
     let t = quote_ident(table);
+    let baseline = quote_ident(&baseline::base(table, incoming));
     let indexes = rows(
         db,
         &format!(
@@ -1649,13 +2001,15 @@ fn merge(
     for m in mapping.iter().filter(|m| m.kind == "renamed") {
         if let Some(to) = &m.to {
             sql.push_str(&format!(
-                "ALTER TABLE {t} RENAME COLUMN {} TO {};\n",
-                quote_ident(to),
-                quote_ident(&m.from)
+                "ALTER TABLE {t} RENAME COLUMN {a} TO {b};\nALTER TABLE {baseline} RENAME COLUMN {a} TO {b};\n",
+                a=quote_ident(to),
+                b=quote_ident(&m.from)
             ));
         }
     }
-    if edits == EditPolicy::KeepMine {
+    if let Some(decisions) = reviewed {
+        sql.push_str(&cells::merge_sql(live, table, mapping, decisions));
+    } else if edits == EditPolicy::KeepMine {
         let key = &live.key.column;
         let k = format!("CAST({} AS VARCHAR)", quote_ident(key));
         let g = quote_ident(&live.geometry_column);
@@ -1679,7 +2033,7 @@ fn merge(
             });
         }
         sql.push_str(&format!(
-            "UPDATE {t} SET {} FROM ({}) AS l WHERE CAST({t}.{kq} AS VARCHAR) = l.__key AND \
+            "UPDATE {t} SET {} FROM ({}) AS l WHERE CAST({t}.{kq} AS VARCHAR) = l.__carto_refresh_key AND \
              CAST({t}.{kq} AS VARCHAR) IN (SELECT {k} FROM {t} WHERE {kq} IS NOT NULL GROUP BY 1 \
              HAVING count(*) = 1);\n",
             sets.join(", "),
@@ -1733,24 +2087,6 @@ fn lost_name(id: i64, key: Option<&Option<String>>) -> String {
         Some(Some(key)) => key.clone(),
         _ => format!("rowid {id}"),
     }
-}
-
-/// How many overrides a refresh keeps and which it loses: an override is
-/// kept when its row's key occurs once on both sides.
-fn lost_overrides(
-    db: &Database,
-    live: &Live,
-    unique_both: &BTreeSet<String>,
-) -> Result<RefreshLabelOverrides, SessionError> {
-    let keys = override_keys(db, live)?;
-    let mut report = RefreshLabelOverrides::default();
-    for id in live.label_overrides.keys() {
-        match keys.get(id) {
-            Some(Some(key)) if unique_both.contains(key) => report.kept += 1,
-            other => report.lost.push(lost_name(*id, other)),
-        }
-    }
-    Ok(report)
 }
 
 /// The layer's overrides re-keyed to the merged table's rowids, and the

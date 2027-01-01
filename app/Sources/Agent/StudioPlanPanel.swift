@@ -4,9 +4,14 @@ import SwiftUI
 
 /// A short summary of evidence, never a separate progress counter.
 extension AgentMapBrief {
-    func nextStep(at revision: Int) -> String {
+    func nextStep(at revision: Int, selection: Set<String> = []) -> String {
         guard context.revision == UInt64(clamping: revision) else { return "Map changed · Check sources again" }
         if let question { return question }
+        // The Ask bar remains visible when the brief’s change observers are unmounted.
+        if request.asksAboutForm {
+            guard let form else { return "Confirm the measure and fields" }
+            guard selection == [form.source.layerID] else { return "Selection changed · Check Map Again" }
+        }
         guard let plan else { return "Choose the first output" }
         if let step = plan.steps.first(where: { $0.binding == nil }) {
             if step.id == .catalogProposal, step.mode == .manual { return "Fetch declined · Supply elevation manually" }

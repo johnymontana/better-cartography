@@ -45,8 +45,8 @@ extension MapWindowController {
         if layersContext?.hasPendingFields == true { refuse("Layers"); return }
         if inspector?.hasPendingEdits == true { refuse("inspector"); return }
         if isProcessingVisible, !leaveProcessing() { return }
-        if isCatalogVisible { showMap() }
-        guard !isCatalogVisible else { return }
+        if isCatalogVisible || isSceneVisible { showMap() }
+        guard !isCatalogVisible, !isSceneVisible else { return }
         clearRefusal()
         preparePanelFocusMove()
         layoutWorkspace.activate()

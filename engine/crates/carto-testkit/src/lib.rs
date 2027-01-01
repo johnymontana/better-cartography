@@ -137,6 +137,22 @@ fn remove_stale(diff_dir: &Path, name: &str, suffixes: &[&str]) {
     }
 }
 
+/// Fixtures that change project.json outside the engine simulate an older
+/// writer. Keep the manifest but drop its now-obsolete consistency stamp.
+pub fn unstamp_fixture(package: &Path) {
+    let path = package.join("manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert!(
+        manifest
+            .as_object_mut()
+            .unwrap()
+            .remove("consistency")
+            .is_some()
+    );
+    fs::write(path, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [
+      {
+        "tool": "read_skill",
+        "arguments": {
+          "id": "map-color"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "document_data",
+          "reason": "layer.tree.list"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "layer_tree_list",
+        "arguments": {}
+      }
+    ],
+    [
+      {
+        "tool": "switch_phase",
+        "arguments": {
+          "phase": "style_labels",
+          "reason": "style.thematic.get"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "style_thematic_get",
+        "arguments": {
+          "layer_id": "$layer:Districts"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "ask_user",
+        "arguments": {
+          "question": "Which palette should this vacancy layer use?",
+          "options": [
+            "Tidewater",
+            "Cividis"
+          ]
+        }
+      }
+    ]
+  ]
+}

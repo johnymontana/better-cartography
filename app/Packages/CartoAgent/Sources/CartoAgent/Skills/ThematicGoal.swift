@@ -18,6 +18,7 @@ public struct ThematicGoal: Sendable, Equatable, Identifiable {
     public let measure: Measure
 
     static func intent(_ text: String) -> Measure? {
+        guard !MapComparison.matches(text) else { return nil }
         if circleIntent(text) { return .circles }
         let words = Set(text.split { !$0.isLetter }.map(String.init))
         guard ["shade ", "map ", "color ", "colour ", "compare ", "show "].contains(where: text.hasPrefix),
@@ -25,6 +26,7 @@ public struct ThematicGoal: Sendable, Equatable, Identifiable {
               words.isDisjoint(with: ["hide", "export", "label", "labels", "preset", "presets", "buffer"]) else { return nil }
         let density = words.contains("density")
         let rate = !words.isDisjoint(with: ["rate", "rates", "ratio", "fraction", "share"])
+            || text.contains(" divided by ")
         if density && rate { return .undecided }
         if density { return .density }
         if rate { return .rate }

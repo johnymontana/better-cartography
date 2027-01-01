@@ -67,9 +67,14 @@ enum SkillDiscovery {
     /// selection alone never trigger a skill. Keep the proposal and catalog
     /// decisions in the existing host latches.
     static func choose(_ goal: String, focus: Set<SkillFocus> = []) -> Choice {
+        if MapForm.matches(goal) { return .playbook(MapForm.skill) }
         if let check = MapCheck.route(goal) { return .playbook(check.rawValue) }
         if let request = PageComposition.request(goal) { return .playbook(request.workflow.rawValue) }
         let text = intent(goal)
+        if QuietBasemap.Request(text) != nil { return .playbook(QuietBasemap.skill) }
+        if text.range(of: #"^make (?:the )?(?:main )?route thicker[.!?]?$"#, options: .regularExpression) != nil {
+            return .playbook("style-labels")
+        }
         if PageArrangement.matches(text) { return .playbook(PageArrangement.skill) }
         if PageTypography.matches(text) { return .playbook(PageTypography.skill) }
         if let analysis = SpatialAnalysis.match(text) { return .playbook(analysis.skill) }
@@ -130,7 +135,7 @@ enum SkillDiscovery {
         // handoff. A map frame's scale alone never requests new geometry.
         for item in index where item.entry.id != "catalog-plans" && MapCheck(rawValue: item.entry.id) == nil
             && GuidedMapTool.Kind(rawValue: item.entry.id) == nil && !SpatialAnalysis.skills.contains(item.entry.id)
-            && ![PageArrangement.skill, PageTypography.skill, "thematic-fill", "proportional-symbols", "join-attributes", "label-review"].contains(item.entry.id)
+            && ![MapForm.skill, QuietBasemap.skill, PageArrangement.skill, PageTypography.skill, "thematic-fill", "proportional-symbols", "join-attributes", "label-review"].contains(item.entry.id)
             && GuidedImport.Kind(rawValue: item.entry.id) == nil && PageComposition.Workflow(rawValue: item.entry.id) == nil {
             // Strong anchors cover synonyms absent from a short example.
             // Examples and their counterexamples distinguish narrower skills.

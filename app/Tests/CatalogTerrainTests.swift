@@ -36,6 +36,29 @@ struct CatalogTerrainTests {
         #expect(engine.revision() == revision && engine.jobList().isEmpty)
     }
 
+    @Test func surveyElevationRequiresCompleteCoverageOfTheRequestedArea() throws {
+        let reference = try CatalogJSON.decode(CatalogLayerSourceReport.self, from: LayerSourceTextTests.reportJSON).snapshot
+        let area = reference.requestedArea
+        let inputs = WorkflowData(requested: [.elevation], revision: area.frozenAtRevision, area: area.kind, crs: area.sourceCrs)
+        #expect(!inputs.needs("natural-earth.ne_50m_shaded_relief"))
+        #expect(!inputs.needs("gebco.2026-surface-tid"))
+        for datasetID in [CatalogSeamlessTile.dataset, CatalogSwissSurvey.dataset] {
+            var source = reference
+            source.datasetId = datasetID
+            #expect(inputs.needs(datasetID))
+            #expect(!CatalogTerrainOptions.includes(datasetID))
+            #expect(inputs.accepts(source, role: .elevation))
+            #expect(!inputs.accepts(source, role: .trails))
+            source.completeness = .partial(missing: "Missing survey cells")
+            #expect(!inputs.accepts(source, role: .elevation))
+            source.completeness = .unknown(reason: "Coverage not verified")
+            #expect(!inputs.accepts(source, role: .elevation))
+            source.completeness = .complete
+            source.requestedArea.sourceExtent.minX -= 1
+            #expect(!inputs.accepts(source, role: .elevation))
+        }
+    }
+
     @Test func reviewBindsAreaZoomAndBudgetBeforeAdd() async throws {
         let document = MapDocument()
         defer { document.close() }

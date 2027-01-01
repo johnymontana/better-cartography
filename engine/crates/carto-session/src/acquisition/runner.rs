@@ -40,6 +40,7 @@ pub(crate) trait AcquisitionRunner: Send + Sync {
 /// from, and what identifies it.
 pub(crate) struct Delivered {
     pub lookout: Option<carto_catalog::lookout::LookoutDelivery>,
+    pub firms: Option<carto_catalog::firms::FirmsDelivery>,
     pub file: PathBuf,
     pub assets: Vec<ResolvedAsset>,
     /// `None` unless the runner measured it (a vector source has none).
@@ -51,13 +52,37 @@ pub(crate) struct Delivered {
     pub completeness: Completeness,
 }
 
+/// A non-journalled operation still enforces the same per-hop ceilings.
+/// Reserves are made before sending, including on redirects and retries.
+#[derive(Clone, Copy)]
+pub(super) struct LocalBudget {
+    requests: u64,
+    body: u64,
+    buffer: u64,
+    metadata: u64,
+}
+
+impl LocalBudget {
+    pub(super) fn new(limits: &AcquisitionLimits, download_cap: Option<u64>) -> Self {
+        let budget = super::transfer::limits(limits);
+        Self {
+            requests: budget.requests,
+            body: budget.body_bytes.min(download_cap.unwrap_or(u64::MAX)),
+            buffer: budget.buffer_bytes,
+            metadata: budget.metadata_bytes,
+        }
+    }
+}
+
 /// The job, cancel flag, staging directory and limits a runner works with.
 /// Every stage boundary and every chunk checks for cancel.
 pub(crate) struct StageContext<'a> {
-    pub(super) local_budget: std::cell::Cell<Option<u64>>,
+    pub(super) local_budget: std::cell::Cell<Option<LocalBudget>>,
     pub(super) provider_id: &'a str,
     pub(super) checkpoint: Option<&'a std::cell::RefCell<super::checkpoint::Checkpoint>>,
     pub(super) job: &'a JobHandle,
+    #[cfg(test)]
+    pub(super) natural_earth_cache: Option<&'a Path>,
     /// Shared, so a provider connection can interrupt DuckDB with it (#340).
     pub(super) cancel: &'a Arc<AtomicBool>,
     pub(super) staging: &'a Path,
@@ -66,12 +91,13 @@ pub(crate) struct StageContext<'a> {
     pub(super) hook: Option<&'a (dyn Fn(Stage) + Send + Sync)>,
     pub(super) stage: Stage,
     pub(super) reached: Vec<Stage>,
-    /// The plan's profile's secret (#338), resolved at begin; reached only
-    /// through [`bearer_for`](Self::bearer_for).
+    /// Resolved at begin. AWS credentials are only used for signed requests.
     pub(super) credential: Option<&'a crate::Secret>,
     /// The descriptor's `network.destination_host`: the one authority the
     /// credential is sent to.
     pub(super) credential_host: &'a str,
+    /// Per-Add approval. Never set on offline, recipe or refresh operations.
+    pub(super) aws: Option<super::requester_pays::Allowance>,
     /// Added to every later `done` (#353): cumulative progress across
     /// several files. Reset when a stage is entered.
     pub(super) progress_offset: u64,
@@ -140,38 +166,73 @@ impl StageContext<'_> {
         self.progress_total = Some(total);
     }
 
+    /// The bytes of a metadata response also count against its own ceiling.
+    pub(super) fn metadata_payload(&self, bytes: u64) -> Result<(), SessionError> {
+        if let Some(cache) = self.checkpoint {
+            return cache
+                .borrow_mut()
+                .metadata_payload(bytes)
+                .map_err(super::transfer::failure);
+        }
+        if let Some(mut left) = self.local_budget.get() {
+            left.metadata = left.metadata.checked_sub(bytes).ok_or_else(|| {
+                super::transfer::failure(std::io::Error::other("metadata budget exhausted"))
+            })?;
+            self.local_budget.set(Some(left));
+        }
+        Ok(())
+    }
+
     /// Persist the reservation before dispatch. A transport interruption or
     /// process death leaves that reservation charged, without reporting an
     /// invented measurement. One count per HTTP client call, not TCP frames.
-    fn bounded(
+    pub(super) fn bounded(
         &self,
         mut request: HttpRequest<'_>,
         fetch: impl FnOnce(&HttpRequest<'_>, &AtomicBool) -> Result<HttpResponse, HttpError>,
     ) -> Result<HttpResponse, SessionError> {
         self.check()?;
         let Some(cache) = self.checkpoint else {
-            // Explicit terrain ceilings also apply without a journal, including
-            // redirects and error bodies. Never truncate a requested range.
-            if let Some(left) = self.local_budget.get() {
+            if let Some(mut left) = self.local_budget.get() {
+                if left.requests == 0 || left.metadata == 0 {
+                    return Err(super::transfer::failure(std::io::Error::other(
+                        "request or metadata budget exhausted",
+                    )));
+                }
+                // Never truncate a requested interval to fit a remaining allowance.
                 if request.limit > 0 && request.range.is_none() {
-                    request.limit = request.limit.min(left as usize);
+                    request.limit = (request.limit as u64).min(left.body).min(left.buffer) as usize;
                     if request.limit == 0 {
                         return Err(super::transfer::failure(std::io::Error::other(
                             "download budget exhausted",
                         )));
                     }
                 }
-                if request.limit as u64 > left {
+                let reserved = request.limit as u64;
+                if reserved > left.body {
                     return Err(AcquisitionFailure::SizeCap {
-                        bytes: self.limits.max_download_bytes - left + request.limit as u64,
+                        bytes: self
+                            .limits
+                            .max_download_bytes
+                            .saturating_sub(left.body)
+                            .saturating_add(reserved),
                         cap: self.limits.max_download_bytes,
                     }
                     .into());
                 }
+                if reserved > left.buffer {
+                    return Err(super::transfer::failure(std::io::Error::other(
+                        "response buffer budget exhausted",
+                    )));
+                }
+                left.requests -= 1;
+                left.body -= reserved;
+                self.local_budget.set(Some(left));
                 let reply =
                     fetch(&request, self.cancel).map_err(|e| self.http_error(&request, e))?;
-                self.local_budget
-                    .set(Some(left.saturating_sub(reply.bytes.len() as u64)));
+                left.body += reserved.saturating_sub(reply.bytes.len() as u64);
+                self.local_budget.set(Some(left));
+                self.metadata_payload(reply.header_bytes)?;
                 return Ok(reply);
             }
             return fetch(&request, self.cancel).map_err(|e| self.http_error(&request, e));
@@ -193,12 +254,7 @@ impl StageContext<'_> {
             .begin_request(host, reserved)
             .map_err(super::transfer::failure)?;
         let reply = fetch(&request, self.cancel).map_err(|e| self.http_error(&request, e))?;
-        let retry = (reply.status == 429).then(|| {
-            reply
-                .header("retry-after")
-                .and_then(|s| s.parse::<u64>().ok())
-                .unwrap_or(60)
-        });
+        let retry_after_unix = (reply.status == 429).then(|| reply.retry_after_deadline(60));
         cache
             .borrow_mut()
             .response(
@@ -207,7 +263,7 @@ impl StageContext<'_> {
                 reply.bytes.len() as u64,
                 reply.header_bytes,
                 reply.request_bytes,
-                retry,
+                retry_after_unix,
             )
             .map_err(super::transfer::failure)?;
         Ok(reply)
@@ -220,6 +276,8 @@ impl StageContext<'_> {
         self.local_budget.get().is_some()
             || self.checkpoint.is_some()
             || self.provider_id == carto_catalog::USGS_PROVIDER_ID
+            || self.provider_id == carto_catalog::hydrosheds::PROVIDER
+            || self.provider_id == "osm"
             || matches!(
                 carto_catalog::TransferUnit::for_provider(self.provider_id),
                 carto_catalog::TransferUnit::CogWindow | carto_catalog::TransferUnit::ParquetGroup
@@ -231,6 +289,26 @@ impl StageContext<'_> {
             return self.fetch_same_origin(request);
         }
         self.bounded(request, carto_data::http::fetch)
+    }
+
+    /// One anonymous request to the exact reviewed URL. ArcGIS operations
+    /// share an origin, so a redirect could switch layers or operations.
+    pub(super) fn fetch_public_once(
+        &self,
+        url: &str,
+        limit: usize,
+    ) -> Result<HttpResponse, SessionError> {
+        self.bounded(
+            HttpRequest {
+                url,
+                range: None,
+                if_match: None,
+                bearer: None,
+                limit,
+                timeout: self.limits.request_timeout,
+            },
+            carto_data::http::fetch_one,
+        )
     }
 
     /// Follow redirects only on the request's own origin (#349).
@@ -254,6 +332,69 @@ impl StageContext<'_> {
         head_only: bool,
         strict: bool,
     ) -> Result<HttpResponse, SessionError> {
+        // Only reviewed paid imagery hosts may sign a request. In particular,
+        // the public STAC search and item re-check never receive a key.
+        if matches!(
+            self.credential_host,
+            carto_catalog::LANDSAT_HOST | carto_catalog::naip::HOST
+        ) && authority_matches(request.url, self.credential_host)
+        {
+            let (Some(allowance), Some(secret)) = (&self.aws, self.credential) else {
+                return Err(SessionError::Other(
+                    "Review the AWS payer and authorize this imagery Add first.".into(),
+                ));
+            };
+            let mut request = request;
+            if head_only {
+                request.limit = 0;
+                request.range = None;
+            }
+            allowance.reserve(request.limit)?;
+            #[cfg(test)]
+            if let Some(url) = super::requester_pays::fixture(request.url) {
+                assert!(request.bearer.is_none());
+                return self.bounded(
+                    HttpRequest {
+                        url: &url,
+                        ..request
+                    },
+                    if head_only {
+                        carto_data::http::head
+                    } else if strict {
+                        carto_data::http::partial_hop
+                    } else {
+                        carto_data::http::fetch_one
+                    },
+                );
+            }
+            let distribution = if self.credential_host == carto_catalog::naip::HOST {
+                carto_data::http::S3Distribution::Naip
+            } else {
+                carto_data::http::S3Distribution::Landsat
+            };
+            return self.bounded(request, |req, cancel| {
+                carto_data::http::requester_pays_fetch(
+                    req,
+                    cancel,
+                    head_only,
+                    secret.expose(),
+                    distribution,
+                )
+            });
+        }
+        #[cfg(test)]
+        if self.aws.is_some()
+            && let Some(url) = super::requester_pays::fixture(request.url)
+        {
+            assert!(request.bearer.is_none());
+            return self.bounded(
+                HttpRequest {
+                    url: &url,
+                    ..request
+                },
+                carto_data::http::fetch_one,
+            );
+        }
         carto_data::http::fetch_same_origin_with(
             request,
             head_only,
@@ -335,6 +476,12 @@ impl StageContext<'_> {
     /// (libcurl drops a custom Authorization header on a cross-host
     /// redirect; `credential_tests` proves it).
     pub(crate) fn bearer_for(&self, url: &str) -> Option<&str> {
+        if matches!(
+            self.credential_host,
+            carto_catalog::LANDSAT_HOST | carto_catalog::naip::HOST
+        ) {
+            return None;
+        }
         let secret = self.credential?;
         authority_matches(url, self.credential_host).then(|| secret.expose())
     }

@@ -12,6 +12,7 @@ on:
       - '!website/**'
       - '!*.md'
       - '!.github/workflows/website.yml'
+      - 'docs/design/studio-routes.md'
       - 'docs/m3-status.md'
       - 'docs/qa/tetons-fixture/rivers-style.json'
       - 'docs/qa/tetons-fixture/terrain-import.json.in'
@@ -24,6 +25,7 @@ on:
       - '!website/**'
       - '!*.md'
       - '!.github/workflows/website.yml'
+      - 'docs/design/studio-routes.md'
       - 'docs/m3-status.md'
       - 'docs/qa/tetons-fixture/rivers-style.json'
       - 'docs/qa/tetons-fixture/terrain-import.json.in'
@@ -46,6 +48,7 @@ jobs:
         with:
           persist-credentials: false
       - run: scripts/check-deployment-target.sh
+      - run: scripts/check-uti-declarations.py
       - run: scripts/check-agent-local-only.sh
       - uses: actions/setup-python@v6
         with:

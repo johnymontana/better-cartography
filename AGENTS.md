@@ -7,7 +7,8 @@ Read this before changing anything. It applies to humans and coding agents alike
 Introduced for Beta 0.5 on 2026-10-15 and kept by the owner on 2026-10-16 as the normal process
 for every milestone. They override anything below that conflicts:
 
-- Follow the execution sequence under *What this is*. **M5.2 work may begin now while
+- Follow the execution sequence and the owner direction of 2026-12-31 under *What this is*.
+  **M5.2 work may begin now while
   M5 human verification is pending.** Beta 0.5 groups feedback and never blocks another milestone.
 - Do not file issues from a branch. Fix a small out-of-scope defect in the pull request;
   otherwise post one line on the triage issue #731. The owner triages weekly.
@@ -38,7 +39,9 @@ Known gaps go in the release notes.
 Better Cartography: a Mac-native cartography app. `PLAN.md` is the product and engineering
 plan; `docs/adr/` holds the architecture decisions. GitHub milestones M0–M7, their
 intermediate milestones and issues track execution. Each issue has Context, Tasks, Acceptance and Pointers sections and names
-the issues it depends on. Read `docs/m1-status.md` and `docs/m5-status.md` for the handoff.
+the issues it depends on. Read `docs/m1-status.md` and `docs/m5-status.md` for the handoff. For the 3D, M5.2,
+Studio UI and Catalog v2 work as it stood at the pause of 2026-12-31, read
+`docs/handover-2026-12-31.md` first.
 Use this execution sequence (owner revision of 2026-12-28) wherever older status records
 or scheduler notes differ. GitHub milestone numbers do not determine priority.
 
@@ -49,9 +52,62 @@ Pick `agent-ready` issues with satisfied dependencies from the earliest open mil
 For [M5.2 Spatial workflow skills](https://github.com/johnymontana/better-cartography/milestone/19),
 the pending M3.1, M4 and M5 sign-offs do not block implementation. Pick issues directly
 from milestone 19 using the [execution index #1091](https://github.com/johnymontana/better-cartography/issues/1091).
-The [skill catalog #1092](https://github.com/johnymontana/better-cartography/issues/1092)
-and [map brief #1093](https://github.com/johnymontana/better-cartography/issues/1093)
-can start in parallel. Check each subsequent issue's explicit dependencies.
+Its 43 original slices (#1092 to #1134) are merged. Remaining as of 2026-12-31: the journeys
+#1135 to #1137 (draft pull requests #1214, #1216 and #1217; they need a supported local
+model and an independent review), #1107, #1109 and #1112, reopened for cartographer review,
+and the 24 skill issues filed on 2026-12-31 (#1461 to #1464 and #1466 to #1485).
+Check each issue's explicit dependencies.
+
+**Owner direction of 2026-12-31.** The owner selected four streams to run in parallel. Late
+the same day he paused implementation to hand the work to a new coding agent; the
+selections stand. The relative order of the other milestones is unchanged.
+
+- [3D cartographic scenes and publishing, milestone 21](https://github.com/johnymontana/better-cartography/milestone/21)
+  ([index #1229](https://github.com/johnymontana/better-cartography/issues/1229)) is selected
+  for implementation in full. Land the existing slices first (scenes and editing, publishing
+  profiles and builds, the authoring gate in #1343, GLB export, terrain frames and
+  PNG/SVG/PDF export), then physical relief (#1335, #1336, #1339), then survey,
+  photogrammetry, web, recovery and qualification. The owner confirmed this order on
+  2026-12-31. P09 #1319 and P10 #1320 close the existing slices, in parallel with physical
+  relief; the rest of physical relief (#1337, #1338, #1340) follows #1339 as a second lane
+  beside the survey wave. W01 #1329 implements the minimal static bundle itself and does not
+  wait for #89. The optional G04 #1304 and G05 #1305 are not scheduled: no agent starts
+  them. Slices land as one pull request per
+  issue, tested and merged in order as local CI trains. Scene edits must be refused outside
+  debug, test or `CARTO_SCENE_AUTHORING=1` builds until #1457 lands: add that check to
+  #1443's branch, or as the next pull request if #1443 has already merged. Milestone 21 is
+  built now but stays post-1.0: it gates no release and is not a 1.0 commitment. #1267 stays
+  open as the owner's gate: it is not marked satisfied, and implementation proceeds while it
+  is open. Issues
+  labelled `needs-human` stay open for the owner to accept: land their code, but do not
+  close them or mark them satisfied. The one exception is #1300, which the owner decided on
+  2026-12-31: the merge of #1458 closes it and it is not reopened (see the handover).
+  Milestone 21 issues carry no `agent-ready` label; pick
+  from index #1229 and each issue's *Needs* list, in the order in `docs/3d-status.md`.
+- M5.2 (milestone 19) continues as described above. `docs/m5.2-status.md` has its state,
+  the plan for the remaining skills and the owner's choices for them. Its stacks land in
+  this order: the skill chain (#1487 to #1498), the journeys (#1214, #1216, #1217), then the
+  chain for #1474 to #1485. A pull request whose only open acceptance line needs a person
+  merges with `Refs` and leaves its issue open for the evidence.
+- Studio UI (milestone 20) is active again. See *Product design and UX references*.
+- Catalog v2 (M8, [milestone 16](https://github.com/johnymontana/better-cartography/milestone/16)):
+  complete. Its last 25 pull requests merged on 2026-12-31 as one local CI train, and the
+  milestone has no open issue.
+
+Implementation in these streams paused late on 2026-12-31 for the handover. An agent that
+takes them up does not continue on an earlier thread's instructions. It reads
+[the handover](docs/handover-2026-12-31.md) first, then the comments headed
+"Handover 2026-12-31" and "Owner decisions" on its stream's index issue (#1229, #1091 or
+#1218; the Catalog v2 drain has no index issue). The first was written before the owner's
+answers of that night: what it lists as waiting for him is answered in the second, and in
+the handover under *Decided by the owner after the pause*. By the owner's decision of 2026-12-31 that agent has the full
+loop in milestones 19, 20 and 21: branch, commit, push, open pull requests, one correctness
+review, add `approved`, and merge by hand once the hosted gate or a local CI train passes.
+
+**iOS apps (owner direction of 2026-12-31).** Apart from the four streams above, the owner made
+[milestone 22](https://github.com/johnymontana/better-cartography/milestone/22) active: a free
+Reader for published maps and an iPad authoring app. It is not part of that handover. Read
+`docs/ios-status.md` first, then the iOS paragraph under *Product design and UX references*.
 
 M5 remains open for the offline package check (#913) and independent PDF/X-4 validation
 (#914). Technical qualification (#390) and then customer and print-shop acceptance (#391)
@@ -89,18 +145,44 @@ and `docs/m3.1-status.md`. The missing actual 16 GB qualification is unmet; it i
 of M6 release qualification #511 (with named-hardware resource and latency qualification
 #509), not an M3.1 gate (#50 was rewritten on 2026-10-16).
 Explicit issue dependencies, current review/CI/native rules and owner authorization still
-apply. Permission to begin M5.2 does not extend to later milestones or releases.
+apply. Permission to begin M5.2 and the owner's selections of 2026-12-31 do not extend to
+any other milestone or to releases.
 
 ## Product design and UX references
 
 [Studio UI, milestone 20](https://github.com/johnymontana/better-cartography/milestone/20)
-is **active by owner request** as of 2026-12-28. Work through its dependencies independently
+is **active by owner request**: authorized on 2026-12-28, paused on 2026-12-30 and resumed
+on 2026-12-31. Remaining: #1295 (pull request #1440), #1296 and owner acceptance #1218.
+Work through its dependencies independently
 of the other milestones, whose relative order is unchanged. It is separate from M5.1 Studio production.
 For milestone 20 use [the index #1218](https://github.com/johnymontana/better-cartography/issues/1218),
 [Studio v1](design/studio-v1/README.md), the [contract](docs/design/studio.md),
 [dependencies](docs/design/studio-roadmap.md) and [route inventory](docs/design/studio-routes.md).
 Use the Studio board for the PR comparison and the older domain board where applicable.
 Retain the existing behavioral contracts, one-document model and qualification gates.
+
+[iOS apps, milestone 22](https://github.com/johnymontana/better-cartography/milestone/22)
+is **active by owner request** of 2026-12-31 and independent of the execution sequence, whose
+relative order is unchanged. It covers two apps, both requiring 27.0: the free, universal Better
+Cartography Reader (`com.bettercartography.reader`), which opens published maps and does not link
+the engine, and Better Cartography for iPad (`com.bettercartography.ipad`), authoring at Mac
+parity in phases P1 to P4. Start with [`docs/ios-status.md`](docs/ios-status.md) and
+[the index #1500](https://github.com/johnymontana/better-cartography/issues/1500), then pick
+`agent-ready` issues of milestone 22 with satisfied dependencies. The three tracks use
+`[iOS F nn]` for foundation, `[iOS R nn]` for publish and Reader, and `[iOS P nn]` for iPad
+authoring. The references are
+[ADR 0019](docs/adr/0019-iphone-reader-and-ipad-authoring.md), the [contract](docs/design/ios.md),
+the [published-map format](docs/design/published-map.md) and the
+[roadmap](docs/design/ios-roadmap.md), from which the slices are filed. Sources live under `app/`
+and are proprietary. The engine-on-iOS build scripts and the iOS host app are on branch
+`ios/engine-spike` (draft pull request #1501), which is not merged as it stands: the foundation
+slices take its changes piece by piece. `docs/ios-status.md` says what that proof reached; its
+results are reported, not yet independently verified. The #420 admission gates
+are waived for this milestone (owner, 2026-12-31). Signing, device runs, pricing and App Store
+release are the owner's; issues labelled `needs-human` stay open for the owner. For iOS user-facing
+work, put a simulator click path and a screenshot in the pull request, and say "simulator only"
+where nothing ran on a device. The concept-board rule below applies once `design/ios-v1` exists.
+Local-only inference and truthful reporting apply unchanged.
 
 For other user-facing work, start with [native concept v0.2](design/native-v0.2/README.md) (the adopted design basis and its annotated boards), [the native adoption plan](docs/design/reviews/698-native-adoption-plan.md) and [the consolidated design baseline](docs/design/baseline.md)
 and [design index](docs/design/README.md). The [package registry](docs/design/package-registry.json)
@@ -135,6 +217,7 @@ records remaining design work and existing owners; it does not change milestone 
 |------|----------|-------|
 | `engine/` | Rust 2024 edition | All behaviour lives in `carto-session`; `carto-ffi` and `carto-cli` are thin wrappers. Apache-2.0. |
 | `app/` | Swift 6, AppKit + SwiftUI | Generated Xcode project (`xcodegen`), edit `app/project.yml` not the project. Proprietary. |
+| `app/iOS/` | Swift 6, UIKit + SwiftUI | Reader and iPad authoring (ADR 0019). Edit `app/iOS/project.yml` for both apps. Proprietary, as all of `app/`. |
 | `ml/` | Python | Relief-shading model. |
 | `skills/`, `evals/` | Markdown, YAML | Agent playbooks and eval tasks. |
 | `deps/`, `scripts/` | shell | Native dependency builds and the engine packaging script. |
@@ -148,6 +231,7 @@ make engine      # cargo build --workspace
 make bindings    # engine XCFramework + UniFFI Swift bindings → app/Packages/CartoEngine
 make app         # xcodegen generate + xcodebuild (ad-hoc signed) into app/build
 make app-test    # the app's unit tests (hostless bundle; does not launch the app)
+make ios-app     # build both mobile targets for the iOS 27 simulator
 make run         # build and launch the app
 make fixtures    # Natural Earth test data into testdata/natural-earth
 make schemas     # regenerate schemas/*.schema.json after changing a carto-core type
@@ -169,7 +253,7 @@ harmless CoreSimulator noise on this toolchain; ignore it. The app links MLX, wh
 shaders need Xcode's Metal toolchain: `xcodebuild -downloadComponent MetalToolchain` once per
 Xcode install.
 
-Both workflows use standard GitHub-hosted runners. Compute is free for this public
+The workflows use standard GitHub-hosted runners. Compute is free for this public
 repository. Cache and artifact storage remain limited.
 
 - `.github/workflows/ci-fast.yml` runs script and portable Rust checks on Linux when a pull
@@ -192,10 +276,17 @@ repository. Cache and artifact storage remain limited.
   and distribution builds retain the workspace release profile.
   `.github/actions/native-dependencies` pins the Homebrew bottle for the audited PROJ 9.8.1
   grid implementation (ADR 0009). Check both `pkg-config --modversion proj` and
-  `gdalinfo --build` when updating that pin.
+  `gdalinfo --build` when updating that pin. A Mac whose Homebrew PROJ is newer fails local
+  engine tests on the bounded grid path with `requires audited PROJ 9.8.1`;
+  `docs/handover-2026-12-31.md` describes the private 9.8.1 copy on the owner's development
+  Mac and how local CI is pointed at it.
+- A pull request that changes only `app/iOS/`, `scripts/ios/` and optionally CI-ignored paths
+  merges on a successful `iOS-only changes` step in Guard, takes no Mac slot and neither holds
+  nor waits for Mac slices.
 - For pushes and pull requests both workflows ignore `docs/`, `changelog.d/`, `website/`,
-  root Markdown files and `.github/workflows/website.yml`. Three test inputs under `docs/`
-  trigger both workflows under the usual approval rules. They are `docs/m3-status.md`,
+  root Markdown files and `.github/workflows/website.yml`. Four test inputs under `docs/`
+  trigger both workflows under the usual approval rules. They are
+  `docs/design/studio-routes.md`, `docs/m3-status.md`,
   `docs/qa/tetons-fixture/rivers-style.json` and `docs/qa/tetons-fixture/terrain-import.json.in`.
   Keep both filters aligned with `CI_IGNORED` in `scripts/local_ci_plan.py`, which the queue uses.
 
@@ -237,11 +328,15 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
 
 - One issue, one branch, one pull request whose commit says `Closes #N`. Work in a git worktree
   under `.claude/worktrees/` (gitignored); create it from the main checkout
-  (`cd <main checkout> && git worktree add …`), not from inside another worktree. Since
-  2026-10-30 `.claude/worktrees` and `.claude/cache` in the main checkout are symlinks to
-  `/Volumes/Samsung2T/better-cartography/{worktrees,cache}` on an external drive, and
-  `.claude/settings.local.json` lists both under `permissions.additionalDirectories` so
-  agents can write there. Check free space where the worktree lives (`df -h .` from it), not
+  (`cd <main checkout> && git worktree add …`), not from inside another worktree. Check
+  where `.claude/worktrees` and `.claude/cache` in the main checkout live before relying on
+  them (`ls -ld .claude/worktrees .claude/cache`). They can be ordinary folders or symlinks
+  to `/Volumes/Samsung2T/better-cartography/{worktrees,cache}` on an external drive (the
+  setup of 2026-10-30, which also needs both listed under `permissions.additionalDirectories`
+  in `.claude/settings.local.json` so agents can write there). On the owner's development
+  Mac, as of 2026-12-31, they are ordinary folders on the internal disk and
+  `/Volumes/Samsung2T` is not mounted.
+  Check free space where the worktree lives (`df -h .` from it), not
   `df -h /`. Documentation-only work
   needs no build-cache seed. When builds are required, seed its build caches:
   `python3 scripts/worktree-cache.py seed <worktree>`. This APFS-clones an immutable snapshot
@@ -270,7 +365,9 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   must-fix finding, so the owner is not needed for routine merges. The label starts the
   merge gate described above. `scripts/merge-queue.sh` (#732) runs on a timer and merges
   oldest first. It holds newer slices (`issue-*` branches) while the oldest approved
-  slice's CI is pending or it is being repaired (`scripts/roadmap/README.md`). The queue
+  slice's CI is pending or it is being repaired (`scripts/roadmap/README.md`). As of
+  2026-12-31 the owner runs that timer outside the development Mac: an approved pull
+  request with a green hosted gate can merge without further action. The queue
   marks a failed gate `ci-failed` with the reason. Follow the retry policy above, then fix
   any persistent failure, push and remove the label. CI tests each pull request against
   main as it was when the run started. The run on main after the merge catches what two
@@ -327,6 +424,11 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   (`deps/triplets/arm64-osx-release.cmake`) all target 27.0. Both native CI jobs run on
   macOS 27 (`xcode-27`). Keep the five equal and raise them together.
   `scripts/check-deployment-target.sh` (run by CI and `make test`) fails if they differ.
+- Both iOS apps require 27.0 (ADR 0019; ADR 0006, amendment of 2026-12-31): iOS 27.0 and
+  iPadOS 27.0, equal to the macOS minimum. The deployment check includes `app/iOS/project.yml`.
+  Run `scripts/ios/ci.sh` locally and report its result in the PR. The advisory `ios.yml`
+  runs nightly, on relevant pushes to main and on manual dispatch. A simulator build needs
+  the SDK. Launch checks also need an installed iOS 27 runtime.
 - The `gdal` crate is pinned to a git revision until a crates.io release supports GDAL 3.13.
 - `skia-bindings` is vendored in `vendor/` with a build-script patch that keeps Skia's
   hidden `std::exception` typeinfo from breaking DuckDB's error handling (#95); a `skia-safe`
@@ -340,6 +442,8 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
 - The agent runs local models only (ADR 0004, amendment of 2026-10-13): no cloud provider,
   Private Cloud Compute or download in its inference path. `scripts/check-agent-local-only.sh`
   (CI and `make test`) enforces it; only `app/Packages/CartoAgent/Sources/CartoAgent/Install`
-  may import HuggingFace.
+  may import HuggingFace. The local model profile used for assisted checks is
+  `qwen3-4b-pair` (owner decision of 2026-12-31). It is installed on the owner's development
+  Mac through the app's Models window; agents do not fetch models any other way.
 - `NSDocument` writes packages atomically, so the database works on a per-document copy and is
   exported into the package on save (ADR 0003).

@@ -80,6 +80,9 @@ pub struct AssetItem {
     /// Native survey identity and FGDC time period of a 3DEP 1 m tile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub survey: Option<crate::SurveyTile>,
+    /// A seamless tile with verified object identity and native cell evidence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seamless: Option<crate::S1mTile>,
 }
 
 /// A source file kept in the project package (#359): its package-relative
@@ -98,6 +101,12 @@ pub struct PinnedCopy {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SourceSnapshot {
+    /// Original band-one class definitions, separate from editable colours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class_legend: Option<carto_core::raster_style::ClassLegend>,
+    /// Local verification receipt for the portable working copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overture: Option<crate::OvertureSubset>,
     pub dataset_id: String,
     pub provider_id: String,
     pub release: Release,
@@ -125,9 +134,14 @@ pub struct SourceSnapshot {
     /// The WMS/WMTS request identity and what it delivered (#348).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ogc_imagery: Option<crate::ogc_imagery::OgcImageryDelivery>,
+    /// Reviewed production tile identities, year priority and known gaps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub survey: Option<crate::swiss::Survey>,
     /// Source-exact selected GNIS lines, their archive positions, release hashes and acquisition time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lookout: Option<crate::lookout::LookoutDelivery>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firms: Option<crate::firms::FirmsDelivery>,
 }
 
 /// The transformation an acquisition records when it keeps only the
@@ -163,6 +177,7 @@ impl SourceSnapshot {
         snapshot
             .validate_lookout_receipt()
             .map_err(serde::de::Error::custom)?;
+        crate::firms::verify_snapshot(&snapshot).map_err(serde::de::Error::custom)?;
         Ok(snapshot)
     }
 
@@ -230,6 +245,16 @@ impl SourceSnapshot {
         .flatten()
         .map(str::trim)
         .find(|text| !text.is_empty())
-        .map(str::to_owned)
+        .map(|credit| {
+            // Print the layer edition actually acquired. A later catalog
+            // update cannot rewrite a saved layer's export credit.
+            if self.provider_id == crate::NATURAL_EARTH_PROVIDER_ID
+                && let Some(detail) = self.delivered_detail.as_deref()
+                && let Some(detail) = detail.strip_prefix("Natural Earth ")
+            {
+                return format!("{credit} · {detail}");
+            }
+            credit.to_owned()
+        })
     }
 }

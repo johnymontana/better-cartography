@@ -749,6 +749,11 @@ mod native {
 }
 #[cfg(target_os = "macos")]
 pub use native::MetalBackend;
+/// The stand-in where the Metal executor is not built. `TerrainExecutor` in
+/// `Auto` mode then runs every node on the CPU kernels and records this
+/// reason in the node's timing; `RequireMetal` fails.
+///
+/// iOS uses this CPU path until the terrain kernels are built and tested for iOS.
 #[cfg(not(target_os = "macos"))]
 pub struct MetalBackend;
 #[cfg(not(target_os = "macos"))]

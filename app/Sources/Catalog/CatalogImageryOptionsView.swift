@@ -17,6 +17,7 @@ struct CatalogOgcImageryRequest: Codable, Equatable, Sendable {
     var elevation: String?
     var resolution: Double?
     var tileMatrixSet: String?
+    var tileMatrix: String?
     var transparent: Bool?
     var storage: String?
     var keepPartial = false
@@ -53,8 +54,13 @@ struct CatalogImageryDimension: Codable, Equatable, Sendable {
 }
 
 struct CatalogTileMatrixSet: Codable, Equatable, Sendable {
+    struct Matrix: Codable, Equatable, Sendable {
+        var identifier: String
+        var cellSize: Double
+    }
     var identifier: String
     var crs: CatalogImageryCrs
+    var matrices: [Matrix]?
 }
 
 struct CatalogImageryAttribution: Codable, Equatable, Sendable {
@@ -150,6 +156,8 @@ struct CatalogImageryOptionsView: View {
             if let terms = layer.accessConstraints {
                 Text(terms).font(.caption).foregroundStyle(.secondary)
             }
+            Text("A map image has no editable features. Only a stored image can be used offline.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !layer.styles.isEmpty {
                 Picker("Style", selection: binding(\.style, default: plan?.style ?? "")) {
                     ForEach(layer.styles, id: \.name) { Text($0.title ?? $0.name).tag($0.name) }
@@ -160,9 +168,30 @@ struct CatalogImageryOptionsView: View {
                     ForEach(layer.crs, id: \.identifier) { Text($0.identifier).tag($0.identifier) }
                 }
             } else {
-                Picker("Tile matrix set", selection: binding(\.tileMatrixSet, default: plan?.tileMatrixSet ?? "")) {
+                let selected = request.tileMatrixSet ?? plan?.tileMatrixSet ?? ""
+                Picker("Tile matrix set", selection: Binding(get: { selected }, set: { value in
+                    var updated = request
+                    updated.tileMatrixSet = value
+                    updated.tileMatrix = nil
+                    updated.resolution = nil
+                    request = updated
+                })) {
                     ForEach(layer.tileMatrixSets, id: \.identifier) {
                         Text("\($0.identifier) · \($0.crs.code)").tag($0.identifier)
+                    }
+                }
+                if let matrices = layer.tileMatrixSets.first(where: { $0.identifier == selected })?.matrices,
+                   !matrices.isEmpty {
+                    Picker("Matrix", selection: Binding(get: { request.tileMatrix ?? "" }, set: { value in
+                        var updated = request
+                        updated.tileMatrix = value.isEmpty ? nil : value
+                        updated.resolution = nil
+                        request = updated
+                    })) {
+                        Text("Automatic").tag("")
+                        ForEach(matrices, id: \.identifier) {
+                            Text("\($0.identifier) · \(Self.number($0.cellSize)) units/px").tag($0.identifier)
+                        }
                     }
                 }
             }
@@ -177,6 +206,7 @@ struct CatalogImageryOptionsView: View {
                     .labelsHidden().multilineTextAlignment(.trailing)
                 Text("\(plan?.crs.unit ?? "units")/px").foregroundStyle(.secondary)
             }
+            .disabled(request.tileMatrix != nil)
             Picker("Storage", selection: binding(\.storage, default: plan?.storage.mode ?? "materialize")) {
                 Text(CatalogImageryText.storage("materialize")).tag("materialize")
                 Text(CatalogImageryText.storage("live")).tag("live")

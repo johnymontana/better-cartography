@@ -32,6 +32,7 @@ pub struct VectorImportSnapshot {
     version: Option<DataVersion>,
     database: Option<Database>,
     source: PathBuf,
+    source_window: Option<Bbox>,
     name: Option<String>,
     crs: Crs,
     view: View,
@@ -57,6 +58,11 @@ impl VectorImportSnapshot {
     /// it knows which file its download will deliver.
     pub(crate) fn set_source(&mut self, path: &Path) {
         self.source = path.to_path_buf();
+    }
+
+    /// A coarse envelope in the verified source CRS, before exact clipping.
+    pub(crate) fn set_source_window(&mut self, window: Bbox) {
+        self.source_window = Some(window);
     }
 
     pub fn prepare(self) -> Result<PreparedVectorImport, SessionError> {
@@ -172,7 +178,7 @@ impl VectorImportSnapshot {
             Some((plan, choice)) => plan
                 .file
                 .materialize_interruptible(database, &table, choice, plan.stop)?,
-            None => database.import_vector(&self.source, &table)?,
+            None => database.import_vector_window(&self.source, &table, self.source_window)?,
         };
         let crs = imported
             .resolved_source_crs
@@ -435,6 +441,7 @@ impl Session {
             version: self.vector_import_version(),
             database: self.db.as_ref().map(Database::try_clone).transpose()?,
             source: path.to_path_buf(),
+            source_window: None,
             name: name.map(str::to_owned),
             crs: self.project.crs.clone(),
             view: self.project.view.clone(),

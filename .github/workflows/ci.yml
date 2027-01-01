@@ -20,6 +20,7 @@ on:
       - '!website/**'
       - '!*.md'
       - '!.github/workflows/website.yml'
+      - 'docs/design/studio-routes.md'
       - 'docs/m3-status.md'
       - 'docs/qa/tetons-fixture/rivers-style.json'
       - 'docs/qa/tetons-fixture/terrain-import.json.in'
@@ -32,6 +33,7 @@ on:
       - '!website/**'
       - '!*.md'
       - '!.github/workflows/website.yml'
+      - 'docs/design/studio-routes.md'
       - 'docs/m3-status.md'
       - 'docs/qa/tetons-fixture/rivers-style.json'
       - 'docs/qa/tetons-fixture/terrain-import.json.in'
@@ -83,12 +85,15 @@ jobs:
     timeout-minutes: 10
     outputs:
       app: ${{ steps.changes.outputs.app }}
+      ios_only: ${{ steps.changes.outputs.ios_only }}
       deferred: ${{ steps.window.outputs.deferred }}
     steps:
       - uses: actions/checkout@v6
-      # The five copies of the minimum macOS agree (#175).
+      # The Mac and iOS deployment targets agree (#175, #1538).
       - name: Deployment targets
         run: scripts/check-deployment-target.sh
+      - name: Shared document types
+        run: scripts/check-uti-declarations.py
       # Local models only (#41): no cloud provider or download in the agent's inference path.
       - name: Agent local-only guard
         run: scripts/check-agent-local-only.sh
@@ -106,20 +111,28 @@ jobs:
         run: |
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             echo "app=yes" >> "$GITHUB_OUTPUT"
+            echo "ios_only=no" >> "$GITHUB_OUTPUT"
             echo "manual run: every job"
             exit 0
           fi
           base=${CARTO_LOCAL_CI_BASE_SHA:-$(git cat-file -p HEAD | awk '/^parent /{ print $2; exit }')}
           git fetch --no-tags --depth=1 origin "$base"
           app=$(git diff --no-renames --name-only -z "$base" HEAD | python3 scripts/local_ci_plan.py app-needed --null)
+          ios_only=$(git diff --no-renames --name-only -z "$base" HEAD | python3 scripts/local_ci_plan.py ios-only --null)
           echo "app=$app" >> "$GITHUB_OUTPUT"
+          echo "ios_only=$ios_only" >> "$GITHUB_OUTPUT"
           echo "app job: $app (changes against $base)"
+
+      # The queue requires this successful step on the reviewed head.
+      - name: iOS-only changes
+        if: runner.environment == 'github-hosted' && steps.changes.outputs.ios_only == 'yes'
+        run: echo "iOS-only changes require Guard alone." >> "$GITHUB_STEP_SUMMARY"
 
       # The queue reruns this same PR gate when a slot opens. Re-evaluate
       # current approvals on every attempt, including those reruns.
       - name: Check Mac queue
         id: window
-        if: runner.environment == 'github-hosted' && github.event_name == 'pull_request'
+        if: runner.environment == 'github-hosted' && github.event_name == 'pull_request' && steps.changes.outputs.ios_only != 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.number }}
@@ -136,7 +149,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 90
     needs: guard
-    if: needs.guard.outputs.deferred != 'yes'
+    if: needs.guard.outputs.deferred != 'yes' && needs.guard.outputs.ios_only != 'yes'
     steps:
       - uses: actions/checkout@v6
       - name: Script tests on macOS
@@ -224,6 +237,13 @@ jobs:
         env:
           CARTO_REQUIRE_HTTPFS: "1"
         run: cargo test --workspace
+      - name: Linked extension and offline HTTP tests (iOS engine on the Mac)
+        working-directory: engine
+        env:
+          CARTO_NO_HTTP_TRANSPORT: "1"
+        run: >-
+          cargo test -p carto-data --features linked-duckdb-extensions --lib --
+          a_build_without_a_transport a_bundle_for_linked linked_extensions_are_checked
       # PLAN §4.7's label budget for its placement step: the bench asserts that 5 000
       # candidates place in under 100 ms, then criterion runs each benchmark once
       # (`--test`). Builds only carto-labels and its pure-Rust dependencies, optimized.
@@ -453,8 +473,11 @@ jobs:
     env:
       CARGO_PROFILE_RELEASE_LTO: 'off'
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      # This release-optimized library is for the Debug Xcode tests only.
+      # Exercise creation with the development gate explicitly enabled.
+      CARTO_SCENE_AUTHORING: '1'
     needs: guard
-    if: needs.guard.outputs.deferred != 'yes' && needs.guard.outputs.app == 'yes'
+    if: needs.guard.outputs.deferred != 'yes' && needs.guard.outputs.ios_only != 'yes' && needs.guard.outputs.app == 'yes'
     steps:
       - uses: actions/checkout@v6
       # Xcode 27.0, as in the Engine job (.github/actions/select-xcode).

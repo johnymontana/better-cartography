@@ -1,6 +1,6 @@
 import SwiftUI
 
-@main struct StudioPrototype: App {
+struct StudioPrototype: App {
   @State private var model = Studio()
   var body: some Scene {
     Window("Tetons", id: "studio") {

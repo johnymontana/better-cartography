@@ -20,10 +20,19 @@ pub enum TransferUnit {
 impl TransferUnit {
     pub fn for_provider(provider: &str) -> Self {
         match provider {
-            "usgs" | "fixture" | "natural-earth" | "gnis" => Self::FileRange,
-            "stac" | "copernicus" => Self::CogWindow,
+            "gebco"
+            | "usgs"
+            | "fixture"
+            | "natural-earth"
+            | "gnis"
+            | "gbopen"
+            | "osm"
+            | "census"
+            | crate::hydrosheds::PROVIDER => Self::FileRange,
+            "stac" | "naip" | "worldcover" | "copernicus" | "swisstopo" => Self::CogWindow,
             "overture" => Self::ParquetGroup,
-            "wfs" | "ogc-features" => Self::ServicePage,
+            "usgs-water" | "usgs-hydro" | "fws-nwi" | "wfs" | "ogc-features" | "arcgis"
+            | "firms" => Self::ServicePage,
             "wmts" | "aws" => Self::Tile,
             _ => Self::Image,
         }
@@ -49,6 +58,16 @@ pub const DEFAULT_TRANSFER_CAP: u64 = 256 * 1024 * 1024;
 pub const MAX_CHECKPOINT_ASSETS: usize = 64;
 
 impl TransferBudget {
+    /// The four verified components of this ZIP coexist with its staged
+    /// bytes and any checkpoint blocks until document publication.
+    pub fn include_archive(&mut self, descriptor: &crate::DatasetDescriptor) {
+        if descriptor.provider_id == crate::hydrosheds::PROVIDER
+            && let Some(a) = crate::hydrosheds::archives().get(&descriptor.product)
+        {
+            self.scratch_bytes = self.scratch_bytes.saturating_add(a.expanded);
+        }
+    }
+
     pub fn for_limits(cap: u64, chunk: u64) -> Self {
         TransferBudget {
             requests: 4096,
@@ -81,7 +100,7 @@ impl TransferPlan {
         tiles: Option<u64>,
     ) -> Self {
         let provider = descriptor.provider_id.as_str();
-        let project = descriptor.id == crate::PROJECT_1M;
+        let project = crate::is_usgs_window(&descriptor.id);
         let unit = if project {
             TransferUnit::CogWindow
         } else {
@@ -99,20 +118,34 @@ impl TransferPlan {
                     .restrictions
                     .iter()
                     .any(|r| r == crate::STORAGE_PERMITTED_BY_USER))
+            // Reviewed production OGD permits local storage of verified
+            // windows. Never infer that permission for arbitrary STAC.
+            || (descriptor.id == crate::swiss::ID
+                && descriptor.licence.status == crate::LicenceStatus::Known
+                && descriptor.network.destination_host == "data.geo.admin.ch")
+            || (provider == "worldcover"
+                && descriptor.edition_rights().caching == crate::UseDecision::Allowed
+                && descriptor.licence.name.as_deref() == Some("CC BY 4.0")
+                && descriptor.network.destination_host == crate::land_cover::HOST
+                && crate::land_cover::legend(&descriptor.id).is_some())
             || (provider == "aws" && tiles.is_some_and(|n| n <= MAX_CHECKPOINT_ASSETS as u64));
         // Scale the synthetic 1,230-byte QA pack to three requests so Stop
         // can exercise a real range boundary with no external provider.
         let buffer = if provider == crate::FIXTURE_PROVIDER_ID {
             512
-        } else if unit == TransferUnit::ServicePage || provider == "stac" {
+        } else if unit == TransferUnit::ServicePage || matches!(provider, "stac" | "swisstopo") {
             // A page or search result must fit in one bounded response.
             // The range readers still cap each data interval separately.
             4 * 1024 * 1024
         } else {
             crate::DOWNLOAD_CHUNK_BYTES
         };
-        let checkpoint_budget = (eligible && *credential == crate::CredentialRef::None)
-            .then(|| TransferBudget::for_limits(DEFAULT_TRANSFER_CAP, buffer));
+        let checkpoint_budget =
+            (eligible && *credential == crate::CredentialRef::None).then(|| {
+                let mut budget = TransferBudget::for_limits(DEFAULT_TRANSFER_CAP, buffer);
+                budget.include_archive(descriptor);
+                budget
+            });
         Self {
             unit,
             max_download_bytes: None,

@@ -7,7 +7,7 @@ import Foundation
 public enum ReliefShading {
     static func matches(_ intent: String) -> Bool {
         let words = Set(intent.split { !$0.isLetter })
-        guard !words.isDisjoint(with: ["mountains", "relief", "hillshade", "terrain", "shading"]) else { return false }
+        guard !words.isDisjoint(with: ["mountains", "ridges", "relief", "hillshade", "terrain", "shading"]) else { return false }
         return ["soften ", "lighten ", "tone down ", "reduce the contrast of "].contains(where: intent.hasPrefix)
             || (intent.hasPrefix("make ") && ["less intense", "softer", "less prominent"].contains(where: intent.contains))
     }

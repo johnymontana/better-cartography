@@ -18,4 +18,20 @@ fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         ),
     ))
 }
-pub(super) const HANDLERS: &[(&str, Handler)] = &[("page.preflight.run", run)];
+fn required_names(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let result = s.required_names(
+        a.get("page_id")?,
+        a.get("art_id")?,
+        a.u64("expected_revision")?,
+        a.get("names")?,
+    )?;
+    Ok(Reply::value(
+        result,
+        format!("Checked frame names at revision {}", s.revision()),
+    ))
+}
+
+pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("page.preflight.run", run),
+    ("page.required_names.get", required_names),
+];

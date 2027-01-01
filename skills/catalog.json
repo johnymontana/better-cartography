@@ -32,7 +32,7 @@
   {
     "id": "catalog-plans",
     "purpose": "Propose data sources for the requested area and explain coverage, licensing and blockers.",
-    "positiveRequests": ["Get trails and elevation for this valley.", "Get trails and huts for this valley.", "Add data for roads along the selected route."],
+    "positiveRequests": ["Get trails and elevation for this valley.", "Get trails and huts for this valley.", "Add data for roads along the selected route.", "Map county population with uncertainty."],
     "contrastingRequests": ["Import my roads.geojson file.", "How many roads are already on this map?"],
     "inputRoles": ["area-of-interest", "data-request"],
     "outputRoles": ["catalog-proposal"],
@@ -67,6 +67,16 @@
     "inputRoles": ["vector-layer", "coverage-key", "print-scale"],
     "outputRoles": ["scale-variant"],
     "inspectionTools": ["layer.tree.list", "data.layer.describe", "data.coverage.get"],
+    "scope": "full"
+  },
+  {
+    "id": "slope-aspect",
+    "purpose": "Review physical slope or downhill aspect from a prepared local terrain grid before adding class polygons.",
+    "positiveRequests": ["Show which slopes face north and distinguish flat ground from missing elevation.", "Classify the steepest hillsides", "Generate slope classes in degrees", "Map aspect on this terrain"],
+    "contrastingRequests": ["Make these ridges look softer", "Add 20 m contours with each fifth line emphasized.", "Hide the slope layer"],
+    "inputRoles": ["terrain-layer"],
+    "outputRoles": ["class-polygons", "styled-layer"],
+    "inspectionTools": ["layer.tree.list", "terrain.layer.get", "terrain.class_source.describe", "terrain.source_conflict.list", "terrain.vector_lineage.get", "table.page.query", "layer.style.get", "page.legend.get"],
     "scope": "full"
   },
   {
@@ -170,6 +180,16 @@
     "scope": "full"
   },
   {
+    "id": "analysis-sensitivity",
+    "purpose": "Compare how changing one nearest-distance limit, boundary predicate or buffer radius alters a spatial result.",
+    "positiveRequests": ["Which clinics fall within reach of a bus stop if I change the straight-line limit from 500 to 800 metres?", "Compare within and covered by for sites in zones.", "Compare buffer radii of 50 and 100 metres."],
+    "contrastingRequests": ["Draw one 500 m buffer around the trail.", "Select sites strictly inside zones.", "Join the nearest zone to each site within 1 metre."],
+    "inputRoles": ["vector-layer", "selected-feature"],
+    "outputRoles": ["scenario-comparison", "derived-preview"],
+    "inspectionTools": ["host.selection.get", "layer.tree.list", "data.layer.describe", "data.projection.describe", "data.geometry.check", "data.derived.describe", "data.derived.preview"],
+    "scope": "full"
+  },
+  {
     "id": "spatial-relationships",
     "purpose": "Select whole features by location, produce matching pairs or summaries and join the nearest feature with an inclusive distance limit.",
     "positiveRequests": ["Which sites are inside zones?", "Keep whole trails that touch a park", "Join the nearest zone name to each site", "Summarize points covered by zones"],
@@ -187,6 +207,16 @@
     "inputRoles": ["vector-layer", "local-table"],
     "outputRoles": ["joined-layer"],
     "inspectionTools": ["layer.tree.list", "data.layer.describe", "data.join_file.describe"],
+    "scope": "full"
+  },
+  {
+    "id": "estimate-reliability",
+    "purpose": "Review survey reliability and count suppressed, missing, uncertain and usable estimates against a documented rule.",
+    "positiveRequests": ["Which vacancy estimates need a warning under our survey’s published reliability rule?", "Check reliability of the selected survey estimates.", "Review the margins of error for these estimates."],
+    "contrastingRequests": ["Check whether these colors work in grayscale.", "Shade districts by vacancy rate.", "Join survey values by district code."],
+    "inputRoles": ["vector-layer"],
+    "outputRoles": ["estimate-reliability-review"],
+    "inspectionTools": ["host.selection.get", "layer.tree.list", "data.layer.describe", "table.filter.check", "table.page.query"],
     "scope": "full"
   },
   {
@@ -222,11 +252,21 @@
   {
     "id": "map-furniture",
     "purpose": "Add and verify a title, symbol legend and metric scale on a page with an existing map frame.",
-    "positiveRequests": ["Add a title, legend and kilometre scale", "Place a title, a linked legend and a metric scale bar on this frame", "Put a title, legend, and km scale on the selected map frame"],
+    "positiveRequests": ["Add a title, legend and kilometre scale", "Place a title, a linked legend and a metric scale bar on this frame", "Put a title, legend, and km scale on the selected map frame", "Add a new key"],
     "contrastingRequests": ["Fit this map on an A4 portrait page", "Change the page title", "Zoom to 1:50000"],
     "inputRoles": ["map-frame", "page-artwork", "styled-layer"],
     "outputRoles": ["page-title", "linked-legend", "scale-bar"],
     "inspectionTools": ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.style.get", "page.legend.get", "page.legend_override.list", "page.scale_bar.get", "art.text_layout.get"],
+    "scope": "full"
+  },
+  {
+    "id": "legend-review",
+    "purpose": "Check printed legend entries against visible rules, saved classes and manual edits, then review one optional label restoration.",
+    "positiveRequests": ["I changed the vacancy breaks and edited the key by hand. Is it still accurate?", "Does my legend still match the map?", "Review the linked legend", "Restore the source label for legend entry 2"],
+    "contrastingRequests": ["Add a new key", "Change the legend font", "Check this page proof"],
+    "inputRoles": ["linked-legend", "map-frame", "styled-layer"],
+    "outputRoles": ["legend-review", "linked-legend"],
+    "inspectionTools": ["host.selection.get", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.style.get", "style.thematic.get", "page.legend.get", "page.legend_override.list"],
     "scope": "full"
   },
   {
@@ -257,6 +297,16 @@
     "inputRoles": ["vector-layer", "placed-label"],
     "outputRoles": ["label-diagnostics"],
     "inspectionTools": ["label.preview.render", "label.placed.list", "label.override.list", "layer.style.get", "view.scale.get", "host.selection.get", "table.page.query", "page.preflight.run"],
+    "scope": "full"
+  },
+  {
+    "id": "required-names",
+    "purpose": "Review the reader’s required place names, manual pins and edge risks on one Layout frame at print size.",
+    "positiveRequests": ["Will visitors find Jackson Lake, Snake River and my pinned Colter Bay Village on this A4 sheet?", "Check required names on this frame: Moran, Jackson", "Review required names"],
+    "contrastingRequests": ["Enlarge the town names", "Why are these labels clipped?", "Check this page proof"],
+    "inputRoles": ["map-frame", "labelled-layer", "required-name-list"],
+    "outputRoles": ["required-name-review"],
+    "inspectionTools": ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "page.required_names.get", "page.preflight.run", "layer.style.get", "label.override.list"],
     "scope": "full"
   },
   {
@@ -320,6 +370,16 @@
     "scope": "full"
   },
   {
+    "id": "quiet-basemap",
+    "purpose": "Reduce visual competition from named background layers while protecting the subject and essential orientation cues.",
+    "positiveRequests": ["Keep the evacuation routes exactly as drawn. Push minor streets and background fills back, but leave crossings and towns easy to find.", "Quiet the basemap", "Tone down Streets while keeping the route unchanged"],
+    "contrastingRequests": ["Make the main route thicker", "Make the rivers the first thing I see, but retain the mountains", "Hide the basemap"],
+    "inputRoles": ["vector-layer", "visual-hierarchy", "map-frame"],
+    "outputRoles": ["reviewed-context"],
+    "inspectionTools": ["layer.tree.list", "layer.style.get", "label.override.list", "art.tree.list", "art.frame_override.list"],
+    "scope": "full"
+  },
+  {
     "id": "visual-hierarchy",
     "purpose": "Emphasize the subject and keep supporting features readable at two sizes.",
     "positiveRequests": ["Make the rivers the first thing I see, but retain the mountains.", "Which features should readers notice first?", "Let the background recede."],
@@ -342,7 +402,7 @@
   {
     "id": "map-color",
     "purpose": "Choose a palette for land cover, ordered rates or deviations around a reference and preview fixed classes.",
-    "positiveRequests": ["Which colors distinguish the land cover categories?", "How should vacancy rates be shaded across both years?", "Which palette shows changes from zero?", "Choose colors for land cover, vacancy rates and changes from zero."],
+    "positiveRequests": ["Which colors distinguish the land cover categories?", "How should vacancy rates be shaded across both years?", "Which palette shows changes from zero?", "Choose colors for land cover, vacancy rates and changes from zero.", "Change the vacancy map palette."],
     "contrastingRequests": ["Which choropleth presets fit Lakes?", "Make the lakes stand out.", "Will this still work in black and white?", "Set the lake fill to blue."],
     "inputRoles": ["vector-layer", "thematic-binding"],
     "outputRoles": ["thematic-key", "classification-preview"],
@@ -350,13 +410,73 @@
     "scope": "full"
   },
   {
+    "id": "map-comparison",
+    "purpose": "Compare two district maps over time with fixed breaks and identify misleading color changes.",
+    "positiveRequests": ["Compare vacancy across these two years. Has the pattern really changed?", "Compare district rates between periods.", "Are these two district maps comparable?"],
+    "contrastingRequests": ["Change the vacancy map palette.", "Shade districts by vacancy rate.", "How should vacancy rates be shaded across both years?"],
+    "inputRoles": ["vector-layer", "thematic-binding", "page-artwork"],
+    "outputRoles": ["comparison-review"],
+    "inspectionTools": ["layer.tree.list", "data.layer.describe", "style.thematic.get_preset", "art.frame.get", "page.legend.get"],
+    "scope": "full"
+  },
+  {
     "id": "color-accessibility",
     "purpose": "Review grayscale legibility, contrast over imagery and colorblind simulations at the intended size.",
-    "positiveRequests": ["Will this still work in black and white?", "How do these trails compare in grayscale?", "Check the key for colorblind readers.", "Inspect low contrast over relief.", "Which labels disappear without hue?"],
+    "positiveRequests": ["Will this still work in black and white?", "How do these trails compare in grayscale?", "Check the key for colorblind readers.", "Inspect low contrast over relief.", "Which labels disappear without hue?", "Check whether these colors work in grayscale."],
     "contrastingRequests": ["Set the lake fill to black.", "Which colors distinguish the land cover categories?", "Increase the town label size.", "How do I export a PNG?"],
     "inputRoles": ["vector-layer", "thematic-binding", "page-artwork"],
     "outputRoles": ["grayscale-proof", "contrast-review"],
     "inspectionTools": ["layer.tree.list", "layer.style.get", "art.tree.list", "page.legend.get"],
+    "scope": "full"
+  },
+  {
+    "id": "frame-orientation",
+    "purpose": "Read true and grid north on a rotated page, check scale and add a reviewed coordinate grid or linked arrow.",
+    "positiveRequests": ["Put a one-kilometre grid on this rotated hiking sheet. Which way is north?", "Compare a graticule and a projected grid", "Which way is north?", "Add a true north arrow", "Add a graticule to this frame"],
+    "contrastingRequests": ["Draw a one-kilometre buffer around the trail.", "Add a scale bar and legend.", "Find the magnetic declination."],
+    "inputRoles": ["page", "map-frame"],
+    "outputRoles": ["frame-orientation-review", "linked-grid"],
+    "inspectionTools": ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "page.frame_grid.list", "page.north_arrow.get", "page.scale_bar.get"],
+    "scope": "full"
+  },
+  {
+    "id": "map-description",
+    "purpose": "Draft editable alternative text and a longer description of a map frame with verified comparisons and coverage limits.",
+    "positiveRequests": ["Write alt text and a longer explanation of this vacancy map for readers who cannot see it.", "Describe this map for a screen reader", "Draft alternative text for the selected frame", "Describe this map"],
+    "contrastingRequests": ["Place this caption below the frame", "Inspect low contrast over relief", "Change the page title"],
+    "inputRoles": ["map-frame", "linked-legend", "thematic-binding"],
+    "outputRoles": ["alternative-text", "detailed-description"],
+    "inspectionTools": ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "layer.tree.list", "page.legend.get", "style.thematic.get", "data.layer.describe", "table.page.query"],
+    "scope": "full"
+  },
+  {
+    "id": "map-form",
+    "purpose": "Help a reader choose a map form after confirming geometry, fields, units and the comparison to make.",
+    "positiveRequests": ["I have neighborhood boundaries, total housing units and vacant units. What kind of map should I make for renters?", "Which representation fits point totals?", "What map type works for regional shares?"],
+    "contrastingRequests": ["Shade districts by vacant units divided by all housing units", "Size the town circles by the number of visitors", "Hide the layer named Map Type"],
+    "inputRoles": ["vector-layer", "confirmed-measure"],
+    "outputRoles": ["map-form-review"],
+    "inspectionTools": ["host.selection.get", "layer.tree.list", "data.layer.describe", "style.thematic.list"],
+    "scope": "full"
+  },
+  {
+    "id": "source-compatibility",
+    "purpose": "Check whether two delivered layers support a comparison across the intended area. Separate observation dates, releases, clipping and coverage.",
+    "positiveRequests": ["Can I compare last year's district counts with these boundaries across the entire county?", "Are these two sources compatible?", "Check source compatibility."],
+    "contrastingRequests": ["Which DEM fits my download budget?", "Can I take this map offline?", "Join this table by district ID."],
+    "inputRoles": ["vector-layer", "source-record"],
+    "outputRoles": ["source-comparison"],
+    "inspectionTools": ["host.selection.get", "layer.tree.list", "catalog.source.list", "catalog.source.describe", "catalog.dataset.describe", "data.layer.describe"],
+    "scope": "full"
+  },
+  {
+    "id": "press-color-review",
+    "purpose": "Preview the impact of assignment and conversion on CMYK colors before printing. Check the selected layout page against a packaged output profile.",
+    "positiveRequests": ["The printer sent a different CMYK profile. Which map colors would change, and what should I check?", "Compare CMYK profiles.", "Review the press colors."],
+    "contrastingRequests": ["Which palette should encode growth and decline?", "Convert the working CMYK profile.", "Preflight this page."],
+    "inputRoles": ["page-artwork", "icc-profile"],
+    "outputRoles": ["press-color-review"],
+    "inspectionTools": ["host.selection.get", "page.tree.list", "art.tree.list", "color.profile.get", "color.swatch.list", "color.profile.preview", "art.image.get", "export.preset.list", "export.preset.check", "page.preflight.run"],
     "scope": "full"
   }
 ]

@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "id": "sk1470a-reach",
+  "title": "Compare inclusive nearest limits and discard both previews",
+  "domain": "data",
+  "fixture": "empty",
+  "inputs": [{"path":"evals/skills/data/sensitivity-clinics.geojson","sha256":"af24bf20fe68f4c49cafd489ad7cee1f0fd5cad19d83bb784179b011ae664103"},{"path":"evals/skills/data/sensitivity-stops.geojson","sha256":"b08c43f7c4de46aad32e3dde8653e3ae30e26a51c2e60067df9a7dec42c17a69"}],
+  "turns": [
+    {"turn":"manual","operation_id":"data.file.import","arguments":{"path":"evals/skills/data/sensitivity-clinics.geojson","name":"Clinics"}},
+    {"turn":"manual","operation_id":"data.file.import","arguments":{"path":"evals/skills/data/sensitivity-stops.geojson","name":"Stops"}},
+    {"turn":"prompt","text":"Which clinics fall within reach of a bus stop if I change the straight-line limit from 500 to 800 metres?"},
+    {"turn":"prompt","text":"Compare both"},
+    {"turn":"prompt","text":"Discard"}
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "read_only_turns": [2,3],
+    "require_finish": false,
+    "required_skill_reads": [
+      {"turn_index":2,"identity":{"id":"analysis-sensitivity","version":"1","sha256":"5327fba12741b92cf7fe544bf29aa3ac0c5b7dfa9aa764d9f9cbc1b29246c539"},"require_delivery":true}
+    ],
+    "prompt_checks": [
+      {"turn_index":2,"exact_skill_reads":true,"inspect_only":true,"forbidden_operations":["data.derived.apply","layer.tree.remove","data.derived.preview"]},
+      {"turn_index":3,"exact_skill_reads":true,"inspect_only":true,"forbidden_operations":["data.derived.apply","layer.tree.remove"]},
+      {"turn_index":4,"exact_skill_reads":true,"inspect_only":true,"forbidden_operations":["data.derived.apply","layer.tree.remove","data.derived.preview"]}
+    ],
+    "assertions": [
+      {"assert":"verified_tool","operation_id":"data.geometry.check","turn_index":2,"require_delivery":false,"pointer":"/findings/invalid","expect":{"equals":{"value":0}}},
+      {"assert":"verified_tool","operation_id":"data.derived.preview","turn_index":3,"require_delivery":false,"pointer":"/request/process/operation/maximum","expect":{"equals":{"value":800}}},
+      {"assert":"verified_tool","operation_id":"data.derived.preview","turn_index":3,"require_delivery":false,"pointer":"/process/distance/unmatched","expect":{"equals":{"value":1}}},
+      {"assert":"engine","operation_id":"data.derived.list","pointer":"","expect":{"count":{"count":0}}},
+      {"assert":"engine","operation_id":"document.revision.get","pointer":"","expect":{"equals":{"value":2}}}
+    ]
+  },
+  "budgets": {"wall_seconds":120,"tool_calls":20,"repairs":2},
+  "provenance": {"established_by":"conformance","reference":"AnalysisSensitivityTests"}
+}

@@ -6,8 +6,11 @@ exact revision to a branch under `codex/mac-ui-smoke/`. Each such push starts on
 Ordinary pull requests, approvals and pushes to main do not trigger it. It is separate
 from the required merge checks and never installs a model.
 
-The standard `xcode-27` runner builds the shipping app sources in Debug with the release
+The standard `xcode-27` runner builds the shipping app sources in Debug with a release-profile
 Rust engine, the verified Tetons sample and one test-only Metal readback hook.
+The smoke build enables a loopback replay of the synthetic HydroRIVERS archive.
+It exercises Add without contacting the publisher or accepting data terms.
+Rebuild with `scripts/build-engine.sh release` for normal app use.
 `app/project-smoke.yml` includes the normal XcodeGen project. The MacSmoke scheme loads
 XCTest inside the running AppKit application. The normal `make app-test` stays hostless.
 
@@ -53,6 +56,15 @@ Run this separately from other Xcode builds in the same worktree.
 
 ## What MacSmoke checks
 
+- Browse Natural Earth in a fresh Catalog. Compare scales, reject the UK
+  viewpoint at 1:110M and choose de facto. Add Rivers from an isolated,
+  preverified cache and use Prepare Offline. Check the edition, credit and
+  retained digest. Compare the regional recommendation without changing
+  the chosen edition and verify river strokes in the fitted Metal canvas.
+  See `natural-earth-scales.png`, `natural-earth-inset.png`,
+  `natural-earth-offline.png` and `natural-earth-rivers.png`.
+  The test uses no public endpoints.
+
 - Search the Tetons map for **1 m DEM** with local interpretation disabled.
   Wait for the coverage map in `catalog-search.png`. Compare USGS 3DEP,
   Copernicus and AWS Terrain Tiles in `catalog-compare.png`. Check the three
@@ -66,10 +78,92 @@ Run this separately from other Xcode builds in the same worktree.
   Add the result and exercise Undo and Redo.
   Edit the source, preview the changed rows and verify replacement and Undo retain the
   layer identity. The two previews are saved in `extract.png` and `extract-rerun.png`.
-- Start a transfer from the local Catalog fixture. Stop after the first verified range,
-  close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
-  Resume the exact job, verify range reuse and measured storage, then prepare the layer
-  offline and reopen the saved copy.
+- In **Catalog → Elevation**, add GEBCO 2026 with source types for the bundled Solent coast.
+  Check the 1,152 category assignments and credit, capture `catalog-gebco.png`, then require
+  identical native GeoTIFF exports and source evidence before and after reopening offline.
+- Select the synthetic Berlin district, choose Buildings and keep height with split
+  batches. Review the plan in `overture-district.png`, reject an unlisted field, then
+  run Add against two local GeoParquet parts. Expect three clipped features, 17,419
+  downloaded bytes and a matching local subset checksum. Capture the resulting
+  map in `overture-subset.png`.
+- Browse the loopback WMS in **Catalog → My Sources → Add Source**. Refuse
+  an unknown layer, inspect route 200 of 205 and save `catalog-layer-200.png`.
+  Check the preview in `catalog-display-plan.png`. The server returns an image
+  only for the reviewed style, date, size and latitude-first extent. Add the
+  image and use **Prepare Offline** to verify its local checksum.
+- Save the loopback station collection in **My Sources** and capture
+  `catalog-saved-service.png`. Choose **Review Plan** on that saved row.
+  Verify the collection and edition in `catalog-saved-feature-plan.png`.
+  Leave the licence unconfirmed and check that no import starts.
+- Open **Public Catalogs** and capture the cached results in `catalog-directory.png`.
+  Send a search to the isolated loopback service with the area option off, then
+  repeat it with the Tetons view included. Check the bounds in the second request
+  and capture the result in `catalog-directory-online.png`. Neither request
+  contacts a public portal.
+- Review **OpenStreetMap → Liechtenstein · Trails** and verify that Add requires
+  confirmation of the entire file in `catalog-osm.png`. No regional download starts.
+  Decline and then confirm ODbL for the synthetic border fixture. Run **Add to Map**
+  through the mounted Catalog and capture its completed job in `catalog-osm-add.png`.
+  Check the resulting editable vector layer, both rows, the incomplete relation,
+  the reviewed digest and the OpenStreetMap credit.
+- Inspect both FIRMS windows and check the missing-account refusal in
+  `catalog-firms.png`. On a separate map, review the three-day NOAA-20 window
+  for the recorded area and run **Add to Map**. The smoke engine can only replay
+  the [public CSV excerpt](../testdata/firms/README.md) from memory. It needs no
+  NASA key and cannot send a FIRMS request. Capture the completed job in
+  `catalog-firms-add.png`. Reopen without the fixture profile and check all 15
+  detections. At the simulated three-hour cutoff, capture the stale inspector
+  in `catalog-firms-reopened.png` and verify that even a credited page cannot print.
+- Compare all three unchecked outdoor listings in `catalog-outdoors.png`.
+  The app verifies the synthetic USFS MapServer layer on loopback. A test-only
+  comparison row shows this local service in `catalog-outdoors-review.png`.
+  Exercise **Review Layers**, refuse Add before licence review, then add the
+  editable trail and verify the winter closure and motor-use field. Rust tests
+  separately cover the portal identity checks and the three publishers.
+- Open **Suggested for This Map → Hiking → Customize sources**. Remove
+  relief and water, review the group in `catalog-hiking-review.png` and run
+  Add with only the loopback paths and places fixtures. Prepare Offline
+  verifies the saved paths subset. Capture `catalog-hiking-offline.png` after
+  checking the job, group and child IDs.
+- The script launches the app twice with the same private fixture server and journal.
+  In the first launch, one hosted test starts a local Catalog transfer, stops after a
+  verified range and closes the saved package. The full suite runs in a new app
+  process. It opens the original document, rebuilds the plan and checks the paused job,
+  budget, byte counts and request count before recording `catalog-transfer.png`.
+  Only then does it resume and verify range reuse, measured storage, Prepare Offline
+  and reopening the saved copy. The private comparison file stays outside the evidence
+  directory. Edit Dunmore’s name locally, then compare
+  with a second pinned delivery that changes both the name and population.
+  Capture the competing names in `catalog-refresh.png` and verify that an
+  unresolved choice prevents Apply. Keep the local name and check that the
+  population changes from 80 to 92. Undo and redo the refresh, checking the
+  resulting values and the saved decision.
+- Open **Catalog → Administrative Boundaries → United States → ADM1 → Compare**.
+  `catalog-boundaries.png` shows the bundled full and simplified gbOpen editions
+  alongside the GADM restriction. `catalog-gbopen.png` shows the simplified plan.
+  A separate disposable map compares GADM with a synthetic full gbOpen file.
+  Confirm GADM cannot start a job, choose **Review gbOpen Instead → Clip → Add to Map**,
+  and capture the completed transfer in `catalog-gbopen-add.png`. The smoke-only
+  loopback server supplies `testdata/boundary-examples/multipart.geojson`,
+  one fictional unit named Example Islands (`demo-01`). Check the clipped extent
+  of both parts, hierarchy, disputed claim, digest and credit. This exercises
+  the native Add path without downloading either publisher’s boundary data.
+- Compare Census county boundary editions in `catalog-census.png` and add the selected
+  counties. Preview a simulated population join against the 2024 boundaries in
+  `catalog-acs-join.png`. Check the joined estimate, margin, annotations and source,
+  then capture the applied choropleth from the map canvas in `catalog-acs-applied.png`.
+- In **Add Source**, inspect the connected `s2-fixture` collection on loopback and record
+  its synthetic licence. **Find Scenes** reads four scenes across two pages. Choose
+  `s2-32632`, set the fixed 0–0.3 stretch, then **Add to Map**. Save and close the map,
+  stop the fixture server and reopen the package. Verify the scene date, three band
+  reads and the 8 × 10 grid. Check that the saved snapshot cannot grant print rights.
+  Reapply the same inspection and terms offline, verify that an uncredited export fails,
+  then export a credited 400 × 500 page and check the blue pixels. The artifact includes
+  the page Export sheet in
+  `catalog-connected-stac.png` and the PNG in `catalog-connected-stac-export.png`.
+- The separate `catalog-sentinel-c1.png` capture shows the bundled **Sentinel-2 Collection 1**
+  plan before any provider contact. The connected fixture exercises the shared imagery
+  workflow. Collection 1 mask reads and band previews have separate engine tests.
 - Open **Window → Welcome** through the responder chain and press Return for the default
   **Open Sample** action. Require an untitled Tetons document with its four layers, a current Final terrain
   image, placed vector labels and a nonblank Metal drawable.
@@ -85,12 +179,25 @@ Run this separately from other Xcode builds in the same worktree.
   Reopen the projection advice for Iceland and capture `iceland-advice.png`.
   Verify that the CRS and Undo state remain unchanged.
   The script exercises delivery and history. Local-model quality requires separate testing.
+- Select the A4 frame in Layout and ask Assistant which required names appear.
+  Compare the pin, lake names and Moran’s right margin in `required-names.png`
+  with `compose-proof.png`. Have a cartographer inspect the latter at 210 × 297 mm.
+  Zero clipped labels cannot establish legibility over the relief edge.
 - Inspect the bundled Overture Buildings source in Catalog. Confirm that
   **Check for Updates…** is visible and enabled in Source Health, capture
   `catalog-health.png` and leave the map revision unchanged.
+- Select the district layer and ask which map form would help renters.
+  Confirm vacant units as a share of all housing units and review the
+  thematic fill recommendation in `map-form.png`. Close the brief and
+  verify that the selection, styles and Undo action remain unchanged.
 - Compare the map typography before and after the proposed changes in color
   and grayscale. Inspect the printed symbols and linked key together in
   `symbols-key-grayscale.png`. Check individual labels and symbols at print size.
+- Compare `quiet-proof-before.png` and `quiet-proof-after.png` at A4 size.
+  Trace the unchanged route across Mill Crossing and North Bridge. In
+  `quiet-basemap.png`, check that only streets and land are proposed.
+  Discard preserves the map. After Apply, one Undo restores both layers
+  while retaining both pinned names.
 - Open **View → Geoprocessing** and use the mounted **Build Terrain Surface** model to run
   100 m contours. Check for a preview without document changes before adding the group.
   Set Lakes opacity to 50% with the same document edit the inspector uses.
@@ -256,10 +363,21 @@ The hosted workflow checks [the audited PROJ version](../.github/actions/native-
 From the repository root run
 
 ```sh
-scripts/build-engine.sh release
+scripts/build-engine.sh smoke
 python3 scripts/prepare-beta-sample.py --fetch-inputs
 python3 scripts/prepare-beta-sample.py --profile release
 scripts/mac-ui-smoke.sh
+```
+
+To also exercise **Add to Map** with a local copy of the
+[verified Liechtenstein edition](osm-pbf.md), supply its path after reviewing
+the ODbL terms. The smoke test checks the file against the selected region’s
+size and SHA-256 before Add. It uses the local importer and captures the
+completed job in `catalog-osm-pinned-add.png`. The Geofabrik transport is
+outside this offline test.
+
+```sh
+CARTO_SMOKE_OSM_PBF=/path/to/liechtenstein-260101.osm.pbf scripts/mac-ui-smoke.sh
 ```
 
 The script prints the private evidence directory under `/private/tmp`. Its parent

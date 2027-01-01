@@ -8,25 +8,36 @@ struct PageComposition: Sendable {
     static let cancel = "Cancel"
     static let frameName = "Main map"
     enum Workflow: String, Sendable {
+        case orientation = "frame-orientation"
+        case press = "press-color-review"
         case fit = "compose-page"
         case furniture = "map-furniture"
+        case legend = "legend-review"
         case credits = "source-credits"
+        case requiredNames = "required-names"
         case preflight = "page-preflight"
         case export = "page-export"
+        case describe = "map-description"
 
         var edits: Set<String> {
             switch self {
+            case .orientation: ["page.frame_grid.set", "page.north_arrow.add"]
             case .fit: ["page.tree.add", "art.frame.add"]
             case .credits: ["page.attribution.add", "art.text.add"]
-            case .preflight: []
+            case .preflight, .requiredNames, .describe, .press: []
             case .export: [PageExport.operation]
+            case .legend: ["page.legend_override.apply"]
             case .furniture: ["art.text.add", "page.legend.add", "page.scale_bar.add", "page.legend_override.apply"]
             }
         }
     }
     let workflow: Workflow
     let landscape: Bool
+    var orientation: FrameOrientation.Request?
+    var names: RequiredNames?
     var proof = false
+    var legendOnly = false
+    var legendRequest: LegendReview.Request?
     var exportRequest: PageExport.Request?
     var pageName: String { landscape ? "A4 landscape" : "A4 portrait" }
     var trim: String { landscape ? "297 × 210 mm" : "210 × 297 mm" }
@@ -36,13 +47,25 @@ struct PageComposition: Sendable {
     /// quoted names or trailing qualifications to turn another goal into this one.
     static func request(_ goal: String) -> Self? {
         let text = goal.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if let orientation = FrameOrientation.Request(text) {
+            return Self(workflow: .orientation, landscape: false, orientation: orientation)
+        }
+        if let request = RequiredNames(goal) {
+            return Self(workflow: .requiredNames, landscape: false, names: request)
+        }
+        if PressColorReview.matches(text) { return Self(workflow: .press, landscape: false) }
         if let request = PageExport.Request(text) {
             return Self(workflow: .export, landscape: false, exportRequest: request)
         }
+        if MapDescription.matches(text) { return Self(workflow: .describe, landscape: false) }
         if PagePreflight.matches(text) {
             return Self(workflow: .preflight, landscape: false, proof: text.contains("proof"))
         }
         if SourceCredits.matches(text) { return Self(workflow: .credits, landscape: false) }
+        if let request = LegendReview.Request(text) {
+            return Self(workflow: .legend, landscape: false, legendRequest: request)
+        }
+        if MapFurniture.addKey(text) { return Self(workflow: .furniture, landscape: false, legendOnly: true) }
         if MapFurniture.matches(text) { return Self(workflow: .furniture, landscape: false) }
         let paper = #"(?:an? |the )?(?:(?:portrait|landscape) a4|a4(?: portrait| landscape)?)"#
         let fit = #"(?:fit|place|put) (?:this |the |my )?(?:current )?(?:map|view|map view) (?:on|onto|in|to) "# + paper + #"(?: page| sheet)?"#
@@ -57,14 +80,20 @@ struct PageComposition: Sendable {
         let revision: UInt64
         let pageID: String?
         let question: PendingQuestion
+        var orientation: FrameOrientation?
+        var namesFrame: String?
+        var press: PressColorReview?
         var furniture: MapFurniture?
+        var legend: LegendReview?
         var credits: SourceCredits?
         var export: PageExport?
+        var description: MapDescription?
     }
 
     enum Status: Sendable {
         case review(Review)
         case approval(PageExport.Delivery)
+        case description(MapDescriptionDraft)
         case cancelled
         case done(String)
         case blocked(String)
@@ -199,6 +228,13 @@ struct PageComposition: Sendable {
                     }
                 }
                 switch workflow {
+                case .orientation:
+                    guard let orientation else { throw Block("Choose a grid or an orientation check.") }
+                    if let confirmed {
+                        guard let plan = confirmed.orientation else { return .cancelled }
+                        return try plan.answer(reply, session: &session)
+                    }
+                    return try FrameOrientation.inspect(orientation, layout: layout, session: &session)
                 case .export:
                     if let export = confirmed?.export {
                         guard let destination else { return .cancelled }
@@ -206,6 +242,15 @@ struct PageComposition: Sendable {
                     }
                     guard let exportRequest else { throw Block("Specify one page and one format.") }
                     return try exportRequest.review(layout, session: &session)
+                case .requiredNames:
+                    guard let names else { throw Block("Supply the list of names to review.") }
+                    return try names.inspect(layout, confirmed: confirmed, reply: reply, session: &session)
+                case .describe:
+                    if let plan = confirmed?.description { return try plan.answer(reply, session: &session) }
+                    return try MapDescription.inspect(layout, session: &session)
+                case .press:
+                    if let plan = confirmed?.press { return try plan.answer(reply, session: &session) }
+                    return try PressColorReview.inspect(layout, session: &session)
                 case .preflight:
                     let result = try PagePreflight.inspect(layout, proof: proof, session: &session)
                     return .done(result.message)
@@ -216,11 +261,15 @@ struct PageComposition: Sendable {
                 case .credits:
                     if let plan = confirmed?.credits { return try plan.answer(reply, session: &session) }
                     return try SourceCredits.inspect(notices: notices, session: &session)
+                case .legend:
+                    if let plan = confirmed?.legend { return try plan.answer(reply, session: &session) }
+                    guard let legendRequest else { throw Block("Request a fresh legend review.") }
+                    return try LegendReview.inspect(layout, request: legendRequest, session: &session)
                 case .furniture:
                     if let confirmed, let plan = confirmed.furniture {
                         return try plan.answer(reply, session: &session)
                     }
-                    return try MapFurniture.inspect(session: &session)
+                    return try MapFurniture.inspect(session: &session, legendOnly: legendOnly)
                 }
             } catch {
                 let reason = (error as? Block)?.reason ?? "A page or frame could not be verified."

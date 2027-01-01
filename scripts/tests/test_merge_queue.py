@@ -24,6 +24,16 @@ def jobs(app="success"):
                 ("Guard (Linux)", "success"), ("Engine (Rust)", "success"), ("App (Xcode)", app)])]
 
 
+IOS = {"path": "app/iOS/Reader/App.swift", "changeType": "ADDED"}
+
+
+def ios_run():
+    gate = jobs("skipped")
+    gate[1]["conclusion"] = "skipped"
+    gate[0]["steps"] = [{"name": "iOS-only changes", "conclusion": "success"}]
+    return {**run_record(1), "jobs": gate}
+
+
 class MergeQueueTests(unittest.TestCase):
     def queue(self, runs, selected=None, app_needed=False, older=None, env=None, branch=None,
               files=None, pages=None, checked_head=HEAD, base="main", slots=None):
@@ -63,13 +73,15 @@ elif args[:2] == ["pr", "view"]:
     if args[2] == "700":
         labels = [{"name": n} for n in (older.get("labels") or ["approved"])]
         print(json.dumps({"number":700,"isDraft":False,"baseRefName":"main","mergeable":"MERGEABLE","headRefName":older.get("branch") or "issue-700-slice",
-            "headRefOid":"b"*40,"labels":labels,"changedFiles":1,"files":[{"path":"engine/src/lib.rs","changeType":"MODIFIED"}]}))
+            "headRefOid":"b"*40,"labels":labels,"changedFiles":1,"files":[older.get("file", {"path":"engine/src/lib.rs","changeType":"MODIFIED"})]}))
     elif args[-1] == "headRefOid,updatedAt":
         print(json.dumps({"headRefOid":fixture["checked_head"], "updatedAt":"2026-11-01T00:00:00Z"}))
     else:
         print(json.dumps({"number":756,"isDraft":False,"baseRefName":fixture["base"],"mergeable":"MERGEABLE","headRefName":fixture.get("branch") or "issue-756-slice",
             "headRefOid":"a"*40,"labels":[{"name":"approved"}],"files":fixture["files"],
             "changedFiles":len(fixture["files"]), "updatedAt":"2026-11-01T00:00:00Z"}))
+elif args[0] == "api" and fixture["slots"] is not None and "/files?" in args[2]:
+    print(json.dumps({"filename":"engine/src/lib.rs","status":"modified"}))
 elif args[0] == "api" and fixture["slots"] is not None:
     assert "--paginate" in args
     for n, sha in fixture["slots"]:
@@ -148,6 +160,41 @@ else:
                             "url": "https://example.invalid/jobs/9"}]
         calls = self.queue([green], selected=green, older={"runs": [pending], "selected": pending}, branch="merge-queue-tweak")
         self.assertTrue(any(call[:3] == ["pr", "merge", "756"] for call in calls), calls)
+
+    def test_ios_only_merges_on_explicit_guard_even_while_older_mac_pr_waits(self):
+        pending = run_record(2, conclusion=None, status="in_progress", head="b"*40)
+        gate = ios_run()
+        for jobs_seen in [gate["jobs"], gate["jobs"][:1]]:
+            files = [IOS, {"path": "changelog.d/1.md", "changeType": "ADDED"}]
+            calls = self.queue([gate], {**gate, "jobs": jobs_seen}, files=files,
+                               older={"runs": [pending], "selected": pending})
+            merge = next(call for call in calls if call[:3] == ["pr", "merge", "756"])
+            self.assertEqual(merge[merge.index("--match-head-commit") + 1], HEAD)
+
+    def test_ios_only_cannot_hold_a_mac_slice_even_during_repair(self):
+        green = {**run_record(1), "jobs": jobs()}
+        for labels in [["approved"], ["approved", "ci-failed"]]:
+            calls = self.queue([green], green, older={"file": IOS, "runs": [], "labels": labels})
+            self.assertTrue(any(call[:3] == ["pr", "merge", "756"] for call in calls), calls)
+
+    def test_ios_only_requires_its_own_marker_and_current_head(self):
+        self.assert_not_merged(self.queue([], files=[IOS]))
+        for steps in [[], [{"name": "iOS-only changes", "conclusion": "skipped"}],
+                      [{"name": "Defer Mac jobs", "conclusion": "success"}]]:
+            gate = ios_run()
+            gate["jobs"][0]["steps"] = steps
+            self.assert_not_merged(self.queue([gate], gate, files=[IOS]))
+        gate = ios_run()
+        self.assert_not_merged(self.queue([gate], {**gate, "headSha": "c"*40}, files=[IOS]))
+
+    def test_ios_marker_never_waives_mac_gate_for_mixed_files_or_rename(self):
+        gate = ios_run()
+        for other in ["app/Sources/X.swift", "engine/x.rs", "docs/m3-status.md"]:
+            files = [IOS, {"path": other, "changeType": "DELETED"}]
+            self.assert_not_merged(self.queue([gate], gate, files=files))
+            files = [{**IOS, "changeType": "RENAMED"}]
+            pages = [[{"filename": IOS["path"], "status": "renamed", "previous_filename": other}]]
+            self.assert_not_merged(self.queue([gate], gate, files=files, pages=pages))
 
     def test_a_pending_tooling_pull_request_does_not_hold_slices(self):
         green = run_record(1); green["jobs"] = jobs()

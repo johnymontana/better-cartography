@@ -6,6 +6,7 @@ import Foundation
 public struct GuidedMapTool: Equatable, Sendable {
     public enum Kind: String, Sendable {
         case contours
+        case classes = "slope-aspect"
         case profile = "route-profile"
         case coverage = "scale-representation"
     }
@@ -16,6 +17,7 @@ public struct GuidedMapTool: Equatable, Sendable {
     public let goal: String
 
     static func intent(_ text: String) -> Kind? {
+        if TerrainClassPlan(text) != nil { return .classes }
         let words = Set(text.split { !$0.isLetter && !$0.isNumber }.map(String.init))
         if let verb = text.split(whereSeparator: \.isWhitespace).first,
            ["add", "make", "create", "draw", "generate", "prepare", "refresh", "update"].contains(verb),

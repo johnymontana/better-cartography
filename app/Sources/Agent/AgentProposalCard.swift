@@ -1,6 +1,20 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import CartoAgent
 import SwiftUI
+
+/// A parked comparison and a hidden receipt retain their own action even
+/// when the same document also has a Catalog suggestion.
+struct AgentProposalResumeButton: View {
+    let model: AgentProposalModel
+
+    var body: some View {
+        Button(model.hasProposal ? "Resume proposal" : model.badge, systemImage: "rectangle.on.rectangle") {
+            model.showCard()
+        }
+        .buttonStyle(.bordered).accessibilityHint(model.badge)
+    }
+}
 
 /// Current comparison pixels intercept the canvas; stale/applied cards leave
 /// the live canvas and manual editing available (boards 01/08, COLLAB-003/005).
@@ -23,10 +37,7 @@ struct AgentProposalOverlay: View {
                 }
                 VStack(alignment: .trailing, spacing: 8) {
                     if !model.isCardVisible {
-                        Button(model.hasProposal ? "Resume proposal" : model.badge, systemImage: "rectangle.on.rectangle") {
-                            model.showCard()
-                        }
-                        .buttonStyle(.bordered).accessibilityHint(model.badge)
+                        AgentProposalResumeButton(model: model)
                     }
                     if model.isCardVisible, let record = model.record {
                         CartoFloatingCard(title: record.title, subtitle: model.badge) {
@@ -55,6 +66,10 @@ struct AgentProposalOverlay: View {
                             ScrollView {
                                 VStack(alignment: .leading, spacing: 8) {
                                     Text(record.rationale).font(.callout).fixedSize(horizontal: false, vertical: true)
+                                    if let goal = model.requestContext?.humanRequest, StyleRequest(goal).quietContext {
+                                        Text("Styles are shared across views and page frames. Check crossings, town names and boundaries at print size. Review frame visibility in Layout.")
+                                            .font(.callout).fixedSize(horizontal: false, vertical: true)
+                                    }
                                     if model.hasComparison, model.comparesVariants,
                                        let a = model.afterImage, let b = model.alternativeImage {
                                         HStack(spacing: 10) {
