@@ -7,7 +7,8 @@ import XCTest
 extension StudioSmokeTests {
     @MainActor
     func openRiversForAsk() async throws -> StudioSample {
-        let output = URL(fileURLWithPath: try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String))
+        let screenshots = URL(fileURLWithPath: try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String))
+        let output = try fixtureDirectory(in: screenshots)
         let doc = MapDocument()
         addTeardownBlock { @MainActor in doc.close() }
         NSDocumentController.shared.addDocument(doc)
@@ -17,7 +18,7 @@ extension StudioSmokeTests {
         let host = try XCTUnwrap(doc.windowControllers.first as? MapWindowController)
         let window = try XCTUnwrap(host.window)
         window.makeKeyAndOrderFront(nil)
-        let ui = StudioSample(document: doc, window: window, controller: host, rivers: "", output: output)
+        let ui = StudioSample(document: doc, window: window, controller: host, rivers: "", output: screenshots)
         try await ui.resize(1340, 850)
         let waters = output.appending(path: "Water.geojson")
         try Data(#"""
