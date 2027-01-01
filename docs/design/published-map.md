@@ -7,11 +7,10 @@ the author picks the layer groups a recipient can switch on and off. Better Cart
 opens the file with no engine, no project data and no licence (owner decisions 1, 2, 6 and 8 in
 [ADR 0019](../adr/0019-iphone-reader-and-ipad-authoring.md)).
 
-**Status, 2026-12-31.** Design only. Nothing in this document is built. Format 1.0 is a draft
-until the freeze described under *Versioning and compatibility*. Every byte count is an estimate
-until spike S1 measures it, and a statement marked *unverified* names the spike that settles it
-(see *Spikes*). The code paths cited were read on main at `5434f1fc8`. No build or test was run
-for this document.
+**Status, 2027-01-01.** Format 1.0 is a draft until the freeze described under *Versioning
+and compatibility*. The Mac prototypes measure specific fixtures and link configurations.
+They do not implement the production writer or qualify the Reader. The original design cited
+code paths on main at `5434f1fc8`. The measurements name their own revisions and limits.
 
 **Scope.** Two file formats and the engine work that writes, checks and imports them: `.bcmap`,
 the published map, and `.bcfield`, the notes and tracks that return from the reader. This
@@ -83,12 +82,21 @@ writer adds no native library. Rejected: a stored ZIP or a package directory; MB
 (web-mercator tile schemes, no pages, alpha planes or lattices); GeoPDF or GeoTIFF (no exact
 toggles, no feature table, no binding for returned field data).
 
-Writer binding (RD-D3, *unverified*, S4): link the sqlite3 already present in each build, through
-`rusqlite` without its bundled feature or, failing that, a small hand-declared FFI located with
-pkg-config as `engine/crates/carto-data/build.rs` locates its libraries. A second copy of sqlite3
-would duplicate symbols in the static release build. If neither links on the Homebrew development
-build, the static release build and Linux CI, the container falls back to a stored ZIP with the
-same logical tables. S4 runs before any container code is written.
+**Writer binding (RD-D3, S4, 2027-01-01).** [The link probe](https://github.com/johnymontana/better-cartography/pull/1595)
+ran both non-bundled rusqlite 0.41.1 and a hand-declared FFI against host SQLite on macOS
+and [Linux](https://github.com/johnymontana/better-cartography/actions/runs/53109384840/job/164459679066).
+Both also linked for the arm64 iOS 27.3 simulator SDK with a 27.0 minimum. Each executable
+imported 16 or 4 SQLite symbols respectively and defined none. On the Mac the Homebrew GDAL
+dylib itself links a different SQLite from the one used by PROJ and the probes.
+
+With the repository's `deps/build-static.sh` recipe, both bindings ran against arm64
+release archives of GDAL 3.12.4, PROJ 9.9.1 and SQLite 3.55.0. Each executable defined 280
+SQLite symbols with zero imports or duplicate definitions. The probe normalised framework
+names and SDK stub paths in a private copy of `gdal.pc`. This is the current vcpkg recipe.
+Repeat the checks with the production dependency set in #72 when available.
+
+Prefer non-bundled rusqlite for the prototype. Keep the stored ZIP fallback with the same
+logical tables if neither binding can use the final platform libraries.
 
 | Table | Content |
 | --- | --- |
@@ -246,7 +254,7 @@ to the level size. A missing row in an alpha plane is a transparent tile.
 
 | `codec` | Name | Use | Exactness |
 | --- | --- | --- | --- |
-| 0 | `jpeg` | Opaque planes with relief or imagery; baseline, 4:4:4 | Lossy; threshold set by S1 |
+| 0 | `jpeg` | Opaque tiles in high quality, baseline 4:4:4 | Lossy, see S1 under *Size budget* |
 | 1 | `png` | Opaque planes, lossless, 8-bit RGB | Exact |
 | 2 | `rgba8p-deflate` | Alpha planes: premultiplied RGBA8, row-major, raw DEFLATE | Exact by construction; no decoder premultiplies |
 | 3 | `solid` | A tile of one colour: 4 bytes | Exact |
@@ -448,10 +456,15 @@ layers always on, regroups, or changes the blend. Baking both states of an affec
   layer out of range at the design scale is absent at every zoom and is an `omitted` finding. On
   a ladder sheet a group with no ink at the current level reads "Not shown at this zoom".
 
-**Recomposition parity** is a merge-gate test. The reference reader's render with all groups on
-matches the engine's direct render of the same sheet within 2/255 per channel for lossless
-planes; band splitting changes the rounding order. The threshold is fixed after S2 on the owner's
-own maps.
+**Recomposition parity** remains a merge gate. The proposed maximum difference from the
+engine's direct render is 2/255 per channel across the all-on lossless sheet. The
+[S2 prototype](https://github.com/johnymontana/better-cartography/pull/1595) exceeded it on
+2027-01-01. At 800 × 1000 px, one candidate group per painted layer, Tetons admitted all
+four groups and differed by up to 3/255 (18 channels over 2). Countries admitted its only
+group and differed by up to 4/255 (96 channels over 2). Empty was exact. A control with
+Multiply relief over a synthetic tint refused both and admitted the vectors above them.
+Direct premultiplied readback and reconstruction from straight RGBA agreed. Keep the gate
+open pending a rounding analysis and a comparison on the owner's maps.
 
 ## Attribution, credits and rights
 
@@ -521,6 +534,19 @@ whole level with all groups on is compared with the engine's direct export of th
 the same size: lossless planes within the recomposition tolerance, JPEG above a PSNR threshold
 set by S1.
 
+**Decoder measurements (S10, 2027-01-01).** On an M4 Max running macOS 27.3.1 the
+[codec probe](https://github.com/johnymontana/better-cartography/pull/1595) compared nine
+tiles, including Tetons, vector and text renders, noise and a cropped edge. Apple Compression
+recovered all 5,214,980 premultiplied colour bytes and 1,303,745 mask bytes exactly from raw
+DEFLATE. Two-band masked Metal composition differed from the integer reference by at most
+2/255 per channel. These are Mac measurements. Device qualification remains open.
+
+For the same baseline 4:4:4 JPEG bytes, ImageIO and zune-jpeg 0.5.15 differed by up to 41/255
+at Q80. Across Q90 through Q100 the maximum was 3/255 over 43,023,585 channel comparisons.
+Use Q90 as the proposed minimum and 3/255 as a decoder comparison tolerance on these
+fixtures. This measures agreement between decoders. The fidelity gate above measures
+encoding loss against the original pixels.
+
 ## Versioning and compatibility
 
 *Requirements PM-04 to PM-06, PM-25 · Decisions RD-D16, RD-D17, RD-D32.*
@@ -585,36 +611,38 @@ ever accepted.
 
 *Requirement PM-20.*
 
-Pixel counts are exact arithmetic. Bytes per pixel are assumptions, and S1 replaces every byte
-figure with a measurement. One point is 0.000352778 m.
+**Composite tiles measured on 2027-01-01 (S1).** The [prototype](https://github.com/johnymontana/better-cartography/pull/1595)
+exported each level on an M4 Max. The writer used 512 px tiles, four bytes for a solid
+colour and the smaller of PNG or baseline 4:4:4 JPEG at Q90 for other tiles. Each SQLite
+file holds the opaque composite tiles and their index on 4,096-byte pages after VACUUM.
+These sizes exclude toggle planes, masks, id grids, lattices, legends stored separately,
+feature data and the manifest. The last column times the codec choice and encoding only.
 
-| Example | Level 0 | All levels | Estimated file |
-| --- | --- | --- | --- |
-| Tetons, fixed view sheet at 1:174,000, 750.5 × 997.8 pt, 12 px per pt | 9,006 × 11,974 px, 107.8 Mpx; one pixel is 5.1 m on the ground | 143.8 Mpx in 584 tiles per plane | Stage A 14 to 23 MB; stage B with two groups 15 to 28 MB |
-| Tetons, ladder view sheet, 4.25 px per pt (stage C) | Built levels at 1:174,000, 123,000, 87,000, 61,500 and 43,500 | 419 Mpx built plus 4.5 Mpx of overviews | 40 to 65 MB |
-| Natural Earth world, Equal Earth at 1:100,000,000, 977.6 × 475.8 pt, 12 px per pt | 11,731 × 5,710 px, 67.0 Mpx; one pixel is 2.9 km | 89.3 Mpx in 375 tiles | 3.5 to 7 MB, including two lattices of 1.05 MB each as `f64le` |
-| Letter page, 12 px per pt | 7,344 × 9,504 px, 69.8 Mpx | 93 Mpx | 8 to 14 MB |
-| A2 page, 12 px per pt | | 385 Mpx | 30 to 58 MB |
+| Sheet | Finest level | Levels | Tiles | SQLite bytes | Encode ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Tetons fixed | 9006 × 11974 | 6 | 584 | 9,519,104 | 7,403 |
+| Tetons ladder | 12759 × 16963 | 9 | 1,703 | 23,478,272 | 17,378 |
+| Natural Earth world | 11731 × 5710 | 6 | 375 | 2,822,144 | 1,252 |
+| Letter portrait | 7344 × 9504 | 6 | 394 | 4,329,472 | 2,862 |
 
-- Assumed bytes per pixel for a composite plane with relief: 0.07 to 0.12 at level 0, 0.12 to
-  0.20 at level 1, 0.25 to 0.40 at level 2. For flat vector fills, lossless: 0.015 to 0.04.
-- The Tetons sample is a map view in EPSG:26912 with four layers and a 30 m DEM. At level 0 one
-  DEM cell covers 5.9 px, so relief is smooth interpolation beyond level 2. Its 800 × 1000 px
-  export at 72 dpi is about 1:174,000; 1:100,000 is the terrain generalisation preset, not the
-  drawing scale.
-- Id grids, lattices, attributes and legend for the Tetons sheet are under 1 MB together. A
-  33 × 33 lattice is 17 KB each way.
-- The map export caps allow the Tetons ladder down to about 1:20,300. A finer level is refused
-  with a finding that names the limit.
-- No page fixture exists. The first writer slice authors `tetons-page` (Letter portrait, a main
-  frame, an inset frame rotated 15 degrees, a legend and an attribution block).
-- Mail attachments are typically limited to 20 to 25 MB by the provider. Larger files travel by
-  AirDrop, Files or a link the author hosts.
+The Tetons view covers 750.5 × 997.8 pt at about 1:174,000 in EPSG:26912. One fixed-sheet
+pixel represents about 5.1 m on the ground. The ladder uses five built scales from about
+1:43,500 to 1:174,000 in steps of √2, then the overviews of the coarsest built level.
+The world uses Natural Earth countries in Equal Earth. The Letter page has a main Tetons
+frame, a 15° inset, a legend and an attribution block. The probe made a fresh CLI export
+per overview. Reusing a single display list at multiple densities is still to be tested.
 
-The publish check estimates bytes per sheet for each density and quality choice before anything
-is written, and the publish sheet shows the size (PM-20). The author's controls are density,
-quality, and whether a sheet is a ladder. Large pages (A2 and up) could reach hundreds of
-megabytes at the higher densities.
+**Proposed defaults.** Keep 12 px per point for fixed sheets and 4.25 for each ladder
+step pending the owner's sharpness decision. At Q90 the minimum whole-level RGB PSNR
+against the opaque source was 39.509 dB. Propose 40 dB per level and lossless encoding
+when the level misses it. Only the last overviews of the fixed and ladder sheets fell
+short (39.984 and 39.509 dB). The measured sizes precede that fallback. The comparison
+uses decoded JPEG and lossless tiles together. Check text and thin strokes visually
+before freezing a threshold.
+
+The publish check estimates bytes per sheet for each density and quality choice before
+writing. Show that estimate in the publish sheet (PM-20). The full package cost and A2
+page size remain unmeasured.
 
 ## Field return file (`.bcfield`)
 
