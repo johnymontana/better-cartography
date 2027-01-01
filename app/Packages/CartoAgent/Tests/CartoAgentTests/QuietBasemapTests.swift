@@ -65,6 +65,18 @@ struct QuietBasemapTests {
         #expect(proof.refusal(proposal(change), at: 3) != nil)
     }
 
+    @Test func preserveNamedContextAcrossQuestionReplies() throws {
+        for reply in ["Leave Streets unchanged", "Preserve Streets", "Keep “Streets”", "Streets"] {
+            var proof = try prepared()
+            proof.protect(reply)
+            #expect(proof.refusal(proposal(change), at: 3) != nil)
+        }
+        var proof = try prepared("quiet streets")
+        proof.protect("Streets")
+        proof.protect("Keep towns")
+        #expect(proof.refusal(proposal(change), at: 3) != nil)
+    }
+
     @Test func inspectAllFramesAndRejectUnsafePaintOrLabels() throws {
         var proof = try prepared()
         proof.note("art.tree.list", arguments: "{}",
