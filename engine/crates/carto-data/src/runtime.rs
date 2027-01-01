@@ -48,6 +48,27 @@
 //! through `duckdb::ffi::duckdb_open_ext` and `Connection::open_from_raw`.
 //! `httpfs` is optional: a connection that asks for it fails if it is not
 //! linked, and no project, user or agent connection asks.
+//!
+//! `deps/ios/build-duckdb.sh` builds such a library for iOS, and
+//! `examples/spatial_probe.rs` exercises it.
+//!
+//! ## The linked spatial extension and PROJ
+//!
+//! The official extension file is self-contained: it links private copies of
+//! GDAL and PROJ and embeds a `proj.db`, which it hands to PROJ through an
+//! in-memory SQLite VFS that it also installs on PROJ's *default* context. A
+//! linked extension cannot keep private copies: one process image has one
+//! GDAL and one PROJ, the engine's. So the iOS build compiles the extension
+//! without its embedded database (`SPATIAL_EMBED_PROJ_DB=OFF`, a patch under
+//! `deps/ios/patches/duckdb-spatial/`), and then:
+//!
+//! - `ST_Transform` and `ST_Read` use the same PROJ and GDAL versions as the
+//!   engine's own reprojection, not the versions the official extension pins.
+//!   Results can differ from the Mac's in the last digits, or by a datum
+//!   shift where PROJ's database changed between the two versions.
+//! - The extension leaves PROJ's default context alone and reads the
+//!   `proj.db` the engine configures: the bundled one after
+//!   [`initialize_bundled_runtime`], else `PROJ_DATA` or PROJ's own default.
 
 use std::ffi::{CStr, CString, c_char};
 use std::path::{Path, PathBuf};
@@ -144,6 +165,16 @@ struct Runtime {
 }
 
 static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(Mutex::default);
+
+// Public PROJ C ABI, from the libproj this crate already links.
+#[cfg(carto_duckdb_linked_extensions)]
+unsafe extern "C" {
+    fn proj_context_set_search_paths(
+        context: *mut std::ffi::c_void,
+        count: std::ffi::c_int,
+        paths: *const *const c_char,
+    );
+}
 
 struct SearchPathTokens(*mut *mut c_char);
 impl Drop for SearchPathTokens {
@@ -379,6 +410,23 @@ impl Resources {
         // SAFETY: the NUL-terminated list and its strings outlive this call;
         // GDAL copies the search paths and does not mutate the input list.
         unsafe { gdal_sys::OSRSetPROJSearchPaths(paths.as_ptr().cast()) };
+        #[cfg(carto_duckdb_linked_extensions)]
+        {
+            // The linked spatial extension shares the engine's PROJ and has no
+            // proj.db of its own (see "The linked spatial extension and PROJ"
+            // in the module docs). It creates its contexts with
+            // `proj_context_create`, which copies PROJ's default context, and
+            // GDAL's call above reaches only GDAL's contexts. So the default
+            // context gets the same search path, here, before any worker
+            // thread exists (`initialize_bundled_runtime` refuses to run
+            // after native use has begun).
+            let path = CString::new(path_text(&self.proj)?)
+                .map_err(|_| DataError::Other("bundled PROJ path contains NUL".into()))?;
+            let pointers = [path.as_ptr()];
+            // SAFETY: a null context is PROJ's default context; PROJ copies the
+            // one NUL-terminated path before returning.
+            unsafe { proj_context_set_search_paths(std::ptr::null_mut(), 1, pointers.as_ptr()) };
+        }
         gdal::spatial_ref::SpatialRef::from_epsg(4326).map_err(|e| {
             DataError::Other(format!(
                 "could not read bundled PROJ database {}: {e}. Reinstall the complete app bundle",

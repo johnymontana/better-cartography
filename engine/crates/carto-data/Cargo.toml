@@ -26,7 +26,7 @@ roxmltree = "0.20"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 png = "0.18"
 tempfile = { workspace = true }
-duckdb = { version = "1", features = ["bundled", "json", "parquet"] }
+# duckdb is declared per target below.
 # crates.io 0.18 predates GDAL 3.13; main has pre-built 3.13 bindings. Re-pin to a release when published.
 gdal = { git = "https://github.com/georust/gdal", rev = "c0a6266b987a2c2d44aea9956c2cae1ed71445cf" }
 # Same revision as `gdal`, for `OSRSetFromUserInputEx`, which `gdal` does not wrap.
@@ -44,6 +44,22 @@ geozero = { version = "0.15.1", default-features = false, features = ["with-mvt"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 zip = { version = "6.0.0", default-features = false, features = ["deflate-flate2"] }
 ruzstd = "0.9"
+
+# Everywhere except iOS, libduckdb-sys compiles DuckDB itself (`bundled`) with
+# the json and parquet extensions; spatial is installed or loaded from a file
+# at run time (src/runtime.rs).
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+duckdb = { version = "1", features = ["bundled", "json", "parquet"] }
+
+# iOS cannot load an extension file, and the bundled build cannot compile the
+# spatial extension. There the crate links a DuckDB static library that
+# deps/ios/build-duckdb.sh builds with core_functions, json, parquet and
+# spatial linked in, found through DUCKDB_LIB_DIR, DUCKDB_INCLUDE_DIR and
+# DUCKDB_STATIC=1 (build.rs checks them). The duckdb crate's `json` and
+# `parquet` features each imply `bundled`, so none is named here; with
+# resolver 2 the features above are not unified into an iOS build.
+[target.'cfg(target_os = "ios")'.dependencies]
+duckdb = { version = "1" }
 
 [dev-dependencies]
 # Load-bearing beyond tests/catalog_fixtures.rs: with feature unification this

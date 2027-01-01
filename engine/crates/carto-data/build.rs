@@ -40,6 +40,9 @@ fn main() {
     if ios || env::var_os("CARGO_FEATURE_LINKED_DUCKDB_EXTENSIONS").is_some() {
         println!("cargo:rustc-cfg=carto_duckdb_linked_extensions");
     }
+    if ios {
+        linked_duckdb_check();
+    }
 
     let mut config = pkg_config::Config::new();
     if statik {
@@ -86,6 +89,66 @@ fn main() {
         .includes(tiff.include_paths)
         .warnings_into_errors(true)
         .compile("carto_terrain_http");
+}
+
+/// On iOS the `duckdb` dependency has no `bundled` feature (Cargo.toml), so
+/// libduckdb-sys links whatever `DUCKDB_LIB_DIR` and `DUCKDB_STATIC` name and
+/// compiles nothing. The library must be the static DuckDB that
+/// `deps/ios/build-duckdb.sh` builds for the target: one `libduckdb_static.a`
+/// holding DuckDB, its generated extension loader and the core_functions,
+/// json, parquet and spatial extensions.
+///
+/// Without those variables libduckdb-sys asks for a dynamic `libduckdb`. A
+/// test binary then fails at the link with "library not found", but the
+/// `staticlib` the app links (`libcarto_ffi.a`) is written without any DuckDB
+/// in it and only the app's link fails, with thousands of undefined symbols.
+/// So refuse here, by name.
+///
+/// rustc copies a static library into the rlib of the crate whose build script
+/// names it, and libduckdb-sys's script reruns only when one of its variables
+/// changes. `deps/ios/build-duckdb.sh` therefore puts the library in a
+/// directory named after its content: a rebuilt DuckDB is a new
+/// `DUCKDB_LIB_DIR`. Replacing the file in place would keep linking the old
+/// copy, and nothing in this script could notice.
+///
+/// The extension's own dependencies are GDAL, PROJ, GEOS, expat and zlib.
+/// They are the same archives the engine links: gdal-sys emits GDAL's static
+/// pkg-config closure (which names GEOS) and this script emits PROJ's. Apple's
+/// linker resolves archives in any order, so no ordering is needed here.
+fn linked_duckdb_check() {
+    for name in ["DUCKDB_LIB_DIR", "DUCKDB_STATIC"] {
+        println!("cargo:rerun-if-env-changed={name}");
+    }
+    let target = env::var("TARGET").unwrap_or_default();
+    let sdk = if target.ends_with("-sim") {
+        "iphonesimulator"
+    } else {
+        "iphoneos"
+    };
+    let how = format!(
+        "Build it with `deps/ios/build-duckdb.sh {sdk}` and use scripts/build-engine-ios.sh, or \
+         set what `deps/ios/build-duckdb.sh {sdk} env` prints."
+    );
+    let Some(directory) = env::var_os("DUCKDB_LIB_DIR") else {
+        panic!(
+            "carto-data: DUCKDB_LIB_DIR is not set for {target}. An iOS build links a static \
+             DuckDB that has the spatial extension compiled in. {how}"
+        );
+    };
+    let library = std::path::Path::new(&directory).join("libduckdb_static.a");
+    assert!(
+        library.is_file(),
+        "carto-data: {} does not exist. {how}",
+        library.display()
+    );
+    assert!(
+        env::var("DUCKDB_STATIC").is_ok_and(|value| value != "0"),
+        "carto-data: DUCKDB_STATIC must be 1 for {target}: libduckdb-sys otherwise links a \
+         dynamic libduckdb, which an iOS build does not have. {how}"
+    );
+    // DuckDB is C++, and libduckdb-sys names no C++ runtime when it links a
+    // prebuilt library.
+    println!("cargo:rustc-link-lib=c++");
 }
 
 /// The `pkg-config` crate refuses to run for a cross build unless it is told

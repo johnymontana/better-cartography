@@ -1,0 +1,186 @@
+duckdb-spatial 04270fe7: implement GDAL 3.13's virtual file interfaces.
+
+The extension is written for GDAL 3.8.5. By 3.13 VSIVirtualHandle reads and
+writes a byte count, has ClearErr/Error, file system handlers return
+VSIVirtualHandleUniquePtr from Open, IsLocal is const, Rename takes a
+progress callback, and VSIFileManager owns handlers through std::shared_ptr
+(the raw-pointer InstallHandler would take ownership of an object the
+extension also frees). Guarded by GDAL_VERSION_NUM, so the tree still builds
+against 3.8.5.
+
+--- a/src/spatial/modules/gdal/gdal_module.cpp
++++ b/src/spatial/modules/gdal/gdal_module.cpp
+@@ -30,6 +30,18 @@
+ #include "cpl_vsi.h"
+ #include "cpl_vsi_error.h"
+ #include "cpl_vsi_virtual.h"
++#include "gdal_version.h"
++
++// Between GDAL 3.8.5, which the official extension builds against, and GDAL 3.13 the virtual file interfaces this
++// module implements changed: byte-count Read/Write and file system handlers owned through std::shared_ptr (3.13),
++// the ClearErr/Error pair, handles returned as VSIVirtualHandleUniquePtr, a const IsLocal and Rename with a progress
++// callback (earlier releases). Only the two ends are handled here: 3.8.5 as upstream, and 3.13 or later. A GDAL
++// release in between needs its own mix of the two.
++#if GDAL_VERSION_NUM >= GDAL_COMPUTE_VERSION(3, 13, 0)
++#define SPATIAL_GDAL_VSI_313 1
++#else
++#define SPATIAL_GDAL_VSI_313 0
++#endif
+ #include "duckdb/common/types/geometry_crs.hpp"
+ #include "duckdb/main/settings.hpp"
+ #include "duckdb/planner/expression/bound_reference_expression.hpp"
+@@ -164,7 +176,13 @@
+ 		    -1);
+ 	}
+ 
++#if SPATIAL_GDAL_VSI_313
++	size_t Read(void *buffer, size_t bytes) override {
++		const size_t size = 1;
++		const size_t count = bytes;
++#else
+ 	size_t Read(void *buffer, size_t size, size_t count) override {
++#endif
+ 		auto bytes_data = static_cast<char *>(buffer);
+ 		auto bytes_left = size * count;
+ 
+@@ -185,26 +203,47 @@
+ 			if (file_handle->SeekPosition() == file_handle->GetFileSize()) {
+ 				is_eof = true;
+ 			} else {
++				has_error = true;
+ 				VSIError(VSIE_FileError, "%s", CleanGDALMessage(ex.what()).c_str());
+ 			}
+ 		} catch (...) {
++			has_error = true;
+ 			VSIError(VSIE_FileError, "Unknown error reading file");
+ 		}
+ 
+ 		return count - (bytes_left / size);
+ 	}
+ 
++#if SPATIAL_GDAL_VSI_313
++	void ClearErr() override {
++		is_eof = false;
++		has_error = false;
++	}
++
++	int Error() override {
++		return has_error ? TRUE : FALSE;
++	}
++#endif
++
+ 	int Eof() override {
+ 		return is_eof ? TRUE : FALSE;
+ 	}
+ 
++#if SPATIAL_GDAL_VSI_313
++	size_t Write(const void *buffer, size_t bytes) override {
++		const size_t size = 1;
++		const size_t count = bytes;
++#else
+ 	size_t Write(const void *buffer, size_t size, size_t count) override {
++#endif
+ 		size_t written_bytes = 0;
+ 		try {
+ 			written_bytes = file_handle->Write(const_cast<void *>(buffer), size * count);
+ 		} catch (std::exception &ex) {
++			has_error = true;
+ 			VSIError(VSIE_FileError, "%s", CleanGDALMessage(ex.what()).c_str());
+ 		} catch (...) {
++			has_error = true;
+ 			VSIError(VSIE_FileError, "Unknown error writing file");
+ 		}
+ 		return written_bytes / size;
+@@ -238,6 +277,7 @@
+ private:
+ 	unique_ptr<FileHandle> file_handle = nullptr;
+ 	bool is_eof = false;
++	bool has_error = false;
+ 	bool can_seek = false;
+ };
+ 
+@@ -253,8 +293,14 @@
+ 		return client_prefix + value;
+ 	}
+ 
+-	VSIVirtualHandle *Open(const char *gdal_file_path, const char *access, bool set_error,
+-	                       CSLConstList /*papszoptions */) override {
++#if SPATIAL_GDAL_VSI_313
++	using OpenResult = VSIVirtualHandleUniquePtr;
++#else
++	using OpenResult = VSIVirtualHandle *;
++#endif
++
++	OpenResult Open(const char *gdal_file_path, const char *access, bool set_error,
++	                CSLConstList /*papszoptions */) override {
+ 
+ 		// Strip the prefix to get the real file path
+ 		const auto real_file_path = StripPrefix(gdal_file_path);
+@@ -302,7 +348,7 @@
+ 
+ 		try {
+ 			auto file = fs.OpenFile(real_file_path, flags | FileCompressionType::AUTO_DETECT);
+-			return new DuckDBFileHandle(std::move(file));
++			return OpenResult(new DuckDBFileHandle(std::move(file)));
+ 
+ 		} catch (std::exception &ex) {
+ 
+@@ -407,7 +453,11 @@
+ 		    -1);
+ 	}
+ 
++#if SPATIAL_GDAL_VSI_313
++	bool IsLocal(const char *gdal_file_path) const override {
++#else
+ 	bool IsLocal(const char *gdal_file_path) override {
++#endif
+ 		const auto real_file_path = StripPrefix(gdal_file_path);
+ 		return !FileSystem::IsRemoteFile(real_file_path);
+ 	}
+@@ -510,7 +560,12 @@
+ 		}
+ 	}
+ 
++#if SPATIAL_GDAL_VSI_313
++	int Rename(const char *oldpath, const char *newpath, GDALProgressFunc /*progress*/,
++	           void * /*progress_data*/) override {
++#else
+ 	int Rename(const char *oldpath, const char *newpath) override {
++#endif
+ 		auto &fs = FileSystem::GetFileSystem(context);
+ 		const auto real_old_path = StripPrefix(oldpath);
+ 		const auto real_new_path = StripPrefix(newpath);
+@@ -545,11 +600,21 @@
+ 		client_prefix = StringUtil::Format("/vsiduckdb-%s/", UUID::ToString(UUID::GenerateRandomUUID()));
+ 
+ 		// Create a new file handler responding to this prefix
++#if SPATIAL_GDAL_VSI_313
++		// GDAL owns its handlers through std::shared_ptr; the raw pointer overload would take ownership of an
++		// object this state also frees.
++		fs_handler = std::make_shared<DuckDBFileSystemHandler>(client_prefix, context);
++
++		// Register the file handler
++		lock_guard<mutex> lock(GetVSIMutex());
++		VSIFileManager::InstallHandler(client_prefix, fs_handler);
++#else
+ 		fs_handler = make_uniq<DuckDBFileSystemHandler>(client_prefix, context);
+ 
+ 		// Register the file handler
+ 		lock_guard<mutex> lock(GetVSIMutex());
+ 		VSIFileManager::InstallHandler(client_prefix, fs_handler.get());
++#endif
+ 	}
+ 
+ 	// Delete copy
+@@ -608,7 +673,11 @@
+ private:
+ 	ClientContext &context;
+ 	string client_prefix;
++#if SPATIAL_GDAL_VSI_313
++	std::shared_ptr<VSIFilesystemHandler> fs_handler;
++#else
+ 	unique_ptr<DuckDBFileSystemHandler> fs_handler;
++#endif
+ };
+ 
+ //======================================================================================================================

@@ -23,6 +23,13 @@
 #   aarch64-apple-ios-sim  deps/ios/out/prefix/iphonesimulator-arm64
 #   aarch64-apple-ios      deps/ios/out/prefix/iphoneos-arm64
 #
+# and the static DuckDB with its spatial extension linked in that
+# deps/ios/build-duckdb.sh builds against that prefix (<id> is the content of
+# that directory's BUILD-ID file, and changes with the library):
+#
+#   aarch64-apple-ios-sim  deps/ios/out/duckdb/iphonesimulator-arm64/<id>
+#   aarch64-apple-ios      deps/ios/out/duckdb/iphoneos-arm64/<id>
+#
 # The environment each cargo call gets (`--print-env` prints it). Everything
 # is scoped to the iOS target, so build scripts compiled for this Mac in the
 # same cargo call are unaffected:
@@ -43,6 +50,15 @@
 #                                            GDAL_VERSION set, gdal-sys carries on without
 #                                            any link directive when pkg-config fails;
 #                                            unset, a missing gdal.pc is a build error.
+#   DUCKDB_LIB_DIR=<duckdb>/lib, DUCKDB_INCLUDE_DIR=<duckdb>/include, DUCKDB_STATIC=1
+#                                            libduckdb-sys: link <duckdb>/lib/libduckdb_static.a
+#                                            instead of a dynamic libduckdb. On iOS the duckdb
+#                                            crate has no `bundled` feature (carto-data's
+#                                            Cargo.toml), so nothing is compiled; the Mac build
+#                                            keeps `bundled` and ignores these three. rustc
+#                                            copies the library into libduckdb-sys's rlib and
+#                                            cargo does not watch the file, so a rebuilt DuckDB
+#                                            is picked up because its directory name changed.
 #   IPHONEOS_DEPLOYMENT_TARGET               from engine/.cargo/config.toml unless already set
 #   CARGO_PROFILE_RELEASE_LTO=off, CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 #                                            release only: the workspace profile's thin LTO
@@ -60,8 +76,6 @@
 #                        of the XCFramework already in the package, else
 #                        engine/target/{release,debug}/libcarto_ffi.a
 #   CARTO_IOS_XCFRAMEWORK_OUT  where to write the XCFramework instead of the package
-#   DuckDB: this script sets nothing for libduckdb-sys. Whatever builds DuckDB with its
-#           spatial extension for iOS passes its own variables through the environment.
 #
 # Output:
 #   engine/target/<target>/<profile>/libcarto_ffi.a
@@ -71,8 +85,8 @@
 #   app/Packages/CartoEngine/{Sources/CartoEngine/*.swift,Generated/include}   the bindings
 #   app/Packages/CartoEngine/CartoEngineFFI.xcframework
 #
-# The iOS archive merges what rustc links statically: GDAL, PROJ, GEOS, libtiff
-# and Skia are members of libcarto_ffi.a. PROJ and libtiff are in it twice (once
+# The iOS archive merges what rustc links statically: DuckDB (with spatial),
+# GDAL, PROJ, GEOS, libtiff and Skia are members of libcarto_ffi.a. PROJ and libtiff are in it twice (once
 # through carto-data, once through gdal-sys's closure); a linker takes the first
 # copy of each member, so do not link this archive with -all_load or -force_load.
 set -euo pipefail
@@ -134,6 +148,14 @@ platform_of() {
 prefix_of() {
   echo "$IOS_OUT/prefix/$(slice_of "$1")"
 }
+# The current DuckDB build of a target: deps/ios/build-duckdb.sh names its
+# directory after the library's content and records the name in BUILD-ID.
+duckdb_of() {
+  local root id
+  root="$IOS_OUT/duckdb/$(slice_of "$1")"
+  id=$(cat "$root/BUILD-ID" 2> /dev/null) || id=missing
+  echo "$root/$id"
+}
 
 DEPLOYMENT_TARGET=${IPHONEOS_DEPLOYMENT_TARGET:-$(
   sed -n 's/^[[:space:]]*IPHONEOS_DEPLOYMENT_TARGET[[:space:]]*=[[:space:]]*"\([0-9.]*\)".*/\1/p' \
@@ -146,14 +168,18 @@ DEPLOYMENT_TARGET=${IPHONEOS_DEPLOYMENT_TARGET:-$(
 # (UNSET below), because `env` takes them before the assignments.
 UNSET=(-u GDAL_HOME -u GDAL_LIB_DIR -u GDAL_INCLUDE_DIR -u GDAL_VERSION -u GDAL_DYNAMIC)
 cargo_env() {
-  local target=$1 prefix name
+  local target=$1 prefix duckdb name
   prefix=$(prefix_of "$target")
+  duckdb=$(duckdb_of "$target")
   name=${target//-/_}
   echo "PKG_CONFIG_ALLOW_CROSS_$name=1"
   echo "PKG_CONFIG_LIBDIR_$name=$prefix/lib/pkgconfig"
   echo "PKG_CONFIG_PATH_$name="
   echo "PKG_CONFIG_SYSROOT_DIR_$name="
   echo "GDAL_STATIC=1"
+  echo "DUCKDB_LIB_DIR=$duckdb/lib"
+  echo "DUCKDB_INCLUDE_DIR=$duckdb/include"
+  echo "DUCKDB_STATIC=1"
   echo "IPHONEOS_DEPLOYMENT_TARGET=$DEPLOYMENT_TARGET"
   if [[ "$PROFILE" == release ]]; then
     echo "CARGO_PROFILE_RELEASE_LTO=${CARGO_PROFILE_RELEASE_LTO:-off}"
@@ -183,10 +209,13 @@ fi
 # The prefix must exist, describe the three libraries the engine probes, hold
 # static archives, and be built for this target's platform.
 check_prefix() {
-  local target=$1 prefix slice sdk package archive built platform minimum
+  local target=$1 prefix slice sdk package archive built platform minimum duckdb
   prefix=$(prefix_of "$target")
   slice=$(slice_of "$target")
   sdk=${slice%-arm64}
+  duckdb=$(duckdb_of "$target")
+  [[ -f "$duckdb/lib/libduckdb_static.a" ]] || fail "$duckdb/lib/libduckdb_static.a is missing: the engine links a static DuckDB with the spatial extension on iOS.
+  Build it first (after deps/ios/build-native.sh $sdk): deps/ios/build-duckdb.sh $sdk"
   for package in gdal proj libtiff-4; do
     [[ -f "$prefix/lib/pkgconfig/$package.pc" ]] || fail "$prefix/lib/pkgconfig/$package.pc is missing.
   Build the native libraries for $target first: deps/ios/build-native.sh $sdk"
@@ -270,6 +299,16 @@ for target in "${TARGETS[@]}"; do
     fail "$library does not define GDALAllRegister: GDAL was not linked statically.
   Check that $(prefix_of "$target")/lib/libgdal.a exists and that no GDAL_* variable overrides the prefix."
   fi
+  # The same for DuckDB and the spatial extension inside it: libduckdb-sys
+  # emits a dynamic link request when its variables are wrong, which a static
+  # library silently drops.
+  for symbol in _duckdb_open_ext __ZN6duckdb16SpatialExtension4LoadERNS_15ExtensionLoaderE; do
+    defined=$(xcrun nm -g "$library" 2> /dev/null | grep -c " T $symbol\$" || true)
+    if [[ "${defined:-0}" == 0 ]]; then
+      fail "$library does not define $symbol: DuckDB with its spatial extension was not linked statically.
+  Check $(duckdb_of "$target")/lib/libduckdb_static.a (deps/ios/build-duckdb.sh)."
+    fi
+  done
   LIBRARIES+=("$library")
   note "  $(du -h "$library" | awk '{print $1}') $library"
 done
