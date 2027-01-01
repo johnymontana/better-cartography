@@ -17,6 +17,14 @@ use super::*;
 /// needs a row.
 const EXCLUDED: &[(&str, &str)] = &[
     (
+        "Session.install_world_cover_smoke",
+        "#1145 Mac smoke host only. Restrict WorldCover replay to one credential-free loopback tile. No production or model entry point.",
+    ),
+    (
+        "Session.install_swiss_smoke",
+        "#1165 Mac smoke host only. Constrain Swiss requests to one loopback listener. No production or model entry point.",
+    ),
+    (
         "Session.inherit_legacy_identity",
         "#521 candidate identity plumbing for a migrated reload of the open package, called by replace_document and the FFI's prepared open; reopening remains document.package.open",
     ),
@@ -59,6 +67,14 @@ const EXCLUDED: &[(&str, &str)] = &[
     (
         "Session.finish_database_query",
         "#728 exact-origin finish of off-lock ordinary SQL inspection; no model authority",
+    ),
+    (
+        "Session.hydro_fixture_for_test",
+        "#345 test-support-only pinned HydroSHEDS archives on loopback. Unavailable to clients and models in production.",
+    ),
+    (
+        "search_online_smoke",
+        "#1147 test-support only. Replay the reviewed directory query against a fixed loopback fixture in the isolated Mac host. No production or model entry point.",
     ),
     (
         "Session.set_database_query_test_configuration",

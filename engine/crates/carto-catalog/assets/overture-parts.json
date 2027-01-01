@@ -10200,6 +10200,2215 @@
           "north": 77.10956573486328
         }
       }
+    ],
+    "overture.addresses": [
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00000-d67a370f-55af-5e48-bf81-292accabac25-c000.zstd.parquet",
+        "bytes": 395451357,
+        "sha256": null,
+        "etag": "\"a02bdcc2159cb35395b31cc0ac32b51e-6\"",
+        "last_modified": "Wed, 16 Dec 2026 17:52:11 GMT",
+        "bbox": {
+          "west": -176.87454223632812,
+          "south": -44.25907897949219,
+          "east": -99.7427978515625,
+          "north": 21.858064651489258
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00001-803da6b2-9fbe-5446-b23b-842cdc49657f-c000.zstd.parquet",
+        "bytes": 398289930,
+        "sha256": null,
+        "etag": "\"733be6292d1ec38e75e925d9e73f56e9-6\"",
+        "last_modified": "Wed, 16 Dec 2026 17:56:56 GMT",
+        "bbox": {
+          "west": -99.74280548095703,
+          "south": 16.089704513549805,
+          "east": -97.64002990722656,
+          "north": 21.8547306060791
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00002-46cc5a79-1e9b-5580-8baf-6e62d54d7add-c000.zstd.parquet",
+        "bytes": 418279747,
+        "sha256": null,
+        "etag": "\"a071edfcde11f62cc37b60c1bd0c76a6-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:58:32 GMT",
+        "bbox": {
+          "west": -117.25728607177734,
+          "south": 21.858062744140625,
+          "east": -102.24945831298828,
+          "north": 32.730716705322266
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00003-fbc475ff-e560-5916-89cf-88b57f7558dc-c000.zstd.parquet",
+        "bytes": 461305237,
+        "sha256": null,
+        "etag": "\"6fd6a72b559aac7c47bf06aa23e449c2-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:51:20 GMT",
+        "bbox": {
+          "west": -102.24946594238281,
+          "south": 21.858064651489258,
+          "east": -97.64002990722656,
+          "north": 32.730716705322266
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00004-2ec2cfaf-e5a1-51d0-bad4-baca4cea9f2c-c000.zstd.parquet",
+        "bytes": 353427673,
+        "sha256": null,
+        "etag": "\"e5019954164dd02f46fe44681d6ced32-6\"",
+        "last_modified": "Wed, 16 Dec 2026 18:01:48 GMT",
+        "bbox": {
+          "west": -97.6400375366211,
+          "south": -0.20039322972297668,
+          "east": -74.77751922607422,
+          "north": 19.201128005981445
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00005-e372d283-9520-51f9-9b00-c8ca509db40d-c000.zstd.parquet",
+        "bytes": 399616385,
+        "sha256": null,
+        "etag": "\"da8fa9a9ba1b182646be825ca6057e7b-6\"",
+        "last_modified": "Wed, 16 Dec 2026 17:57:25 GMT",
+        "bbox": {
+          "west": -97.6400375366211,
+          "south": 19.201126098632812,
+          "east": -80.03135681152344,
+          "north": 27.742895126342773
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00006-c0601687-6458-548c-86df-13a08782ddff-c000.zstd.parquet",
+        "bytes": 529558723,
+        "sha256": null,
+        "etag": "\"4f4643dda0810d82f456c6aefa00e82c-8\"",
+        "last_modified": "Wed, 16 Dec 2026 17:52:44 GMT",
+        "bbox": {
+          "west": -97.6400375366211,
+          "south": 27.750471115112305,
+          "east": -86.79923248291016,
+          "north": 32.730716705322266
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00007-32594637-aea6-5af9-9738-f8bdfe7e5908-c000.zstd.parquet",
+        "bytes": 448006151,
+        "sha256": null,
+        "etag": "\"cb6cb0e58c52e9bdd8ffaf65f79e34ca-7\"",
+        "last_modified": "Wed, 16 Dec 2026 18:02:50 GMT",
+        "bbox": {
+          "west": -86.79923248291016,
+          "south": 27.74289321899414,
+          "east": -80.38570404052734,
+          "north": 32.730716705322266
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00008-4c6cfb78-aacf-5044-a56d-36a97290eb36-c000.zstd.parquet",
+        "bytes": 404673328,
+        "sha256": null,
+        "etag": "\"17c75d3a7f02261e0015e15cb2685707-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:56:08 GMT",
+        "bbox": {
+          "west": -73.84783935546875,
+          "south": -54.93804931640625,
+          "east": -52.39788055419922,
+          "north": -25.421125411987305
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00009-3951db8c-550e-5242-a00f-1a3b0b34b9e2-c000.zstd.parquet",
+        "bytes": 403678175,
+        "sha256": null,
+        "etag": "\"ffc77d101fae4a2ed789a610ff33a9c9-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:56:26 GMT",
+        "bbox": {
+          "west": -52.397884368896484,
+          "south": -32.539207458496094,
+          "east": -48.21263885498047,
+          "north": -25.421125411987305
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00010-650b2b78-2787-5bd3-a4b5-c6e7cb947176-c000.zstd.parquet",
+        "bytes": 399124733,
+        "sha256": null,
+        "etag": "\"c6b56186018a628552f156804fef14a7-6\"",
+        "last_modified": "Wed, 16 Dec 2026 17:58:30 GMT",
+        "bbox": {
+          "west": -70.49208068847656,
+          "south": -25.421127319335938,
+          "east": -46.78221130371094,
+          "north": -22.82280158996582
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00011-871fd647-7380-5159-a08a-fe6c8a39334f-c000.zstd.parquet",
+        "bytes": 370922244,
+        "sha256": null,
+        "etag": "\"2f7bc46c259008a8bfb48abf1b9a17c2-6\"",
+        "last_modified": "Wed, 16 Dec 2026 17:52:58 GMT",
+        "bbox": {
+          "west": -46.78221130371094,
+          "south": -24.183244705200195,
+          "east": -44.78628158569336,
+          "north": -22.82280158996582
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00012-b6ccee24-a1cd-5069-b3ab-484dfb966ff0-c000.zstd.parquet",
+        "bytes": 402886212,
+        "sha256": null,
+        "etag": "\"6f62ba180eea85a333aedc3e93cda9a9-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:52:32 GMT",
+        "bbox": {
+          "west": -70.32845306396484,
+          "south": -22.822803497314453,
+          "east": -48.3159065246582,
+          "north": -15.718199729919434
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00013-12cd53be-27b4-520e-af2c-aeb4293ec915-c000.zstd.parquet",
+        "bytes": 400968982,
+        "sha256": null,
+        "etag": "\"11a4c34b18074ae73c732d868cf30c8a-6\"",
+        "last_modified": "Wed, 16 Dec 2026 17:52:40 GMT",
+        "bbox": {
+          "west": -48.31591033935547,
+          "south": -22.822803497314453,
+          "east": -44.78628158569336,
+          "north": -15.7181978225708
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00014-96fe29db-24fb-55bb-b704-27c4a19e1ff6-c000.zstd.parquet",
+        "bytes": 423345705,
+        "sha256": null,
+        "etag": "\"6b3712d7445af297f05e300b0fbc3584-7\"",
+        "last_modified": "Wed, 16 Dec 2026 18:02:29 GMT",
+        "bbox": {
+          "west": -73.6650161743164,
+          "south": -15.718198776245117,
+          "east": -44.78628158569336,
+          "north": -3.0107719898223877
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00015-b826a085-e33b-5e45-a123-d10844328b41-c000.zstd.parquet",
+        "bytes": 367239898,
+        "sha256": null,
+        "etag": "\"76646c9024b672cd80c8d1ab4a4b886a-6\"",
+        "last_modified": "Wed, 16 Dec 2026 17:58:56 GMT",
+        "bbox": {
+          "west": -74.7774887084961,
+          "south": -3.0107710361480713,
+          "east": -44.78628158569336,
+          "north": 18.36546516418457
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00016-ec99ef37-d9f6-57dc-ad06-c9a27243813c-c000.zstd.parquet",
+        "bytes": 445676656,
+        "sha256": null,
+        "etag": "\"87273fc0ec2d3e6807121eb80d16bce6-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:50:56 GMT",
+        "bbox": {
+          "west": -166.5913543701172,
+          "south": 37.00956726074219,
+          "east": -122.17293548583984,
+          "north": 69.45416259765625
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00017-138a7c18-b73b-5aa2-8108-87bb9bb45d5e-c000.zstd.parquet",
+        "bytes": 448399805,
+        "sha256": null,
+        "etag": "\"96b8988625c445a2631d67a10bfe4312-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:52:45 GMT",
+        "bbox": {
+          "west": -122.17294311523438,
+          "south": 33.37537384033203,
+          "east": -118.38568115234375,
+          "north": 61.87055587768555
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00018-305dc15b-bd23-59e5-8057-0cdea2e785f5-c000.zstd.parquet",
+        "bytes": 446326252,
+        "sha256": null,
+        "etag": "\"8928f441eb6840eee6a29ae92ca1aaba-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:53:00 GMT",
+        "bbox": {
+          "west": -118.38568878173828,
+          "south": 32.730716705322266,
+          "east": -106.28909301757812,
+          "north": 34.108184814453125
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00019-78b5de0d-a401-5029-ae50-b33ebe4737d6-c000.zstd.parquet",
+        "bytes": 473694604,
+        "sha256": null,
+        "etag": "\"c36c4c91d98f617c8318bf96f5e24396-8\"",
+        "last_modified": "Wed, 16 Dec 2026 17:52:58 GMT",
+        "bbox": {
+          "west": -118.38568878173828,
+          "south": 34.10818099975586,
+          "east": -106.28909301757812,
+          "north": 67.82850646972656
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00020-89a36582-92d0-5e97-8811-3dd49aa8508c-c000.zstd.parquet",
+        "bytes": 520285519,
+        "sha256": null,
+        "etag": "\"48d2d659df40655f0a3a5a0ec9ccf78d-8\"",
+        "last_modified": "Wed, 16 Dec 2026 18:01:48 GMT",
+        "bbox": {
+          "west": -106.28910064697266,
+          "south": 32.730716705322266,
+          "east": -94.21397399902344,
+          "north": 39.61602020263672
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00021-af393d3a-f60f-5ab5-974f-644f8079af58-c000.zstd.parquet",
+        "bytes": 532570626,
+        "sha256": null,
+        "etag": "\"054e9f817447cfc6798378c8227573c7-8\"",
+        "last_modified": "Wed, 16 Dec 2026 17:59:04 GMT",
+        "bbox": {
+          "west": -94.21398162841797,
+          "south": 32.730716705322266,
+          "east": -86.74019622802734,
+          "north": 39.61601638793945
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00022-f421c0f0-153a-5e92-bb38-46e4856f122e-c000.zstd.parquet",
+        "bytes": 504846221,
+        "sha256": null,
+        "etag": "\"10dae4d9899500c7f392a6576a8876ab-8\"",
+        "last_modified": "Wed, 16 Dec 2026 17:56:24 GMT",
+        "bbox": {
+          "west": -106.28907012939453,
+          "south": 39.61601638793945,
+          "east": -86.74019622802734,
+          "north": 42.09152603149414
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00023-9e69f371-7874-585e-9ec4-a21249430d0d-c000.zstd.parquet",
+        "bytes": 501982037,
+        "sha256": null,
+        "etag": "\"1b9cf98d7b199b630b85fc0f12b3cb29-8\"",
+        "last_modified": "Wed, 16 Dec 2026 17:51:25 GMT",
+        "bbox": {
+          "west": -106.28910064697266,
+          "south": 42.091522216796875,
+          "east": -86.83905029296875,
+          "north": 69.12234497070312
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00024-438e0c0f-481e-5dee-aee7-760a397e7c30-c000.zstd.parquet",
+        "bytes": 525078621,
+        "sha256": null,
+        "etag": "\"4851ebda6b8d917bc01e52f16addffaa-8\"",
+        "last_modified": "Wed, 16 Dec 2026 17:53:09 GMT",
+        "bbox": {
+          "west": -86.74020385742188,
+          "south": 32.730716705322266,
+          "east": -80.20729064941406,
+          "north": 37.22333908081055
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00025-a2775a4f-f0be-5949-909e-631fdcc16cb3-c000.zstd.parquet",
+        "bytes": 532079043,
+        "sha256": null,
+        "etag": "\"1518c093ac7fee2ad484e5112121b283-8\"",
+        "last_modified": "Wed, 16 Dec 2026 17:54:45 GMT",
+        "bbox": {
+          "west": -86.74020385742188,
+          "south": 37.22333908081055,
+          "east": -80.20729064941406,
+          "north": 40.6877555847168
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00026-f7e6f5c0-244b-53d9-b77d-6153eebc5852-c000.zstd.parquet",
+        "bytes": 534413576,
+        "sha256": null,
+        "etag": "\"a3b2a4418b5328f0867ca315125bc295-8\"",
+        "last_modified": "Wed, 16 Dec 2026 17:50:56 GMT",
+        "bbox": {
+          "west": -80.2072982788086,
+          "south": 33.843955993652344,
+          "east": -77.01871490478516,
+          "north": 40.6877555847168
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00027-ae255439-555f-5129-9343-1b993742f2f2-c000.zstd.parquet",
+        "bytes": 508886295,
+        "sha256": null,
+        "etag": "\"24bb7916bc1088f3be74d8446f74209b-8\"",
+        "last_modified": "Wed, 16 Dec 2026 18:00:08 GMT",
+        "bbox": {
+          "west": -77.01872253417969,
+          "south": 34.66434097290039,
+          "east": -72.99677276611328,
+          "north": 40.6877555847168
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00028-75972397-45d5-5e2a-b5df-b12591d55ba9-c000.zstd.parquet",
+        "bytes": 514640622,
+        "sha256": null,
+        "etag": "\"22f92d764c00628265110c5880ee5d65-8\"",
+        "last_modified": "Wed, 16 Dec 2026 17:53:53 GMT",
+        "bbox": {
+          "west": -86.74020385742188,
+          "south": 40.68775177001953,
+          "east": -73.99090576171875,
+          "north": 42.95658874511719
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00029-31a0eda0-1677-5e2a-91a2-ab745db4ce44-c000.zstd.parquet",
+        "bytes": 416658329,
+        "sha256": null,
+        "etag": "\"2e28f631ddb209395a7ebf576c7f4380-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:50:56 GMT",
+        "bbox": {
+          "west": -86.46066284179688,
+          "south": 42.95658493041992,
+          "east": -73.99090576171875,
+          "north": 62.42005920410156
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00030-22ca9074-8e3e-59ec-bc19-27be4d82d1b7-c000.zstd.parquet",
+        "bytes": 447332113,
+        "sha256": null,
+        "etag": "\"3447b7be74fa234a0f224226720c3c3a-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:59:50 GMT",
+        "bbox": {
+          "west": -73.99091339111328,
+          "south": 40.68775177001953,
+          "east": -69.93050384521484,
+          "north": 42.71589279174805
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00031-c82133b9-afc6-55ca-b6d4-6559ec386987-c000.zstd.parquet",
+        "bytes": 430076677,
+        "sha256": null,
+        "etag": "\"2ffa8a6860f453afa02ec7363ab8310b-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:59:28 GMT",
+        "bbox": {
+          "west": -73.99091339111328,
+          "south": 42.71588897705078,
+          "east": -44.81249237060547,
+          "north": 77.78645324707031
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00032-3af0e9b6-ab78-57f9-91ca-f81839bfadbc-c000.zstd.parquet",
+        "bytes": 387861912,
+        "sha256": null,
+        "etag": "\"4462ab4f54caa82b064dda2db2e349b9-6\"",
+        "last_modified": "Wed, 16 Dec 2026 17:53:10 GMT",
+        "bbox": {
+          "west": -44.78628158569336,
+          "south": -23.3721923828125,
+          "east": -40.95710372924805,
+          "north": -20.92020034790039
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00033-3f88020f-5d7a-5c30-8013-7d607735e42d-c000.zstd.parquet",
+        "bytes": 417407747,
+        "sha256": null,
+        "etag": "\"de5237a0db4a3231fcb532e610aa90d2-7\"",
+        "last_modified": "Wed, 16 Dec 2026 18:01:55 GMT",
+        "bbox": {
+          "west": -44.78627014160156,
+          "south": -20.92020034790039,
+          "east": -40.9570426940918,
+          "north": -7.276073932647705
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00034-2f4e0ade-47b1-5ccf-ac35-d8df61a17247-c000.zstd.parquet",
+        "bytes": 410105493,
+        "sha256": null,
+        "etag": "\"b5700dc0d02ca20d799a7cf3824f5cac-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:53:00 GMT",
+        "bbox": {
+          "west": -40.9570426940918,
+          "south": -21.218822479248047,
+          "east": -38.371368408203125,
+          "north": -7.276073932647705
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00035-6005780e-2bed-5b6b-a40d-001044f8e93e-c000.zstd.parquet",
+        "bytes": 405305578,
+        "sha256": null,
+        "etag": "\"206ff6a71c67d61fc7d446dc878c7f35-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:52:04 GMT",
+        "bbox": {
+          "west": -38.371368408203125,
+          "south": -12.95644474029541,
+          "east": -34.7951545715332,
+          "north": -7.276072978973389
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00036-30154d0e-e3c2-53b6-9222-101af148a4e3-c000.zstd.parquet",
+        "bytes": 424642121,
+        "sha256": null,
+        "etag": "\"1f992de6ee8b61aa8130ae7c4b1a1842-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:52:06 GMT",
+        "bbox": {
+          "west": -44.786285400390625,
+          "south": -7.276072025299072,
+          "east": -32.39818572998047,
+          "north": -3.7779035568237305
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00037-8602b78d-66ea-5a98-9bbb-7b9e9b2222f1-c000.zstd.parquet",
+        "bytes": 385817843,
+        "sha256": null,
+        "etag": "\"ea9c0be7fcf8a1e021f2ecabf9f4dc99-6\"",
+        "last_modified": "Wed, 16 Dec 2026 17:51:48 GMT",
+        "bbox": {
+          "west": -44.786285400390625,
+          "south": -3.7779030799865723,
+          "east": -8.282442092895508,
+          "north": 42.5582160949707
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00038-0251a006-10b0-5fe6-b4e9-e457e5a63cf3-c000.zstd.parquet",
+        "bytes": 467633871,
+        "sha256": null,
+        "etag": "\"0773137978ce0325255437aa2b46dc59-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:53:41 GMT",
+        "bbox": {
+          "west": -8.282438278198242,
+          "south": 35.26670837402344,
+          "east": 8.763470649719238,
+          "north": 39.95425796508789
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00039-f86f57a5-f0d1-57c7-a8f5-7a8a8a18019d-c000.zstd.parquet",
+        "bytes": 468785421,
+        "sha256": null,
+        "etag": "\"9ab7209d03e0c39d76c4e471ba8260bb-7\"",
+        "last_modified": "Wed, 16 Dec 2026 18:00:55 GMT",
+        "bbox": {
+          "west": -8.282442092895508,
+          "south": 39.954254150390625,
+          "east": 8.763477325439453,
+          "north": 42.5582160949707
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00040-7034cd6c-8964-5846-9d90-2db284ea297c-c000.zstd.parquet",
+        "bytes": 450567821,
+        "sha256": null,
+        "etag": "\"397a06d0d65381c36c3d972a584011e7-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:54:16 GMT",
+        "bbox": {
+          "west": -44.66902160644531,
+          "south": 42.55821228027344,
+          "east": -0.24323797225952148,
+          "north": 70.74456787109375
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00041-616dc9f0-274d-5391-87de-f761f6dc279a-c000.zstd.parquet",
+        "bytes": 446074723,
+        "sha256": null,
+        "etag": "\"bd39ba47a7f5d7b9da6e3427a2944c90-7\"",
+        "last_modified": "Wed, 16 Dec 2026 18:00:25 GMT",
+        "bbox": {
+          "west": -0.24323700368404388,
+          "south": 42.55824279785156,
+          "east": 2.439361095428467,
+          "north": 51.05906295776367
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00042-bd1a185b-2b41-5717-9f2b-52fb4cdc05f6-c000.zstd.parquet",
+        "bytes": 421473424,
+        "sha256": null,
+        "etag": "\"c5577bd507f31d55d7f1a7409a58360f-7\"",
+        "last_modified": "Wed, 16 Dec 2026 18:01:46 GMT",
+        "bbox": {
+          "west": 2.439361810684204,
+          "south": 42.55821990966797,
+          "east": 4.7722673416137695,
+          "north": 50.720848083496094
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00043-ab584f51-5b40-52f7-b42a-f312f3e0180c-c000.zstd.parquet",
+        "bytes": 349291616,
+        "sha256": null,
+        "etag": "\"4d040d94d5956d325f02567c4ed71e8d-6\"",
+        "last_modified": "Wed, 16 Dec 2026 17:51:53 GMT",
+        "bbox": {
+          "west": 2.439361810684204,
+          "south": 50.72084426879883,
+          "east": 4.772268295288086,
+          "north": 61.570640563964844
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00044-8879d09f-b470-504f-9038-d481d60eecc8-c000.zstd.parquet",
+        "bytes": 440078335,
+        "sha256": null,
+        "etag": "\"315c0cee6ee59b9df18cc117b7bb5f6a-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:54:55 GMT",
+        "bbox": {
+          "west": 4.772267818450928,
+          "south": 42.5582160949707,
+          "east": 8.763480186462402,
+          "north": 47.32013702392578
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00045-b7e95ada-18a8-546b-b9d1-15ced4c576f9-c000.zstd.parquet",
+        "bytes": 428312129,
+        "sha256": null,
+        "etag": "\"85cfcceb37831a408777191b70603bd7-7\"",
+        "last_modified": "Wed, 16 Dec 2026 18:02:00 GMT",
+        "bbox": {
+          "west": 4.772269248962402,
+          "south": 47.320133209228516,
+          "east": 8.763480186462402,
+          "north": 50.649356842041016
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00046-2244548e-8b96-5418-8172-9728730ca7ae-c000.zstd.parquet",
+        "bytes": 436920153,
+        "sha256": null,
+        "etag": "\"65dc192a5adf407113edc7eb01b3c9ae-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:56:40 GMT",
+        "bbox": {
+          "west": 4.772269248962402,
+          "south": 50.64935302734375,
+          "east": 8.763480186462402,
+          "north": 51.96540069580078
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00047-74c48c75-8f1c-5b19-9104-70d668d90d97-c000.zstd.parquet",
+        "bytes": 426181280,
+        "sha256": null,
+        "etag": "\"d5031526a98f2eea3dd123070d96c210-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:52:40 GMT",
+        "bbox": {
+          "west": 4.772267818450928,
+          "south": 51.965396881103516,
+          "east": 8.763479232788086,
+          "north": 63.87409973144531
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00048-d9df9dc6-a445-556d-8961-2317ba40d01f-c000.zstd.parquet",
+        "bytes": 417407085,
+        "sha256": null,
+        "etag": "\"e385bbc0eded769c00d227c442b20433-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:54:28 GMT",
+        "bbox": {
+          "west": 8.763479232788086,
+          "south": 35.501739501953125,
+          "east": 18.5075626373291,
+          "north": 40.8143424987793
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00049-9f25238b-cb26-5e3a-a557-32f9cd1360eb-c000.zstd.parquet",
+        "bytes": 426247854,
+        "sha256": null,
+        "etag": "\"8fe749d6f013e4dfc6f8598f1de7097f-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:55:29 GMT",
+        "bbox": {
+          "west": 8.763484954833984,
+          "south": 40.81433868408203,
+          "east": 21.28168487548828,
+          "north": 43.56122589111328
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00050-8c0923e5-63b9-51ac-bc2e-a77f2d6e6d13-c000.zstd.parquet",
+        "bytes": 436704493,
+        "sha256": null,
+        "etag": "\"c46aa1b6e36929ae46a9788b9f55b55d-7\"",
+        "last_modified": "Wed, 16 Dec 2026 18:01:43 GMT",
+        "bbox": {
+          "west": 8.763479232788086,
+          "south": 43.561222076416016,
+          "east": 11.686083793640137,
+          "north": 47.196388244628906
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00051-5a54a530-7541-5389-af12-71ab0a518cc5-c000.zstd.parquet",
+        "bytes": 435569769,
+        "sha256": null,
+        "etag": "\"6bb858d0750ce1f959b0cd2226085802-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:51:39 GMT",
+        "bbox": {
+          "west": 11.68608283996582,
+          "south": 43.561222076416016,
+          "east": 21.281681060791016,
+          "north": 47.196388244628906
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00052-5943a52b-540c-5a27-a46f-76db0a58dfee-c000.zstd.parquet",
+        "bytes": 446935195,
+        "sha256": null,
+        "etag": "\"8a7294c19c5572015f7114efa4fe72de-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:52:09 GMT",
+        "bbox": {
+          "west": 8.763480186462402,
+          "south": 47.19638442993164,
+          "east": 14.997859001159668,
+          "north": 51.602516174316406
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00053-36739f5c-24eb-576c-907f-9d81f74d09a0-c000.zstd.parquet",
+        "bytes": 499369955,
+        "sha256": null,
+        "etag": "\"b766e655815b9b9ce0182f09beb8b4a0-8\"",
+        "last_modified": "Wed, 16 Dec 2026 17:53:21 GMT",
+        "bbox": {
+          "west": 14.997858047485352,
+          "south": 47.19638442993164,
+          "east": 21.281686782836914,
+          "north": 51.602516174316406
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00054-60e5f82d-8b46-5c45-ba23-554b2945d071-c000.zstd.parquet",
+        "bytes": 502484998,
+        "sha256": null,
+        "etag": "\"32d38294313d19ba97a9fe310294f139-8\"",
+        "last_modified": "Wed, 16 Dec 2026 17:53:57 GMT",
+        "bbox": {
+          "west": 8.763479232788086,
+          "south": 51.60251235961914,
+          "east": 21.281686782836914,
+          "north": 53.9539909362793
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00055-6ba722d9-3bb2-5797-a299-a71b4fce58b0-c000.zstd.parquet",
+        "bytes": 415120231,
+        "sha256": null,
+        "etag": "\"6a44a0591c1c64d04d0b345fc7a65623-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:51:57 GMT",
+        "bbox": {
+          "west": 8.763482093811035,
+          "south": 53.95398712158203,
+          "east": 21.281686782836914,
+          "north": 78.33843994140625
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00056-fb8b1e3f-35c5-51c0-bddd-08eb8712af6a-c000.zstd.parquet",
+        "bytes": 387810456,
+        "sha256": null,
+        "etag": "\"f496969884594f08a9943c758bfe16ba-6\"",
+        "last_modified": "Wed, 16 Dec 2026 17:50:56 GMT",
+        "bbox": {
+          "west": 45.0474853515625,
+          "south": -35.09747314453125,
+          "east": 120.97538757324219,
+          "north": 25.06355094909668
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00057-18e99690-c2c5-5c5c-adf3-e53681231df1-c000.zstd.parquet",
+        "bytes": 324511457,
+        "sha256": null,
+        "etag": "\"8468190b48ee7747e67ce622aa94b9b3-5\"",
+        "last_modified": "Wed, 16 Dec 2026 17:55:16 GMT",
+        "bbox": {
+          "west": 120.97537994384766,
+          "south": -34.94501876831055,
+          "east": 136.13734436035156,
+          "north": 33.565059661865234
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00058-5d91a400-1a4d-5d90-94fb-451f4bdab8e8-c000.zstd.parquet",
+        "bytes": 505997797,
+        "sha256": null,
+        "etag": "\"96f3e31fa683327f10932765b091e7a0-8\"",
+        "last_modified": "Wed, 16 Dec 2026 17:53:51 GMT",
+        "bbox": {
+          "west": 21.28168487548828,
+          "south": 42.23929214477539,
+          "east": 25.327001571655273,
+          "north": 71.10955810546875
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00059-664786dc-6f51-507e-94fe-2afdb83ad20f-c000.zstd.parquet",
+        "bytes": 396384656,
+        "sha256": null,
+        "etag": "\"2b078e88b731201dd57a3e6bf01e4682-6\"",
+        "last_modified": "Wed, 16 Dec 2026 17:51:22 GMT",
+        "bbox": {
+          "west": 25.32699966430664,
+          "south": 33.565059661865234,
+          "east": 136.13734436035156,
+          "north": 71.16976165771484
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00060-c96a89ea-13e9-5f82-a9ee-84cd2bac8362-c000.zstd.parquet",
+        "bytes": 378416720,
+        "sha256": null,
+        "etag": "\"2469b7730b551469aae28bc6984e91c1-6\"",
+        "last_modified": "Wed, 16 Dec 2026 18:01:25 GMT",
+        "bbox": {
+          "west": 136.1373291015625,
+          "south": -43.583011627197266,
+          "east": 150.9215087890625,
+          "north": -27.386438369750977
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00061-fcd4d0b1-cba0-54ef-b781-53ddd7aa19cc-c000.zstd.parquet",
+        "bytes": 359198139,
+        "sha256": null,
+        "etag": "\"89bcd279fd69d8adfdc584978c5e7371-6\"",
+        "last_modified": "Wed, 16 Dec 2026 17:54:15 GMT",
+        "bbox": {
+          "west": 150.92149353027344,
+          "south": -46.90901565551758,
+          "east": 178.54525756835938,
+          "north": -27.38605499267578
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00062-7ffe7235-e7aa-5b4d-90ff-a223ee570374-c000.zstd.parquet",
+        "bytes": 314963812,
+        "sha256": null,
+        "etag": "\"efadf2c81114cdb7b258333cc443ba1f-5\"",
+        "last_modified": "Wed, 16 Dec 2026 17:52:03 GMT",
+        "bbox": {
+          "west": 136.1373291015625,
+          "south": -27.386056900024414,
+          "east": 166.9088592529297,
+          "north": 35.64646911621094
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=addresses/type=address/part-00063-12ff3bc1-ef3b-51ae-94af-894b4cb98091-c000.zstd.parquet",
+        "bytes": 315944306,
+        "sha256": null,
+        "etag": "\"5557b1229cda09d4e39f0244b69100ac-5\"",
+        "last_modified": "Wed, 16 Dec 2026 17:54:36 GMT",
+        "bbox": {
+          "west": 136.1373291015625,
+          "south": 35.64646530151367,
+          "east": 145.62013244628906,
+          "north": 45.44873809814453
+        }
+      }
+    ],
+    "overture.building_parts": [
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=buildings/type=building_part/part-00000-f3818fbb-3d5a-5060-a3e4-71da1309fcdb-c000.zstd.parquet",
+        "bytes": 653098304,
+        "sha256": null,
+        "etag": "\"30f1dce8734d70a522ecb4e7ca3cb832-10\"",
+        "last_modified": "Wed, 16 Dec 2026 18:00:33 GMT",
+        "bbox": {
+          "west": -179.12486267089844,
+          "south": -71.67339324951172,
+          "east": 177.45278930664062,
+          "north": 78.94337463378906
+        }
+      }
+    ],
+    "overture.connectors": [
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00000-c14424db-e073-5c0e-b98c-fc29cf51e861-c000.zstd.parquet",
+        "bytes": 790432837,
+        "sha256": null,
+        "etag": "\"b2108dbc28b7837dcef7ca9827a824ba-12\"",
+        "last_modified": "Wed, 16 Dec 2026 17:59:37 GMT",
+        "bbox": {
+          "west": -180.0,
+          "south": -85.05113220214844,
+          "east": -70.94866180419922,
+          "north": 23.052749633789062
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00001-b47c34be-5817-5238-8c5f-26f8c5d703cd-c000.zstd.parquet",
+        "bytes": 768842897,
+        "sha256": null,
+        "etag": "\"0134ec96518efda5b3b97ee356c23d8b-12\"",
+        "last_modified": "Wed, 16 Dec 2026 17:59:41 GMT",
+        "bbox": {
+          "west": -178.3001251220703,
+          "south": 23.05274772644043,
+          "east": -74.43013763427734,
+          "north": 32.41044616699219
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00002-1048f5e3-e52c-577b-b790-cde571ce92f3-c000.zstd.parquet",
+        "bytes": 752038489,
+        "sha256": null,
+        "etag": "\"8a04c7b6009a62795351d4b3d823644f-12\"",
+        "last_modified": "Wed, 16 Dec 2026 18:01:53 GMT",
+        "bbox": {
+          "west": -123.0048599243164,
+          "south": 32.41044616699219,
+          "east": -93.10821533203125,
+          "north": 37.9201545715332
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00003-c3490e0b-b72e-5069-afca-2f6b43990ba0-c000.zstd.parquet",
+        "bytes": 767233771,
+        "sha256": null,
+        "etag": "\"7d01bca344e885a3bf8f912274aa9e0b-12\"",
+        "last_modified": "Wed, 16 Dec 2026 18:00:02 GMT",
+        "bbox": {
+          "west": -93.10822296142578,
+          "south": 32.41044616699219,
+          "east": -75.32592010498047,
+          "north": 37.9201545715332
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00004-314d2660-7c7b-592c-8c4e-97bc6d4592fe-c000.zstd.parquet",
+        "bytes": 762427889,
+        "sha256": null,
+        "etag": "\"b95d1c75ede5e5d61e69cf69bff20a62-12\"",
+        "last_modified": "Wed, 16 Dec 2026 18:01:30 GMT",
+        "bbox": {
+          "west": -180.0,
+          "south": 37.92015075683594,
+          "east": -102.93900299072266,
+          "north": 78.79680633544922
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00005-19881260-2aae-5f1d-950e-2c131923d4a5-c000.zstd.parquet",
+        "bytes": 757854708,
+        "sha256": null,
+        "etag": "\"8804d164645acb0ac0a1d05fb37d1360-12\"",
+        "last_modified": "Wed, 16 Dec 2026 18:03:01 GMT",
+        "bbox": {
+          "west": -102.93901062011719,
+          "south": 37.92015075683594,
+          "east": -86.61322021484375,
+          "north": 79.41559600830078
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00006-9be55bac-cf99-523a-8c9e-4ef43c9c383c-c000.zstd.parquet",
+        "bytes": 754675349,
+        "sha256": null,
+        "etag": "\"2ed1c1c7d54aea79f524b72ae504cc67-12\"",
+        "last_modified": "Wed, 16 Dec 2026 18:00:23 GMT",
+        "bbox": {
+          "west": -86.61322784423828,
+          "south": 37.92015075683594,
+          "east": -71.5457763671875,
+          "north": 41.27631759643555
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00007-cc3961dd-d6d0-5ca5-8f2f-bf14208f043f-c000.zstd.parquet",
+        "bytes": 753384319,
+        "sha256": null,
+        "etag": "\"6edb91b110545b92f9e30d94de635fc1-12\"",
+        "last_modified": "Wed, 16 Dec 2026 17:57:35 GMT",
+        "bbox": {
+          "west": -86.61322021484375,
+          "south": 41.27631378173828,
+          "east": -70.94866180419922,
+          "north": 80.0534896850586
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00008-65c5809c-2388-51f9-898b-f22c15cd88d1-c000.zstd.parquet",
+        "bytes": 796662908,
+        "sha256": null,
+        "etag": "\"5b4cdf21da7bf8d77f228848b1e88ace-12\"",
+        "last_modified": "Wed, 16 Dec 2026 18:00:54 GMT",
+        "bbox": {
+          "west": -70.94866943359375,
+          "south": -77.87741088867188,
+          "east": 5.143404006958008,
+          "north": -12.898665428161621
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00009-9c95cb4a-89dc-5896-b560-3d9bf6acf7d0-c000.zstd.parquet",
+        "bytes": 828982884,
+        "sha256": null,
+        "etag": "\"c9fe256972282df60c57c8a437622407-13\"",
+        "last_modified": "Wed, 16 Dec 2026 17:59:21 GMT",
+        "bbox": {
+          "west": -70.94866943359375,
+          "south": -12.898665428161621,
+          "east": 10.757129669189453,
+          "north": 27.972776412963867
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00010-2422c851-a5d4-52e0-bd31-59a3fd1a48dc-c000.zstd.parquet",
+        "bytes": 807670321,
+        "sha256": null,
+        "etag": "\"f090f3169edf3084047c1a1d131017d8-13\"",
+        "last_modified": "Wed, 16 Dec 2026 17:59:48 GMT",
+        "bbox": {
+          "west": -70.94866943359375,
+          "south": 27.972782135009766,
+          "east": -0.32498985528945923,
+          "north": 45.76405334472656
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00011-01648cb8-4c4c-547e-977f-35dc66e18da2-c000.zstd.parquet",
+        "bytes": 815077031,
+        "sha256": null,
+        "etag": "\"b2305f220e0ceaac59718768a6a7ad87-13\"",
+        "last_modified": "Wed, 16 Dec 2026 18:01:39 GMT",
+        "bbox": {
+          "west": -0.32498934864997864,
+          "south": 27.972867965698242,
+          "east": 10.757139205932617,
+          "north": 45.76405334472656
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00012-dcb2516e-5242-5497-9f9a-9274715f414a-c000.zstd.parquet",
+        "bytes": 810193692,
+        "sha256": null,
+        "etag": "\"ad93ceae428c13db28667816e7496b05-13\"",
+        "last_modified": "Wed, 16 Dec 2026 17:57:35 GMT",
+        "bbox": {
+          "west": -70.94866943359375,
+          "south": 45.7640495300293,
+          "east": -1.0326331853866577,
+          "north": 82.52540588378906
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00013-552fb499-16ac-5ed3-8338-55d6bc7d3c9f-c000.zstd.parquet",
+        "bytes": 815097192,
+        "sha256": null,
+        "etag": "\"1b4ee893ed7c9b5c2827ea83b3e2fa9e-13\"",
+        "last_modified": "Wed, 16 Dec 2026 17:58:55 GMT",
+        "bbox": {
+          "west": -1.0326331853866577,
+          "south": 45.7640495300293,
+          "east": 4.877999305725098,
+          "north": 61.86109161376953
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00014-324be59d-91aa-5596-8073-77d2077ebf3c-c000.zstd.parquet",
+        "bytes": 805732012,
+        "sha256": null,
+        "etag": "\"3e415323e1d878af44c5ff07b35a31d9-13\"",
+        "last_modified": "Wed, 16 Dec 2026 17:59:20 GMT",
+        "bbox": {
+          "west": 4.877999305725098,
+          "south": 45.7640495300293,
+          "east": 10.757139205932617,
+          "north": 50.80408477783203
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00015-743b930c-6e09-599a-884d-179212b3f2d5-c000.zstd.parquet",
+        "bytes": 804151274,
+        "sha256": null,
+        "etag": "\"9c5f0e09529f2a925d453839de85d9cc-12\"",
+        "last_modified": "Wed, 16 Dec 2026 17:59:09 GMT",
+        "bbox": {
+          "west": 4.8779988288879395,
+          "south": 50.804080963134766,
+          "east": 10.757139205932617,
+          "north": 64.87183380126953
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00016-344ddde0-55ae-5125-a2e3-09174540f943-c000.zstd.parquet",
+        "bytes": 818051660,
+        "sha256": null,
+        "etag": "\"0f6947623c3175376a55f28b2bb53f07-13\"",
+        "last_modified": "Wed, 16 Dec 2026 17:59:43 GMT",
+        "bbox": {
+          "west": 10.758456230163574,
+          "south": -70.82349395751953,
+          "east": 49.85935974121094,
+          "north": -2.6411054134368896
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00017-6c9404c7-b7bf-5231-854a-32e5f63fe139-c000.zstd.parquet",
+        "bytes": 809456966,
+        "sha256": null,
+        "etag": "\"bb8670d29b46a647b9e91b6554808c1d-13\"",
+        "last_modified": "Wed, 16 Dec 2026 17:57:07 GMT",
+        "bbox": {
+          "west": 10.757144927978516,
+          "south": -2.6411051750183105,
+          "east": 49.85935974121094,
+          "north": 31.76216697692871
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00018-40ee8a3a-4b8c-5771-8f32-ea16827767f5-c000.zstd.parquet",
+        "bytes": 800652488,
+        "sha256": null,
+        "etag": "\"bd68c65ca8bec15346ced8ada9730dc9-12\"",
+        "last_modified": "Wed, 16 Dec 2026 17:58:23 GMT",
+        "bbox": {
+          "west": 10.7571382522583,
+          "south": 31.762165069580078,
+          "east": 24.415023803710938,
+          "north": 46.46062088012695
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00019-e2c3e37b-a766-5820-8f6d-fe8773d645f2-c000.zstd.parquet",
+        "bytes": 786106507,
+        "sha256": null,
+        "etag": "\"4e3317c97114115a3eb06dc86850b45a-12\"",
+        "last_modified": "Wed, 16 Dec 2026 17:57:40 GMT",
+        "bbox": {
+          "west": 24.415021896362305,
+          "south": 31.762165069580078,
+          "east": 49.85935974121094,
+          "north": 46.46062088012695
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00020-b84e40d1-4531-5313-b69b-ac226ea20882-c000.zstd.parquet",
+        "bytes": 798125372,
+        "sha256": null,
+        "etag": "\"94d1b8306e3e90b5e07d9b6cce09dc32-12\"",
+        "last_modified": "Wed, 16 Dec 2026 17:58:38 GMT",
+        "bbox": {
+          "west": 10.7571382522583,
+          "south": 46.46061706542969,
+          "east": 19.782760620117188,
+          "north": 50.868648529052734
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00021-3367729c-afeb-5d6e-994b-8e4ba51cb411-c000.zstd.parquet",
+        "bytes": 796955803,
+        "sha256": null,
+        "etag": "\"c6f994c4ea7e9aa6354413efc86d92da-12\"",
+        "last_modified": "Wed, 16 Dec 2026 17:58:38 GMT",
+        "bbox": {
+          "west": 10.7571382522583,
+          "south": 50.86864471435547,
+          "east": 19.782760620117188,
+          "north": 78.97254180908203
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00022-fc9d1d75-5ba8-574a-9f9c-75e02904ebfd-c000.zstd.parquet",
+        "bytes": 792314239,
+        "sha256": null,
+        "etag": "\"40ec502f1cabd0dd71c41ed7fae6774e-12\"",
+        "last_modified": "Wed, 16 Dec 2026 18:02:01 GMT",
+        "bbox": {
+          "west": 19.782758712768555,
+          "south": 46.46061706542969,
+          "east": 49.85935974121094,
+          "north": 53.90116500854492
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00023-1e1e2966-12ed-53bf-adda-599931565783-c000.zstd.parquet",
+        "bytes": 793635757,
+        "sha256": null,
+        "etag": "\"2084c86b6bdfd2f7be4670d2abc564d4-12\"",
+        "last_modified": "Wed, 16 Dec 2026 17:57:52 GMT",
+        "bbox": {
+          "west": 19.782766342163086,
+          "south": 53.901161193847656,
+          "east": 49.85935974121094,
+          "north": 80.82711791992188
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00024-84d6a1c9-fc9e-50ef-bdbe-c3d835ec8162-c000.zstd.parquet",
+        "bytes": 776830876,
+        "sha256": null,
+        "etag": "\"c71054ebe9f05cbf26e42400900bfce5-12\"",
+        "last_modified": "Wed, 16 Dec 2026 18:00:48 GMT",
+        "bbox": {
+          "west": 49.85935592651367,
+          "south": -80.4163818359375,
+          "east": 103.2335205078125,
+          "north": 16.505735397338867
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00025-c02dddd5-f9c0-56de-a786-c8907aa26948-c000.zstd.parquet",
+        "bytes": 763581514,
+        "sha256": null,
+        "etag": "\"ff493f9d9644acebefcae14806d44ba7-12\"",
+        "last_modified": "Wed, 16 Dec 2026 18:00:28 GMT",
+        "bbox": {
+          "west": 49.8830451965332,
+          "south": 16.505733489990234,
+          "east": 103.2335205078125,
+          "north": 24.808082580566406
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00026-33c5464d-a0f4-57b3-82ef-0372856b0f34-c000.zstd.parquet",
+        "bytes": 776342583,
+        "sha256": null,
+        "etag": "\"0c18c22bbd5b372fd2fcd5d1bf96e385-12\"",
+        "last_modified": "Wed, 16 Dec 2026 17:58:27 GMT",
+        "bbox": {
+          "west": 103.23352813720703,
+          "south": -82.42407989501953,
+          "east": 180.0,
+          "north": -1.6053801774978638
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00027-8da37875-d746-5264-90b5-60c307075b0b-c000.zstd.parquet",
+        "bytes": 787751795,
+        "sha256": null,
+        "etag": "\"20849f01f530e8bc864d0e00c9b3969d-12\"",
+        "last_modified": "Wed, 16 Dec 2026 17:57:24 GMT",
+        "bbox": {
+          "west": 103.23351287841797,
+          "south": -1.6053792238235474,
+          "east": 176.49404907226562,
+          "north": 24.808082580566406
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00028-316df9a0-0445-568d-9680-2c58e58ad28c-c000.zstd.parquet",
+        "bytes": 766575657,
+        "sha256": null,
+        "etag": "\"a0cadc93981ca990ba14d089b134ea0f-12\"",
+        "last_modified": "Wed, 16 Dec 2026 17:57:52 GMT",
+        "bbox": {
+          "west": 49.859397888183594,
+          "south": 24.808080673217773,
+          "east": 105.15226745605469,
+          "north": 30.68977928161621
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00029-949baced-2531-5790-8b1f-26fd2d09a355-c000.zstd.parquet",
+        "bytes": 782982571,
+        "sha256": null,
+        "etag": "\"8c7f1903b26923c58990a5150449e144-12\"",
+        "last_modified": "Wed, 16 Dec 2026 17:57:47 GMT",
+        "bbox": {
+          "west": 49.85935592651367,
+          "south": 30.689777374267578,
+          "east": 105.15231323242188,
+          "north": 81.16793060302734
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00030-68a8fe77-55c4-5673-ae2d-42e5d6211a02-c000.zstd.parquet",
+        "bytes": 768273312,
+        "sha256": null,
+        "etag": "\"566695ac1e6cdeb5b0240a5d8798a3f6-12\"",
+        "last_modified": "Wed, 16 Dec 2026 17:58:02 GMT",
+        "bbox": {
+          "west": 105.15231323242188,
+          "south": 24.808080673217773,
+          "east": 130.44097900390625,
+          "north": 78.09217071533203
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=transportation/type=connector/part-00031-a676e5ff-1a96-586e-9ef4-720754d3f84b-c000.zstd.parquet",
+        "bytes": 738209619,
+        "sha256": null,
+        "etag": "\"e0febf2d463388878358d705ab6ebc3e-12\"",
+        "last_modified": "Wed, 16 Dec 2026 17:57:56 GMT",
+        "bbox": {
+          "west": 130.4409637451172,
+          "south": 24.808080673217773,
+          "east": 180.0,
+          "north": 77.10956573486328
+        }
+      }
+    ],
+    "overture.divisions": [
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=divisions/type=division_area/part-00000-0082ebfe-dc68-57df-b4e5-f4135a559c13-c000.zstd.parquet",
+        "bytes": 789805585,
+        "sha256": null,
+        "etag": "\"0245802bc99ce978381e53e65f91ee20-12\"",
+        "last_modified": "Wed, 16 Dec 2026 17:59:50 GMT",
+        "bbox": {
+          "west": -179.862548828125,
+          "south": -67.5722427368164,
+          "east": -43.999996185302734,
+          "north": 83.33621978759766
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=divisions/type=division_area/part-00001-0b4af1ea-96f5-5b38-98a6-bebd91cfb28b-c000.zstd.parquet",
+        "bytes": 442393507,
+        "sha256": null,
+        "etag": "\"89e9eec4433cc5f6bcd6e388c6c38837-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:58:22 GMT",
+        "bbox": {
+          "west": -177.6505584716797,
+          "south": -59.67296600341797,
+          "east": 166.86962890625,
+          "north": 83.87517547607422
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=divisions/type=division_area/part-00002-875556b2-02f2-5921-b6be-2931c41c751f-c000.zstd.parquet",
+        "bytes": 732607104,
+        "sha256": null,
+        "etag": "\"4da2dac0f12fc671859dbffb5661f369-11\"",
+        "last_modified": "Wed, 16 Dec 2026 17:59:22 GMT",
+        "bbox": {
+          "west": -180.0,
+          "south": -85.05113220214844,
+          "east": 180.0,
+          "north": 71.58895874023438
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=divisions/type=division_area/part-00003-e48ecac1-d157-5b51-ba1a-c37fedabf2f5-c000.zstd.parquet",
+        "bytes": 749554658,
+        "sha256": null,
+        "etag": "\"aad507bbec177ee5ad3c2479f3a28d18-12\"",
+        "last_modified": "Wed, 16 Dec 2026 18:01:59 GMT",
+        "bbox": {
+          "west": -180.0,
+          "south": 41.185096740722656,
+          "east": 180.0,
+          "north": 82.05862426757812
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=divisions/type=division_area/part-00004-5430eb6c-eaa9-580c-82b6-f100ad3629a1-c000.zstd.parquet",
+        "bytes": 439389276,
+        "sha256": null,
+        "etag": "\"56f7ed95ea4a93a22931eec82ac553d1-7\"",
+        "last_modified": "Wed, 16 Dec 2026 18:00:20 GMT",
+        "bbox": {
+          "west": 16.333520889282227,
+          "south": -47.17884063720703,
+          "east": 63.33327102661133,
+          "north": 52.81937789916992
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=divisions/type=division_area/part-00005-9bafceea-9a15-586c-85ef-9f0fc55f6518-c000.zstd.parquet",
+        "bytes": 174357234,
+        "sha256": null,
+        "etag": "\"3b13cadbffc779f450c43fd3db73f7b4-3\"",
+        "last_modified": "Wed, 16 Dec 2026 17:58:09 GMT",
+        "bbox": {
+          "west": 20.16356658935547,
+          "south": 50.49531173706055,
+          "east": 69.95723724365234,
+          "north": 82.05862426757812
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=divisions/type=division_area/part-00006-007999d6-4f80-59fe-9959-33dfdfbd8a49-c000.zstd.parquet",
+        "bytes": 683602069,
+        "sha256": null,
+        "etag": "\"d3d59b02becda7cea0fe0feb96c655b1-11\"",
+        "last_modified": "Wed, 16 Dec 2026 17:57:49 GMT",
+        "bbox": {
+          "west": 39.41386413574219,
+          "south": -55.322818756103516,
+          "east": 180.0,
+          "north": 35.67293167114258
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=divisions/type=division_area/part-00007-4f67e541-a75d-5b97-b7e5-c2070c902944-c000.zstd.parquet",
+        "bytes": 596207097,
+        "sha256": null,
+        "etag": "\"0e7e2c345583a96e44b53d9271c5a4a6-9\"",
+        "last_modified": "Wed, 16 Dec 2026 17:57:36 GMT",
+        "bbox": {
+          "west": 46.49321746826172,
+          "south": 17.95751953125,
+          "east": 179.87913513183594,
+          "north": 81.47418212890625
+        }
+      }
+    ],
+    "overture.land_use": [
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00000-2a61ea96-c520-593c-ba90-29caf8e5043f-c000.zstd.parquet",
+        "bytes": 633208816,
+        "sha256": null,
+        "etag": "\"54245c21c660dc2a8d7bf8d7ebf145e3-10\"",
+        "last_modified": "Wed, 16 Dec 2026 17:51:23 GMT",
+        "bbox": {
+          "west": -179.99972534179688,
+          "south": -44.357078552246094,
+          "east": -76.18202209472656,
+          "north": 33.55170822143555
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00001-be69fb87-0873-5294-8e70-bb53c29e7f4b-c000.zstd.parquet",
+        "bytes": 582128398,
+        "sha256": null,
+        "etag": "\"8cacb1bc3bea484ee4b60a23c0ac9ad4-9\"",
+        "last_modified": "Wed, 16 Dec 2026 17:53:32 GMT",
+        "bbox": {
+          "west": -123.99994659423828,
+          "south": 30.428499221801758,
+          "east": -77.81137084960938,
+          "north": 41.82185363769531
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00002-149063aa-ae29-59d6-aee5-21557e2ee536-c000.zstd.parquet",
+        "bytes": 768867304,
+        "sha256": null,
+        "etag": "\"c15fa025a387f8d3b6ebf8bd69b3a179-12\"",
+        "last_modified": "Wed, 16 Dec 2026 17:52:55 GMT",
+        "bbox": {
+          "west": -179.80007934570312,
+          "south": 35.912078857421875,
+          "east": -90.16249084472656,
+          "north": 76.8451919555664
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00003-d3979af4-0260-5328-8af7-16bb89fcddeb-c000.zstd.parquet",
+        "bytes": 588426730,
+        "sha256": null,
+        "etag": "\"7acfe052d3835e05bc8591c760664d40-9\"",
+        "last_modified": "Wed, 16 Dec 2026 17:51:50 GMT",
+        "bbox": {
+          "west": -97.83277893066406,
+          "south": 37.51960372924805,
+          "east": -75.14808654785156,
+          "north": 76.4271011352539
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00004-7e5dfe27-2a4e-563a-a169-4d25a9459343-c000.zstd.parquet",
+        "bytes": 706081241,
+        "sha256": null,
+        "etag": "\"8c37a80f3d1aabed6352fe35366d2efc-11\"",
+        "last_modified": "Wed, 16 Dec 2026 17:52:35 GMT",
+        "bbox": {
+          "west": -78.79175567626953,
+          "south": -75.62081909179688,
+          "east": -2.817075490951538,
+          "north": -3.6504359245300293
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00005-961ad0e8-4c8c-5292-bac2-87dfefc57cf1-c000.zstd.parquet",
+        "bytes": 583532282,
+        "sha256": null,
+        "etag": "\"225247ee8f2c3539d09733978c8e259b-9\"",
+        "last_modified": "Wed, 16 Dec 2026 17:59:52 GMT",
+        "bbox": {
+          "west": -177.45196533203125,
+          "south": -4.962587356567383,
+          "east": 170.1820068359375,
+          "north": 39.61882019042969
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00006-1476d32e-78e4-506c-baf5-3847cdfe3021-c000.zstd.parquet",
+        "bytes": 638937002,
+        "sha256": null,
+        "etag": "\"5fe282f05b6fd1b6b1093483d48fc7ce-10\"",
+        "last_modified": "Wed, 16 Dec 2026 17:53:26 GMT",
+        "bbox": {
+          "west": -79.03944396972656,
+          "south": 38.86568832397461,
+          "east": -6.432888031005859,
+          "north": 83.7253189086914
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00007-367fee62-53c3-5f09-bd7e-d6c77d8bce66-c000.zstd.parquet",
+        "bytes": 553091151,
+        "sha256": null,
+        "etag": "\"77f3047155387b2f8164e46412d90fc2-9\"",
+        "last_modified": "Wed, 16 Dec 2026 17:52:50 GMT",
+        "bbox": {
+          "west": -7.070210933685303,
+          "south": 39.15636444091797,
+          "east": -1.5529093742370605,
+          "north": 62.367767333984375
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00008-fd642070-0722-525e-bb36-325793e4954f-c000.zstd.parquet",
+        "bytes": 567796397,
+        "sha256": null,
+        "etag": "\"b8fb09535c82c95f13958d2839faa782-9\"",
+        "last_modified": "Wed, 16 Dec 2026 18:02:58 GMT",
+        "bbox": {
+          "west": -180.0,
+          "south": -3.6200292110443115,
+          "east": 180.0,
+          "north": 43.5
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00009-3a5cea7b-f680-54e2-857e-c75a4d6935d7-c000.zstd.parquet",
+        "bytes": 578073154,
+        "sha256": null,
+        "etag": "\"31d9e07ea7c0d3045da34204481cc3e8-9\"",
+        "last_modified": "Wed, 16 Dec 2026 18:00:54 GMT",
+        "bbox": {
+          "west": -2.0850000381469727,
+          "south": 43.08796310424805,
+          "east": 10.986772537231445,
+          "north": 46.43501281738281
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00010-745ce1de-9a8b-57a4-95d8-4cba9794fc8b-c000.zstd.parquet",
+        "bytes": 635672025,
+        "sha256": null,
+        "etag": "\"a632d569839a6bdecb2eb43a819d8c1a-10\"",
+        "last_modified": "Wed, 16 Dec 2026 17:56:21 GMT",
+        "bbox": {
+          "west": -2.5055837631225586,
+          "south": 46.08522415161133,
+          "east": 7.435739994049072,
+          "north": 50.66281509399414
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00011-03aabb40-3fea-5dfb-874d-f13ea54f4109-c000.zstd.parquet",
+        "bytes": 571671062,
+        "sha256": null,
+        "etag": "\"30b852a0c7e17cf37bc4210712e5327f-9\"",
+        "last_modified": "Wed, 16 Dec 2026 18:01:05 GMT",
+        "bbox": {
+          "west": 6.795403480529785,
+          "south": 46.03188705444336,
+          "east": 11.064322471618652,
+          "north": 50.564720153808594
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00012-dcec0103-2931-5de8-aca9-41885935c1a5-c000.zstd.parquet",
+        "bytes": 514410929,
+        "sha256": null,
+        "etag": "\"2c82dadbc62420db2d4c297a976bb58c-8\"",
+        "last_modified": "Wed, 16 Dec 2026 17:56:03 GMT",
+        "bbox": {
+          "west": -2.4803175926208496,
+          "south": 50.05146789550781,
+          "east": 5.324783802032471,
+          "north": 52.14053726196289
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00013-52f480fb-b0e8-536e-9f5a-c0a175e8baa9-c000.zstd.parquet",
+        "bytes": 480115127,
+        "sha256": null,
+        "etag": "\"c621b113c688cdc444bf9c599e7a7d62-8\"",
+        "last_modified": "Wed, 16 Dec 2026 17:51:39 GMT",
+        "bbox": {
+          "west": 5.003976821899414,
+          "south": 50.15741729736328,
+          "east": 11.347100257873535,
+          "north": 52.19464874267578
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00014-f76214a8-5e5d-584e-babe-39339e1bebc6-c000.zstd.parquet",
+        "bytes": 489738682,
+        "sha256": null,
+        "etag": "\"308e6218f553746423f97488e1eb9fca-8\"",
+        "last_modified": "Wed, 16 Dec 2026 17:51:33 GMT",
+        "bbox": {
+          "west": -2.4271979331970215,
+          "south": 51.919837951660156,
+          "east": 11.086250305175781,
+          "north": 53.18885040283203
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00015-965a93e5-6ffd-5db4-9d2b-bf4eda907011-c000.zstd.parquet",
+        "bytes": 582521715,
+        "sha256": null,
+        "etag": "\"072bfeed523288f31ca866c3022d399a-9\"",
+        "last_modified": "Wed, 16 Dec 2026 17:52:15 GMT",
+        "bbox": {
+          "west": -180.0,
+          "south": 51.21420669555664,
+          "east": 180.0,
+          "north": 79.66415405273438
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00016-d6a2d843-8873-5f43-b3dd-01a231997bc0-c000.zstd.parquet",
+        "bytes": 628790627,
+        "sha256": null,
+        "etag": "\"65b73be44f4649279d91c6b87da41d03-10\"",
+        "last_modified": "Wed, 16 Dec 2026 17:51:44 GMT",
+        "bbox": {
+          "west": 10.460810661315918,
+          "south": -70.77764129638672,
+          "east": 29.943695068359375,
+          "north": 42.24647903442383
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00017-67757ec7-559d-53e1-a97a-0ed30dd6cb06-c000.zstd.parquet",
+        "bytes": 648065743,
+        "sha256": null,
+        "etag": "\"804096e15506bffb6c7620f0d4f8ccfc-10\"",
+        "last_modified": "Wed, 16 Dec 2026 17:56:41 GMT",
+        "bbox": {
+          "west": 10.89162540435791,
+          "south": 41.85763931274414,
+          "east": 28.354629516601562,
+          "north": 46.11738586425781
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00018-3e10448b-4bb7-5c1f-bafb-655829ee4ac2-c000.zstd.parquet",
+        "bytes": 762625787,
+        "sha256": null,
+        "etag": "\"03f440923a25ecf81aeedfcf4f1e0eb2-12\"",
+        "last_modified": "Wed, 16 Dec 2026 17:56:46 GMT",
+        "bbox": {
+          "west": 10.643047332763672,
+          "south": 45.70250701904297,
+          "east": 15.464936256408691,
+          "north": 50.063987731933594
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00019-18ca9934-623c-5a17-bcd8-475a83586850-c000.zstd.parquet",
+        "bytes": 763815079,
+        "sha256": null,
+        "etag": "\"f76d4c525d387b7f67dbfb5966854100-12\"",
+        "last_modified": "Wed, 16 Dec 2026 17:54:06 GMT",
+        "bbox": {
+          "west": 15.340298652648926,
+          "south": 45.405582427978516,
+          "east": 28.260377883911133,
+          "north": 49.983699798583984
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00020-ec3a7959-13ff-5429-9b3c-3d6d2d0a3df9-c000.zstd.parquet",
+        "bytes": 669229927,
+        "sha256": null,
+        "etag": "\"087642c955cee41644ed9bdc2aa45411-10\"",
+        "last_modified": "Wed, 16 Dec 2026 18:02:47 GMT",
+        "bbox": {
+          "west": 10.88635540008545,
+          "south": 49.4959602355957,
+          "east": 19.279870986938477,
+          "north": 52.44781494140625
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00021-4c02bddb-5267-5d93-aa67-5bfdc12a2d72-c000.zstd.parquet",
+        "bytes": 401248663,
+        "sha256": null,
+        "etag": "\"ba0ee835dc42befe0b2903872a29e873-6\"",
+        "last_modified": "Wed, 16 Dec 2026 17:52:30 GMT",
+        "bbox": {
+          "west": 19.08283805847168,
+          "south": 49.71056365966797,
+          "east": 28.481487274169922,
+          "north": 52.56623077392578
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00022-48288100-9ca1-5a52-9552-7ea8b5028447-c000.zstd.parquet",
+        "bytes": 525799891,
+        "sha256": null,
+        "etag": "\"5dd6e7e52eea06f3a04d04b614283a0a-8\"",
+        "last_modified": "Wed, 16 Dec 2026 17:59:37 GMT",
+        "bbox": {
+          "west": 10.665976524353027,
+          "south": 52.27580642700195,
+          "east": 28.284717559814453,
+          "north": 55.72309875488281
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00023-75c53c43-cea5-55bb-8030-4b0529d47810-c000.zstd.parquet",
+        "bytes": 677033993,
+        "sha256": null,
+        "etag": "\"2e7ac75eaa25aa8083122ac4f9f6e4ba-11\"",
+        "last_modified": "Wed, 16 Dec 2026 17:56:35 GMT",
+        "bbox": {
+          "west": 9.420890808105469,
+          "south": 55.3536491394043,
+          "east": 34.68891143798828,
+          "north": 81.02803039550781
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00024-7032118c-a9b9-56ee-a903-3e9bef4bf531-c000.zstd.parquet",
+        "bytes": 815869842,
+        "sha256": null,
+        "etag": "\"c792572c2ec4c3016b7e9be56a128210-13\"",
+        "last_modified": "Wed, 16 Dec 2026 17:57:52 GMT",
+        "bbox": {
+          "west": 27.797142028808594,
+          "south": -72.95001983642578,
+          "east": 100.67098236083984,
+          "north": 13.4276762008667
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00025-a9745a76-4ced-5dcb-9cd9-81d03fd63031-c000.zstd.parquet",
+        "bytes": 648357907,
+        "sha256": null,
+        "etag": "\"917fb8fb7363dbe1f5c6a434647fb036-10\"",
+        "last_modified": "Wed, 16 Dec 2026 17:53:11 GMT",
+        "bbox": {
+          "west": 27.781455993652344,
+          "south": 13.019868850708008,
+          "east": 100.6987533569336,
+          "north": 36.48407745361328
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00026-5f14ee7e-aa25-56ef-a6f2-f5daa2acfacb-c000.zstd.parquet",
+        "bytes": 682129565,
+        "sha256": null,
+        "etag": "\"7b08d22fea613df97c4dc12f627736ee-11\"",
+        "last_modified": "Wed, 16 Dec 2026 17:55:52 GMT",
+        "bbox": {
+          "west": 100.35242462158203,
+          "south": -78.46604919433594,
+          "east": 179.99746704101562,
+          "north": 23.89305877685547
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00027-351f2976-7a40-537f-a33e-27b58676aba2-c000.zstd.parquet",
+        "bytes": 443506754,
+        "sha256": null,
+        "etag": "\"ec53ee15b4319d692de66a844ff95ff1-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:52:06 GMT",
+        "bbox": {
+          "west": 100.40830993652344,
+          "south": 17.442493438720703,
+          "east": 166.86962890625,
+          "north": 36.03490447998047
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00028-47c260bc-f59c-5bdd-8fb1-40c38ed18360-c000.zstd.parquet",
+        "bytes": 593345064,
+        "sha256": null,
+        "etag": "\"2a9ef991e77d223f8b46a4dc2984b648-9\"",
+        "last_modified": "Wed, 16 Dec 2026 17:57:47 GMT",
+        "bbox": {
+          "west": 27.840980529785156,
+          "south": 34.336177825927734,
+          "east": 57.04427719116211,
+          "north": 50.014530181884766
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00029-9d7de5c7-7826-55f5-9b75-9579fe09378e-c000.zstd.parquet",
+        "bytes": 625414257,
+        "sha256": null,
+        "etag": "\"af134b2f16829592980369a9204a6dd5-10\"",
+        "last_modified": "Wed, 16 Dec 2026 17:55:23 GMT",
+        "bbox": {
+          "west": 27.09145736694336,
+          "south": 43.26407241821289,
+          "east": 59.57807159423828,
+          "north": 80.82788848876953
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00030-399e8b8e-f176-59a5-878a-9f3367179f6c-c000.zstd.parquet",
+        "bytes": 463916272,
+        "sha256": null,
+        "etag": "\"e002a83379ca2888a2368d20dc4d4cb4-7\"",
+        "last_modified": "Wed, 16 Dec 2026 18:01:51 GMT",
+        "bbox": {
+          "west": 43.99970245361328,
+          "south": 34.14036560058594,
+          "east": 126.84465789794922,
+          "north": 82.50251007080078
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=land_use/part-00031-beb7d373-cba7-5172-9c3f-b00c43c4f1b3-c000.zstd.parquet",
+        "bytes": 369602277,
+        "sha256": null,
+        "etag": "\"85fc41f35cf3885e0274c007e8e96a4c-6\"",
+        "last_modified": "Wed, 16 Dec 2026 17:53:37 GMT",
+        "bbox": {
+          "west": 126.6684341430664,
+          "south": 34.50113296508789,
+          "east": 179.3728790283203,
+          "north": 75.86077880859375
+        }
+      }
+    ],
+    "overture.water": [
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00000-07b65b57-6189-5595-b511-68f9b137867d-c000.zstd.parquet",
+        "bytes": 1710651495,
+        "sha256": null,
+        "etag": "\"3edd64a34035d079ba080e05b5acf820-26\"",
+        "last_modified": "Wed, 16 Dec 2026 17:54:41 GMT",
+        "bbox": {
+          "west": -180.0,
+          "south": -86.77666473388672,
+          "east": -63.69145584106445,
+          "north": 32.01020431518555
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00001-e0c0b745-cf31-5825-88bf-bd2b368a8841-c000.zstd.parquet",
+        "bytes": 787761372,
+        "sha256": null,
+        "etag": "\"42f88d96dfb582bd8f7ca5230de448f9-12\"",
+        "last_modified": "Wed, 16 Dec 2026 17:51:23 GMT",
+        "bbox": {
+          "west": -180.0,
+          "south": 30.999267578125,
+          "east": -63.999385833740234,
+          "north": 36.01538848876953
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00002-f9d91c51-f314-5bb9-8e51-f25414fce4cf-c000.zstd.parquet",
+        "bytes": 792812437,
+        "sha256": null,
+        "etag": "\"8eaf32e240a95d6eadd27eb81e5bd9a6-12\"",
+        "last_modified": "Wed, 16 Dec 2026 17:51:06 GMT",
+        "bbox": {
+          "west": -180.0,
+          "south": 35.56361389160156,
+          "east": -94.13346862792969,
+          "north": 43.00050354003906
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00003-9e3d885f-2aab-508a-bbab-8a02fdf3e5e6-c000.zstd.parquet",
+        "bytes": 918385476,
+        "sha256": null,
+        "etag": "\"bcd5d4bf8967d2b6f10de867d12fbc6d-14\"",
+        "last_modified": "Wed, 16 Dec 2026 17:51:48 GMT",
+        "bbox": {
+          "west": -94.7755355834961,
+          "south": 35.062591552734375,
+          "east": -63.99932098388672,
+          "north": 43.00050354003906
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00004-0153c50a-c6cf-5de1-95a2-264211da2eba-c000.zstd.parquet",
+        "bytes": 889121269,
+        "sha256": null,
+        "etag": "\"a7b57368c4cb57b8ba94103af94ad44b-14\"",
+        "last_modified": "Wed, 16 Dec 2026 17:59:28 GMT",
+        "bbox": {
+          "west": -180.0,
+          "south": 42.433345794677734,
+          "east": -120.81866455078125,
+          "north": 56.15375518798828
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00005-eb5297d5-807a-5efd-a4cb-7b7bb26d619d-c000.zstd.parquet",
+        "bytes": 1233012874,
+        "sha256": null,
+        "etag": "\"25b671d0c358ff191fd4e38010cb8f5a-19\"",
+        "last_modified": "Wed, 16 Dec 2026 17:58:21 GMT",
+        "bbox": {
+          "west": -122.8889389038086,
+          "south": 42.48249816894531,
+          "east": -89.99649810791016,
+          "north": 56.193809509277344
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00006-5c647f77-8fed-5b75-8060-eed68efab871-c000.zstd.parquet",
+        "bytes": 1197439778,
+        "sha256": null,
+        "etag": "\"e0158af510a131713e355078190ac9b9-18\"",
+        "last_modified": "Wed, 16 Dec 2026 17:58:02 GMT",
+        "bbox": {
+          "west": -92.09416961669922,
+          "south": 41.608863830566406,
+          "east": -74.97148895263672,
+          "north": 56.132041931152344
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00007-a1760a02-1f0a-5974-9582-8f3f28637462-c000.zstd.parquet",
+        "bytes": 905071005,
+        "sha256": null,
+        "etag": "\"1e06cafae370fcb26b182c447c29ef24-14\"",
+        "last_modified": "Wed, 16 Dec 2026 17:53:42 GMT",
+        "bbox": {
+          "west": -77.21511840820312,
+          "south": 41.704376220703125,
+          "east": -63.34199142456055,
+          "north": 56.15450668334961
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00008-5cc1018a-5ce2-5d90-b044-4b3a5139b463-c000.zstd.parquet",
+        "bytes": 953815867,
+        "sha256": null,
+        "etag": "\"55fe728a068b20bfe10bd314b86ea394-15\"",
+        "last_modified": "Wed, 16 Dec 2026 17:57:27 GMT",
+        "bbox": {
+          "west": -180.0,
+          "south": 55.62957000732422,
+          "east": -122.53463745117188,
+          "north": 90.0
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00009-c05adb4b-ada4-56cd-8307-2ef36dc01ca6-c000.zstd.parquet",
+        "bytes": 705288442,
+        "sha256": null,
+        "etag": "\"0935da8684fc48a175bf82d65a661e99-11\"",
+        "last_modified": "Wed, 16 Dec 2026 17:52:40 GMT",
+        "bbox": {
+          "west": -128.01556396484375,
+          "south": 55.15567398071289,
+          "east": -108.89604949951172,
+          "north": 90.0
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00010-d79ce639-ebb6-55fd-9b50-315699465db1-c000.zstd.parquet",
+        "bytes": 635131353,
+        "sha256": null,
+        "etag": "\"9ff333c3a84ee44ff3d297140a08ab51-10\"",
+        "last_modified": "Wed, 16 Dec 2026 17:55:37 GMT",
+        "bbox": {
+          "west": -113.86846923828125,
+          "south": 55.881263732910156,
+          "east": -94.81375885009766,
+          "north": 67.00050354003906
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00011-9e93ed92-8490-5ba1-a883-8ba2f3734906-c000.zstd.parquet",
+        "bytes": 577000505,
+        "sha256": null,
+        "etag": "\"0730dfa9ef457661aeaea24b049968eb-9\"",
+        "last_modified": "Wed, 16 Dec 2026 17:58:56 GMT",
+        "bbox": {
+          "west": -115.31460571289062,
+          "south": 66.30665588378906,
+          "east": -94.29656219482422,
+          "north": 90.0
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00012-ac20f5c8-260c-5e36-bfff-83323ac2da33-c000.zstd.parquet",
+        "bytes": 589940822,
+        "sha256": null,
+        "etag": "\"37adfe149b04439277ddebbc3eb85143-9\"",
+        "last_modified": "Wed, 16 Dec 2026 17:51:36 GMT",
+        "bbox": {
+          "west": -97.55118560791016,
+          "south": 55.6800651550293,
+          "east": -73.51197052001953,
+          "north": 63.93918991088867
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00013-dc50b38a-c827-57c5-82c9-5c02caaa65dc-c000.zstd.parquet",
+        "bytes": 556263024,
+        "sha256": null,
+        "etag": "\"600806151648e046f8782b73ae8beecb-9\"",
+        "last_modified": "Wed, 16 Dec 2026 17:51:15 GMT",
+        "bbox": {
+          "west": -80.93767547607422,
+          "south": 55.58061599731445,
+          "east": -63.561927795410156,
+          "north": 64.46517944335938
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00014-1d39f4ba-768e-5151-b73e-5572b6ea2321-c000.zstd.parquet",
+        "bytes": 623268919,
+        "sha256": null,
+        "etag": "\"a2042a49326021ac231256453e1af8eb-10\"",
+        "last_modified": "Wed, 16 Dec 2026 17:51:59 GMT",
+        "bbox": {
+          "west": -100.36759948730469,
+          "south": 62.99949264526367,
+          "east": -80.75324249267578,
+          "north": 90.0
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00015-8f7f5b87-496c-5968-9980-e05d5f905118-c000.zstd.parquet",
+        "bytes": 796801708,
+        "sha256": null,
+        "etag": "\"6530b94a2b0d53017d85c1f889cf7b32-12\"",
+        "last_modified": "Wed, 16 Dec 2026 17:51:19 GMT",
+        "bbox": {
+          "west": -90.17742156982422,
+          "south": 62.90648651123047,
+          "east": -54.0,
+          "north": 90.0
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00016-f2386eb3-aba7-5007-9948-77e499b1f244-c000.zstd.parquet",
+        "bytes": 1046824887,
+        "sha256": null,
+        "etag": "\"f40ca5d01618151b2823d14918b28e8f-16\"",
+        "last_modified": "Wed, 16 Dec 2026 17:52:19 GMT",
+        "bbox": {
+          "west": -180.0,
+          "south": -83.8183822631836,
+          "east": 180.0,
+          "north": -7.345187187194824
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00017-41cfd3a8-3b6b-5d2c-b68f-70807060ebc6-c000.zstd.parquet",
+        "bytes": 1125001824,
+        "sha256": null,
+        "etag": "\"5d19e7f9ce37f35eac6927ec011b8670-17\"",
+        "last_modified": "Wed, 16 Dec 2026 17:54:06 GMT",
+        "bbox": {
+          "west": -64.81749725341797,
+          "south": -9.50434684753418,
+          "east": 16.045072555541992,
+          "north": 42.43025207519531
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00018-14a327d9-236b-53c2-a7bf-831b0dfb2ba9-c000.zstd.parquet",
+        "bytes": 645844986,
+        "sha256": null,
+        "etag": "\"b544a80c8311c4f797f6739d0196fc82-10\"",
+        "last_modified": "Wed, 16 Dec 2026 17:51:15 GMT",
+        "bbox": {
+          "west": -64.91270446777344,
+          "south": 41.713130950927734,
+          "east": 5.844122409820557,
+          "north": 48.223758697509766
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00019-e2f75dfd-91c0-52eb-bc3e-b40a09054243-c000.zstd.parquet",
+        "bytes": 565386586,
+        "sha256": null,
+        "etag": "\"4c89f13e4ae2df07daf317ae9a48920b-9\"",
+        "last_modified": "Wed, 16 Dec 2026 17:51:15 GMT",
+        "bbox": {
+          "west": 4.739654064178467,
+          "south": 41.99949645996094,
+          "east": 16.000690460205078,
+          "north": 48.20822525024414
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00020-9bc38754-35af-5435-abe8-12b6554c44bf-c000.zstd.parquet",
+        "bytes": 884713870,
+        "sha256": null,
+        "etag": "\"20cdbfca08bbcaacdb4be9390f640981-14\"",
+        "last_modified": "Wed, 16 Dec 2026 17:55:07 GMT",
+        "bbox": {
+          "west": -69.589111328125,
+          "south": 46.228939056396484,
+          "east": -2.0276033878326416,
+          "north": 90.0
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00021-e357b424-fb18-523a-bfdb-2d23bc595d11-c000.zstd.parquet",
+        "bytes": 760072720,
+        "sha256": null,
+        "etag": "\"bf73dd992ac229570265d7adedcf753d-12\"",
+        "last_modified": "Wed, 16 Dec 2026 17:56:33 GMT",
+        "bbox": {
+          "west": -180.0,
+          "south": 47.96415710449219,
+          "east": 180.0,
+          "north": 90.0
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00022-3f2a9096-0f9c-5e76-a012-01c5c6628eb1-c000.zstd.parquet",
+        "bytes": 437197758,
+        "sha256": null,
+        "etag": "\"5879d8eb80be0d15c0c96cf0cec6c528-7\"",
+        "last_modified": "Wed, 16 Dec 2026 17:57:16 GMT",
+        "bbox": {
+          "west": 6.834334373474121,
+          "south": 47.964759826660156,
+          "east": 15.769049644470215,
+          "north": 53.354122161865234
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00023-7a9c3287-e0a5-5297-ad9c-16e7f9f74685-c000.zstd.parquet",
+        "bytes": 877749443,
+        "sha256": null,
+        "etag": "\"4ac61ba706748bd100d924c63cd17936-14\"",
+        "last_modified": "Wed, 16 Dec 2026 18:01:10 GMT",
+        "bbox": {
+          "west": 6.8194193840026855,
+          "south": 53.05855941772461,
+          "east": 16.52591896057129,
+          "north": 90.0
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00024-4b30613f-3d1f-5350-bc69-bfa09ac863ac-c000.zstd.parquet",
+        "bytes": 1397065643,
+        "sha256": null,
+        "etag": "\"3c1abf5d177fcd197a1ccfd1e1c54c39-21\"",
+        "last_modified": "Wed, 16 Dec 2026 17:51:51 GMT",
+        "bbox": {
+          "west": 14.0,
+          "south": -72.59693145751953,
+          "east": 105.1063461303711,
+          "north": 18.768190383911133
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00025-744a2d51-be6b-5ddc-9930-d074704bba56-c000.zstd.parquet",
+        "bytes": 1219356459,
+        "sha256": null,
+        "etag": "\"c5a79cd0912d875263d7c4b624e02be3-19\"",
+        "last_modified": "Wed, 16 Dec 2026 17:52:08 GMT",
+        "bbox": {
+          "west": 11.561593055725098,
+          "south": 12.454099655151367,
+          "east": 103.65251922607422,
+          "north": 41.25540542602539
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00026-302cc1ee-51c9-5cfd-83bf-5e099a9d5b3e-c000.zstd.parquet",
+        "bytes": 1156228473,
+        "sha256": null,
+        "etag": "\"36d24fe3274e45ec401468afd3715882-18\"",
+        "last_modified": "Wed, 16 Dec 2026 17:52:48 GMT",
+        "bbox": {
+          "west": 95.51129913330078,
+          "south": -85.16346740722656,
+          "east": 180.0,
+          "north": 15.333773612976074
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00027-bc78d343-6e9d-56b2-af11-3dc62bbc527c-c000.zstd.parquet",
+        "bytes": 984781319,
+        "sha256": null,
+        "etag": "\"70bd50abe9f11e41ad82ddeef5bb10c0-15\"",
+        "last_modified": "Wed, 16 Dec 2026 17:51:31 GMT",
+        "bbox": {
+          "west": 103.12641906738281,
+          "south": 14.99949836730957,
+          "east": 180.0,
+          "north": 41.27988052368164
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00028-f6cd4727-5b74-57b7-b556-ad83e9942206-c000.zstd.parquet",
+        "bytes": 616211104,
+        "sha256": null,
+        "etag": "\"aa02eec1fef354168951ec8eaa10ffa0-10\"",
+        "last_modified": "Wed, 16 Dec 2026 17:54:19 GMT",
+        "bbox": {
+          "west": 15.383474349975586,
+          "south": 40.99949645996094,
+          "east": 29.222932815551758,
+          "north": 53.24563217163086
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00029-297346c4-4c76-5fab-8f0e-d7e498544158-c000.zstd.parquet",
+        "bytes": 984654296,
+        "sha256": null,
+        "etag": "\"84d8c9d1fd43c5df26236f4c962fa58d-15\"",
+        "last_modified": "Wed, 16 Dec 2026 17:52:13 GMT",
+        "bbox": {
+          "west": 15.256074905395508,
+          "south": 53.07286834716797,
+          "east": 30.230709075927734,
+          "north": 90.0
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00030-17a8f551-1c5b-5ff9-8124-bfcfa5d23943-c000.zstd.parquet",
+        "bytes": 794890921,
+        "sha256": null,
+        "etag": "\"d8604a8d50e392ef1d4ba87b2c09b615-12\"",
+        "last_modified": "Wed, 16 Dec 2026 17:53:43 GMT",
+        "bbox": {
+          "west": 16.252073287963867,
+          "south": 40.90895080566406,
+          "east": 68.57886505126953,
+          "north": 90.0
+        }
+      },
+      {
+        "location": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-12-16.0/theme=base/type=water/part-00031-e948eab4-0edb-51c1-b98a-de2efd9d833b-c000.zstd.parquet",
+        "bytes": 1763144452,
+        "sha256": null,
+        "etag": "\"96134088112e00f756e3584d90a0c67e-27\"",
+        "last_modified": "Wed, 16 Dec 2026 17:53:53 GMT",
+        "bbox": {
+          "west": 41.84104537963867,
+          "south": 34.37079620361328,
+          "east": 180.0,
+          "north": 90.0
+        }
+      }
     ]
   }
 }

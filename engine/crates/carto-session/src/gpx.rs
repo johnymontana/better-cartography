@@ -13,7 +13,10 @@ use std::{
     },
 };
 
-use crate::{JobRequest, JobSpec, Session, SessionError, Started, publication::PublicationStage};
+use crate::{
+    JobRequest, JobSpec, Session, SessionError, Started, catalog_rights::CatalogUse,
+    publication::PublicationStage,
+};
 
 fn invalid(s: impl ToString) -> SessionError {
     SessionError::Other(s.to_string())
@@ -86,6 +89,8 @@ impl Session {
         else {
             return Err(invalid("Select a vector table for GPX export"));
         };
+        // A GPX file distributes the coordinates even if no fields are mapped.
+        self.require_layer_use(layer, CatalogUse::Redistribution)?;
         let extension_count = match &layer.source {
             Some(LayerSource::LocalFileV1 {
                 driver, selection, ..
@@ -144,6 +149,13 @@ impl Session {
                 "The document or GPX choices changed. Review the export again.",
             ));
         }
+        // A matching document revision does not guarantee current rights.
+        let id = prepared.report.layer_id;
+        let layer = self
+            .project
+            .layer(id)
+            .ok_or_else(|| SessionError::LayerNotFound(id.to_string()))?;
+        self.require_layer_use(layer, CatalogUse::Redistribution)?;
         if !path.is_absolute()
             || !path
                 .extension()

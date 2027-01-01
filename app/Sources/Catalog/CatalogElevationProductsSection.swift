@@ -202,6 +202,7 @@ struct CatalogSurveySection: View {
                         Button("Cancel") { model.cancelSurveySearch() }
                     }
                 }
+                Button("Compare Seamless 1 m · limited coverage") { model.select(CatalogSeamlessTile.dataset) }
                 Text(descriptor.network.sends)
                     .font(.caption).foregroundStyle(.secondary)
                 if let error = model.surveyError {
