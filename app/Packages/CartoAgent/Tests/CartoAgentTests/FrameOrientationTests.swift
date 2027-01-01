@@ -67,6 +67,22 @@ struct FrameOrientationTests {
         #expect(abs(rotated - degrees - 15) < 0.001)
     }
 
+    @Test func clearingTheSelectedFrameInvalidatesTheGridReview() async throws {
+        let f = try PageSkillFixture()
+        let page = try f.page()
+        let frame = try f.frame(page)
+        try f.frame(page, scale: 350_000)
+        try f.select(frame)
+        let revision = f.engine.revision()
+        let before = try f.engine.projectJson()
+        let result = try await f.run("Add a graticule", skill: skill, replies: ["Add grid"]) {
+            try f.select(nil)
+        }
+        #expect(result.stage == .failed && result.message.contains("selected page or frame"))
+        #expect(f.engine.revision() == revision)
+        #expect(try f.engine.projectJson() == before)
+    }
+
     @Test func guardUnitsLockedAndStaleTargets() async throws {
         let f = try PageSkillFixture()
         _ = try f.engine.setCrs(crs: "EPSG:4326")

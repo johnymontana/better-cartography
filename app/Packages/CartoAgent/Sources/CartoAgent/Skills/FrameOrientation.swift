@@ -201,12 +201,7 @@ struct FrameOrientation: Sendable {
         guard session.monitor.remainingWorkflowCalls >= (operation == "page.frame_grid.set" ? 6 : 5) else {
             throw Block("Not enough calls to apply and verify this change.")
         }
-        let selection: JSONValue = try session.call("host.selection.get")
-        guard let ids = selection["selected_art_ids"]?.arrayValue,
-              ids.isEmpty || ids == [.string(target.frame.node.id)],
-              selection["active_page_id"]?.stringValue.map({ $0 == target.page.id }) ?? true else {
-            throw Block("The selected page or frame changed. Review again.")
-        }
+        try target.verifySelection(&session)
         try target.verify(&session)
         if operation == "page.frame_grid.set" {
             let old = try Self.read(target, &session)
