@@ -22,6 +22,7 @@ digest=$(shasum -a 256 "$fixture" | cut -d' ' -f1)
 grep -Fxq "$digest  $name" ../testdata/natural-earth.sha256
 mkdir -p "$root/source-test/natural-earth-cache-v1"
 cp "$fixture" "$root/source-test/natural-earth-cache-v1/$digest"
+cp ../testdata/catalog-directory/public-catalog-v1.json "$root/source-test/"
 
 xcodegen generate --spec project-smoke.yml
 python3 ../scripts/catalog/add_source_fixture.py "$root/ogc-address" &
@@ -150,7 +151,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "workflow-catalog", "workflow-review", "workflow-continued", "catalog-census",
              "catalog-gebco-plan", "catalog-gebco",
              "catalog-3dep-surveys", "catalog-3dep-review", "catalog-s1m-footprints",
-             "catalog-intake", "catalog-intake-cancel",
+             "catalog-intake", "catalog-intake-cancel", "catalog-directory",
              "natural-earth-scales", "natural-earth-inset", "natural-earth-offline", "natural-earth-rivers"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")

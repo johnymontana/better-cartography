@@ -9,6 +9,46 @@ import Testing
 /// any request (the engine refuses a query string before sending).
 @MainActor
 struct CatalogServiceTests {
+    @Test func publicCatalogDraftIsAnOfflineHandoff() throws {
+        #expect(AgentComposerPresentation.directoryTerms("Get public trails here") == "trails")
+        #expect(AgentComposerPresentation.directoryTerms("  Find public Forest Roads  ") == "Forest Roads")
+        #expect(AgentComposerPresentation.directoryTerms("Get public https://secret.invalid") == nil)
+        #expect(AgentComposerPresentation.directoryTerms("Search my files") == nil)
+        let review = CatalogDirectoryReview()
+        review.terms = "trails"
+        review.portals = [.arcgis]
+        review.area = CatalogGeographicBounds(west: -105.3, south: 40, east: -105.28, north: 40.02)
+        #expect(review.query.bounds == nil)
+        review.useArea = true
+        #expect(review.query.bounds == CatalogGeographicBounds(west: -106, south: 40, east: -105, north: 41))
+        let ticket = ServiceDescribeControl()
+        review.control = ticket
+        review.selected = "old"
+        review.terms = "roads"
+        #expect(ticket.isCancelled())
+        #expect(review.control == nil)
+        #expect(review.selected == nil)
+        #expect(review.pages.isEmpty)
+    }
+
+    @Test func publicCatalogEngineMatchesTheReviewedRequestAndRefusesURLs() throws {
+        let engine = Engine()
+        let before = engine.revision()
+        let query = CatalogDirectoryQuery(terms: "trails", portals: [.arcgis])
+        let json = try engine.catalogDirectoryLookup(queryJson: CatalogJSON.encodeText(query), offset: 0, saved: false)
+        let page = try CatalogJSON.decode(CatalogDirectoryPage.self, from: json)
+        #expect(page.query == query)
+        #expect(page.pages.map(\.host) == ["www.arcgis.com"])
+        do {
+            _ = try engine.catalogDirectoryLookup(queryJson: #"{"terms":"https://secret.invalid/","portals":["arcgis"]}"#,
+                                                  offset: 0, saved: false)
+            Issue.record("Accepted an unreviewable directory query")
+        } catch {
+            #expect(!CatalogText.message(error).contains("secret"))
+        }
+        #expect(engine.revision() == before)
+    }
+
     @Test func servicesCollectionHoldsOnlyServiceDatasets() throws {
         let hits = try bundledCatalogPages(Engine()).flatMap(\.hits)
         #expect(hits.filter(CatalogCollection.services.contains).isEmpty)

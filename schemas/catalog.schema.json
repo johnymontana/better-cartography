@@ -109,6 +109,12 @@
     "service_inspection": {
       "$ref": "#/$defs/ServiceInspection"
     },
+    "directory_query": {
+      "$ref": "#/$defs/DirectoryQuery"
+    },
+    "directory_page": {
+      "$ref": "#/$defs/DirectoryPage"
+    },
     "stac_collection": {
       "$ref": "#/$defs/StacCollection"
     },
@@ -203,6 +209,8 @@
     "recipe_plan",
     "service_description",
     "service_inspection",
+    "directory_query",
+    "directory_page",
     "stac_collection",
     "service_options",
     "scene_search",
@@ -6407,6 +6415,218 @@
       "additionalProperties": false,
       "required": [
         "name"
+      ]
+    },
+    "DirectoryQuery": {
+      "type": "object",
+      "properties": {
+        "terms": {
+          "type": "string"
+        },
+        "portals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Portal"
+          }
+        },
+        "bounds": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeographicBounds"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "terms",
+        "portals"
+      ]
+    },
+    "Portal": {
+      "type": "string",
+      "enum": [
+        "canada",
+        "arcgis",
+        "earth_search"
+      ]
+    },
+    "DirectoryPage": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "$ref": "#/$defs/DirectoryQuery"
+        },
+        "pages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PortalPage"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "query",
+        "pages"
+      ]
+    },
+    "PortalPage": {
+      "type": "object",
+      "properties": {
+        "portal": {
+          "$ref": "#/$defs/Portal"
+        },
+        "host": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/DirectoryState"
+        },
+        "records": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PublicRecord"
+          }
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "total": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "next": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "portal",
+        "host",
+        "state",
+        "records"
+      ]
+    },
+    "DirectoryState": {
+      "type": "string",
+      "enum": [
+        "cached",
+        "fresh",
+        "empty",
+        "partial",
+        "stale",
+        "unavailable"
+      ]
+    },
+    "PublicRecord": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "portal": {
+          "$ref": "#/$defs/Portal"
+        },
+        "publisher_id": {
+          "type": "string"
+        },
+        "publisher": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "edition": {
+          "type": "string"
+        },
+        "terms": {
+          "type": "string"
+        },
+        "distributions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Distribution"
+          }
+        },
+        "retrieved_at": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "stale": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "portal",
+        "publisher_id",
+        "publisher",
+        "title",
+        "edition",
+        "terms",
+        "distributions",
+        "retrieved_at",
+        "stale"
+      ]
+    },
+    "Distribution": {
+      "description": "A choice for the user to review, never an instruction to follow a link.\nRepeated distributions on mirrors share protocol, format and publisher ID.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/DistributionKind"
+        },
+        "format": {
+          "type": "string"
+        },
+        "hosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "saved": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "format",
+        "hosts",
+        "saved"
+      ]
+    },
+    "DistributionKind": {
+      "type": "string",
+      "enum": [
+        "service",
+        "file",
+        "collection",
+        "web",
+        "metadata"
       ]
     },
     "SceneSearch": {

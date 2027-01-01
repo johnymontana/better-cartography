@@ -11884,6 +11884,7 @@ pub use feature_hits::{FeatureHits, FeatureProbe, FeatureRef};
 // `catalog_describe` and `catalog_plan`, offline inspections over the
 // bundled descriptors of `carto-catalog`.
 mod catalog;
+pub mod catalog_directory;
 mod catalog_library;
 mod catalog_places;
 pub use carto_catalog::places::{PlaceExtract, PlaceQuery};

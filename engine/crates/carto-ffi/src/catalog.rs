@@ -27,6 +27,55 @@ fn encoded(result: serde_json::Result<String>) -> Result<String, EngineError> {
 
 #[uniffi::export]
 impl Engine {
+    /// The host may offer these bounds for local review. No network access.
+    pub fn catalog_directory_view_bounds(
+        &self,
+        extent_json: String,
+    ) -> Result<String, EngineError> {
+        let extent = serde_json::from_str(&extent_json)
+            .map_err(|_| EngineError::Failed("Invalid view extent.".into()))?;
+        let bounds = self.with(|s| s.catalog_directory_view_bounds(extent))?;
+        encoded(serde_json::to_string(&bounds))
+    }
+
+    /// Read cached metadata without any network authority.
+    pub fn catalog_directory_lookup(
+        &self,
+        query_json: String,
+        offset: u32,
+        saved: bool,
+    ) -> Result<String, EngineError> {
+        let query = serde_json::from_str(&query_json)
+            .map_err(|_| EngineError::Failed("Invalid public catalog query.".into()))?;
+        let page = carto_session::catalog_directory::lookup(&query, offset, saved)?;
+        encoded(serde_json::to_string(&page))
+    }
+
+    /// Explicit user approval for this page only. Do not take the session lock.
+    pub fn catalog_directory_search_online(
+        &self,
+        query_json: String,
+        offset: u32,
+        control: Arc<ServiceDescribeControl>,
+    ) -> Result<String, EngineError> {
+        let query = serde_json::from_str(&query_json)
+            .map_err(|_| EngineError::Failed("Invalid public catalog query.".into()))?;
+        let page =
+            carto_session::catalog_directory::search_online(&query, offset, &control.cancelled)?;
+        encoded(serde_json::to_string(&page))
+    }
+
+    pub fn catalog_directory_save(
+        &self,
+        distribution_id: String,
+        saved: bool,
+    ) -> Result<(), EngineError> {
+        Ok(carto_session::catalog_directory::save_distribution(
+            &distribution_id,
+            saved,
+        )?)
+    }
+
     pub fn catalog_gebco_evidence(&self, layer_id: String) -> Result<String, EngineError> {
         let evidence = self.with(|s| s.gebco_evidence(&layer_id))?;
         encoded(serde_json::to_string(&evidence))
@@ -712,6 +761,34 @@ mod tests {
     use serde_json::json;
 
     use crate::Engine;
+
+    #[test]
+    fn catalog_ffi_directory_offline_and_refusal() {
+        let query = json!({"terms":"trails","portals":["arcgis"]});
+        let invalid = json!({"terms":"https://secret.invalid/","portals":["arcgis"]});
+        let expected = carto_session::catalog_directory::lookup(
+            &serde_json::from_value(query.clone()).unwrap(),
+            0,
+            false,
+        )
+        .unwrap();
+        let engine = Engine::new();
+        let bounds = engine
+            .catalog_directory_view_bounds(
+                json!({"min_x":-1., "max_x":1., "min_y":-1., "max_y":1.}).to_string(),
+            )
+            .unwrap();
+        let b: serde_json::Value = serde_json::from_str(&bounds).unwrap();
+        assert!(b["west"].as_f64().unwrap() < b["east"].as_f64().unwrap());
+        let invoke =
+            |v: serde_json::Value| engine.catalog_directory_lookup(v.to_string(), 0, false);
+        let text = invoke(query).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+            serde_json::to_value(expected).unwrap()
+        );
+        assert!(!invoke(invalid).unwrap_err().to_string().contains("secret"));
+    }
 
     #[test]
     fn catalog_gebco_ffi_and_export() {

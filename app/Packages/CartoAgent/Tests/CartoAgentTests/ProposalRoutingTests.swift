@@ -249,7 +249,8 @@ struct ProposalRoutingTests {
         #expect(bridge.turn.requiresLabelOverlap)
     }
 
-    @Test(arguments: ["Get building outlines for this district", "Get building outlines in this district"])
+    @Test(arguments: ["Get building outlines for this district", "Get building outlines in this district",
+                      "Get public building outlines in this district"])
     func districtOutlinesRequireTheTrustedGoalAndPolygon(goal: String) throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         bridge.turn.requireRoute(forGoal: .init(text: goal), ranking: bridge.router.ranking)
@@ -498,7 +499,39 @@ struct ProposalRoutingTests {
         #expect(!names.contains("catalog_terrain_get") && names.contains("catalog_proposal_get"))
     }
 
-    @Test(arguments: ["Find my saved station collection", "Find my saved GEBCO source types dataset"])
+    @Test func publicDirectoryGoalOnlyOffersCachedInspection() throws {
+        let request = RoutingRequest(text: "Get public trails here")
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let tools = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(bridge.turn.requiresCatalogPlan)
+        #expect(tools.contains("catalog_directory_query"))
+        #expect(!tools.contains("catalog_directory_list") && !tools.contains("catalog_acquisition_run"))
+        #expect(tools.count <= PhaseRouter.maximumTools)
+        let manifest = bridge.router.ranking.catalog.manifest
+        let cached = try #require(manifest.row(id: "catalog.directory.query"))
+        #expect(bridge.turn.collaborationRefusal(row: cached, argumentsJSON: "{}") == nil)
+        for id in ["catalog.directory.list", "catalog.directory.save", "catalog.directory.get_bounds"] {
+            let row = try #require(manifest.row(id: id))
+            #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}") != nil)
+        }
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn)
+        _ = switcher.switchPhase(to: "output", reason: "Search online and save these public trails")
+        #expect(bridge.controls.pendingPhaseSwitch?.toolNames == tools)
+    }
+
+    @Test(arguments: ["Locate Public Square offline", "Which public GEBCO depths here are measured?",
+                      "Get trails for the valley named “public”"])
+    func publicWordCannotBroadenTrustedInspections(_ goal: String) throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+        #expect(bridge.turn.requiresCatalogPlan)
+        #expect(!names.contains("catalog_directory_query"))
+        let cached = try #require(bridge.router.ranking.catalog.manifest.row(id: "catalog.directory.query"))
+        #expect(bridge.turn.collaborationRefusal(row: cached, argumentsJSON: "{}") != nil)
+    }
+
+    @Test(arguments: ["Find my saved station collection", "Find public saved stations",
+                      "Find my saved GEBCO source types dataset", "Get public saved stations", "Search public catalogs for my saved stations"])
     func savedSourceGoalOffersOnlyInspection(_ goal: String) throws {
         let request = RoutingRequest(text: goal)
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
@@ -506,6 +539,7 @@ struct ProposalRoutingTests {
         #expect(bridge.turn.requiresCatalogPlan)
         #expect(tools.contains("catalog_library_query") && !tools.contains("catalog_library_set"))
         #expect(!tools.contains("catalog_gebco_describe"))
+        #expect(!tools.contains("catalog_directory_query"))
         #expect(!tools.contains("catalog_acquisition_run"))
         #expect(tools.count <= PhaseRouter.maximumTools)
         let manifest = bridge.router.ranking.catalog.manifest
@@ -601,6 +635,7 @@ struct ProposalRoutingTests {
 
     @Test func transferEligibilityUsesOnlyOfflineEvidence() throws {
         for goal in ["Check my paused catalog transfer", "Can this download resume?", "Get status of an interrupted download", "Check the lookout transfer status",
+                     "Find public download status", "Get public paused transfers",
                      "How can I resume the paused catalog download without editing labels?",
                      "Can I resume the paused GEBCO source types download?"] {
             let request = RoutingRequest(text: goal)
@@ -610,6 +645,7 @@ struct ProposalRoutingTests {
             #expect(names.count <= PhaseRouter.maximumTools)
             #expect(names.contains("catalog_transfer_get"))
             #expect(!names.contains("catalog_gebco_describe"))
+            #expect(!names.contains("catalog_directory_query"))
             #expect(!names.contains("layer_tree_list"))
             if goal.contains("lookout") { #expect(names.contains("catalog_lookout_describe")) }
             #expect(!names.contains("catalog_transfer_retry") && !names.contains("catalog_acquisition_run"))

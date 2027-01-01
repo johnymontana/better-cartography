@@ -30,6 +30,7 @@ mod compare;
 mod connection;
 mod copernicus;
 mod descriptor;
+pub mod directory;
 pub mod gebco;
 pub mod lookout;
 pub mod natural_earth;
@@ -203,6 +204,8 @@ struct CatalogSchemas {
     recipe_plan: RecipePlan,
     service_description: ServiceDescription,
     service_inspection: ServiceInspection,
+    directory_query: directory::DirectoryQuery,
+    directory_page: directory::DirectoryPage,
     stac_collection: StacCollection,
     service_options: ServiceOptions,
     scene_search: SceneSearch,

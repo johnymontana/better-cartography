@@ -32,11 +32,13 @@ final class AgentComposerPresentation {
     // only. The callbacks below start review after the user submits.
     private enum CatalogAction {
         case source(String)
+        case directory(String)
         case search(String)
     }
 
     private func catalogAction(_ model: AgentChatModel) -> CatalogAction? {
         guard model.question == nil else { return nil }
+        if let terms = Self.directoryTerms(model.composer) { return .directory(terms) }
         if let address = Self.sourceCandidate(model.composer) { return .source(address) }
         guard !isPage, let query = catalogQuery(model) else { return nil }
         return .search(query)
@@ -50,6 +52,7 @@ final class AgentComposerPresentation {
         guard !isPage, let action = catalogAction(model) else { return false }
         switch action {
         case .source: return onAddSource != nil
+        case .directory: return onOpenDirectory != nil
         case .search: return onOpenCatalog != nil
         }
     }
@@ -73,6 +76,23 @@ final class AgentComposerPresentation {
     /// assistant is not involved. `false` when the window refused the switch
     /// (an unfinished field): the draft stays.
     @ObservationIgnored var onOpenCatalog: ((String) -> Bool)?
+    @ObservationIgnored var onOpenDirectory: ((String) -> Bool)?
+
+    /// A user draft may request an offline search. No page, pasted title
+    /// or Assistant message can authorize a portal request.
+    static func directoryTerms(_ draft: String) -> String? {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let prefix = ["get public ", "search public catalogs for ", "find public "]
+                .first(where: { text.lowercased().hasPrefix($0) }) else { return nil }
+        if PhaseRouter.prefersCatalogAssistant(text) { return nil }
+        var topic = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+        if topic.lowercased().hasSuffix(" here") { topic.removeLast(5) }
+        guard !topic.isEmpty, topic.utf8.count <= 160,
+              topic.allSatisfy({ $0.isLetter || $0.isNumber || " -_().,'’".contains($0) })
+        else { return nil }
+        return topic
+    }
+
     @ObservationIgnored var onAddSource: ((String) -> Bool)?
 
     /// Only the trusted human draft can prefill a host review. Never parse
@@ -130,6 +150,7 @@ final class AgentComposerPresentation {
         let accepted: Bool
         switch action {
         case .source(let address): accepted = onAddSource?(address) == true
+        case .directory(let terms): accepted = onOpenDirectory?(terms) == true
         case .search(let query): accepted = onOpenCatalog?(query) == true
         }
         if accepted { model.composer = "" }

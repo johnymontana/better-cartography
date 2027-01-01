@@ -277,7 +277,12 @@ struct CatalogShellTests {
         model.interpreter = nil
         let chat = document.chatModel
         let rows = chat.rows
-        for draft in ["Find my saved station collection", "Find my paused download", "Find county population map"] {
+        for draft in ["Find my saved station collection", "Find my paused download",
+                      "Find county population map",
+                      "Find public saved stations", "Find public download status",
+                      "Get public saved stations", "Get public paused transfers",
+                      "Get public building outlines in this district",
+                      "Search public catalogs for my saved stations"] {
             chat.composer = draft
             #expect(controller.composerPresentation.catalogQuery(chat) == nil)
             #expect(!controller.composerPresentation.submitCatalogRoute(chat))

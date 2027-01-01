@@ -114,6 +114,29 @@ final class CatalogSearchModel {
     // Ephemeral host-only handoff. Never part of Catalog search, map state,
     // a model prompt or a request until the user chooses Inspect.
     var sourceCandidate = ""
+    var showingDirectory = false
+    var directory = CatalogDirectoryReview()
+
+    func openDirectory(terms: String) {
+        directory.invalidate()
+        directory.terms = terms
+        directory.useArea = false
+        // The directory can be the first action on a map. Freeze the
+        // visible view independently of any selected dataset or plan.
+        let e = document.state.extent
+        let extent = CatalogBbox(minX: e.minX, minY: e.minY, maxX: e.maxX, maxY: e.maxY)
+        do {
+            let json = try document.engine.catalogDirectoryViewBounds(extentJson: CatalogJSON.encodeText(extent))
+            directory.area = try CatalogJSON.decode(CatalogGeographicBounds.self, from: json)
+            directory.areaMessage = nil
+        } catch {
+            directory.area = nil
+            directory.areaMessage = CatalogText.message(error)
+        }
+        showingDirectory = true
+        if !directory.query.terms.isEmpty { directory.search(document.engine) }
+    }
+
     var addingSource = false {
         didSet {
             guard oldValue && !addingSource else { return }

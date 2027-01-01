@@ -82,6 +82,7 @@ public final class TurnContext: Sendable {
         var catalogLookouts = false
         var catalogHealth = false
         var catalogTransfer = false
+        var catalogDirectory = false
         var catalogCensus = false
         var censusGoal: String?
         var districtOutlinesGoal: String?
@@ -116,6 +117,7 @@ public final class TurnContext: Sendable {
     /// proposal, and it never adds data. Only the trusted host goal sets this
     /// latch (`requireRoute(forGoal:ranking:)`); model-authored `switch_phase`
     /// text goes through `requireProposal` alone and cannot set it.
+    var catalogDirectory: Bool { state.withLock { $0.catalogDirectory } }
     var catalogPlaces: Bool { state.withLock { $0.catalogPlaces } }
     var catalogNaturalEarth: Bool { state.withLock { $0.naturalEarthGoal != nil } }
     var catalogLibrary: Bool { state.withLock { $0.catalogLibrary } }
@@ -133,9 +135,7 @@ public final class TurnContext: Sendable {
         let words = lower.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         let naturalEarth = lower.contains("natural earth") || words.contains("world") || words.contains("global")
             || lower.range(of: #"\b(10|50|110)m\b"#, options: .regularExpression) != nil
-        let district = words.contains("district") && zip(words, words.dropFirst()).contains {
-            $0.0 == "building" && $0.1 == "outlines"
-        }
+        let district = PhaseRouter.asksForDistrictOutlines(words)
         let asksForHealth = words.contains { ["availability", "available", "retired", "health", "registry"].contains($0) }
         let asksForLookouts = words.contains { ["gnis", "lookout", "lookouts"].contains($0) }
         state.withLock {
@@ -155,6 +155,9 @@ public final class TurnContext: Sendable {
                 $0.catalogTerrain = $0.catalogTerrain || PhaseRouter.asksForTerrain(words)
                 $0.catalogBareEarth = $0.catalogBareEarth || PhaseRouter.asksForBareEarth(words)
                 $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
+                // District outlines require a selected polygon and Overture Buildings.
+                // A generic public lookup would displace host.selection.get.
+                $0.catalogDirectory = $0.catalogDirectory || (words.contains("public") && !district)
                 $0.catalogLibrary = $0.catalogLibrary || PhaseRouter.asksForLibrary(words)
                 $0.catalogSurvey = $0.catalogSurvey || PhaseRouter.asksForSurvey(words)
             }
@@ -386,7 +389,7 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "workflow.review_required", scope: row.id,
                 diagnostic: "Choose the local file and confirm the import in native review.")
         }
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain, gebco: catalogGebco, naturalEarth: catalogNaturalEarth, census: catalogCensus, places: catalogPlaces).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain, gebco: catalogGebco, naturalEarth: catalogNaturalEarth, census: catalogCensus, places: catalogPlaces, directory: catalogDirectory).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             let diagnostic: String
