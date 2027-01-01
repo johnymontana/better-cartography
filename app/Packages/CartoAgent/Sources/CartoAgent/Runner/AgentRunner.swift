@@ -759,9 +759,12 @@ public actor AgentRunner {
               !store.effects(runID: interruptedRunID).contains(where: {
             $0.status == .unknown || $0.flags.contains(EffectFlag.requiresInspection)
         }) else { throw AgentRunnerError.recoveryRequiresInspection }
-        return try await begin(goal: record.goal ?? store.goal(conversationID: conversationID) ?? "Resume the interrupted request.",
-                         profile: profile, history: record.transcript, userAuthoredGoal: false,
-                         expectedStopGeneration: generation)
+        let goal = record.goal ?? store.goal(conversationID: conversationID) ?? "Resume the interrupted request."
+        guard !DiagnosticsRedactor.containsFirmsCredential(goal) else {
+            throw AgentRunnerError.recoveryRequiresInspection
+        }
+        return try await begin(goal: goal, profile: profile, history: record.transcript, userAuthoredGoal: false,
+                               expectedStopGeneration: generation)
     }
 
     private func send(_ value: AgentRunEvent.Value, runID: UUID) {
@@ -898,7 +901,7 @@ public actor AgentRunner {
             let instructions = Self.instructions(documentID: documentID, revision: current.bridge.turn.lastKnownRevision,
                 skillHint: current.bridge.skillHint + (current.bridge.turn.requiresLabelOverlap ? Self.labelOverlapInstruction : ""),
                 goal: current.goal, constraints: constraints, priorFacts: priorFacts,
-                catalogInspection: current.bridge.turn.requiresCatalogPlan || current.bridge.turn.requiresCatalogRights)
+                catalogInspection: current.bridge.turn.requiresCatalogPlan || current.bridge.turn.sourceInspection != nil)
             let controls = current.bridge.controls
             let profile = GenerationProfile(willCall: { call in
                 if controls.pendingQuestion != nil || controls.completion != nil || controls.pendingPhaseSwitch != nil

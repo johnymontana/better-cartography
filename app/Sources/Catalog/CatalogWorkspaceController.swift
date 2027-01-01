@@ -61,6 +61,9 @@ final class CatalogWorkspaceController {
         recipes.refresh(area: model.areaKind)
         model.loadIndex()
         if model.page == nil { model.search() } else { model.documentChanged() }
+        if let plan = recipes.plan, plan.area.frozenAtRevision != model.document.engine.revision() {
+            recipes.refresh(area: model.areaKind)
+        }
         preview.activate(for: model.areaKind)
         model.requestSearchFocus()
     }
@@ -68,6 +71,7 @@ final class CatalogWorkspaceController {
     /// Back on the map: stop following the document.
     func deactivate() {
         model.isActive = false
+        model.acs.cancel()
         preview.deactivate()
     }
 }

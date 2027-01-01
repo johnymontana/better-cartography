@@ -107,6 +107,8 @@ struct AgentMapPlanTests {
                 #expect(chat.displayedWorkflow == nil)
                 chat.changeBriefOrientation("Portrait")
                 #expect(chat.mapBrief?.orientation == "Portrait")
+                try await reloadHistory(chat)
+                #expect(chat.rows.contains { $0.text.contains("Portrait") })
             }
             #expect(document.engine.revision() == revision)
             #expect(try document.engine.projectJson() == before)
@@ -150,6 +152,17 @@ struct AgentMapPlanTests {
         #expect(chat.mapBrief?.plan == plan)
         #expect(chat.mapBrief?.corrections == brief.corrections)
         #expect(try document.engine.projectJson() == snapshot)
+        try await reloadHistory(chat)
+        #expect(chat.displayedWorkflow == nil)
+        #expect(chat.mapBrief?.plan == plan)
+    }
+
+    // A quiet composer can still have queued brief corrections or workflow
+    // checkpoints. Reload waits for both before the fixture releases SQLite.
+    private func reloadHistory(_ chat: AgentChatModel) async throws {
+        chat.reload()
+        try #require(chat.loadingHistory)
+        try await settle(chat)
     }
 
     @Test func changingTheSelectionRequiresFreshEvidenceAndConfirmation() async throws {

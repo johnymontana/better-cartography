@@ -71,9 +71,13 @@ struct CatalogSourceEdit: Encodable, Sendable {
 /// Private connection references stay with the Mac account. The URL is
 /// shown to the user, never contacted by browsing or library inspection.
 enum CatalogServiceTarget {
+    #if CARTO_MAC_UI_SMOKE
+    static let store = CatalogSmokeStore()
+    #else
     // A separate service keeps endpoints out of provider profiles. This
     // account-local Keychain item is never copied to a document or prompt.
     static let store = CatalogKeychain(namespace: "com.betterCartography.catalog-targets")
+    #endif
 
     static func key(scope: String, documentID: String, dataset: String) -> String {
         "catalog.service.\(scope == "user" ? "account" : documentID).\(dataset)"

@@ -191,9 +191,12 @@ private struct NaturalEarthPack: View {
                     Text("\(line.title) · \(line.download)").fontWeight(.medium)
                     if let info = role.plan {
                         Text(info.release.note ?? info.release.id).foregroundStyle(.secondary)
+                    } else if let local = role.local {
+                        Text("Move saved layer \(local.layerId) into this group.").textSelection(.enabled)
                     }
                 }
-                if let destination = plan.roles.first?.plan?.destination {
+                ForEach(plan.destinations.indices, id: \.self) { index in
+                    let destination = plan.destinations[index]
                     Text("\(destination.destinationHost) · \(destination.sends)").textSelection(.enabled)
                 }
                 ForEach(plan.missingRoles, id: \.role) { Text($0.reason).foregroundStyle(.orange) }
@@ -203,7 +206,7 @@ private struct NaturalEarthPack: View {
                         _ = try model.document.engine.runRecipe(planJson: json, recipePlanId: plan.recipePlanId)
                     } catch let failure { error = CatalogText.message(failure) }
                 }
-                .disabled(!plan.acquirable)
+                .disabled(!plan.acquirable || plan.needsSeparateApproval || model.document.catalogJobs.live != nil)
                 CatalogJobCard(model: model.document.catalogJobs, stages: plan.stages,
                                operations: [NetworkJobPresentation.recipeOperationID])
             }

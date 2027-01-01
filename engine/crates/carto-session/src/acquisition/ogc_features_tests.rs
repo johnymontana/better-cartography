@@ -301,6 +301,9 @@ fn ogc_an_invalid_page_cannot_end_an_uncounted_traversal_as_complete() {
     let first = ogc_first_route(&plan, &s);
     let mut page: serde_json::Value = serde_json::from_slice(&page_with_next(1, None)).unwrap();
     page.as_object_mut().unwrap().remove("numberMatched");
+    page["links"] = serde_json::json!({"rel": "next", "href": "/ogc/next/2"});
+    server.set_resource(&first, json(serde_json::to_vec(&page).unwrap()));
+    refused_and_nothing_added(&mut s, plan.clone(), "incomplete: invalid page links");
     page["links"] = serde_json::json!([{"rel": "next"}]);
     server.set_resource(&first, json(serde_json::to_vec(&page).unwrap()));
     refused_and_nothing_added(&mut s, plan.clone(), "the next link lacks a URL");
@@ -308,6 +311,27 @@ fn ogc_an_invalid_page_cannot_end_an_uncounted_traversal_as_complete() {
     page["features"][1] = "not a feature".into();
     server.set_resource(&first, json(serde_json::to_vec(&page).unwrap()));
     refused_and_nothing_added(&mut s, plan, "a GeoJSON feature is not an object");
+}
+
+#[test]
+fn ogc_invalid_counts_cannot_hide_missing_features() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, _dir) = session();
+    let plan = describe_and_plan(&mut s, &base);
+    let first = ogc_first_route(&plan, &s);
+    for (matched, returned, reason) in [
+        ("7", "3", "received 3 of the 7 features"),
+        ("invalid", "3", "invalid numberMatched"),
+        ("3", "-1", "invalid numberReturned"),
+        ("3", "4", "feature count differs from numberReturned"),
+    ] {
+        let mut page: serde_json::Value = serde_json::from_slice(&page_with_next(1, None)).unwrap();
+        page["numberMatched"] = matched.into();
+        page["numberReturned"] = returned.into();
+        server.set_resource(&first, json(serde_json::to_vec(&page).unwrap()));
+        refused_and_nothing_added(&mut s, plan.clone(), reason);
+    }
 }
 
 /// numberMatched 10 with 7 delivered: never complete; the reason is the
@@ -356,9 +380,44 @@ fn ogc_next_link_cycle_is_partial() {
     );
 }
 
-/// The same id with other content on two pages is reported and stays
-/// complete; the same feature byte for byte on two pages is unstable
-/// paging.
+#[test]
+fn map_service_surplus_features_are_incomplete_even_when_zero_matched() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, _dir) = session();
+    for matched in [0, 1] {
+        let plan = describe_and_plan(&mut s, &base);
+        let first = ogc_first_route(&plan, &s);
+        let mut page: serde_json::Value = serde_json::from_slice(&page_with_next(1, None)).unwrap();
+        page["numberMatched"] = matched.into();
+        server.set_resource(&first, json(serde_json::to_vec(&page).unwrap()));
+        refused_and_nothing_added(
+            &mut s,
+            plan,
+            &format!("more than the {matched} the service matched"),
+        );
+    }
+}
+
+#[test]
+fn ogc_mismatched_number_returned_cannot_publish_a_complete_snapshot() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, _dir) = session();
+    let plan = describe_and_plan(&mut s, &base);
+    serve_items(&server, &ogc_first_route(&plan, &s));
+    let mut page: serde_json::Value = serde_json::from_slice(&page_with_next(3, None)).unwrap();
+    page["numberReturned"] = 2.into();
+    server.set_resource("/ogc/next/3", json(serde_json::to_vec(&page).unwrap()));
+    refused_and_nothing_added(
+        &mut s,
+        plan,
+        "incomplete: the feature count differs from numberReturned",
+    );
+}
+
+/// Duplicate feature IDs, including edits during a traversal, never
+/// publish two rows under one key or claim completeness.
 #[test]
 fn ogc_duplicate_ids_are_reported_but_repeats_are_unstable_paging() {
     let server = FaultServer::start();
@@ -366,33 +425,39 @@ fn ogc_duplicate_ids_are_reported_but_repeats_are_unstable_paging() {
     let (mut s, _dir) = session();
     let plan = describe_and_plan(&mut s, &base);
     let first = ogc_first_route(&plan, &s);
-    serve_items(&server, &first);
-    let with_feature = |n: usize, next: Option<String>, feature: serde_json::Value| {
+    // Unknown total. Refuse both ID reuse and an exact replay independently
+    // of the service count. IDs are untrusted and must stay out of diagnostics.
+    let unknown = |n, next: Option<String>| {
         let mut page: serde_json::Value =
             serde_json::from_slice(&page_with_next(n, next.as_deref())).unwrap();
-        page["features"].as_array_mut().unwrap().push(feature);
-        page["numberReturned"] = (page["features"].as_array().unwrap().len()).into();
+        page.as_object_mut().unwrap().remove("numberMatched");
+        page
+    };
+    let mut p1 = unknown(1, Some(server.url("/ogc/next/2")));
+    p1["features"][0]["id"] = "https://service.test/query?key=private".into();
+    let p2 = unknown(2, Some(server.url("/ogc/next/3")));
+    server.set_resource(&first, json(serde_json::to_vec(&p1).unwrap()));
+    server.set_resource("/ogc/next/2", json(serde_json::to_vec(&p2).unwrap()));
+    let with_feature = |feature: serde_json::Value| {
+        let mut page = unknown(3, None);
+        page["features"][0] = feature;
         json(serde_json::to_vec(&page).unwrap())
     };
-    let p1: serde_json::Value = serde_json::from_slice(&page_with_next(1, None)).unwrap();
     let mut changed = p1["features"][0].clone();
     changed["properties"]["name"] = "Another P1".into();
-    server.set_resource("/ogc/next/3", with_feature(3, None, changed));
-    let outcome = run(&mut s, plan.clone()).unwrap();
-    assert_eq!(outcome.duplicate_ids, ["P1"]);
-    assert_eq!(outcome.snapshot.completeness, Completeness::Complete);
-    assert_eq!(outcome.snapshot.delivered_count, Some(8));
-    s.undo().unwrap();
+    server.set_resource("/ogc/next/3", with_feature(changed));
+    refused_and_nothing_added(&mut s, plan, "incomplete: 1 repeated feature IDs");
 
     // The same P1, byte for byte, again on page 3.
     let plan = describe_and_plan(&mut s, &base);
     let identical = p1["features"][0].clone();
-    server.set_resource("/ogc/next/3", with_feature(3, None, identical));
-    refused_and_nothing_added(
+    server.set_resource("/ogc/next/3", with_feature(identical));
+    let detail = refused_and_nothing_added(
         &mut s,
         plan,
-        "incomplete: unstable paging: P1 on pages 1 and 3",
+        "incomplete: unstable paging: the same feature on pages 1 and 3",
     );
+    assert!(!detail.contains("private"));
 }
 
 /// Review of #820: an edit while paging shifts P1 onto page 3 (other
@@ -406,18 +471,22 @@ fn ogc_duplicate_ids_never_make_up_for_a_missing_feature() {
     let plan = describe_and_plan(&mut s, &base);
     let first = ogc_first_route(&plan, &s);
     serve_items(&server, &first);
-    let p1: serde_json::Value = serde_json::from_slice(&page_with_next(1, None)).unwrap();
+    let mut p1: serde_json::Value =
+        serde_json::from_slice(&page_with_next(1, Some(&server.url("/ogc/next/2")))).unwrap();
+    p1["features"][0]["id"] = "https://service.test/query?key=private".into();
+    server.set_resource(&first, json(serde_json::to_vec(&p1).unwrap()));
     let mut changed = p1["features"][0].clone();
     changed["properties"]["name"] = "Edited P1".into();
     let mut p3: serde_json::Value = serde_json::from_slice(&page_with_next(3, None)).unwrap();
     p3["features"] = serde_json::Value::Array(vec![changed]);
     server.set_resource("/ogc/next/3", json(serde_json::to_vec(&p3).unwrap()));
-    refused_and_nothing_added(
+    let detail = refused_and_nothing_added(
         &mut s,
         plan,
         "incomplete: received 6 distinct features of the 7 the service matched (1 with a \
-         repeated id: P1)",
+         repeated id)",
     );
+    assert!(!detail.contains("private"));
 }
 
 /// Review of #820: a page redirected to another host is refused before
@@ -523,7 +592,8 @@ fn ogc_wfs_json_pages_by_startindex_with_a_lat_lon_bbox() {
         ))
     };
     server.set_resource(&page(0), json(read("ogc/wfs-page-1.json")));
-    server.set_resource(&page(2), json(read("ogc/wfs-page-2.json")));
+    // A decimal string count still terminates at the last known match.
+    server.set_resource(&page(2), wfs_json_page("ogc/wfs-page-2.json", Some("4")));
     let outcome = run(&mut s, plan).unwrap();
     assert_eq!(outcome.snapshot.provider_id, "wfs");
     assert_eq!(outcome.snapshot.delivered_count, Some(4));
@@ -536,6 +606,7 @@ fn ogc_wfs_json_pages_by_startindex_with_a_lat_lon_bbox() {
             .contains("BBOX=50,10,50.08,10.1,urn:ogc:def:crs:EPSG::4326")
     );
     assert_eq!(server.requests_for(&page(2)).len(), 1);
+    assert!(server.requests_for(&page(4)).is_empty());
     assert_eq!(
         outcome.snapshot.transformations[0],
         format!(
@@ -1098,6 +1169,15 @@ fn ogc_wfs_next_page_rule() {
     assert_eq!(next(1, 0, None, false), None);
     // The service's own next attribute.
     assert_eq!(next(2, 2, Some(4), true), Some(true));
+    let mut single = endpoint.clone();
+    single.paging = false;
+    assert_eq!(
+        wfs_next(&single, &area, 0, 1, Some(1), false).unwrap(),
+        None
+    );
+    assert!(wfs_next(&single, &area, 0, 1, Some(1), true).is_err());
+    single.number_matched = Some(0);
+    assert!(wfs_next(&single, &area, 0, 1, None, false).is_err());
     // The GML next attribute is read.
     let gml = String::from_utf8(read("ogc/wfs-page-1.gml"))
         .unwrap()
@@ -1110,6 +1190,32 @@ fn ogc_wfs_next_page_rule() {
     assert_eq!(counts.matched, None);
     assert_eq!(counts.members, 2);
     assert!(counts.next.is_some());
+}
+
+#[test]
+fn ogc_wfs_gml_requires_consistent_member_counts() {
+    let page = String::from_utf8(read("ogc/wfs-page-1.gml")).unwrap();
+    for (before, after, expected) in [
+        (
+            "numberMatched=\"4\"",
+            "numberMatched=\"-1\"",
+            "invalid numberMatched",
+        ),
+        (
+            "numberReturned=\"2\"",
+            "numberReturned=\"unknown\"",
+            "invalid numberReturned",
+        ),
+        (
+            "numberReturned=\"2\"",
+            "numberReturned=\"3\"",
+            "feature count differs from numberReturned",
+        ),
+    ] {
+        let malformed = page.replace(before, after);
+        let reason = crate::catalog_service::wfs_counts(malformed.as_bytes()).unwrap_err();
+        assert!(reason.contains(expected), "{reason}");
+    }
 }
 
 /// The plan of the first service dataset, its licence entered.
@@ -1651,13 +1757,14 @@ fn ogc_traversal_caps_are_partial_never_complete() {
         "{}",
         missing(&t)
     );
-    // An empty page ends it, whatever its links say.
+    // An empty page with a continuation is ambiguous.
     let t = traverse(
         |url| Ok(page(url, 0, Some(0), Some("http://127.0.0.1:9/p/2"))),
         first(),
         paging(10, 100, 10_000),
     );
-    assert_eq!((t.pages.len(), t.completeness), (1, Completeness::Complete));
+    assert_eq!(t.pages.len(), 1);
+    assert!(missing(&t).contains("empty page"));
     // A page identical to the one before stops it as Partial.
     let t = traverse(
         |url| {
@@ -1675,13 +1782,13 @@ fn ogc_traversal_caps_are_partial_never_complete() {
         "{}",
         missing(&t)
     );
-    // More than numberMatched is complete.
+    // More than numberMatched is inconsistent too.
     let t = traverse(
         |url| Ok(page(url, 5, Some(3), None)),
         first(),
         paging(10, 100, 10_000),
     );
-    assert_eq!(t.completeness, Completeness::Complete);
+    assert!(missing(&t).contains("more than the 3"));
 }
 
 // --- Conformance --------------------------------------------------------
@@ -1711,6 +1818,10 @@ impl Subject {
 }
 
 impl ConformanceSubject for Subject {
+    fn rejects_repeated_page_ids(&self) -> bool {
+        true
+    }
+
     /// A service's requests stay on its own origin: a redirect elsewhere is
     /// refused (review of #820).
     fn same_origin_redirects_only(&self) -> bool {
@@ -1854,6 +1965,7 @@ impl ConformanceSubject for Subject {
         let (hook_job, hook_control, reached) =
             (job.clone(), control.clone(), self.reached.clone());
         let options = AcquisitionOptions {
+            aws_payer: None,
             natural_earth_cache: None,
             limits: AcquisitionLimits {
                 request_timeout: control.request_timeout,
@@ -2137,6 +2249,169 @@ fn live_wfs_import() {
 }
 
 #[test]
+fn map_service_sparse_pages_keep_late_attributes_and_nulls() {
+    for wfs in [false, true] {
+        let server = FaultServer::start();
+        let base = if wfs {
+            serve_wfs(&server, "ogc/wfs-capabilities.xml")
+        } else {
+            let base = serve_ogc(&server);
+            let schema = serde_json::json!({"type":"object","properties":{
+                "name":{"type":"string"}, "population":{"type":"integer"}
+            }});
+            server.set_resource(
+                "/ogc/collections/places/queryables",
+                json(serde_json::to_vec(&schema).unwrap()),
+            );
+            base
+        };
+        let (mut s, _dir) = session();
+        let plan = describe_and_plan(&mut s, &base);
+        let mut first: serde_json::Value =
+            serde_json::from_slice(&read("ogc/wfs-page-1.json")).unwrap();
+        for item in first["features"].as_array_mut().unwrap() {
+            item["properties"]
+                .as_object_mut()
+                .unwrap()
+                .remove("population");
+        }
+        let (one, two) = if wfs {
+            (
+                wfs_page_route(&base, 2, 0, true),
+                wfs_page_route(&base, 2, 2, true),
+            )
+        } else {
+            first["links"] = serde_json::json!([{"rel":"next","href":"/ogc/items?cursor=two"}]);
+            (
+                ogc_first_route(&plan, &s),
+                "/ogc/items?cursor=two".to_string(),
+            )
+        };
+        server.set_resource(&one, json(serde_json::to_vec(&first).unwrap()));
+        server.set_resource(&two, json(read("ogc/wfs-page-2.json")));
+        let result = run(&mut s, plan).unwrap();
+        assert_eq!(result.snapshot.delivered_count, Some(4));
+        assert!(result.duplicate_ids.is_empty());
+        assert_eq!(result.snapshot.completeness, Completeness::Complete);
+        assert!(
+            !serde_json::to_string(&result.snapshot)
+                .unwrap()
+                .contains("cursor=two")
+        );
+        let table = carto_data::quote_ident(s.layer_table(&result.layer.id).unwrap().0);
+        let sql = format!("SELECT population FROM {table} ORDER BY feature_id");
+        let rows = s.database().unwrap().query_json(&sql).unwrap();
+        assert_eq!(
+            rows,
+            [
+                r#"{"population":null}"#,
+                r#"{"population":null}"#,
+                r#"{"population":45}"#,
+                r#"{"population":300}"#
+            ]
+        );
+    }
+}
+
+#[test]
+fn map_service_refuses_unsafe_or_repeated_relative_cursor() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let (mut s, _dir) = session();
+    let plan = describe_and_plan(&mut s, &base);
+    let first = ogc_first_route(&plan, &s);
+    let next = "/ogc/more?cursor=private-value";
+    server.set_resource(&first, json(page_with_next(1, Some(next))));
+    server.set_resource(next, json(page_with_next(2, Some("?cursor=private-value"))));
+    let detail = refused_and_nothing_added(
+        &mut s,
+        plan,
+        "incomplete: the service's next link leads back to page 2",
+    );
+    assert!(!detail.contains("private-value"));
+    assert_eq!(server.requests_for(next).len(), 1);
+    for unsafe_next in [
+        "https://example.org/private?api_key=wrong",
+        "https://example.org/token%3Dwrong",
+        "https://example.org/items#private",
+    ] {
+        let why = usable_next(unsafe_next, "example.org").unwrap_err();
+        assert!(!why.contains("wrong"));
+    }
+}
+
+#[test]
+fn map_service_get_editable_trails_excludes_raster_even_by_id() {
+    let server = FaultServer::start();
+    let base = serve_ogc(&server);
+    let this = service_document("ogc/collections.json", &base);
+    let trails = String::from_utf8(this)
+        .unwrap()
+        .replace("Fixture service places", "District trails");
+    server.set_resource("/ogc/collections", json(trails.into_bytes()));
+    let (mut s, _tmp) = session();
+    let features = s.catalog_describe_service(&base).unwrap().datasets[0]
+        .id
+        .clone();
+    let caps = crate::catalog_imagery::imagery_capabilities_url(
+        &server.url("/routes"),
+        carto_catalog::ServiceKind::Wms,
+        Some("1.3.0"),
+    );
+    server.set_resource(
+        &route(&caps),
+        Resource::new(
+            include_bytes!("../../../../../testdata/map-service-layers.xml").to_vec(),
+            "\"caps\"",
+            "application/xml",
+        ),
+    );
+    let layer = crate::inspect_service(
+        &caps,
+        Some("route-200"),
+        &AcquisitionLimits::default(),
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .unwrap();
+    let image = s.catalog_add_service(layer.description).unwrap()[0]
+        .id
+        .clone();
+    let count = server.requests().len();
+    let mut request = crate::ProposalRequest {
+        text: "Get editable trails".into(),
+        area: AreaKind::MapExtent,
+        dataset_ids: vec![],
+        filters: Default::default(),
+    };
+    let proposal = s.catalog_propose(request.clone()).unwrap();
+    assert_eq!(proposal.candidates.len(), 1);
+    assert_eq!(proposal.candidates[0].dataset_id, features);
+    assert!(
+        proposal.candidates[0]
+            .service_use
+            .as_deref()
+            .unwrap()
+            .contains("completeness unknown")
+    );
+    assert!(proposal.unmatched.is_empty());
+    request.dataset_ids.push(image);
+    assert!(s.catalog_propose(request.clone()).is_err());
+    request.text = "Get trails for the map named “editable”".into();
+    let quoted = s.catalog_propose(request.clone()).unwrap();
+    assert_eq!(quoted.candidates[0].dataset_id, request.dataset_ids[0]);
+    request.text = "Get trails".into();
+    let display = s.catalog_propose(request).unwrap();
+    assert!(
+        display.candidates[0]
+            .service_use
+            .as_deref()
+            .unwrap()
+            .contains("Display reference only")
+    );
+    assert_eq!(server.requests().len(), count);
+}
+
+#[test]
 fn publication_evidence_is_edition_bound_and_separate_from_access() {
     let server = FaultServer::start();
     let base = serve_ogc(&server);
@@ -2213,3 +2488,7 @@ fn publication_evidence_is_edition_bound_and_separate_from_access() {
     assert_eq!(stale.rights.redistribution, crate::UseDecision::Unknown);
     assert_eq!(stale.rights.caching, crate::UseDecision::Unknown);
 }
+
+// Reuse the same session, reviewed licence, area and no-publication assertions.
+#[path = "arcgis_tests.rs"]
+mod arcgis_tests;

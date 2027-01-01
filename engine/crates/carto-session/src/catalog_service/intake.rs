@@ -18,7 +18,7 @@ pub(crate) struct Index {
 
 // Inspect a path as data. Reject ambiguous nested escapes and obvious
 // credential markers before requesting or presenting publisher-controlled IDs.
-fn public_path(path: &str) -> bool {
+pub(crate) fn public_path(path: &str) -> bool {
     // Keep the same malformed-escape and secret checks as saved evidence.
     if private_path(path) {
         return false;
@@ -342,20 +342,24 @@ pub fn inspect_service(
         Ok(response)
     };
     let description = if let Some(kind) = crate::catalog_imagery::imagery_kind_hint(url) {
-        if only.is_some() {
-            return Err(invalid(
-                "/collection",
-                "unsupported",
-                "Choose a listed image layer.",
-            ));
-        }
-        describe_imagery_with(
+        let result = crate::catalog_imagery::describe_imagery(
             &base,
             kind,
             crate::catalog_imagery::imagery_version_hint(url).as_deref(),
+            only,
             &utc_today(),
             &mut fetch,
-        )?
+            Some(&mut index),
+        )
+        .map_err(ServiceFault::into_describe_error)?;
+        if only.is_some() && result.datasets.len() + result.unsupported.len() != 1 {
+            return Err(invalid(
+                "/collection",
+                "stale",
+                "Inspect the layer list again before choosing a named map layer.",
+            ));
+        }
+        result
     } else {
         describe_indexed(&base, only, &utc_today(), &mut fetch, Some(&mut index))?
     };
