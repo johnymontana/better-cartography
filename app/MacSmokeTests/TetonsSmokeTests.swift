@@ -1697,7 +1697,7 @@ struct Journey {
     // Keep both side panels docked. At 2× a full-height canvas and its
     // multisample buffers can crowd out a simultaneous export or proposal
     // preview. Keep the engine budget and Final quality unchanged.
-    static let retinaTerrainSize = NSSize(width: 1120, height: 600)
+    static let retinaTerrainSize = NSSize(width: 1120, height: 560)
 
     func reviewReliefAndLayout() async throws {
         // Layout proofs and a dual-surface export each own a full sample.
@@ -1733,6 +1733,9 @@ struct Journey {
         let relief = try XCTUnwrap(sample.state.layers.first { $0.kind == "terrain" })
         try await rendered(sample, "design-sample", terrainIDs: [relief.id])
         try await diagnoseRivers(sample, controller: controller, window: window)
+        // Undo restores the camera before its terrain render finishes.
+        // Wait for that frame before the two comparison renders share the budget.
+        try await rendered(sample, "design-restored", terrainIDs: [relief.id])
         try await withAgentUndo(sample) {
             try await riverWeight(sample, controller: controller, window: window)
         }
