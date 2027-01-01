@@ -7,7 +7,8 @@ Read this before changing anything. It applies to humans and coding agents alike
 Introduced for Beta 0.5 on 2026-10-15 and kept by the owner on 2026-10-16 as the normal process
 for every milestone. They override anything below that conflicts:
 
-- Follow the execution sequence under *What this is*. **M5.2 work may begin now while
+- Follow the execution sequence and the owner direction of 2026-12-31 under *What this is*.
+  **M5.2 work may begin now while
   M5 human verification is pending.** Beta 0.5 groups feedback and never blocks another milestone.
 - Do not file issues from a branch. Fix a small out-of-scope defect in the pull request;
   otherwise post one line on the triage issue #731. The owner triages weekly.
@@ -49,9 +50,32 @@ Pick `agent-ready` issues with satisfied dependencies from the earliest open mil
 For [M5.2 Spatial workflow skills](https://github.com/johnymontana/better-cartography/milestone/19),
 the pending M3.1, M4 and M5 sign-offs do not block implementation. Pick issues directly
 from milestone 19 using the [execution index #1091](https://github.com/johnymontana/better-cartography/issues/1091).
-The [skill catalog #1092](https://github.com/johnymontana/better-cartography/issues/1092)
-and [map brief #1093](https://github.com/johnymontana/better-cartography/issues/1093)
-can start in parallel. Check each subsequent issue's explicit dependencies.
+Its 43 original slices (#1092 to #1134) are merged. Remaining as of 2026-12-31: the journeys
+#1135 to #1137 (draft pull requests #1214, #1216 and #1217; they need a supported local
+model and an independent review), #1107, #1109 and #1112, reopened for cartographer review,
+and the 24 skill issues filed on 2026-12-31 (#1461 to #1464 and #1466 to #1485).
+Check each issue's explicit dependencies.
+
+**Owner direction of 2026-12-31.** Four streams run in parallel. The relative order of the
+other milestones is unchanged.
+
+- [3D cartographic scenes and publishing, milestone 21](https://github.com/johnymontana/better-cartography/milestone/21)
+  ([index #1229](https://github.com/johnymontana/better-cartography/issues/1229)) is selected
+  for implementation in full. Land the existing slices first (scenes and editing, publishing
+  profiles and builds, the authoring gate in #1343, GLB export, terrain frames and
+  PNG/SVG/PDF export), then physical relief (#1335, #1336, #1339), then survey,
+  photogrammetry, web, recovery and qualification. Slices land as one pull request per
+  issue, tested and merged in order as local CI trains. #1267 stays open as the owner's
+  gate. Issues labelled `needs-human` stay the owner's.
+- M5.2 (milestone 19) continues as described above.
+- Studio UI (milestone 20) is active again. See *Product design and UX references*.
+- Catalog v2 (M8, [milestone 16](https://github.com/johnymontana/better-cartography/milestone/16)):
+  its approved pull requests are being drained through local CI trains. It runs beside the
+  other work and gates nothing.
+
+One orchestrating session owns these four streams as of 2026-12-31. Earlier agent threads
+for them are retired. A resumed thread first reads the handover note on its stream's index
+issue (#1229, #1091 or #1218).
 
 M5 remains open for the offline package check (#913) and independent PDF/X-4 validation
 (#914). Technical qualification (#390) and then customer and print-shop acceptance (#391)
@@ -89,12 +113,15 @@ and `docs/m3.1-status.md`. The missing actual 16 GB qualification is unmet; it i
 of M6 release qualification #511 (with named-hardware resource and latency qualification
 #509), not an M3.1 gate (#50 was rewritten on 2026-10-16).
 Explicit issue dependencies, current review/CI/native rules and owner authorization still
-apply. Permission to begin M5.2 does not extend to later milestones or releases.
+apply. Permission to begin M5.2 and the owner's selections of 2026-12-31 do not extend to
+any other milestone or to releases.
 
 ## Product design and UX references
 
 [Studio UI, milestone 20](https://github.com/johnymontana/better-cartography/milestone/20)
-is **active by owner request** as of 2026-12-28. Work through its dependencies independently
+is **active by owner request**: authorized on 2026-12-28, paused on 2026-12-30 and resumed
+on 2026-12-31. Remaining: #1295 (pull request #1440), #1296 and owner acceptance #1218.
+Work through its dependencies independently
 of the other milestones, whose relative order is unchanged. It is separate from M5.1 Studio production.
 For milestone 20 use [the index #1218](https://github.com/johnymontana/better-cartography/issues/1218),
 [Studio v1](design/studio-v1/README.md), the [contract](docs/design/studio.md),
@@ -237,11 +264,14 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
 
 - One issue, one branch, one pull request whose commit says `Closes #N`. Work in a git worktree
   under `.claude/worktrees/` (gitignored); create it from the main checkout
-  (`cd <main checkout> && git worktree add …`), not from inside another worktree. Since
-  2026-10-30 `.claude/worktrees` and `.claude/cache` in the main checkout are symlinks to
-  `/Volumes/Samsung2T/better-cartography/{worktrees,cache}` on an external drive, and
-  `.claude/settings.local.json` lists both under `permissions.additionalDirectories` so
-  agents can write there. Check free space where the worktree lives (`df -h .` from it), not
+  (`cd <main checkout> && git worktree add …`), not from inside another worktree. Check
+  where `.claude/worktrees` and `.claude/cache` in the main checkout live before relying on
+  them (`ls -ld .claude/worktrees .claude/cache`). They can be ordinary folders or symlinks
+  to `/Volumes/Samsung2T/better-cartography/{worktrees,cache}` on an external drive (the
+  setup of 2026-10-30, which also needs both listed under `permissions.additionalDirectories`
+  in `.claude/settings.local.json` so agents can write there). On this Mac, as of 2026-12-31,
+  they are ordinary folders on the internal disk and `/Volumes/Samsung2T` is not mounted.
+  Check free space where the worktree lives (`df -h .` from it), not
   `df -h /`. Documentation-only work
   needs no build-cache seed. When builds are required, seed its build caches:
   `python3 scripts/worktree-cache.py seed <worktree>`. This APFS-clones an immutable snapshot
@@ -270,7 +300,9 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   must-fix finding, so the owner is not needed for routine merges. The label starts the
   merge gate described above. `scripts/merge-queue.sh` (#732) runs on a timer and merges
   oldest first. It holds newer slices (`issue-*` branches) while the oldest approved
-  slice's CI is pending or it is being repaired (`scripts/roadmap/README.md`). The queue
+  slice's CI is pending or it is being repaired (`scripts/roadmap/README.md`). As of
+  2026-12-31 the owner runs that timer outside this Mac: an approved pull request with a
+  green hosted gate can merge without further action. The queue
   marks a failed gate `ci-failed` with the reason. Follow the retry policy above, then fix
   any persistent failure, push and remove the label. CI tests each pull request against
   main as it was when the run started. The run on main after the merge catches what two
@@ -340,6 +372,7 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
 - The agent runs local models only (ADR 0004, amendment of 2026-10-13): no cloud provider,
   Private Cloud Compute or download in its inference path. `scripts/check-agent-local-only.sh`
   (CI and `make test`) enforces it; only `app/Packages/CartoAgent/Sources/CartoAgent/Install`
-  may import HuggingFace.
+  may import HuggingFace. The local model profile used for assisted checks is
+  `qwen3-4b-pair` (owner decision of 2026-12-31).
 - `NSDocument` writes packages atomically, so the database works on a per-document copy and is
   exported into the package on save (ADR 0003).

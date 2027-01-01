@@ -631,7 +631,14 @@ M3 preview are done. M3.1 and M4 await owner acceptance (#50 and #58).
 **Active UI replacement.** [Studio UI replacement, milestone 20](https://github.com/johnymontana/better-cartography/milestone/20)
 has a [design kit](design/studio-v1/README.md), [contract](docs/design/studio.md) and
 [execution index #1218](https://github.com/johnymontana/better-cartography/issues/1218).
-The owner authorized this work alongside the existing sequence on 2026-12-28. M5.1 Studio production retains its own scope and position.
+The owner authorized this work alongside the existing sequence on 2026-12-28, paused it on 2026-12-30 and resumed it on 2026-12-31. #1295 (pull request #1440), #1296 and owner acceptance #1218 remain. M5.1 Studio production retains its own scope and position.
+
+**Parallel work (owner decision of 2026-12-31).** [3D cartographic scenes and publishing, milestone 21](https://github.com/johnymontana/better-cartography/milestone/21)
+([index #1229](https://github.com/johnymontana/better-cartography/issues/1229)) is selected for
+implementation in full. It runs in parallel with M5.2, Studio UI and the drain of approved
+Catalog v2 pull requests (M8, [milestone 16](https://github.com/johnymontana/better-cartography/milestone/16)),
+which gates nothing. #1267 stays open as the owner's gate. The order above is unchanged for the
+other milestones. AGENTS.md records the order inside milestone 21.
 
 **M5.2 implementation may begin now while M5 human verification is pending.**
 Keep the [M5 checks](docs/m5-status.md#what-remains) and acceptance issues open until
@@ -868,10 +875,11 @@ M2 Terrain v1 (#40, #476, #320) and the M3 preview (#670, #321, #41) are done. M
 owner acceptance (#50 and #58). M3.1 retains full coverage of implemented v1 capabilities
 and the local-only, model and integrity requirements in #328 and #50.
 
-1. Begin M5.2 with the [skill catalog #1092](https://github.com/johnymontana/better-cartography/issues/1092)
-   and [map brief #1093](https://github.com/johnymontana/better-cartography/issues/1093) in parallel.
-   Use [#1091](https://github.com/johnymontana/better-cartography/issues/1091) to find the next
-   `agent-ready` issues and check their dependencies. [M5 verification](docs/m5-status.md#what-remains)
+1. Continue M5.2 from its index [#1091](https://github.com/johnymontana/better-cartography/issues/1091).
+   Its 43 original slices (#1092 to #1134) are merged. Remaining as of 2026-12-31: the journeys
+   #1135 to #1137, the cartographer reviews of #1107, #1109 and #1112 and the 24 skill issues
+   #1461 to #1464 and #1466 to #1485. Check their dependencies. 3D milestone 21, Studio UI and
+   the Catalog v2 drain run in parallel (see §5). [M5 verification](docs/m5-status.md#what-remains)
    continues separately. The portable package (#913) and PDF/X-4 (#914) checks precede
    technical qualification (#390), then customer and print-shop acceptance (#391).
    All remain required for #68.
