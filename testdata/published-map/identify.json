@@ -1,0 +1,186 @@
+[
+  {
+    "file": "groups.bcmap",
+    "sheet": 1,
+    "level": 0,
+    "x": 22.0,
+    "y": 12.0,
+    "radius": 0.0,
+    "hidden": [],
+    "expected": [
+      {
+        "pick": 1,
+        "fid": 1,
+        "layer": "Crossings",
+        "title": "Ford",
+        "fields": [
+          {
+            "key": "name",
+            "label": "Name",
+            "value": "Ford"
+          },
+          {
+            "key": "type",
+            "label": "Crossing",
+            "value": "Seasonal"
+          }
+        ],
+        "label": false
+      }
+    ]
+  },
+  {
+    "file": "groups.bcmap",
+    "sheet": 1,
+    "level": 0,
+    "x": 22.0,
+    "y": 12.0,
+    "radius": 1.0,
+    "hidden": [
+      "crossings"
+    ],
+    "expected": []
+  },
+  {
+    "file": "groups.bcmap",
+    "sheet": 1,
+    "level": 0,
+    "x": 25.0,
+    "y": 10.0,
+    "radius": 0.0,
+    "hidden": [],
+    "expected": [
+      {
+        "pick": 1,
+        "fid": 1,
+        "layer": "Crossings",
+        "title": "Ford",
+        "fields": [
+          {
+            "key": "name",
+            "label": "Name",
+            "value": "Ford"
+          },
+          {
+            "key": "type",
+            "label": "Crossing",
+            "value": "Seasonal"
+          }
+        ],
+        "label": true
+      }
+    ]
+  },
+  {
+    "file": "groups.bcmap",
+    "sheet": 1,
+    "level": 0,
+    "x": 2.0,
+    "y": 2.0,
+    "radius": 1.0,
+    "hidden": [],
+    "expected": []
+  },
+  {
+    "file": "groups.bcmap",
+    "sheet": 1,
+    "level": 0,
+    "x": 24.0,
+    "y": 12.0,
+    "radius": 2.0,
+    "hidden": [],
+    "expected": [
+      {
+        "pick": 1,
+        "fid": 1,
+        "layer": "Crossings",
+        "title": "Ford",
+        "fields": [
+          {
+            "key": "name",
+            "label": "Name",
+            "value": "Ford"
+          },
+          {
+            "key": "type",
+            "label": "Crossing",
+            "value": "Seasonal"
+          }
+        ],
+        "label": false
+      }
+    ]
+  },
+  {
+    "file": "groups.bcmap",
+    "sheet": 1,
+    "level": 1,
+    "x": 22.0,
+    "y": 12.0,
+    "radius": 0.0,
+    "hidden": [],
+    "expected": [
+      {
+        "pick": 1,
+        "fid": 1,
+        "layer": "Crossings",
+        "title": "Ford",
+        "fields": [
+          {
+            "key": "name",
+            "label": "Name",
+            "value": "Ford"
+          },
+          {
+            "key": "type",
+            "label": "Crossing",
+            "value": "Seasonal"
+          }
+        ],
+        "label": false
+      }
+    ]
+  },
+  {
+    "file": "groups.bcmap",
+    "sheet": 1,
+    "level": 1,
+    "x": 22.0,
+    "y": 12.0,
+    "radius": 0.0,
+    "hidden": [
+      "crossings"
+    ],
+    "expected": []
+  },
+  {
+    "file": "groups.bcmap",
+    "sheet": 1,
+    "level": 1,
+    "x": 25.0,
+    "y": 10.0,
+    "radius": 0.0,
+    "hidden": [],
+    "expected": [
+      {
+        "pick": 1,
+        "fid": 1,
+        "layer": "Crossings",
+        "title": "Ford",
+        "fields": [
+          {
+            "key": "name",
+            "label": "Name",
+            "value": "Ford"
+          },
+          {
+            "key": "type",
+            "label": "Crossing",
+            "value": "Seasonal"
+          }
+        ],
+        "label": true
+      }
+    ]
+  }
+]

@@ -1,0 +1,25 @@
+[package]
+name = "carto-published"
+description = "Draft published map and field data containers and reference reader"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+carto-core.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+flate2 = "1"
+jpeg-encoder = "0.7"
+png = "0.18"
+# Link the platform SQLite. Never bring in another copy of the C library.
+rusqlite = { version = "0.41.1", default-features = false, features = ["limits"] }
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+uuid.workspace = true
+zune-jpeg = "0.5"
+
+[dev-dependencies]
+jsonschema.workspace = true
+schemars.workspace = true

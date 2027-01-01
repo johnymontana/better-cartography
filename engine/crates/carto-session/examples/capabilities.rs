@@ -35,7 +35,10 @@ fn main() -> ExitCode {
     );
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../schemas");
     let mut stale = false;
-    for (file, contents) in capabilities::files() {
+    for (file, contents) in capabilities::files()
+        .into_iter()
+        .chain(carto_core::schema::published::schema::files())
+    {
         let path = dir.join(file);
         let current = std::fs::read_to_string(&path).ok();
         if current.as_deref() == Some(contents.as_str()) {

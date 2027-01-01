@@ -16,6 +16,10 @@ use crate::library::StylePreset;
 use crate::project::Project;
 use crate::style::VectorStyle;
 
+/// Provisional distribution schemas and their reference algorithms.
+#[path = "published/mod.rs"]
+pub mod published;
+
 /// The schemas of measurement requests, exported records and processing diagnostics.
 pub fn measurement() -> Schema {
     root::<crate::measurement::MeasurementSchema>()

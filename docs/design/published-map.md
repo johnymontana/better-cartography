@@ -12,6 +12,12 @@ and compatibility*. The Mac prototypes measure specific fixtures and link config
 They do not implement the production writer or qualify the Reader. The original design cited
 code paths on main at `5434f1fc8`. The measurements name their own revisions and limits.
 
+**Trying the draft.** From `engine/`, run `cargo build -p carto-cli --example carto`.
+Use `target/debug/examples/carto` for the conformance commands below. The draft exposes
+the core module at `carto_core::schema::published` and the capabilities generator writes
+both extra schemas alongside the existing 24. The intended public module, CLI and
+`capabilities::files()` registrations still depend on the shared-file rule in PD-04.
+
 **Scope.** Two file formats and the engine work that writes, checks and imports them: `.bcmap`,
 the published map, and `.bcfield`, the notes and tracks that return from the reader. This
 document carries requirements PM-01 to PM-30 and the format decisions among RD-D1 to RD-D32, with
@@ -40,11 +46,10 @@ Rejected: frozen vector drawing through a Rust Skia draw core in the first relea
 carto-core and Skia proven on iOS and is kept as the reserved `plane.vector.v1`; and the full
 engine in the reader, which owner decision 6 excludes.
 
-**Stated limit (RD-D29).** A baked raster is not sharp without bound. Format 1.0 is sharp to a
-stated depth: by default type and linework stay sharp to 4× magnification on a 3× phone and the
-reader stops at 8×. Relief is limited by the source DEM and by engine caps (*Fonts, colour and
-fidelity*). The owner asked for pan and zoom that stay sharp at any zoom. Whether the stated
-depth meets that is open owner decision 1. Sharpness at any zoom needs the reserved vector plane.
+**Stated limit (RD-D29).** On a 3× phone, type and linework stay sharp through 4×.
+The Reader allows zoom to 8× and shows the limit
+([owner decision 1](https://github.com/johnymontana/better-cartography/issues/1504)).
+Relief detail depends on the source DEM and engine caps (*Fonts, colour and fidelity*).
 
 **Stages (RD-D8).** The reader implements all of format 1.0 from its first build. The writer
 grows in stages, so a later writer never breaks an installed reader.
@@ -64,7 +69,7 @@ grows in stages, so a later writer never breaks an installed reader.
   `public.data`), description "Better Cartography Published Map", MIME type
   `application/vnd.bettercartography.map` (unregistered). The names follow
   `com.bettercartography.bcarto.project` (`app/project.yml`) and cannot change after the first
-  release. Confirming them is open owner decision 6.
+  release. The owner confirmed both names in [#1509](https://github.com/johnymontana/better-cartography/issues/1509).
 - An SQLite database: `PRAGMA application_id = 0x42434D50` ('BCMP'), `PRAGMA user_version = 1`
   (the container major), rollback journal and never WAL, `VACUUM` at the end of writing.
 - Ordinary rowid tables with a unique index for tiles, not `WITHOUT ROWID`.
@@ -314,9 +319,9 @@ A georeferenced frame's `georef` (values illustrative):
 }
 ```
 
-`area_of_use_wgs84` is west, south, east, north. The example writes `crs_to_sheet` as
-`[a, b, c, d, e, f]` with x = a·E + b·N + c and y = d·E + e·N + f; the design does not fix the
-order, and the freeze does. A frame without georeference carries `{"kind": "none", "reason": …}`,
+`area_of_use_wgs84` is west, south, east, north. The provisional `crs_to_sheet`
+order is `[a, b, c, d, e, f]`, with x = a·E + b·N + c and y = d·E + e·N + f.
+A frame without georeference carries `{"kind": "none", "reason": …}`,
 where the reason is `no_crs`, `no_operation`, `operation_area` or `author_disabled`.
 
 | Rule | Statement |
@@ -520,8 +525,22 @@ engine's direct render is 2/255 per channel across the all-on lossless sheet. Th
 four groups and differed by up to 3/255 (18 channels over 2). Countries admitted its only
 group and differed by up to 4/255 (96 channels over 2). Empty was exact. A control with
 Multiply relief over a synthetic tint refused both and admitted the vectors above them.
-Direct premultiplied readback and reconstruction from straight RGBA agreed. Keep the gate
-open pending a rounding analysis and a comparison on the owner's maps.
+Direct premultiplied readback and reconstruction from straight RGBA agreed.
+
+**Draft rounding check (R05).** Combining several draws into one 8-bit plane changes where
+rounding occurs. The [Mac probe](../../engine/crates/carto-session/examples/published_parity.rs)
+first tries isolated premultiplied bands. It then tries calibrating each band over five
+fixed grey backgrounds. If a channel still exceeds 2/255, it tries the adjacent byte of the
+topmost visible ink, keeping coverage fixed. The resulting planes must pass against a new
+direct render of **every** visibility state. No adjustments travel in the file. If the
+comparison fails, refuse the proposed split and name the groups.
+
+At 800 × 1000 px the Mac probe reproduced the S2 maxima above. Calibration alone reduced
+Countries to 1/255 but left four all-on Tetons channels at 3/255. Four fixed one-byte
+choices brought all 16 Tetons states within 2/255. The Multiply control refused tint and
+relief as toggles and met 2/255 in all eight remaining states. Empty was exact. This
+qualifies those probe inputs only. The production writer still has to check its own
+outputs, including other maps, scales and page frames.
 
 ## Attribution, credits and rights
 
@@ -534,7 +553,7 @@ naming the layer.
 | What leaves in the file | Class required |
 | --- | --- |
 | Pixels the engine renders from vector or raster data | `Printing(credits)`, the class page and map export already use |
-| Pixels that are a remote tile service's own rendering | `Printing(credits)` and `Redistribution` (the design's recommendation; open owner decision 2) |
+| Pixels that are a remote tile service's own rendering | `Printing(credits)` and `Redistribution` |
 | Attribute values, titles and label strings as text | `Redistribution`, as data delivery uses |
 
 **Credits.** A page sheet is checked against its attribution block exactly as
@@ -542,18 +561,17 @@ naming the layer.
 (`credits.on_map`) as a permanent line on the map surface: bottom leading, up to three lines,
 never behind a tap. The check passes the same strings to `Printing(credits)`. A credit too long
 for three lines at the smallest phone width is a `blocked` finding. `credits.full` lists every
-source with its credit and licence text. Whether a line drawn by the reader satisfies providers'
-visible-attribution terms needs the owner's or counsel's sign-off (open owner decision 2).
-Rejected: a credit baked into the pixels, unreadable when zoomed out and oversized when zoomed
-in; credits only on an information screen, which is not visible attribution.
+source with its credit and licence text. Pending counsel review, the permanent Reader line
+counts as visible attribution under [owner decision 2](https://github.com/johnymontana/better-cartography/issues/1505).
 
 **What a `.bcmap` holds.** The allowlisted attributes, feature ids, credits, the author's return
 hint, and the document, profile and build ids. It holds no path, account name, non-allowlisted
 column, GPX archive table or undo table. A byte-level test enforces this (PM-14).
 
-**Advice fields.** `onward_sharing` is shown when a recipient shares the file. It is advice, not
-enforcement: there is no encryption and no DRM. `return_hint` is free text the author chooses to
-include. Both fields are open owner decision 7.
+**Advice fields.** The Reader shows `onward_sharing` as advice when sharing. It cannot
+prevent forwarding. The author can include `return_hint` and previews the instructions before
+publishing. Anyone with the file can read them
+([owner decision 7](https://github.com/johnymontana/better-cartography/issues/1512)).
 
 **Export is local.** The file is saved to a destination the author chooses. Nothing is uploaded
 or sent.
@@ -650,16 +668,56 @@ carto-core and Skia drawing on iOS. On 2026-12-31 the engine has drawn a map on 
 simulator proof of draft pull request #1501, not in a merged build
 ([status](../ios-status.md)). Nothing that draws map content is written in Swift.
 
-**Freeze.** Format 1.0 is frozen once, on measured numbers: after spikes S1, S2, S5 and S10 have
-reported and the owner has answered on sharpness, rights and file names (open owner decisions 1,
-2 and 6; decision 7 settles two manifest fields). The numeric defaults (densities, codec
-thresholds, parity tolerances) are fixed then. Before the freeze, the pull request that adds
-`carto_core::published` writes into this document the byte-level layouts it does not yet spell
-out: the coefficient order of `crs_to_sheet`, the node and axis order of lattice blobs, the
-run-length layout of id-grid tiles, the length prefix used by the digest, the role names of
-always-on and mask planes, and whether `registration_m` already includes `drawn_data_offset_m`.
-After a reader is released, a mistake in the frozen format is carried by installed readers and
-can be repaired only additively.
+### Provisional 1.0 byte layouts
+
+The [owner](https://github.com/johnymontana/better-cartography/issues/1509#issuecomment-8278317734)
+authorized [R05](https://github.com/johnymontana/better-cartography/issues/1547) as a draft.
+The owner must sign off on the freeze before merge. The conformance files exercise this
+proposal. `RELEASED_READER` is `None`. Once a Reader ships, fixes must remain additive.
+
+1. **Affine.** Apply `crs_to_sheet` in the order `[a,b,c,d,e,f]` to the projected pair
+   `[E,N]`. The result is `[aE+bN+c,dE+eN+f]` in sheet units. The inverse requires a
+   finite, nonzero determinant.
+2. **Lattices.** Each blob uses the dimensions and domain in the manifest. Store
+   `cols × rows` pairs in row-major order. Longitude increases first and latitude next for
+   the forward lattice, which stores easting then northing. Easting increases first and
+   northing next for the inverse, which stores longitude then latitude. All floats are
+   IEEE 754 little-endian. `f64le` stores two binary64 values per node. `f32le_offset`
+   starts with a pair of binary64 output origins, then two binary32 deltas per node.
+   Use offsets only below the measured 1/64 tolerance threshold. Invalid nodes carry two
+   NaNs. Append one validity bit per cell in the same order, least significant bit first,
+   with no row padding. There are `(cols-1) × (rows-1)` bits. Zero any unused high bits
+   of the last byte. An enabled cell requires four finite nodes.
+3. **Id grids.** For a built level, divide each pixel dimension by `grid_divisor` and round
+   up. Split the grid from the top left into 512 × 512 **cell** tiles, cropping the right
+   and bottom edges. Each tile is one raw DEFLATE stream of consecutive pairs of
+   little-endian unsigned 32-bit integers. A positive run length precedes a feature id
+   (zero for no ink). Runs proceed left to right then down, may cross rows and must fill
+   the tile exactly. Refuse trailing bytes. For a radius of zero use the containing cell.
+   Otherwise use cell centres, breaking distance ties in favour of the later cell.
+  On an overview, use its label boxes and the grid of its source display list
+  (the coarsest built level). Sheet and pick identifiers start at one.
+4. **Digest.** Begin the SHA-256 input with the exact manifest bytes, with no prefix.
+   For each declared table in order, append ASCII `T`, its name length as unsigned
+   64-bit little-endian and its UTF-8 name. For each row append ASCII `R`, then the
+   key values in declaration order, then the remaining declared values in order.
+   Each value starts with an ASCII tag and an unsigned 64-bit little-endian payload
+   length in bytes. `N` has no payload, `I` carries a two's-complement signed 64-bit
+   integer, `F` a finite binary64 with either zero written as positive zero, `S` UTF-8
+   text and `B` raw bytes. Both numeric payloads are little-endian. There are no row
+   counts, delimiters or implicit row ids. Sort unique non-null keys ascending, integers
+   before text with SQLite BINARY collation. Limit text keys to 4,096 bytes. Table and
+   physical column names match `[A-Za-z][A-Za-z0-9_]{0,127}`. Allow at most 128 tables
+   and 128 projected columns per table including the key. Store the digest as 32 bytes.
+5. **Planes.** `base` is opaque RGB, or four solid bytes `[R,G,B,255]`. `group` has an
+   explicit group id and `always_on` has no switch. Both use premultiplied RGBA8 in sRGB,
+   with missing tiles transparent. `mask` uses A8 and must cover every tile. Composite
+   visible planes in program order. For source-over, add the source to the destination
+   multiplied by inverse source alpha. Apply a frame mask to all four assembled channels
+   once, then composite the frame. Round every byte product as `floor((a*b+127)/255)`.
+   Frame steps cannot nest.
+6. **Registration.** `registration_m` already includes `drawn_data_offset_m`. Report it
+   once. Datum accuracy and device accuracy remain separate.
 
 `.bcfield` follows the same rules, and the authoring apps accept every `.bcfield` major they have
 ever accepted.
@@ -712,7 +770,7 @@ from the authoring app after import, through the existing `data.gpx.export`
 ([gpx.md](../gpx.md)), which keeps one GPX serializer.
 
 - Extension `.bcfield`, type identifier `com.bettercartography.bcfield`, description "Better
-  Cartography Field Data" (open owner decision 6).
+  Cartography Field Data". The owner confirmed the extension and type identifier in #1509.
 - An SQLite file with `application_id = 0x42434644` ('BCFD') and `user_version = 1`, under the
   rules of `.bcmap`: no virtual table, view or trigger; `requires` and `optional`; the same
   hostile-input checks.
@@ -726,6 +784,12 @@ from the authoring app after import, through the existing `data.gpx.export`
 | `tracks` | `id`, `rev`, `name`, `started_at`, `ended_at`, `ended_reason`, `deleted`, `build_id` |
 | `track_points` | `track`, `seg`, `seq`, `time`, `lat`, `lon`, `ele_m`, `ele_ellipsoid_m`, `h_acc_m`, `v_acc_m`, `speed_mps`, `course_deg` |
 | `attachments` | `id`, `note`, `mime`, `width`, `height`, `bytes`, `created_at`. Photos, long edge at most 2,048 px, camera location metadata removed |
+
+**Draft storage.** Store UUIDs and RFC 3339 timestamps ending in `Z` as TEXT, coordinates
+and observations as REAL, and missing observations as NULL. The conformance attachment
+uses an 8-bit RGB PNG of at most 16 MiB, limited to IHDR, IDAT and IEND chunks. This
+restriction keeps location metadata out of the fixture. Photo support at launch is a
+separate product decision.
 
 **Anchors.** A note's `anchor` is `gps` (the device fix at creation, with altitudes, accuracies
 and fix time), `map` (placed by tap on a georeferenced frame; WGS 84 derived through the inverse
@@ -869,11 +933,11 @@ carto publish status DOC [--profile NAME]
 carto publish inspect FILE.bcmap [--verify]
 carto publish render FILE.bcmap --sheet N --level L [--rect x,y,w,h] [--hide GROUP] -o OUT.png
 carto publish locate FILE.bcmap --lat LAT --lon LON
-carto publish identify FILE.bcmap --sheet N --x X --y Y [--radius R]
+carto publish identify FILE.bcmap --sheet N --x X --y Y [--level L] [--radius R] [--hide GROUP]
 carto publish make-fixtures DIR
 carto field describe FILE.bcfield
 carto field import DOC FILE.bcfield
-carto field make-fixture OUT.bcfield
+carto field make-fixture NEW.bcfield
 ```
 
 ### Capability rows
@@ -973,9 +1037,13 @@ checks them and the Swift decoder's tests consume the same files. Keep them smal
 - `future.bcmap`: an unknown optional string, an unknown table, unknown keys and columns. It
   must open and render.
 - `needs-newer.bcmap`: an unknown `requires` string. It must be refused cleanly.
-- A hostile corpus: truncated and oversized blobs, lattices over the caps, decoded sizes that
-  disagree with the manifest, an oversized manifest, a virtual table, a trigger. It is fuzzed
-  against the Rust decoder in CI and replayed through the Swift decoder's tests.
+- The hostile corpus includes truncated and oversized blobs, lattices over the caps, decoded
+  sizes that disagree with the manifest, an oversized manifest, a virtual table and a trigger.
+  Inflate the two files ending in `.bcmap.deflate` with raw DEFLATE into temporary files
+  before replay. Rust tests exercise the corpus. The standalone fuzz target is under
+  `engine/crates/carto-published/fuzz`. Swift replay belongs to the Reader decoder.
+- `groups.png` and `groups-hidden.png` are the lossless reference renders for level 0
+  of `groups.bcmap`, first with all layers and then with both switchable groups hidden.
 - Decode exactness: alpha planes and masks are raw bytes after inflate, and opaque PNG has no
   alpha to premultiply. JPEG decoders differ by a unit or two between ImageIO and the Rust
   reference, so bit-exact tests use lossless fixtures and JPEG fixtures use a tolerance (S10).
@@ -1029,18 +1097,18 @@ RD-D31) are recorded with the app.
 | RD-D29 | Sharp to a stated depth; the upgrade is a vector plane drawn in Rust | Claiming sharpness at any zoom; a vector renderer in Swift; waiting for the vector plane |
 | RD-D32 | A released-reader constant in the engine | Discovering incompatibility on the recipient's phone |
 
-## Open owner decisions
+## Owner decisions
 
-Open, with the design's recommendation. Numbers are those of ADR 0019, *Open owner decisions*.
-Decisions 4, 5 and 8 concern the apps, not the format.
+The decisions below use ADR 0019 numbering. The provisional layouts above still require
+the owner's sign-off on #1509.
 
-| | Decision | Recommendation | Effect on the format |
+| | Decision | Direction | Effect on the format |
 | --- | --- | --- | --- |
-| 1 | Does "sharp to a stated depth" meet the requirement of sharpness at any zoom? | Accept in writing. Otherwise a higher default density (18 px per unit, sharp to 6×, about 2.25 times the bytes), or wait for the vector plane, which depends on the foundation track | Default density and the freeze |
-| 2 | Which rights classes gate a published map, and does a credit line drawn permanently by the reader count as visible attribution? | `Printing(credits)` for pixels the engine renders; `Redistribution` for attribute values, titles and label strings; both for a tile service's own pixels; accept the reader-drawn line. Confirm with counsel | PM-17 and the rights gate |
+| 1 | [Zoom](https://github.com/johnymontana/better-cartography/issues/1504) | Sharp through 4× on a 3× phone, show the 8× limit | Default density |
+| 2 | [Rights](https://github.com/johnymontana/better-cartography/issues/1505) | Apply both gates to tile-service pixels. Allow permanent Reader attribution pending counsel review | PM-17 |
 | 3 | Cut lines for the first App Store release: ladder view sheets in the publish UI, photos on notes, GPX export from the reader | Ladder sheets in the UI after S1 shows acceptable sizes; photos only if the field-data work is on schedule; GPX export in reader 1.1 | None. Format 1.0 carries ladder levels and `attachments` either way |
-| 6 | Confirm `.bcmap` as `com.bettercartography.bcmap` and `.bcfield` as `com.bettercartography.bcfield` | Confirm before the freeze. They cannot change after the first release without orphaning files | Type identifiers and extensions |
-| 7 | Advisory-only onward sharing, and an author-typed return hint in the file | Accept both. Enforcement would need accounts or keys the product does not have | `onward_sharing` and `return_hint` |
+| 6 | [File names](https://github.com/johnymontana/better-cartography/issues/1509) | Confirmed both extensions and type identifiers. Freeze pending | .bcmap and .bcfield |
+| 7 | [Sharing](https://github.com/johnymontana/better-cartography/issues/1512) | Advisory sharing and optional instructions with a preview | `onward_sharing` and `return_hint` |
 
 ## Spikes
 
@@ -1129,8 +1197,8 @@ passes the redistribution gate.
 symbol drawer, per sheet and per built level, with group and scale range.
 
 **PM-17 · Rights and credits.** Publishing is refused with `catalog_use_restricted` unless
-engine-rendered pixels pass `Printing(credits)`, text data passes `Redistribution`, and (pending
-owner sign-off, open owner decision 2) tile-service pixels pass both. Page sheets are checked
+engine-rendered pixels pass `Printing(credits)`, text data passes `Redistribution`, and
+tile-service pixels pass both. Page sheets are checked
 against their attribution block; view sheets against `credits.on_map`, which the reader shows
 permanently.
 
