@@ -16,9 +16,16 @@ extension LayoutFrameOverrides {
         let inRange = Set(engine.listLayers().filter { layer in
             layer.opacity > 0 && scale >= (layer.minScale ?? 0) && scale <= (layer.maxScale ?? .infinity)
         }.map(\.id))
+        let labelled = Set(rows.layers.filter { $0.frameLabels && $0.labelsAvailable }.map(\.id))
         guard let visible = rows.visibleLayerIDs(inRange: inRange),
               layers.union(labels).isSubset(of: visible),
-              labels.isSubset(of: Set(rows.layers.filter { $0.frameLabels && $0.labelsAvailable }.map(\.id))) else { return nil }
+              labels.isSubset(of: labelled) else { return nil }
+        // The document can already contain pins that the brief never mentioned.
+        // Only inspect promised vectors whose labels would be missing from the PDF.
+        for row in rows.layers where row.kind == "vector" && layers.contains(row.id) && !labelled.contains(row.id) {
+            let overrides = try engine.labelOverrides(layerId: row.id)
+            if overrides.contains(where: { !$0.labelOverride.hidden && $0.labelOverride.position != nil }) { return nil }
+        }
         return rows
     }
 }

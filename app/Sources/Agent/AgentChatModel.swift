@@ -623,10 +623,8 @@ final class AgentChatModel {
                           backend.workflowHost?.engine.revision() == chain.revision,
                           chain.pageID.map({ backend.pageIsCurrent($0, revision: chain.revision) }) ?? true else {
                         prepared.stop()
-                        busy = false
-                        stage = .cancelled
-                        visitor?.hold("This run stopped or the map changed during preparation. Review the brief again.")
-                        return
+                        if !stopping { visitor?.hold("The map or review changed during preparation. Review the brief again.") }
+                        throw CancellationError()
                     }
                 }
                 if let subject {
@@ -681,7 +679,9 @@ final class AgentChatModel {
                     workflow?.block("Could not start this step. Check the current map and model.")
                     workflowStep = nil
                 }
-                if continuingVisitor { visitor?.hold("Could not start this step. Check the map and model.") }
+                if continuingVisitor, visitor?.phase == .working {
+                    visitor?.hold("Could not start this step. Check the map and model.")
+                }
                 if stopping || error is CancellationError {
                     stopping = false; stage = .cancelled; activity = "Stopped before inference"; unavailable = nil
                     append(.init(kind: .status, text: "Stopped before inference."))
