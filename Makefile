@@ -1,7 +1,7 @@
 # Common tasks. Tabs are required by make.
 ROOT := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 
-.PHONY: help engine test bench-labels bench-labels-baseline bench-scene bench-scene-baseline bench-scene-ab cli fixtures schemas bindings app app-test ios-app agent-runner run deps-static duckdb duckdb-extensions clean
+.PHONY: help engine test bench-labels bench-labels-baseline bench-scene bench-scene-baseline bench-scene-ab cli fixtures schemas bindings app app-test resource-test ios-app agent-runner run deps-static duckdb duckdb-extensions clean
 
 help:
 	@echo "engine      build the Rust workspace"
@@ -86,10 +86,20 @@ app: bindings
 # never launches the app.
 app-test: bindings
 	python3 $(ROOT)scripts/prepare-beta-sample.py
+	$(MAKE) -C "$(ROOT)" resource-test
 	cd $(ROOT)app && xcodegen generate && $(XCODEBUILD) test 2>&1 | grep -E "error:|warning: .*\.swift|✘|Test run with|TEST (SUCCEEDED|FAILED)" | grep -v CoreSimulator; test $${PIPESTATUS[0]} -eq 0
 
 ios-app:
 	$(ROOT)scripts/ios/ci.sh
+
+# Run separately so the test executable links neither CartoAgent nor its
+# providers. Both app-test and CI prepare bindings and the sample first.
+# Invoke the Xcode tool directly so /usr/bin/swift does not strip the Mac's
+# test-only dynamic library path for the audited PROJ runtime.
+resource-test:
+	CARTO_RESOURCE_TEST_SAMPLE="$(APP_BUILD)/SampleResources/Samples/Tetons.bcarto" \
+		DYLD_LIBRARY_PATH="$${TEST_RUNNER_DYLD_LIBRARY_PATH:-$${DYLD_LIBRARY_PATH:-}}" \
+		"$$(xcrun --find swift-test)" --package-path "$(ROOT)app/Packages/CartoResources" --scratch-path "$(APP_BUILD)/ResourceTests"
 
 agent-runner: bindings
 	python3 $(ROOT)scripts/prepare-beta-sample.py
