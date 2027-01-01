@@ -63,6 +63,14 @@ extension Journey {
         XCTAssertEqual(grid?["resolved_interval"]?.doubleValue, 1000)
         XCTAssertGreaterThan(grid?["placed_labels"]?.doubleValue ?? 0, 0)
         try await pageProof(document, pageID: page, name: "frame-orientation")
+        // Opening Assistant returned to the map. Return to Layout for the capture.
+        controller.showLayout()
+        let model = try XCTUnwrap(controller.layoutWorkspace?.model)
+        model.setSelection([frame])
+        try await wait("Reviewed grid in Layout") {
+            controller.isLayoutVisible && model.selectedPage?.id == page && model.selectedFrameItem?.id == frame
+        }
+        try await Task.sleep(for: .milliseconds(500))
         try capture(try XCTUnwrap(controller.window), "frame-orientation-layout")
     }
 }
