@@ -31,12 +31,29 @@ evidence=$1
             self.assertNotIn("private-path-and-secret", result.stderr + result.stdout)
             self.assertEqual((Path(directory) / "smoke.log").read_text(), result.stderr)
 
-    def test_server_publishes_numeric_address_without_dns(self):
-        script = Path(__file__).resolve().parents[1] / "catalog-fixture-serve.py"
-        server = runpy.run_path(str(script))["LoopbackServer"]
-        with patch.object(socket, "getfqdn", side_effect=AssertionError), \
-                patch.object(socketserver.TCPServer, "server_bind"):
-            fixture = object.__new__(server)
-            fixture.server_address = ("127.0.0.1", 43210)
-            fixture.server_bind()
-            self.assertEqual((fixture.server_name, fixture.server_port), fixture.server_address)
+    def test_both_servers_publish_numeric_addresses_without_dns(self):
+        scripts = Path(__file__).resolve().parents[1]
+        for name in ("catalog-fixture-serve.py", "catalog/add_source_fixture.py"):
+            server = runpy.run_path(str(scripts / name))["LoopbackServer"]
+            with self.subTest(name=name), patch.object(socket, "getfqdn", side_effect=AssertionError), \
+                    patch.object(socketserver.TCPServer, "server_bind"):
+                fixture = object.__new__(server)
+                fixture.server_address = ("127.0.0.1", 43210)
+                fixture.server_bind()
+                self.assertEqual((fixture.server_name, fixture.server_port), fixture.server_address)
+
+    def test_add_source_failure_stops_and_reaps_the_pack_server(self):
+        script = (Path(__file__).resolve().parents[1] / "mac-ui-smoke.sh").read_text()
+        wait = script[script.index("fixture_pid=$!"):script.index('result="$root/Smoke.xcresult"')]
+        with tempfile.TemporaryDirectory() as directory:
+            command = """set -euo pipefail
+root=$1
+evidence=$1
+(exit 21) &
+source_server_pid=$!
+sleep 20 &
+""" + wait
+            result = subprocess.run(["bash", "-c", command, "smoke", directory],
+                                    capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("Add Source fixture exited before launch (status 21)", result.stderr)

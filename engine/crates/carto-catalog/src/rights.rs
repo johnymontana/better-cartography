@@ -49,7 +49,8 @@ impl From<Option<bool>> for UseDecision {
 
 /// The accompanying release and licence hold the edition, terms, credit,
 /// review date, restrictions and evidence. A conditional print needs the
-/// exact credit on the exported page. Conditional data uses stay unavailable.
+/// exact credit on the exported page. Conditional data uses require
+/// verification of the specific export conditions.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EditionRights {
@@ -103,7 +104,11 @@ impl DatasetDescriptor {
             rights.printing = Conditional;
             rights.embedding = Conditional;
             rights.redistribution = Conditional;
-            rights.notice = Some("Print from a page with a visible attribution block. Review source-specific conditions before embedding or redistributing data. Those uses are unavailable in this build.".into());
+            rights.notice = Some(if crate::gebco::Product::for_id(&self.id).is_some() {
+                "Print with a visible page credit. Only the verified numeric GeoTIFF can be exported with its embedded GEBCO credit and limitations. Never use it for navigation. Embedding and other redistribution are unavailable.".into()
+            } else {
+                "Print from a page with a visible attribution block. Review source-specific conditions before embedding or redistributing data. Those uses are unavailable in this build.".into()
+            });
         } else {
             // A reviewed working copy is distinct from a permanent cache
             // of source files. That additional use needs explicit evidence.

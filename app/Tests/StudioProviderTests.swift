@@ -1,4 +1,5 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import CartoEngine
 import Foundation
 import Testing
 
@@ -20,6 +21,20 @@ struct StudioProviderTests {
                 #expect(check.problem?.contains("private-value") == false)
             }
         }
+    }
+
+    @Test func changingTheAddressInvalidatesInspectionImmediatelyAndDropsPrivateInput() {
+        let review = CatalogSourceReview()
+        review.url = "https://example.org/wfs?SERVICE=WFS&REQUEST=GetCapabilities"
+        #expect(review.endpoint.allowed)
+        let ticket = ServiceDescribeControl()
+        review.control = ticket
+        review.query = "stations"
+        review.selected = ["first"]
+        review.url = "https://example.org/new?token=private-value"
+        #expect(ticket.isCancelled() && review.control == nil)
+        #expect(review.selected.isEmpty && review.query.isEmpty)
+        #expect(review.url == StudioEndpoint.rejected && !review.endpoint.allowed)
     }
 
     @Test func localAndNetworkRequestsHaveDifferentDestinations() {
