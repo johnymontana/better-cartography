@@ -40,4 +40,4 @@ Copy this register into private study notes. Link permitted, redacted evidence o
 | Selected behavior, exclusions, dependencies, schedule, founder and agent capacity, cash cap | |
 | Measurable success and failure, evidence links, reason to stop and trigger to revisit | |
 
-If the kit suffices, consider that narrower handoff. If the time or cash limit runs out, narrow or defer. Implementation waits for affirmative selection. Web, flight processing and fabrication each need their own decision.
+If the kit suffices, consider that narrower handoff. If the time or cash limit runs out, narrow or defer. Implementation waits for affirmative selection (superseded on 2026-12-31, when the owner selected milestone 21 in full; this worksheet remains the discovery owed on #1267). Web, flight processing and fabrication each need their own decision.

@@ -14,7 +14,7 @@ The [combined native design](../../design/studio-v1/README.md) is the target for
 
 ### Studio extension study · milestone 21
 
-Use the [interactive Tetons walkthrough](../../design/studio-v1/SCENES.md), [proposed scene requirements](studio.md#proposed-scene-contract), [route additions](studio-routes.md#proposed-scene-routes) and [3D implementation backlog](studio-scenes.md) alongside [proposal PR #1273](https://github.com/johnymontana/better-cartography/pull/1273). The owner endorsed the design direction. Native verification, selection of a first release and production scheduling remain open.
+Use the [interactive Tetons walkthrough](../../design/studio-v1/SCENES.md), [proposed scene requirements](studio.md#proposed-scene-contract), [route additions](studio-routes.md#proposed-scene-routes) and [3D implementation backlog](studio-scenes.md) alongside [proposal PR #1273](https://github.com/johnymontana/better-cartography/pull/1273). The owner endorsed the design direction and, on 2026-12-31, selected milestone 21 for implementation in full. Native verification of SC-01–05 and the owner's gate [#1267](https://github.com/johnymontana/better-cartography/issues/1267) remain open.
 
 ## Existing implementation reference · native concept v0.2
 

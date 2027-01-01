@@ -252,8 +252,8 @@
     "dependencies": "docs/design/studio-scenes.md",
     "requirement_families": ["SC-01", "SC-02", "SC-03", "SC-04", "SC-05"],
     "design_status": "proposed",
-    "feedback": "Owner endorsed the three-mode prototype direction on 2026-12-30",
-    "scheduled": false,
+    "feedback": "Owner endorsed the three-mode prototype direction on 2026-12-30 and selected milestone 21 for implementation in full on 2026-12-31",
+    "scheduled": true,
     "implementation_status": "prototype_only",
     "native_validation": "outstanding",
     "production_qualification": false
