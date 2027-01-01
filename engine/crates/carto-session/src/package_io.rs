@@ -1319,6 +1319,112 @@ mod tests {
             .unwrap()
             .id
     }
+
+    #[test]
+    fn scene_copy_opens_offline_and_cancelled_upgrade_preserves_the_legacy_package() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("elevation.tif");
+        let original = temp.path().join("Tetons.bcarto");
+        let copy = temp.path().join("Guide.bcarto");
+        let mut session = Session::new("Tetons");
+        let layer = terrain(&mut session, &source);
+        session.save_package(&original).unwrap();
+        drop(session);
+        fs::remove_file(source).unwrap();
+
+        let original_bytes = || {
+            [package::PROJECT_FILE, package::MANIFEST_FILE]
+                .map(|file| fs::read(original.join(file)).unwrap())
+        };
+        let before = original_bytes();
+        let mut session = Session::open_package(&original).unwrap();
+        let catalog = session.terrain_scenes();
+        assert!(catalog.scenes.is_empty());
+        assert_eq!(catalog.sources.len(), 1);
+        assert_eq!(catalog.sources[0].layer_id, layer);
+        assert!(!catalog.sources[0].uses_linked_files);
+        let created = session
+            .create_terrain_scene(&layer, "East face", None, None, catalog.revision)
+            .unwrap();
+        assert_eq!(created.crop, catalog.sources[0].extent);
+        assert_eq!(created.style_scale_denominator, 25_000.);
+        assert!(created.source_current);
+        assert!(session.project().pages.is_empty());
+        let scene = session.project().scenes[0].clone();
+        let snapshot = session.snapshot_package_write().unwrap().prepare().unwrap();
+        let contents = session.complete_package_write(snapshot).unwrap();
+
+        // Exercise both publication boundaries. An abandoned in-place save
+        // never reaches the exchange, and a cancelled Save a Copy leaves no
+        // partially readable package behind.
+        {
+            let stage = crate::publication::PublicationStage::new(&original).unwrap();
+            contents
+                .write_contents(stage.candidate(), Some(&original))
+                .unwrap();
+            let candidate = Session::open_package(stage.candidate()).unwrap();
+            assert_eq!(
+                candidate.project().scenes.as_slice(),
+                std::slice::from_ref(&scene)
+            );
+        }
+        let fork = contents.with_new_document_identity().unwrap();
+        assert!(matches!(
+            fork.write_atomic_new_checked(&copy, || Err(SessionError::Cancelled)),
+            Err(SessionError::Cancelled)
+        ));
+        assert!(!copy.exists());
+        assert_eq!(original_bytes(), before);
+        let legacy = Session::open_package(&original).unwrap();
+        assert!(legacy.project().scenes.is_empty());
+        assert!(legacy.project().schema_version < 32);
+        assert_eq!(fork.write_atomic_new(&copy).unwrap().schema_version, 32);
+        assert_eq!(original_bytes(), before);
+        drop(session);
+        let back = Session::open_package(&copy).unwrap();
+        assert_ne!(back.document_id(), legacy.document_id());
+        assert_eq!(back.parent_document_id(), Some(legacy.document_id()));
+        assert!(back.project().pages.is_empty());
+        assert_eq!(back.project().scenes, [scene]);
+        assert_eq!(back.terrain_scenes().scenes, [created]);
+        assert!(
+            back.snapshot_terrain_sources(&layer)
+                .unwrap()
+                .verify(&control())
+                .unwrap()
+                .ready
+        );
+    }
+
+    #[test]
+    fn missing_managed_scene_input_preserves_the_binding_and_prevents_reuse() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = Session::new("Tetons");
+        let layer = terrain(&mut session, &temp.path().join("elevation.tif"));
+        let saved = session
+            .create_terrain_scene(&layer, "East face", None, None, session.revision())
+            .unwrap();
+        let dir = temp.path().join("Guide.bcarto");
+        session.save_package(&dir).unwrap();
+        let asset = session.terrain_document(&layer).unwrap().managed_files[0]
+            .path
+            .clone();
+        drop(session);
+        fs::remove_file(dir.join(asset)).unwrap();
+        let mut reopened = Session::open_package(&dir).unwrap();
+        let catalog = reopened.terrain_scenes();
+        assert!(catalog.sources.is_empty());
+        assert!(!catalog.scenes[0].source_current);
+        assert_eq!(catalog.scenes[0].scene_id, saved.scene_id);
+        assert!(
+            reopened
+                .create_terrain_scene(&layer, "Invalid", None, None, catalog.revision)
+                .is_err()
+        );
+        assert_eq!(reopened.terrain_scenes(), catalog);
+        assert!(reopened.snapshot_package_write().is_err());
+    }
+
     #[test]
     fn managed_first_save_save_as_reopen_and_undo_need_no_original_or_cache() {
         let temp = tempfile::tempdir().unwrap();

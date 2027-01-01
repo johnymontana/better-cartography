@@ -13,7 +13,11 @@ case ${1:-} in
     touch "$root/RunInstalledLocal"
     set -- -only-testing:StudioSmokeTests/StudioSmokeTests/testStudioPublication
     ;;
-  *) echo "Usage: $0 [--installed-local]" >&2; exit 2 ;;
+  --scenes)
+    touch "$root/RunScenes"
+    set -- -only-testing:StudioSmokeTests/StudioSmokeTests/testStudioTerrainScenes
+    ;;
+  *) echo "Usage: $0 [--installed-local|--scenes]" >&2; exit 2 ;;
 esac
 xcodegen generate --spec project-smoke.yml
 xcodebuild test -project BetterCartographySmoke.xcodeproj -scheme StudioSmoke \
@@ -30,7 +34,8 @@ import sys
 root = Path(sys.argv[1])
 summary = json.loads((root / "summary.json").read_text())
 installed = (root / "RunInstalledLocal").exists()
-if (summary["result"] != "Passed" or summary["passedTests"] < (1 if installed else 63)
+scenes = (root / "RunScenes").exists()
+if (summary["result"] != "Passed" or summary["passedTests"] < (1 if installed or scenes else 64)
         or summary["failedTests"] or summary["skippedTests"]):
     sys.exit("Studio checks did not pass")
 states = ("publication-local",) if installed else (
@@ -41,6 +46,9 @@ states = ("publication-local",) if installed else (
               "activity-detail", "activity-proof", "layers", "layers-compact", "map-selection", "map-compact",
               "table-filter", "table-clear", "symbol-refusal", "symbol-passes", "scope-name", "scope-selected",
               "calculate", "join-duplicate", "join-review")
+if not installed:
+    scene_states = ("scene-create", "scene-summary")
+    states = scene_states if scenes else states + scene_states
 for state in states:
     path = root / f"studio-{state}.png"
     if not path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):

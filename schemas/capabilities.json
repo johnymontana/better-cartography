@@ -29958,6 +29958,188 @@
       }
     },
     {
+      "id": "terrain.scene.add",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Create a named 3D scene from prepared terrain. The map and pages stay unchanged.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "Terrain layer UUID from terrain.scene.list."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "A nonempty scene name."
+        },
+        {
+          "name": "crop",
+          "type": "json",
+          "schema": "project.schema.json#/$defs/Bbox",
+          "unit": "metres",
+          "required": false,
+          "doc": "Bounds in the terrain processing CRS. Omit for the full grid."
+        },
+        {
+          "name": "style_scale_denominator",
+          "type": "number",
+          "unit": "scale_denominator",
+          "required": false,
+          "doc": "N in 1:N. Omit for the terrain layer's scale."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision returned by terrain.scene.list."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "New 3D scene summary including scene_id, name, source, crop and style scale."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_layer",
+        "terrain_writable",
+        "unlocked"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1269",
+      "tests": [
+        "controlled_scene_edits_preserve_identity",
+        "scene_actions_reject_invalid_locked_and_stale_edits"
+      ],
+      "bindings": {
+        "session": [
+          "Session.create_terrain_scene"
+        ],
+        "ffi": [
+          "Engine.create_terrain_scene"
+        ],
+        "cli": [
+          "scene create"
+        ],
+        "native": [
+          "StudioScenes"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.list",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "inspect",
+      "summary": "List named 3D scenes and prepared terrain sources without creating a page or rendering terrain.",
+      "arguments": [],
+      "result": {
+        "type": "object",
+        "shape": "Document revision, scenes with stable scene_id and source binding, and terrain sources with layer_id."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1269",
+      "tests": [
+        "controlled_scene_edits_preserve_identity"
+      ],
+      "bindings": {
+        "session": [
+          "Session.terrain_scenes"
+        ],
+        "ffi": [
+          "Engine.terrain_scenes"
+        ],
+        "cli": [
+          "scene list"
+        ],
+        "native": [
+          "StudioScenes",
+          "MapWindowController.toggleScenes"
+        ]
+      }
+    },
+    {
+      "id": "terrain.scene.rename",
+      "version": 1,
+      "domain": "terrain",
+      "kind": "action",
+      "summary": "Rename a 3D scene by its stable ID. The source binding stays unchanged.",
+      "arguments": [
+        {
+          "name": "scene_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Scene UUID from terrain.scene.list."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "A nonempty scene name."
+        },
+        {
+          "name": "expected_revision",
+          "type": "integer",
+          "unit": "revision",
+          "required": true,
+          "doc": "Document revision returned by terrain.scene.list."
+        }
+      ],
+      "result": {
+        "type": "boolean"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "terrain_writable"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1269",
+      "tests": [
+        "controlled_scene_edits_preserve_identity",
+        "scene_actions_reject_invalid_locked_and_stale_edits"
+      ],
+      "bindings": {
+        "session": [
+          "Session.rename_terrain_scene"
+        ],
+        "ffi": [
+          "Engine.rename_terrain_scene"
+        ],
+        "cli": [
+          "scene rename"
+        ],
+        "native": [
+          "StudioScenes"
+        ]
+      }
+    },
+    {
       "id": "terrain.source.describe",
       "version": 1,
       "domain": "terrain",

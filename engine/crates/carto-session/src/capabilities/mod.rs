@@ -118,6 +118,7 @@ mod service;
 mod stac;
 mod style;
 mod terrain;
+mod terrain_scene;
 mod thematic;
 mod tile;
 mod view;
@@ -602,6 +603,7 @@ pub fn manifest() -> &'static [Capability] {
             render::ROWS,
             style::ROWS,
             terrain::ROWS,
+            terrain_scene::ROWS,
             tile::ROWS,
             view::ROWS,
             visibility::ROWS,

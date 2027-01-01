@@ -455,6 +455,9 @@ jobs:
     env:
       CARGO_PROFILE_RELEASE_LTO: 'off'
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      # This release-optimized library is for the Debug Xcode tests only.
+      # Exercise creation with the development gate explicitly enabled.
+      CARTO_SCENE_AUTHORING: '1'
     needs: guard
     if: needs.guard.outputs.deferred != 'yes' && needs.guard.outputs.app == 'yes'
     steps:

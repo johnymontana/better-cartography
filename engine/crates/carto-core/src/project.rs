@@ -44,8 +44,9 @@ const RASTER_SAMPLE_SCHEMA_VERSION: u32 = 28;
 pub(crate) const COVERAGE_SCHEMA_VERSION: u32 = 29;
 pub(crate) const PROFILE_SCHEMA_VERSION: u32 = 30;
 const CATALOG_SCHEMA_VERSION: u32 = 31;
-pub const SCHEMA_VERSION: u32 = CATALOG_SCHEMA_VERSION;
-pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–31";
+const SCENE_SCHEMA_VERSION: u32 = 32;
+pub const SCHEMA_VERSION: u32 = SCENE_SCHEMA_VERSION;
+pub(crate) const SUPPORTED_SCHEMA_VERSIONS: &str = "1–13 and 15–32";
 
 pub(crate) fn supported_schema_version(version: u64) -> bool {
     (1..=u64::from(ART_PAINT_SCHEMA_VERSION)).contains(&version)
@@ -66,6 +67,7 @@ pub(crate) fn supported_schema_version(version: u64) -> bool {
         || version == u64::from(RASTER_SAMPLE_SCHEMA_VERSION)
         || version == u64::from(PROFILE_SCHEMA_VERSION)
         || version == u64::from(CATALOG_SCHEMA_VERSION)
+        || version == u64::from(SCENE_SCHEMA_VERSION)
 }
 
 /// The deepest JSON nesting [`Project::from_json`] reads: room for the
@@ -505,13 +507,21 @@ fn project_reader_schema(schema: &mut schemars::Schema) {
     );
     schema.insert("else".into(), older);
     variants.push(json!({"properties":{"schema_version":{"const":CATALOG_SCHEMA_VERSION}}}));
+    let older = json!({"if":schema.get("if"),"then":schema.get("then"),"else":schema.get("else")});
+    schema.insert("if".into(), json!({"required":["scenes"]}));
+    schema.insert(
+        "then".into(),
+        field("schema_version", json!({"const":SCENE_SCHEMA_VERSION})),
+    );
+    schema.insert("else".into(), older);
+    variants.push(json!({"properties":{"schema_version":{"const":SCENE_SCHEMA_VERSION}},"required":["scenes"]}));
     schema.insert("oneOf".into(), readers);
 }
 
 #[derive(Debug, Clone, PartialEq, schemars::JsonSchema)]
 #[schemars(transform = project_reader_schema)]
 pub struct Project {
-    #[schemars(range(min = 6, max = 31))]
+    #[schemars(range(min = 6, max = 32))]
     pub schema_version: u32,
     /// Stable document identity (schema 5).
     pub document_id: DocumentId,
@@ -526,6 +536,10 @@ pub struct Project {
     pub crs: Crs,
     pub view: View,
     pub layers: Vec<Layer>,
+    /// Named terrain compositions in authoring order, independent of pages.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(min = 1))]
+    pub scenes: Vec<crate::scene::Scene>,
     /// Saved references only. Older documents omit this field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(length(max = 512))]
@@ -584,6 +598,8 @@ struct ProjectWire {
     crs: Crs,
     view: View,
     layers: Vec<Layer>,
+    #[serde(default)]
+    scenes: Vec<crate::scene::Scene>,
     #[serde(default)]
     catalog_sources: Vec<crate::catalog_library::SavedSource>,
     #[serde(default)]
@@ -705,6 +721,11 @@ impl<'de> Deserialize<'de> for Project {
                 "project schema before 6 cannot contain pages",
             ));
         }
+        if version < u64::from(SCENE_SCHEMA_VERSION) && value.get("scenes").is_some() {
+            return Err(serde::de::Error::custom(
+                "stored 3D scenes require project schema 32",
+            ));
+        }
         if value.get("export_presets").is_some() && version < u64::from(PRINT_PRESET_SCHEMA_VERSION)
         {
             return Err(serde::de::Error::custom(
@@ -771,6 +792,7 @@ impl<'de> Deserialize<'de> for Project {
             crs: wire.crs,
             view: wire.view,
             layers: wire.layers,
+            scenes: wire.scenes,
             catalog_sources: wire.catalog_sources,
             terrain_presets: wire.terrain_presets,
             pages: wire.pages,
@@ -804,6 +826,8 @@ impl Serialize for Project {
             crs: &'a Crs,
             view: &'a View,
             layers: &'a [Layer],
+            #[serde(skip_serializing_if = "<[crate::scene::Scene]>::is_empty")]
+            scenes: &'a [crate::scene::Scene],
             #[serde(skip_serializing_if = "<[crate::catalog_library::SavedSource]>::is_empty")]
             catalog_sources: &'a [crate::catalog_library::SavedSource],
             terrain_presets: &'a BTreeMap<String, TerrainPreset>,
@@ -834,6 +858,7 @@ impl Serialize for Project {
             crs: &self.crs,
             view: &self.view,
             layers: &self.layers,
+            scenes: &self.scenes,
             catalog_sources: &self.catalog_sources,
             terrain_presets: &self.terrain_presets,
             pages: &self.pages,
@@ -852,6 +877,9 @@ impl Serialize for Project {
 
 impl Project {
     pub(crate) fn required_schema_version(&self) -> u32 {
+        if !self.scenes.is_empty() {
+            return SCENE_SCHEMA_VERSION;
+        }
         if !self.catalog_sources.is_empty() {
             return CATALOG_SCHEMA_VERSION;
         }
@@ -962,6 +990,7 @@ impl Project {
     /// Validate before any project publication, replacement or package write.
     pub fn validate_terrain_storage(&self) -> Result<(), String> {
         crate::catalog_library::validate_sources(&self.catalog_sources)?;
+        crate::scene::validate_scenes(&self.scenes)?;
         let required = self.required_schema_version();
         if self.schema_version != required {
             return Err(format!(
@@ -1041,6 +1070,7 @@ impl Project {
             crs: Crs::default(),
             view: View::default(),
             layers: Vec::new(),
+            scenes: Vec::new(),
             catalog_sources: Vec::new(),
             terrain_presets: BTreeMap::new(),
             pages: Vec::new(),
