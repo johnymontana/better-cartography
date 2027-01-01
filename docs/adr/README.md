@@ -22,3 +22,4 @@ One file per decision, numbered, never deleted. Superseded ADRs get a
 | 0014 | Catalog descriptors, plans and the provider contract | accepted |
 | 0015 | Page and artwork coordinates: spaces, units, transform order, rotation sign, binding classes | accepted |
 | 0016 | PDF/X-4 (ISO 15930-7:2010) as the production PDF profile | accepted |
+| 0019 | A free Reader for published maps and an iPad authoring app | accepted (owner direction of 2026-12-31) |

@@ -74,6 +74,7 @@ struct MapComparisonTests {
                                        replies: ["Sources verified", "Apply to later year"],
                                        approval: ("style.thematic.apply", false))
         #expect(declined.stage == .cancelled, "\(declined.message)")
+        #expect(try f.engine.getStyle(layerId: first) == earlier)
         #expect(f.engine.revision() == revision)
         #expect(try f.engine.getStyle(layerId: second) == later)
         let result = try await f.run("Compare district rates between periods.", skill: skill,
@@ -94,14 +95,35 @@ struct MapComparisonTests {
         #expect(try f.engine.getStyle(layerId: second) == later)
     }
 
-    @Test func emptyBinsStayAndDifferentFrameScalesNeedReview() async throws {
+    @Test func editWhileApprovalCardIsOpenInvalidatesTheExactRequest() async throws {
+        let f = try MapCheckFixture()
+        let first = try classify(f, 2010, cuts: [10, 20])
+        let second = try classify(f, 2020, cuts: [12, 24])
+        let original = try f.engine.getStyle(layerId: second)
+        let revision = f.engine.revision()
+        let result = try await f.run(goal, skill: skill, replies: ["Sources verified", "Apply to later year"],
+                                     approval: ("style.thematic.apply", true), beforeApproval: {
+            try f.engine.setLayerVisibility(id: first, visible: false)
+        })
+        #expect(result.stage == .failed)
+        #expect(!result.message.contains("Applied the fixed key"))
+        #expect(f.engine.revision() == revision + 1)
+        #expect(try f.engine.getStyle(layerId: second) == original)
+    }
+
+    @Test(arguments: [false, true])
+    func emptyBinsStayAndDifferentFrameScalesOrPageRotationsNeedReview(rotate: Bool) async throws {
         let page = try PageSkillFixture()
         let f = try MapCheckFixture(engine: page.engine)
         let first = try classify(f, 2010, cuts: [10, 20, 40])
         let second = try classify(f, 2020, cuts: [10, 20, 40])
         for hidden in [second, first] {
             let id = try page.page()
-            let frame = try page.frame(id, scale: hidden == first ? 500_000 : 750_000)
+            let frame = try page.frame(id, scale: !rotate && hidden == first ? 500_000 : 750_000)
+            if rotate && hidden == first {
+                _ = try f.engine.artTransform(requestJson:
+                    #"{"art_ids":["\#(frame)"],"op":{"type":"rotate","angle_deg":30}}"#)
+            }
             try f.invoke("art.frame_override.set", .object([
                 "art_id": .string(frame), "layer_id": .string(hidden), "visible": .bool(false)
             ]))

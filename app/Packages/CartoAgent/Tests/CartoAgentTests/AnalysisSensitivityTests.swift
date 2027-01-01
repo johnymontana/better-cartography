@@ -101,12 +101,25 @@ struct AnalysisSensitivityTests {
         #expect(!stale.toolCompletions.contains { $0.operationID == "data.derived.preview" })
     }
 
+    @Test func removedSelectionDoesNotCompareTheRemainingLayer() async throws {
+        let (f, primary, _) = try clinics()
+        try f.engine.removeLayer(id: primary)
+        try f.select([])
+        let selection = try f.invoke("host.selection.get")
+        #expect(selection["stale"]?.arrayValue?.first?["kind"] == .string("layer"))
+        let result = try await f.run("Compare buffer radii of 50 and 100 metres.", skill: skill)
+        #expect(result.message.contains("Select a primary vector layer"))
+        #expect(!result.toolCompletions.contains { $0.operationID == "data.layer.describe" })
+    }
+
     @Test func compareBuffersWithoutInventingMembershipAndRequireClearUnits() async throws {
         let (f, _, _) = try clinics()
         let result = try await f.run("Compare buffer radii of 50 and 100 metres.", skill: skill,
                                      replies: ["Compare both", "Discard"])
         #expect(result.message.contains("chord error") && !result.message.contains("matched"))
         for invalid in ["Compare buffers of 5 and 10.", "Compare nearest limits of 5 km and 10 m.",
+                        "Compare nearest limits of 5 and 10 metres or kilometres.",
+                        "Compare buffer radii of 5 and 10 km or miles.",
                         "Change nearest distance from -5 to 5 metres.", "Compare buffers of 5 and 5 m."] {
             #expect(throws: MapCheck.Block.self) { try AnalysisSensitivity.Scenarios(invalid) }
         }

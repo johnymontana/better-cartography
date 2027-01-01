@@ -43,6 +43,7 @@ struct QuietBasemap: Sendable {
 
     let request: Request
     private var keep: String
+    private var hasContext: Bool
     private var revision: UInt64?
     private var tree: [JSONValue] = []
     private var styles: [String: JSONValue] = [:]
@@ -53,14 +54,17 @@ struct QuietBasemap: Sendable {
     init(_ request: Request) {
         self.request = request
         keep = request.keep
+        hasContext = !request.keep.isEmpty
     }
 
     /// Only an actual question reply can add further protected landmarks.
     /// Replies cannot enlarge the list of editable layers.
     mutating func protect(_ answer: String) {
         let text = SkillDiscovery.intent(answer)
-        guard text.hasPrefix("keep ") || text.hasPrefix("retain ") else { return }
-        keep += " " + text
+        if text.hasPrefix("keep ") || text.hasPrefix("retain ") { hasContext = true }
+        // Even a bare or quoted name can answer “Which layers must stay fixed?”.
+        // Such replies may veto a target, never enable an otherwise unapproved edit.
+        keep += " " + answer.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     mutating func note(_ operation: String, arguments: String, result: JSONValue, at current: UInt64) {
@@ -97,7 +101,7 @@ struct QuietBasemap: Sendable {
               proposal["base_revision"] == .integer(Int64(clamping: current)) else {
             return "The map changed. Read the layers, styles, pins and frames again."
         }
-        guard !keep.isEmpty, !request.names.contains(where: { name in
+        guard hasContext, !request.names.contains(where: { name in
             let pattern = #"(?<![\p{L}\p{N}])"# + NSRegularExpression.escapedPattern(for: name) + #"(?![\p{L}\p{N}])"#
             return keep.range(of: pattern, options: .regularExpression) != nil
         }) else { return "Which landmarks, roads or boundaries must stay easy to find? Keep them out of the proposed changes." }
