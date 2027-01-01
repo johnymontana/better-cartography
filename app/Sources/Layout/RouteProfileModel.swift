@@ -1,4 +1,5 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import AppKit
 import CartoEngine
 import Foundation
 import Observation
@@ -106,21 +107,37 @@ final class RouteProfileModel: Identifiable {
     @ObservationIgnored private var generation: UInt64 = 0
     @ObservationIgnored private var job: RouteProfileJob?
 
-    init(layout: LayoutWorkspaceModel, pageID: String) {
+    @ObservationIgnored weak var host: NSViewController?
+
+    init(layout: LayoutWorkspaceModel, pageID: String, reviewedLayers: Set<String>? = nil, refresh: Bool = true) {
         self.layout = layout
         self.observed = SpecialistSelection(layout)
         let engine = layout.document.engine
         history = engine.documentLifecycleControl()
         revision = engine.revision()
-        let layers = layout.document.state.layers
-        let vectors = layers.filter { $0.kind == "vector" }
+        let layers = layout.document.state.layers.filter { reviewedLayers?.contains($0.id) ?? true }
+        let vectors = layers.filter { layer in
+            guard layer.kind == "vector" else { return false }
+            guard reviewedLayers != nil else { return true }
+            let geometry = try? engine.describeLayer(layerId: layer.id).geometryType
+            return geometry?.uppercased().contains("LINESTRING") == true
+        }
         let rasters = layers.filter { $0.kind == "raster" }
         self.routes = vectors
         self.rasters = rasters
         let route = vectors.first { $0.id == layout.document.state.selectedLayerID } ?? vectors.first
         request = Request(page: pageID, atPt: [24, 24], target: nil,
                           source: Source(route: route?.id ?? "", dem: rasters.first?.id ?? ""), chart: Chart())
-        if layout.selection.items.count == 1, let item = layout.selection.items.first, item.kind == .group {
+        if reviewedLayers != nil {
+            // Never infer a GPX track key or choose among multiple sources.
+            request.source.keyColumn = ""
+            request.source.key = ""
+            if rasters.count != 1 { request.source.dem = "" }
+            if vectors.count > 1 && route?.id != layout.document.state.selectedLayerID {
+                request.source.route = ""
+            }
+        }
+        if refresh, layout.selection.items.count == 1, let item = layout.selection.items.first, item.kind == .group {
             inspect(item.id)
         }
     }
@@ -134,6 +151,31 @@ final class RouteProfileModel: Identifiable {
             saved = status
             request = status.request
         } catch { fail(error) }
+    }
+
+    var placementProblem: String? {
+        guard let page = layout.selectedPage, page.id == request.page else { return "Select the original page again." }
+        guard let origin = request.atPt else { return nil } // Refresh keeps the existing placement.
+        let size = request.chart.sizePt
+        guard size.count == 2, origin.count == 2, size[0] + origin[0] <= page.width,
+              size[1] + origin[1] <= page.height else {
+            return "Reduce the chart to fit within the page at the 24 pt inset."
+        }
+        return nil
+    }
+
+    var placementNote: String {
+        guard let origin = request.atPt, let page = layout.selectedPage else {
+            return "Check the saved placement against other page items after resizing."
+        }
+        let overlapping = layout.pageItems.filter { item in
+            let box = item.boundsPt
+            return item.visible && item.parentID == nil && box.count == 4 &&
+                box[0] < origin[0] + request.chart.sizePt[0] && box[2] > origin[0] &&
+                box[1] < origin[1] + request.chart.sizePt[1] && box[3] > origin[1]
+        }
+        let warning = overlapping.isEmpty ? "" : " Check overlap with \(overlapping.count) existing items."
+        return "\(page.name) · 24 pt inset.\(warning)"
     }
 
     private(set) var invalidFields: Set<String> = []
@@ -156,12 +198,15 @@ final class RouteProfileModel: Identifiable {
     }
 
     var canPreview: Bool {
-        targetIsCurrent && invalidFields.isEmpty && !preparing && saved?.manualEdits != true &&
+        targetIsCurrent && invalidFields.isEmpty && placementProblem == nil && !preparing && saved?.manualEdits != true &&
         routes.contains { $0.id == request.source.route } && rasters.contains { $0.id == request.source.dem } &&
         !request.source.keyColumn.isEmpty && !request.source.key.isEmpty
     }
 
-    var canApply: Bool { !document.isLocked && targetIsCurrent && invalidFields.isEmpty && review != nil && !preparing && errorMessage == nil }
+    var canApply: Bool {
+        !document.isLocked && targetIsCurrent && invalidFields.isEmpty && placementProblem == nil &&
+        review != nil && !preparing && errorMessage == nil
+    }
 
     func preview() async {
         guard canPreview, !Task.isCancelled else { return }
@@ -213,7 +258,7 @@ final class RouteProfileModel: Identifiable {
     func apply() -> Bool {
         guard targetIsCurrent else { stop(); errorMessage = SpecialistSelection.stale; return false }
         guard !document.isLocked else { errorMessage = SpecialistSelection.locked; return false }
-        guard canApply, let job else { return false }
+        guard canApply, let job, let reviewed = review?.report.metrics else { return false }
         let document = layout.document
         var group = ""
         let action = saved == nil ? "Add Route Profile" : "Refresh Route Profile"
@@ -238,6 +283,18 @@ final class RouteProfileModel: Identifiable {
         }
         layout.expandedItemGroups.insert(group)
         layout.setSelection([group])
+        // An edit has already committed. Surface any discrepancy in Layout
+        // without leaving an enabled Add that could create duplicate art.
+        do {
+            let saved = try CatalogJSON.decode(Saved.self, from: document.engine.describeRouteProfile(artId: group))
+            guard saved.group == group, saved.request.source == request.source,
+                  saved.request.chart.units == request.chart.units, saved.metrics.lengthM == reviewed.lengthM,
+                  saved.metrics.missing == reviewed.missing, saved.metrics.positions == reviewed.positions,
+                  items.contains(where: { $0.parentID == group && $0.kind == .path }),
+                  items.contains(where: { $0.parentID == group && $0.kind == .text }) else {
+                throw EngineError.Failed(message: "Check the new artwork. Its profile did not match the review.")
+            }
+        } catch { layout.fail(error) }
         return true
     }
 
