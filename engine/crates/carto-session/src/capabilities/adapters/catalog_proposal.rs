@@ -16,6 +16,21 @@ fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     // The area arguments of catalog.acquisition.preview (#778), refused at
     // the same argument paths; last, so every argument is read first.
     let area = plan_area_kind(a, area)?;
+    if let crate::AreaKind::SelectedPolygon { feature } = &area
+        && crate::catalog_proposal::district_outlines(&text)
+        && (!s.stale_selection().is_empty()
+            || !s.host_context().is_some_and(|context| {
+                context.revision == s.revision()
+                    && matches!(context.selected_feature_ids.as_slice(), [(layer, id)]
+                    if *id == feature.feature_id && layer == &feature.layer_id)
+            }))
+    {
+        return Err(SessionError::Validation(vec![crate::ValidationProblem {
+            path: "/feature".into(),
+            code: "stale".into(),
+            message: "Select one current district polygon and ask again.".into(),
+        }]));
+    }
     let proposal = s
         .catalog_propose(ProposalRequest {
             filters,
@@ -46,6 +61,17 @@ fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         summary.push_str(&format!(". {}", comparison.explanation()));
     }
     for candidate in &proposal.candidates {
+        if candidate
+            .plan_request
+            .service_options
+            .as_ref()
+            .is_some_and(|o| o.overture.is_some())
+        {
+            summary.push_str(&format!(
+                ". {}. {}",
+                candidate.release_id, candidate.summary
+            ));
+        }
         if let Some(review) = &candidate.release_review {
             summary.push_str(". ");
             summary.push_str(&review.message);
@@ -87,6 +113,43 @@ mod tests {
 
     const GET: &str = "catalog.proposal.get";
     const TEXT: &str = "Get trails and huts for this valley";
+
+    #[test]
+    fn overture_district_proposal_requires_one_current_feature() {
+        use super::super::host::tests::context;
+        let mut s = Session::new("Selected polygon");
+        let data: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../../testdata/overture-district.json"
+        ))
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("district.geojson");
+        std::fs::write(&path, data["district"].to_string()).unwrap();
+        s.import_vector(&path, None).unwrap();
+        let layer = s.list_layers()[0].id.clone();
+        let before = s.job_list().len();
+        let args = json!({"text":"Get building outlines for this district","area":"selected_polygon",
+            "feature":{"layer_id":layer,"feature_id":0}});
+        let _offline = carto_data::http::NetworkDenied::enter();
+        assert!(matches!(
+            s.invoke(InvokeRequest::new(GET, args.clone())),
+            Outcome::ValidationError { .. }
+        ));
+        s.set_host_context(context(&s, &[&layer], &[(&layer, 0)], &[]))
+            .unwrap();
+        let Outcome::Success {
+            summary, result, ..
+        } = s.invoke(InvokeRequest::new(GET, args))
+        else {
+            panic!("selected polygon request refused")
+        };
+        assert_eq!(
+            result["candidates"][0]["plan_request"]["service_options"]["overture"],
+            json!({"fields":["id", "geometry"], "split":true})
+        );
+        assert!(summary.contains("256 MiB") && !summary.contains("https://"));
+        assert_eq!(s.job_list().len(), before);
+    }
 
     #[test]
     fn catalog_proposal_get_matches_session() {

@@ -71,7 +71,8 @@ struct CatalogPlanInspector: View {
                                                                  advertised: model.descriptor?.licence.note,
                                                                  releaseId: plan.release.id)
                             } : nil,
-                            imagery: CatalogStac.isStac(plan.datasetId) ? model : nil)
+                            imagery: CatalogStac.isStac(plan.datasetId) ? model : nil,
+                            overture: plan.providerId == "overture" ? model : nil)
         } else if let error = model.planError {
             ContentUnavailableView {
                 Label("No Plan for This Area", systemImage: "exclamationmark.triangle")
@@ -107,6 +108,7 @@ struct CatalogPlanForm: View {
     var recordLicence: (() -> Void)? = nil
     /// A STAC dataset's model (#347): the Imagery section edits its choices.
     var imagery: CatalogSearchModel? = nil
+    var overture: CatalogSearchModel? = nil
     /// The inspector can disappear before Return. A keystroke edits only
     /// the plan inputs and invalidates the old Add authorization immediately.
     var nameInput: Binding<String> {
@@ -143,6 +145,9 @@ struct CatalogPlanForm: View {
             if let imageryLayer { CatalogImageryOptionsView(layer: imageryLayer, plan: plan.ogcImagery, request: ogcImagery) }
             if let imagery {
                 CatalogImagerySection(model: imagery)
+            }
+            if let overture, let descriptor = overture.descriptor, descriptor.id == plan.datasetId {
+                CatalogOvertureFields(model: overture, descriptor: descriptor, plan: plan)
             }
             Section("Network") {
                 ForEach(Self.networkRows(plan), id: \.title) { LabeledContent($0.title, value: $0.value) }

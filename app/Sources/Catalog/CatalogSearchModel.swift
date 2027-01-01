@@ -162,6 +162,8 @@ final class CatalogSearchModel {
     private(set) var terrainCrossing: CatalogAreaKind?
     /// A STAC dataset's imagery (#347): sent with every plan of one.
     private(set) var imagery = CatalogImageryRequest()
+    /// Nil retains the full schema and the original plan identity.
+    private(set) var overture: CatalogOvertureOptions?
     /// The latest scene search, after the user clicked Find Scenes….
     private(set) var sceneSearch: CatalogSceneSearch?
     private(set) var sceneSearchError: String?
@@ -706,7 +708,11 @@ final class CatalogSearchModel {
                                               search: sceneSearch, areaVersion: areaVersion)
         }
         resetSurvey()
-        if datasetId != selectedDatasetId { terrainChoice = nil; terrainCrossing = nil }
+        if datasetId != selectedDatasetId {
+            overture = nil
+            terrainChoice = nil
+            terrainCrossing = nil
+        }
         selectedDatasetId = datasetId
         selectSequence &+= 1
         descriptor = nil; describeError = nil
@@ -776,6 +782,12 @@ final class CatalogSearchModel {
             }
             await self.performPlan()
         }
+    }
+
+    func setOverture(_ options: CatalogOvertureOptions?) {
+        guard selectedDatasetId?.hasPrefix("overture.") == true, overture != options else { return }
+        overture = options
+        replan()
     }
 
     func chooseArea(_ kind: CatalogAreaKind) {
@@ -895,6 +907,8 @@ final class CatalogSearchModel {
                                          areaRule: clip && areaRule == .clip && !CatalogAreaChoices.isRaster(descriptor) ? .clip : nil)
         if CatalogStac.isStac(datasetId) {
             request.serviceOptions = CatalogServiceOptions(imagery: imagery)
+        } else if let overture, datasetId.hasPrefix("overture.") {
+            request.serviceOptions = CatalogServiceOptions(overture: overture)
         }
         let client = client
         let engine = document.engine
@@ -960,7 +974,8 @@ final class CatalogSearchModel {
                clip: clip, rule: areaRule, imagery: imagery, ogc: ogcImagery,
                collection: collection, query: query, category: categoryWords,
                filters: filters, manualCollection: manualCollection,
-               terrain: terrainPreferences, earth: earth)
+               terrain: terrainPreferences, earth: earth,
+               overture: overture)
     }
 
     struct Review {
@@ -979,6 +994,7 @@ final class CatalogSearchModel {
         let manualCollection: Bool
         let terrain: CatalogTerrainPreferences
         let earth: CatalogNaturalEarthIntent
+        let overture: CatalogOvertureOptions?
     }
 
     /// Return to the original inputs. A fresh inspection is mandatory, and
@@ -1068,6 +1084,7 @@ final class CatalogSearchModel {
         sceneNotice = nil
         imagery = inputs.imagery
         ogcImagery = inputs.ogc
+        overture = inputs.overture
         startSearch()
     }
 

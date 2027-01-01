@@ -582,6 +582,14 @@ pub(super) const ROWS: &[Capability] = &[
                 "STAC: the stretch's high end: a percentile, or a physical value with fixed.",
             ),
             opt(
+                "overture",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/OvertureOptions",
+                },
+                Unit::None,
+                "Overture fields from the reviewed schema. The id and geometry are always kept. Split divides local work without raising any limit or authorizing transfer.",
+            ),
+            opt(
                 "ogc_imagery",
                 ValueType::Json {
                     schema: "catalog.schema.json#/$defs/OgcImageryRequest",
@@ -632,6 +640,8 @@ pub(super) const ROWS: &[Capability] = &[
             "aws_plan_at_z13_counts_requests_and_bounds_bytes",
             "too_many_tiles_blocks_with_remedy",
             "catalog_acquisition_preview_passes_the_zoom",
+            "overture_district_preview_matches_the_offline_plan_and_redacts_bad_fields",
+            "overture_projections_bind_the_reviewed_fields_and_partition_to_the_plan",
             "catalog_acquisition_preview_passes_stac_imagery",
             "plan_id_is_unchanged_without_service_options_and_changes_with_scenes",
             "stac_pixel_cap_is_a_blocker",
@@ -734,6 +744,8 @@ pub(super) const ROWS: &[Capability] = &[
             "runner_for_matches_each_stage_shape",
             "overture_fixture_constants_match_the_manifest",
             "overture_add_is_one_undo_step_with_snapshot",
+            "overture_district_all_reviewed_types_use_their_own_credit_and_schema",
+            "overture_district_stops_before_overrun_and_resumes_the_narrow_projection",
             "overture_cancel_at_each_stage_commits_nothing",
             "overture_area_outside_every_part_sends_nothing",
             "overture_missing_and_changed_part_fail_before_download",

@@ -169,7 +169,12 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         ),
         None => None,
     };
-    let service_options = imagery_options(a)?;
+    let mut service_options = imagery_options(a)?;
+    if let Some(options) = a.opt::<carto_catalog::OvertureOptions>("overture")? {
+        service_options
+            .get_or_insert_with(Default::default)
+            .overture = Some(options);
+    }
     // WMS/WMTS options (#348), as catalog.schema.json's OgcImageryRequest.
     let ogc_imagery: Option<carto_catalog::OgcImageryRequest> = a.opt("ogc_imagery")?;
     // Last, so that every argument is read before an area argument is refused.
@@ -275,6 +280,7 @@ fn imagery_options(
         },
     };
     Ok(Some(carto_catalog::ServiceOptions {
+        overture: None,
         imagery: Some(carto_catalog::ImageryRequest {
             scenes: scenes.unwrap_or_default(),
             priority: match priority.as_deref() {
@@ -1108,6 +1114,7 @@ mod tests {
                 credential: Default::default(),
                 zoom: None,
                 service_options: Some(carto_catalog::ServiceOptions {
+                    overture: None,
                     imagery: Some(carto_catalog::ImageryRequest {
                         scenes: vec!["s2-32632".into(), "partial".into()],
                         priority: carto_catalog::ScenePriority::Newest,
@@ -1138,7 +1145,7 @@ mod tests {
                 "clip": true, "layer_name": "Imagery", "zoom": 1,
                 "scenes": ["s2-32632"], "priority": "newest", "max_cloud": 20.0,
                 "datetime": "2026-07-01T00:00:00Z/..", "max_scenes": 1, "stretch": "fixed",
-                "stretch_min": 0.0, "stretch_max": 0.3, "ogc_imagery": {},
+                "stretch_min": 0.0, "stretch_max": 0.3, "ogc_imagery": {}, "overture": {},
                 "bounds": {"west": 0, "south": 0, "east": 1, "north": 1}, "line": [[0, 0], [1, 1]],
                 "distance_m": 500.0, "feature": {"layer_id": "x", "feature_id": 0},
                 "area_rule": "intersect"}),
@@ -1195,6 +1202,28 @@ mod tests {
     }
 
     #[test]
+    fn overture_district_preview_matches_the_offline_plan_and_redacts_bad_fields() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../../testdata/overture-district.json"
+        ))
+        .unwrap();
+        let mut s = Session::new("District");
+        let request = &fixture["request"];
+        let direct = s
+            .catalog_plan(serde_json::from_value(request.clone()).unwrap())
+            .unwrap();
+        let id = "catalog.acquisition.preview";
+        let mut arguments = json!({"dataset_id":request["dataset_id"],"area":"typed_bounds",
+            "bounds":request["area"]["bounds"],"overture":request["service_options"]["overture"]});
+        assert_inspect_matches(&mut s, id, arguments.clone(), result_json(&direct).unwrap());
+        arguments["overture"]["fields"] = json!([fixture["invalid_field"]]);
+        let outcome = s.invoke(InvokeRequest::new(id, arguments));
+        assert!(!matches!(outcome, Outcome::Success { .. }));
+        assert!(!outcome.to_json().contains("not-a-field"));
+        assert!(s.job_list().is_empty());
+    }
+
+    #[test]
     fn catalog_acquisition_preview_matches_session_and_freezes_the_view() {
         let mut s = Session::new("Catalog");
         let view = Bbox::new(800_000.0, 5_700_000.0, 900_000.0, 5_800_000.0);
@@ -1235,7 +1264,7 @@ mod tests {
         // and catalog_acquisition_preview_passes_ogc_imagery cover their use).
         let tiled = json!({"dataset_id":"aws.terrain-tiles","area":"current_view","view_extent":view,"clip":false,"layer_name":"Relief","zoom":10,
             "scenes":["a"],"priority":"newest","max_cloud":10.0,"datetime":"2026-07-01T00:00:00Z/..",
-            "max_scenes":1,"stretch":"fixed","stretch_min":0.0,"stretch_max":0.3,"ogc_imagery":{},
+            "max_scenes":1,"stretch":"fixed","stretch_min":0.0,"stretch_max":0.3,"ogc_imagery":{},"overture":{},
             "bounds":{"west":0,"south":0,"east":1,"north":1},"line":[[0,0],[1,1]],"distance_m":500.0,
             "feature":{"layer_id":"x","feature_id":0},"area_rule":"clip"});
         assert_reads_every_argument(&mut s, "catalog.acquisition.preview", tiled);

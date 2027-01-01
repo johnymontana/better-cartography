@@ -11900,7 +11900,7 @@ pub use carto_catalog::{AreaFootprint, AreaOutline, AreaRule, CUT_TO_AREA, Featu
 pub use carto_catalog::{
     EARTH_SEARCH_API, LANDSAT_UNAVAILABLE, SCENES_NOT_CHOSEN, UNTIL_SCENES_CHOSEN,
 };
-pub use carto_catalog::{EditionRights, PublicationReview, UseDecision};
+pub use carto_catalog::{EditionRights, OvertureOptions, PublicationReview, UseDecision};
 pub use catalog::CatalogSearchRequest;
 // Compare up to three catalog datasets for one area, offline (#779).
 mod catalog_compare;

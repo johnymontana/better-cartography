@@ -139,6 +139,7 @@ struct CatalogOfflineOutcome: Codable, Equatable, Sendable {
     var layerId: String
     var pinned: [Pinned]
     var alreadyPinned: Int
+    var verifiedSubsetSha256: String?
     var gaps: [CatalogOfflineGap]
     var coveredArea: CatalogGeographicBounds?
 }
@@ -291,6 +292,7 @@ enum LayerOfflineText {
             let total = p.total.map(NetworkJobPresentation.bytes) ?? "an unknown size"
             return "Downloading · \(NetworkJobPresentation.bytes(p.done)) of \(total)"
         case "verify": return "Verifying SHA-256"
+        case "verify_subset": return "Checking local subset SHA-256"
         case "pin": return "Pinning into the project"
         default: return p.stage
         }
@@ -309,6 +311,7 @@ enum LayerOfflineText {
                   let o = try? CatalogJSON.decode(CatalogOfflineOutcome.self, from: json) else {
                 return "Prepared"
             }
+            if let hash = o.verifiedSubsetSha256 { return "Local subset verified · \(hash)" }
             if o.pinned.isEmpty { return "Nothing new to pin" }
             let bytes = o.pinned.reduce(UInt64(0)) { $0 + $1.bytes }
             let files = o.pinned.count == 1 ? "1 file" : "\(o.pinned.count) files"
@@ -471,6 +474,7 @@ struct LayerOfflineSection: View {
     /// `.terrain` in a terrain layer's Data tab (#318): Prepare Offline
     /// copies its remote DEM into the map.
     var operation: LayerOfflineModel.Operation = .catalog
+    var hasSubset = false
     var locations: [String] = []
     var credential: CatalogCredentialRef = .none
     var missingLink = false
@@ -543,7 +547,7 @@ struct LayerOfflineSection: View {
             Label(line, systemImage: "exclamationmark.circle")
                 .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
         }
-        if operation == .catalog, LayerOfflineText.sourceFiles(r) != nil {
+        if operation == .catalog, hasSubset || LayerOfflineText.sourceFiles(r) != nil {
             job(r)
         } else if operation == .terrain,
                   LayerOfflineText.canPrepareTerrain(r) || model?.live != nil || model?.last != nil {
@@ -553,13 +557,14 @@ struct LayerOfflineSection: View {
 
     private func canPrepare(_ r: CatalogLayerOfflineReadiness) -> Bool {
         switch operation {
-        case .catalog: LayerOfflineText.canPrepare(r)
+        case .catalog: hasSubset || LayerOfflineText.canPrepare(r)
         case .terrain: LayerOfflineText.canPrepareTerrain(r)
         }
     }
 
     private func prepareHelp(_ r: CatalogLayerOfflineReadiness) -> String {
-        switch (operation, canPrepare(r)) {
+        if hasSubset { return "Check the saved fields and geometries against the local SHA-256 without downloading" }
+        return switch (operation, canPrepare(r)) {
         case (.catalog, true): "Download and pin this layer's source files into the project"
         case (.catalog, false): "Nothing to pin"
         case (.terrain, true): "Download the elevation this layer's grid needs into the map"
@@ -592,7 +597,8 @@ struct LayerOfflineSection: View {
                 Label(LayerOfflineText.refusal(refusal), systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.red).textSelection(.enabled)
             }
-            let unresolved = StudioSourceText.hosts(locations).isEmpty
+            let local = hasSubset
+            let unresolved = !local && StudioSourceText.hosts(locations).isEmpty
             if canPrepare(r) && unresolved {
                 Text("The download destination is unavailable. Check the source before preparing it.").font(.caption)
             }
@@ -603,7 +609,12 @@ struct LayerOfflineSection: View {
                         .textSelection(.enabled)
                 }
                 Spacer()
-                Button("Prepare Offline…") {
+                Button(local ? "Verify Local Subset" : "Prepare Offline…") {
+                    guard r == report, model?.layerID == r.layerId, layerID == r.layerId, canPrepare(r) else { return }
+                    if local {
+                        model?.prepare()
+                        return
+                    }
                     reviewedKey = key
                     confirming = true
                 }
@@ -612,7 +623,7 @@ struct LayerOfflineSection: View {
                 .help(prepareHelp(r))
                 .alert("Prepare \(r.layerName) offline?", isPresented: $confirming) {
                     Button("Download") {
-                        guard !unresolved, reviewedKey == key, r == report, model?.layerID == r.layerId,
+                        guard !local, !unresolved, reviewedKey == key, r == report, model?.layerID == r.layerId,
                               layerID == r.layerId, canPrepare(r) else { return }
                         model?.prepare()
                     }

@@ -100,6 +100,13 @@ impl DatasetDescriptor {
             rights.printing = Allowed;
             rights.embedding = Allowed;
             rights.redistribution = Allowed;
+        } else if bundled && self.id == "overture.addresses" {
+            // G-NAF, NAD and individual address providers have distinct
+            // notices. A generic Overture credit cannot clear those terms.
+            rights.printing = Blocked;
+            rights.embedding = Blocked;
+            rights.redistribution = Blocked;
+            rights.notice = Some("Local inspection and processing only. Address sources have different publication and use conditions.".into());
         } else if bundled {
             rights.printing = Conditional;
             rights.embedding = Conditional;

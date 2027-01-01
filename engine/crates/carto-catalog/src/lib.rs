@@ -88,8 +88,9 @@ pub use natural_earth::{
 };
 pub use overture::{
     BUNDLED_OVERTURE_PARTS, OVERTURE_HTTPS_BASE, OVERTURE_PROVIDER_ID, OVERTURE_RELEASE,
-    OvertureReleaseReview, RETIRED_OVERTURE_RELEASE, overture_bundled_parts, overture_fixture_key,
-    overture_fixture_parts, overture_part_url, overture_rebased,
+    OvertureOptions, OvertureReleaseReview, OvertureSubset, RETIRED_OVERTURE_RELEASE,
+    overture_bundled_parts, overture_fixture_key, overture_fixture_parts, overture_part_url,
+    overture_rebased,
 };
 pub use plan::{
     AcquisitionPlan, AreaOutline, AreaRule, Blocker, CredentialRef, DOWNLOAD_CHUNK_BYTES, Estimate,

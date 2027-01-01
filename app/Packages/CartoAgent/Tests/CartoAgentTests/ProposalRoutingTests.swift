@@ -249,6 +249,23 @@ struct ProposalRoutingTests {
         #expect(bridge.turn.requiresLabelOverlap)
     }
 
+    @Test(arguments: ["Get building outlines for this district", "Get building outlines in this district"])
+    func districtOutlinesRequireTheTrustedGoalAndPolygon(goal: String) throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        bridge.turn.requireRoute(forGoal: .init(text: goal), ranking: bridge.router.ranking)
+        #expect(bridge.turn.requiresCatalogPlan)
+        let names = bridge.generationTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+        #expect(names.contains("host_selection_get") && names.contains("catalog_proposal_get"))
+        let row = try #require(bridge.catalog.tool(named: "catalog_proposal_get")).row
+        for (text, area) in [(goal, "map_extent"), ("Get buildings", "selected_polygon")] {
+            let args = JSONValue.object(["text": .string(text), "area": .string(area)])
+            let failure = bridge.turn.collaborationRefusal(row: row, argumentsJSON: args.jsonText)
+            #expect(failure?.tag == "denied")
+        }
+        let args = JSONValue.object(["text": .string(goal), "area": .string("selected_polygon")])
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: args.jsonText) == nil)
+    }
+
     /// #362: a data request ("Get trails and huts for this valley") latches the
     /// catalog route, not the map-proposal route: the run reads the catalog-plans
     /// playbook, then sees only the catalog inspections; any non-inspection
@@ -669,6 +686,7 @@ extension ProposalRoutingTests {
                       "What licence applies to the selected S1M layer?",
                       "Can I print the selected GEBCO source types layer?",
                       "What licence applies to my selected GNIS lookouts?",
+                      "Can I print my selected Overture Addresses layer?",
                       "Get print rights for my selected Copernicus terrain layer"])
     func catalogRightsRequireOneSelectionAndCannotProposeNewData(goal: String) throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: SkillTestFixtures.library())

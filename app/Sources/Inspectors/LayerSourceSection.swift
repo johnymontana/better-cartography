@@ -142,6 +142,7 @@ struct LayerSourceSection: View {
                                    redistribution: report.rights?.redistribution).id(key)
             }
             LayerOfflineSection(document: document, layerID: report.layerId,
+                                hasSubset: snapshot.overture != nil,
                                 locations: snapshot.resolvedAssets.map(\.location), credential: snapshot.credential)
         }
         .padding(.vertical, 6)
@@ -178,6 +179,11 @@ enum LayerSourceText {
         if let review = report.releaseReview {
             rows.append(("Edition review", review.message))
             rows.append(("Checked", CatalogText.date(review.checkedOn)))
+        }
+        if let subset = s.overture {
+            rows.append(("Fields", subset.options.fields.joined(separator: ", ")))
+            rows.append(("Local SHA-256", subset.localSha256))
+            rows.append(("Publisher digest", "Unavailable for the selected ranges"))
         }
         if let bounds = s.deliveredArea {
             rows.append(("Delivered area", CatalogText.bounds(bounds)))

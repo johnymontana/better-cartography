@@ -195,7 +195,7 @@ pub struct ProposalCandidate {
     pub title: String,
     pub provider_name: String,
     pub geometry: Geometry,
-    /// The descriptor's summary, verbatim.
+    /// The descriptor summary, or the narrower requested subset and limits.
     pub summary: String,
     /// Native resolution or source scale, as the descriptor states it.
     pub detail: Option<String>,

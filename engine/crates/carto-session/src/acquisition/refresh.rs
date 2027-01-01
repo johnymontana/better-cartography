@@ -557,6 +557,23 @@ impl Session {
         let old = &live.snapshot;
         let mut area = old.requested_area.clone();
         area.frozen_at_revision = self.revision();
+        // On a different Overture edition retain only the selected columns
+        // still offered. The preview reports dropped columns and held edits
+        // before Apply. Never substitute a broader projection or new fields.
+        let service_options = old.overture.as_ref().map(|subset| {
+            let mut options = subset.options.clone();
+            if let Some(next) = self.catalog().describe(&old.dataset_id)
+                && next.release.id != old.release.id
+            {
+                options
+                    .fields
+                    .retain(|field| next.columns.iter().any(|c| &c.name == field));
+            }
+            carto_catalog::ServiceOptions {
+                imagery: None,
+                overture: Some(options),
+            }
+        });
         let plan_request = PlanRequest {
             dataset_id: old.dataset_id.clone(),
             area: area.kind.clone(),
@@ -577,7 +594,7 @@ impl Session {
             // The profile the add used, by reference: never a broader one.
             credential: old.credential.clone(),
             zoom: None,
-            service_options: None,
+            service_options,
             ogc_imagery: None,
         };
         let plan = self

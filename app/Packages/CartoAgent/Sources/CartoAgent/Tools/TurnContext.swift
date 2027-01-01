@@ -82,6 +82,7 @@ public final class TurnContext: Sendable {
         var catalogLookouts = false
         var catalogHealth = false
         var catalogTransfer = false
+        var districtOutlinesGoal: String?
         var naturalEarthGoal: String?
         var catalogGebco = false
         var catalogLibrary = false
@@ -129,11 +130,15 @@ public final class TurnContext: Sendable {
         let words = lower.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         let naturalEarth = lower.contains("natural earth") || words.contains("world") || words.contains("global")
             || lower.range(of: #"\b(10|50|110)m\b"#, options: .regularExpression) != nil
+        let district = words.contains("district") && zip(words, words.dropFirst()).contains {
+            $0.0 == "building" && $0.1 == "outlines"
+        }
         let asksForHealth = words.contains { ["availability", "available", "retired", "health", "registry"].contains($0) }
         let asksForLookouts = words.contains { ["gnis", "lookout", "lookouts"].contains($0) }
         state.withLock {
             if !$0.proposalRequired {
                 $0.catalogPlanRequired = true
+                if district, $0.districtOutlinesGoal == nil { $0.districtOutlinesGoal = request.text }
                 if naturalEarth, $0.naturalEarthGoal == nil { $0.naturalEarthGoal = request.text }
                 $0.catalogNamedArea = $0.catalogNamedArea || PhaseRouter.needsCatalogAreaReview(request)
                 $0.catalogPlaces = $0.catalogPlaces || PhaseRouter.asksForPlaces(request)
@@ -401,8 +406,16 @@ public final class TurnContext: Sendable {
                     diagnostic: "The user requested ground heights. Set bare_earth to true. Do not substitute a surface model.")
             }
         }
-        if requiresCatalogPlan, ["catalog.proposal.get", "catalog.comparison.get", "catalog.elevation_products.query", "catalog.terrain.get"].contains(row.id),
-           state.withLock({ $0.catalogNamedArea }) {
+        // “In this district” requires a selected polygon even if the user
+        // confirms the map extent for a separate named-area comparison.
+        if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.districtOutlinesGoal }) {
+            let args = try? JSONValue.parse(argumentsJSON)
+            guard args?["text"]?.stringValue == goal, args?["area"]?.stringValue == "selected_polygon" else {
+                return .denied(reasonCode: "catalog.district_required", scope: row.id,
+                    diagnostic: "Keep the original request and use the selected district polygon. Ask for one if missing.")
+            }
+        } else if requiresCatalogPlan, ["catalog.proposal.get", "catalog.comparison.get", "catalog.elevation_products.query", "catalog.terrain.get"].contains(row.id),
+                  state.withLock({ $0.catalogNamedArea }) {
             let args = try? JSONValue.parse(argumentsJSON)
             let usesMap = row.id == "catalog.terrain.get"
                 ? args?.objectValue != nil && args?["bounds"] == nil

@@ -741,7 +741,7 @@ struct CatalogPlanRequest: Codable, Equatable, Sendable {
     /// The tile zoom of a tiled dataset; `nil` uses its default (z13 for
     /// AWS Terrain Tiles) and is the only value for other datasets.
     var zoom: UInt8?
-    /// A STAC dataset's imagery (#347); `nil` for every other dataset.
+    /// Optional STAC imagery or Overture field request.
     var serviceOptions: CatalogServiceOptions?
     /// WMS/WMTS options (#348); `nil` for other datasets.
     var ogcImagery: CatalogOgcImageryRequest?
@@ -825,6 +825,7 @@ enum CatalogCompleteness: Codable, Equatable, Sendable {
 /// What an acquisition delivered (`catalog.schema.json#/$defs/SourceSnapshot`),
 /// stored with the layer it added.
 struct CatalogSourceSnapshot: Codable, Equatable, Sendable {
+    var overture: CatalogOvertureSubset?
     var datasetId: String
     var providerId: String
     var release: CatalogRelease

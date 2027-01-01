@@ -4279,6 +4279,187 @@
       }
     },
     {
+      "id": "overture.addresses",
+      "provider_id": "overture",
+      "provider_name": "Overture Maps Foundation",
+      "product": "addresses",
+      "title": "Addresses",
+      "summary": "Address points with street, number, postal city and country where available. Local use only.",
+      "geometry": "points",
+      "coverage": "global",
+      "release": {
+        "id": "2026-12-16.0",
+        "date": "2026-12-16",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Matched the pinned STAC collection, AWS assets, bounding boxes and GeoParquet footers on 2026-12-29. Preview tiles are for inspection only."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Permissive licences by address source",
+        "url": "https://docs.overturemaps.org/attribution/#addresses",
+        "attribution": "Overture Maps Foundation and contributing address sources",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "For local inspection and processing only in this build.",
+          "Printing, embedding and redistribution require separate source review and are blocked."
+        ],
+        "note": "This edition combines national, state and municipal sources with different credit and use terms, including Australia G-NAF, Statistics Canada and US NAD. Check https://docs.overturemaps.org/attribution/#addresses before use. Do not use for mailing or identification."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "id",
+          "data_type": "VARCHAR",
+          "doc": "GERS id."
+        },
+        {
+          "name": "street",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "number",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "postcode",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "postal_city",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "country",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('OGC:CRS84')",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Source features as published; no generalization",
+      "source_location": "s3://overturemaps-us-west-2/release/2026-12-16.0/theme=addresses/type=address/",
+      "network": {
+        "destination_host": "overturemaps-us-west-2.s3.us-west-2.amazonaws.com",
+        "sends": "HTTPS byte-range requests for GeoParquet footers and the row groups that intersect the area",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "id",
+        "scope": "Overture address id",
+        "stability": "match within this release only, subject to source changes"
+      },
+      "keywords": [
+        "address",
+        "postcode",
+        "postal",
+        "street"
+      ],
+      "estimate_basis": "Overture publishes no per-area counts or sizes. Each pinned part carries its size and the bbox from its GeoParquet footer, so the plan names the parts that meet the area; the job reads their footers to learn which row groups to download.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "overture.building_parts",
+      "provider_id": "overture",
+      "provider_name": "Overture Maps Foundation",
+      "product": "building_parts",
+      "title": "Building parts",
+      "summary": "Individual sections of a structure, linked to their parent building.",
+      "geometry": "polygons",
+      "coverage": "global",
+      "release": {
+        "id": "2026-12-16.0",
+        "date": "2026-12-16",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Matched the pinned STAC collection, AWS assets, bounding boxes and GeoParquet footers on 2026-12-29. Preview tiles are for inspection only."
+      },
+      "licence": {
+        "status": "known",
+        "name": "ODbL-1.0",
+        "url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors, Overture Maps Foundation",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Share-alike: a database derived from it must be offered under ODbL.",
+          "Retain the applicable source credits and notices at https://docs.overturemaps.org/attribution/#buildings."
+        ],
+        "note": "https://docs.overturemaps.org/attribution/#buildings lists OpenStreetMap contributors and Microsoft Global ML Building Footprints (ODbL), Esri Community Maps contributors, Google Open Buildings, Qian Shi et al. (doi:10.5281/zenodo.8174931) and BTN 2024 ign.es (CC BY 4.0), USGS 3DEP and the City of Vancouver (Open Government Licence – Vancouver)."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "id",
+          "data_type": "VARCHAR",
+          "doc": "GERS id."
+        },
+        {
+          "name": "building_id",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "names.primary",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "height",
+          "data_type": "DOUBLE",
+          "doc": null
+        },
+        {
+          "name": "min_height",
+          "data_type": "DOUBLE",
+          "doc": null
+        },
+        {
+          "name": "num_floors",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('OGC:CRS84')",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Source features as published; no generalization",
+      "source_location": "s3://overturemaps-us-west-2/release/2026-12-16.0/theme=buildings/type=building_part/",
+      "network": {
+        "destination_host": "overturemaps-us-west-2.s3.us-west-2.amazonaws.com",
+        "sends": "HTTPS byte-range requests for GeoParquet footers and the row groups that intersect the area",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "id",
+        "scope": "Overture GERS id",
+        "stability": "intended to persist across releases; a split or merge gives new ids"
+      },
+      "keywords": [
+        "sections",
+        "roofs",
+        "height"
+      ],
+      "estimate_basis": "Overture publishes no per-area counts or sizes. Each pinned part carries its size and the bbox from its GeoParquet footer, so the plan names the parts that meet the area; the job reads their footers to learn which row groups to download.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
       "id": "overture.buildings",
       "provider_id": "overture",
       "provider_name": "Overture Maps Foundation",
@@ -4366,6 +4547,171 @@
       "feature_count": null
     },
     {
+      "id": "overture.connectors",
+      "provider_id": "overture",
+      "provider_name": "Overture Maps Foundation",
+      "product": "connectors",
+      "title": "Transportation connectors",
+      "summary": "Junction points connecting transportation segments.",
+      "geometry": "points",
+      "coverage": "global",
+      "release": {
+        "id": "2026-12-16.0",
+        "date": "2026-12-16",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Matched the pinned STAC collection, AWS assets, bounding boxes and GeoParquet footers on 2026-12-29. Preview tiles are for inspection only."
+      },
+      "licence": {
+        "status": "known",
+        "name": "ODbL-1.0",
+        "url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors, Overture Maps Foundation",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Share-alike: a database derived from it must be offered under ODbL."
+        ],
+        "note": "https://docs.overturemaps.org/attribution/#transportation lists OpenStreetMap contributors and TomTom under the ODbL theme."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "id",
+          "data_type": "VARCHAR",
+          "doc": "GERS id."
+        },
+        {
+          "name": "version",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('OGC:CRS84')",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Source features as published; no generalization",
+      "source_location": "s3://overturemaps-us-west-2/release/2026-12-16.0/theme=transportation/type=connector/",
+      "network": {
+        "destination_host": "overturemaps-us-west-2.s3.us-west-2.amazonaws.com",
+        "sends": "HTTPS byte-range requests for GeoParquet footers and the row groups that intersect the area",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "id",
+        "scope": "Overture GERS id",
+        "stability": "intended to persist across releases; a split or merge gives new ids"
+      },
+      "keywords": [
+        "junctions",
+        "nodes",
+        "network"
+      ],
+      "estimate_basis": "Overture publishes no per-area counts or sizes. Each pinned part carries its size and the bbox from its GeoParquet footer, so the plan names the parts that meet the area; the job reads their footers to learn which row groups to download.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "overture.divisions",
+      "provider_id": "overture",
+      "provider_name": "Overture Maps Foundation",
+      "product": "divisions",
+      "title": "Division areas",
+      "summary": "Administrative divisions as areas. Includes territorial and land boundaries.",
+      "geometry": "polygons",
+      "coverage": "global",
+      "release": {
+        "id": "2026-12-16.0",
+        "date": "2026-12-16",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Matched the pinned STAC collection, AWS assets, bounding boxes and GeoParquet footers on 2026-12-29. Preview tiles are for inspection only."
+      },
+      "licence": {
+        "status": "known",
+        "name": "ODbL-1.0",
+        "url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors, Overture Maps Foundation, geoBoundaries, Esri Community Maps contributors, Land Information New Zealand, © Microsoft – Maps Entity Variant Names",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Share-alike: a database derived from it must be offered under ODbL.",
+          "Retain the applicable source credits and notices at https://docs.overturemaps.org/attribution/#divisions."
+        ],
+        "note": "https://docs.overturemaps.org/attribution/#divisions lists OSM and Microsoft (ODbL), geoBoundaries, Esri Community Maps contributors and LINZ (CC BY 4.0)."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "id",
+          "data_type": "VARCHAR",
+          "doc": "GERS id."
+        },
+        {
+          "name": "division_id",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "names.primary",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "subtype",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "admin_level",
+          "data_type": "INTEGER",
+          "doc": null
+        },
+        {
+          "name": "country",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "is_land",
+          "data_type": "BOOLEAN",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('OGC:CRS84')",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Source features as published; no generalization",
+      "source_location": "s3://overturemaps-us-west-2/release/2026-12-16.0/theme=divisions/type=division_area/",
+      "network": {
+        "destination_host": "overturemaps-us-west-2.s3.us-west-2.amazonaws.com",
+        "sends": "HTTPS byte-range requests for GeoParquet footers and the row groups that intersect the area",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "id",
+        "scope": "Overture GERS id",
+        "stability": "intended to persist across releases; a split or merge gives new ids"
+      },
+      "keywords": [
+        "divisions",
+        "administration",
+        "regions",
+        "boundaries"
+      ],
+      "estimate_basis": "Overture publishes no per-area counts or sizes. Each pinned part carries its size and the bbox from its GeoParquet footer, so the plan names the parts that meet the area; the job reads their footers to learn which row groups to download.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
       "id": "overture.land_cover",
       "provider_id": "overture",
       "provider_name": "Overture Maps Foundation",
@@ -4425,6 +4771,91 @@
         "vegetation",
         "forest",
         "base"
+      ],
+      "estimate_basis": "Overture publishes no per-area counts or sizes. Each pinned part carries its size and the bbox from its GeoParquet footer, so the plan names the parts that meet the area; the job reads their footers to learn which row groups to download.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "overture.land_use",
+      "provider_id": "overture",
+      "provider_name": "Overture Maps Foundation",
+      "product": "land_use",
+      "title": "Land use",
+      "summary": "Land use areas and lines by subtype, class and surface.",
+      "geometry": "mixed",
+      "coverage": "global",
+      "release": {
+        "id": "2026-12-16.0",
+        "date": "2026-12-16",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Matched the pinned STAC collection, AWS assets, bounding boxes and GeoParquet footers on 2026-12-29. Preview tiles are for inspection only."
+      },
+      "licence": {
+        "status": "known",
+        "name": "ODbL-1.0",
+        "url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors, Overture Maps Foundation, Daylight Map Distribution",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Share-alike: a database derived from it must be offered under ODbL.",
+          "Retain the applicable source credits and notices at https://docs.overturemaps.org/attribution/#base."
+        ],
+        "note": "Overture Base (ODbL). See https://docs.overturemaps.org/attribution/#base for sources, including © ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium (CC BY 4.0), ETOPO1 (PDDL) and GLOBathy (CC0 assumed by Overture)."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "id",
+          "data_type": "VARCHAR",
+          "doc": "GERS id."
+        },
+        {
+          "name": "names.primary",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "subtype",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "class",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "surface",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('OGC:CRS84')",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Source features as published; no generalization",
+      "source_location": "s3://overturemaps-us-west-2/release/2026-12-16.0/theme=base/type=land_use/",
+      "network": {
+        "destination_host": "overturemaps-us-west-2.s3.us-west-2.amazonaws.com",
+        "sends": "HTTPS byte-range requests for GeoParquet footers and the row groups that intersect the area",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "id",
+        "scope": "Overture GERS id",
+        "stability": "intended to persist across releases; a split or merge gives new ids"
+      },
+      "keywords": [
+        "landuse",
+        "land",
+        "usage"
       ],
       "estimate_basis": "Overture publishes no per-area counts or sizes. Each pinned part carries its size and the bbox from its GeoParquet footer, so the plan names the parts that meet the area; the job reads their footers to learn which row groups to download.",
       "pinned_assets": [],
@@ -4593,6 +5024,93 @@
         "paths",
         "trails",
         "network"
+      ],
+      "estimate_basis": "Overture publishes no per-area counts or sizes. Each pinned part carries its size and the bbox from its GeoParquet footer, so the plan names the parts that meet the area; the job reads their footers to learn which row groups to download.",
+      "pinned_assets": [],
+      "feature_count": null
+    },
+    {
+      "id": "overture.water",
+      "provider_id": "overture",
+      "provider_name": "Overture Maps Foundation",
+      "product": "water",
+      "title": "Water",
+      "summary": "Water bodies, courses and points, including intermittent features.",
+      "geometry": "mixed",
+      "coverage": "global",
+      "release": {
+        "id": "2026-12-16.0",
+        "date": "2026-12-16",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Matched the pinned STAC collection, AWS assets, bounding boxes and GeoParquet footers on 2026-12-29. Preview tiles are for inspection only."
+      },
+      "licence": {
+        "status": "known",
+        "name": "ODbL-1.0",
+        "url": "https://opendatacommons.org/licenses/odbl/1-0/",
+        "attribution": "© OpenStreetMap contributors, Overture Maps Foundation, Daylight Map Distribution",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Share-alike: a database derived from it must be offered under ODbL.",
+          "Retain the applicable source credits and notices at https://docs.overturemaps.org/attribution/#base."
+        ],
+        "note": "Overture Base (ODbL). See https://docs.overturemaps.org/attribution/#base for sources, including © ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium (CC BY 4.0), ETOPO1 (PDDL) and GLOBathy (CC0 assumed by Overture)."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "id",
+          "data_type": "VARCHAR",
+          "doc": "GERS id."
+        },
+        {
+          "name": "names.primary",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "subtype",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "class",
+          "data_type": "VARCHAR",
+          "doc": null
+        },
+        {
+          "name": "is_intermittent",
+          "data_type": "BOOLEAN",
+          "doc": null
+        },
+        {
+          "name": "geometry",
+          "data_type": "GEOMETRY('OGC:CRS84')",
+          "doc": null
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "Source features as published; no generalization",
+      "source_location": "s3://overturemaps-us-west-2/release/2026-12-16.0/theme=base/type=water/",
+      "network": {
+        "destination_host": "overturemaps-us-west-2.s3.us-west-2.amazonaws.com",
+        "sends": "HTTPS byte-range requests for GeoParquet footers and the row groups that intersect the area",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "id",
+        "scope": "Overture GERS id",
+        "stability": "intended to persist across releases; a split or merge gives new ids"
+      },
+      "keywords": [
+        "water",
+        "rivers",
+        "lakes",
+        "streams",
+        "hydrology"
       ],
       "estimate_basis": "Overture publishes no per-area counts or sizes. Each pinned part carries its size and the bbox from its GeoParquet footer, so the plan names the parts that meet the area; the job reads their footers to learn which row groups to download.",
       "pinned_assets": [],

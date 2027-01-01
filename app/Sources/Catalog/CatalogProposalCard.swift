@@ -90,6 +90,14 @@ struct CatalogProposalCard: View {
                 .font(.caption).fixedSize(horizontal: false, vertical: true)
             Text(Self.licence(c)).font(.caption)
                 .foregroundStyle(c.licenceStatus == .known ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+            if c.planRequest.serviceOptions?.overture != nil {
+                Text("Release \(c.releaseId) · \(c.summary)")
+                    .font(.caption).fixedSize(horizontal: false, vertical: true)
+                if let reason = c.estimates.downloadBytes.reason {
+                    Text(reason).font(.caption2).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             if let review = c.releaseReview {
                 Label(review.message, systemImage: "clock.arrow.circlepath")
                     .font(.caption).fixedSize(horizontal: false, vertical: true)

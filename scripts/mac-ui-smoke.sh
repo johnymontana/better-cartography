@@ -14,6 +14,7 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   echo "evidence=$evidence" >> "$GITHUB_OUTPUT"
 fi
 
+cp ../testdata/overture-district.json "$root/overture-district.json"
 # Seed one public, immutable source without accessing any user cache.
 name=ne_110m_rivers_lake_centerlines.geojson
 fixture="../testdata/natural-earth-examples/$name"
@@ -119,11 +120,12 @@ for mode in ("before", "before-metal", "workbench", "drawing-board", "map-review
         sys.exit(f"Missing or invalid capture: {image.name}")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 27
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 28
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly 27 passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly 28 passed Mac smoke tests, with no failures or skips")
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
              "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-places", "catalog-connections", "catalog-terrain",
+             "overture-district", "overture-subset",
              "iceland-advice", "compose-page", "compose-layout",
              "projection-skill", "projection-paraphrase", "direct-hide-lakes", "river-style", "map-color", "color-accessibility",
              "relief-before", "relief-before-metal", "join-inspection",

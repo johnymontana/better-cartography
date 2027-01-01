@@ -79,6 +79,10 @@ pub struct OfflineOutcome {
     pub layer_id: String,
     /// Pinned by this job; empty when everything pinnable already was.
     pub pinned: Vec<PinnedAssetReport>,
+    /// Verified locally against the acquisition receipt, independent of
+    /// the availability of any original publisher files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified_subset_sha256: Option<String>,
     /// Files that were already pinned and present.
     pub already_pinned: usize,
     /// Files that cannot be pinned, and why.
@@ -104,6 +108,7 @@ pub struct OfflineSnapshot {
     provenance: Option<LayerSource>,
     snapshot: SourceSnapshot,
     wanted: Vec<Wanted>,
+    subset: Option<(carto_data::DatabaseReadCapture, String, String)>,
     already_pinned: usize,
     gaps: Vec<OfflineGap>,
     credential_ref: CredentialRef,
@@ -220,6 +225,17 @@ impl Session {
                 ),
             )
         })?;
+        let subset = if snapshot.overture.is_some() {
+            let (table, geometry, _) = self.layer_table(layer_id)?;
+            let db = self.database().ok_or(AcquisitionFailure::NoFeatures)?;
+            Some((
+                db.capture_read_snapshot()?,
+                table.to_owned(),
+                geometry.to_owned(),
+            ))
+        } else {
+            None
+        };
         let mut wanted = Vec::new();
         let mut gaps = Vec::new();
         let mut already_pinned = 0;
@@ -274,6 +290,7 @@ impl Session {
             provenance: layer.source.clone(),
             credential_ref: snapshot.credential.clone(),
             snapshot,
+            subset,
             wanted,
             already_pinned,
             gaps,
@@ -356,6 +373,7 @@ impl Session {
         let outcome = OfflineOutcome {
             job_id: job.id().clone(),
             layer_id: layer.to_string(),
+            verified_subset_sha256: snapshot.overture.as_ref().map(|s| s.local_sha256.clone()),
             pinned: reports,
             already_pinned,
             gaps,
@@ -443,6 +461,7 @@ impl OfflineSnapshot {
             layer_name,
             provenance,
             snapshot,
+            subset,
             wanted,
             already_pinned,
             gaps,
@@ -497,7 +516,28 @@ impl OfflineSnapshot {
         let client = Client {
             credential: &credential_ref,
         };
-        let result = run_stages(&mut cx, &client, &wanted, &cancel, &snapshot.dataset_id);
+        let result = (|| {
+            if let Some((db, table, geometry)) = subset
+                && let Some(receipt) = &snapshot.overture
+            {
+                enter_named(&mut cx, "verify_subset", Stage::Verify)?;
+                let control = TerrainReadControl::with_cancellation(PIN_BUDGET, cancel.clone())?;
+                let read = db.prepare_cancellable(&control, "verify-overture-subset")?;
+                let hash = super::overture::subset_checksum(
+                    read.database(),
+                    &table,
+                    &geometry,
+                    &receipt.options.fields,
+                    &cancel,
+                )?;
+                if hash != receipt.local_sha256 {
+                    return Err(AcquisitionFailure::Verify {
+                        reason: "The local Overture subset differs from its acquisition checksum. Check edits or a changed database. No publisher file was requested.".into(),
+                    }.into());
+                }
+            }
+            run_stages(&mut cx, &client, &wanted, &cancel, &snapshot.dataset_id)
+        })();
         drop(cx);
         drop(staging);
         match result {

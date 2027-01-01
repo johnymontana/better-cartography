@@ -101,6 +101,9 @@ pub struct PinnedCopy {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SourceSnapshot {
+    /// Local verification receipt for the portable working copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overture: Option<crate::OvertureSubset>,
     pub dataset_id: String,
     pub provider_id: String,
     pub release: Release,

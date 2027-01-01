@@ -163,16 +163,32 @@ fn overture_fixture_constants_match_the_manifest() {
         format!("release/{OVERTURE_RELEASE}/theme=places/type=place/part-0.parquet")
     );
     // Each product's selection is its descriptor's columns.
-    for product in ["places", "buildings", "transportation"] {
+    for product in [
+        "places",
+        "buildings",
+        "transportation",
+        "building_parts",
+        "connectors",
+        "divisions",
+        "water",
+        "land_use",
+        "addresses",
+    ] {
         let d = Catalog::bundled()
             .describe(&format!("overture.{product}"))
             .unwrap();
         let names: Vec<&str> = d.columns.iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(overture::column_names(product).unwrap(), names, "{product}");
-        let select = overture::columns_sql(product).unwrap();
+        let (select, actual) = overture::projection(d, None).unwrap();
+        assert_eq!(actual, names, "{product}");
         assert_eq!(select.matches(',').count() + 1, names.len(), "{product}");
     }
-    assert!(overture::columns_sql("land_cover").is_none());
+    assert!(
+        overture::projection(
+            Catalog::bundled().describe("overture.land_cover").unwrap(),
+            None
+        )
+        .is_err()
+    );
 }
 
 /// The acceptance of #340 on loopback: Places for the map's view adds as
@@ -666,6 +682,105 @@ fn overture_size_cap_refuses_before_download() {
 }
 
 #[test]
+fn overture_district_charges_retry_body_once_before_resending_a_range() {
+    let required = footer_bytes(PART0) + 12 + manifest_groups(PART0)[0]["bytes"].as_u64().unwrap();
+    for (journal, extra) in [(false, 0), (false, 1), (true, 1)] {
+        let server = FaultServer::start();
+        let (mut s, dir) = session(&server);
+        if journal {
+            s.set_job_journal_directory(Some(dir.path().join("jobs")));
+        }
+        let ok = Fault::Ok(Resource::new(
+            fixtures::read(PART0),
+            ETAG0,
+            "application/vnd.apache.parquet",
+        ));
+        // Trailer, signature and footer succeed. The row group would fit
+        // exactly, except for one response byte on the retryable failure.
+        let busy = Fault::Status {
+            code: 429,
+            body: vec![1],
+            headers: vec![("Retry-After".into(), "0".into())],
+        };
+        server.script(
+            &route(0),
+            vec![ok.clone(), ok.clone(), ok.clone(), busy, ok],
+        );
+        let before = s.project_json().unwrap();
+        let plan = plan_for(&s, VIEW);
+        let options = AcquisitionOptions {
+            limits: AcquisitionLimits {
+                max_download_bytes: required + extra,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let result = s.run_acquisition(plan.clone(), JobRequest::default(), options);
+        let log = server.requests_for(&route(0));
+        if extra == 0 {
+            assert!(matches!(
+                result,
+                Err(SessionError::Acquisition(AcquisitionFailure::SizeCap { bytes, cap }))
+                    if bytes == required + 1 && cap == required
+            ));
+            assert_eq!(log.len(), 5, "retry must not be dispatched");
+            assert_eq!(s.project_json().unwrap(), before);
+        } else {
+            result.unwrap();
+            assert_eq!(log.len(), 6);
+            assert_eq!(range(&log[4]), range(&log[5]));
+            if journal {
+                let attempt = s
+                    .catalog_transfer_status(&plan.plan_id)
+                    .unwrap()
+                    .attempt
+                    .unwrap();
+                assert_eq!(attempt.usage.requests, 6);
+                assert_eq!(attempt.usage.observed_body_bytes, required + 1);
+                assert_eq!(attempt.usage.reserved_body_bytes, required + 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn overture_district_rejects_ignored_range_before_accepting_its_body() {
+    let server = FaultServer::start();
+    let (mut s, dir) = session(&server);
+    s.set_job_journal_directory(Some(dir.path().join("jobs")));
+    let plan = plan_for(&s, VIEW);
+    // HEAD peeks at the trailer GET. Ignore Range on the four-byte signature.
+    let trailer = Fault::Ok(Resource::new(
+        fixtures::read(PART0),
+        ETAG0,
+        "application/vnd.apache.parquet",
+    ));
+    let ignored = Fault::Status {
+        code: 200,
+        body: b"PAR1".to_vec(),
+        headers: vec![],
+    };
+    server.script(&route(0), vec![trailer, ignored]);
+    let before = s.project_json().unwrap();
+    let result = s.run_acquisition(plan.clone(), JobRequest::default(), Default::default());
+    assert!(matches!(
+        result,
+        Err(SessionError::Acquisition(AcquisitionFailure::Transport {
+            status: Some(200),
+            ..
+        }))
+    ));
+    let attempt = s
+        .catalog_transfer_status(&plan.plan_id)
+        .unwrap()
+        .attempt
+        .unwrap();
+    assert_eq!(attempt.usage.requests, 3);
+    assert_eq!(attempt.usage.observed_body_bytes, 8);
+    assert_eq!(s.project_json().unwrap(), before);
+}
+
+#[test]
 fn overture_requires_strong_pinned_validators_for_probes_and_ranges() {
     let server = FaultServer::start();
     let (mut s, _dir) = session(&server);
@@ -1044,4 +1159,317 @@ fn smoke_dataset(dataset: &str) {
         ))
         .unwrap();
     assert!(missing.is_empty());
+}
+
+fn district_setup(server: &FaultServer) -> (Session, tempfile::TempDir, PlanRequest) {
+    use base64::Engine as _;
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../testdata/overture-district.json"
+    ))
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Session::new("District");
+    s.set_crs("EPSG:4326").unwrap();
+    let local = dir.path().join("district.geojson");
+    std::fs::write(&local, fixture["district"].to_string()).unwrap();
+    s.import_vector(&local, None).unwrap();
+    let id = s.list_layers()[0].id.clone();
+    let base = format!("{}/district-v1", server.base_url());
+    s.set_catalog_overture_base_url(Some(&base)).unwrap();
+    for (name, encoded) in fixture["parts"].as_object().unwrap() {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded.as_str().unwrap())
+            .unwrap();
+        let etag = format!("\"{}\"", &super::checkpoint::digest(&bytes)[..16]);
+        std::fs::write(dir.path().join(format!("{name}.parquet")), &bytes).unwrap();
+        server.set_resource(
+            &format!("/district-v1/{name}.parquet"),
+            Resource::new(bytes, &etag, "application/vnd.apache.parquet"),
+        );
+    }
+    let mut r: PlanRequest = serde_json::from_value(fixture["request"].clone()).unwrap();
+    r.area = AreaKind::SelectedPolygon {
+        feature: carto_catalog::FeatureBinding {
+            layer_id: id,
+            feature_id: 0,
+            layer_revision: None,
+        },
+    };
+    (s, dir, r)
+}
+
+#[test]
+fn overture_district_proposal_uses_the_selected_polygon_and_never_starts_add() {
+    let server = FaultServer::start();
+    let (s, _dir, r) = district_setup(&server);
+    let before = s.job_list().len();
+    let propose = |area, filters| {
+        s.catalog_propose(carto_catalog::ProposalRequest {
+            text: "Get building outlines for this district".into(),
+            area,
+            dataset_ids: Vec::new(),
+            filters,
+        })
+    };
+    assert!(propose(AreaKind::MapExtent, Default::default()).is_err());
+    let excluded = carto_catalog::SearchFilters {
+        dataset_ids: vec!["overture.places".into()],
+        ..Default::default()
+    };
+    assert!(propose(r.area.clone(), excluded).is_err());
+    let proposal = propose(r.area, Default::default()).unwrap();
+    assert!(proposal.area.footprint.is_some());
+    assert_eq!(proposal.candidates.len(), 1);
+    let c = &proposal.candidates[0];
+    let p = s.catalog_plan(c.plan_request.clone()).unwrap();
+    assert_eq!(c.dataset_id, "overture.buildings");
+    assert_eq!(c.plan_id, p.plan_id);
+    assert_eq!(p.overture_options().unwrap().fields, ["id", "geometry"]);
+    assert!(p.overture_options().unwrap().split);
+    assert!(c.summary.contains("256 MiB") && c.summary.contains("unknown"));
+    assert_eq!(c.release_id, OVERTURE_RELEASE);
+    assert!(server.requests().is_empty());
+    assert_eq!(s.job_list().len(), before);
+}
+
+#[test]
+fn overture_district_all_reviewed_types_use_their_own_credit_and_schema() {
+    let server = FaultServer::start();
+    let (mut s, _dir, mut r) = district_setup(&server);
+    r.service_options = None;
+    for product in [
+        "addresses",
+        "buildings",
+        "building_parts",
+        "connectors",
+        "divisions",
+        "water",
+        "land_use",
+        "places",
+        "transportation",
+    ] {
+        r.dataset_id = format!("overture.{product}");
+        let plan = s.catalog_plan(r.clone()).unwrap();
+        let d = Catalog::bundled().describe(&r.dataset_id).unwrap();
+        let added = s
+            .run_acquisition(plan, JobRequest::default(), Default::default())
+            .unwrap_or_else(|e| panic!("{product}: {e}"))
+            .into_new()
+            .unwrap();
+        assert_eq!(added.snapshot.attribution, d.licence.attribution);
+        assert_eq!(added.snapshot.licence, d.licence);
+        let subset = added.snapshot.overture.unwrap();
+        assert_eq!(subset.local_sha256.len(), 64);
+        assert_eq!(
+            subset.options.fields,
+            d.columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            added.snapshot.delivered_count,
+            Some(
+                if matches!(
+                    product,
+                    "addresses" | "connectors" | "places" | "transportation"
+                ) {
+                    1
+                } else {
+                    3
+                }
+            )
+        );
+    }
+}
+
+#[test]
+fn overture_district_stops_before_overrun_and_resumes_the_narrow_projection() {
+    let server = FaultServer::start();
+    let (mut s, dir, mut r) = district_setup(&server);
+    let path = dir.path().join("District.bcarto");
+    s.save_package(&path).unwrap();
+    s.set_job_journal_directory(Some(dir.path().join("jobs")));
+    let options = || AcquisitionOptions {
+        limits: AcquisitionLimits {
+            // 14,500 bytes of required metadata. With all optional fields
+            // selected the two parts require 18,122 bytes. With height only
+            // they need 17,419. Count actual ranges independently below.
+            max_download_bytes: 17_500,
+            chunk_bytes: 1024,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut wide = r.clone();
+    wide.service_options = None;
+    let before = s.project_json().unwrap();
+    let full = s.catalog_plan(wide).unwrap();
+    let failure = s.run_acquisition(full, JobRequest::default(), options());
+    assert!(matches!(
+        failure,
+        Err(SessionError::Acquisition(
+            AcquisitionFailure::SizeCap { .. }
+        ))
+    ));
+    assert_eq!(s.project_json().unwrap(), before);
+    let bytes = |requests: &[carto_testkit::catalog::server::LoggedRequest]| {
+        requests
+            .iter()
+            .filter_map(range)
+            .map(|(lo, hi)| hi - lo + 1)
+            .sum::<u64>()
+    };
+    let first = server.requests();
+    assert_eq!(bytes(&first), 14_500);
+
+    r.area_rule = carto_catalog::AreaRule::Clip;
+    let plan = s.catalog_plan(r).unwrap();
+    assert_eq!(server.requests().len(), first.len());
+    let registry = s.jobs();
+    let job = Arc::new(OnceLock::<String>::new());
+    let hook = job.clone();
+    let mut interrupted = options();
+    interrupted.stage_hook = Some(Arc::new(move |stage| {
+        if stage == Stage::Verify {
+            registry.cancel(hook.get().unwrap()).unwrap();
+        }
+    }));
+    let snapshot = s
+        .begin_acquisition(plan.clone(), JobRequest::default(), interrupted)
+        .unwrap()
+        .into_new()
+        .unwrap();
+    job.set(snapshot.job_id().to_string()).unwrap();
+    assert!(matches!(snapshot.prepare(), Err(SessionError::Cancelled)));
+    assert_eq!(s.project_json().unwrap(), before);
+    let added = s
+        .resume_acquisition(plan.clone(), job.get().unwrap(), options())
+        .unwrap();
+    let usage = s
+        .catalog_transfer_status(&plan.plan_id)
+        .unwrap()
+        .attempt
+        .unwrap()
+        .usage;
+    let log = server.requests();
+    let requests = &log[first.len()..];
+    assert_eq!(usage.requests, requests.len() as u64);
+    assert_eq!(usage.observed_body_bytes, bytes(requests));
+    assert_eq!(usage.observed_body_bytes, 17_419);
+    assert_eq!(usage.reused_bytes, 17_419);
+    assert!(usage.metadata_bytes >= 14_500);
+    assert_eq!(added.snapshot.delivered_count, Some(3));
+    assert!(added.duplicate_ids.is_empty());
+    assert!(
+        added
+            .snapshot
+            .resolved_assets
+            .iter()
+            .all(|a| a.sha256.is_none() && a.published_checksum.is_none())
+    );
+    let subset = added.snapshot.overture.as_ref().unwrap();
+    assert_eq!(subset.options.fields, ["id", "height", "geometry"]);
+    let table = carto_data::quote_ident(s.layer_table(&added.layer.id).unwrap().0);
+    let db = s.database().unwrap();
+    let actual = db
+        .query_json(&format!(
+            "SELECT id,height,round(ST_Area(geometry),10) AS area FROM {table} ORDER BY id"
+        ))
+        .unwrap();
+    // Full scan of the original local files, no range or row group pruning.
+    let scan = carto_data::quote_literal(dir.path().join("*.parquet").to_str().unwrap());
+    let poly = carto_data::quote_literal(&plan.area.footprint.as_ref().unwrap().wkt);
+    let sql = format!(
+        "SELECT to_json(v) FROM (SELECT DISTINCT id,height,round(ST_Area(ST_Intersection(geometry::GEOMETRY,ST_GeomFromText({poly}))),10) AS area FROM read_parquet({scan},filename=true) WHERE (filename LIKE '%west.parquet' OR filename LIKE '%east.parquet') AND ST_Intersects(geometry::GEOMETRY,ST_GeomFromText({poly})) ORDER BY id) v"
+    );
+    let expected = db
+        .conn()
+        .prepare(&sql)
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(actual.len(), 3);
+    assert!(actual[0].contains("crossing") && actual[0].contains("12"));
+    s.save_package(&path).unwrap();
+    drop(s);
+    let mut reopened = Session::open_package(&path).unwrap();
+    let offline = |s: &mut Session| {
+        s.run_offline_preparation(&added.layer.id, JobRequest::default(), Default::default())
+    };
+    let verified = offline(&mut reopened).unwrap().into_new().unwrap();
+    assert_eq!(
+        verified.verified_subset_sha256.as_deref(),
+        Some(subset.local_sha256.as_str())
+    );
+    reopened
+        .database()
+        .unwrap()
+        .conn()
+        .execute_batch(&format!("UPDATE {table} SET height=99 WHERE id='left'"))
+        .unwrap();
+    assert!(offline(&mut reopened).is_err());
+    assert_eq!(server.requests().len(), log.len());
+}
+
+#[test]
+fn overture_district_refresh_shows_missing_ids_and_dropped_fields_before_apply() {
+    let server = FaultServer::start();
+    let (mut s, _dir, r) = district_setup(&server);
+    let plan = s.catalog_plan(r).unwrap();
+    let original = s
+        .run_acquisition(plan, JobRequest::default(), Default::default())
+        .unwrap()
+        .into_new()
+        .unwrap();
+    let id = &original.layer.id;
+    let before = s.project_json().unwrap();
+
+    // An explicitly different test edition omits the east part and height,
+    // and still offers unrequested fields that must stay unselected.
+    let mut next = s.catalog().describe("overture.buildings").unwrap().clone();
+    next.release.id = "synthetic-v2".into();
+    next.columns.retain(|c| c.name != "height");
+    next.set_part_index(vec![next.part_index[0].clone()]);
+    let bundle = carto_catalog::DescriptorBundle {
+        schema_version: carto_catalog::BUNDLE_SCHEMA_VERSION,
+        cached_on: "2026-12-28".into(),
+        descriptors: vec![next],
+    };
+    s.set_acquisition_catalog(Arc::new(Catalog::from_bundle(bundle).unwrap()));
+    let preview = s
+        .run_refresh_preview(id, JobRequest::default(), Default::default())
+        .unwrap()
+        .into_new()
+        .unwrap();
+    assert!(!preview.same_release);
+    assert_eq!(preview.removed, ["right"]);
+    assert!(
+        preview
+            .schema
+            .mapping
+            .iter()
+            .any(|item| item.from == "height" && item.kind == "dropped")
+    );
+    assert!(preview.schema.added.is_empty());
+    assert_eq!(s.project_json().unwrap(), before);
+    let outcome = s
+        .apply_refresh(RefreshApplyRequest {
+            refresh_id: preview.refresh_id,
+            edits: EditPolicy::TakeTheirs,
+            mapping: None,
+        })
+        .unwrap();
+    let receipt = outcome.snapshot.overture.unwrap();
+    assert_eq!(receipt.options.fields, ["id", "geometry"]);
+    assert!(receipt.options.split);
+    assert_ne!(
+        receipt.local_sha256,
+        original.snapshot.overture.unwrap().local_sha256
+    );
+    s.undo().unwrap();
+    assert_eq!(
+        s.layer_source(id).unwrap().unwrap().snapshot.release.id,
+        OVERTURE_RELEASE
+    );
 }

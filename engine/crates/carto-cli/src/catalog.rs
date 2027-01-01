@@ -583,6 +583,12 @@ pub(crate) enum StacAction {
 /// and `catalog add`.
 #[derive(clap::Args, Debug, Clone, Default)]
 pub(crate) struct StacArgs {
+    /// Comma-separated Overture columns. The id and geometry are always kept.
+    #[arg(long, value_delimiter = ',')]
+    overture_fields: Vec<String>,
+    /// Split the selected row groups into bounded local batches.
+    #[arg(long, requires = "overture_fields")]
+    split_row_groups: bool,
     /// Item ids to mosaic, in order (`carto catalog stac search` lists
     /// them); without, the job searches with the filters below.
     #[arg(long, value_delimiter = ',')]
@@ -630,6 +636,18 @@ impl StacArgs {
             || self.max_scenes.is_some()
             || self.stretch.is_some()
             || !self.stretch_range.is_empty();
+        if !self.overture_fields.is_empty() {
+            if given {
+                bail!("Overture fields cannot be combined with STAC imagery options");
+            }
+            return Ok(Some(carto_session::ServiceOptions {
+                imagery: None,
+                overture: Some(carto_session::OvertureOptions {
+                    fields: self.overture_fields.clone(),
+                    split: self.split_row_groups,
+                }),
+            }));
+        }
         if !given {
             return Ok(None);
         }
@@ -649,6 +667,7 @@ impl StacArgs {
             (_, None) => carto_session::DisplayStretch::default(),
         };
         Ok(Some(carto_session::ServiceOptions {
+            overture: None,
             imagery: Some(carto_session::ImageryRequest {
                 scenes: self.scenes.clone(),
                 priority: match self.priority {
@@ -1324,6 +1343,9 @@ pub(crate) fn add(
     };
     if plan.is_some() && choice.given() {
         bail!("--bounds, --line, --feature, --distance and --area-rule are not read with --plan");
+    }
+    if plan.is_some() && !stac.overture_fields.is_empty() {
+        bail!("Select Overture fields and partitioning when creating the plan");
     }
     if plan.is_some() && (stac.service_options()?.is_some() || imagery.request().is_some()) {
         bail!(
@@ -2125,6 +2147,9 @@ fn prepare_offline_lines(o: &carto_session::OfflineOutcome) -> Vec<String> {
             .iter()
             .map(|p| format!("pinned {} {} bytes", p.path, p.bytes)),
     );
+    if let Some(hash) = &o.verified_subset_sha256 {
+        out.push(format!("local subset verified SHA-256 {hash}"));
+    }
     out.push(format!("already pinned {}", o.already_pinned));
     out.extend(o.gaps.iter().map(gap_line));
     out.push(format!(
@@ -2259,6 +2284,13 @@ fn refresh_lines(p: &carto_session::RefreshPreview) -> Vec<String> {
             c.unkeyed_live, c.unkeyed_candidate
         ),
     ];
+    if p.provider_id == "overture" && !p.same_release {
+        out.extend(
+            p.removed
+                .iter()
+                .map(|id| format!("missing in new area or retired {id}")),
+        );
+    }
     for m in &p.schema.mapping {
         match (m.kind.as_str(), &m.to) {
             ("same", _) => {}
@@ -2801,6 +2833,13 @@ pub(crate) fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
     if p.area_rule == carto_session::AreaRule::Clip {
         out.push("area_rule clip (features cut to the area)".into());
     }
+    if let Some(options) = p.overture_options() {
+        out.push(format!(
+            "fields {} (split row groups: {})",
+            options.fields.join(","),
+            options.split
+        ));
+    }
     // A STAC composite's scenes, filters and stretch (#347).
     if let Some(imagery) = p.service_options.as_ref().and_then(|o| o.imagery.as_ref()) {
         if imagery.scenes.is_empty() {
@@ -3052,6 +3091,56 @@ mod tests {
             Command::Catalog { action } => action,
             _ => panic!("expected carto catalog"),
         }
+    }
+
+    #[test]
+    fn saved_plan_rejects_overture_overrides_before_opening_a_document() {
+        for mode in [None, Some("--resume"), Some("--restart")] {
+            let mut args = vec!["add", "map.bcarto", "--plan", "plan.json"];
+            if let Some(flag) = mode {
+                args.extend([flag, "job"]);
+            }
+            args.extend(["--overture-fields", "height", "--split-row-groups"]);
+            let error = lines(action(&args), |_| unreachable!()).unwrap_err();
+            assert!(
+                error.to_string().contains("Select Overture fields"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn overture_district_cli_matches_the_projected_plan_and_refuses_unknown_columns() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../testdata/overture-district.json"))
+                .unwrap();
+        let mut s = Session::new("Catalog");
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("district.bcarto");
+        s.save_package(&package).unwrap();
+        let direct = s
+            .catalog_plan(serde_json::from_value(fixture["request"].clone()).unwrap())
+            .unwrap();
+        let plan = |fields| {
+            action(&[
+                "plan",
+                package.to_str().unwrap(),
+                "overture.buildings",
+                "--area",
+                "typed-bounds",
+                "--bounds",
+                "13.39,52.51,13.40,52.52",
+                "--overture-fields",
+                fields,
+                "--split-row-groups",
+                "--json",
+            ])
+        };
+        let actual = lines(plan("height"), |p| crate::open_cli_session_in(p, None)).unwrap();
+        assert_eq!(actual, [serde_json::to_string(&direct).unwrap()]);
+        let bad = fixture["invalid_field"].as_str().unwrap();
+        let err = lines(plan(bad), |p| crate::open_cli_session_in(p, None)).unwrap_err();
+        assert!(!err.to_string().contains(bad));
     }
 
     #[test]

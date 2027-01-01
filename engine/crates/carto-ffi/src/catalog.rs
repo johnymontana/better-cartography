@@ -286,6 +286,17 @@ impl Engine {
         self.spawn_catalog_transfer(snapshot)
     }
 
+    /// Explicit QA fixture, restricted to this process's loopback
+    /// interface. The host supplies only the ephemeral server port.
+    pub fn set_catalog_overture_fixture_port(&self, port: u16) -> Result<(), EngineError> {
+        self.with(|s| {
+            if port == 0 {
+                return Err(SessionError::Other("Missing loopback fixture port.".into()));
+            }
+            s.set_catalog_overture_base_url(Some(&format!("http://127.0.0.1:{port}/district-v1")))
+        })
+    }
+
     /// Debug QA only: add the loopback fixture provider served from `url`
     /// (`http://127.0.0.1:PORT`) to this engine's catalog, or remove it
     /// (`None`). Kept when another document is opened.
@@ -797,6 +808,28 @@ mod tests {
                 .catalog_registry_status("unknown.product".into())
                 .is_err()
         );
+    }
+
+    #[test]
+    fn overture_district_ffi_matches_the_projected_plan_and_refuses_unknown_columns() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../testdata/overture-district.json"))
+                .unwrap();
+        let e = Engine::new();
+        let mut request = fixture["request"].clone();
+        let plan = e.catalog_plan(request.to_string()).unwrap();
+        let direct = e
+            .with(|s| s.catalog_plan(serde_json::from_value(request.clone()).unwrap()))
+            .unwrap();
+        assert_eq!(serde_json::to_string(&direct).unwrap(), plan);
+        assert_eq!(
+            direct.overture_options().unwrap().fields,
+            ["id", "height", "geometry"]
+        );
+        request["service_options"]["overture"]["fields"] = json!([fixture["invalid_field"]]);
+        let err = e.catalog_plan(request.to_string()).unwrap_err().to_string();
+        assert!(!err.contains("not-a-field"));
+        assert!(e.set_catalog_overture_fixture_port(0).is_err());
     }
 
     #[test]

@@ -60,6 +60,7 @@ fn record_licence(s: &mut Session, id: &str, permits_storage: bool) {
 
 fn imagery(request: ImageryRequest) -> Option<ServiceOptions> {
     Some(ServiceOptions {
+        overture: None,
         imagery: Some(request),
     })
 }

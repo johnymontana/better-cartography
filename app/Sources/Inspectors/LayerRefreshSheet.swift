@@ -95,7 +95,19 @@ struct LayerRefreshSheet: View {
             StudioSourceRow("Label edits", "\(impact.retainedLabels) retained · \(impact.lostLabels.count) lost")
             StudioSourceRow("Feature edits", "\(impact.retained) retained · \(impact.orphaned) orphaned · \(impact.held) ambiguous · \(impact.geometryChanged) changed paths · \(impact.previouslyHeld) previously held")
             Text(LayerRefreshText.samples(p)).font(.caption).foregroundStyle(.secondary)
-            if !p.removed.isEmpty { StudioSourceRow("Removed keys", p.removed.joined(separator: ", ")) }
+            if !p.removed.isEmpty {
+                if p.providerId == "overture", !p.sameRelease {
+                    StudioHeading(p.datasetId == "overture.addresses" ? "Missing address IDs" : "Missing GERS IDs")
+                    Text("Absent from this area in the new release. These features may have moved or been retired.")
+                    DisclosureGroup("Review missing IDs (\(p.removed.count) of \(p.counts.removed))") {
+                        LazyVStack(alignment: .leading) {
+                            ForEach(p.removed, id: \.self) { Text($0).textSelection(.enabled) }
+                        }
+                    }
+                } else {
+                    StudioSourceRow("Removed keys", p.removed.joined(separator: ", "))
+                }
+            }
             if !p.added.isEmpty { StudioSourceRow("Added keys", p.added.joined(separator: ", ")) }
             if !p.ambiguous.isEmpty { StudioSourceRow("Ambiguous keys", p.ambiguous.joined(separator: ", ")) }
             Text(LayerRefreshText.editsNote(p)).foregroundStyle(.secondary)

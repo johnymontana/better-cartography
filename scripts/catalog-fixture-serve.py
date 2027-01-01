@@ -22,6 +22,8 @@ Usage (from the repository root):
     python3 scripts/catalog-fixture-serve.py [--port 8765] [--rate 100] [--require-key TOKEN]
 """
 import argparse
+import base64
+import json
 import hashlib
 import hmac
 import http.server
@@ -103,6 +105,10 @@ def handler(rate: int, key):
                     self.end_headers()
                     return None
                 route = "/" + route[len(KEYED):]
+            district = re.fullmatch(r"/district-v1/(west|east|points|lines)\.parquet", route)
+            if district:
+                data = json.loads((PACK.parent / "overture-district.json").read_text())
+                return base64.b64decode(data["parts"][district.group(1)], validate=True)
             overture = OVERTURE.fullmatch(route)
             if overture:
                 route = "/vector/overture/" + overture.group(1)
@@ -119,7 +125,8 @@ def handler(rate: int, key):
                 self.send_error(412)
                 return False
             self.send_response(status)
-            self.send_header("Content-Type", "application/geo+json")
+            mime = "application/vnd.apache.parquet" if self.path.endswith(".parquet") else "application/geo+json"
+            self.send_header("Content-Type", mime)
             self.send_header("ETag", etag)
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Length", str(end - start))
@@ -148,7 +155,9 @@ def handler(rate: int, key):
             status, start, end = self.span(body)
             if not self.headers_for(body, status, start, end):
                 return
-            step = 262144 if self.survey else max(1, rate // 10)
+            # Throttle the transfer Stop fixture independently of the larger replays.
+            replay = self.survey or self.path.startswith("/district-v1/")
+            step = 262144 if replay else max(1, rate // 10)
             try:
                 for offset in range(start, end, step):
                     self.wfile.write(body[offset:min(offset + step, end)])

@@ -43,7 +43,8 @@ struct CatalogQueryInterpretationTests {
                areaTitle: "Map extent", release: nil, unresolved: true),
         Phrase(text: "rivers and lakes in the current view",
                modelJSON: #"{"dataTerms":["hydrography"],"categories":["rivers","lakes"],"area":"current_view","placeName":null,"corridorM":null,"release":null}"#,
-               collection: .naturalEarth, categoryWords: "rivers lakes", areaTitle: "Current view", release: nil, unresolved: false),
+               collection: .naturalEarth, keywordCollection: .suggested, categoryWords: "rivers lakes",
+               areaTitle: "Current view", release: nil, unresolved: false),
         Phrase(text: "elevation for this map",
                modelJSON: #"{"dataTerms":["elevation"],"categories":[],"area":"map_extent","placeName":null,"corridorM":null,"release":null}"#,
                collection: .elevation, categoryWords: "", areaTitle: "Map extent", release: nil, unresolved: false),
@@ -253,6 +254,9 @@ struct CatalogQueryInterpretationTests {
         let client = RecordingCatalogClient()
         let (model, document) = model(client)
         defer { document.close() }
+        // Other providers also match both words. Keep the collection fixed to test category removal.
+        model.chooseCollection(.naturalEarth)
+        await model.settle()
         model.submitQuery("rivers and lakes in the current view")
         await model.settleInterpretation()
         #expect(model.collection == .naturalEarth && model.categoryWords == "rivers lakes")
@@ -414,6 +418,9 @@ struct CatalogQueryInterpretationTests {
     @Test func composerRouteMatchesFindAndAddData() {
         let table: [(String, String?)] = [
             ("Find rivers", "rivers"),
+            ("Find Overture Buildings", "Overture Buildings"),
+            ("Find my saved Overture Buildings dataset", nil),
+            ("Get building outlines for this district", nil),
             ("Find my saved station collection", nil),
             ("Find my saved 1m DEM", nil),
             ("Find my paused 1 m survey", nil),

@@ -78,6 +78,11 @@ Run this separately from other Xcode builds in the same worktree.
 - In **Catalog → Elevation**, add GEBCO 2026 with source types for the bundled Solent coast.
   Check the 1,152 category assignments and credit, capture `catalog-gebco.png`, then require
   identical native GeoTIFF exports and source evidence before and after reopening offline.
+- Select the synthetic Berlin district, choose Buildings and keep height with split
+  batches. Review the plan in `overture-district.png`, reject an unlisted field, then
+  run Add against two local GeoParquet parts. Expect three clipped features, 17,419
+  downloaded bytes and a matching local subset checksum. Capture the resulting
+  map in `overture-subset.png`.
 - Start a transfer from the local Catalog fixture. Stop after the first verified range,
   close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
   Resume the exact job, verify range reuse and measured storage, then prepare the layer

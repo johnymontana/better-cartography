@@ -242,7 +242,7 @@ struct Ranked<'a> {
     // One bit per query term in each field. No descriptor clones while ranking.
     fields: [u64; FIELDS.len()],
     matched: u64,
-    rank: (bool, u32, bool, u32, bool, bool),
+    rank: (bool, u32, bool, u32, bool, bool, bool),
 }
 
 impl Ranked<'_> {
@@ -347,6 +347,11 @@ impl Catalog {
                 fields.iter().filter(|&&mask| mask != 0).count() as u32,
                 fields[0] != 0,
                 words.len() > 1 && matched & 1 != 0 && fields[0] != 0,
+                // A complete title ("Buildings") beats a tied partial one ("Building parts").
+                fields[0] != 0
+                    && words
+                        .iter()
+                        .any(|word| descriptor.title.eq_ignore_ascii_case(word)),
             );
             rows.push(Ranked {
                 descriptor,
@@ -390,7 +395,7 @@ impl Catalog {
     }
 
     /// Sort by exact native resolution, distinct matched terms, imagery
-    /// support, field count, title and stable dataset ID. The full filtered
+    /// support, field count, title, exact title and stable dataset ID. The full filtered
     /// result determines both counts and interpretation, independent of page.
     pub fn search(
         &self,

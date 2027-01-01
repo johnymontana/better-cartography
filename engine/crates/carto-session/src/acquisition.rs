@@ -1730,7 +1730,31 @@ fn write_working_copy(
         }
         .into());
     }
+    let overture = if plan.provider_id == carto_catalog::OVERTURE_PROVIDER_ID {
+        let (table, geometry) = prepared.table().ok_or(AcquisitionFailure::NoFeatures)?;
+        let options =
+            plan.overture_options()
+                .cloned()
+                .unwrap_or_else(|| carto_catalog::OvertureOptions {
+                    fields: descriptor.columns.iter().map(|c| c.name.clone()).collect(),
+                    split: false,
+                });
+        let local_sha256 = overture::subset_checksum(
+            prepared.candidate(),
+            table,
+            geometry,
+            &options.fields,
+            cx.cancel,
+        )?;
+        Some(carto_catalog::OvertureSubset {
+            options,
+            local_sha256,
+        })
+    } else {
+        None
+    };
     let snapshot = SourceSnapshot {
+        overture,
         lookout: delivered.lookout,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),

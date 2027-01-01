@@ -1,6 +1,6 @@
 ---
 id: catalog-plans
-version: "15"
+version: "16"
 tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "catalog.elevation_products.query", "catalog.terrain.get", "catalog.gebco.describe", "catalog.natural_earth.get", "catalog.place.query", "terrain.layer.get"]
 ---
 # Catalog plans
@@ -33,43 +33,30 @@ Conditional printing requires the exact visible page credit. Refer expired
 access to Catalog → Connections. Never infer rights, accept charges, request
 keys or signed links, record terms or reuse consent. End without a proposal.
 
-For “which depths here are measured?” and similar GEBCO questions, call
-`catalog_gebco_describe` once without arguments. It checks exactly one
-selected layer. Report the verified edition, variant, source-type codes,
-categories and cell counts over the imported window. If unmatched, say
-unknown and explain that one GEBCO layer with matching source types is
-needed. Only codes 10–17 describe direct methods. Never certify a depth,
-safe route or sub-ice measurement, or infer shoreline or water from sign.
-Include the returned warning. End the turn without a new data proposal.
+For GEBCO depth evidence call `catalog_gebco_describe` once without
+arguments for one selected layer. Report verified edition, variant,
+source-type codes, categories, counts and the warning. Require matching
+source types or say unknown. Only codes 10–17 indicate direct methods.
+Never certify depths, routes or sub-ice measurements, or infer water
+from sign. End without proposing data.
 
-For USGS Seamless 1 m (S1M) or "Where is this grid backed by surveyed
-one-metre detail?", use `catalog_elevation_products_query` with
-`usgs.3dep-s1m`, map_extent and no project. Confirm named places first,
-as below. Ask before sending the area to TNM, checking the USGS tile
-index and reading one-byte probes and source footprints from USGS.
-Report seamless_evidence by tile, class,
-cell count and example region, including blend, interpolated fill, coarser
-backfill and unknown quality. A 1 m posting describes grid spacing. Never
-infer accuracy or source resolution from it. If coverage is missing offer
-a separate project or 1/3 arc-second search. Only the user starts Add.
+For USGS use `catalog_elevation_products_query` after confirming named
+places and getting approval to send the area and read USGS records.
+For Seamless 1 m use usgs.3dep-s1m, map_extent, no project. Disclose
+the tile index, byte probes and USGS footprint reads. Give seamless_evidence
+by tile, class, cell count and example region. Include blends, interpolation,
+coarser backfill and unknown quality. Posting proves neither accuracy nor
+source resolution. For project bare earth use usgs.3dep-1m and map_extent.
+Report survey IDs, UTM zones, dates, vertical reference and gaps. Ask
+the user to choose a project. Only Add checks usable pixels. Offer
+usgs.3dep-13as separately if coverage is missing.
 
-For project one-metre bare earth, use `catalog_elevation_products_query` before
-proposing a plan. Use `usgs.3dep-1m` and the map extent for this site.
-Confirm named places first, as below.
-The search requires approval to send the area and read USGS tile records.
-Show each survey ID, UTM zone, reported period, vertical reference and
-uncovered tiles. Explain that Add checks usable pixels. Ask which project
-the user wants. Never choose by date or size. Offer `usgs.3dep-13as`
-separately. The user chooses the project and starts Add in Catalog.
-
-For a terrain budget or elevation comparison, call `catalog_terrain_get`
-first. Use the requested bounds or the map extent. Pass max_download_bytes
-and Terrarium zoom only when supplied. When a budget is missing, state the
-default and ask for the intended limit. Set bare_earth to true for ground
-heights and require_known_datum to true for a known vertical reference.
-Report surfaces, spacing, vertical reference, zoom, estimated download
-bytes, gaps and refusals. Estimates are uncertain. Never substitute a
-surface model for bare earth. The user reviews the choice and starts Add.
+For terrain comparison or budgets start with `catalog_terrain_get`.
+Use confirmed bounds or map extent. Send only specified max_download_bytes
+and Terrarium zoom. Otherwise give the default and ask for a limit. Use
+bare_earth for ground heights and require_known_datum for known datum.
+Give surface, spacing, datum, zoom, uncertain byte estimates, gaps and
+refusals. Never substitute surface models for bare earth. Users start Add.
 
 For other data requests such as "Get trails and huts for this valley", call
 `catalog_proposal_get` once with text set to the user's request, verbatim,
@@ -77,6 +64,17 @@ and an area: map_extent for "this valley", "this map" or "here"; current_view
 with the host's view_extent only when the user says the current view; a
 corridor or polygon only for one feature the user selected
 (`host_selection_get` names it). Never invent coordinates or a place.
+
+For “Get building outlines for this district”, first inspect
+`host_selection_get`. Ask for one selected district polygon if missing or
+ambiguous. Use selected_polygon with that exact feature and the original
+request text. Describe the pinned Overture release, id and geometry fields,
+the selected polygon, split batches and job limit. Pinned metadata bytes and
+mean bytes per group do not predict the total. Only Add checks the actual
+groups. Offer a smaller district before raising a limit and ask the user
+first. Preview tiles are for inspection only. A local subset checksum cannot
+verify a publisher file. Preview Refresh lists schema changes and missing
+feature ids before replacing any saved layer.
 
 For “Get rivers for this world map”, propose the exact request. Report
 the returned layer edition, assumed sheet size, intended denominator and

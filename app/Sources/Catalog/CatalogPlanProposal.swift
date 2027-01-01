@@ -213,6 +213,7 @@ final class CatalogPlanProposal {
             catalog.select(nil)
             catalog.resetImagery()
             catalog.select(first.datasetId)
+            catalog.setOverture(first.planRequest.serviceOptions?.overture)
         }
     }
 }
