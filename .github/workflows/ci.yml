@@ -89,9 +89,11 @@ jobs:
       deferred: ${{ steps.window.outputs.deferred }}
     steps:
       - uses: actions/checkout@v6
-      # The five copies of the minimum macOS agree (#175).
+      # The Mac and iOS deployment targets agree (#175, #1538).
       - name: Deployment targets
         run: scripts/check-deployment-target.sh
+      - name: Shared document types
+        run: scripts/check-uti-declarations.py
       # Local models only (#41): no cloud provider or download in the agent's inference path.
       - name: Agent local-only guard
         run: scripts/check-agent-local-only.sh
