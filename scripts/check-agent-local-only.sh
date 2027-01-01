@@ -40,6 +40,7 @@ SCANNED=(
   "$AGENT/Sources/CartoAgent/Testing"
   "$AGENT/Sources/CartoAgent/Tools"
   "$AGENT/Sources/CartoAgent/Coordination"
+  "app/Packages/CartoResources/Sources"
   "$AGENT/Sources/CartoAgent/Host"
   "$AGENT/Sources/CartoAgent/Headless"
   "app/Headless"
@@ -151,7 +152,16 @@ if [[ -d "$ROOT/$AGENT/Sources/CartoAgent" ]]; then
   fi
 fi
 
-for manifest in "$AGENT/Package.swift" "app/project.yml"; do
+# Native admission runs on hosts with no model code (PL-23).
+resources="app/Packages/CartoResources"
+if [[ -d "$ROOT/$resources/Sources" ]]; then
+  if hits="$(grep -rnE --include='*.swift' 'import[[:space:]]+(CartoAgent|MLX[a-zA-Z]*|FoundationModels)([[:space:];]|$)' "$ROOT/$resources/Sources")"; then
+    echo "error: model code in CartoResources: ${hits//$ROOT\//}" >&2
+    status=1
+  fi
+fi
+
+for manifest in "$AGENT/Package.swift" "$resources/Package.swift" "app/project.yml"; do
   [[ -f "$ROOT/$manifest" ]] || continue
   if hits="$(grep -nEi 'https?://[^"[:space:]]*anthropic' "$ROOT/$manifest")"; then
     echo "error: $manifest references a cloud-model package:" >&2

@@ -19,7 +19,13 @@ pub fn configure_gdal() {
     crate::runtime::begin_use();
     static CONFIGURED: Once = Once::new();
     CONFIGURED.call_once(|| {
-        for (key, value) in HTTP_DEFAULTS {
+        let profile = carto_terrain::process_resources();
+        let limit = profile.gdal_cache_mb.to_string();
+        let mut options = vec![("GDAL_CACHEMAX", limit.as_str())];
+        if let Some(root) = profile.temp_root.as_deref() {
+            options.push(("CPL_TMPDIR", root));
+        }
+        for (key, value) in HTTP_DEFAULTS.iter().copied().chain(options) {
             // The sentinel distinguishes an unset option from an explicitly
             // empty one, which is also an override.
             if gdal::config::get_config_option(key, "__carto_unset__")
@@ -37,7 +43,6 @@ const HTTP_DEFAULTS: &[(&str, &str)] = &[
     ("CPL_VSIL_CURL_CACHE_SIZE", "256000000"),
     ("VSI_CACHE", "TRUE"),
     ("VSI_CACHE_SIZE", "25000000"),
-    ("GDAL_CACHEMAX", "512"),
     ("GDAL_HTTP_CONNECTTIMEOUT", "10"),
     ("GDAL_HTTP_TIMEOUT", "30"),
     (
