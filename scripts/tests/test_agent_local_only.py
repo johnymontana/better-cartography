@@ -177,6 +177,41 @@ class AgentLocalOnlyGuardTests(unittest.TestCase):
         self.write(SOURCES / "Remote/Client.swift", "struct Client {}\n")
         self.assert_fails("Remote")
 
+    def test_ios_network_and_inference_boundaries(self):
+        planted = {
+            "app/iOS/Reader/Sources/A.swift": "import WebKit",
+            "app/iOS/Reader/Sources/B.swift": "let view = WKWebView()",
+            "app/iOS/Reader/Sources/C.swift": "import CartoTransport",
+            "app/iOS/Packages/FieldKit/Sources/D.swift": "import CFNetwork",
+            "app/Packages/PublishedMapKit/Sources/E.swift": "let c: NSURLConnection",
+            "app/iOS/Authoring/Sources/F.swift": "let session = URLSession.shared",
+            "app/Packages/CartoResources/Sources/G.swift": "import Network",
+            "app/iOS/Packages/CartoTransport/Sources/H.swift": "import HuggingFace",
+            "app/iOS/project.yml": "dependencies: [WebKit.framework]",
+        }
+        for path, source in planted.items():
+            self.write(path, source + "\n")
+        result = self.run_guard()
+        self.assertNotEqual(result.returncode, 0)
+        for path in planted:
+            self.assertIn(path, result.stderr)
+
+    def test_ios_unlisted_sources_fail(self):
+        self.write("app/iOS/Other/Client.swift", "import Foundation\n")
+        self.write("app/iOS/Packages/Other/Client.swift", "import Foundation\n")
+        self.write("app/iOS/Loose.swift", "import Foundation\n")
+        result = self.run_guard()
+        self.assertNotEqual(result.returncode, 0)
+        for path in ("app/iOS/Other", "app/iOS/Packages/Other", "app/iOS/Loose.swift"):
+            self.assertIn(path, result.stderr)
+
+    def test_ios_transport_and_generated_build_products_pass(self):
+        self.write("app/iOS/Packages/CartoTransport/Sources/Client.swift", "let s = URLSession.shared\n")
+        self.write("app/iOS/build/DerivedData/Generated.swift", "import WebKit\n")
+        self.write("app/iOS/BetterCartographyMobile.xcodeproj/project.pbxproj", "")
+        result = self.run_guard()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_headless_configuration_and_executable_are_local_only(self):
         for path, source in (
             (SOURCES / "Headless/Client.swift", "let session = URLSession.shared\n"),

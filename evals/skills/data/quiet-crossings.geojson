@@ -1,0 +1,7 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {"type":"Feature","properties":{"name":"Mill Crossing"},"geometry":{"type":"Point","coordinates":[-0.0015,-0.002]}},
+    {"type":"Feature","properties":{"name":"North Bridge"},"geometry":{"type":"Point","coordinates":[0.0015,0.002]}}
+  ]
+}

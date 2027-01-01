@@ -1830,6 +1830,15 @@
             }
           ]
         },
+        "zero_values": {
+          "description": "Valid numeric zeros are classified observations, distinct from zero divisors.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
         "previous": {
           "anyOf": [
             {

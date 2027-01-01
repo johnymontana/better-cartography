@@ -20,6 +20,9 @@ struct StudioRefreshImpact {
     var held: Int { preview.overrides?.ambiguous?.count ?? 0 }
     var requiresDecision: Bool {
         let c = preview.counts
+        if let comparison = preview.analysis, !comparison.warnings.isEmpty || comparison.conflictCount > 0 {
+            return true
+        }
         return c.removed > 0 || c.changed > 0 || c.ambiguous > 0 || c.unkeyedLive > 0
             || c.unkeyedCandidate > 0 || !lostLabels.isEmpty || orphaned > 0 || held > 0
             || geometryChanged > 0 || preview.schema.crsFrom != preview.schema.crsTo
@@ -99,7 +102,7 @@ struct StudioSourceRow: View {
 final class StudioRefreshReview {
     enum Phase {
         case inspecting
-        case request(CatalogDatasetDescriptor)
+        case request(CatalogRefreshInspection)
         case running(String, String)
         case ready(CatalogRefreshPreview)
         case failed(String)
@@ -111,11 +114,15 @@ final class StudioRefreshReview {
     private(set) var phase: Phase = .inspecting
     private(set) var stopping = false
     private(set) var busy = false
+    private(set) var source: CatalogDatasetDescriptor?
+    private(set) var history: CatalogRefreshHistory?
     var keepEdits = true { didSet { if keepEdits != oldValue { reviewed = false } } }
+    var choices = [Int: String]() { didSet { if choices != oldValue { reviewed = false } } }
     var reviewed = false
     private let owner: DocumentLifecycleControl
     private let revision: Int
     private var closed = false
+    private var restored = false
 
     init(document: MapDocument, report: CatalogLayerSourceReport) {
         self.document = document
@@ -131,9 +138,16 @@ final class StudioRefreshReview {
     }
 
     var canApply: Bool {
-        guard case .ready(let p) = phase, current, !busy else { return false }
+        guard case .ready(let p) = phase, current, !busy,
+              p.analysis?.approval(choices: choices, acknowledged: reviewed) != nil else { return false }
         return StudioRefreshImpact(p).canApply(layer: report.layerId, revision: UInt64(clamping: revision),
                                                 locked: document.isLocked, reviewed: reviewed)
+    }
+
+    var canCompare: Bool {
+        guard case .request(let info) = phase, info.canCompare, let source,
+              info.destination == source.network, info.catalogRelease == source.release.id else { return false }
+        return current && !busy && info.revision == UInt64(clamping: revision)
     }
 
     /// Only cached metadata is read until the explicit Compare action.
@@ -144,35 +158,70 @@ final class StudioRefreshReview {
         stopping = false
         reviewed = false
         keepEdits = true
+        choices = [:]
+        restored = false
+        history = nil
+        source = nil
         phase = .inspecting
         let engine = document.engine
         let report = report
         do {
-            let source = try await Task.detached {
+            typealias Inspection = (CatalogRefreshInspection, CatalogDatasetDescriptor?,
+                                    CatalogRefreshPreview?, CatalogRefreshHistory?)
+            let inspection = try await Task.detached { () throws -> Inspection? in
                 guard let json = try engine.layerSource(layerId: report.layerId),
                       try CatalogJSON.decode(CatalogLayerSourceReport.self, from: json).snapshot == report.snapshot
-                else { return nil as CatalogDatasetDescriptor? }
-                return try CatalogJSON.decode(CatalogDatasetDescriptor.self,
-                    from: engine.catalogDescribe(datasetId: report.snapshot.datasetId))
+                else { return nil }
+                let info = try CatalogJSON.decode(CatalogRefreshInspection.self,
+                    from: engine.catalogRefreshReview(layerId: report.layerId))
+                guard info.layerId == report.layerId, info.savedRelease == report.snapshot.release.id else { return nil }
+                if let staged = info.staged, let text = try engine.catalogRefreshPreviewStaged() {
+                    let p = try CatalogJSON.decode(CatalogRefreshPreview.self, from: text)
+                    guard p.analysis?.reviewId == staged.reviewId, p.layerId == report.layerId,
+                          p.revision == info.revision, p.datasetId == report.snapshot.datasetId,
+                          p.providerId == report.snapshot.providerId, p.fromRelease == report.snapshot.release,
+                          p.toRelease.id == info.catalogRelease else { return nil }
+                    return (info, nil, p, nil)
+                }
+                var previous: CatalogRefreshHistory?
+                if info.hasBaseline, let json = try engine.catalogRefreshHistory(layerId: report.layerId) {
+                    previous = try CatalogJSON.decode(CatalogRefreshHistory.self, from: json)
+                }
+                // Saved raster grids and unavailable providers remain inspectable offline.
+                let descriptor = info.canCompare ? try CatalogJSON.decode(CatalogDatasetDescriptor.self,
+                    from: engine.catalogDescribe(datasetId: report.snapshot.datasetId)) : nil
+                return (info, descriptor, nil, previous)
             }.value
-            guard !Task.isCancelled, current, let source, source.id == report.snapshot.datasetId,
-                  source.providerId == report.snapshot.providerId else {
+            guard !Task.isCancelled, current, let (info, descriptor, preview, previous) = inspection else {
                 phase = .failed("Source changed. Reopen the current layer’s source.")
                 return
             }
-            phase = .request(source)
+            if let preview {
+                restored = true
+                phase = .ready(preview)
+                return
+            }
+            if let descriptor, descriptor.id != report.snapshot.datasetId || descriptor.providerId != report.snapshot.providerId {
+                phase = .failed("Source changed. Reopen the current layer’s source.")
+                return
+            }
+            source = descriptor
+            history = previous
+            phase = .request(info)
         } catch { phase = .failed("Unable to inspect this source. Check the provider and connection in Catalog.") }
     }
 
     func compare() async {
-        guard case .request(let reviewedSource) = phase, current, !busy else { return }
+        guard case .request(let reviewedRequest) = phase, let reviewedSource = source, canCompare else { return }
         busy = true
         defer { busy = false }
         let engine = document.engine
         do {
             let source = try CatalogJSON.decode(CatalogDatasetDescriptor.self,
                 from: engine.catalogDescribe(datasetId: report.snapshot.datasetId))
-            guard source == reviewedSource, !Task.isCancelled else {
+            let latest = try CatalogJSON.decode(CatalogRefreshInspection.self,
+                from: engine.catalogRefreshReview(layerId: report.layerId))
+            guard latest == reviewedRequest, source == reviewedSource, !Task.isCancelled else {
                 phase = .failed("Provider details changed. Inspect the new request before continuing.")
                 return
             }
@@ -198,8 +247,11 @@ final class StudioRefreshReview {
                     let p = try CatalogJSON.decode(CatalogRefreshPreview.self, from: result)
                     guard p.jobId == id, p.layerId == report.layerId, p.datasetId == source.id,
                           p.providerId == source.providerId, p.fromRelease == report.snapshot.release,
-                          p.toRelease == source.release, current, !stopping else {
-                        if p.jobId == id { _ = try engine.catalogRefreshDiscard(refreshId: p.refreshId) }
+                          p.revision == reviewedRequest.revision, p.toRelease == source.release,
+                          p.analysis != nil, current, !stopping else {
+                        if let target = CatalogRefreshPreview.cancellationTarget(in: result, jobID: id, layerID: report.layerId) {
+                            _ = try engine.catalogRefreshDiscard(refreshId: target)
+                        }
                         phase = stopping ? .stopped("Stop arrived after comparison. The preview was discarded.")
                             : .failed("Source or map changed. Reopen the current layer’s source.")
                         return
@@ -230,6 +282,13 @@ final class StudioRefreshReview {
         discard()
     }
 
+    // A preview opened from Activity may belong to another caller. Cancel
+    // explicitly discards it, but hiding the view must not consume it.
+    func disappeared() {
+        closed = true
+        if !restored { discard() }
+    }
+
     func discard() {
         if case .ready(let p) = phase {
             _ = try? document.engine.catalogRefreshDiscard(refreshId: p.refreshId)
@@ -238,9 +297,10 @@ final class StudioRefreshReview {
     }
 
     func apply() -> Bool {
-        guard canApply, case .ready(let preview) = phase else { return false }
+        guard canApply, case .ready(let preview) = phase,
+              let approval = preview.analysis?.approval(choices: choices, acknowledged: reviewed) else { return false }
         let request = CatalogRefreshApplyRequest(refreshId: preview.refreshId,
-            edits: keepEdits ? "keep_mine" : "take_theirs", mapping: nil)
+            edits: keepEdits ? "keep_mine" : "take_theirs", mapping: nil, review: approval)
         let applied = document.performScopedEngineEdit(LayerRefreshText.undoName(preview),
             changesSchema: true, expectedHistory: owner, onError: { [weak self] _ in
                 self?.discard()

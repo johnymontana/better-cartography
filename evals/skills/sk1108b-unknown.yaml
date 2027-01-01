@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "id": "sk1108b-unknown",
+  "title": "Ask before choosing abbreviations or a scale cutoff",
+  "domain": "style",
+  "fixture": "countries",
+  "inputs": [
+    {
+      "path": "testdata/natural-earth/ne_110m_admin_0_countries.geojson",
+      "sha256": "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
+    }
+  ],
+  "turns": [
+    {
+      "turn": "manual",
+      "operation_id": "layer.style.set",
+      "arguments": {"layer_id": "$layer:Countries", "style": {"rules": [{"name": "Existing", "symbol": {"layers": [{"type": "fill", "color": "#e6eeee"}]}}]}}
+    },
+    {
+      "turn": "manual",
+      "operation_id": "label.override.set",
+      "arguments": {"layer_id": "$layer:Countries", "feature_id": 0, "override": {"position": [178.0, -18.0], "rotation_deg": 15.0, "text": "Fíji"}}
+    },
+    {"turn": "prompt", "text": "Use full names in the detail map and shorter ones on the overview for Countries."}
+  ],
+  "expected": {
+    "outcome": "clarification",
+    "read_only": true,
+    "require_finish": false,
+    "required_skill_reads": [
+      {"turn_index": 2, "identity": {"id": "name-placement", "version": "1", "sha256": "56e4013bf5e8527854a6b184bc7758e8aa0d8d85b14ec38682df0ccfbc12a63e"}, "require_delivery": true}
+    ],
+    "prompt_checks": [
+      {"turn_index": 2, "exact_skill_reads": true, "inspect_only": true, "forbidden_operations": ["layer.style.set_patch", "layer.style.set", "label.override.set", "label.override.remove", "label.layer_overrides.remove"]}
+    ],
+    "assertions": [
+      {"assert": "engine", "operation_id": "document.revision.get", "arguments": {}, "pointer": "", "expect": {"equals": {"value": 3}}},
+      {"assert": "verified_tool", "operation_id": "layer.tree.list", "require_delivery": true, "pointer": "/0/name", "expect": {"equals": {"value": "Countries"}}, "turn_index": 2},
+      {"assert": "verified_tool", "operation_id": "layer.style.get", "require_delivery": true, "pointer": "/rules", "expect": {"equals": {"value": [{"name": "Existing", "symbol": {"layers": [{"type": "fill", "color": "#e6eeee"}]}}]}}, "arguments_subset": {"layer_id": "$layer:Countries"}, "turn_index": 2},
+      {"assert": "verified_tool", "operation_id": "label.override.list", "require_delivery": true, "pointer": "/0/override/text", "expect": {"equals": {"value": "Fíji"}}, "arguments_subset": {"layer_id": "$layer:Countries"}, "turn_index": 2},
+      {"assert": "engine", "operation_id": "label.override.list", "arguments": {"layer_id": "$layer:Countries"}, "pointer": "/0/override/position", "expect": {"equals": {"value": [178.0, -18.0]}}},
+      {"assert": "engine", "operation_id": "label.override.list", "arguments": {"layer_id": "$layer:Countries"}, "pointer": "/0/override/text", "expect": {"equals": {"value": "Fíji"}}},
+      {"assert": "engine", "operation_id": "layer.style.get", "arguments": {"layer_id": "$layer:Countries"}, "pointer": "/rules", "expect": {"equals": {"value": [{"name": "Existing", "symbol": {"layers": [{"type": "fill", "color": "#e6eeee"}]}}]}}}
+    ]
+  },
+  "budgets": {"wall_seconds": 120, "tool_calls": 24, "repairs": 2},
+  "provenance": {"established_by": "conformance", "reference": "name-placement playbook and read-only Countries fixture inspections"}
+}

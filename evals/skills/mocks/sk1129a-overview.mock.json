@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "scale-representation"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "layer.tree.list"}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "data.coverage.get"}}],
+    [{"tool": "data_coverage_get", "arguments": {"layer_id": "$layer:Countries"}}],
+    [
+      {"tool": "finish", "arguments": {"summary": "I inspected the current layers. Review the actual inputs before applying.", "outcome": "done"}}
+    ]
+  ]
+}

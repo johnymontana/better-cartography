@@ -160,7 +160,7 @@ fn prepare(
         return Err(invalid("invalid vector mask table/column/filter"));
     }
     let source = projection::horizontal(&request.source_crs)?;
-    let operation = projection::resolve(&grid, &source, control)?;
+    let operation = projection::resolve_mask(&grid, &source, control)?;
     let transform = projection::Projection::open(&operation, [0., 1., 0., 0., 0., 1.], control)?;
     // Bounds one WKB plus densified rings/metadata, SQL result and transform
     // scratch. DuckDB's process database budget remains separate from this job.

@@ -1,0 +1,1 @@
+- Review one or three days of NASA FIRMS NOAA-20 thermal points, inspect observation and expiry times offline, and catch stale snapshots before export.

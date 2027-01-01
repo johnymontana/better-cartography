@@ -95,10 +95,10 @@ struct TileLayerSheet: View {
             .formStyle(.columns)
             .disabled(loading)
             Text(kind == .pmtiles
-                 ? "Read a local or remote PMTiles archive to choose its layers. The map fetches tiles as needed for the view."
+                 ? "Choose an authorized local subset for offline display within its extent. Read Archive contacts the provider for remote URLs."
                  : kind == .raster
-                 ? "XYZ uses {z}, {x}, {y}. TMS uses {-y}. Only the first subdomain is used."
-                 : "Choose a named source layer in the MVT tile set. Style its attributes with SQL such as properties->>'class'. Visited tiles are cached in saved maps.")
+                 ? "Display only. XYZ uses {z}, {x}, {y}. TMS uses {-y}. Only the first subdomain is used. Use an authorized provider. Visited tiles are cached in saved maps. No bulk download or offline guarantee."
+                 : "Display only. Choose a named source layer in an authorized MVT tile set. Visited tiles are cached in saved maps. Offline coverage is unknown.")
                 .font(.caption).foregroundStyle(.secondary)
             Text("Check the provider’s terms for credit, caching and reuse.")
                 .font(.callout).foregroundStyle(.secondary)
