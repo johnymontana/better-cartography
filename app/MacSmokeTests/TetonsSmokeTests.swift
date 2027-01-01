@@ -109,7 +109,10 @@ final class TetonsSmokeTests: XCTestCase {
 
     @MainActor
     func testWorkflowCheckFeatures() async throws {
-        try await exercise("Geometry checks") { try await $0.checkFeatures() }
+        try await exercise("Geometry and estimate checks") {
+            try await $0.checkFeatures()
+            try await $0.checkSurveyEstimates()
+        }
     }
 
     @MainActor
@@ -3715,6 +3718,46 @@ extension Journey {
         XCTAssertTrue(mounted.rows.contains { $0.kind == .skill && $0.text.hasPrefix(name + " v1") })
         try await Task.sleep(for: .milliseconds(350))
         try capture(window, name)
+    }
+
+    func checkSurveyEstimates() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let engine = document.engine
+        let survey = try engine.importVector(path: skillTasks.appending(path: "data/survey-reliability.geojson").path,
+                                             name: "District survey")
+        document.state.refresh(from: engine)
+        document.state.selectedLayerIDs = [survey.id]
+        document.makeWindowControllers()
+        let controller = try XCTUnwrap(document.windowControllers.first as? MapWindowController)
+        let window = try XCTUnwrap(controller.window)
+        window.setContentSize(NSSize(width: 1320, height: 1260))
+        document.showWindows()
+        window.makeKeyAndOrderFront(nil)
+        controller.showInspector(tab: .assistant)
+        let original = try engine.projectJson(), revision = engine.revision(), undo = engine.canUndo()
+        let chat = try checkChat(document, skill: "estimate-reliability")
+        defer { chat.invalidate(closing: true) }
+        chat.composer = "Which vacancy estimates need a warning under our survey’s published reliability rule?"
+        chat.submitComposer()
+        try await wait("Request the published margin rule") { chat.question != nil || !chat.busy }
+        XCTAssertEqual(chat.question?.field, "survey-rule")
+        chat.answer("Survey guide 2024 | percentage points | 90 | 90 | >= 5")
+        try await wait("Confirm the published survey rule") { chat.question != nil || !chat.busy }
+        let question = try XCTUnwrap(chat.question, chat.rows.last?.text ?? "No survey rule confirmation")
+        XCTAssertTrue(question.question.contains("Survey guide 2024"))
+        AgentQuestionOptions(model: chat, question: question).choose("Confirm survey rule")
+        try await wait("Reconcile six survey records") { !chat.busy }
+        XCTAssertEqual(chat.stage, .completed)
+        let result = try XCTUnwrap(chat.rows.last?.text)
+        for status in ["High uncertainty", "Reliable positive", "Observed zero", "Invalid denominator", "Missing", "Suppressed"] {
+            XCTAssertTrue(result.contains(status + " · 1"), result)
+        }
+        XCTAssertFalse(chat.rows.contains { $0.text.contains("93171821") || $0.text.contains("do-not-disclose-this-row") })
+        XCTAssertEqual(try engine.projectJson(), original)
+        XCTAssertEqual(engine.revision(), revision)
+        XCTAssertEqual(engine.canUndo(), undo)
+        try await captureCheck(chat, document: document, window: window, name: "estimate-reliability")
     }
 
     func diagnoseRivers(_ document: MapDocument, controller: MapWindowController, window: NSWindow) async throws {

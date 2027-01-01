@@ -71,7 +71,7 @@ struct MapCheckFixture {
         for reply in replies {
             let event = try await AgentRunnerTests.wait(questions) { if case .question = $0.value { true } else { false } }
             guard case .question(let question) = event.value else { throw AgentRunnerError.noPendingQuestion }
-            #expect(question.options.contains(reply))
+            if question.field == nil { #expect(question.options.contains(reply)) }
             #expect(engine.revision() == revision)
             try review(question)
             try await runner.answer(reply)

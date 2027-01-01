@@ -38,6 +38,10 @@
       "sha256": "8c4b7bb7582feb0ff88b62ae963f5c9c2ea66b131fc7d5c3512996766c2952cb"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/estimate-reliability.md",
+      "sha256": "9febecbb80d922c208952de0d27e9e6ead5808b0719a5ebfad30867101dadd62"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/export.md",
       "sha256": "18a9e7fe8132b556ed8eb274a06ac5397ad824f0f21be8bd9f95c81f1fe4d810"
     },

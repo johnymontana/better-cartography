@@ -713,7 +713,7 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "analysis.review_required", scope: row.id,
                 diagnostic: "Inspect only. Review any new output in Geoprocessing before adding it.")
         }
-        if let mapCheck, row.kind != "inspect" {
+        if let mapCheck, row.kind != "inspect" || mapCheck == .reliability {
             guard let action = state.withLock({ $0.reviewedAction }), mapCheck.allows(action.id),
                   action.id == row.id, action.revision == lastKnownRevision,
                   action.arguments.jsonText == (try? JSONValue.parse(argumentsJSON))?.jsonText else {
