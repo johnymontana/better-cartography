@@ -429,6 +429,20 @@ impl StripSource for ExportStrips {
 }
 
 impl MapExportJob {
+    /// Branch-only S2 measurement. Resolve terrain in the same Final display
+    /// list as the map exporter, for a single bounded 72 dpi viewport.
+    pub fn probe_scene(self) -> Result<DisplayList, SessionError> {
+        let layout = self.layout;
+        if layout.width > 1024 || layout.height > 1024 || layout.dpi != 72. {
+            return Err(SessionError::Other(
+                "S2 expects up to 1024 × 1024 at 72 dpi".into(),
+            ));
+        }
+        let mut strips = ExportStrips::new(self, 8, None)?;
+        strips.hydrate(0, 0, layout.width, layout.height)?;
+        Ok(strips.scene)
+    }
+
     /// Write the export, reporting each strip of rows to `progress` and to
     /// the export's job (stage `rows`), and record the job's outcome from
     /// the publication: committed → completed with the published files;

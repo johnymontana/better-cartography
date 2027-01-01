@@ -653,12 +653,27 @@ pub fn render_rgba(
     height: u32,
     background: Option<Color>,
 ) -> Result<Vec<u8>, RenderError> {
+    rgba_with_alpha(dl, width, height, background, AlphaType::Unpremul)
+}
+
+/// Branch-only S2 measurement of the native transparent plane before encoding.
+pub fn probe_premul(dl: &DisplayList, width: u32, height: u32) -> Result<Vec<u8>, RenderError> {
+    rgba_with_alpha(dl, width, height, None, AlphaType::Premul)
+}
+
+fn rgba_with_alpha(
+    dl: &DisplayList,
+    width: u32,
+    height: u32,
+    background: Option<Color>,
+    alpha: AlphaType,
+) -> Result<Vec<u8>, RenderError> {
     let mut surface = new_surface(width, height)?;
     draw(surface.canvas(), dl, background);
     let info = ImageInfo::new(
         (width as i32, height as i32),
         ColorType::RGBA8888,
-        AlphaType::Unpremul,
+        alpha,
         None,
     );
     let mut buf = vec![0u8; (width * height * 4) as usize];
