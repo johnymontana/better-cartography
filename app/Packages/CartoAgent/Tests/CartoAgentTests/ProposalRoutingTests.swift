@@ -249,6 +249,45 @@ struct ProposalRoutingTests {
         #expect(bridge.turn.requiresLabelOverlap)
     }
 
+    @Test(arguments: ["Get editable trails", "Find editable trails", "Add data: editable trails",
+                      "Find editable places offline", "Search public catalogs for editable trails",
+                      "Get editable terrain with a budget", "Get editable 1 m DEM"])
+    func editableTrailsRequiresTheOriginalConstraint(_ goal: String) throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        bridge.turn.requireRoute(forGoal: .init(text: goal), ranking: bridge.router.ranking)
+        #expect(bridge.turn.requiresCatalogPlan && PhaseRouter.prefersCatalogAssistant(goal))
+        let names = bridge.generationTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+        #expect(names.contains("catalog_proposal_get"))
+        #expect(!names.contains("catalog_acquisition_run") && !names.contains("catalog_place_query"))
+        #expect(!names.contains("catalog_terrain_get") && !names.contains("catalog_elevation_products_query"))
+        let row = try #require(bridge.catalog.tool(named: "catalog_proposal_get")).row
+        let args = JSONValue.object(["text": .string(goal), "area": .string("map_extent")])
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: args.jsonText) == nil)
+        let changed = JSONValue.object(["text": .string("Get trails"), "area": .string("map_extent")])
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: changed.jsonText)?.tag == "denied")
+    }
+
+    @Test func editableFeaturesStillRequireHumanAreaConfirmation() throws {
+        let goal = "Get editable trails near Boulder"
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+        let row = try #require(bridge.catalog.tool(named: "catalog_proposal_get")).row
+        let args = JSONValue.object(["text": .string(goal), "area": .string("map_extent")])
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn)
+        _ = switcher.switchPhase(to: "output", reason: "Use map extent and download a map image")
+        #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: args.jsonText)?.tag == "denied")
+        bridge.turn.acceptCatalogAreaAnswer("Use map extent")
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: args.jsonText) == nil)
+        let image = #"{"text":"Get a map image","area":"map_extent"}"#
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: image)?.tag == "denied")
+        for id in ["catalog.service_url.describe", "catalog.service_licence.set", "catalog.acquisition.run"] {
+            let host = try #require(bridge.catalog.manifest.row(id: id))
+            #expect(bridge.turn.collaborationRefusal(row: host, argumentsJSON: "{}")?.tag == "denied")
+        }
+        #expect(!PhaseRouter.prefersCatalogAssistant("Find trails named “editable”"))
+    }
+
     @Test(arguments: ["Get building outlines for this district", "Get building outlines in this district",
                       "Get public building outlines in this district"])
     func districtOutlinesRequireTheTrustedGoalAndPolygon(goal: String) throws {
@@ -286,7 +325,9 @@ struct ProposalRoutingTests {
                      "Download the map as a PNG", "Download the map as an image", "Get a PDF of this map",
                      "Download an SVG", "Get the feature count of Countries", "Get the attributes of the selected feature",
                      "Get the extent of Countries", "Fetch the column names", "Download the project",
-                     "Get the map in EPSG:3857", "Get rivers blue"] {
+                     "Get the map in EPSG:3857", "Get rivers blue",
+                     "Get editable layers", "Find editable features in the selected layer",
+                     "Get the editable snapping settings", "Make these trails editable"] {
             #expect(!PhaseRouter.isCatalogDataRequest(.init(text: goal)), "\(goal)")
         }
         let goal = "Get trails and huts for this valley"

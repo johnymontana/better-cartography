@@ -10757,7 +10757,7 @@
       "version": 1,
       "domain": "catalog",
       "kind": "job",
-      "summary": "Prepare Offline: pin the exact source files a catalog layer's source record lists into the project package as one cancellable network job (stages resolve_assets, download, verify, pin), each verified against its recorded SHA-256 and size, fetched only from the catalog dataset's declared host. Files without a recorded digest or on another host are reported as gaps, never fetched. Publishes the pinned files and the updated source record as one Undo step; nothing new to pin adds no Undo step; Cancel or any failure (404, changed digest, size cap, timeout) pins nothing. Remote terrain is terrain.offline.run (#318).",
+      "summary": "Prepare Offline: pin the exact source files a catalog layer's source record lists into the project package as one cancellable network job (stages resolve_assets, download, verify, pin), each verified against its recorded SHA-256 and size, fetched only from the catalog dataset's declared host. Verify stored WMS and WMTS images locally without fetching any tiles. Files without a recorded digest or on another host are reported as gaps, never fetched. Publishes the pinned files and the updated source record as one Undo step; nothing new to pin adds no Undo step; Cancel or any failure (404, changed digest, size cap, timeout) pins nothing. Remote terrain is terrain.offline.run (#318).",
       "arguments": [
         {
           "name": "layer_id",
@@ -10927,7 +10927,7 @@
       "version": 1,
       "domain": "catalog",
       "kind": "inspect",
-      "summary": "Propose catalog data for a request such as \"Get trails and huts for this valley\", offline: the request's content words (and those no bundled dataset matched, those no proposed dataset covers, and those past the eight-word cap), up to three datasets that between them match the most words, each with what it is, why it matched, its licence, attribution, credential by reference, destination, estimates (unknown with a reason) and blockers, all planned for one area frozen at this revision, and the exact plan request each was planned with (catalog.acquisition.preview gives the same plan id). Sends nothing, starts no job and commits nothing: the user reviews the proposal in the catalog and starts Add there.",
+      "summary": "Propose catalog data for a request such as \"Get trails and huts for this valley\", offline: the request's content words (and those no bundled dataset matched, those no proposed dataset covers, and those past the eight-word cap), up to three datasets that between them match the most words, each with what it is, why it matched, its licence, attribution, credential by reference, destination, estimates (unknown with a reason) and blockers, all planned for one area frozen at this revision, and the exact plan request each was planned with (catalog.acquisition.preview gives the same plan id). An editable request excludes rasters and reports pending completeness for features. Sends nothing, starts no job and commits nothing: the user reviews the proposal in the catalog and starts Add there.",
       "arguments": [
         {
           "name": "text",
@@ -11030,6 +11030,7 @@
         "hydrosheds_ffi_replans_and_refuses_uncovered_archives",
         "hydrosheds_cli_proposal_preserves_credit_and_regional_refusal",
         "catalog_proposal_get_matches_session",
+        "map_service_get_editable_trails_excludes_raster_even_by_id",
         "catalog_proposal_get_reviews_retired_buildings_without_a_download",
         "catalog_proposal_get_is_an_allowed_offline_inspection",
         "trails_and_huts_proposal_plans_places_and_transportation_and_sends_nothing",

@@ -86,6 +86,11 @@ Run this separately from other Xcode builds in the same worktree.
   run Add against two local GeoParquet parts. Expect three clipped features, 17,419
   downloaded bytes and a matching local subset checksum. Capture the resulting
   map in `overture-subset.png`.
+- Browse the loopback WMS in **Catalog → My Sources → Add Source**. Refuse
+  an unknown layer, inspect route 200 of 205 and save `catalog-layer-200.png`.
+  Check the preview in `catalog-display-plan.png`. The server returns an image
+  only for the reviewed style, date, size and latitude-first extent. Add the
+  image and use **Prepare Offline** to verify its local checksum.
 - Start a transfer from the local Catalog fixture. Stop after the first verified range,
   close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
   Resume the exact job, verify range reuse and measured storage, then prepare the layer

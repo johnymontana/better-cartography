@@ -37,6 +37,7 @@ struct CatalogProposalCandidate: Codable, Equatable, Identifiable, Sendable {
     var title: String
     var providerName: String
     var geometry: CatalogGeometry
+    var serviceUse: String?
     var summary: String
     var detail: String?
     var matched: [CatalogMatchReason]

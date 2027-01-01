@@ -272,10 +272,10 @@ enum CatalogComposerRoute {
         }
         let lower = text.lowercased()
         if lower == "find" || lower == "add data" || lower == "add data:" { return "" }
-        // Descriptor search cannot answer questions about saved collections,
-        // transfer history or the selected grid. Keep those drafts for the Assistant.
-        if lower.hasPrefix("find "), PhaseRouter.prefersCatalogAssistant(text) { return nil }
         for prefix in ["add data:", "add data ", "find "] where lower.hasPrefix(prefix) {
+            // Both entry points respect explicit Assistant tasks such as
+            // resuming a transfer or finding editable service features.
+            if PhaseRouter.prefersCatalogAssistant(text) { return nil }
             return String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return nil

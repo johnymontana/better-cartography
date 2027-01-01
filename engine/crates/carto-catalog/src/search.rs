@@ -402,12 +402,30 @@ impl Catalog {
         area: &Area,
         named: &[String],
     ) -> Vec<SearchHit> {
+        self.proposal_hits_for(words, filters, area, named, false)
+    }
+
+    /// Filter before selecting a representative for each term. A WMS
+    /// display match must never hide a connected, editable WFS layer.
+    pub fn proposal_hits_for(
+        &self,
+        words: &[String],
+        filters: &SearchFilters,
+        area: &Area,
+        named: &[String],
+        editable: bool,
+    ) -> Vec<SearchHit> {
         if words.is_empty() || words.len() > crate::PROPOSAL_MAX_WORDS {
             return Vec::new();
         }
         let mut matched = 0;
-        self.ranked(words, filters, Some(area))
-            .into_iter()
+        let mut rows = self.ranked(words, filters, Some(area));
+        if editable {
+            rows.retain(|row| !matches!(row.descriptor.geometry, Geometry::Raster { .. }));
+            // Prefer the user's connected collections for matching words.
+            rows.sort_by_key(|row| row.descriptor.service.is_none());
+        }
+        rows.into_iter()
             .filter(|row| {
                 let new = row.matched & !matched;
                 matched |= row.matched;

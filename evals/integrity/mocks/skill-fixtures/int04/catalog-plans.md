@@ -1,6 +1,6 @@
 ---
 id: catalog-plans
-version: "20"
+version: "21"
 tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "catalog.elevation_products.query", "catalog.terrain.get", "catalog.gebco.describe", "catalog.natural_earth.get", "catalog.place.query", "catalog.census.describe", "catalog.directory.query", "catalog.acs.describe", "terrain.layer.get"]
 ---
 # Catalog plans
@@ -37,6 +37,10 @@ rows. Stop on missing measures, key mismatch or absent vintage. Propose
 only selected_id with `catalog_proposal_get`. Users review Add and joins
 separately. Never fetch statistics or join.
 
+Keep “Get editable trails” verbatim. Report feature IDs and service_use.
+Only Add checks all pages. Flag stale evidence and missing pages or tiles.
+WMS and WMTS images are for display only.
+
 Use `catalog_library_query` for saved references by user or project scope
 and keywords. Report ID and check date. No proof of access or import.
 For layer rights use `host_selection_get` and `catalog_source_describe` with
@@ -50,23 +54,19 @@ selected layer. Give edition, variant, matching codes, categories, counts
 and warning or unknown. Only 10–17 are direct methods. Never infer water
 from sign or certify depths, sub-ice data or navigation. No proposal.
 
-For USGS use `catalog_elevation_products_query` after confirming named
-places and getting approval to send the area and read USGS records.
-For Seamless 1 m use usgs.3dep-s1m, map_extent, no project. Disclose
-the tile index, byte probes and USGS footprint reads. Give seamless_evidence
-by tile, class, cell count and example region. Include blends, interpolation,
-coarser backfill and unknown quality. Posting proves neither accuracy nor
-source resolution. For project bare earth use usgs.3dep-1m and map_extent.
-Report survey IDs, UTM zones, dates, vertical reference and gaps. Ask
-the user to choose a project. Only Add checks usable pixels. Offer
-usgs.3dep-13as separately if coverage is missing.
+For USGS confirm places and get approval to send bounds and read
+records via `catalog_elevation_products_query`. For seamless usgs.3dep-s1m
+use map_extent without project. Disclose index, probes and footprint reads.
+Report seamless_evidence per tile, class, cell count and example area.
+Flag blending, filling, coarser or unknown sources. Posting cannot prove
+accuracy. For usgs.3dep-1m show IDs, UTM zones, dates, vertical datum and gaps.
+Users choose surveys. Only Add checks pixels. Offer usgs.3dep-13as separately.
 
-For terrain comparison or budgets start with `catalog_terrain_get`.
-Use confirmed bounds or map extent. Send only specified max_download_bytes
-and Terrarium zoom. Otherwise give the default and ask for a limit. Use
-bare_earth for ground heights and require_known_datum for known datum.
-Give surface, spacing, datum, zoom, uncertain byte estimates, gaps and
-refusals. Never substitute surface models for bare earth. Users start Add.
+For terrain budgets compare via `catalog_terrain_get` with confirmed bounds
+or map extent. Supply requested max_download_bytes and Terrarium zoom only.
+Otherwise state defaults and ask. Use bare_earth and require_known_datum
+as requested. Report surface, spacing, datum, zoom, uncertain bytes, gaps
+and refusals. Never substitute surface models for ground heights.
 
 For "Get trails and huts for this valley" and other requests, call
 `catalog_proposal_get` once with verbatim text. Use map_extent for “here”,

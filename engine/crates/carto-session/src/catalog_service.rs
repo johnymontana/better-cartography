@@ -425,9 +425,16 @@ impl ServiceFault {
 /// `{code, description}`. Read before any body is used as data.
 pub(crate) fn service_exception(bytes: &[u8]) -> Option<(String, String)> {
     let (code, text) = parse_service_exception(bytes)?;
-    let private =
-        |value: &str| private_text(value) || value.to_ascii_lowercase().contains("bearer ");
-    if private(&code) || private(&text) {
+    // Providers sometimes echo the whole request in exception details.
+    // Those details reach both diagnostics and kept partial snapshots.
+    let public = |value: &str| {
+        value.len() <= 1024
+            && !private_text(value)
+            && intake::public_path(value)
+            && !value.contains(['?', '@', '='])
+            && !value.contains("://")
+    };
+    if !public(&code) || !public(&text) {
         return Some((
             "ServiceException".into(),
             "The provider refused this request.".into(),
@@ -1079,6 +1086,7 @@ pub(crate) fn is_json_format(format: &str) -> bool {
 /// The schema of one feature type, from DescribeFeatureType.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WfsSchema {
+    pub optional: std::collections::BTreeSet<String>,
     pub columns: Vec<Column>,
     pub geometry: Option<Geometry>,
 }
@@ -1130,6 +1138,7 @@ pub(crate) fn wfs_schema(bytes: &[u8], type_name: &str) -> Result<WfsSchema, Str
         })
         .ok_or_else(|| format!("no complex type for {type_name}"))?;
     let mut columns = Vec::new();
+    let mut optional = std::collections::BTreeSet::new();
     let mut geometry = None;
     for e in complex
         .descendants()
@@ -1149,6 +1158,9 @@ pub(crate) fn wfs_schema(bytes: &[u8], type_name: &str) -> Result<WfsSchema, Str
             }
             continue;
         }
+        if e.attribute("minOccurs") == Some("0") {
+            optional.insert(name.to_owned());
+        }
         let data_type = if namespace == Some(XSD_NS) {
             format!("xsd:{ty_local}")
         } else {
@@ -1160,7 +1172,11 @@ pub(crate) fn wfs_schema(bytes: &[u8], type_name: &str) -> Result<WfsSchema, Str
             doc: None,
         });
     }
-    Ok(WfsSchema { columns, geometry })
+    Ok(WfsSchema {
+        columns,
+        geometry,
+        optional,
+    })
 }
 
 /// `numberMatched` of a WFS 2.0 FeatureCollection root (`unknown` is
@@ -1190,11 +1206,22 @@ pub(crate) fn wfs_page_counts(bytes: &[u8]) -> Result<WfsPageCounts, String> {
             root.tag_name().name()
         ));
     }
-    let matched = root.attribute("numberMatched").and_then(|n| n.parse().ok());
+    let count = |field: &str| match root.attribute(field).map(str::trim) {
+        None => Ok(None),
+        Some("unknown") if field == "numberMatched" => Ok(None),
+        Some(n) => n
+            .parse::<u64>()
+            .map(Some)
+            .map_err(|_| format!("incomplete: invalid {field}")),
+    };
+    let matched = count("numberMatched")?;
     let members = root
         .children()
         .filter(|n| n.is_element() && matches!(n.tag_name().name(), "member" | "featureMember"))
         .count() as u64;
+    if count("numberReturned")?.is_some_and(|n| n != members) {
+        return Err("incomplete: the feature count differs from numberReturned".into());
+    }
     Ok(WfsPageCounts {
         matched,
         members,
@@ -1439,16 +1466,15 @@ pub(crate) fn describe_imagery_with(
     today: &str,
     fetch: &mut Fetch<'_>,
 ) -> Result<ServiceDescription, SessionError> {
-    crate::catalog_imagery::describe_imagery(canonical, kind, version, None, today, fetch).map_err(
-        |fault| match fault {
+    crate::catalog_imagery::describe_imagery(canonical, kind, version, None, today, fetch, None)
+        .map_err(|fault| match fault {
             ServiceFault::Malformed { location, what } => invalid(
                 "/url",
                 "unsupported",
                 format!("{location} is not a {} 1.x service: {what}", kind.title()),
             ),
             other => other.into_describe_error(),
-        },
-    )
+        })
 }
 
 /// [`describe_service`] with the requests made by `fetch` and the date

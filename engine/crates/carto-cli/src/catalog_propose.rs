@@ -130,6 +130,9 @@ pub(crate) fn proposal_lines(p: &CatalogProposal) -> Vec<String> {
             },
             c.plan_id
         ));
+        if let Some(usage) = &c.service_use {
+            out.push(format!("use  {usage}"));
+        }
         if c.dataset_id.starts_with("hydrosheds.") {
             out.push(c.summary.clone());
             if let Some(credit) = &c.attribution {
@@ -282,6 +285,12 @@ mod tests {
         assert!(out[6].starts_with("area -110.850000,43.650000,-110.700000,43.800000 EPSG:4326 lon_lat, frozen at revision "), "{}", out[6]);
         assert_eq!(out[7], format!("proposal {}", direct.proposal_id));
         assert!(out[8].starts_with("nothing was sent"));
+        let editable = run(&["propose", p, "Get editable trails"]).unwrap();
+        assert!(
+            editable
+                .iter()
+                .any(|line| line.contains("Editable features · completeness unknown until Add"))
+        );
         // Named datasets, a blocked one, and a request no dataset matches.
         let out = run(&["propose", p, "land", "--dataset", "overture.land_cover"]).unwrap();
         assert!(out[4].contains("blocked: licence to check"), "{out:?}");

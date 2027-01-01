@@ -61,6 +61,9 @@ fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         summary.push_str(&format!(". {}", comparison.explanation()));
     }
     for candidate in &proposal.candidates {
+        if let Some(usage) = &candidate.service_use {
+            summary.push_str(&format!("; {}: {usage}", candidate.dataset_id));
+        }
         if let Some(text) = candidate.review_text() {
             summary.push_str(". ");
             summary.push_str(text);

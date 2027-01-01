@@ -291,6 +291,34 @@ numeric `class_id`, `lower_deg`, `upper_deg` and `area_m2` attributes. Full-grid
 explicit `--aoi column,row,width,height` generation, `--replace`, cancellation,
 Undo, retained source inputs and Save As follow the contour publication contract.
 
+## Connected map services
+
+In **Catalog → My Sources → Add Source**, review the destination before
+clicking **Inspect**. Filter the listing by title or identifier and inspect
+a layer. Large listings show up to 512 names. Incomplete listings are
+marked. You can browse an inspected reference without saving it.
+Review the licence, choose an area and check the preview. Planning uses
+the cached description. **Add to Map** starts the transfer.
+
+- **OGC API Features and WFS** import editable features. Missing optional
+  attributes stay null. Repeated pages, duplicate IDs, short counted
+  responses and unsafe continuations stop publication. Inspect again and
+  narrow the area if the provider limits the number of results. The
+  Assistant can propose editable datasets offline with “Get editable trails”.
+  Completeness is unknown until Add checks the traversal.
+- **WMS and WMTS** draw display images. Choose an advertised style, time
+  and CRS or matrix set. For WMTS, choose a matrix by identifier or let
+  the engine match a resolution. The CLI equivalents are `--tile-matrix-set`
+  and `--tile-matrix`. A service change requires another inspection.
+  A live link needs the network. Its images are never stored in the
+  package tile cache. Only store an image when the terms permit it.
+- A stored image can have gaps only when you ask to keep a partial result.
+  A completely missing image creates no layer. The Source section records
+  the selections and the missing parts. **Prepare Offline** checks the
+  stored GeoTIFF against its local SHA-256 without requesting any tiles.
+  A successful check preserves any gaps. It cannot make an incomplete
+  display image complete.
+
 ## Tile layers
 
 **File → Add Tile Layer…** adds an XYZ or TMS raster basemap below the data, without moving
@@ -376,7 +404,13 @@ cargo test --workspace openfreemap_water_network_smoke -- --ignored
 
 ## PMTiles archives
 
-Use **File → Add Tile Layer… → PMTiles** to open a local archive or an HTTP(S) URL.
+Use **File → Add Tile Layer… → PMTiles** or **Catalog → Add Source → PMTiles or XYZ…**
+to open a local archive or an HTTP(S) URL. The same sheet offers XYZ presets.
+Use only services whose terms allow your use. Standard OpenStreetMap tiles
+are for interactive viewing. Prepare Offline never bulk-downloads them.
+To work offline, choose an authorized local PMTiles subset. The Offline
+section reports its archive bounds and flags missing or truncated files.
+An archive can contain gaps within those bounds.
 The sheet lists vector source layers from the archive metadata. Select one or add all
 of them as an undoable group. Raster archives become a single RGBA raster layer. The
 archive's zoom range and attribution are used by default.
@@ -401,8 +435,8 @@ payloads use MVT. PNG, JPEG, WebP and AVIF raster payloads use the installed GDA
 Each open reader retains its header, root directory and metadata, with at most 64 leaf
 directories (64 MiB) and 256 decoded raster tiles (256 MiB). Raster windows request at
 most 64 tiles and use a bounded mosaic before warping. Remote archives are not copied
-into the package. Use a local archive for complete offline coverage, or the persistent
-vector cache for previously visited views.
+into the package. A persistent vector cache can show previously visited views.
+Remote XYZ and PMTiles still need the network for uncached tiles.
 
 The deterministic tests generate small archives and serve them over loopback HTTP. An
 optional live check reads the world tile of a public Protomaps daily build.

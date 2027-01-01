@@ -3401,6 +3401,13 @@
           ],
           "default": null
         },
+        "tile_matrix": {
+          "description": "Select a named WMTS matrix instead of choosing by resolution.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "transparent": {
           "type": [
             "boolean",
@@ -8198,6 +8205,13 @@
         },
         "geometry": {
           "$ref": "#/$defs/Geometry"
+        },
+        "service_use": {
+          "description": "Trusted interpretation from the descriptor kind, never provider text.\nA plan alone cannot establish snapshot completeness.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "summary": {
           "description": "A source description, the requested subset and limits, or offline eligibility and join advice.",

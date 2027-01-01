@@ -471,10 +471,11 @@ pub fn service_resolve_requests(descriptor: &DatasetDescriptor, endpoint: &Servi
         // GetCapabilities read again (#348).
         ServiceKind::Wms | ServiceKind::Wmts => 1,
         ServiceKind::OgcFeatures => {
-            let typed = descriptor
-                .columns
-                .iter()
-                .all(|c| c.data_type != SERVICE_SAMPLE_TYPE);
+            let typed = !descriptor.columns.is_empty()
+                && descriptor
+                    .columns
+                    .iter()
+                    .all(|c| c.data_type != SERVICE_SAMPLE_TYPE);
             3 + u64::from(typed)
         }
         // The first search page (API) or the collection (static).
@@ -766,6 +767,100 @@ mod tests {
             vec![ServiceProvider::new(ServiceKind::Wfs, vec![d])],
         )
         .unwrap()
+    }
+
+    #[test]
+    fn printing_requires_a_fresh_review_of_the_same_service_and_terms() {
+        use crate::{PublicationReview, SourceSnapshot, UseDecision::*};
+        let mut d = descriptor(LicenceStatus::Known, None, None);
+        let digest = "0123456789abcdef".repeat(4);
+        d.service.as_mut().unwrap().capabilities.sha256 = Some(digest);
+        d.release.id.push_str("-fedcba9876543210");
+        d.attribution_required = true;
+        d.licence.attribution = Some("Survey team".into());
+        d.licence.name = Some("Test terms".into());
+        d.licence.publication = Some(PublicationReview {
+            release_id: d.release.id.clone(),
+            printing: Some(true),
+            embedding: Some(true),
+            redistribution: Some(true),
+        });
+        let inspect = |d: &mut DatasetDescriptor, day: &str| {
+            d.release.date = Some(day.into());
+            d.release.verified_on = Some(day.into());
+            d.release.note = Some(format!(
+                "a live service has no release: the capabilities read on {day} (ETag none, Last-Modified none)"
+            ));
+        };
+        let review = |d: &mut DatasetDescriptor, day: &str| {
+            d.licence.checked_on = Some(day.into());
+            d.licence.note = Some(format!("Paper only; entered by the user on {day}"));
+        };
+        inspect(&mut d, "2026-12-29");
+        review(&mut d, "2026-12-30");
+        let saved: SourceSnapshot = serde_json::from_value(serde_json::json!({
+            "dataset_id": d.id, "provider_id": d.provider_id, "release": d.release,
+            "plan_id": "example", "requested_area": area(-80.0,32.0,-79.0,33.0),
+            "completeness": {"kind": "complete"}, "transformations": [],
+            "resolved_assets": [d.service.as_ref().unwrap().capabilities],
+            "licence": d.licence, "attribution": d.licence.attribution,
+            "retrieved_on": "2026-12-31", "credential": CredentialRef::None
+        }))
+        .unwrap();
+        assert_eq!(saved.edition_rights(Catalog::bundled()).printing, Unknown);
+        assert_eq!(
+            saved.edition_rights(&catalog(d.clone())).printing,
+            Conditional
+        );
+        review(&mut d, "2027-01-01");
+        assert_eq!(
+            saved.edition_rights(&catalog(d.clone())).printing,
+            Conditional
+        );
+        inspect(&mut d, "2027-01-01");
+        let installed = catalog(d.clone());
+        let rights = saved.edition_rights(&installed);
+        assert_eq!(rights.printing, Conditional);
+        assert_eq!(rights.embedding, Unknown);
+        assert_eq!(rights.redistribution, Unknown);
+        assert_eq!(rights.caching, Unknown);
+
+        let refused = |alter: fn(&mut SourceSnapshot)| {
+            let mut edited = saved.clone();
+            alter(&mut edited);
+            assert_eq!(edited.edition_rights(&installed).printing, Unknown);
+        };
+        refused(|s| s.resolved_assets.clear());
+        refused(|s| {
+            s.resolved_assets[0]
+                .sha256
+                .as_mut()
+                .unwrap()
+                .replace_range(63.., "0")
+        });
+        refused(|s| s.resolved_assets[0].location.push_str("/other"));
+        refused(|s| s.attribution = None);
+        refused(|s| s.release.note = None);
+        refused(|s| s.licence.note = Some("Other; entered by the user on 2026-12-30".into()));
+        refused(|s| s.licence.restrictions.push("No print".into()));
+        refused(|s| s.licence.publication.as_mut().unwrap().embedding = Some(false));
+        refused(|s| s.retrieved_on = "2026-12-29".into());
+
+        let declined = |alter: fn(&mut DatasetDescriptor)| {
+            let mut host = d.clone();
+            alter(&mut host);
+            assert_eq!(saved.edition_rights(&catalog(host)).printing, Unknown);
+        };
+        declined(|h| h.licence.publication = None);
+        declined(|h| h.licence.publication.as_mut().unwrap().printing = Some(false));
+        declined(|h| {
+            h.release.id = "capabilities-0123456789abcdef-0123456789abcdef".into();
+            h.licence.publication.as_mut().unwrap().release_id = h.release.id.clone();
+        });
+        review(&mut d, "2027-02-29");
+        assert_eq!(saved.edition_rights(&catalog(d.clone())).printing, Unknown);
+        review(&mut d, "2026-12-31");
+        assert_eq!(saved.edition_rights(&catalog(d)).printing, Unknown);
     }
 
     fn request(id: &str) -> PlanRequest {

@@ -88,6 +88,10 @@ struct CatalogProposalCard: View {
             }
             Text(model.descriptions[c.datasetId] ?? (c.releaseId + " · " + (c.detail ?? "Coverage and resolution unknown")))
                 .font(.caption).fixedSize(horizontal: false, vertical: true)
+            if let usage = c.serviceUse {
+                Text(verbatim: c.datasetId).font(.caption.monospaced()).textSelection(.enabled)
+                Text(verbatim: usage).font(.caption).foregroundStyle(.secondary)
+            }
             Text(Self.licence(c)).font(.caption)
                 .foregroundStyle(c.licenceStatus == .known ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
             if c.datasetId.hasPrefix("hydrosheds.") {

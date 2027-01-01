@@ -47,7 +47,10 @@ pub(crate) fn stamp(path: &Path) -> Result<fs::Metadata, SessionError> {
     Ok(state)
 }
 
-fn digest(path: &Path, stop: &AtomicBool) -> Result<(String, fs::Metadata), SessionError> {
+pub(crate) fn digest(
+    path: &Path,
+    stop: &AtomicBool,
+) -> Result<(String, fs::Metadata), SessionError> {
     let state = stamp(path)?;
     let mut file = fs::File::open(path).map_err(|e| io(path, e))?;
     let mut buffer = vec![0; 64 << 10];

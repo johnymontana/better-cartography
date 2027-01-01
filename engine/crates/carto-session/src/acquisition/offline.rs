@@ -79,6 +79,9 @@ pub struct OfflineOutcome {
     pub layer_id: String,
     /// Pinned by this job; empty when everything pinnable already was.
     pub pinned: Vec<PinnedAssetReport>,
+    /// The checksum of the stored display image, never of unvisited tiles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified_image_sha256: Option<String>,
     /// Verified locally against the acquisition receipt, independent of
     /// the availability of any original publisher files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -107,6 +110,7 @@ pub struct OfflineSnapshot {
     layer_name: String,
     provenance: Option<LayerSource>,
     snapshot: SourceSnapshot,
+    image: Option<crate::terrain_assets::ManagedAssetLease>,
     wanted: Vec<Wanted>,
     subset: Option<(carto_data::DatabaseReadCapture, String, String)>,
     already_pinned: usize,
@@ -137,6 +141,7 @@ pub struct PreparedOffline {
     layer_name: String,
     provenance: Option<LayerSource>,
     snapshot: SourceSnapshot,
+    verified_image_sha256: Option<String>,
     /// (index in `resolved_assets`, the pinned file, its location).
     pinned: Vec<(usize, ManagedTerrainFile, String)>,
     already_pinned: usize,
@@ -225,6 +230,39 @@ impl Session {
                 ),
             )
         })?;
+        // Only a managed package raster can be verified locally. A live
+        // display reference has no working copy and grants no tile caching.
+        let image = match &snapshot.ogc_imagery {
+            Some(delivery)
+                if delivery.plan.storage.mode
+                    == carto_catalog::OgcImageryStorageMode::Materialize =>
+            {
+                let carto_core::LayerKind::Raster {
+                    source:
+                        carto_core::RasterSource::File {
+                            managed: Some(file),
+                            ..
+                        },
+                    ..
+                } = &layer.kind
+                else {
+                    return Err(problem(
+                        "/layer_id",
+                        "missing_target",
+                        "Missing managed display image",
+                    ));
+                };
+                Some(
+                    self.terrain_assets
+                        .require(std::slice::from_ref(file))?
+                        .pop()
+                        .ok_or_else(|| {
+                            problem("/layer_id", "missing_target", "No local image to verify")
+                        })?,
+                )
+            }
+            _ => None,
+        };
         let subset = if snapshot.overture.is_some() {
             let (table, geometry, _) = self.layer_table(layer_id)?;
             let db = self.database().ok_or(AcquisitionFailure::NoFeatures)?;
@@ -289,6 +327,7 @@ impl Session {
             layer_name: layer.name.clone(),
             provenance: layer.source.clone(),
             credential_ref: snapshot.credential.clone(),
+            image,
             snapshot,
             subset,
             wanted,
@@ -316,6 +355,7 @@ impl Session {
             layer_name,
             provenance,
             mut snapshot,
+            verified_image_sha256,
             pinned,
             already_pinned,
             gaps,
@@ -373,11 +413,19 @@ impl Session {
         let outcome = OfflineOutcome {
             job_id: job.id().clone(),
             layer_id: layer.to_string(),
+            verified_image_sha256,
             verified_subset_sha256: snapshot.overture.as_ref().map(|s| s.local_sha256.clone()),
             pinned: reports,
             already_pinned,
             gaps,
-            covered_area: snapshot.delivered_area,
+            covered_area: if snapshot.ogc_imagery.as_ref().is_some_and(|d| {
+                d.plan.storage.mode == carto_catalog::OgcImageryStorageMode::Live
+                    || !d.missing_tiles.is_empty()
+            }) {
+                None
+            } else {
+                snapshot.delivered_area
+            },
         };
         let result = if files.is_empty() {
             Ok(())
@@ -465,6 +513,7 @@ impl OfflineSnapshot {
             wanted,
             already_pinned,
             gaps,
+            image,
             credential_ref,
             credential,
             host,
@@ -516,7 +565,18 @@ impl OfflineSnapshot {
         let client = Client {
             credential: &credential_ref,
         };
+        let mut verified_image_sha256 = None;
         let result = (|| {
+            if let Some(asset) = image {
+                enter_named(&mut cx, "verify_image", Stage::Verify)?;
+                let (hash, meta) = crate::raster_prepare::digest(asset.path(), &cancel)?;
+                if meta.len() != asset.descriptor().bytes || hash != asset.descriptor().sha256 {
+                    return Err(AcquisitionFailure::Verify {
+                        reason: "The local display image differs from the acquired copy. Restore the package or inspect the service again.".into(),
+                    }.into());
+                }
+                verified_image_sha256 = Some(hash);
+            }
             if let Some((db, table, geometry)) = subset
                 && let Some(receipt) = &snapshot.overture
             {
@@ -548,6 +608,7 @@ impl OfflineSnapshot {
                 layer_name,
                 provenance,
                 snapshot,
+                verified_image_sha256,
                 pinned,
                 already_pinned,
                 gaps,

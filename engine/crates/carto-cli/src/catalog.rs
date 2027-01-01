@@ -905,6 +905,9 @@ pub(crate) struct ImageryArgs {
     /// A WMTS tile matrix set the layer links to.
     #[arg(long)]
     tile_matrix_set: Option<String>,
+    /// Use a specific matrix in the selected WMTS set instead of auto-selecting by resolution.
+    #[arg(long, conflicts_with = "resolution")]
+    tile_matrix: Option<String>,
     /// Ask for an opaque image (TRANSPARENT=FALSE).
     #[arg(long)]
     opaque: bool,
@@ -933,6 +936,7 @@ impl ImageryArgs {
             || self.elevation.is_some()
             || self.resolution.is_some()
             || self.tile_matrix_set.is_some()
+            || self.tile_matrix.is_some()
             || self.opaque
             || self.storage.is_some()
             || self.keep_partial;
@@ -944,6 +948,7 @@ impl ImageryArgs {
             elevation: self.elevation.clone(),
             resolution: self.resolution,
             tile_matrix_set: self.tile_matrix_set.clone(),
+            tile_matrix: self.tile_matrix.clone(),
             transparent: self.opaque.then_some(false),
             storage: self.storage.map(|s| match s {
                 StorageArg::Materialize => carto_session::OgcImageryStorageMode::Materialize,
@@ -2287,6 +2292,9 @@ fn offline_lines(r: &carto_session::OfflineReadinessReport) -> Vec<String> {
             "{}  {}  {state}  covers {covers}  sources {sources}",
             l.layer_id, l.layer_name
         ));
+        if let Some(summary) = &l.map_delivery {
+            out.push(format!("  {summary}"));
+        }
         out.extend(gaps.iter().map(|g| format!("  {}", gap_line(g))));
         out.extend(l.linked_files.iter().map(|p| format!("  linked {p}")));
     }
@@ -2297,6 +2305,9 @@ fn offline_lines(r: &carto_session::OfflineReadinessReport) -> Vec<String> {
 /// `carto catalog prepare-offline`'s lines.
 fn prepare_offline_lines(o: &carto_session::OfflineOutcome) -> Vec<String> {
     let mut out = vec![format!("job {}", o.job_id)];
+    if let Some(hash) = &o.verified_image_sha256 {
+        out.push(format!("verified local display image {hash}"));
+    }
     out.extend(
         o.pinned
             .iter()
@@ -3455,6 +3466,35 @@ mod tests {
             ]
         );
         assert!(lines(action(&["health", "unknown.product"]), |_| unreachable!()).is_err());
+    }
+
+    #[test]
+    fn map_service_cli_finds_a_named_layer_beyond_the_initial_page() {
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let server = FaultServer::start();
+        let path = "/routes?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0";
+        let address = server.url(path);
+        server.set_resource(
+            path,
+            Resource::new(
+                include_bytes!("../../../../testdata/map-service-layers.xml").to_vec(),
+                "\"v1\"",
+                "application/xml",
+            ),
+        );
+
+        let inspected: carto_session::ServiceInspection = serde_json::from_str(
+            &run_lines(&["service", "inspect", &address, "--collection", "route-200"])[0],
+        )
+        .unwrap();
+        assert_eq!(inspected.description.datasets[0].title, "Trails 200");
+        let error = lines(
+            action(&["service", "inspect", &address, "--collection", "route-999"]),
+            |_| unreachable!(),
+        )
+        .unwrap_err();
+        assert!(!error.to_string().contains("route-999"));
+        assert_eq!(server.requests().len(), 2);
     }
 
     fn run_lines(args: &[&str]) -> Vec<String> {

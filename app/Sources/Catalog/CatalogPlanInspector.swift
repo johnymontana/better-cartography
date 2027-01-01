@@ -76,7 +76,11 @@ struct CatalogPlanInspector: View {
         } else if let error = model.planError {
             ContentUnavailableView {
                 Label("No Plan for This Area", systemImage: "exclamationmark.triangle")
-            } description: { Text(error) }
+            } description: { Text(error) } actions: {
+                if !model.ogcImagery.isEmpty {
+                    Button("Reset Imagery Options") { model.ogcImagery = .init() }
+                }
+            }
         } else if model.selectedDatasetId != nil {
             ProgressView("Planning…").controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {

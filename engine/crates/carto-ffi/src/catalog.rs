@@ -2189,4 +2189,37 @@ mod tests {
         assert!(!first.remove_catalog_credential(profile.into()).unwrap());
         assert!(!second.catalog_connections().unwrap().contains(profile));
     }
+    #[test]
+    fn map_service_ffi_lists_named_layers_before_inspecting_one() {
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let server = FaultServer::start();
+        let path = "/routes?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0";
+        let address = server.url(path);
+        server.set_resource(
+            path,
+            Resource::new(
+                include_bytes!("../../../../testdata/map-service-layers.xml").to_vec(),
+                "\"v1\"",
+                "application/xml",
+            ),
+        );
+
+        let engine = Engine::new();
+        let inspect = |name: Option<&str>, previous| {
+            engine.catalog_inspect_service(
+                address.clone(),
+                name.map(str::to_owned),
+                previous,
+                ServiceDescribeControl::new(),
+            )
+        };
+        let listing = inspect(None, None).unwrap();
+        assert_eq!(listing.report.uninspected.len(), 205);
+        assert!(inspect(Some("route-999"), Some(listing.clone())).is_err());
+        assert_eq!(server.requests().len(), 1);
+        let detail = inspect(Some("route-200"), Some(listing)).unwrap();
+        assert_eq!(detail.report.description.datasets[0].title, "Trails 200");
+        assert_eq!(detail.report.uninspected.len(), 204);
+        assert_eq!(server.requests().len(), 2);
+    }
 }

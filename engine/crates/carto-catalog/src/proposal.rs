@@ -67,6 +67,7 @@ pub const PROPOSAL_STOP_WORDS: &[&str] = &[
     "dataset",
     "datasets",
     "download",
+    "editable",
     "every",
     "extent",
     "fetch",
@@ -195,6 +196,10 @@ pub struct ProposalCandidate {
     pub title: String,
     pub provider_name: String,
     pub geometry: Geometry,
+    /// Trusted interpretation from the descriptor kind, never provider text.
+    /// A plan alone cannot establish snapshot completeness.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_use: Option<String>,
     /// A source description, the requested subset and limits, or offline eligibility and join advice.
     pub summary: String,
     /// Native resolution or source scale, as the descriptor states it.
@@ -249,6 +254,15 @@ impl ProposalCandidate {
             title: d.title.clone(),
             provider_name: d.provider_name.clone(),
             geometry: d.geometry,
+            service_use: match d.service.as_ref().map(|e| e.kind) {
+                Some(crate::ServiceKind::Wfs | crate::ServiceKind::OgcFeatures) => Some(
+                    "Editable features · completeness unknown until Add checks every page".into(),
+                ),
+                Some(crate::ServiceKind::Wms | crate::ServiceKind::Wmts) => {
+                    Some("Display reference only · no editable features".into())
+                }
+                _ => None,
+            },
             summary: d.summary.clone(),
             detail: d.detail.clone(),
             matched,
@@ -267,6 +281,11 @@ impl ProposalCandidate {
             release_review: None,
         }
     }
+}
+
+/// “Editable” is a delivery constraint, even after the content word cap.
+pub fn wants_editable_features(text: &str) -> bool {
+    search_words(text).iter().any(|word| word == "editable")
 }
 
 /// Every content word of `text`: lowercase, split as the catalog search

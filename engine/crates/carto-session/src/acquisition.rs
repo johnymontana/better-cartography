@@ -1250,6 +1250,7 @@ impl Session {
                     elevation: i.elevation.clone(),
                     resolution: Some(i.requested_resolution),
                     tile_matrix_set: i.tile_matrix_set.clone(),
+                    tile_matrix: i.tile_matrix.clone(),
                     transparent: Some(i.transparent),
                     storage: Some(i.storage.mode),
                     keep_partial: i.keep_partial,

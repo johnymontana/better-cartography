@@ -86,6 +86,7 @@ public final class TurnContext: Sendable {
         var catalogDirectory = false
         var catalogCensus = false
         var censusGoal: String?
+        var editableGoal: String?
         var districtOutlinesGoal: String?
         var naturalEarthGoal: String?
         var catalogGebco = false
@@ -138,11 +139,13 @@ public final class TurnContext: Sendable {
         let naturalEarth = lower.contains("natural earth") || words.contains("world") || words.contains("global")
             || lower.range(of: #"\b(10|50|110)m\b"#, options: .regularExpression) != nil
         let district = PhaseRouter.asksForDistrictOutlines(words)
+        let editable = words.contains("editable")
         let asksForHealth = words.contains { ["availability", "available", "retired", "health", "registry"].contains($0) }
         let asksForLookouts = words.contains { ["gnis", "lookout", "lookouts"].contains($0) }
         state.withLock {
             if !$0.proposalRequired {
                 $0.catalogPlanRequired = true
+                if editable, $0.editableGoal == nil { $0.editableGoal = request.text }
                 if district, $0.districtOutlinesGoal == nil { $0.districtOutlinesGoal = request.text }
                 if naturalEarth, $0.naturalEarthGoal == nil { $0.naturalEarthGoal = request.text }
                 $0.catalogNamedArea = $0.catalogNamedArea || PhaseRouter.needsCatalogAreaReview(request)
@@ -155,14 +158,15 @@ public final class TurnContext: Sendable {
                 if ($0.catalogACS || $0.catalogCensus) && $0.censusGoal == nil {
                     $0.censusGoal = request.text
                 }
-                $0.catalogTerrain = $0.catalogTerrain || PhaseRouter.asksForTerrain(words)
+                // A raster-only comparison cannot enforce an editable request.
+                $0.catalogTerrain = $0.catalogTerrain || (!editable && PhaseRouter.asksForTerrain(words))
                 $0.catalogBareEarth = $0.catalogBareEarth || PhaseRouter.asksForBareEarth(words)
                 $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
                 // District outlines require a selected polygon and Overture Buildings.
                 // A generic public lookup would displace host.selection.get.
                 $0.catalogDirectory = $0.catalogDirectory || (words.contains("public") && !district)
                 $0.catalogLibrary = $0.catalogLibrary || PhaseRouter.asksForLibrary(words)
-                $0.catalogSurvey = $0.catalogSurvey || PhaseRouter.asksForSurvey(words)
+                $0.catalogSurvey = $0.catalogSurvey || (!editable && PhaseRouter.asksForSurvey(words))
             }
         }
     }
@@ -441,6 +445,12 @@ public final class TurnContext: Sendable {
             guard state.withLock({ $0.catalogMapConfirmed }), usesMap else {
                 return .denied(reasonCode: "catalog.confirm_area", scope: row.id,
                     diagnostic: "Ask whether the map extent covers the named place. Use ask_user and wait for “Use map extent”, or have the user choose Area in Catalog. Never guess bounds.")
+            }
+        }
+        if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.editableGoal }) {
+            guard (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue == goal else {
+                return .denied(reasonCode: "catalog.editable_features", scope: row.id,
+                    diagnostic: "Use the user's request verbatim so a display image cannot replace editable features.")
             }
         }
         if row.kind != "inspect", let step = state.withLock({ $0.workflowStep }) {

@@ -7572,7 +7572,7 @@
           "maxItems": 4
         },
         "cache_key": {
-          "description": "The package cache directory's name (`cache/ogc/<cache_key>`).",
+          "description": "Stable identity of the rendered selection. Does not grant disk caching.",
           "type": "string"
         }
       },

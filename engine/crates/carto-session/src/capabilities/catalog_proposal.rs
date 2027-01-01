@@ -13,7 +13,7 @@ pub(super) const ROWS: &[Capability] = &[Capability {
     version: 1,
     domain: Domain::Catalog,
     kind: Kind::Inspect,
-    summary: "Propose catalog data for a request such as \"Get trails and huts for this valley\", offline: the request's content words (and those no bundled dataset matched, those no proposed dataset covers, and those past the eight-word cap), up to three datasets that between them match the most words, each with what it is, why it matched, its licence, attribution, credential by reference, destination, estimates (unknown with a reason) and blockers, all planned for one area frozen at this revision, and the exact plan request each was planned with (catalog.acquisition.preview gives the same plan id). Sends nothing, starts no job and commits nothing: the user reviews the proposal in the catalog and starts Add there.",
+    summary: "Propose catalog data for a request such as \"Get trails and huts for this valley\", offline: the request's content words (and those no bundled dataset matched, those no proposed dataset covers, and those past the eight-word cap), up to three datasets that between them match the most words, each with what it is, why it matched, its licence, attribution, credential by reference, destination, estimates (unknown with a reason) and blockers, all planned for one area frozen at this revision, and the exact plan request each was planned with (catalog.acquisition.preview gives the same plan id). An editable request excludes rasters and reports pending completeness for features. Sends nothing, starts no job and commits nothing: the user reviews the proposal in the catalog and starts Add there.",
     arguments: &[
         arg(
             "text",
@@ -65,6 +65,7 @@ pub(super) const ROWS: &[Capability] = &[Capability {
         "hydrosheds_ffi_replans_and_refuses_uncovered_archives",
         "hydrosheds_cli_proposal_preserves_credit_and_regional_refusal",
         "catalog_proposal_get_matches_session",
+        "map_service_get_editable_trails_excludes_raster_even_by_id",
         "catalog_proposal_get_reviews_retired_buildings_without_a_download",
         "catalog_proposal_get_is_an_allowed_offline_inspection",
         "trails_and_huts_proposal_plans_places_and_transportation_and_sends_nothing",

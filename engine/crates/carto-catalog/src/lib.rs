@@ -106,7 +106,7 @@ pub use search::{CoverageMatch, ListingStatus, SearchError, SearchFilters, Searc
 pub use proposal::{
     CatalogProposal, PROPOSAL_MAX_CANDIDATES, PROPOSAL_MAX_TEXT, PROPOSAL_MAX_WORDS,
     PROPOSAL_STOP_WORDS, ProposalCandidate, ProposalRequest, choose_candidates, proposal_id,
-    proposal_words, uncovered_words, unmatched_words, unsearched_words,
+    proposal_words, uncovered_words, unmatched_words, unsearched_words, wants_editable_features,
 };
 pub use provider::{BundledProvider, NO_AREA, Provider};
 pub use recipe::{

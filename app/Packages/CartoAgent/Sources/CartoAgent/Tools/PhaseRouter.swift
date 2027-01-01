@@ -540,7 +540,7 @@ extension PhaseRouter {
         // search, even when the user is offline.
         let terms = Set(words)
         return !asksForCensus(words) && !asksForACS(words) && !terms.isSuperset(of: ["natural", "earth"])
-            && terms.isDisjoint(with: ["overture", "layer", "layers", "dataset", "datasets", "collection", "collections"])
+            && terms.isDisjoint(with: ["editable", "overture", "layer", "layers", "dataset", "datasets", "collection", "collections"])
     }
 
     static func asksForDistrictOutlines(_ words: [String]) -> Bool {
@@ -551,6 +551,7 @@ extension PhaseRouter {
 
     /// A normal Find request opens descriptor search. Saved sources, transfers,
     /// Census, ACS, place names and selected grid evidence have offline inspections.
+    /// Editable requests require a proposal that excludes display-only images.
     public static func prefersCatalogAssistant(_ draft: String) -> Bool {
         let request = RoutingRequest(text: draft)
         let text = catalogRequestText(request)
@@ -558,6 +559,7 @@ extension PhaseRouter {
         // A public district request needs the selected polygon before proposing data.
         if words.first == "get", asksForDistrictOutlines(words) { return true }
         return asksForLibrary(words) || asksForTransfer(words) || asksForGebcoEvidence(words) || asksForCensus(words) || asksForACS(words) || asksForPlaces(request)
+            || (words.contains("editable") && isCatalogDataRequest(request))
     }
 
     /// The trusted goal names data or asks for local Catalog evidence.
@@ -580,16 +582,18 @@ extension PhaseRouter {
         let verbs: Set<String> = ["get", "fetch", "download"]
         let addData = first == "add" && words.dropFirst().first == "data"
         let terrain = asksForTerrain(words)
-        guard verbs.contains(first) || addData || (first == "compare" && terrain) else { return false }
+        let findEditable = (first == "find" || first == "search") && words.contains("editable")
+        guard verbs.contains(first) || addData || findEditable || (first == "compare" && terrain) else { return false }
         // "Get the stroke width", "Download the map as a PNG", "Get the feature
         // count of Countries": a word naming a layer, style, output, table or
         // document operation keeps the goal on its existing route. A word with
         // a routing hint (export, png, svg, reproject, hide, …) names a
         // non-catalog row, so it is one too.
-        // "visible" and "show" are area phrases too ("in the visible area").
+        // Area words, terrain zoom and editable delivery can qualify data.
+        // Layer and table requests still go through the document checks below.
         if words.contains(where: {
-            let areaOrZoom = $0 == "visible" || $0 == "show" || (terrain && $0 == "zoom")
-            return (!areaOrZoom && ToolPhase.hints[$0] != nil) || ToolPhase.colourWords.contains($0)
+            let qualifier = $0 == "visible" || $0 == "show" || $0 == "editable" || (terrain && $0 == "zoom")
+            return (!qualifier && ToolPhase.hints[$0] != nil) || ToolPhase.colourWords.contains($0)
         }) {
             return false
         }

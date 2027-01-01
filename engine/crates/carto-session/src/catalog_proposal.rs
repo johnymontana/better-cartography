@@ -510,11 +510,22 @@ impl Session {
             Frozen::Unsupported { envelope, .. } => (envelope, false),
         };
         let words = proposal_words(&request.text);
+        let editable = carto_catalog::wants_editable_features(&goal);
         request
             .filters
             .validate(Some(&frozen))
             .map_err(|reason| invalid("/filters", "range", reason))?;
         for (i, id) in request.dataset_ids.iter().enumerate() {
+            if let Some(d) = self.catalog().describe(id)
+                && editable
+                && matches!(d.geometry, carto_catalog::Geometry::Raster { .. })
+            {
+                return Err(invalid(
+                    &format!("/dataset_ids/{i}"),
+                    "conflict",
+                    "an image cannot provide editable features",
+                ));
+            }
             if let Some(d) = self.catalog().describe(id)
                 && !request.filters.matches(d, Some(&frozen))
             {
@@ -560,9 +571,9 @@ impl Session {
             None
         };
         let ids = hydro.as_deref().unwrap_or(&request.dataset_ids);
-        let hits = self
-            .catalog()
-            .proposal_hits(&words, &request.filters, &frozen, ids);
+        let hits =
+            self.catalog()
+                .proposal_hits_for(&words, &request.filters, &frozen, ids, editable);
         let chosen: Vec<(String, Vec<carto_catalog::MatchReason>)> =
             if hydro.is_none() && ids.is_empty() {
                 choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES)
@@ -611,6 +622,10 @@ impl Session {
                 .describe(&dataset_id)
                 .ok_or_else(|| SessionError::Other(format!("no catalog dataset {dataset_id}")))?;
             let mut candidate = ProposalCandidate::new(descriptor, matched, plan_request, &plan);
+            if editable && candidate.service_use.is_none() {
+                candidate.service_use =
+                    Some("Editable features · completeness unknown until Add".into());
+            }
             if district_outlines {
                 candidate.summary = format!(
                     "Outlines for the selected polygon. Keep id and geometry. Split local batches. Up to {} MiB including metadata. The total is unknown until Add checks the footers. Ask before changing any limit.",
@@ -866,6 +881,14 @@ mod tests {
             p.candidates[0].dataset_id,
             "natural-earth.ne_110m_populated_places"
         );
+        let p = s
+            .catalog_propose(request("Get rivers for a world map named “editable”"))
+            .unwrap();
+        assert_eq!(
+            p.candidates[0].dataset_id,
+            "natural-earth.ne_110m_rivers_lake_centerlines"
+        );
+        assert!(p.candidates[0].service_use.is_none());
         for name in ["`global roads`", "“Natural Earth roads”", "'world roads'"] {
             let goal = format!("Get trails for the valley named {name}");
             let p = s.catalog_propose(request(&goal)).unwrap();
