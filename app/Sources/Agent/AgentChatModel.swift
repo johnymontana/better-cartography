@@ -115,6 +115,7 @@ final class AgentChatModel {
         return row.kind.rawValue + " · " + String(row.text.prefix(480))
     }
     private(set) var pageResult: AgentPageResult?
+    private(set) var mapDescription: MapDescriptionDraft?
     private(set) var targetWarning: (run: UUID, message: String)?
     @ObservationIgnored private var requestSubject: StudioAskSubject?
     @ObservationIgnored private var originalDraft: String?
@@ -185,6 +186,7 @@ final class AgentChatModel {
     private(set) var loadingHistory = false
     private(set) var selectedCapabilityScopeName: String?
     private(set) var retainedConstraints = false
+    private(set) var classReview: AgentClassReview?
     private(set) var contourReview: AgentContourReview?
     private(set) var toolReview: GuidedMapTool?
     private(set) var imageReview: AgentImageReview?
@@ -321,6 +323,7 @@ final class AgentChatModel {
         let session = sessionID
         joinReview = nil
         thematicReview = nil
+        mapDescription = nil
         let request = UUID(); historyGeneration = request
         loadingHistory = true
         actionTask = Task { [weak self] in
@@ -874,6 +877,9 @@ final class AgentChatModel {
                 ? AttributeJoin(summary: summary, run: event.runID) : nil
             thematicReview = !stopping && !transitioning && joinIncludesSelection && fullCapabilityScope && !retainedConstraints
                 ? ThematicGoal(summary: summary, run: event.runID) : nil
+            mapDescription = !stopping && !transitioning && fullCapabilityScope && summary.stage == .completed
+                && summary.mapDescription?.id == event.runID && summary.mapDescription?.revision == summary.finalRevision
+                ? summary.mapDescription : nil
             pageResult = AgentPageResult(summary, runID: event.runID, incarnation: boundIncarnation)
             finishWorkflowRun(summary, runID: event.runID)
             endedRunIDs.append(event.runID)
@@ -903,6 +909,12 @@ final class AgentChatModel {
         !closed && !busy && !loadingHistory && !hasInFlightEffect && !transitioning &&
             fullCapabilityScope && backend.capabilityScope.isFull && backend.incarnation == boundIncarnation &&
             backend.documentID == boundDocumentID && review.id == currentRunID && spatialReview == review
+    }
+
+    func canReviewDescription(_ draft: MapDescriptionDraft) -> Bool {
+        !closed && !busy && !loadingHistory && !hasInFlightEffect &&
+            fullCapabilityScope && backend.capabilityScope.isFull && backend.incarnation == boundIncarnation &&
+            backend.documentID == boundDocumentID && draft.id == currentRunID && mapDescription == draft
     }
 
     func canReviewMeasure(_ review: ThematicGoal) -> Bool {
@@ -1237,6 +1249,28 @@ extension AgentChatModel {
         updateBrief(request)
     }
 
+    func confirmMapForm(_ choice: MapForm.Choice, for source: MapForm.Source, document: MapDocument) {
+        guard var brief = mapBrief, brief.request.asksAboutForm, includesSelection,
+              bindingIsCurrent, backend.capabilityScope == brief.evidence.scope,
+              brief.evidence.mapForm == .ready(source),
+              brief.context.documentId == document.engine.documentId(),
+              brief.context.revision == source.revision,
+              document.state.selectedLayerIDs == [source.layerID],
+              UInt64(clamping: document.state.revision) == source.revision,
+              case .success(let recommendation) = source.review(choice, request: brief.request.original) else {
+            unavailable = "Check the selected layer and measure again."
+            return
+        }
+        brief.form = recommendation
+        brief.manualSteps = []
+        saveBrief(brief, correction: "Confirmed \(choice.measure?.rawValue ?? "measure") · \(recommendation.skillID) · layer \(source.layerID)")
+    }
+
+    func clearMapForm() {
+        guard mapBrief?.form != nil else { return }
+        mapBrief?.form = nil
+    }
+
     func chooseBriefMeasure(_ measure: MapBriefRequest.Measure) {
         guard var request = mapBrief?.request, request.concernsPopulation else { return }
         request.measure = measure
@@ -1261,6 +1295,7 @@ extension AgentChatModel {
         }
         guard !changes.isEmpty else { return }
         brief.request = request
+        brief.form = nil
         brief.suggestedFormat = nil
         saveBrief(brief, correction: changes.joined(separator: "\n"))
     }
@@ -1361,7 +1396,9 @@ extension AgentChatModel {
         spatialReview = nil
         joinReview = nil
         thematicReview = nil
+        mapDescription = nil
         pageResult = nil
+        classReview = nil
         contourReview?.discard()
         contourReview = nil
         toolReview = nil
@@ -1405,6 +1442,7 @@ extension AgentChatModel {
             if !transitioning, fullCapabilityScope, !retainedConstraints,
                proposalRequests[runID]?.human == summary.goal, let request = GuidedMapTool(summary: summary, run: runID) {
                 toolReview = request
+                if request.kind == .classes { classReview = AgentClassReview(request) }
                 if request.kind == .contours { contourReview = AgentContourReview(request) }
             }
             if !transitioning, fullCapabilityScope, !retainedConstraints,

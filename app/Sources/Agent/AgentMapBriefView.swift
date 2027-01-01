@@ -45,7 +45,10 @@ struct AgentMapBriefView: View {
                     .help("Browse the local index without submitting the brief or starting a download. Return to the map and press ⌘K to review the plan.")
                 }
             }
-            if brief.request.concernsPopulation {
+            if brief.request.asksAboutForm {
+                MapFormReview(model: model, brief: brief, document: document)
+                    .id(brief.evidence.mapForm?.sourceID)
+            } else if brief.request.concernsPopulation {
                 if let question = brief.question { Text(question).bold() }
                 else { Text("Population measure").font(.subheadline.bold()) }
                 HStack {
@@ -60,7 +63,7 @@ struct AgentMapBriefView: View {
                     }
                 }
             }
-            if let plan = brief.plan {
+            if !brief.request.asksAboutForm, let plan = brief.plan {
                 AgentMapPlanView(plan: plan, changeManual: { step in
                     if current && !stale { model.toggleManualStep(step) }
                 }).disabled(stale || model.displayedWorkflow != nil)
@@ -77,9 +80,11 @@ struct AgentMapBriefView: View {
                 }
                 Divider()
             }
-            summary
-            Divider()
-            pins
+            if !brief.request.asksAboutForm {
+                summary
+                Divider()
+                pins
+            }
             if brief.request.planTarget == nil && brief.question == nil {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Which file should we plan first?").font(.subheadline.bold())

@@ -11,6 +11,8 @@ public struct StyleRequest: Sendable {
     let emphasis: Bool
     let typography: Bool
     let hierarchy: Bool
+    let quiet: QuietBasemap.Request?
+    public var quietContext: Bool { quiet != nil }
     let symbols: Bool
     var usesSelection: Bool { selected }
     private let subject: String
@@ -20,9 +22,10 @@ public struct StyleRequest: Sendable {
         let text = SkillDiscovery.intent(goal)
         let words = Set(text.split { !$0.isLetter }.map(String.init))
         let emphasisPhrases = ["more presence", "more prominent", "stand out", "more emphasis"]
-        hierarchy = VisualHierarchy.matches(text)
+        quiet = QuietBasemap.Request(text)
+        hierarchy = quiet == nil && VisualHierarchy.matches(text)
         symbols = MapSymbols.matches(text)
-        emphasis = hierarchy || emphasisPhrases.contains(where: text.contains)
+        emphasis = quiet != nil || hierarchy || emphasisPhrases.contains(where: text.contains)
         typography = MapTypography.matches(text)
         let appearance = symbols || emphasis || typography || !words.isDisjoint(with: [
             "style", "styles", "restyle", "stroke", "fill", "color", "colour", "colors", "colours",
@@ -64,6 +67,7 @@ public struct StyleRequest: Sendable {
     public func targets(layers: [(id: String, name: String)], selection: Set<String>?) -> [String]? {
         // In “soften the mountains so the towns stand out”, the towns
         // benefit from the change. The verified relief layer is its target.
+        if let quiet { return quiet.targets(layers) }
         if ReliefShading.matches(subject) { return nil }
         guard symbols || emphasis || preserveLabels || typography else { return nil }
         if selected { return selection?.sorted() ?? [] }

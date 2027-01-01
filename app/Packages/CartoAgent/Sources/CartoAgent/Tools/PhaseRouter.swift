@@ -210,7 +210,7 @@ public struct PhaseRanking: Sendable {
         let words = Self.words(of: text)
         var reads: [String] = []
         func add(_ id: String) { if !reads.contains(id) { reads.append(id) } }
-        for id in Self.literalTokens(of: text) where ["host.selection.get", "art.frame.get", "page.legend.get",
+        for id in Self.literalTokens(of: text) where ["art.tree.list", "art.frame_override.list", "host.selection.get", "art.frame.get", "page.legend.get",
             "page.scale_bar.get", "page.preflight.run"].contains(id) { add(id) }
         if PageArrangement.matches(SkillDiscovery.intent(text)) {
             add("page.tree.list"); add("art.tree.list"); add("host.selection.get")
@@ -221,6 +221,9 @@ public struct PhaseRanking: Sendable {
             "art.font_report.get", "page.preflight.run"].contains(id) { add(id) }
         if hinted.contains("style.sql.check") { add("style.sql.check") }
         for id in ["label.preview.render", "label.placed.list", "page.legend.get", "page.legend_override.list"] where hinted.contains(id) { add(id) }
+        if QuietBasemap.Request(SkillDiscovery.intent(text)) != nil {
+            add("layer.style.get"); add("label.override.list"); add("art.tree.list")
+        }
         if StyleRequest(text).symbols {
             add("layer.style.get"); add("style.preset.list"); add("style.symbol_default.get")
         }

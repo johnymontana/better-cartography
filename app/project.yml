@@ -66,6 +66,7 @@ targets:
           - $(SRCROOT)/../skills/local-intake.md
           - $(SRCROOT)/../skills/terrain-intake.md
           - $(SRCROOT)/../skills/scale-representation.md
+          - $(SRCROOT)/../skills/slope-aspect.md
           - $(SRCROOT)/../skills/contours.md
           - $(SRCROOT)/../skills/route-profile.md
           - $(SRCROOT)/../skills/map-diagnostics.md
@@ -76,25 +77,36 @@ targets:
           - $(SRCROOT)/../skills/study-area-overlay.md
           - $(SRCROOT)/../skills/aggregate-regions.md
           - $(SRCROOT)/../skills/distance-buffer.md
+          - $(SRCROOT)/../skills/analysis-sensitivity.md
           - $(SRCROOT)/../skills/spatial-relationships.md
           - $(SRCROOT)/../skills/join-attributes.md
+          - $(SRCROOT)/../skills/estimate-reliability.md
           - $(SRCROOT)/../skills/thematic-fill.md
           - $(SRCROOT)/../skills/proportional-symbols.md
           - $(SRCROOT)/../skills/compose-page.md
           - $(SRCROOT)/../skills/map-furniture.md
+          - $(SRCROOT)/../skills/legend-review.md
           - $(SRCROOT)/../skills/page-composition.md
           - $(SRCROOT)/../skills/source-credits.md
           - $(SRCROOT)/../skills/label-review.md
+          - $(SRCROOT)/../skills/required-names.md
           - $(SRCROOT)/../skills/page-preflight.md
           - $(SRCROOT)/../skills/page-export.md
           - $(SRCROOT)/../skills/page-typography.md
           - $(SRCROOT)/../skills/name-placement.md
           - $(SRCROOT)/../skills/relief-shading.md
           - $(SRCROOT)/../skills/map-typography.md
+          - $(SRCROOT)/../skills/quiet-basemap.md
           - $(SRCROOT)/../skills/visual-hierarchy.md
           - $(SRCROOT)/../skills/map-symbols.md
           - $(SRCROOT)/../skills/map-color.md
+          - $(SRCROOT)/../skills/map-comparison.md
           - $(SRCROOT)/../skills/color-accessibility.md
+          - $(SRCROOT)/../skills/frame-orientation.md
+          - $(SRCROOT)/../skills/map-description.md
+          - $(SRCROOT)/../skills/map-form.md
+          - $(SRCROOT)/../skills/source-compatibility.md
+          - $(SRCROOT)/../skills/press-color-review.md
         outputFiles:
           - $(TARGET_BUILD_DIR)/skills/projection-selection.md
           - $(TARGET_BUILD_DIR)/skills/style-labels.md
@@ -103,6 +115,7 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/local-intake.md
           - $(TARGET_BUILD_DIR)/skills/terrain-intake.md
           - $(TARGET_BUILD_DIR)/skills/scale-representation.md
+          - $(TARGET_BUILD_DIR)/skills/slope-aspect.md
           - $(TARGET_BUILD_DIR)/skills/contours.md
           - $(TARGET_BUILD_DIR)/skills/route-profile.md
           - $(TARGET_BUILD_DIR)/skills/map-diagnostics.md
@@ -113,25 +126,36 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/study-area-overlay.md
           - $(TARGET_BUILD_DIR)/skills/aggregate-regions.md
           - $(TARGET_BUILD_DIR)/skills/distance-buffer.md
+          - $(TARGET_BUILD_DIR)/skills/analysis-sensitivity.md
           - $(TARGET_BUILD_DIR)/skills/spatial-relationships.md
           - $(TARGET_BUILD_DIR)/skills/join-attributes.md
+          - $(TARGET_BUILD_DIR)/skills/estimate-reliability.md
           - $(TARGET_BUILD_DIR)/skills/thematic-fill.md
           - $(TARGET_BUILD_DIR)/skills/proportional-symbols.md
           - $(TARGET_BUILD_DIR)/skills/compose-page.md
           - $(TARGET_BUILD_DIR)/skills/map-furniture.md
+          - $(TARGET_BUILD_DIR)/skills/legend-review.md
           - $(TARGET_BUILD_DIR)/skills/page-composition.md
           - $(TARGET_BUILD_DIR)/skills/source-credits.md
           - $(TARGET_BUILD_DIR)/skills/label-review.md
+          - $(TARGET_BUILD_DIR)/skills/required-names.md
           - $(TARGET_BUILD_DIR)/skills/page-preflight.md
           - $(TARGET_BUILD_DIR)/skills/page-export.md
           - $(TARGET_BUILD_DIR)/skills/page-typography.md
           - $(TARGET_BUILD_DIR)/skills/name-placement.md
           - $(TARGET_BUILD_DIR)/skills/relief-shading.md
           - $(TARGET_BUILD_DIR)/skills/map-typography.md
+          - $(TARGET_BUILD_DIR)/skills/quiet-basemap.md
           - $(TARGET_BUILD_DIR)/skills/visual-hierarchy.md
           - $(TARGET_BUILD_DIR)/skills/map-symbols.md
           - $(TARGET_BUILD_DIR)/skills/map-color.md
+          - $(TARGET_BUILD_DIR)/skills/map-comparison.md
           - $(TARGET_BUILD_DIR)/skills/color-accessibility.md
+          - $(TARGET_BUILD_DIR)/skills/frame-orientation.md
+          - $(TARGET_BUILD_DIR)/skills/map-description.md
+          - $(TARGET_BUILD_DIR)/skills/map-form.md
+          - $(TARGET_BUILD_DIR)/skills/source-compatibility.md
+          - $(TARGET_BUILD_DIR)/skills/press-color-review.md
         # End generated skills
     dependencies:
       - package: CartoEngine

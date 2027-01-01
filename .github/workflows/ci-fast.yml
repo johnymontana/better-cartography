@@ -48,7 +48,9 @@ jobs:
         with:
           persist-credentials: false
       - run: scripts/check-deployment-target.sh
+      - run: scripts/check-uti-declarations.py
       - run: scripts/check-agent-local-only.sh
+      - run: scripts/check-native-pins.py
       - uses: actions/setup-python@v6
         with:
           python-version: '3.14'

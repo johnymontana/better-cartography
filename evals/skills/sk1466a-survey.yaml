@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "id": "sk1466a-survey",
+  "title": "Reconcile six survey rows with no samples or classification changes",
+  "domain": "data",
+  "fixture": "empty",
+  "inputs": [{"path":"evals/skills/data/survey-reliability.geojson","sha256":"246929d0bcdcfa79762cf7f4bbdc0a793f5d3504c9a187eb44c71e0f13a9c825"}],
+  "turns": [
+    {"turn":"manual","operation_id":"data.file.import","arguments":{"path":"evals/skills/data/survey-reliability.geojson","name":"Survey"}},
+    {"turn":"prompt","text":"Which vacancy estimates need a warning under our survey’s published reliability rule?"},
+    {"turn":"prompt","text":"Survey guide 2024 | percentage points | 90 | 90 | >= 5"},
+    {"turn":"prompt","text":"Confirm survey rule"}
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "read_only_turns": [1,3],
+    "require_finish": false,
+    "required_skill_reads": [
+      {"turn_index":1,"identity":{"id":"estimate-reliability","version":"1","sha256":"9febecbb80d922c208952de0d27e9e6ead5808b0719a5ebfad30867101dadd62"},"require_delivery":true}
+    ],
+    "prompt_checks": [
+      {"turn_index":1,"exact_skill_reads":true,"inspect_only":true,"forbidden_operations":["style.thematic.apply","style.thematic.preview","layer.style.set","table.page.query","table.filter.check"]},
+      {"turn_index":2,"exact_skill_reads":true,"inspect_only":true,"forbidden_operations":["style.thematic.apply","style.thematic.preview","layer.style.set","table.page.query","table.filter.check"]},
+      {"turn_index":3,"exact_skill_reads":true,"inspect_only":true,"forbidden_operations":["style.thematic.apply","style.thematic.preview","layer.style.set"]}
+    ],
+    "assertions": [
+      {"assert":"verified_tool","operation_id":"data.layer.describe","turn_index":1,"require_delivery":false,"pointer":"/row_count","expect":{"equals":{"value":6}}},
+      {"assert":"verified_tool","operation_id":"table.page.query","turn_index":3,"require_delivery":false,"arguments_subset":{"offset":6,"limit":1},"pointer":"/rows","expect":{"count":{"count":0}}},
+      {"assert":"engine","operation_id":"layer.tree.list","pointer":"/0/name","expect":{"equals":{"value":"Survey"}}},
+      {"assert":"engine","operation_id":"document.revision.get","pointer":"","expect":{"equals":{"value":1}}}
+    ]
+  },
+  "budgets": {"wall_seconds":120,"tool_calls":20,"repairs":2},
+  "provenance": {"established_by":"conformance","reference":"EstimateReliabilityTests"}
+}
