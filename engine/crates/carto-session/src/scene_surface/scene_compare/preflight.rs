@@ -254,4 +254,66 @@ mod tests {
         s.set_art_locked(id, true).unwrap();
         assert!(s.set_terrain_requirements(id, &[], s.revision()).is_err());
     }
+
+    /// `art.terrain_frame.set_requirements` through dispatch is the session
+    /// call: the same frame information at one reviewed revision, one Undo
+    /// step, and no change to the camera or the link.
+    #[test]
+    fn requirements_row_matches_the_session_and_undoes_as_one_step() {
+        use crate::invoke::{InvokeRequest, Outcome};
+        use serde_json::json;
+        let (_dir, mut s, frame, ids) = fixture();
+        let revision = s.revision();
+        let mut before = s.project().clone();
+        let run = s.begin_agent_run(&s.document_id().to_string()).unwrap();
+        let call = |feature_ids: &[String], expected: u64| {
+            InvokeRequest::new(
+                "art.terrain_frame.set_requirements",
+                json!({"art_id":frame.art_id,"feature_ids":feature_ids,"expected_revision":expected}),
+            )
+        };
+        let answer = s.invoke_agent_controlled(&run, call(&ids[..1], revision));
+        let Outcome::Success {
+            result,
+            revision: after,
+            ..
+        } = answer
+        else {
+            panic!("{answer:?}")
+        };
+        assert_eq!(after, revision + 1);
+        let chosen = s.terrain_frame(&frame.art_id).unwrap();
+        assert_eq!(result, json!(chosen));
+        assert_eq!(chosen.required_feature_ids, ids[..1]);
+        assert_eq!(chosen.pose, frame.pose);
+        assert_eq!(chosen.view_id, frame.view_id);
+        // The reviewed revision is spent. A malformed brief, or more than
+        // eight landmarks, is refused without another history step.
+        let stale = s.invoke_agent_controlled(&run, call(&ids, revision));
+        assert!(matches!(stale, Outcome::StaleRevision { .. }), "{stale:?}");
+        for invalid in [vec!["invalid".to_owned()], vec![ids[0].clone(); 9]] {
+            let refused = s.invoke_agent_controlled(&run, call(&invalid, after));
+            let Outcome::ValidationError { errors } = refused else {
+                panic!("{refused:?}")
+            };
+            assert_eq!(
+                (errors[0].path.as_str(), errors[0].code.as_str()),
+                ("/feature_ids", "invalid")
+            );
+        }
+        // The same brief again commits nothing.
+        let same = s.invoke_agent_controlled(&run, call(&ids[..1], after));
+        assert!(
+            matches!(same, Outcome::Unchanged { revision } if revision == after),
+            "{same:?}"
+        );
+        assert_eq!(s.revision(), after);
+        assert_eq!(
+            s.terrain_frame(&frame.art_id).unwrap().required_feature_ids,
+            ids[..1]
+        );
+        s.undo().unwrap();
+        before.revision += 2;
+        assert_eq!(s.project(), &before);
+    }
 }
