@@ -115,10 +115,20 @@ extension MapComparison {
         var byFrame = [String: String]()
         var seen = Set<String>()
         var reference: PageComposition.Frame?
+        var referenceBox: [Double]?
         for item in frames {
             let id = item.node.id
             let args = JSONValue.object(["art_id": .string(id)])
-            let frame = try decode(PageComposition.Frame.self, session.read("art.frame.get", args))
+            let record = try session.read("art.frame.get", args)
+            let frame = try decode(PageComposition.Frame.self, record)
+            // The map rotates inside the frame and the frame can turn on the page.
+            // Compare the rigid axes and size, ignoring only the page translation.
+            guard let node = record["node"], let transform = node["transform"]?.arrayValue?.compactMap(\.doubleValue),
+                  transform.count == 6, let width = node["kind"]?["w"]?.doubleValue,
+                  let height = node["kind"]?["h"]?.doubleValue else {
+                return "Proofs unverified. Check the frame sizes and page rotations."
+            }
+            let box = Array(transform.prefix(4)) + [width, height]
             let overrides = try session.read("art.frame_override.list", args)
             let layers = try decode([PageComposition.Target.Layer].self, overrides["layers"] ?? .null)
             var hidden: Int?, visible = [String]()
@@ -132,11 +142,12 @@ extension MapComparison {
                   let layer = visible.first, seen.insert(layer).inserted else {
                 return "Proofs unverified. Show exactly one different period in each frame."
             }
-            if let reference, reference.extent != frame.extent || reference.crs != frame.crs
+            if let reference, referenceBox != box || reference.extent != frame.extent || reference.crs != frame.crs
                 || reference.rotationDeg != frame.rotationDeg || reference.scaleDenominator != frame.scaleDenominator {
                 return "Proofs differ. Match CRS, extent, scale and orientation before comparing."
             }
             reference = frame
+            referenceBox = box
             byFrame[id] = layer
         }
         for item in legends {

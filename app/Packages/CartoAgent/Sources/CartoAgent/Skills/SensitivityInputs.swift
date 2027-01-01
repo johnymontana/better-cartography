@@ -100,8 +100,13 @@ extension AnalysisSensitivity {
 
         static func read(_ goal: String, _ pair: Scenarios, _ session: Session) throws -> Self? {
             let selection = try session.read("host.selection.get")
-            let ids = selection["selected_layer_ids"]?.arrayValue ?? []
-            let pairs = selection["selected_feature_ids"]?.arrayValue ?? []
+            // Removed layers and features leave the active lists and move to stale.
+            // Never turn that empty selection into a whole-layer comparison.
+            guard let ids = selection["selected_layer_ids"]?.arrayValue,
+                  let pairs = selection["selected_feature_ids"]?.arrayValue,
+                  let stale = selection["stale"]?.arrayValue,
+                  !stale.contains(where: { $0["kind"] == .string("layer") || $0["kind"] == .string("feature") })
+            else { return nil }
             let layers = try MapDiagnostics.tree(session).filter { $0.kind == "vector" }
             guard ids.count <= 1, ids.isEmpty && pairs.isEmpty || selection["revision"]?.jsonText == String(session.revision) else { return nil }
             let text = SkillDiscovery.intent(goal)

@@ -680,6 +680,37 @@ fn catalog_legend_restores_each_class_as_a_named_swatch() {
     assert_eq!(rows.len(), 2);
     for (row, (n, rgb, label)) in rows.iter().zip(&legend.classes) {
         assert_eq!(row.label, format!("{n} · {label}"));
-        assert!(matches!(row.sample, Sample::Class(c) if c == Color::from_hex(rgb).unwrap()));
+        assert!(
+            matches!(row.sample, Sample::Class { color, .. } if color == Color::from_hex(rgb).unwrap())
+        );
     }
+
+    // An override changes the printed text, never the source offered for restoration.
+    let (p, mut node) = project(vec![grid], 1, None);
+    let items = &p.pages[0].items;
+    let original = override_list(&p, &node, items).unwrap();
+    let tree = &original.entries[0];
+    assert_eq!(tree.source_label, "10 · Tree cover");
+    assert_eq!(tree.label, tree.source_label);
+    if let ArtKind::Legend { overrides, .. } = &mut node.kind {
+        overrides.insert(
+            model::LegendOverrideId::new_v4(),
+            model::LegendEntryOverride {
+                entry: tree.entry_id.clone(),
+                detached: false,
+                label: Some("Woodland".into()),
+                order: None,
+                hidden: false,
+            },
+        );
+    }
+    let edited = override_list(&p, &node, items).unwrap();
+    assert_eq!(edited.entries[0].source_label, tree.source_label);
+    assert_eq!(edited.entries[0].label, "Woodland");
+    assert_eq!(laid(&p, &node).entries[0].label, "Woodland");
+    if let ArtKind::Legend { overrides, .. } = &mut node.kind {
+        overrides.clear();
+    }
+    assert_eq!(override_list(&p, &node, items).unwrap(), original);
+    assert_eq!(laid(&p, &node).entries[0].label, tree.source_label);
 }

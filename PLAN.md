@@ -316,6 +316,10 @@ The Mac App Store is a later feasibility decision, not a promised point release.
   By owner decision of 2026-12-31, milestone 21 (3D scenes and publishing) is being
   implemented on main behind an authoring gate. It stays outside 1.0: it is not a 1.0
   commitment and gates no release.
+  **Amended 2026-12-31 (owner direction):** iPad authoring is no longer a non-goal. The iPad
+  authoring app and a free Reader for iPhone and iPad are scoped in §3.11 as an independent
+  milestone, outside the Mac 1.0 sequence and its gates. Windows, Linux and Intel remain
+  non-goals.
 - General executable plugin SDK, public external local API/MCP or operated web-map
   hosting. Internal typed agent tools are distinct from external client access.
 - Full QGIS analysis parity: routing/network analysis, advanced hydrology/remote
@@ -354,6 +358,56 @@ preserve track gaps and display their sampling/smoothing policy; DEM and GPX
 vertical references are not assumed equivalent. Indexes must diagnose stale page
 references and text overset. Data/legend/label refresh must not transfer manual work
 by arbitrary output row order. All of these behaviors share native and typed tools.
+
+### 3.11 Reader and iPad authoring apps (iOS apps, milestone 22)
+
+Added by owner direction of 2026-12-31. The index is [#1500](https://github.com/johnymontana/better-cartography/issues/1500), in
+[milestone 22](https://github.com/johnymontana/better-cartography/milestone/22).
+[ADR 0019](docs/adr/0019-iphone-reader-and-ipad-authoring.md) records the decision. The contracts
+are [docs/design/ios.md](docs/design/ios.md) and
+[docs/design/published-map.md](docs/design/published-map.md), the slices come from
+[docs/design/ios-roadmap.md](docs/design/ios-roadmap.md), and
+[docs/ios-status.md](docs/ios-status.md) records actual progress. This section is not Mac 1.0
+scope: the milestone runs independently of the feature sequence in §5, no gate of that sequence
+depends on it and it waives none. The §4.2 table keeps describing the Mac app; ADR 0019 records
+what its decisions 4 to 8 and 10 become on iOS and iPadOS.
+
+| App | Scope | Boundary |
+|---|---|---|
+| **Better Cartography Reader** (`com.bettercartography.reader`): free, one universal app with iPhone and iPad layouts, requires 27.0 | Opens a *published map*: a self-contained baked file that the engine writes when the author publishes from the Mac app, and from the iPad app in its phase P2. For the cartographer and for anyone a map is sent to. First release, all four required: (a) offline pan and zoom, sharp at any zoom, with no network; (b) GPS position on georeferenced maps; (c) legend, toggles for the layer groups the author chose when publishing, and tap a feature to see its name and the attributes the author published; (d) notes and recorded tracks that return to the authoring app | Does not run the engine (RD-D1, PL-D1) and opens no `.bcarto`. Needs no project data, account or licence, and has no purchase path. It does not edit, re-style, re-project or re-place labels |
+| **Better Cartography** for iPad (`com.bettercartography.ipad`): authoring, requires 27.0 | Full parity with the Mac app is the goal, reached in phases over the same engine, `.bcarto` format, Commands and undo (PD-D1) and mirroring Studio v1: **P1** open, style and labels; **P2** page layout and export, including publishing; **P3** data acquisition and terrain; **P4** the local assistant. It also opens published maps. Projects open from iCloud Drive on Mac and iPad from the first iPad release; Files and AirDrop also work | A phase offers only its own operations. Every other command is shown unavailable with a reason, and content a phase cannot edit is kept on save (PD-02, PD-28). No phase has a date |
+
+Not promised, and not to be inferred from this section:
+
+- **Dates or releases.** P1 to P4 are an order. Signing, device runs, TestFlight and App Store
+  submission are owner steps; no Apple signing identity is in the repository (§7.1).
+- **Unbounded sharpness from a baked file.** The first published-map format is baked raster. The
+  design delivers requirement (a) as sharp to a stated magnification (RD-D29) and reserves an
+  optional vector plane that can arrive later without breaking installed readers. Whether that
+  satisfies (a) is an open owner decision; the design recommends accepting it in writing.
+- **An assistant before P4, or any cloud inference.** P1 to P3 ship without the assistant. P4
+  uses Apple's on-device system model only, on iPads where it is available. MLX models are
+  considered only after measurement on real iPads. The local-inference principle in §2 is
+  unchanged.
+- **iPad pricing.** The iPad app is free and ungated in TestFlight. Its pricing is undecided and
+  is an owner gate before any App Store release; §7.2 is not amended by inference. The Reader
+  stays free.
+- **An iPad release before the sync test.** The iCloud Drive test with a large project database
+  on a real Mac and iPad is the first work of the iPad track, and the release waits on its
+  recorded result.
+- **Device support beyond what is measured.** The iPad hardware floor and the supported document
+  size are open owner decisions. The iPad design proposes M1 or later with 8 GB and project
+  databases up to 2 GB (PD-D26), to be confirmed by measurement on real devices. A simulator
+  result is not device evidence.
+- **Other Apple platforms.** No Mac Catalyst or visionOS build is planned (PL-D2).
+
+The owner waived the Post-1.0 admission gates of [#420](https://github.com/johnymontana/better-cartography/issues/420)
+for these apps on 2026-12-31; that is an owner decision, not validation evidence. The milestone
+supersedes the iPad discovery in [#86](https://github.com/johnymontana/better-cartography/issues/86),
+whose document-safety tasks are carried into slices. Behaviour stays in the engine: it writes and
+verifies the published map (`carto-session`, exposed through `carto-ffi` and `carto-cli`), and the
+Reader only decodes that versioned contract. The few algorithms the Reader has to mirror in Swift
+are a recorded exception, with the engine's reference reader as the oracle (RD-D26).
 
 ---
 
@@ -645,6 +699,18 @@ while it is open. The order above is unchanged for the other milestones. AGENTS.
 order inside milestone 21. Implementation paused late on 2026-12-31 for a handover to a new
 coding agent; [the handover](docs/handover-2026-12-31.md) records where each stream stood.
 
+**iOS apps (owner decision of 2026-12-31).** [iOS apps — Reader and iPad authoring, milestone 22](https://github.com/johnymontana/better-cartography/milestone/22)
+([index #1500](https://github.com/johnymontana/better-cartography/issues/1500)) is active by owner
+request and independent of the feature sequence: the order above is unchanged, and no gate in it
+waits on this milestone. It delivers the free Reader for published maps and the iPad authoring app
+scoped in §3.11 ([ADR 0019](docs/adr/0019-iphone-reader-and-ipad-authoring.md)) in three tracks:
+foundation (engine on iOS and shared code), publish and reader, and iPad. The owner waived the
+[#420](https://github.com/johnymontana/better-cartography/issues/420) admission gates for it, and it
+supersedes iPad discovery [#86](https://github.com/johnymontana/better-cartography/issues/86); the
+Post-1.0 paragraph below keeps its earlier wording for the other candidates. Slices follow the
+standing process rules in AGENTS.md. Implementation is handed to a new coding agent;
+[docs/ios-status.md](docs/ios-status.md) records where the work stands.
+
 **M5.2 implementation may begin now while M5 human verification is pending.**
 Keep the [M5 checks](docs/m5-status.md#what-remains) and acceptance issues open until
 their evidence is complete. Respect explicit issue dependencies and the current review and merge rules.
@@ -768,6 +834,26 @@ closure; [#403](https://github.com/johnymontana/better-cartography/issues/403) a
 obligations. Pin exact dependency/model/font/data licenses and versions during
 implementation; do not infer compliance from project names or dynamic linkage alone.
 
+**iOS and iPadOS apps (owner direction of 2026-12-31).** The two paragraphs above describe the
+Mac app and stand. The apps of §3.11 add two identifiers: Better Cartography Reader is
+`com.bettercartography.reader` (iPhone and iPad) and Better Cartography for iPad is
+`com.bettercartography.ipad`. The iPad app reads and writes the existing
+`com.bettercartography.bcarto.project` type. The types proposed for a published map (`.bcmap`,
+`com.bettercartography.bcmap`) and for returned field data (`.bcfield`,
+`com.bettercartography.bcfield`) are in [docs/design/published-map.md](docs/design/published-map.md).
+They await the owner's confirmation before the format is frozen; the design recommends confirming
+them. Both apps require 27.0 (iOS 27.0 and iPadOS 27.0), equal to the Mac minimum, and every
+deployment target stays equal ([ADR 0006](docs/adr/0006-macos-27-apple-silicon.md), amendment of
+2026-12-31). iOS has no Developer ID path: both apps are distributed only through TestFlight and
+the App Store, as two App Store records under the owner's Apple Developer Program membership, with
+no DMG and no Sparkle ([ADR 0008](docs/adr/0008-direct-distribution-first.md), amendment of
+2026-12-31). The Mac App Store stays the later feasibility decision of §3.8. The Reader is free
+and has no purchase path. The iPad app is free and ungated in TestFlight; its pricing is an open
+owner gate before any App Store release. On iOS GEOS stays dynamic, as on the Mac: it ships as an
+embedded framework (ADR 0007, addendum of 2026-12-31). No signing identity or team identifier is
+in the repository: the owner supplies them when device builds start, and until then iOS work is
+accepted in the simulator.
+
 ### 7.2 Commercial policy
 
 [#407](https://github.com/johnymontana/better-cartography/issues/407) is the versioned launch contract, consuming the local verifier/state machine
@@ -844,7 +930,7 @@ operating review and a named day-30 cohort follow-up. Staging is not public rele
 | Save/recovery or silent wrong export | Zero known reproducible destructive failures at release gates; retain [#293](https://github.com/johnymontana/better-cartography/issues/293)'s actual disposition and provenance of other fixes |
 | Merchant/payment or offline-access errors | One signed-rights contract, verified idempotent events, lifecycle/fault tests, approved markets and explicit live proof; preserve expired read/export |
 | Insufficient switching demand or support margin | Observe real work, paid cohorts, founder time and renewal evidence; finite migration support; no invented retention or assumed free founder capacity |
-| Optional research/platform work delays launch | Keep neural, App Store, iPad, SDK, web/3D/collaboration candidates outside mandatory critical path unless explicitly selected |
+| Optional research/platform work delays launch | Keep neural, App Store, iPad, SDK, web/3D/collaboration candidates outside mandatory critical path unless explicitly selected. The owner selected the iPad and iPhone apps on 2026-12-31 (§3.11): they run as an independent milestone, and no Mac 1.0 gate depends on them |
 | Qualification dependency deadlock | Separate technical feature entry, controlled candidate creation and final human acceptance as in [#78](https://github.com/johnymontana/better-cartography/issues/78); maintain honest pending gate states |
 
 ---
