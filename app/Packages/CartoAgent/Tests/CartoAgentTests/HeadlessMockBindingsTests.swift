@@ -69,6 +69,39 @@ import Testing
         #expect(replay["plan_id"] == .string("actual"))
     }
 
+    @Test func mockRefreshReviewRequiresTheCurrentPinnedComparison() throws {
+        let staged = try JSONValue.parse(#"""
+        {"dataset_id":"fixture.places","layer_id":"layer","revision":3,"applicable":true,
+         "same_release":true,"refresh_id":"staged",
+         "counts":{"added":0,"removed":0,"changed":0,"live_total":7,"candidate_total":7,
+                   "unchanged":4,"ambiguous":1,"unkeyed_live":1,"unkeyed_candidate":1},
+         "analysis":{"review_id":"reviewed","has_baseline":true,"conflict_count":0,
+          "warnings":["Duplicate and missing IDs cannot be matched. Their incoming rows replace local rows without transferring edits."]}}
+        """#)
+        let ids = try HeadlessMockBindings.refreshIDs(staged, layerID: "layer", revision: 3)
+        #expect(ids.refresh == "staged" && ids.review == "reviewed")
+        func reject(_ preview: JSONValue, layer: String = "layer", revision: UInt64 = 3) {
+            #expect(throws: HeadlessMockBindings.BindingError.self) {
+                _ = try HeadlessMockBindings.refreshIDs(preview, layerID: layer, revision: revision)
+            }
+        }
+        reject(staged, layer: "other")
+        reject(staged, revision: 4)
+        var moreDuplicates = try #require(staged.objectValue)
+        var counts = try #require(staged["counts"]?.objectValue)
+        counts["ambiguous"] = .integer(2)
+        moreDuplicates["counts"] = .object(counts)
+        reject(.object(moreDuplicates))
+        for (key, value) in ["review_id": JSONValue.string(""), "warnings": .array([.string("New terms")]),
+                             "conflict_count": .integer(1), "has_baseline": .bool(false)] {
+            var preview = try #require(staged.objectValue)
+            var analysis = try #require(staged["analysis"]?.objectValue)
+            analysis[key] = value
+            preview["analysis"] = .object(analysis)
+            reject(.object(preview))
+        }
+    }
+
     @Test func initialManualFrameLockResolvesTheFixtureWithoutGrantingApproval() async throws {
         let engine = Engine()
         let bindings = HeadlessMockBindings(engine: engine)

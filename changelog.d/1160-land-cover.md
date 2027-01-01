@@ -1,0 +1,1 @@
+- Compare WorldCover editions, preview their legends and add a selected area as raw class codes. A local land or water grid keeps its values separate from its colours. The legend distinguishes unobserved cells, valid zero and missing data.

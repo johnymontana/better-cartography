@@ -33,6 +33,18 @@ struct AgentComposerTests {
         chat.composer = "Connect a folder"
         #expect(ask.allowsRequest(chat) && ask.submitCatalogRoute(chat))
         #expect(openings == [address, "", ""] && chat.composer.isEmpty)
+        ask.onOpenDirectory = { openings.append($0); return true }
+        chat.composer = "Get public trails here"
+        ask.isPage = true
+        #expect(!ask.allowsRequest(chat) && !ask.canOpenCatalog(chat))
+        ask.isPage = false
+        #expect(ask.allowsRequest(chat) && ask.canOpenCatalog(chat))
+        #expect(ask.submitCatalogRoute(chat))
+        #expect(openings.last == "trails" && chat.composer.isEmpty)
+        let before = openings
+        chat.composer = "MAP_KEY=" + String(repeating: "a", count: 32)
+        #expect(!ask.allowsRequest(chat) && !ask.canOpenCatalog(chat))
+        #expect(ask.submitCatalogRoute(chat) && openings == before)
         #expect(chat.rows == rows && !chat.busy)
     }
 

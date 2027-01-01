@@ -1496,7 +1496,7 @@ impl Layer {
         {
             return Err("a managed spatial table requires a derived descriptor".into());
         }
-        if let Some(crate::LayerSource::RasterPreparationV1 { recipe }) = &self.source {
+        if let Some(crate::LayerSource::RasterPreparationV1 { recipe, .. }) = &self.source {
             recipe.validate_for(self)?;
         }
         if let Some(crate::LayerSource::TerrainSurfaceV1 { recipe }) = &self.source {

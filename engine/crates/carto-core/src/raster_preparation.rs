@@ -228,6 +228,8 @@ pub struct RasterSourceFacts {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RasterPreparation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class_legend: Option<crate::raster_style::ClassLegend>,
     pub request: RasterRequest,
     pub input: RasterSourceFacts,
     pub source_sha256: String,
@@ -239,6 +241,13 @@ pub struct RasterPreparation {
 impl RasterPreparation {
     pub fn validate_for(&self, layer: &crate::Layer) -> Result<(), String> {
         self.request.validate()?;
+        if self
+            .class_legend
+            .as_ref()
+            .is_some_and(|l| !l.valid() || !self.request.categorical)
+        {
+            return Err("A class legend requires a categorical grid and valid codes.".into());
+        }
         let crate::LayerKind::Raster {
             source:
                 crate::RasterSource::File {
@@ -385,7 +394,9 @@ mod tests {
             }],
         };
         layer.source = Some(LayerSource::RasterPreparationV1 {
+            catalog_snapshot: None,
             recipe: Box::new(RasterPreparation {
+                class_legend: None,
                 request: r,
                 input,
                 source_sha256: "b".repeat(64),

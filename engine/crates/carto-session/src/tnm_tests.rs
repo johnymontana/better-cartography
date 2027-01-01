@@ -595,6 +595,11 @@ fn tnm_get_retry_waits_and_inline_cap() {
     let (result, sent, waits) = scripted_get(&[None], MAX_RETRY_WAIT_S);
     assert_eq!(result, Ok(()));
     assert_eq!((sent, waits), (2, vec![DEFAULT_RETRY_WAIT_S]));
+    // A long HTTP-date wait must not become the short default retry.
+    let (result, sent, waits) =
+        scripted_get(&[Some("Fri, 06 Nov 2099 08:49:37 GMT")], MAX_RETRY_WAIT_S);
+    assert!(result.unwrap_err().starts_with("throttled"));
+    assert_eq!((sent, waits), (1, vec![]));
     // A second 429 is throttled.
     let (result, sent, _) = scripted_get(&[None, None], MAX_RETRY_WAIT_S);
     assert!(result.unwrap_err().starts_with("throttled"));

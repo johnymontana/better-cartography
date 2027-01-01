@@ -21,7 +21,15 @@ fn gebco(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
 fn describe(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let id = a.layer_id("layer_id")?;
     let selected_rights = a.opt_bool("selected_rights_only")?.unwrap_or(false);
-    if selected_rights
+    let selected_s1m = a.opt_bool("selected_s1m_only")?.unwrap_or(false);
+    if selected_s1m && selected_rights {
+        return Err(SessionError::Validation(vec![crate::ValidationProblem {
+            path: "/selected_s1m_only".into(),
+            code: "conflict".into(),
+            message: "Inspect source footprints and rights separately.".into(),
+        }]));
+    }
+    if (selected_rights || selected_s1m)
         && (!s.stale_selection().is_empty()
             || !s.host_context().is_some_and(|context| {
                 context.revision == s.revision()
@@ -31,10 +39,64 @@ fn describe(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
         return Err(SessionError::Validation(vec![crate::ValidationProblem {
             path: "/layer_id".into(),
             code: "stale".into(),
-            message: "Select one layer and check its source rights again.".into(),
+            message: if selected_s1m {
+                "Select one Seamless 1 m layer and check its source footprints again."
+            } else {
+                "Select one layer and check its source rights again."
+            }
+            .into(),
         }]));
     }
-    match s.layer_source(&id)? {
+    let source = s.layer_source(&id)?;
+    if selected_s1m {
+        use carto_catalog::{
+            S1M_CRS, S1M_DATUM, S1M_MAX_TILES, S1M_RULE, SEAMLESS_1M, USGS_PROVIDER_ID,
+            tnm_release_id,
+        };
+        // Read this delivery, even if the map has moved or TNM now lists
+        // a different generation. Never return another product's evidence.
+        let unavailable = || {
+            SessionError::Validation(vec![crate::ValidationProblem {
+                path: "/layer_id".into(),
+                code: "unavailable".into(),
+                message: "No matching saved Seamless 1 m footprints. Source quality is unknown."
+                    .into(),
+            }])
+        };
+        let snapshot = source.ok_or_else(unavailable)?.snapshot;
+        let files = &snapshot.resolved_assets;
+        if snapshot.provider_id != USGS_PROVIDER_ID
+            || snapshot.dataset_id != SEAMLESS_1M
+            || !(1..=S1M_MAX_TILES).contains(&files.len())
+            || tnm_release_id(files) != snapshot.release.id
+        {
+            return Err(unavailable());
+        }
+        let mut evidence = vec![format!(
+            "{S1M_RULE} {S1M_CRS} metre edges [west, south, east, north], {S1M_DATUM}."
+        )];
+        for file in files {
+            let item = file.item.as_ref().ok_or_else(unavailable)?;
+            let tile = item.seamless.as_ref().ok_or_else(unavailable)?;
+            if item.survey.is_some()
+                || (!tile.footprints.is_empty() && tile.footprint_sha256.is_none())
+            {
+                return Err(unavailable());
+            }
+            evidence.extend(tile.evidence_lines());
+        }
+        return Ok(Reply::value(
+            serde_json::json!({
+                "layer_id": id,
+                "dataset_id": SEAMLESS_1M,
+                "release_id": snapshot.release.id,
+                "completeness": snapshot.completeness,
+                "seamless_evidence": evidence,
+            }),
+            "Saved USGS Seamless 1 m source footprints. Posting interval alone cannot establish accuracy.",
+        ));
+    }
+    match source {
         Some(report) => {
             let release = &report.snapshot.release.id;
             let summary = format!(
@@ -223,7 +285,7 @@ mod tests {
         assert_reads_every_argument(
             &mut s,
             "catalog.source.describe",
-            json!({"layer_id": added, "selected_rights_only": false}),
+            json!({"layer_id": added, "selected_rights_only": false, "selected_s1m_only": false}),
         );
         let outcome = s.invoke(InvokeRequest::new(
             "catalog.source.describe",
@@ -306,6 +368,29 @@ mod tests {
                 "rights": source.rights,
             }),
         );
+    }
+
+    #[test]
+    fn selected_s1m_refuses_unrelated_and_ambiguous_sources() {
+        use super::super::host::tests::context;
+        let server = FaultServer::start();
+        let (mut s, _dir, local, added) = session(&server);
+        let _offline = carto_data::http::NetworkDenied::enter();
+        for ids in [
+            vec![],
+            vec![local.as_str()],
+            vec![added.as_str()],
+            vec![added.as_str(), local.as_str()],
+        ] {
+            s.set_host_context(context(&s, &ids, &[], &[])).unwrap();
+            for layer in [&added, &local] {
+                let args = json!({"layer_id": layer, "selected_s1m_only": true});
+                assert!(matches!(
+                    s.invoke(InvokeRequest::new("catalog.source.describe", args)),
+                    Outcome::ValidationError { .. }
+                ));
+            }
+        }
     }
 
     #[test]

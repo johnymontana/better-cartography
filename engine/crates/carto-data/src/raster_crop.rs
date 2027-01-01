@@ -122,13 +122,36 @@ pub fn read_project_window(
     offset: [usize; 2],
     size: [usize; 2],
 ) -> Result<Vec<f32>, DataError> {
+    read_usgs_window(path, Some(epsg), origin, offset, size)
+}
+
+/// S1M has no overlap border. The source must be the USGS compound
+/// horizontal and vertical reference, not an arbitrary metre-based CRS.
+pub fn read_s1m_window(
+    path: &Path,
+    origin: [i32; 2],
+    offset: [usize; 2],
+    size: [usize; 2],
+) -> Result<Vec<f32>, DataError> {
+    read_usgs_window(path, None, origin, offset, size)
+}
+
+fn read_usgs_window(
+    path: &Path,
+    epsg: Option<u32>,
+    origin: [i32; 2],
+    offset: [usize; 2],
+    size: [usize; 2],
+) -> Result<Vec<f32>, DataError> {
     use gdal::Metadata;
-    const SIDE: usize = 10_012;
+    let side = if epsg.is_some() { 10_012 } else { 10_000 };
     let invalid = || {
-        DataError::Other("Expected a 10012 × 10012 north-up 3DEP 1 m Float32 COG, matching NAD83 / UTM zone, metre heights and NoData −999999".into())
+        DataError::Other(format!(
+            "Expected a {side} × {side} north-up 3DEP 1 m Float32 COG, matching horizontal and vertical reference, metre heights and NoData −999999"
+        ))
     };
     if size.contains(&0)
-        || (0..2).any(|i| offset[i].saturating_add(size[i]) > SIDE)
+        || (0..2).any(|i| offset[i].saturating_add(size[i]) > side)
         || size[0] * size[1] > 16 * 1024 * 1024
     {
         return Err(invalid());
@@ -138,16 +161,26 @@ pub fn read_project_window(
     let crs = ds.spatial_ref()?;
     let gt = ds.geo_transform()?;
     let (bw, bh) = band.block_size();
+    let matches_grid = match epsg {
+        Some(code) => {
+            !crs.is_compound()
+                && crs.axes_count() == 2
+                && crs.auth_name().as_deref() == Some("EPSG")
+                && crs.auth_code()? as u32 == code
+        }
+        None => {
+            crs.is_compound()
+                && crs == gdal::spatial_ref::SpatialRef::from_definition("EPSG:6350+5703")?
+                && !band.unit().trim().is_empty()
+        }
+    };
     if ds.metadata_item("LAYOUT", "IMAGE_STRUCTURE").as_deref() != Some("COG")
         || ds.metadata_item("AREA_OR_POINT", "").as_deref() != Some("Area")
         || ds.raster_count() != 1
-        || ds.raster_size() != (SIDE, SIDE)
+        || ds.raster_size() != (side, side)
         || !(128..=1024).contains(&bw)
         || !(128..=1024).contains(&bh)
-        || crs.is_compound()
-        || crs.axes_count() != 2
-        || crs.auth_name().as_deref() != Some("EPSG")
-        || crs.auth_code()? as u32 != epsg
+        || !matches_grid
         || !gt.iter().all(|v| v.is_finite())
         || (gt[0] - f64::from(origin[0])).abs() > 0.001
         || (gt[3] - f64::from(origin[1])).abs() > 0.001
@@ -327,9 +360,160 @@ fn crop_from(
     })
 }
 
+/// Read one window of an original WorldCover COG without applying the
+/// palette, reconstructing the CRS or resampling from an overview.
+pub fn worldcover_window(
+    path: &Path,
+    origin: [f64; 2],
+    release: &str,
+    palette: &[(u16, [u8; 3])],
+    offset: [usize; 2],
+    size: [usize; 2],
+) -> Result<Vec<u8>, DataError> {
+    let ds = crate::raster::open_geotiff_only(path)?;
+    let step = 1. / 12000.;
+    let gt = ds.geo_transform()?;
+    let band = ds.rasterband(1)?;
+    use gdal::Metadata;
+    let (year, version) = match release {
+        "2020-v100" => ("2020", "V1.0.0"),
+        "2021-v200" => ("2021", "V2.0.0"),
+        _ => return Err(DataError::Other("Unsupported WorldCover release.".into())),
+    };
+    let lat = origin[1] as i32 - 3;
+    let lon = origin[0] as i32;
+    let tile = format!(
+        "{}{:02}{}{:03}",
+        if lat >= 0 { 'N' } else { 'S' },
+        lat.abs(),
+        if lon >= 0 { 'E' } else { 'W' },
+        lon.abs()
+    );
+    let attr = |key: &str, value: &str| ds.metadata_item(key, "").as_deref() == Some(value);
+    let table = band
+        .color_table()
+        .ok_or_else(|| DataError::Other("WorldCover class palette is absent.".into()))?;
+    if !attr("product_type", "LandCover Map")
+        || !attr("product_tile", &tile)
+        || !attr("product_version", version)
+        || !attr("algorithm_version", version)
+        || !attr("time_start", &format!("{year}-01-01T00:00:00Z"))
+        || !attr("time_end", &format!("{year}-12-31T23:59:59Z"))
+        || palette.len() != 11
+        || palette.iter().any(|(n, rgb)| {
+            table
+                .entry_as_rgb(*n as usize)
+                .is_none_or(|entry| [entry.r, entry.g, entry.b] != rgb.map(i16::from))
+        })
+    {
+        return Err(DataError::Other(
+            "WorldCover metadata or palette differs from the reviewed edition.".into(),
+        ));
+    }
+    let expected = [origin[0], step, 0., origin[1], 0., -step];
+    if ds.raster_count() != 1
+        || ds.raster_size() != (36000, 36000)
+        || ds.spatial_ref()?.auth_code()? != 4326
+        || gt
+            .iter()
+            .zip(expected)
+            .any(|(x, y)| !x.is_finite() || (*x - y).abs() > 1e-11)
+        || band.band_type().name() != "Byte"
+        || band.no_data_value() != Some(0.)
+        || band.scale().unwrap_or(1.) != 1.
+        || band.offset().unwrap_or(0.) != 0.
+        || band.block_size().0.saturating_mul(band.block_size().1) > 4_194_304
+        || size[0].saturating_mul(size[1]) > 4_194_304
+        || (0..2).any(|i| size[i] == 0 || offset[i].saturating_add(size[i]) > 36000)
+    {
+        return Err(DataError::Other(
+            "WorldCover grid, encoding or window does not match the selected edition.".into(),
+        ));
+    }
+    worldcover_codes(&band, offset, size)
+}
+
+fn worldcover_codes(
+    band: &gdal::raster::RasterBand<'_>,
+    offset: [usize; 2],
+    size: [usize; 2],
+) -> Result<Vec<u8>, DataError> {
+    // Raw reads ignore independent validity masks. A masked nonzero code
+    // would otherwise be counted as an observed land-cover class.
+    let mask = band.mask_flags()?;
+    if !mask.is_all_valid() && !mask.is_nodata() {
+        return Err(DataError::Other(
+            "WorldCover has a separate validity mask. Only NoData marks missing cells in the reviewed edition.".into(),
+        ));
+    }
+    let dims = (size[0], size[1]);
+    let buf = band.read_as::<u8>((offset[0] as isize, offset[1] as isize), dims, dims, None)?;
+    Ok(buf.into_shape_and_vec().1)
+}
+
+/// One raw byte per source cell. Deliberately keep the palette in the style
+/// so that sampling and raster preparation see unmodified codes.
+pub fn write_worldcover(
+    path: &Path,
+    origin: [f64; 2],
+    size: [usize; 2],
+    codes: Vec<u8>,
+) -> Result<(), DataError> {
+    let [w, h] = size;
+    if w == 0 || h == 0 || w.checked_mul(h) != Some(codes.len()) || codes.len() > 4_194_304 {
+        return Err(DataError::Other("Invalid WorldCover window size".into()));
+    }
+    let opts = RasterCreationOptions::from_iter(["TILED=YES", "COMPRESS=DEFLATE"]);
+    let mut out = DriverManager::get_driver_by_name("GTiff")?
+        .create_with_band_type_with_options::<u8, _>(path, w, h, 1, &opts)?;
+    let step = 1. / 12000.;
+    out.set_geo_transform(&[origin[0], step, 0., origin[1], 0., -step])?;
+    out.set_spatial_ref(&gdal::spatial_ref::SpatialRef::from_epsg(4326)?)?;
+    let mut b = out.rasterband(1)?;
+    b.set_no_data_value(Some(0.))?;
+    b.write((0, 0), (w, h), &mut Buffer::new((w, h), codes))?;
+    out.flush_cache()?;
+    out.close()?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worldcover_refuses_a_masked_nonzero_class() {
+        let dir = tempfile::tempdir().unwrap();
+        let _internal = crate::raster::ThreadConfig::set("GDAL_TIFF_INTERNAL_MASK", "YES");
+        for masked in [false, true] {
+            let path = dir.path().join(format!("cover-{masked}.tif"));
+            let ds = DriverManager::get_driver_by_name("GTiff")
+                .unwrap()
+                .create_with_band_type::<u8, _>(&path, 2, 1, 1)
+                .unwrap();
+            let mut band = ds.rasterband(1).unwrap();
+            band.set_no_data_value(Some(0.)).unwrap();
+            band.write((0, 0), (2, 1), &mut Buffer::new((2, 1), vec![10u8, 80]))
+                .unwrap();
+            if masked {
+                band.create_mask_band(true).unwrap();
+                band.open_mask_band()
+                    .unwrap()
+                    .write((0, 0), (2, 1), &mut Buffer::new((2, 1), vec![255u8, 0]))
+                    .unwrap();
+            }
+            ds.close().unwrap();
+            let ds = crate::raster::open_geotiff_only(&path).unwrap();
+            let band = ds.rasterband(1).unwrap();
+            assert_eq!(band.no_data_value(), Some(0.));
+            let codes = worldcover_codes(&band, [0, 0], [2, 1]);
+            if masked {
+                assert!(matches!(codes, Err(DataError::Other(reason)) if reason.contains("mask")));
+            } else {
+                assert_eq!(codes.unwrap(), [10, 80]);
+            }
+        }
+    }
 
     /// The committed GLO-30 window, or `None` (with a note) when absent.
     fn alps() -> Option<std::path::PathBuf> {
