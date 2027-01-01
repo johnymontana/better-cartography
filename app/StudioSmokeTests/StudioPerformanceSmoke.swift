@@ -88,12 +88,18 @@ extension StudioSmokeTests {
         let open = CACurrentMediaTime()
         let terrain = try await BundledSampleLoader.makeDocument()
         defer { autoreleasepool { terrain.close() } }
-        NSDocumentController.shared.addDocument(terrain)
-        autoreleasepool { terrain.makeWindowControllers() }
-        let terrainHost = try XCTUnwrap(terrain.windowControllers.first as? MapWindowController)
-        let primary = try XCTUnwrap(terrainHost.window)
-        let canvas = try XCTUnwrap(terrainHost.canvas?.view as? MapCanvasView)
-        let renderer = try XCTUnwrap(canvas.delegate as? MapCanvasRenderer)
+        // Mirror AppKit's per-event pools. XCTest can keep an autoreleased
+        // window controller (and its document and renderer) until the entire
+        // async test returns, well past the close being measured here.
+        let (primary, canvas, renderer) = try autoreleasepool {
+            NSDocumentController.shared.addDocument(terrain)
+            terrain.makeWindowControllers()
+            let host = try XCTUnwrap(terrain.windowControllers.first as? MapWindowController)
+            let window = try XCTUnwrap(host.window)
+            let view = try XCTUnwrap(host.canvas?.view as? MapCanvasView)
+            visits.add(host)
+            return (window, view, try XCTUnwrap(view.delegate as? MapCanvasRenderer))
+        }
         var textureTime: CFTimeInterval?
         var useful: CFTimeInterval?
         var presentations: [(submitted: CFTimeInterval, visible: CFTimeInterval)] = []
@@ -110,9 +116,9 @@ extension StudioSmokeTests {
         autoreleasepool {
             terrain.showWindows()
             primary.makeKeyAndOrderFront(nil)
+            primary.setFrame(NSRect(origin: primary.frame.origin, size: CGSize(width: 1100, height: 760)), display: true)
+            canvas.needsDisplay = true
         }
-        primary.setFrame(NSRect(origin: primary.frame.origin, size: CGSize(width: 1100, height: 760)), display: true)
-        canvas.needsDisplay = true
         // A submitted drawable can be dropped by the compositor. If that
         // happens on the first useful texture, request another presentation
         // of the same scene. Count the delay up to Metal presentation.
@@ -135,18 +141,20 @@ extension StudioSmokeTests {
         var frames: [Double] = []
         let panStart = CACurrentMediaTime()
         for step in 0..<12 {
-            if step == 4 || step == 8 {
-                let width: CGFloat = step == 4 ? 900 : 1100
-                primary.setFrame(NSRect(origin: primary.frame.origin, size: CGSize(width: width, height: 760)), display: true)
+            autoreleasepool {
+                if step == 4 || step == 8 {
+                    let width: CGFloat = step == 4 ? 900 : 1100
+                    primary.setFrame(NSRect(origin: primary.frame.origin, size: CGSize(width: width, height: 760)), display: true)
+                }
+                canvas.onPan?(step.isMultiple(of: 2) ? 6 : -4, 1)
+                let start = clock.now
+                canvas.draw()
+                frames.append(elapsed(start))
             }
-            canvas.onPan?(step.isMultiple(of: 2) ? 6 : -4, 1)
-            let start = clock.now
-            canvas.draw()
-            frames.append(elapsed(start))
             try await Task.sleep(for: .milliseconds(16))
         }
         let panEnd = CACurrentMediaTime()
-        canvas.onGestureEnd?()
+        autoreleasepool { canvas.onGestureEnd?() }
         for (i, ms) in frames.enumerated() { result["frameMs\(i)"] = ms }
         let settleStart = clock.now
         try await wait("settled relief") {
@@ -168,12 +176,15 @@ extension StudioSmokeTests {
         try doc.read(from: file, ofType: type)
         doc.fileType = type
         doc.fileURL = file
-        NSDocumentController.shared.addDocument(doc)
-        doc.makeWindowControllers()
-        doc.showWindows()
-        let host = try XCTUnwrap(doc.windowControllers.first as? MapWindowController)
-        let window = try XCTUnwrap(host.window)
-        window.makeKeyAndOrderFront(nil)
+        let (host, window) = try autoreleasepool {
+            NSDocumentController.shared.addDocument(doc)
+            doc.makeWindowControllers()
+            doc.showWindows()
+            let host = try XCTUnwrap(doc.windowControllers.first as? MapWindowController)
+            let window = try XCTUnwrap(host.window)
+            window.makeKeyAndOrderFront(nil)
+            return (host, window)
+        }
         for object in [terrain, terrain.engine, renderer, doc, doc.engine, host] as [AnyObject] { visits.add(object) }
         let ui = StudioSample(document: doc, window: window, controller: host, rivers: "", output: root)
         try await ui.resize(1100, 760)

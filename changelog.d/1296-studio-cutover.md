@@ -1,0 +1,1 @@
+Existing maps now keep their compatible panel and inspector preferences when opening in Studio, even if another saved field is damaged. Canvas commands stay with their document window. Offline Help explains how to switch rooms and reopen maps.
