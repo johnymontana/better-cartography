@@ -513,7 +513,7 @@ struct CatalogResultRow: View {
 @MainActor
 struct CatalogCollectionsView: View {
     @Bindable var model: CatalogSearchModel
-    @State private var connectingService = false
+    @State private var localSource: CatalogLocalSource?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -534,12 +534,12 @@ struct CatalogCollectionsView: View {
                     if model.hasServices {
                         Label(CatalogCollection.services.title, systemImage: "network").tag(CatalogCollection.services)
                     }
-                    Button { connectingService = true } label: {
-                        Label("Connect a Service…", systemImage: "plus.circle")
+                    Button { model.sourceCandidate = ""; model.addingSource = true } label: {
+                        Label("Add Source…", systemImage: "plus.circle")
                     }
                     .buttonStyle(.plain)
                     .selectionDisabled()
-                    .accessibilityHint("Describe a WFS or OGC API Features service by URL")
+                    .accessibilityHint("Inspect a web service, a file or a local folder")
                 }
                 Section("On This Mac") {
                     Label(CatalogCollection.mySources.title, systemImage: "books.vertical").tag(CatalogCollection.mySources)
@@ -553,8 +553,12 @@ struct CatalogCollectionsView: View {
             CatalogFooter(cachedOn: model.page?.cachedOn)
         }
         .onAppear { model.searchIfNeeded() }
-        .sheet(isPresented: $connectingService) {
-            CatalogServiceSheet(client: model.engineClient, document: model.document) { model.servicesDescribed(kind: $0.kind) }
+        .sheet(isPresented: $model.addingSource, onDismiss: {
+            model.sourceCandidate = ""
+            localSource?.inspect(in: model.document)
+            localSource = nil
+        }) {
+            CatalogServiceSheet(document: model.document, initialURL: model.sourceCandidate, local: $localSource, review: model.sourceReview) { model.servicesDescribed(kind: $0.kind, selected: $1) }
         }
     }
 

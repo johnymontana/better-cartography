@@ -7,6 +7,72 @@ use super::prelude::*;
 
 pub(super) const ROWS: &[Capability] = &[
     Capability {
+        id: "catalog.gebco.describe",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Inspect,
+        summary: "Which depths here are measured? Count native GEBCO source categories and edition for exactly one selected layer, offline. Unknown without matching evidence. Never infer safe navigation, water or shoreline from elevation.",
+        arguments: &[],
+        result: ValueType::Json {
+            schema: "catalog.schema.json#/$defs/GebcoEvidence",
+        },
+        availability: Availability::Implemented,
+        effect: Effect::Inspect,
+        prerequisites: &[Prerequisite::OpenDocument],
+        cancellable: false,
+        undoable: false,
+        owner: "#357",
+        tests: &[
+            "catalog_gebco_inspection_uses_selection_and_export_is_host_only",
+            "gebco_refuses_mismatched_or_absent_source_types_and_redacts_evidence",
+            "catalog_gebco_ffi_and_export",
+            "catalog_gebco_cli_and_export",
+        ],
+        bindings: Bindings {
+            session: &["Session.gebco_evidence", "Session.selected_gebco_evidence"],
+            ffi: &["Engine.catalog_gebco_evidence"],
+            cli: &["catalog gebco-evidence"],
+            native: &["LayerSourceSection"],
+        },
+    },
+    Capability {
+        id: "catalog.gebco.export",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Action,
+        summary: "Copy the selected native elevation window and its optional categorical band to a new local GeoTIFF. Only the user chooses the destination.",
+        arguments: &[
+            LAYER,
+            arg(
+                "path",
+                ValueType::Path,
+                Unit::None,
+                "A new local GeoTIFF path.",
+            ),
+        ],
+        result: ValueType::Object {
+            doc: "Successful creation of the numeric GeoTIFF.",
+        },
+        availability: Availability::HostOnly,
+        effect: Effect::FileOverwrite,
+        prerequisites: &[Prerequisite::OpenDocument, Prerequisite::UserConsent],
+        cancellable: false,
+        undoable: false,
+        owner: "#357",
+        tests: &[
+            "catalog_gebco_inspection_uses_selection_and_export_is_host_only",
+            "gebco_preserves_native_signed_cells_types_and_credits_after_reopen",
+            "catalog_gebco_ffi_and_export",
+            "catalog_gebco_cli_and_export",
+        ],
+        bindings: Bindings {
+            session: &["Session.export_gebco"],
+            ffi: &["Engine.catalog_export_gebco"],
+            cli: &["catalog export-gebco"],
+            native: &["LayerSourceSection"],
+        },
+    },
+    Capability {
         id: "catalog.source.describe",
         version: 1,
         domain: Domain::Catalog,

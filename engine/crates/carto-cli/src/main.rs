@@ -50,6 +50,7 @@ mod capability;
 mod catalog;
 mod catalog_3dep;
 mod catalog_compare;
+mod catalog_natural_earth;
 mod catalog_propose;
 mod catalog_recipe;
 mod changeset;
