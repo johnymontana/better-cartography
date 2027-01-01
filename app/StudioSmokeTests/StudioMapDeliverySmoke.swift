@@ -8,7 +8,8 @@ import XCTest
 extension StudioSmokeTests {
     @MainActor
     func testStudioMapDelivery() async throws {
-        let output = URL(fileURLWithPath: try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String))
+        let screenshots = URL(fileURLWithPath: try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String))
+        let output = try fixtureDirectory(in: screenshots)
         let doc = MapDocument()
         defer { doc.close() }
         let source = output.appending(path: "Routes.geojson")
@@ -78,7 +79,7 @@ extension StudioSmokeTests {
         let host = try XCTUnwrap(doc.windowControllers.first as? MapWindowController)
         let window = try XCTUnwrap(host.window)
         window.makeKeyAndOrderFront(nil)
-        let ui = StudioSample(document: doc, window: window, controller: host, rivers: layer.id, output: output)
+        let ui = StudioSample(document: doc, window: window, controller: host, rivers: layer.id, output: screenshots)
         try await ui.resize(1280, 780)
         doc.state.selectedLayerIDs = [layer.id]
         doc.state.selectedFeatureLayerID = layer.id
