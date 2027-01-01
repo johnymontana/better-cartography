@@ -73,6 +73,16 @@ extension SkillCatalog {
             inspectionTools: ["layer.tree.list", "data.layer.describe", "data.coverage.get"],
             scope: .full),
         Entry(
+            identity: SkillIdentity(id: "slope-aspect", version: "1",
+                sha256: "a07c053886165aca4ef06a5f020cc50c1874a85430b98b44d6f214a517294794"),
+            purpose: "Review physical slope or downhill aspect from a prepared local terrain grid before adding class polygons.",
+            positiveRequests: ["Show which slopes face north and distinguish flat ground from missing elevation.", "Classify the steepest hillsides", "Generate slope classes in degrees", "Map aspect on this terrain"],
+            contrastingRequests: ["Make these ridges look softer", "Add 20 m contours with each fifth line emphasized.", "Hide the slope layer"],
+            inputRoles: ["terrain-layer"],
+            outputRoles: ["class-polygons", "styled-layer"],
+            inspectionTools: ["layer.tree.list", "terrain.layer.get", "terrain.class_source.describe", "terrain.source_conflict.list", "terrain.vector_lineage.get", "table.page.query", "layer.style.get", "page.legend.get"],
+            scope: .full),
+        Entry(
             identity: SkillIdentity(id: "contours", version: "1",
                 sha256: "4e7815d623f02d690414d95155d21d62e2066e0a506019f1e73e716b35d505f5"),
             purpose: "Prepare elevation contours from a local DEM and review index lines at print scale.",

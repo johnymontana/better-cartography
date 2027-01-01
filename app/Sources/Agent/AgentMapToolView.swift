@@ -11,13 +11,15 @@ struct AgentMapToolView: View {
         VStack(alignment: .leading, spacing: 6) {
             if let review = chat.contourReview, review.request == request {
                 AgentContourView(review: review, document: document, chat: chat)
+            } else if let review = chat.classReview, review.request == request {
+                AgentClassView(review: review, document: document, chat: chat)
             } else if UInt64(clamping: document.state.revision) != request.revision {
                 Text("The map changed. Inspect the current inputs again.")
             } else {
                 switch request.kind {
                 case .coverage: coverage
                 case .profile: profile
-                case .contours: EmptyView()
+                case .contours, .classes: EmptyView()
                 }
             }
         }.font(.caption)

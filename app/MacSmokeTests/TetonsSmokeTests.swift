@@ -1673,6 +1673,7 @@ struct Journey {
     func reviewInputsAndDelivery() async throws {
         try await reviewRouteProfile()
         try await reviewContours()
+        try await reviewClassPolygons()
         try await reviewScaleRepresentations()
         try await reviewImageExport()
         try await reviewDisplayProjection()

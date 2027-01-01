@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import CartoAgent
 import CartoEngine
 import SwiftUI
 
@@ -15,7 +16,7 @@ struct TerrainClassSheet: View {
                 Picker("Physical measurement", selection: Binding(get: { model.draft.aspect }, set: { value in
                     guard value != model.draft.aspect else { return }
                     model.draft.aspect = value
-                    model.draft.boundaries = value ? "22.5, 67.5, 112.5, 157.5, 202.5, 247.5, 292.5, 337.5" : "0, 5, 15, 30, 45, 90"
+                    model.draft.boundaries = value ? TerrainClassPlan.aspect.boundaries : TerrainClassPlan.slope.boundaries
                 })) {
                     Text("Slope").tag(false)
                     Text("Aspect").tag(true)
@@ -33,6 +34,14 @@ struct TerrainClassSheet: View {
                 .font(.caption).foregroundStyle(.secondary)
             Text("The processing grid is \(model.grid) cells. Polygons use physical elevation and exact cell edges. Missing neighborhoods remain gaps. Shading exaggeration does not affect classes.")
                 .font(.caption).foregroundStyle(.secondary)
+            if let review = model.guidance {
+                Text(review.evidence).font(.caption)
+                Text("Check the key and gaps at reading scale. These classes cannot establish route safety.")
+                    .font(.callout)
+            } else if model.draft.boundaries.components(separatedBy: ",").count > (model.draft.aspect ? 8 : 6) {
+                Text("The default colours repeat at this many classes. Check the symbols and key before sharing.")
+                    .font(.callout)
+            }
             if model.draft.replace {
                 Text("Current styling and the layer name are retained. Changed settings with manual label edits require review before replacement.")
                     .font(.caption).foregroundStyle(.secondary)

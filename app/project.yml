@@ -66,6 +66,7 @@ targets:
           - $(SRCROOT)/../skills/local-intake.md
           - $(SRCROOT)/../skills/terrain-intake.md
           - $(SRCROOT)/../skills/scale-representation.md
+          - $(SRCROOT)/../skills/slope-aspect.md
           - $(SRCROOT)/../skills/contours.md
           - $(SRCROOT)/../skills/route-profile.md
           - $(SRCROOT)/../skills/map-diagnostics.md
@@ -112,6 +113,7 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/local-intake.md
           - $(TARGET_BUILD_DIR)/skills/terrain-intake.md
           - $(TARGET_BUILD_DIR)/skills/scale-representation.md
+          - $(TARGET_BUILD_DIR)/skills/slope-aspect.md
           - $(TARGET_BUILD_DIR)/skills/contours.md
           - $(TARGET_BUILD_DIR)/skills/route-profile.md
           - $(TARGET_BUILD_DIR)/skills/map-diagnostics.md
