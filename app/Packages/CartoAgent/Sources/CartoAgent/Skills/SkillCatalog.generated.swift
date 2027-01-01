@@ -273,6 +273,16 @@ extension SkillCatalog {
             inspectionTools: ["label.preview.render", "label.placed.list", "label.override.list", "layer.style.get", "view.scale.get", "host.selection.get", "table.page.query", "page.preflight.run"],
             scope: .full),
         Entry(
+            identity: SkillIdentity(id: "required-names", version: "1",
+                sha256: "df296992ca5f578ed12d781d1a1548c43e55763c42c75baeab889457b7b5f5bf"),
+            purpose: "Review the reader’s required place names, manual pins and edge risks on one Layout frame at print size.",
+            positiveRequests: ["Will visitors find Jackson Lake, Snake River and my pinned Colter Bay Village on this A4 sheet?", "Check required names on this frame: Moran, Jackson", "Review required names"],
+            contrastingRequests: ["Enlarge the town names", "Why are these labels clipped?", "Check this page proof"],
+            inputRoles: ["map-frame", "labelled-layer", "required-name-list"],
+            outputRoles: ["required-name-review"],
+            inspectionTools: ["host.selection.get", "page.tree.list", "art.tree.list", "art.frame.get", "art.frame_override.list", "page.required_names.get", "page.preflight.run", "layer.style.get", "label.override.list"],
+            scope: .full),
+        Entry(
             identity: SkillIdentity(id: "page-preflight", version: "1",
                 sha256: "dab5940c75f083a997adc7982cbf3efb936e3cd50677d314486eda4c62b6bf97"),
             purpose: "Check a page at its current revision for print blockers, warnings and visual checks before delivery.",

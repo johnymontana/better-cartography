@@ -281,7 +281,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "visual-hierarchy-small", "map-type-before-Original", "map-type-before-Grayscale",
              "map-type-after-Original", "map-type-after-Grayscale", "map-symbols",
              "symbols-key-before", "symbols-key-after", "symbols-key-grayscale",
-             "name-placement", "name-frames",
+             "name-placement", "name-frames", "required-names",
              "visitor-plan", "visitor-plan-needs-elevation",
              "catalog-regions", "catalog-regions-added",
              "catalog-firms", "catalog-firms-add", "catalog-firms-reopened",

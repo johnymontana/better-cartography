@@ -271,6 +271,8 @@ pub struct SceneOptions {
     /// Draw the scene turned in a map frame's box (#895,
     /// `page::frame`); `None`, the default, draws it as it is built.
     pub turn: Option<SceneTurn>,
+    /// Reader's bounded list of label texts or stable IDs for one proof frame.
+    pub required_names: Option<(carto_core::art::ArtId, Vec<String>)>,
 }
 
 impl Default for SceneOptions {
@@ -282,6 +284,7 @@ impl Default for SceneOptions {
             package_dir: None,
             offline: false,
             turn: None,
+            required_names: None,
         }
     }
 }
@@ -343,6 +346,10 @@ pub fn build_scene_with(
         vp,
         options.labels,
         options.turn.as_ref(),
+        options
+            .required_names
+            .map(|(_, names)| names)
+            .unwrap_or_default(),
         &mut |layer| fragments.remove(&layer.id),
     ))
 }
@@ -734,11 +741,12 @@ pub(crate) fn assemble(
     vp: &Viewport,
     label_pass: bool,
     turn: Option<&SceneTurn>,
+    required_names: Vec<String>,
     fragment: &mut dyn FnMut(&Layer) -> Option<Fragment>,
 ) -> DisplayList {
     let mut root = Group::named("map");
     let mut warnings = Vec::new();
-    let mut labels = LabelPass::default();
+    let mut labels = LabelPass::for_proof(required_names);
     let scale = map_scale_denominator(project, vp);
     for layer in &project.layers {
         if let Some(g) = assemble_layer(layer, scale, fragment, &mut labels, &mut warnings) {
@@ -4826,7 +4834,7 @@ mod tests {
             ),
         ];
         let vp = Viewport::fit(Bbox::new(0.0, 0.0, 10.0, 10.0), 100, 100);
-        let dl = assemble(&project, &vp, true, None, &mut |_| None);
+        let dl = assemble(&project, &vp, true, None, Vec::new(), &mut |_| None);
         assert_eq!(dl.warnings.len(), 2, "{:?}", dl.warnings);
         for (name, kind) in [("Roads file", "roads.geojson"), ("Relief", "terrain")] {
             let matching: Vec<_> = dl
