@@ -86,10 +86,6 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     private var previousSize = NSSize.zero
     private var previousTableVisible = false
     private var refusedComposition = false
-    #if DEBUG
-    private var nativeMeasurementWritten = false
-    private var nativeMeasurementScheduled = false
-    #endif
 
     convenience init(document: MapDocument, preferences: UserDefaults = .standard, initialRenameID: String? = nil) {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
@@ -123,11 +119,14 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
             returnFromStudioTask()
             if !isProcessingVisible { processingWorkspace?.retire() }
         }
-        let layers = MapSidebarController(layerList: NSHostingController(rootView: LayerListView(state: document.state, document: document, initialRenameID: initialRenameID,
-            showScenes: { [weak self] in self?.showScenes() })
-            .environment(\.inspectorPresentationContext, layersContext)), catalog: catalogWorkspace.collections,
-            layout: layoutWorkspace.pages, layoutAvailable: LayoutWorkspacePreference.isEnabled(preferences), processing: processing.makeSidebar())
-        layers.onChoose = { [weak self] workspace in
+        let list = LayerListView(state: document.state, document: document, initialRenameID: initialRenameID,
+                                 showScenes: { [weak self] in self?.showScenes() })
+            .environment(\.inspectorPresentationContext, layersContext)
+        let layers = MapSidebarController(
+            layerList: NSHostingController(rootView: list), catalog: catalogWorkspace.collections,
+            layout: layoutWorkspace.pages, layoutAvailable: LayoutWorkspacePreference.isEnabled(preferences),
+            processing: processing.makeSidebar()
+        ) { [weak self] workspace in
             switch workspace {
             case .catalog: self?.showCatalog()
             case .processing: self?.showProcessing()
@@ -212,16 +211,8 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         canvas.onLabelsModeChanged = { [weak self] enabled in self?.toolControl?.selectedSegment = self?.canvas?.anchorsMode == true ? 2 : (enabled ? 1 : 0) }
         inspector.onSelect = { [weak self] tab in self?.shellPreferences.tab = tab; self?.savePreferences() }
         inspector.onShowAttributes = { [weak self] in self?.showAttributeTable() }
-        shell.onLayout = { [weak self] in
-            self?.applyShellLayout()
-            #if DEBUG
-            self?.scheduleRequestedNativeMeasurement()
-            #endif
-        }
+        shell.onLayout = { [weak self] in self?.applyShellLayout() }
         shell.onCloseOverlay = { [weak self] in self?.dismissOverlay() }
-        #if DEBUG
-        NotificationCenter.default.addObserver(self, selector: #selector(measurementWindowBecameMain(_:)), name: NSWindow.didBecomeMainNotification, object: window)
-        #endif
         NotificationCenter.default.addObserver(self, selector: #selector(retireStudioWindow(_:)), name: NSWindow.willCloseNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(windowResized(_:)), name: NSWindow.didResizeNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(layoutPreferenceDidChange(_:)), name: LayoutWorkspacePreference.didChange, object: nil)
@@ -533,7 +524,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
     func showInspector(tab: MapInspectorTab) {
         guard !isSceneVisible, canPresentInspector() else { return }
         guard switchStudio(to: .workbench) else { return }
-        // View › Style/Data/History/Assistant name a map tab: leave the
+        // View › Style/Data/History name a map tab: leave the
         // catalog first so the choice is visible.
         showMap()
         // Leaving the layout is refused while a page field is unfinished.
@@ -615,7 +606,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         catalogWorkspace.openedInspectorOverlay = false
         applyShellLayout()
     }
-    @IBAction func toggleAgentChat(_ sender: Any?) { showAssistant(sender) }
+
     private var focusedPageField: NSView? {
         guard isLayoutVisible, let field = window?.firstResponder as? NSTextView,
               field.isFieldEditor else { return nil }
@@ -843,87 +834,7 @@ final class MapWindowController: NSWindowController, NSMenuItemValidation {
         applyShellLayout()
     }
     private func showAttributeTable() { attributeTable?.isCollapsed = false; applyShellLayout() }
-    #if DEBUG
-    @objc private func measurementWindowBecameMain(_ notification: Notification) {
-        guard UserDefaults.standard.bool(forKey: "ShellMeasure800"),
-              UserDefaults.standard.string(forKey: "ShellMeasurementOutput") != nil,
-              !nativeMeasurementWritten, let window else { return }
-        if let document = inspector?.document,
-           let layer = document.state.layers.first(where: { $0.name == "Lakes" && $0.kind == "vector" })
-                ?? document.state.layers.first(where: { $0.kind == "vector" }) {
-            document.state.selectedLayerIDs = [layer.id]
-        }
-        showAttributeTable()
-        window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: 800, height: 500)), display: true)
-        scheduleRequestedNativeMeasurement()
-    }
-    private func scheduleRequestedNativeMeasurement() {
-        guard !nativeMeasurementScheduled, !nativeMeasurementWritten,
-              UserDefaults.standard.string(forKey: "ShellMeasurementOutput") != nil else { return }
-        nativeMeasurementScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-            self?.nativeMeasurementScheduled = false
-            self?.writeRequestedNativeMeasurement()
-        }
-    }
-    /// Explicit developer launch arguments only. Values come from this visible
-    /// AppKit window after layout, including toolbar control frames individually.
-    private func writeRequestedNativeMeasurement() {
-        guard !nativeMeasurementWritten, let output = UserDefaults.standard.string(forKey: "ShellMeasurementOutput"),
-              let window, window.isVisible, window.windowNumber > 0,
-              window.frame.size == NSSize(width: 800, height: 500), let shell else { return }
-        shell.view.layoutSubtreeIfNeeded()
-        func rectangle(_ value: NSRect) -> [String: Double] {
-            ["x": value.origin.x, "y": value.origin.y, "width": value.width, "height": value.height]
-        }
-        func actualView(_ view: NSView?) -> [String: Any] {
-            guard let view, view.window === window else { return ["attached": false] }
-            return ["attached": true, "visible": !view.isHiddenOrHasHiddenAncestor,
-                    "frameInWindow": rectangle(view.convert(view.bounds, to: nil))]
-        }
-        func tableView(in view: NSView) -> NSTableView? {
-            if let table = view as? NSTableView { return table }
-            for child in view.subviews { if let table = tableView(in: child) { return table } }
-            return nil
-        }
-        let nativeTable = attributeTable.flatMap { tableView(in: $0.viewController.view) }
-        guard nativeTable != nil, attributeTable?.isCollapsed == false else {
-            scheduleRequestedNativeMeasurement(); return
-        }
-        let toolbarViews = window.toolbar?.items.compactMap { $0.view }.filter { $0.window === window } ?? []
-        var ancestor = toolbarViews.first?.superview
-        while let candidate = ancestor, !toolbarViews.allSatisfy({ $0.isDescendant(of: candidate) }) { ancestor = candidate.superview }
-        let controls = window.toolbar?.items.compactMap { item -> [String: Any]? in
-            guard let view = item.view, view.window === window else { return nil }
-            return ["identifier": item.itemIdentifier.rawValue, "label": item.label,
-                    "frameInWindow": rectangle(view.convert(view.bounds, to: nil))]
-        } ?? []
-        let receipt: [String: Any] = [
-            "method": "Visible in-process AppKit NSWindow/NSView readback after layout; logical points",
-            "sourceCommit": UserDefaults.standard.string(forKey: "ShellSourceCommit") ?? "unrecorded",
-            "pid": Int(ProcessInfo.processInfo.processIdentifier), "windowNumber": window.windowNumber,
-            "windowTitle": window.title, "documentID": inspector?.document.engine.documentId() ?? "unknown",
-            "documentPath": inspector?.document.fileURL?.path ?? "unsaved",
-            "executable": Bundle.main.executableURL?.path ?? "unknown",
-            "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown",
-            "macOS": ProcessInfo.processInfo.operatingSystemVersionString,
-            "outerFrameOnScreen": rectangle(window.frame), "contentLayoutRect": rectangle(window.contentLayoutRect),
-            "contentBounds": rectangle(shell.view.bounds), "toolbarControls": controls,
-            "toolbarControlsCommonAncestor": actualView(ancestor),
-            "toolbarControlsCommonAncestorClass": ancestor.map { String(describing: Swift.type(of: $0)) } ?? "none",
-            "nativeAttributeTable": actualView(nativeTable),
-            "toolbarBandNote": "contentLayoutRect excludes the titlebar/toolbar band; individual controls above are measured, not an estimated toolbar union",
-            "canvas": actualView(canvas?.view), "attributeTable": actualView(attributeTable?.viewController.view),
-            "layers": actualView(layersHost?.view), "inspector": actualView(inspector?.view),
-            "attributeTableCollapsed": attributeTable?.isCollapsed ?? true,
-            "inspectorDocked": layoutState.inspectorDocked, "sidebarDocked": layoutState.sidebarDocked,
-            "overlay": overlay.map { $0 == .layers ? "layers" : "inspector" } ?? "none",
-        ]
-        guard let data = try? JSONSerialization.data(withJSONObject: receipt, options: [.prettyPrinted, .sortedKeys]) else { return }
-        do { try data.write(to: URL(fileURLWithPath: output), options: .atomic); nativeMeasurementWritten = true }
-        catch { NSLog("Shell measurement write failed: %@", error.localizedDescription) }
-    }
-    #endif
+
     var isLayersVisible: Bool { layoutState.sidebarDocked || overlay == .layers }
     func performNativeViewAction(_ operationID: String) -> NativeViewReceipt? {
         guard studio.mode != .proof, !isSceneVisible else { return nil }
