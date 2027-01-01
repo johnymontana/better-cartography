@@ -4868,7 +4868,7 @@ mod capability_coverage {
         // #331: executable/configuration selection belongs to the trusted eval
         // caller. It is harness orchestration, not a model-callable operation;
         // exposing arbitrary executable paths would create an inference escape.
-        // #1547: owner-approved CLI-only conformance tools for the draft.
+        // #1547: seven owner-approved CLI-only format 1.0 conformance tools.
         // Transfer inspect and describe to their rows in #1552 and #1559.
         let host_harness_only = BTreeSet::from([
             "eval run",

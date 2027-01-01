@@ -1,4 +1,4 @@
-//! Provisional PM-27 return format. SQLite I/O belongs in carto-published.
+//! Format 1.0 field returns (PM-27). SQLite I/O belongs in carto-published.
 //! UUIDs and UTC times are TEXT, coordinates and observations are REAL,
 //! and missing observations are NULL. Each record retains its own edition.
 

@@ -1,4 +1,4 @@
-//! Draft 1.0 frame registration (PM-11 to PM-13). The publishing host selects
+//! Format 1.0 frame registration (PM-11 to PM-13). The publishing host selects
 //! one operation and measures the accepted cells. The Reader needs only bytes.
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

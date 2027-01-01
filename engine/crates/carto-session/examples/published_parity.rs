@@ -409,7 +409,7 @@ fn evaluate(label: &str, scene: &DisplayList, names: BTreeMap<String, String>) -
     // exhaustive enumeration of every possible toggle state to 256.
     if planes.len() > 9 {
         println!(
-            "  REFUSED: {} alpha planes exceed the draft limit of 8",
+            "  REFUSED: {} alpha planes exceed the format 1.0 limit of 8",
             planes.len() - 1
         );
         return Ok(false);

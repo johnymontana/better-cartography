@@ -1,4 +1,4 @@
-//! Bounded tile codecs and reference rendering for the draft Reader.
+//! Bounded tile codecs and reference rendering for format 1.0.
 use crate::Reader;
 use anyhow::{Context, Result, bail, ensure};
 use carto_core::published::{

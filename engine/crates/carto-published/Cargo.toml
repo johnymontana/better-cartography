@@ -1,6 +1,6 @@
 [package]
 name = "carto-published"
-description = "Draft published map and field data containers and reference reader"
+description = "Published map and field return containers and reference reader for format 1.0"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,4 +1,4 @@
-//! Draft 1.0 feature-id tiles (PM-14, PM-15). The grid origin is the
+//! Format 1.0 feature-id tiles (PM-14, PM-15). The grid origin is the
 //! sheet's top left. Each 512-cell tile has its own raw DEFLATE stream.
 use flate2::{Compression, Decompress, FlushDecompress, Status, write::DeflateEncoder};
 use std::io::Write;

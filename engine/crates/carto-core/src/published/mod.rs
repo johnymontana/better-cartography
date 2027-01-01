@@ -1,4 +1,4 @@
-//! Provisional published map and field return formats. No Reader has shipped.
+//! Published map and field return formats, version 1.0. No Reader has shipped.
 //! The algorithms here operate on validated numbers and bytes, without SQLite.
 pub mod compose;
 pub mod field;

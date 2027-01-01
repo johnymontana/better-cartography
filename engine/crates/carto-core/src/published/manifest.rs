@@ -1,4 +1,4 @@
-//! Wire types for the draft format. Unknown additive fields are ignored.
+//! Wire types for format 1.0. Unknown additive fields are ignored.
 //! The original manifest bytes, including unknown fields, are always hashed.
 use super::lattice::FrameGeoref;
 use schemars::JsonSchema;

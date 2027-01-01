@@ -1,4 +1,4 @@
-//! Provisional 1.0 tile coordinates and level choice (PM-08 and PM-09).
+//! Format 1.0 tile coordinates and level choice (PM-08 and PM-09).
 use super::manifest::{LevelChoice, LevelKind, Sheet};
 
 pub const TILE_PX: u32 = 512;

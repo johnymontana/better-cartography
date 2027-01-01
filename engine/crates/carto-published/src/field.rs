@@ -1,4 +1,4 @@
-//! Draft field return reader and writer (PM-27). Validate the observations
+//! Format 1.0 field return reader and writer (PM-27). Validate the observations
 //! themselves before trusting the summary used by the import review.
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;

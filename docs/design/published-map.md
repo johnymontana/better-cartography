@@ -7,12 +7,12 @@ the author picks the layer groups a recipient can switch on and off. Better Cart
 opens the file with no engine, no project data and no licence (owner decisions 1, 2, 6 and 8 in
 [ADR 0019](../adr/0019-iphone-reader-and-ipad-authoring.md)).
 
-**Status, 2027-01-01.** Format 1.0 is a draft until the freeze described under *Versioning
-and compatibility*. The Mac prototypes measure specific fixtures and link configurations.
+**Status, 2027-01-01.** The owner [froze format 1.0 for `.bcmap` and `.bcfield`](https://github.com/johnymontana/better-cartography/issues/1509#issuecomment-8294017503).
+The Mac prototypes measure specific fixtures and link configurations.
 They do not implement the production writer or qualify the Reader. The original design cited
 code paths on main at `5434f1fc8`. The measurements name their own revisions and limits.
 
-**Trying the draft.** From `engine/`, run `cargo build -p carto-cli --bin carto`.
+**Try the reference implementation.** From `engine/`, run `cargo build -p carto-cli --bin carto`.
 Use `target/debug/carto publish make-fixtures ../testdata/published-map` to generate
 the conformance files. The reference algorithms live in `carto_core::published`.
 
@@ -245,7 +245,7 @@ The rule is data in the manifest. It is defined once, in
 `carto_core::published::tiles::level_for`, and ported to Swift against engine-generated vectors
 (*Validation*). A reader does not choose its own rule.
 
-**Densities (RD-D5).** Fixed sheets default to 12 px per unit. The author chooses 6, 9, 12 or 18,
+**Densities (RD-D5).** The default is a fixed sheet at 12 px per unit. Authors can choose 6, 9, 12 or 18,
 which are sharp to 2×, 3×, 4× and 6× on a 3× phone. Ladder sheets use 4.25 px per unit (3 × √2)
 with √2 steps, so no level is upsampled on a 3× screen. With `max_upsample` 2, a fixed sheet at
 12 px per unit is sharp to 4× and stops at 8× on a 3× iPhone, and is sharp to 6× and stops at 12×
@@ -263,7 +263,9 @@ to the level size. A missing row in an alpha plane is a transparent tile.
 | 3 | `solid` | A tile of one colour: 4 bytes | Exact |
 | 4 | `a8-deflate` | Frame coverage masks | Exact |
 
-In quality `high` the writer picks, per opaque tile, whichever of PNG and JPEG is smaller.
+In quality `high` the writer uses baseline 4:4:4 JPEG at Q90 or higher only when it is
+smaller than PNG. If the decoded level scores below 40 dB RGB PSNR against the original
+opaque pixels, the writer re-encodes the entire level losslessly (PM-30).
 Quality `lossless` forbids JPEG. The encoders (`jpeg-encoder`, `png`, `flate2`) are already in
 `engine/Cargo.lock`. Rejected: PNG with straight alpha for overlay planes, because decoder
 premultiplication rounds differently from Skia; WebP or JPEG XL in 1.0, which can arrive later as
@@ -317,7 +319,7 @@ A georeferenced frame's `georef` (values illustrative):
 }
 ```
 
-`area_of_use_wgs84` is west, south, east, north. The provisional `crs_to_sheet`
+`area_of_use_wgs84` is west, south, east, north. The `crs_to_sheet`
 order is `[a, b, c, d, e, f]`, with x = a·E + b·N + c and y = d·E + e·N + f.
 A frame without georeference carries `{"kind": "none", "reason": …}`,
 where the reason is `no_crs`, `no_operation`, `operation_area` or `author_disabled`.
@@ -516,8 +518,9 @@ layers always on, regroups, or changes the blend. Baking both states of an affec
   layer out of range at the design scale is absent at every zoom and is an `omitted` finding. On
   a ladder sheet a group with no ink at the current level reads "Not shown at this zoom".
 
-**Recomposition parity** remains a merge gate. The proposed maximum difference from the
-engine's direct render is 2/255 per channel across the all-on lossless sheet. The
+**Recomposition parity** remains a merge gate. Use one fixed set of layer colours for
+every visibility state. Each lossless result must match the engine's direct render
+within 2/255 per channel. The
 [S2 prototype](https://github.com/johnymontana/better-cartography/pull/1595) exceeded it on
 2027-01-01. At 800 × 1000 px, one candidate group per painted layer, Tetons admitted all
 four groups and differed by up to 3/255 (18 channels over 2). Countries admitted its only
@@ -525,7 +528,7 @@ group and differed by up to 4/255 (96 channels over 2). Empty was exact. A contr
 Multiply relief over a synthetic tint refused both and admitted the vectors above them.
 Direct premultiplied readback and reconstruction from straight RGBA agreed.
 
-**Draft rounding check (R05).** Combining several draws into one 8-bit plane changes where
+**Rounding check (R05).** Combining several draws into one 8-bit plane changes where
 rounding occurs. The [Mac probe](../../engine/crates/carto-session/examples/published_parity.rs)
 first tries isolated premultiplied bands. It then tries calibrating each band over five
 fixed grey backgrounds. If a channel still exceeds 2/255, it tries the adjacent byte of the
@@ -604,8 +607,8 @@ stopped"), with the affected sheet or frame (PM-19).
 
 **Fidelity gate (PM-30).** For every conformance fixture, the reference reader's render of a
 whole level with all groups on is compared with the engine's direct export of the same sheet at
-the same size: lossless planes within the recomposition tolerance, JPEG above a PSNR threshold
-set by S1.
+the same size. Lossless planes must stay within 2/255 per channel. Levels containing
+JPEG must reach at least 40 dB RGB PSNR across the whole level.
 
 **Decoder measurements (S10, 2027-01-01).** On an M4 Max running macOS 27.3.1 the
 [codec probe](https://github.com/johnymontana/better-cartography/pull/1595) compared nine
@@ -616,7 +619,7 @@ DEFLATE. Two-band masked Metal composition differed from the integer reference b
 
 For the same baseline 4:4:4 JPEG bytes, ImageIO and zune-jpeg 0.5.15 differed by up to 41/255
 at Q80. Across Q90 through Q100 the maximum was 3/255 over 43,023,585 channel comparisons.
-Use Q90 as the proposed minimum and 3/255 as a decoder comparison tolerance on these
+At Q90 or higher, allow at most 3/255 per channel between the two decoders on these
 fixtures. This measures agreement between decoders. The fidelity gate above measures
 encoding loss against the original pixels.
 
@@ -666,12 +669,13 @@ carto-core and Skia drawing on iOS. On 2026-12-31 the engine has drawn a map on 
 simulator proof of draft pull request #1501, not in a merged build
 ([status](../ios-status.md)). Nothing that draws map content is written in Swift.
 
-### Provisional 1.0 byte layouts
+### Format 1.0 byte layouts
 
-The [owner](https://github.com/johnymontana/better-cartography/issues/1509#issuecomment-8278317734)
-authorized [R05](https://github.com/johnymontana/better-cartography/issues/1547) as a draft.
-The owner must sign off on the freeze before merge. The conformance files exercise this
-proposal. `RELEASED_READER` is `None`. Once a Reader ships, fixes must remain additive.
+The [owner's sign-off](https://github.com/johnymontana/better-cartography/issues/1509#issuecomment-8294017503)
+adopts these six layouts from [R05 at `015edc6e1`](https://github.com/johnymontana/better-cartography/commit/015edc6e1d1e7149d7aa3e1e282487ba80e259e6).
+Preserve 1.0 readability as the format grows. The Swift Reader must pass the same
+conformance fixtures as the Rust reference. `RELEASED_READER` remains `None` until
+a Reader ships.
 
 1. **Affine.** Apply `crs_to_sheet` in the order `[a,b,c,d,e,f]` to the projected pair
    `[E,N]`. The result is `[aE+bN+c,dE+eN+f]` in sheet units. The inverse requires a
@@ -745,13 +749,10 @@ The world uses Natural Earth countries in Equal Earth. The Letter page has a mai
 frame, a 15° inset, a legend and an attribution block. The probe made a fresh CLI export
 per overview. Reusing a single display list at multiple densities is still to be tested.
 
-**Proposed defaults.** Keep 12 px per point for fixed sheets and 4.25 for each ladder
-step pending the owner's sharpness decision. At Q90 the minimum whole-level RGB PSNR
-against the opaque source was 39.509 dB. Propose 40 dB per level and lossless encoding
-when the level misses it. Only the last overviews of the fixed and ladder sheets fell
-short (39.984 and 39.509 dB). The measured sizes precede that fallback. The comparison
-uses decoded JPEG and lossless tiles together. Check text and thin strokes visually
-before freezing a threshold.
+**Format 1.0 defaults.** Use 12 px per point for fixed sheets and 4.25 for each ladder
+step. At Q90 only the last Tetons overviews fell below 40 dB RGB PSNR (39.984 dB for
+fixed and 39.509 dB for ladder). The measured sizes precede the whole-level lossless
+fallback. The comparison uses decoded JPEG and lossless tiles together.
 
 The publish check estimates bytes per sheet for each density and quality choice before
 writing. Show that estimate in the publish sheet (PM-20). The full package cost and A2
@@ -783,7 +784,7 @@ from the authoring app after import, through the existing `data.gpx.export`
 | `track_points` | `track`, `seg`, `seq`, `time`, `lat`, `lon`, `ele_m`, `ele_ellipsoid_m`, `h_acc_m`, `v_acc_m`, `speed_mps`, `course_deg` |
 | `attachments` | `id`, `note`, `mime`, `width`, `height`, `bytes`, `created_at`. Photos, long edge at most 2,048 px, camera location metadata removed |
 
-**Draft storage.** Store UUIDs and RFC 3339 timestamps ending in `Z` as TEXT, coordinates
+**Format 1.0 storage.** Store UUIDs and RFC 3339 timestamps ending in `Z` as TEXT, coordinates
 and observations as REAL, and missing observations as NULL. The conformance attachment
 uses an 8-bit RGB PNG of at most 16 MiB, limited to IHDR, IDAT and IEND chunks. This
 restriction keeps location metadata out of the fixture. Photo support at launch is a
@@ -940,7 +941,7 @@ carto field make-fixture NEW.bcfield
 
 ### Capability rows
 
-For the R05 draft the owner authorized a narrow exception to ADR 0012 for seven CLI-only
+For R05 the owner authorized a narrow exception to ADR 0012 for seven CLI-only
 conformance commands. The coverage test names each one and rejects stale paths or agent bindings.
 These are `publish inspect`, `publish render`, `publish locate`, `publish identify`,
 `publish make-fixtures`, `field describe` and `field make-fixture`. Move `publish inspect`
@@ -1047,8 +1048,8 @@ checks them and the Swift decoder's tests consume the same files. Keep them smal
 - `groups.png` and `groups-hidden.png` are the lossless reference renders for level 0
   of `groups.bcmap`, first with all layers and then with both switchable groups hidden.
 - Decode exactness: alpha planes and masks are raw bytes after inflate, and opaque PNG has no
-  alpha to premultiply. JPEG decoders differ by a unit or two between ImageIO and the Rust
-  reference, so bit-exact tests use lossless fixtures and JPEG fixtures use a tolerance (S10).
+  alpha to premultiply. Use lossless fixtures for bit-exact tests. Allow up to 3/255 per
+  channel between ImageIO and the Rust reference for the same Q90–100 JPEG bytes (S10).
 
 **Merge-gate tests the writer slices add.**
 
@@ -1057,7 +1058,7 @@ checks them and the Swift decoder's tests consume the same files. Keep them smal
 | Allowlist absence (PM-14) | Publish a fixture with sentinel values in non-allowlisted columns, GPX archive tables and undo data; inflate every blob of the result; no sentinel is found |
 | Lattice self-check (PM-12) | The error measured on the encoded lattice does not exceed the figure written, or the build fails |
 | Determinism (PM-06) | Equal inputs, build id and `published_at` give an equal digest |
-| Recomposition parity (PM-10) | All groups on matches the engine's direct render within 2/255 per channel for lossless planes |
+| Recomposition parity (PM-10) | Every visibility state matches the direct render within 2/255 per channel for lossless planes |
 | Fidelity (PM-30) | Every conformance fixture matches the engine's direct export within the stated tolerance |
 | Identify parity (PM-15) | `carto publish identify` agrees with `feature_pick::feature_at` within one grid cell |
 | Forward compatibility (PM-04) | `future.bcmap` opens and renders; `needs-newer.bcmap` is refused with `needs_newer_reader` |
@@ -1101,15 +1102,14 @@ RD-D31) are recorded with the app.
 
 ## Owner decisions
 
-The decisions below use ADR 0019 numbering. The provisional layouts above still require
-the owner's sign-off on #1509.
+The decisions below use ADR 0019 numbering.
 
 | | Decision | Direction | Effect on the format |
 | --- | --- | --- | --- |
 | 1 | [Zoom](https://github.com/johnymontana/better-cartography/issues/1504) | Sharp through 4× on a 3× phone, show the 8× limit | Default density |
 | 2 | [Rights](https://github.com/johnymontana/better-cartography/issues/1505) | Apply both gates to tile-service pixels. Allow permanent Reader attribution pending counsel review | PM-17 |
 | 3 | Cut lines for the first App Store release: ladder view sheets in the publish UI, photos on notes, GPX export from the reader | Ladder sheets in the UI after S1 shows acceptable sizes; photos only if the field-data work is on schedule; GPX export in reader 1.1 | None. Format 1.0 carries ladder levels and `attachments` either way |
-| 6 | [File names](https://github.com/johnymontana/better-cartography/issues/1509) | Confirmed both extensions and type identifiers. Freeze pending | .bcmap and .bcfield |
+| 6 | [Format 1.0](https://github.com/johnymontana/better-cartography/issues/1509#issuecomment-8294017503) | Confirmed both extensions and type identifiers. Froze format 1.0 on 2027-01-01 | .bcmap and .bcfield |
 | 7 | [Sharing](https://github.com/johnymontana/better-cartography/issues/1512) | Advisory sharing and optional instructions with a preview | `onward_sharing` and `return_hint` |
 
 ## Spikes

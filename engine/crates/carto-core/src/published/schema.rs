@@ -1,4 +1,4 @@
-//! PM-02, PM-04. Draft 1.0, independent of the project schema number.
+//! PM-02, PM-04. Format 1.0, independent of the project schema number.
 use super::manifest::{Integrity, IntegrityTable};
 
 pub const APPLICATION_ID: i32 = 0x4243_4d50; // BCMP

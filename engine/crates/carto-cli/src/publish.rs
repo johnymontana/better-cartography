@@ -50,7 +50,7 @@ pub enum PublishAction {
         #[arg(long, value_name = "GROUP")]
         hide: Vec<String>,
     },
-    /// Generate the provisional Reader conformance set.
+    /// Generate the format 1.0 Reader conformance set.
     MakeFixtures { dir: PathBuf },
 }
 
