@@ -22,7 +22,11 @@ extension Engine: CatalogConnectionEngine {}
 /// only, never a key, and no key is kept in this object.
 @MainActor @Observable
 final class CatalogConnections {
+    #if CARTO_MAC_UI_SMOKE
+    static let shared = CatalogConnections(store: CatalogSmokeStore())
+    #else
     static let shared = CatalogConnections(store: CatalogKeychain())
+    #endif
 
     private(set) var profiles: [CatalogConnectionProfile] = []
     /// Why the Keychain could not be read at launch; `nil` when it was.

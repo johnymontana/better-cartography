@@ -7,6 +7,21 @@ import XCTest
 /// Exercise the actual acquisition launcher and job registry. The only
 /// server is the test-owned pinned fixture on IPv4 loopback.
 final class CatalogTransferSmoke: XCTestCase {
+    // Only for comparison across the two hosted XCTest processes. The app
+    // must reconstruct its own plan and load its own journal after launch.
+    private struct PausedTransfer: Codable {
+        let processID: Int32
+        let documentID: String
+        let planID: String
+        let jobID: String
+        let transfer: CatalogTransferPlan
+        let requests: UInt64
+        let observedBytes: UInt64
+        let reservedBytes: UInt64
+        let checkpointBytes: UInt64
+        let accessibility: Data
+    }
+
     @MainActor
     func testStopReopenResumeAndPrepareOffline() async throws {
         guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
@@ -19,14 +34,6 @@ final class CatalogTransferSmoke: XCTestCase {
         let package = root.appending(path: "Transfer.bcarto", directoryHint: .isDirectory)
         let journal = root.appending(path: "transfer-jobs", directoryHint: .isDirectory)
         let manager = NSDocumentController.shared
-        let document = MapDocument()
-        document.fileType = "com.bettercartography.bcarto.project"
-        document.markDocumentNonUndoableChange()
-        manager.addDocument(document)
-        defer { if manager.documents.contains(document) { document.close() } }
-        let provider = try CatalogReplaySmoke.install(in: document)
-        document.makeWindowControllers()
-        document.showWindows()
 
         func wait(_ reason: String, until ready: () throws -> Bool) async throws {
             let deadline = ContinuousClock.now.advanced(by: .seconds(60))
@@ -62,66 +69,107 @@ final class CatalogTransferSmoke: XCTestCase {
             try CatalogJSON.decode(CatalogTransferStatus.self, from: map.engine.catalogTransferStatus(planId: id))
         }
 
-        let accessibility = try await CatalogReplaySmoke.review(document, provider: provider, root: root)
-        // Explicit new user selection. Never treat the pinned Places control
-        // as delivery of the trails or elevation in the Assistant's proposal.
-        let catalog = try await review(document)
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-            document.save(to: package, ofType: "com.bettercartography.bcarto.project", for: .saveOperation) { error in
-                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
-            }
-        }
-        await catalog.settle()
-        let plan = try XCTUnwrap(catalog.plan)
-        let window = try XCTUnwrap(document.windowForSheet)
-        try CatalogReplaySmoke.capture(window, root: root, name: "catalog-add")
-        let original = document.engine.revision()
-        // Follow Review Add and the one-use confirmation in Studio. Presenting
-        // the terms must never start the transfer.
-        XCTAssertNil(window.attachedSheet)
-        let offer = try XCTUnwrap(catalog.offer(), catalog.addDisabledReason ?? "No transfer offer")
-        catalog.reviewingTransfer = offer
-        try await wait("Review Transfer did not appear") {
-            catalog.reviewingTransfer?.id == offer.id && window.attachedSheet?.isVisible == true
-        }
-        let consentSheet = try XCTUnwrap(window.attachedSheet)
-        try CatalogReplaySmoke.capture(consentSheet, root: root, name: "catalog-add-review")
-        XCTAssertTrue(catalog.isCurrent(offer))
-        XCTAssertEqual(offer.plan, plan)
-        XCTAssertEqual(offer.plan.datasetId, "fixture.places")
-        XCTAssertEqual(offer.plan.destination.destinationHost, "127.0.0.1:\(port)")
-        XCTAssertFalse(offer.plan.destination.canRevealArea)
-        XCTAssertEqual(offer.plan.licence.name, "CC0-1.0")
-        XCTAssertEqual(offer.consent, "Add authorizes this transfer only.")
-        XCTAssertEqual(document.engine.revision(), original)
-        XCTAssertTrue(document.engine.jobList().isEmpty)
-        let first = try XCTUnwrap(catalog.confirm(offer), catalog.addError ?? "Add did not start")
-        XCTAssertNil(catalog.confirm(offer), "A transfer offer cannot be accepted twice")
-        XCTAssertEqual(document.engine.jobList().map(\.id), [first])
-        catalog.reviewingTransfer = nil
-        try await wait("No durable first interval") {
-            let current = try status(document, plan.planId)
-            return document.catalogJobs.live?.id == first && (current.attempt?.usage.checkpointBytes ?? 0) >= 512
-        }
-        document.catalogJobs.cancel(id: first)
-        try await wait("Stop did not finish") { document.catalogJobs.last?.id == first }
-        try await wait("Review Transfer did not close") { window.attachedSheet == nil }
-        XCTAssertEqual(document.catalogJobs.last?.state, .cancelled)
-        XCTAssertEqual(document.engine.revision(), original)
-        let paused = try status(document, plan.planId)
-        XCTAssertTrue(paused.canResume)
-        document.close()
-        try await wait("Document stayed open") { !manager.documents.contains(document) }
+        let handoff = root.appending(path: "transfer-paused.json")
+        let phase = try String(contentsOf: root.appending(path: "transfer-phase"), encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let processID = ProcessInfo.processInfo.processIdentifier
+        if phase == "stop" {
+            let document = MapDocument()
+            document.fileType = "com.bettercartography.bcarto.project"
+            document.markDocumentNonUndoableChange()
+            manager.addDocument(document)
+            defer { if manager.documents.contains(document) { document.close() } }
+            let provider = try CatalogReplaySmoke.install(in: document)
+            document.makeWindowControllers()
+            document.showWindows()
 
+            let accessibility = try await CatalogReplaySmoke.review(document, provider: provider, root: root)
+            // Explicit new user selection. Never treat the pinned Places control
+            // as delivery of the trails or elevation in the Assistant's proposal.
+            let catalog = try await review(document)
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                document.save(to: package, ofType: "com.bettercartography.bcarto.project", for: .saveOperation) { error in
+                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                }
+            }
+            await catalog.settle()
+            let plan = try XCTUnwrap(catalog.plan)
+            let window = try XCTUnwrap(document.windowForSheet)
+            try CatalogReplaySmoke.capture(window, root: root, name: "catalog-add")
+            let original = document.engine.revision()
+            // Follow Review Add and the one-use confirmation in Studio. Presenting
+            // the terms must never start the transfer.
+            XCTAssertNil(window.attachedSheet)
+            let offer = try XCTUnwrap(catalog.offer(), catalog.addDisabledReason ?? "No transfer offer")
+            catalog.reviewingTransfer = offer
+            try await wait("Review Transfer did not appear") {
+                catalog.reviewingTransfer?.id == offer.id && window.attachedSheet?.isVisible == true
+            }
+            let consentSheet = try XCTUnwrap(window.attachedSheet)
+            try CatalogReplaySmoke.capture(consentSheet, root: root, name: "catalog-add-review")
+            XCTAssertTrue(catalog.isCurrent(offer))
+            XCTAssertEqual(offer.plan, plan)
+            XCTAssertEqual(offer.plan.datasetId, "fixture.places")
+            XCTAssertEqual(offer.plan.destination.destinationHost, "127.0.0.1:\(port)")
+            XCTAssertFalse(offer.plan.destination.canRevealArea)
+            XCTAssertEqual(offer.plan.licence.name, "CC0-1.0")
+            XCTAssertEqual(offer.consent, "Add authorizes this transfer only.")
+            XCTAssertEqual(document.engine.revision(), original)
+            XCTAssertTrue(document.engine.jobList().isEmpty)
+            let first = try XCTUnwrap(catalog.confirm(offer), catalog.addError ?? "Add did not start")
+            XCTAssertNil(catalog.confirm(offer), "A transfer offer cannot be accepted twice")
+            XCTAssertEqual(document.engine.jobList().map(\.id), [first])
+            catalog.reviewingTransfer = nil
+            try await wait("No durable first interval") {
+                let current = try status(document, plan.planId)
+                return document.catalogJobs.live?.id == first && (current.attempt?.usage.checkpointBytes ?? 0) >= 512
+            }
+            document.catalogJobs.cancel(id: first)
+            try await wait("Stop did not finish") { document.catalogJobs.last?.id == first }
+            try await wait("Review Transfer did not close") { window.attachedSheet == nil }
+            XCTAssertEqual(document.catalogJobs.last?.state, .cancelled)
+            XCTAssertEqual(document.engine.revision(), original)
+            let paused = try status(document, plan.planId)
+            let usage = try XCTUnwrap(paused.attempt?.usage)
+            guard paused.pausedJob(for: plan.planId) == first,
+                  usage.checkpointBytes >= 512, usage.checkpointBytes < 1230 else {
+                return XCTFail("Expected a partially downloaded, resumable job")
+            }
+            let record = PausedTransfer(
+                processID: processID, documentID: document.engine.documentId(),
+                planID: plan.planId, jobID: first, transfer: try XCTUnwrap(plan.transfer),
+                requests: usage.requests, observedBytes: usage.observedBodyBytes,
+                reservedBytes: usage.reservedBodyBytes, checkpointBytes: usage.checkpointBytes,
+                accessibility: try JSONSerialization.data(withJSONObject: accessibility))
+            document.close()
+            try await wait("Document stayed open") { !manager.documents.contains(document) }
+            try JSONEncoder().encode(record).write(to: handoff, options: .withoutOverwriting)
+            return
+        }
+
+        guard phase == "resume" else { return XCTFail("Unknown transfer smoke phase") }
+        let paused = try JSONDecoder().decode(PausedTransfer.self, from: Data(contentsOf: handoff))
+        guard paused.processID != processID else { return XCTFail("The app did not relaunch") }
+        let accessibility = try JSONSerialization.jsonObject(with: paused.accessibility)
+        let first = paused.jobID
         let (opened, alreadyOpen) = try await manager.openDocument(withContentsOf: package, display: true)
         let restored = try XCTUnwrap(opened as? MapDocument)
         defer { if manager.documents.contains(restored) { restored.close() } }
-        XCTAssertFalse(alreadyOpen)
+        guard !alreadyOpen, restored.engine.documentId() == paused.documentID else {
+            return XCTFail("Expected a fresh open of the original document")
+        }
         let resumed = try await review(restored)
-        XCTAssertEqual(resumed.plan?.planId, plan.planId)
+        let plan = try XCTUnwrap(resumed.plan)
         let reviewed = try status(restored, plan.planId)
-        XCTAssertEqual(reviewed.pausedJob(for: plan.planId), first)
-        XCTAssertEqual(reviewed.attempt?.usage.requests, paused.attempt?.usage.requests)
+        guard plan.planId == paused.planID, plan.datasetId == "fixture.places",
+              plan.transfer == paused.transfer, reviewed.pausedJob(for: plan.planId) == first,
+              let usageBeforeResume = reviewed.attempt?.usage,
+              usageBeforeResume.requests == paused.requests,
+              usageBeforeResume.observedBodyBytes == paused.observedBytes,
+              usageBeforeResume.reservedBodyBytes == paused.reservedBytes,
+              usageBeforeResume.checkpointBytes == paused.checkpointBytes else {
+            return XCTFail("The plan, budget, job or checkpoint changed across relaunch")
+        }
         try await Task.sleep(for: .milliseconds(500))
         try CatalogReplaySmoke.capture(XCTUnwrap(restored.windowForSheet), root: root, name: "catalog-transfer")
 
@@ -141,7 +189,7 @@ final class CatalogTransferSmoke: XCTestCase {
         XCTAssertEqual(delivery.jobId, second)
         XCTAssertEqual(delivery.providerId, plan.providerId)
         XCTAssertEqual(delivery.snapshotId.count, 64)
-        XCTAssertEqual(committed.attempt?.usage.reusedBytes, paused.attempt?.usage.checkpointBytes)
+        XCTAssertEqual(committed.attempt?.usage.reusedBytes, paused.checkpointBytes)
         XCTAssertGreaterThan(committed.attempt?.usage.finalDiskBytes ?? 0, 0)
         let offline = LayerOfflineModel(document: restored, layerID: delivery.layerId)
         offline.attach()
@@ -189,7 +237,7 @@ final class CatalogTransferSmoke: XCTestCase {
             "process_peak_bytes": try XCTUnwrap(usage.processPeakBytes),
             "peak_buffer_bytes": usage.peakBufferBytes, "staged_bytes": usage.stagedBytes,
             "final_disk_bytes": try XCTUnwrap(usage.finalDiskBytes), "reused_bytes": usage.reusedBytes,
-            "verified_resume": usage.reusedBytes > 0 && usage.reusedBytes == paused.attempt?.usage.checkpointBytes,
+            "verified_resume": usage.reusedBytes > 0 && usage.reusedBytes == paused.checkpointBytes,
             "offline_after_reopen": savedReadiness.ready
         ]
         try JSONSerialization.data(withJSONObject: transferReport).write(
@@ -203,6 +251,7 @@ final class CatalogTransferSmoke: XCTestCase {
 
         // The original provider baseline has crossed Save As and two opens.
         try await reviewRefresh(cold, layer: delivery.layerId, port: port, root: root)
+        try Data("ok".utf8).write(to: root.appending(path: "transfer-resumed"), options: .withoutOverwriting)
     }
 
     @MainActor

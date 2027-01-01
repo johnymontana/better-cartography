@@ -212,6 +212,7 @@ final class CatalogDirectoryReview {
 struct CatalogDirectorySheet: View {
     let engine: Engine
     @Bindable var review: CatalogDirectoryReview
+    let chooseRegion: () -> Void
     let select: (String) -> Void
     @State private var arcgis: CatalogArcGISReview?
     @Environment(\.dismiss) private var dismiss
@@ -222,6 +223,9 @@ struct CatalogDirectorySheet: View {
                 Text(review.browsingFeeds ? "Public directories" : "Search Public Catalogs").font(.title2.bold())
                 Spacer()
                 if review.savedOnly { Text("Saved References").foregroundStyle(.secondary) }
+                Button("Choose a Region…", action: chooseRegion)
+                    .disabled(review.control != nil)
+                    .help("Review regional sources and their distribution terms offline")
             }
             TextField("Topic, place or publisher", text: $review.terms)
                 .textFieldStyle(.roundedBorder).onSubmit {

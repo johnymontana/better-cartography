@@ -11984,7 +11984,9 @@ pub use acquisition::{
     ACQUISITION_OPERATION, AcquisitionFailure, AcquisitionLimits, AcquisitionOptions,
     AcquisitionOutcome, AcquisitionSnapshot, AuthReason, PreparedAcquisition, Sleeper,
 };
-pub use acquisition::{LocalCover, PreparedSceneRead, VerifiedSceneRead};
+pub use acquisition::{
+    LocalCover, PreparedRegion, PreparedSceneRead, RegionalFile, RegionalVector, VerifiedSceneRead,
+};
 pub use carto_catalog::{
     FIXTURE_ASSET_PATH, FixtureProvider, OVERTURE_RELEASE, overture_fixture_key, plan_id,
 };

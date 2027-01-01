@@ -21,6 +21,10 @@ const EXCLUDED: &[(&str, &str)] = &[
         "#1145 Mac smoke host only. Restrict WorldCover replay to one credential-free loopback tile. No production or model entry point.",
     ),
     (
+        "Session.install_swiss_smoke",
+        "#1165 Mac smoke host only. Constrain Swiss requests to one loopback listener. No production or model entry point.",
+    ),
+    (
         "Session.inherit_legacy_identity",
         "#521 candidate identity plumbing for a migrated reload of the open package, called by replace_document and the FFI's prepared open; reopening remains document.package.open",
     ),

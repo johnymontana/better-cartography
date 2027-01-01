@@ -12179,6 +12179,104 @@
       }
     },
     {
+      "id": "catalog.region.get",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Inspect a regional pilot offline by its local name. Only the listed distribution is reviewed. Report coverage, edition, file versus service, required attribution and limitations. This does not authorize Add.",
+      "arguments": [
+        {
+          "name": "terms",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Regional product name, e.g. hydrographie Québec. No URL or path."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/RegionalSource"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1165",
+      "tests": [
+        "regional_discovery_checks_each_distribution_and_edge",
+        "regional_query_matches_session_offline",
+        "catalog_cli_regional_review",
+        "catalog_ffi_regional_review"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_region"
+        ],
+        "ffi": [
+          "Engine.catalog_region"
+        ],
+        "cli": [
+          "catalog region"
+        ],
+        "native": [
+          "CatalogRegionSheet"
+        ]
+      }
+    },
+    {
+      "id": "catalog.region.import",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "action",
+      "summary": "Add the reviewed regional vector sample or a user-selected LINZ GeoJSON export. The native host stages the distribution and confirms the document before adding one layer.",
+      "arguments": [
+        {
+          "name": "dataset_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Reviewed regional dataset."
+        }
+      ],
+      "result": {
+        "type": "string"
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "file_read",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1165",
+      "tests": [
+        "regional_vectors_reopen_offline_with_credit_and_refuse_metadata",
+        "regional_native_import_is_reviewed_cancellable_and_single_use",
+        "regional_query_matches_session_offline"
+      ],
+      "bindings": {
+        "session": [
+          "Session.review_region",
+          "Session.add_region"
+        ],
+        "ffi": [
+          "Engine.prepare_region",
+          "Engine.commit_region_native"
+        ],
+        "cli": [],
+        "native": [
+          "CatalogRegionSheet"
+        ]
+      }
+    },
+    {
       "id": "catalog.registry.apply",
       "version": 1,
       "domain": "catalog",

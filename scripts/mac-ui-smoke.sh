@@ -21,7 +21,10 @@ from pathlib import Path
 import runpy
 import sys
 
-tiff = runpy.run_path("../scripts/catalog-fixtures.py")["tiff"]
+fixtures = runpy.run_path("../scripts/catalog-fixtures.py")
+for name, data in fixtures["regional_smoke_grids"]().items():
+    (Path(sys.argv[1]).parent / name).write_bytes(data)
+tiff = fixtures["tiff"]
 geokeys = [1, 1, 0, 3, 1024, 0, 1, 2, 1025, 0, 1, 1, 2048, 0, 1, 4326]
 step = 1 / 12000
 codes = ([10] * 6 + [30] * 6) * 6 + ([50] * 6 + [80] * 6) * 6
@@ -78,14 +81,15 @@ if [[ -n "${CARTO_SMOKE_OSM_PBF:-}" ]]; then
 fi
 
 xcodegen generate --spec project-smoke.yml
+# Finish fallible setup before starting any background listeners.
+../testdata/fetch.sh --census
 python3 ../scripts/catalog/add_source_fixture.py "$root/ogc-address" >"$root/ogc.log" 2>&1 &
 source_server_pid=$!
 # The connected imagery test stops its own listener before reopening.
 python3 ../scripts/catalog/connected_stac_smoke.py "$root" >"$root/stac.log" 2>&1 &
 stac_pid=$!
 # Serve only the pinned fixture pack, slowly enough to stop between ranges.
-../testdata/fetch.sh --census
-python3 ../scripts/catalog-fixture-serve.py --gbopen --census --water --refresh --port 0 --port-file "$root/fixture-port" --rate 180 >"$root/fixture.log" 2>&1 &
+python3 ../scripts/catalog-fixture-serve.py --gbopen --census --water --refresh --swiss --port 0 --port-file "$root/fixture-port" --rate 180 >"$root/fixture.log" 2>&1 &
 fixture_pid=$!
 stop_catalog_fixtures() {
   if [[ -n "${stac_pid:-}" ]]; then
@@ -139,12 +143,6 @@ done
 [[ -s "$root/ogc-address" ]] || { echo "Add Source fixture failed to start."; exit 1; }
 [[ -s "$root/stac-port" ]] || { echo "Connected STAC fixture failed to start."; exit 1; }
 result="$root/Smoke.xcresult"
-xcodebuild test -project BetterCartographySmoke.xcodeproj -scheme MacSmoke \
-  -configuration Debug -destination 'platform=macOS' -derivedDataPath build \
-  -resultBundlePath "$result" -parallel-testing-enabled NO \
-  -test-timeouts-enabled YES -default-test-execution-time-allowance 1500 \
-  CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES \
-  CARTO_SMOKE_ROOT="$root" CARTO_SMOKE_ID="$(uuidgen)" || status=$?
 
 # Score complete samples even if a different test, the result tool or a
 # capture check failed. The diagnostic report must not mask that failure.
@@ -156,6 +154,43 @@ fail_smoke() {
   fi
   exit "$code"
 }
+
+# XCTest lives inside the app. Complete Stop in a separate host, keeping
+# the same signed build, private journal and loopback server for Resume.
+smoke_id=$(uuidgen)
+settings=(
+  -project BetterCartographySmoke.xcodeproj -scheme MacSmoke
+  -configuration Debug -destination 'platform=macOS' -derivedDataPath build
+  -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 1500
+  CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES
+  CARTO_SMOKE_ROOT="$root" CARTO_SMOKE_ID="$smoke_id"
+)
+stop_result="$root/Stop.xcresult"
+printf 'stop\n' > "$root/transfer-phase"
+xcodebuild test -only-testing:MacSmokeTests/CatalogTransferSmoke/testStopReopenResumeAndPrepareOffline \
+  -resultBundlePath "$stop_result" "${settings[@]}" || fail_smoke "$?"
+[[ -d "$stop_result" ]] || { echo "Missing Stop result bundle."; fail_smoke 1; }
+xcrun xcresulttool get test-results summary --path "$stop_result" > "$root/stop-summary.json" ||
+  fail_smoke "$?"
+python3 - "$root" <<'PY' || fail_smoke "$?"
+import json
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+stop = json.loads((root / "stop-summary.json").read_text())
+if (stop.get("result") != "Passed" or stop.get("passedTests") != 1
+        or stop.get("failedTests") != 0 or stop.get("skippedTests") != 0
+        or stop.get("totalTestCount") != 1 or stop.get("expectedFailures") != 0):
+    sys.exit("Expected exactly one passed Stop test with no failures or skips")
+paused = root / "transfer-paused.json"
+if paused.is_symlink() or not paused.is_file() or not paused.stat().st_size or (root / "transfer-resumed").exists():
+    sys.exit("Expected a fresh paused transfer before relaunch")
+PY
+
+unset status
+printf 'resume\n' > "$root/transfer-phase"
+xcodebuild test-without-building -resultBundlePath "$result" "${settings[@]}" || status=$?
 
 # A build error, crash before launch, skipped test, empty test plan, or missing
 # capture must not look green. Do not publish the bundle, package or QA stores.
@@ -176,6 +211,9 @@ import sys
 import xml.etree.ElementTree as ET
 
 evidence = Path(sys.argv[1])
+resumed = evidence.parent / "transfer-resumed"
+if resumed.is_symlink() or not resumed.is_file() or resumed.read_bytes() != b"ok":
+    sys.exit("Missing transfer verification after relaunch")
 # Terrain tiles also have clipping paths. Verify actual vector geometry
 # inside a named sample layer, separately from an embedded relief raster.
 def visible_art(node, layer=None):
@@ -210,9 +248,9 @@ for mode in ("before", "before-metal", "workbench", "drawing-board", "map-review
         sys.exit(f"Missing or invalid capture: {image.name}")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 40
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 46
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly 40 passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly 46 passed Mac smoke tests, with no failures or skips")
 def require_capture(filename):
     if not (evidence / filename).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {filename}")
@@ -243,6 +281,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "symbols-key-before", "symbols-key-after", "symbols-key-grayscale",
              "name-placement", "name-frames",
              "visitor-plan", "visitor-plan-needs-elevation",
+             "catalog-regions", "catalog-regions-added",
              "catalog-firms", "catalog-firms-add", "catalog-firms-reopened",
              "catalog-outdoors", "catalog-outdoors-review",
              "catalog-arcgis",
@@ -261,7 +300,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "catalog-layer-200", "catalog-display-plan",
              "natural-earth-scales", "natural-earth-inset", "natural-earth-offline", "natural-earth-rivers",
              "catalog-opentopography",
-             "catalog-swissalti3d",
+             "catalog-swissalti3d", "catalog-swissalti3d-delivery",
              "catalog-worldcover", "catalog-worldcover-local", "catalog-worldcover-local-page",
              "catalog-worldcover-add-delivery", "catalog-worldcover-add", "catalog-worldcover-add-page",
              "catalog-osm", "catalog-osm-add"):
@@ -270,3 +309,4 @@ if (evidence.parent / "liechtenstein-260101.osm.pbf").exists():
     require_capture("catalog-osm-pinned-add.png")
 PY
 python3 ../scripts/catalog/replay.py --native "$evidence" --output "$evidence/catalog-report"
+echo "Verified Catalog transfer recovery across two app launches." | tee -a "$evidence/smoke.log"

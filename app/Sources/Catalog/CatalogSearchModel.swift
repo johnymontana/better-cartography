@@ -146,6 +146,21 @@ final class CatalogSearchModel {
         didSet { if oldValue && !showingOutdoors { outdoors.cancel() } }
     }
     let outdoors = CatalogOutdoorReview()
+    var showingRegions = false
+    private var regionalReviewRequested = false
+
+    func chooseRegion() {
+        guard showingDirectory, directory.control == nil, !directory.saving else { return }
+        regionalReviewRequested = true
+        showingDirectory = false
+    }
+
+    func directoryDismissed() {
+        guard regionalReviewRequested else { return }
+        regionalReviewRequested = false
+        showingRegions = true
+    }
+
     var showingDirectory = false
     var directory = CatalogDirectoryReview()
 
@@ -158,6 +173,7 @@ final class CatalogSearchModel {
     }
 
     func openDirectory(terms: String, feeds: Bool = false) {
+        regionalReviewRequested = false
         openFeedsAfterSource = false
         directory.chooseDirectoryMode(feeds: feeds)
         directory.invalidate()

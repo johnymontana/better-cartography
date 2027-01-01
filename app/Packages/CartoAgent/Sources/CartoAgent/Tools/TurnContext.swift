@@ -89,6 +89,7 @@ public final class TurnContext: Sendable {
         var sceneGoal: (text: String, landsat: Bool?, unsupported: Bool)?
         var catalogTransfer = false
         var catalogACS = false
+        var regionalGoal: String?
         var catalogSingleInspection: String?
         var usfsTrails = false
         var catalogDirectory = false
@@ -235,6 +236,9 @@ public final class TurnContext: Sendable {
                     if PhaseRouter.asksForArcGIS(words) {
                         $0.catalogSingleInspection = "catalog.arcgis.get"
                         $0.usfsTrails = words.contains("usfs") && words.contains("trails")
+                    } else if PhaseRouter.asksForRegion(words) {
+                        $0.catalogSingleInspection = "catalog.region.get"
+                        $0.regionalGoal = request.text
                     } else if PhaseRouter.asksForOutdoors(words) {
                         $0.catalogSingleInspection = "catalog.outdoors.get"
                     }
@@ -486,6 +490,8 @@ public final class TurnContext: Sendable {
                 diagnostic = "Inspect the selected layer's saved source and current staged diff with catalog.refresh_review.get. Only the user can start Preview Refresh, resolve conflicts and apply changes."
             } else if catalogRecipe != nil {
                 diagnostic = "Review saved layers, gaps, credits and download estimates with catalog.recipe.get. Only the user can change sources or start Add."
+            } else if catalogSingleInspection == "catalog.region.get" {
+                diagnostic = "Inspect the regional record offline with catalog.region.get. Preserve the file, service and metadata distinctions. The user reviews the distribution and starts Add."
             } else if catalogSingleInspection == "catalog.outdoors.get" {
                 diagnostic = "Use catalog.outdoors.get for access evidence. Trail presence and land management do not prove access. Only the user can inspect a service or start Add."
             } else if catalogArcGIS {
@@ -506,6 +512,11 @@ public final class TurnContext: Sendable {
                 diagnostic = "This request can only inspect the catalog. The user adds data in Catalog."
             }
             return .denied(reasonCode: "catalog.plan_only", scope: row.id, diagnostic: diagnostic)
+        }
+        if row.id == "catalog.region.get", let goal = state.withLock({ $0.regionalGoal }),
+           (try? JSONValue.parse(argumentsJSON))?["terms"]?.stringValue != goal {
+            return .denied(reasonCode: "catalog.region_goal", scope: row.id,
+                diagnostic: "Use the original request verbatim to preserve its language, location and edition.")
         }
         if row.id == "catalog.recipe.get", let preset = catalogRecipe {
             let args = try? JSONValue.parse(argumentsJSON)

@@ -109,8 +109,10 @@ mod pinned_files;
 // Service imagery → a managed raster layer (#347; #348 calls it).
 mod land_cover;
 mod raster_commit;
+mod regional;
 mod runner;
 pub use land_cover::LocalCover;
+pub use regional::{PreparedRegion, RegionalFile, RegionalVector};
 pub(crate) mod naip;
 mod requester_pays;
 // A STAC true-colour composite (#347).

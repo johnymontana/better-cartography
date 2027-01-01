@@ -737,9 +737,9 @@ TYPE_SIZE = {SHORT: 2, LONG: 4, ASCII: 1, DOUBLE: 8}
 def tiff(width, height, values, scale, tiepoint, geokeys, unit, nodata=None,
          sample_format=3, bits=32, value_scale=None, value_offset=None):
     """A little-endian, uncompressed, single-strip GeoTIFF: Float32 by
-    default; `sample_format` 1 and `bits` 16 write UInt16 (a STAC band,
-    #347), `value_scale`/`value_offset` its GDAL scale and offset."""
-    fmt = {(3, 32): "<f", (1, 16): "<H"}[(sample_format, bits)]
+    default. With 16 bits, sample formats 1 and 2 write UInt16 and
+    Int16 respectively. value_scale and value_offset are GDAL metadata."""
+    fmt = {(3, 32): "<f", (1, 16): "<H", (2, 16): "<h"}[(sample_format, bits)]
     pixels = b"".join(struct.pack(fmt, v) for v in values)
     assert len(pixels) == width * height * bits // 8
     items = []
@@ -815,6 +815,21 @@ def encode_tiff(entries, pixels):
     ifd += struct.pack("<I", 0)
     assert len(ifd) == ifd_size
     return b"II*\0" + struct.pack("<I", ifd_offset) + bytes(ifd) + bytes(out_of_line) + pixels
+
+
+def regional_smoke_grids():
+    """Test-owned crops matching the two regional raster import tests (#1165)."""
+    geographic = [1, 1, 0, 3, 1024, 0, 1, 2, 1025, 0, 1, 1, 2048, 0, 1, 4326]
+    projected = [1, 1, 0, 3, 1024, 0, 1, 1, 1025, 0, 1, 1, 3072, 0, 1, 6933]
+    return {
+        "synthetic-mapbiomas.tif": tiff(2, 2, [3, 33, 3, 33], [0.00027, 0.00027, 0],
+                                        [0, 0, 0, -51, -19, 0], geographic, None,
+                                        sample_format=1, bits=16),
+        # Zero observations is valid. Only -999 means missing.
+        "synthetic-deafrica.tif": tiff(2, 2, [0, 9, 32767, -999], [30, 30, 0],
+                                       [0, 0, 0, 2000000, 100000, 0], projected, None,
+                                       nodata=-999, sample_format=2, bits=16),
+    }
 
 
 def worldcover_smoke_tile():

@@ -117,6 +117,35 @@ fn checked_fault(f: ServiceFault) -> SessionError {
     }
 }
 
+// The smoke app searches and adds on different workers. All of its Swiss
+// transport must use the same local fixture, even if installation failed.
+// Normal builds have neither this setting nor a way to redirect the host.
+#[cfg(feature = "mac-smoke")]
+static SMOKE_PORT: std::sync::OnceLock<std::num::NonZeroU16> = std::sync::OnceLock::new();
+
+#[cfg(feature = "mac-smoke")]
+impl Session {
+    pub fn install_swiss_smoke(port: u16) -> Result<(), SessionError> {
+        let port = std::num::NonZeroU16::new(port).ok_or_else(|| error("Missing fixture port."))?;
+        if SMOKE_PORT.get_or_init(|| port) != &port {
+            return Err(error("The Swiss fixture port changed."));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(all(feature = "mac-smoke", not(test)))]
+fn smoke_route(url: &str) -> Result<String, SessionError> {
+    let port = SMOKE_PORT
+        .get()
+        .ok_or_else(|| error("Missing Swiss fixture."))?;
+    let path = url
+        .strip_prefix(swiss::HOST)
+        .and_then(|path| path.strip_prefix('/'))
+        .ok_or_else(|| error("Unexpected Swiss fixture origin."))?;
+    Ok(format!("http://127.0.0.1:{port}/{path}"))
+}
+
 fn discover(fetch: &mut Fetch<'_>, grid: &Grid, choice: Choice) -> Result<Survey, SessionError> {
     const CAP: usize = 8 * 1024 * 1024;
     let mut remaining = CAP;
@@ -125,7 +154,9 @@ fn discover(fetch: &mut Fetch<'_>, grid: &Grid, choice: Choice) -> Result<Survey
             || error("Invalid or incomplete federal STAC response. Narrow the area or retry.");
         #[cfg(test)]
         let url = tests::route(url);
-        #[cfg(test)]
+        #[cfg(all(feature = "mac-smoke", not(test)))]
+        let url = smoke_route(url)?;
+        #[cfg(any(test, feature = "mac-smoke"))]
         let url = url.as_str();
         let reply = fetch(url, limit.min(remaining))?;
         if reply.status != 200 || reply.headers.contains_key("content-range") {
@@ -397,6 +428,8 @@ impl TerrainRunner for SwissRunner {
             let url = tile.url(now.choice.spacing);
             #[cfg(test)]
             let url = tests::route(&url);
+            #[cfg(all(feature = "mac-smoke", not(test)))]
+            let url = smoke_route(&url)?;
             let mut win = band_window(
                 cx,
                 &client,

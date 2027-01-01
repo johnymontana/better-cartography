@@ -617,6 +617,9 @@ struct CatalogCollectionsView: View {
                     if model.hasServices {
                         Label(CatalogCollection.services.title, systemImage: "network").tag(CatalogCollection.services)
                     }
+                    Button { model.showingRegions = true } label: {
+                        Label("Regional Sources…", systemImage: "map")
+                    }.buttonStyle(.plain).selectionDisabled()
                     Button { model.showingOutdoors = true } label: {
                         Label("Trails and Public Lands…", systemImage: "figure.hiking")
                     }
@@ -656,8 +659,10 @@ struct CatalogCollectionsView: View {
             CatalogOutdoorsSheet(engine: model.document.engine, review: model.outdoors, select: model.reviewOutdoorLayers)
         }
         .sheet(isPresented: $coverSheet) { CatalogLocalCoverSheet(document: model.document) }
-        .sheet(isPresented: $model.showingDirectory) {
-            CatalogDirectorySheet(engine: model.document.engine, review: model.directory) { id in
+        .sheet(isPresented: $model.showingRegions) { CatalogRegionSheet(model: model) }
+        .sheet(isPresented: $model.showingDirectory, onDismiss: model.directoryDismissed) {
+            CatalogDirectorySheet(engine: model.document.engine, review: model.directory,
+                                  chooseRegion: model.chooseRegion) { id in
                 model.showingDirectory = false
                 model.servicesDescribed(kind: "arcgis", selected: id)
             }

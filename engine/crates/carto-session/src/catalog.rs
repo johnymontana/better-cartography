@@ -252,6 +252,15 @@ impl Session {
             .ok_or_else(|| SessionError::Other(format!("no catalog dataset {dataset_id}")))
     }
 
+    /// Resolve a bounded regional product offline. No path or URL is an argument.
+    pub fn catalog_region(
+        &self,
+        terms: &str,
+    ) -> Result<&'static carto_catalog::regional::RegionalSource, SessionError> {
+        carto_catalog::regional::lookup(terms)
+            .map_err(|reason| invalid("/terms", "missing_target", reason))
+    }
+
     /// Inspect one verified aerial survey without resolving credentials.
     pub fn catalog_naip(
         &self,

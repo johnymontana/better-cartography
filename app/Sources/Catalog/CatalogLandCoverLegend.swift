@@ -99,7 +99,14 @@ struct CatalogLandCoverLegend: View {
 struct CatalogLocalCoverSheet: View {
     let document: MapDocument
     @Environment(\.dismiss) private var dismiss
-    @State private var edition = "annual-nlcd.conus-2023"
+    @State private var edition: String
+    private let regionalID: String?
+
+    init(document: MapDocument, regionalID: String? = nil) {
+        self.document = document
+        self.regionalID = regionalID
+        _edition = State(initialValue: regionalID ?? "annual-nlcd.conus-2023")
+    }
     @State private var result: CatalogCoverReview?
     @State private var file: URL?
     @State private var chip: CatalogCoverChip?
@@ -177,16 +184,20 @@ struct CatalogLocalCoverSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Land or Water Grid").font(.title2)
-            Picker("Product and band", selection: $edition) {
-                Text("WorldCover 2020 · v100").tag("worldcover.map-2020-v100")
-                Text("WorldCover 2021 · v200").tag("worldcover.map-2021-v200")
-                Text("Annual NLCD · CONUS 2023").tag("annual-nlcd.conus-2023")
-                Text("CORINE 2018 · three-digit codes").tag("corine.clc-2018")
-                Text("JRC 2021 · annual water class").tag("jrc.history-2021")
-                Text("JRC 1984–2021 · occurrence %").tag("jrc.occurrence")
-                Text("JRC 1984–2021 · valid observations").tag("jrc.observations")
+            if let regionalID {
+                Text(regionalID == "deafrica.clear-2023" ? "DE Africa · 2023 clear observation count" : "MapBiomas Brasil · Coleção 11 · 2024")
+            } else {
+                Picker("Product and band", selection: $edition) {
+                    Text("WorldCover 2020 · v100").tag("worldcover.map-2020-v100")
+                    Text("WorldCover 2021 · v200").tag("worldcover.map-2021-v200")
+                    Text("Annual NLCD · CONUS 2023").tag("annual-nlcd.conus-2023")
+                    Text("CORINE 2018 · three-digit codes").tag("corine.clc-2018")
+                    Text("JRC 2021 · annual water class").tag("jrc.history-2021")
+                    Text("JRC 1984–2021 · occurrence %").tag("jrc.occurrence")
+                    Text("JRC 1984–2021 · valid observations").tag("jrc.observations")
+                }
+                .disabled(busy)
             }
-            .disabled(busy)
             Text("Choose a local, single-band GeoTIFF up to 96 MiB. Verify the edition and terms yourself. The app checks the grid and raw values.")
                 .fixedSize(horizontal: false, vertical: true)
             if let review = result, review.legend.id == edition {

@@ -50,6 +50,7 @@ mod plan;
 mod proposal;
 mod provider;
 mod recipe;
+pub mod regional;
 pub mod registry;
 pub mod replay;
 mod rights;
@@ -226,6 +227,7 @@ struct CatalogSchemas {
     service_inspection: ServiceInspection,
     directory_query: directory::DirectoryQuery,
     directory_page: directory::DirectoryPage,
+    regional_source: regional::RegionalSource,
     stac_collection: StacCollection,
     service_options: ServiceOptions,
     scene_search: SceneSearch,

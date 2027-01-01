@@ -40,6 +40,8 @@ pub(crate) enum CatalogAction {
         #[arg(long, default_value_t = 3)]
         repetitions: u32,
     },
+    /// Inspect a regional pilot and its permitted distribution offline.
+    Region { terms: String },
     /// Review swissALTI3D. With no area, use the offline Matterhorn seam.
     /// Save the JSON plan and review it before catalog add PACKAGE --plan FILE.
     Swiss {
@@ -1110,6 +1112,9 @@ fn describe_into(
     let Some(url) = service else {
         return Ok(None);
     };
+    if dataset_id.is_some_and(|id| carto_catalog::regional::source(id).is_some()) {
+        bail!("Regional pilots use only the reviewed distribution. Omit --service.");
+    }
     if dataset_id.is_some_and(|id| id.starts_with("firms.")) {
         bail!("FIRMS uses the reviewed NASA host. Omit --service.");
     }
@@ -1812,6 +1817,10 @@ pub(crate) fn lines(
 // Keep one copy of the full dispatcher across callers and test fixtures.
 fn dispatch(action: CatalogAction, open: &dyn Fn(&Path) -> Result<Session>) -> Result<Vec<String>> {
     match action {
+        CatalogAction::Region { terms } => {
+            let source = Session::new("Pilot").catalog_region(&terms)?;
+            Ok(vec![serde_json::to_string(source)?])
+        }
         CatalogAction::Replay { rows, repetitions } => {
             let run = carto_catalog::replay::measure(rows, repetitions)?;
             Ok(vec![serde_json::to_string(&run)?])
@@ -4059,6 +4068,43 @@ mod tests {
         let bad = fixture["invalid_field"].as_str().unwrap();
         let err = lines(plan(bad), |p| crate::open_cli_session_in(p, None)).unwrap_err();
         assert!(!err.to_string().contains(bad));
+    }
+
+    #[test]
+    fn catalog_cli_regional_review() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let s = Session::new("Pilot");
+        for name in [
+            "hydrographie",
+            "Get hydrographie in Québec",
+            "Höhenmodell",
+            "awa",
+            "LINZ layer 50327 version 448226",
+            "shorelines",
+            "maji",
+            "cobertura",
+        ] {
+            assert_eq!(
+                run_lines(&["region", name]),
+                [serde_json::to_string(s.catalog_region(name).unwrap()).unwrap()]
+            );
+        }
+        let private = "https://untrusted.invalid?sig=private";
+        let mismatch = action(&["region", "LINZ layer 448226"]);
+        assert!(lines(mismatch, |_| unreachable!()).is_err());
+        let error = lines(action(&["region", private]), |_| unreachable!()).unwrap_err();
+        assert!(!format!("{error:#}").contains("private"));
+        for pilot in carto_catalog::regional::sources() {
+            let error = describe_into(
+                &mut Session::new("Regional"),
+                Some(private),
+                Some(&pilot.dataset_id),
+                &ServiceLicenceArgs::default(),
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("Omit --service"));
+            assert!(!format!("{error:#}").contains("private"));
+        }
     }
 
     #[test]

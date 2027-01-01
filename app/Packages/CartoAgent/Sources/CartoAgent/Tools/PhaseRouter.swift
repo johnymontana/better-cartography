@@ -430,6 +430,30 @@ extension PhaseRouter {
 /// phase ranking. Several precise edits can still execute directly.
 public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal }
 extension PhaseRouter {
+    /// A place alone cannot identify the product. Saved layers, paused
+    /// transfers, explicit catalog feeds and edits retain their own routes.
+    static func asksForRegion(_ words: [String]) -> Bool {
+        guard !asksForLibrary(words), !asksForTransfer(words), !asksForSourceRefresh(words),
+              !namesDirectoryFeed(words), !asksForDistrictOutlines(words) else { return false }
+        let terms = Set(words)
+        guard terms.isDisjoint(with: ["export", "print", "style", "render", "hide", "opacity", "delete", "rename",
+                                      "color", "colour", "png", "pdf", "svg", "jpeg", "jpg", "tiff", "geotiff",
+                                      "label", "labels", "stroke", "fill", "width", "snap"]) else { return false }
+        if !terms.isDisjoint(with: ["hydrographie", "höhenmodell", "linz", "awa", "mapbiomas", "cobertura",
+                                   "wofs", "deafrica", "maji"]) { return true }
+        if terms.isSuperset(of: ["eau", "afrique"]) || terms.isSuperset(of: ["digital", "earth", "africa"]) { return true }
+        guard terms.isDisjoint(with: ["editable", "osm", "openstreetmap", "overture", "wms", "wmts", "wfs", "natural",
+                                      "hydrosheds", "arcgis", "gebco", "landsat", "sentinel", "naip"]) else { return false }
+        if !terms.isDisjoint(with: ["québec", "quebec"]) {
+            return !terms.isDisjoint(with: ["hydrography", "bassins", "watersheds"])
+        }
+        if !terms.isDisjoint(with: ["shorelines", "coastlines"]) {
+            return !terms.isDisjoint(with: ["australia", "australian", "dea"])
+                || terms.isSubset(of: ["get", "find", "show", "shorelines", "coastlines"])
+        }
+        return terms.contains("aotearoa") && !terms.isDisjoint(with: ["rivers", "centrelines"])
+    }
+
     static func asksForSwissSurvey(_ words: [String]) -> Bool {
         guard !asksForLibrary(words), !asksForTransfer(words) else { return false }
         let terms = Set(words)
@@ -772,7 +796,7 @@ extension PhaseRouter {
         // A public district request needs the selected polygon before proposing data.
         if words.first == "get", asksForDistrictOutlines(words) { return true }
         return asksForLibrary(words) || asksForTransfer(words) || asksForGebcoEvidence(words) || asksForCensus(words) || asksForACS(words) || asksForPlaces(request)
-            || requestedRecipe(words) != nil || firmsIntent(words) != nil || asksForSourceRefresh(words) || asksForDownloadableLayer(words) || asksForOpenTopography(words) || asksForOSM(words) || asksForArcGIS(words) || asksForOutdoors(words)
+            || asksForRegion(words) || requestedRecipe(words) != nil || firmsIntent(words) != nil || asksForSourceRefresh(words) || asksForDownloadableLayer(words) || asksForOpenTopography(words) || asksForOSM(words) || asksForArcGIS(words) || asksForOutdoors(words)
             || (asksForAdministrativeBoundaries(words)
                 && !Set(words).isDisjoint(with: ["commercial", "package", "publication", "redistribution", "gadm"]))
             || (asksForSwissSurvey(words) && words != ["find", "swissalti3d"])
@@ -788,7 +812,7 @@ extension PhaseRouter {
         let text = catalogRequestText(request)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
-        if requestedRecipe(words) != nil { return true }
+        if asksForRegion(words) || requestedRecipe(words) != nil { return true }
         if asksForAerial(words) || asksForOutdoors(words) || asksForArcGIS(words) || asksForOSM(words) || asksForAdministrativeBoundaries(words) { return true }
         if firmsIntent(words) != nil || asksForSourceRefresh(words) || asksForOpenTopography(words) || asksForSwissSurvey(words) || asksForLandCover(words) { return true }
         if asksForTransfer(words) || asksForGebcoEvidence(words) || asksForCensus(words) || asksForACS(words) { return true }

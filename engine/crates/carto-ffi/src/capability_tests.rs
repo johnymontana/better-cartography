@@ -119,6 +119,10 @@ const EXCLUDED: &[(&str, &str)] = &[
         "#1145 Mac smoke host only. Pin the WorldCover loopback port without starting Add or exposing a model operation.",
     ),
     (
+        "Engine.install_swiss_smoke",
+        "#1165 Mac smoke host only. Pin the loopback port for synthetic Swiss terrain without starting discovery or Add.",
+    ),
+    (
         "Engine.install_refresh_smoke_places",
         "#1153 Mac smoke host only. Install a pinned loopback Places revision for refresh without starting a job or exposing a model operation.",
     ),

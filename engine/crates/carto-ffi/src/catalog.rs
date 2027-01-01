@@ -599,6 +599,11 @@ impl Engine {
 #[cfg(feature = "mac-smoke")]
 #[uniffi::export]
 impl Engine {
+    /// The isolated app has one loopback fixture server for every test and worker.
+    pub fn install_swiss_smoke(&self, port: u16) -> Result<(), EngineError> {
+        carto_session::Session::install_swiss_smoke(port).map_err(Into::into)
+    }
+
     /// Limit WorldCover replay to one synthetic window on the smoke host.
     pub fn install_world_cover_smoke(&self, port: u16) -> Result<(), EngineError> {
         carto_session::Session::install_world_cover_smoke(port).map_err(Into::into)
@@ -989,6 +994,13 @@ impl Engine {
     }
 }
 
+/// A native-only, single-use vector import against the reviewed document.
+#[derive(uniffi::Object)]
+pub struct CatalogRegionImport {
+    prepared: std::sync::Mutex<Option<carto_session::PreparedRegion>>,
+    control: Arc<ServiceDescribeControl>,
+}
+
 /// A staged, immutable raster chip. Only its originating document can accept it.
 #[derive(uniffi::Object)]
 pub struct CatalogCoverChip {
@@ -1134,6 +1146,57 @@ impl Engine {
             };
             s.add_local_cover(staged).map(|layer| layer.id)
         })
+    }
+
+    pub fn prepare_region(
+        &self,
+        dataset_id: String,
+        path: Option<String>,
+        control: Arc<ServiceDescribeControl>,
+    ) -> Result<Arc<CatalogRegionImport>, EngineError> {
+        if control.is_cancelled() {
+            return Err(SessionError::Cancelled.into());
+        }
+        let file = carto_session::RegionalVector::stage(
+            &dataset_id,
+            path.as_deref().map(std::path::Path::new),
+        )?;
+        let staged = self.with(|s| s.review_region(file))?;
+        if control.is_cancelled() {
+            return Err(SessionError::Cancelled.into());
+        }
+        let prepared = staged.prepare()?;
+        if control.is_cancelled() {
+            return Err(SessionError::Cancelled.into());
+        }
+        Ok(Arc::new(CatalogRegionImport {
+            prepared: std::sync::Mutex::new(Some(prepared)),
+            control,
+        }))
+    }
+    pub fn commit_region_native(
+        &self,
+        admission: Arc<crate::NativeEditAdmission>,
+        review: Arc<CatalogRegionImport>,
+    ) -> Result<String, EngineError> {
+        let prepared = review
+            .prepared
+            .lock()
+            .map_err(|_| EngineError::Failed("Review the file again.".into()))?
+            .take()
+            .ok_or_else(|| EngineError::Failed("This review has already been used.".into()))?;
+        self.with_native_edit(&admission, |s| {
+            if review.control.is_cancelled() {
+                return Err(SessionError::Cancelled);
+            }
+            s.add_region(prepared).map(|layer| layer.id)
+        })
+    }
+
+    /// Same bounded offline record as catalog region.
+    pub fn catalog_region(&self, terms: String) -> Result<String, EngineError> {
+        let row = self.with(|s| s.catalog_region(&terms))?;
+        encoded(serde_json::to_string(row))
     }
 
     /// Offline class definitions and comparability for one edition.
@@ -1292,6 +1355,76 @@ mod tests {
                 .contains("secret")
         );
         assert_eq!(server.requests().len(), n);
+    }
+
+    #[test]
+    fn catalog_ffi_regional_review() {
+        let engine = Engine::new();
+        let s = carto_session::Session::new("Pilot");
+        for name in [
+            "hydrographie",
+            "Höhenmodell",
+            "awa",
+            "LINZ layer 50327 version 448226",
+            "shorelines",
+            "maji",
+            "cobertura",
+        ] {
+            assert_eq!(
+                engine.catalog_region(name.into()).unwrap(),
+                serde_json::to_string(s.catalog_region(name).unwrap()).unwrap()
+            );
+        }
+        assert!(engine.catalog_region("LINZ layer 448226".into()).is_err());
+        assert!(
+            engine
+                .catalog_region("https://untrusted.invalid/?sig=hidden".into())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn regional_native_import_is_reviewed_cancellable_and_single_use() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let engine = Engine::new();
+        let lifecycle = engine.document_lifecycle_control();
+        let before = engine.revision();
+        let control = ServiceDescribeControl::new();
+        assert!(
+            engine
+                .prepare_region(
+                    "qc.bassins".into(),
+                    Some("metadata.html".into()),
+                    control.clone()
+                )
+                .is_err()
+        );
+        let review = engine
+            .prepare_region("qc.bassins".into(), None, control.clone())
+            .unwrap();
+        control.cancel();
+        let edit = lifecycle.begin_native_edit().unwrap();
+        assert!(engine.commit_region_native(edit.clone(), review).is_err());
+        edit.finish();
+        assert!(engine.list_layers().is_empty());
+        assert_eq!(engine.revision(), before);
+        for source in ["qc.bassins", "dea.shorelines"] {
+            let review = engine
+                .prepare_region(source.into(), None, ServiceDescribeControl::new())
+                .unwrap();
+            let edit = lifecycle.begin_native_edit().unwrap();
+            let id = engine
+                .commit_region_native(edit.clone(), review.clone())
+                .unwrap();
+            edit.finish();
+            let report: serde_json::Value =
+                serde_json::from_str(&engine.layer_source(id).unwrap().unwrap()).unwrap();
+            assert_eq!(report["snapshot"]["dataset_id"], source);
+            let retry = lifecycle.begin_native_edit().unwrap();
+            assert!(engine.commit_region_native(retry.clone(), review).is_err());
+            retry.finish();
+        }
+        assert_eq!(engine.list_layers().len(), 2);
     }
 
     #[test]
@@ -1557,6 +1690,69 @@ mod tests {
         assert_eq!(result["snapshot"]["feature_key"]["column"], "GEOID");
     }
 
+    #[cfg(feature = "mac-smoke")]
+    #[test]
+    fn firms_smoke_add_accepts_only_the_recorded_request_and_reopens_disconnected() {
+        use crate::jobs::JobState;
+        use carto_catalog::firms;
+        let engine = Engine::new();
+        engine.set_crs("EPSG:4326".into()).unwrap();
+        let plan = |e: &Engine, dataset: &str, west: f64| {
+            let request = json!({"dataset_id": dataset, "clip": true, "area": {
+                "kind": "typed_bounds", "bounds": {"west": west, "south": -28.6, "east": 22.6, "north": -28.5}
+            }});
+            e.catalog_plan(request.to_string()).unwrap()
+        };
+        let disconnected = |e: &Engine| {
+            let text = plan(e, firms::THREE_DAYS, 22.5);
+            assert!(
+                !serde_json::from_str::<AcquisitionPlan>(&text)
+                    .unwrap()
+                    .acquirable
+            );
+        };
+        disconnected(&engine);
+        engine.install_firms_smoke().unwrap();
+        let run = |dataset, west| {
+            let text = plan(&engine, dataset, west);
+            let id = engine.clone().catalog_acquisition_run(text, None).unwrap();
+            wait_for(&engine, &id)
+        };
+        for (dataset, west) in [(firms::TODAY, 22.5), (firms::THREE_DAYS, 22.4)] {
+            let refused = run(dataset, west);
+            assert_eq!(refused.state, JobState::Failed);
+            assert!(
+                refused
+                    .diagnostic
+                    .unwrap()
+                    .contains("No matching FIRMS recording")
+            );
+            assert!(engine.list_layers().is_empty());
+        }
+        let done = run(firms::THREE_DAYS, 22.5);
+        assert_eq!(done.state, JobState::Completed, "{done:?}");
+        let result: serde_json::Value =
+            serde_json::from_str(done.result_json.as_deref().unwrap()).unwrap();
+        let expected: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../testdata/firms/delivery.json")).unwrap();
+        assert_eq!(result["snapshot"]["firms"], expected);
+        assert!(!done.result_json.unwrap().contains(&"0".repeat(32)));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("FIRMS.bcarto").to_str().unwrap().to_owned();
+        engine.save_package(path.clone()).unwrap();
+        let cold = Engine::new();
+        cold.open_package(path).unwrap();
+        disconnected(&cold);
+        let id = cold.list_layers()[0].id.clone();
+        let text = cold
+            .catalog_firms(firms::THREE_DAYS.into(), Some(id))
+            .unwrap();
+        let report: firms::FirmsReport = serde_json::from_str(&text).unwrap();
+        assert_eq!(report.count, Some(15));
+        assert_eq!(Some(report.checked_at), report.expires_at);
+        assert_eq!(report.freshness, firms::Freshness::Expired);
+    }
+
     #[test]
     fn catalog_ffi_osm_requires_odbl_and_does_not_return_paths() {
         let engine = Engine::new();
@@ -1670,69 +1866,6 @@ mod tests {
         let err = e.catalog_plan(request.to_string()).unwrap_err().to_string();
         assert!(!err.contains("not-a-field"));
         assert!(e.set_catalog_overture_fixture_port(0).is_err());
-    }
-
-    #[cfg(feature = "mac-smoke")]
-    #[test]
-    fn firms_smoke_add_accepts_only_the_recorded_request_and_reopens_disconnected() {
-        use crate::jobs::JobState;
-        use carto_catalog::firms;
-        let engine = Engine::new();
-        engine.set_crs("EPSG:4326".into()).unwrap();
-        let plan = |e: &Engine, dataset: &str, west: f64| {
-            let request = json!({"dataset_id": dataset, "clip": true, "area": {
-                "kind": "typed_bounds", "bounds": {"west": west, "south": -28.6, "east": 22.6, "north": -28.5}
-            }});
-            e.catalog_plan(request.to_string()).unwrap()
-        };
-        let disconnected = |e: &Engine| {
-            let text = plan(e, firms::THREE_DAYS, 22.5);
-            assert!(
-                !serde_json::from_str::<AcquisitionPlan>(&text)
-                    .unwrap()
-                    .acquirable
-            );
-        };
-        disconnected(&engine);
-        engine.install_firms_smoke().unwrap();
-        let run = |dataset, west| {
-            let text = plan(&engine, dataset, west);
-            let id = engine.clone().catalog_acquisition_run(text, None).unwrap();
-            wait_for(&engine, &id)
-        };
-        for (dataset, west) in [(firms::TODAY, 22.5), (firms::THREE_DAYS, 22.4)] {
-            let refused = run(dataset, west);
-            assert_eq!(refused.state, JobState::Failed);
-            assert!(
-                refused
-                    .diagnostic
-                    .unwrap()
-                    .contains("No matching FIRMS recording")
-            );
-            assert!(engine.list_layers().is_empty());
-        }
-        let done = run(firms::THREE_DAYS, 22.5);
-        assert_eq!(done.state, JobState::Completed, "{done:?}");
-        let result: serde_json::Value =
-            serde_json::from_str(done.result_json.as_deref().unwrap()).unwrap();
-        let expected: serde_json::Value =
-            serde_json::from_str(include_str!("../../../../testdata/firms/delivery.json")).unwrap();
-        assert_eq!(result["snapshot"]["firms"], expected);
-        assert!(!done.result_json.unwrap().contains(&"0".repeat(32)));
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("FIRMS.bcarto").to_str().unwrap().to_owned();
-        engine.save_package(path.clone()).unwrap();
-        let cold = Engine::new();
-        cold.open_package(path).unwrap();
-        disconnected(&cold);
-        let id = cold.list_layers()[0].id.clone();
-        let text = cold
-            .catalog_firms(firms::THREE_DAYS.into(), Some(id))
-            .unwrap();
-        let report: firms::FirmsReport = serde_json::from_str(&text).unwrap();
-        assert_eq!(report.count, Some(15));
-        assert_eq!(Some(report.checked_at), report.expires_at);
-        assert_eq!(report.freshness, firms::Freshness::Expired);
     }
 
     #[test]

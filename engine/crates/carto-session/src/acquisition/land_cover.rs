@@ -270,8 +270,13 @@ impl LocalCover {
         let allowed = (0..=u16::MAX)
             .map(|n| legend.accepts(n))
             .collect::<Vec<_>>();
-        let stats =
-            carto_data::raster_preparation::cover::import_cover(path, &out, &allowed, &control)?;
+        let stats = if id == carto_catalog::regional::AFRICA {
+            carto_data::raster_preparation::cover::import_clear_observations(
+                path, &out, &allowed, &control,
+            )?
+        } else {
+            carto_data::raster_preparation::cover::import_cover(path, &out, &allowed, &control)?
+        };
         if digest(path, &stop)?.0 != hash {
             return Err(invalid("The source changed. Review it again."));
         }
@@ -282,6 +287,12 @@ impl LocalCover {
             east: b.max_x,
             north: b.max_y,
         };
+        if let Some(region) = carto_catalog::regional::source(id) {
+            region.verify(&region.delivery, &lonlat).map_err(invalid)?;
+            if id == carto_catalog::regional::BRASIL && stats.epsg != 4326 {
+                return Err(invalid("Choose a Collection 11 EPSG:4326 export."));
+            }
+        }
         let (sha256, info) = digest(&out, &stop)?;
         if info.len() > MAX_RASTER_ASSET_BYTES {
             return Err(invalid("Choose a smaller raster."));
@@ -366,16 +377,22 @@ impl crate::Session {
             verified_on: None,
             note: Some("User-selected edition. The source chip is pinned by its SHA-256. Publisher identity was not independently verified.".into()),
         };
-        let licence = Licence {
-            publication: None,
-            status: LicenceStatus::Check,
-            name: None,
-            url: Some(l.source.clone()),
-            attribution: credit.clone(),
-            checked_on: None,
-            restrictions: vec![],
-            note: Some("Verify the selected local edition and its terms before publishing.".into()),
-        };
+        let region = carto_catalog::regional::source(&selected.id);
+        let licence = region.map_or_else(
+            || Licence {
+                publication: None,
+                status: LicenceStatus::Check,
+                name: None,
+                url: Some(l.source.clone()),
+                attribution: credit.clone(),
+                checked_on: None,
+                restrictions: vec![],
+                note: Some(
+                    "Verify the selected local edition and its terms before publishing.".into(),
+                ),
+            },
+            |r| r.licence(),
+        );
         let licence = selected.print_terms.unwrap_or(licence);
         let retrieved_on = licence
             .checked_on
@@ -400,7 +417,7 @@ impl crate::Session {
             ),
             requested_area: area,
             delivered_area: Some(b),
-            requested_detail: Some(l.method.clone()),
+            requested_detail: Some(region.map_or_else(|| l.method.clone(), |r| r.delivery.clone())),
             delivered_detail: Some(l.method.clone()),
             delivered_count: None,
             completeness: Completeness::Complete,
@@ -411,7 +428,10 @@ impl crate::Session {
                     "Preserved {} raw cells including {} zero values. {} NoData cells.",
                     selected.stats.valid, selected.stats.zero, selected.stats.missing
                 ),
-                land_cover::COMPARISON.into(),
+                region.map_or_else(
+                    || land_cover::COMPARISON.to_owned(),
+                    |r| format!("{} · {}. {}", r.host, r.delivery, r.limits),
+                ),
             ],
             feature_key: None,
             licence,
@@ -481,6 +501,7 @@ fn land_cover_local_chip_pins_raw_values_and_declared_edition_without_path() {
         .unwrap()
         .unwrap()
         .snapshot;
+    assert!(unreviewed.survey.is_none());
     assert_eq!(
         unreviewed.licence.status,
         carto_catalog::LicenceStatus::Check
@@ -550,5 +571,83 @@ mod tests {
             }
         ));
         assert!(style("worldcover.unknown").is_err());
+    }
+}
+
+#[test]
+fn regional_chips_reopen_with_clear_counts_and_matching_portuguese_legend() {
+    use carto_catalog::regional::{AFRICA, BRASIL};
+    use gdal::{DriverManager, raster::Buffer, spatial_ref::SpatialRef};
+    let _offline = carto_data::http::NetworkDenied::enter();
+    for id in [AFRICA, BRASIL] {
+        let (mut s, dir, page, _frame) = crate::art::attribution_tests::session();
+        let file = dir.path().join("example.tif");
+        let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+        if id == AFRICA {
+            let mut ds = driver
+                .create_with_band_type::<i16, _>(&file, 2, 2, 1)
+                .unwrap();
+            ds.set_spatial_ref(&SpatialRef::from_epsg(6933).unwrap())
+                .unwrap();
+            ds.set_geo_transform(&[2_000_000., 30., 0., 100_000., 0., -30.])
+                .unwrap();
+            let mut b = ds.rasterband(1).unwrap();
+            b.set_no_data_value(Some(-999.)).unwrap();
+            b.write(
+                (0, 0),
+                (2, 2),
+                &mut Buffer::new((2, 2), vec![0_i16, 9, 32767, -999]),
+            )
+            .unwrap();
+            ds.close().unwrap();
+        } else {
+            let mut ds = driver
+                .create_with_band_type::<u8, _>(&file, 2, 2, 1)
+                .unwrap();
+            ds.set_spatial_ref(&SpatialRef::from_epsg(4326).unwrap())
+                .unwrap();
+            ds.set_geo_transform(&[-51., 0.00027, 0., -19., 0., -0.00027])
+                .unwrap();
+            ds.rasterband(1)
+                .unwrap()
+                .write(
+                    (0, 0),
+                    (2, 2),
+                    &mut Buffer::new((2, 2), vec![3_u8, 33, 3, 33]),
+                )
+                .unwrap();
+            ds.close().unwrap();
+        }
+        let other = if id == AFRICA { BRASIL } else { AFRICA };
+        assert!(LocalCover::prepare(&file, other, s.revision(), Default::default()).is_err());
+        let chip = LocalCover::prepare(&file, id, s.revision(), Default::default()).unwrap();
+        let relative = chip.raster.file.path.clone();
+        let layer = s.add_local_cover(chip).unwrap();
+        s.add_attribution(&page, crate::art::attribution_tests::spec())
+            .unwrap();
+        let package = dir.path().join("region.bcarto");
+        s.save_package(&package).unwrap();
+        drop(s);
+        let mut s = crate::Session::open_package(&package).unwrap();
+        let saved = s.layer_source(&layer.id).unwrap().unwrap().snapshot;
+        let ds = gdal::Dataset::open(package.join(relative)).unwrap();
+        let b = ds.rasterband(1).unwrap();
+        let raw = b.read_band_as::<u16>().unwrap();
+        if id == AFRICA {
+            assert_eq!(raw.data(), &[0, 9, 32767, 65535]);
+            assert_eq!(b.no_data_value(), Some(65535.));
+        } else {
+            assert_eq!(raw.data(), &[3, 33, 3, 33]);
+            assert!(
+                saved
+                    .class_legend
+                    .as_ref()
+                    .unwrap()
+                    .classes
+                    .iter()
+                    .any(|(code, _, name)| *code == 3 && name == "Formação Florestal")
+            );
+        }
+        super::regional::check_print(&mut s, &page, dir.path(), &saved);
     }
 }

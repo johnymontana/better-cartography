@@ -177,6 +177,9 @@ impl SourceSnapshot {
     /// Match the installed edition again, including after opening a project
     /// on a different host. A local copy remains viewable during re-review.
     pub fn edition_rights(&self, catalog: &Catalog) -> EditionRights {
+        if let Some(rights) = crate::regional::rights(self) {
+            return rights;
+        }
         if let Some(rights) = crate::land_cover::local_print_rights(self) {
             return rights;
         }

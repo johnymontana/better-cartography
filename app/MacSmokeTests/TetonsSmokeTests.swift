@@ -453,22 +453,25 @@ struct Journey {
         XCTAssertEqual(catalogJobs(), jobs)
     }
 
-    /// Never touch a developer's Keychain or send a key to a network in smoke.
-    private struct SmokeStore: CatalogSecretStore {
+    /// Exercise the stores actually used by the hosted app. Identical account
+    /// IDs must not let service references and provider credentials collide.
+    private func inspectConnections(_ sample: MapDocument, _ window: NSWindow) async throws {
         let profile = CatalogConnectionProfile(profileId: "qa-account", providerProfile: "fixture",
                                                 destinationHost: "127.0.0.1:9")
-        func profiles() throws -> [CatalogConnectionProfile] { [profile] }
-        func secret(profileId: String) throws -> String? { "synthetic-local-fixture" }
-        func save(_ profile: CatalogConnectionProfile, secret: String) throws { throw Failure("Unexpected key write") }
-        func remove(profileId: String) throws { throw Failure("Unexpected key deletion") }
-    }
-
-    private func inspectConnections(_ sample: MapDocument, _ window: NSWindow) async throws {
-        let store = SmokeStore()
-        let connections = CatalogConnections(store: store)
+        let targets: CatalogSmokeStore = CatalogServiceTarget.store
+        let connections = CatalogConnections.shared
         await connections.primeOnce(engine: sample.engine)
-        defer { _ = try? sample.engine.removeCatalogCredential(profileId: store.profile.profileId) }
-        try connections.test(store.profile, engine: sample.engine)
+        XCTAssertTrue(connections.profiles.isEmpty)
+        try targets.save(profile, secret: "http://127.0.0.1:9")
+        defer { try? targets.remove(profileId: profile.profileId) }
+        try connections.connect(providerProfile: profile.providerProfile, profileId: profile.profileId,
+                                destinationHost: profile.destinationHost, secret: "synthetic-local-fixture",
+                                engine: sample.engine)
+        defer { try? connections.disconnect(profileId: profile.profileId, engine: sample.engine) }
+        XCTAssertEqual(connections.profiles, [profile])
+        XCTAssertTrue(try targets.secret(profileId: profile.profileId) == "http://127.0.0.1:9")
+        try targets.remove(profileId: profile.profileId)
+        try connections.test(profile, engine: sample.engine)
         let root = CatalogConnectionsSheet(engine: sample.engine, plan: nil, connections: connections)
         let sheet = NSWindow(contentViewController: NSHostingController(rootView: root))
         window.beginSheet(sheet, completionHandler: nil)
@@ -1429,6 +1432,68 @@ struct Journey {
         try await wait("Dismiss the export sheet") { reopened.windowForSheet?.attachedSheet == nil }
         try await reviewBrief(reopened)
         try await inspectReopenedFirms()
+        try await inspectRegionalImport()
+    }
+
+    /// Work in a separate map so Québec is in view without altering the sample.
+    func inspectRegionalImport() async throws {
+        let map = MapDocument()
+        map.fileType = "com.bettercartography.bcarto.project"
+        NSDocumentController.shared.addDocument(map)
+        defer { map.close() }
+        map.makeWindowControllers()
+        map.showWindows()
+        let controller = try XCTUnwrap(map.windowControllers.first as? MapWindowController)
+        let window = try XCTUnwrap(controller.window)
+        controller.showCatalog()
+        let model = try XCTUnwrap(controller.catalogWorkspace?.model)
+        model.openDirectory(terms: "")
+        try await wait("Open public catalogs") { window.attachedSheet != nil }
+        model.chooseRegion()
+        try await wait("Open regional sources") { model.showingRegions && window.attachedSheet != nil }
+        let item = try CatalogRegionSource.lookup("hydrographie Québec", in: map.engine)
+        XCTAssertEqual(item.datasetId, "qc.bassins")
+        XCTAssertThrowsError(try map.engine.prepareRegion(datasetId: item.datasetId, path: "metadata.html",
+                                                         control: .init()))
+        XCTAssertTrue(map.engine.listLayers().isEmpty)
+        try await Task.sleep(for: .milliseconds(500))
+        try capture(try XCTUnwrap(window.attachedSheet), "catalog-regions")
+        let layer = try await item.addVector(to: map, from: nil, control: .init())
+        model.showingRegions = false
+        try await wait("Close regional sources") { window.attachedSheet == nil }
+        XCTAssertEqual(map.engine.listLayers().map(\.id), [layer])
+        let text = try XCTUnwrap(map.engine.layerSource(layerId: layer))
+        let report = try CatalogJSON.decode(CatalogLayerSourceReport.self, from: text)
+        XCTAssertEqual(report.snapshot.attribution, item.credit)
+        XCTAssertEqual(report.snapshot.requestedDetail, item.delivery)
+        controller.showMap()
+        try await wait("Québec layer in map") { map.state.layers.contains { $0.id == layer } }
+        // AppKit window caching can produce a white image for a Metal view.
+        // Check for the basin's actual fill on the fitted, current frame.
+        let style = try map.engine.styleRules(layerId: layer)
+        let symbol = try XCTUnwrap(style.rules.first?.layers.first)
+        guard case .fill(.constant(let color), _) = symbol, color.a == 255 else {
+            throw Failure("Expected an opaque basin fill")
+        }
+        let fill = UInt32(color.r) << 16 | UInt32(color.g) << 8 | UInt32(color.b)
+        window.makeKeyAndOrderFront(nil)
+        controller.zoomToFit(nil)
+        let canvas = try XCTUnwrap(controller.canvas?.view as? MapCanvasView)
+        let renderer = try XCTUnwrap(canvas.delegate as? MapCanvasRenderer)
+        let extent = map.engine.viewExtent()
+        var frame: Result<NSBitmapImageRep, Error>?
+        renderer.captureSettledTexture = { queue, texture in
+            guard frame == nil, renderer.extent == extent, !map.engine.lastFrameWasStale() else { return }
+            frame = Result { try SmokeCanvas.image(texture, on: queue, requiredFills: [fill]) }
+        }
+        defer { renderer.captureSettledTexture = nil }
+        try await wait("Settled Québec basin frame", timeout: .seconds(60)) {
+            if frame != nil { return true }
+            canvas.needsDisplay = true
+            return false
+        }
+        try write(XCTUnwrap(frame).get(), "catalog-regions-added")
+        try log("Added the reviewed Québec sample with its credit and refused the metadata page.")
     }
 
     /// The smoke engine accepts only the recorded three-day request. The
@@ -3345,32 +3410,44 @@ struct Journey {
     /// credentials are installed on the smoke host.
     func reviewBrief(_ document: MapDocument) async throws {
         let window = try XCTUnwrap(document.windowForSheet)
-        let initialSize = try XCTUnwrap(window.contentView).bounds.size
-        window.setContentSize(NSSize(width: 1320, height: 1260))
-        defer { window.setContentSize(initialSize) }
+        let content = try XCTUnwrap(window.contentView)
+        let initialSize = content.bounds.size
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
+        let canvas = try XCTUnwrap(controller.canvas)
         let revision = document.engine.revision()
         let canUndo = document.engine.canUndo()
         let chat = document.chatModel
         try showAssistantInspector(controller)
-        // The brief only accepts labels from a frame drawn at the current size.
-        window.contentView?.layoutSubtreeIfNeeded()
-        try await wait("Assistant history and settled labels for the reopened map", timeout: .seconds(300)) {
-            !chat.loadingHistory && controller.canvas?.settledLabelFrame != nil && !document.engine.placedLabels().isEmpty
+        // Docking the inspector can change the canvas even after the Final
+        // readback. The brief accepts only a frame the Labels tool can pick.
+        content.layoutSubtreeIfNeeded()
+        try await wait("Assistant history for the reopened map") { !chat.loadingHistory }
+        try await wait("Settled label frame with Assistant open", timeout: .seconds(300)) {
+            canvas.settledLabelFrame != nil && !document.engine.placedLabels().isEmpty
         }
+        let frame = try XCTUnwrap(canvas.settledLabelFrame)
+        let placed = document.engine.placedLabels()
         chat.composer = "Make an A4 visitor map for families"
         XCTAssertTrue(chat.canSubmitComposer)
         chat.submitComposer()
         try await wait("Read-only map brief") { !chat.busy }
+        XCTAssertEqual(canvas.settledLabelFrame, frame)
         let label = try XCTUnwrap(chat.mapBrief?.labels.first, chat.unavailable ?? "Expected a placed label in the map brief")
+        XCTAssertTrue(placed.contains {
+            $0.layerId == label.layerID && $0.featureId == label.featureID && $0.text == label.text
+        }, "The brief must offer a label from the settled map")
         chat.changeBriefOrientation("Landscape")
         try await wait("Brief orientation") { !chat.busy }
         chat.toggleBriefPin(label)
         try await wait("Brief pin") { !chat.busy }
         XCTAssertEqual(chat.mapBrief?.orientation, "Landscape")
         XCTAssertTrue(chat.mapBrief?.pins.contains(label) == true)
+        // Enlarge the transcript only after the brief has frozen the drawing.
+        window.setContentSize(NSSize(width: 1320, height: 1260))
+        defer { window.setContentSize(initialSize) }
         XCTAssertEqual(controller.inspector?.selectedTab, .assistant)
         try await Task.sleep(for: .milliseconds(350))
+        XCTAssertEqual(chat.mapBrief?.pins, [label])
         try capture(window, "map-brief")
         try await compareVisitorPlans(document, window: window)
         XCTAssertEqual(document.engine.revision(), revision)

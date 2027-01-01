@@ -9,6 +9,227 @@ import Testing
 /// user's click, never a side effect of selecting a dataset.
 @MainActor
 struct CatalogStacTests {
+    @Test func regionalPilotUsesOfflineNamesAndRefusesExternalURLs() throws {
+        #expect(CatalogComposerRoute.query(from: "Find hydrographie in Québec") == nil)
+        #expect(CatalogComposerRoute.query(from: "Find stations near Québec") == "stations near Québec")
+        #expect(CatalogComposerRoute.query(from: "Find “hydrographie Québec”") == "“hydrographie Québec”")
+        let engine = Engine()
+        let before = engine.revision()
+        let names = ["Get hydrographie in Québec", "Höhenmodell", "awa", "shorelines", "eau Afrique", "cobertura"]
+        let ids = ["qc.bassins", "swisstopo.swissalti3d", "linz.rivers-50327", "dea.shorelines", "deafrica.clear-2023", "mapbiomas.cover-11"]
+        for (term, id) in zip(names, ids) {
+            let result = try CatalogRegionSource.lookup(term, in: engine)
+            #expect(result.datasetId == id)
+            #expect(!result.credit.isEmpty)
+        }
+        #expect(throws: (any Error).self) {
+            _ = try CatalogRegionSource.lookup("https://example.invalid?sig=secret", in: engine)
+        }
+        #expect(engine.revision() == before)
+    }
+
+    @Test func regionalReviewRequiresTheCurrentIdleDirectory() {
+        let document = MapDocument()
+        defer { document.close() }
+        let model = CatalogSearchModel(document: document, client: RecordingCatalogClient(engine: document.engine),
+                                       launcher: RecordingLauncher())
+        model.openDirectory(terms: "", feeds: true)
+        model.directory.control = ServiceDescribeControl()
+        model.chooseRegion()
+        #expect(model.showingDirectory && !model.showingRegions)
+        model.directory.cancel()
+        model.chooseRegion()
+        #expect(!model.showingDirectory && !model.showingRegions)
+        // Another directory opened before the old dismissal callback arrived.
+        model.openDirectory(terms: "")
+        model.directoryDismissed()
+        #expect(model.showingDirectory && !model.showingRegions)
+        model.chooseRegion()
+        model.directoryDismissed()
+        #expect(!model.showingDirectory && model.showingRegions)
+        #expect(document.engine.jobList().isEmpty && document.engine.listLayers().isEmpty)
+    }
+
+    @Test func linzReviewRejectsServiceURLsBeforeReadingTheirPaths() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let item = try CatalogRegionSource.lookup("awa", in: document.engine)
+        let revision = document.engine.revision()
+        for scheme in ["https", "file"] {
+            let url = try #require(URL(string: "\(scheme)://example.invalid/river.geojson"))
+            do {
+                _ = try await item.addVector(to: document, from: url, control: .init())
+                Issue.record("A remote URL was treated as a local export")
+            } catch let error as URLError {
+                #expect(error.code == .unsupportedURL)
+            }
+        }
+        #expect(document.engine.revision() == revision && document.engine.listLayers().isEmpty)
+    }
+
+    @Test func regionalNativeReviewAddsOnlyTheChosenDistribution() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let metadata = root.appendingPathComponent("metadata.geojson")
+        try Data("<html>not data</html>".utf8).write(to: metadata)
+        let cases = [
+            ("hydrographie Québec", "qc.bassins", "Ville de Québec", "NOM = 'Étang du Moulin' AND NIVEAU = 2"),
+            ("shorelines", "dea.shorelines", "Geoscience Australia, doi:10.26186/116268",
+             #""year" = 1999 AND certainty = 'unstable data' AND tide_datum = '0.0 m AMSL'"#),
+            ("awa", "linz.rivers-50327", "LINZ Data Service", "t50_fid = 1")
+        ]
+        for (term, dataset, publisher, filter) in cases {
+            let package = root.appendingPathComponent("\(dataset).bcarto")
+            let saved = try saveRegionalVector(term, metadata: metadata, package: package)
+            let reopened = Engine()
+            try reopened.openPackage(path: package.path)
+            #expect(reopened.listLayers().count == 1)
+            let source = try reopened.layerSource(layerId: saved.layerId)
+            let json = try #require(source)
+            let report = try CatalogJSON.decode(CatalogLayerSourceReport.self, from: json)
+            #expect(report.snapshot == saved.snapshot)
+            #expect(report.snapshot.datasetId == dataset)
+            #expect(report.snapshot.deliveredCount == 1)
+            #expect(report.snapshot.credential == .none)
+            #expect(report.rights?.printing == .conditional)
+            #expect(report.rights?.redistribution == .unknown)
+            let credit = try #require(report.snapshot.attribution)
+            #expect(credit.contains(publisher))
+            #expect(report.snapshot.licence.attribution == credit)
+            let query = TableQuery(offset: 0, limit: 1, sort: nil, filter: filter)
+            #expect(try reopened.queryTable(layerId: saved.layerId, query: query).total == 1)
+            let bounds = try #require(report.snapshot.deliveredArea)
+            try await checkRegionalPrint(reopened, bounds: bounds, credit: credit,
+                                         output: root.appendingPathComponent("\(dataset).svg"))
+        }
+    }
+
+    private func saveRegionalVector(_ term: String, metadata: URL, package: URL) throws -> CatalogLayerSourceReport {
+        let engine = Engine()
+        _ = try engine.setCrs(crs: "EPSG:4326")
+        let item = try CatalogRegionSource.lookup(term, in: engine)
+        let before = engine.revision()
+        for rejected in ["metadata.html", metadata.path] {
+            #expect(throws: (any Error).self) {
+                _ = try engine.prepareRegion(datasetId: item.datasetId, path: rejected,
+                                             control: ServiceDescribeControl())
+            }
+        }
+        var input: URL?
+        if item.datasetId == "linz.rivers-50327" {
+            #expect(throws: (any Error).self) {
+                _ = try engine.prepareRegion(datasetId: item.datasetId, path: nil,
+                                             control: ServiceDescribeControl())
+            }
+            // Synthetic WGS84 line matching the session's LINZ schema fixture.
+            let file = package.deletingLastPathComponent().appendingPathComponent("river.geojson")
+            let line = """
+            {"type":"FeatureCollection","features":[{"type":"Feature","properties":{"t50_fid":1},
+             "geometry":{"type":"LineString","coordinates":[[174.71,-41.1],[174.72,-41.11]]}}]}
+            """
+            try Data(line.utf8).write(to: file)
+            input = file
+        }
+        let review = try engine.prepareRegion(datasetId: item.datasetId, path: input?.path,
+                                              control: ServiceDescribeControl())
+        #expect(engine.revision() == before)
+        #expect(engine.listLayers().isEmpty)
+        let layer: String
+        do {
+            let edit = try engine.documentLifecycleControl().beginNativeEdit()
+            defer { edit.finish() }
+            layer = try engine.commitRegionNative(admission: edit, review: review)
+        }
+        let source = try engine.layerSource(layerId: layer)
+        let json = try #require(source)
+        let report = try CatalogJSON.decode(CatalogLayerSourceReport.self, from: json)
+        #expect(report.layerId == layer)
+        #expect(report.snapshot.datasetId == item.datasetId)
+        #expect(report.snapshot.release.id == item.edition)
+        #expect(report.snapshot.requestedDetail == item.delivery)
+        #expect(report.snapshot.attribution == item.credit)
+        #expect(engine.listLayers().count == 1)
+        try engine.savePackage(path: package.path)
+        if let input { try FileManager.default.removeItem(at: input) }
+        return report
+    }
+
+    private func checkRegionalPrint(_ engine: Engine, bounds: CatalogGeographicBounds, credit: String,
+                                    output: URL) async throws {
+        _ = try engine.pageAdd(specJson: #"{"size_pt":[960,500]}"#)
+        let page = try #require(engine.resolvePageRange(pages: "1").first)
+        let frame = try engine.artAddFrame(pageId: page, specJson: #"{"at_pt":[24,24],"size_pt":[912,392]}"#)
+        let id = try JSONDecoder().decode(LayoutArtItem.self, from: Data(frame.utf8)).id
+        let patch = try CatalogJSON.encodeText(["fit_extent": [bounds.west, bounds.south, bounds.east, bounds.north]])
+        #expect(try engine.artFrameSet(artId: id, patchJson: patch))
+        do {
+            _ = try engine.preparePageExport(pageId: page, svg: true, dpi: 72, includeBleed: false, svgUnit: .pt)
+            Issue.record("An uncredited regional page was accepted for printing")
+        } catch {
+            let message = CatalogText.message(error)
+            #expect(message.contains("printing is conditional") && message.contains("visible attribution block"))
+        }
+        _ = try engine.pageAttributionAdd(pageId: page,
+            specJson: #"{"at_pt":[24,452],"font":{"family":"Helvetica","size_pt":8}}"#)
+        let job = try engine.preparePageExport(pageId: page, svg: true, dpi: 72, includeBleed: false, svgUnit: .pt)
+        _ = try await Task.detached { try job.run(path: output.path, listener: nil) }.value
+        let svg = try String(contentsOf: output, encoding: .utf8)
+        #expect(svg.contains(credit))
+        let xml = try XMLDocument(xmlString: svg, options: [])
+        let paths = try xml.nodes(forXPath: "//*[local-name()='path' and @data-id]")
+        #expect(!paths.isEmpty)
+    }
+
+    @Test func reviewedSwissSurveySurvivesEarlierBrowse() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let engine = document.engine
+        let revision = engine.revision()
+        let row = try CatalogRegionSource.lookup("Höhenmodell", in: engine)
+        #expect(row.datasetId == CatalogSwissSurvey.dataset && row.language == "de")
+        // A regional record cannot substitute for the survey or override its terms.
+        #expect(throws: (any Error).self) {
+            _ = try engine.prepareRegion(datasetId: row.datasetId, path: nil, control: ServiceDescribeControl())
+        }
+        let replacement = ServiceLicenceRequest(datasetId: row.datasetId, name: "CC0", attribution: "Fixture", url: nil)
+        let request = try CatalogJSON.encodeText(replacement)
+        do {
+            _ = try engine.catalogSetServiceLicence(requestJson: request)
+            Issue.record("The Swiss production licence was replaced")
+        } catch {
+            #expect(CatalogText.message(error).contains("bundled"))
+        }
+        let launcher = RecordingLauncher()
+        let model = CatalogSearchModel(document: document, client: RecordingCatalogClient(engine: engine),
+                                       launcher: launcher)
+        model.browse(.elevation)
+        model.reviewSavedSource(row.datasetId)
+        await model.settle()
+        #expect(model.selectedDatasetId == row.datasetId)
+        #expect(model.descriptor?.id == row.datasetId)
+        model.chooseArea(CatalogSwissSurvey.matterhorn)
+        model.chooseSurvey(.init(year: 2024, spacing: "2"))
+        await model.settle()
+        let plan = try #require(model.plan)
+        let survey = try #require(plan.serviceOptions?.survey)
+        #expect(plan.datasetId == row.datasetId && plan.destination.destinationHost == row.host)
+        #expect(plan.credential == .none && plan.licence.attribution == row.credit)
+        #expect(plan.rights?.printing == .conditional)
+        #expect(!survey.searched && survey.gaps.isEmpty && model.canAdd)
+        #expect(survey.choice.spacing == "2" && survey.tiles.map(\.year) == [2024, 2024])
+        #expect(survey.tiles.map(\.cell.key) == ["2616-1091", "2617-1091"])
+        // The two 2 m COGs in swissalti3d-alps.json, excluding the XYZ and 0.5 m assets.
+        #expect(survey.tiles.map(\.checksum) == [
+            "12203ff8e8287cf93af1fe2fbf23c26bd48768f2684f19234957e60c442f66d1c63a",
+            "1220f8ac2d9bed6596cc386b6d3221f21c9ca4ec18b895836706b6578060ef613eb0"
+        ])
+        #expect(launcher.planIds.isEmpty && engine.jobList().isEmpty)
+        #expect(model.add() == "job-1")
+        #expect(launcher.planIds == [plan.planId] && launcher.planJSONs.first == model.planJSON)
+        #expect(engine.revision() == revision && engine.listLayers().isEmpty)
+    }
+
     @Test func naipReviewsBothEditionsAndRefusesRenderedNIR() throws {
         #expect(CatalogComposerRoute.query(from: "Find the sharpest aerial imagery from 2023") == nil)
         #expect(CatalogComposerRoute.query(from: "Find NAIP") == "NAIP")

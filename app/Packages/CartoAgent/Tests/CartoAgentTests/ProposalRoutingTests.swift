@@ -683,6 +683,57 @@ struct ProposalRoutingTests {
         #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Export Swiss terrain as PDF")))
     }
 
+    @Test(arguments: ["Get hydrographie in Québec", "Find Höhenmodell", "Get awa", "Find shorelines",
+                      "Get eau Afrique", "Get cobertura", "Get DEA Coastlines", "Get WOfS", "Get DEAfrica",
+                      "Get Digital Earth Africa water", "Get MapBiomas Brasil"])
+    func regionalPilotsInspectOnlyLocalRecords(_ goal: String) throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: goal)
+        bridge.turn.requireRoute(forGoal: request, ranking: bridge.router.ranking)
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(names.contains("catalog_region_get"))
+        #expect(!names.contains("catalog_directory_list"))
+        #expect(names == ControlToolName.all + ["catalog_region_get"])
+        let manifest = bridge.catalog.manifest
+        let inspect = try #require(manifest.row(id: "catalog.region.get"))
+        let args = JSONValue.object(["terms": .string(goal)]).jsonText
+        #expect(bridge.turn.collaborationRefusal(row: inspect, argumentsJSON: args) == nil)
+        #expect(bridge.turn.collaborationRefusal(row: inspect, argumentsJSON: #"{"terms":"other source"}"#) != nil)
+        for id in ["catalog.region.import", "catalog.directory.list", "catalog.service_url.describe", "catalog.proposal.get",
+                   "catalog.acquisition.run", "catalog.acquisition.run_paid", "catalog.refresh.preview", "capability.registry.run"] {
+            let row = try #require(manifest.row(id: id))
+            #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}")?.tag == "denied")
+        }
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn, skillState: bridge.skillState)
+        _ = switcher.switchPhase(to: "output", reason: "Import the file instead")
+        #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
+        #expect(!names.contains("catalog_acquisition_run"))
+    }
+
+    @Test func regionalEvidencePreservesLanguageAndCannotReplaceANamedAreaOrProvider() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: "Get hydrographie in Québec")
+        _ = bridge.nextTurnTools(phase: .documentData, request: request)
+        let inspect = try #require(bridge.catalog.tool(named: "catalog_region_get"))
+        let result = inspect.invoke(argumentsJSON: #"{"terms":"Get hydrographie in Québec"}"#)
+        guard case .success(_, let evidence, _) = result.outcome else {
+            Issue.record("Missing offline Québec distribution"); return
+        }
+        #expect(evidence["dataset_id"]?.stringValue == "qc.bassins")
+        #expect(evidence["language"]?.stringValue == "fr")
+        #expect(evidence["title"]?.stringValue == "Hydrographie - Bassins Versants")
+        #expect(evidence["publisher"]?.stringValue?.contains("Ville de Québec") == true)
+        #expect(evidence["edition"]?.stringValue?.contains("CKAN") == true)
+        #expect(evidence["delivery"]?.stringValue?.contains("GeoJSON") == true)
+        #expect(evidence["limits"]?.stringValue?.contains("none verified") == true)
+        for text in ["Get roads in Québec", "Get OSM shorelines", "Get Natural Earth shorelines",
+                     "Find DCAT hydrographie", "Get trails “LINZ”", "Get my saved hydrographie dataset"] {
+            let other = try ToolBridge(invoker: Engine(), runID: UUID())
+            let tools = other.nextTurnTools(phase: .documentData, request: .init(text: text)).map(\.name)
+            #expect(!tools.contains("catalog_region_get"))
+        }
+    }
+
     @Test(arguments: ["Map", "Find"])
     func forestChangeInspectsLegendsOffline(_ verb: String) throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
@@ -861,8 +912,10 @@ struct ProposalRoutingTests {
             let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn)
             _ = switcher.switchPhase(to: "terrain", reason: "Get a fresh 1 m survey from USGS")
             #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
-            let scene = try #require(bridge.catalog.manifest.row(id: "catalog.scene.get"))
-            #expect(bridge.turn.collaborationRefusal(row: scene, argumentsJSON: "{}") != nil)
+            for id in ["catalog.scene.get", "catalog.legend.get", "catalog.region.get", "catalog.directory.query"] {
+                let inspect = try #require(bridge.catalog.manifest.row(id: id))
+                #expect(bridge.turn.collaborationRefusal(row: inspect, argumentsJSON: "{}") != nil)
+            }
         }
     }
 
@@ -886,13 +939,15 @@ struct ProposalRoutingTests {
             ("Find my saved Landsat dataset", "catalog_library_query"),
             ("Find my paused Landsat download", "catalog_transfer_get"),
             ("Find my saved WorldCover dataset", "catalog_library_query"),
-            ("Find my paused WorldCover download", "catalog_transfer_get")
+            ("Find my paused WorldCover download", "catalog_transfer_get"),
+            ("Find my saved hydrographie Québec dataset", "catalog_library_query"),
+            ("Find my paused hydrographie Québec download", "catalog_transfer_get")
         ] {
             let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
             let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
             #expect(names.contains(tool))
             #expect(!names.contains("catalog_scene_get") && !names.contains("catalog_legend_get"))
-            for id in ["catalog.scene.get", "catalog.legend.get"] {
+            for id in ["catalog.scene.get", "catalog.legend.get", "catalog.region.get", "catalog.directory.query"] {
                 let inspect = try #require(bridge.catalog.manifest.row(id: id))
                 #expect(bridge.turn.collaborationRefusal(row: inspect, argumentsJSON: "{}") != nil)
             }
@@ -998,7 +1053,7 @@ struct ProposalRoutingTests {
             let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
             #expect(names.contains(expected) && names.contains("catalog_proposal_get"))
             #expect(!names.contains("catalog_outdoors_get") && !names.contains("catalog_arcgis_get"))
-            if expected == "catalog_osm_get" { #expect(!names.contains("catalog_directory_query")) }
+            if expected == "catalog_osm_get" { #expect(!names.contains("catalog_directory_query") && !names.contains("catalog_region_get")) }
             let proposal = try #require(bridge.catalog.manifest.row(id: "catalog.proposal.get"))
             let other = #"{"text":"Get trails","area":"map_extent"}"#
             #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: other)?.tag == "denied")
@@ -1091,7 +1146,7 @@ struct ProposalRoutingTests {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
         #expect(bridge.turn.requiresCatalogPlan)
-        #expect(!names.contains("catalog_directory_query"))
+        #expect(!names.contains("catalog_directory_query") && !names.contains("catalog_region_get"))
         let cached = try #require(bridge.router.ranking.catalog.manifest.row(id: "catalog.directory.query"))
         #expect(bridge.turn.collaborationRefusal(row: cached, argumentsJSON: "{}") != nil)
     }
@@ -1105,7 +1160,7 @@ struct ProposalRoutingTests {
         #expect(bridge.turn.requiresCatalogPlan)
         #expect(tools.contains("catalog_library_query") && !tools.contains("catalog_library_set"))
         #expect(!tools.contains("catalog_gebco_describe"))
-        #expect(!tools.contains("catalog_directory_query"))
+        #expect(!tools.contains("catalog_directory_query") && !tools.contains("catalog_region_get"))
         #expect(!tools.contains("catalog_acquisition_run"))
         #expect(tools.count <= PhaseRouter.maximumTools)
         let manifest = bridge.router.ranking.catalog.manifest
@@ -1500,7 +1555,7 @@ struct ProposalRoutingTests {
             #expect(names.count <= PhaseRouter.maximumTools)
             #expect(names.contains("catalog_transfer_get"))
             #expect(!names.contains("catalog_gebco_describe"))
-            #expect(!names.contains("catalog_directory_query"))
+            #expect(!names.contains("catalog_directory_query") && !names.contains("catalog_region_get"))
             #expect(!names.contains("layer_tree_list"))
             if goal.contains("lookout") { #expect(names.contains("catalog_lookout_describe")) }
             #expect(!names.contains("catalog_transfer_retry") && !names.contains("catalog_acquisition_run"))

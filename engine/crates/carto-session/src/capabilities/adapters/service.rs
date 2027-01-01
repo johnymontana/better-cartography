@@ -94,6 +94,17 @@ fn bound_directory_reply(
     Ok(())
 }
 
+fn regional(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let source = s.catalog_region(&a.str("terms")?)?;
+    Ok(Reply::value(
+        result_json(source)?,
+        format!(
+            "{} · {}. Review the specific distribution before Add.",
+            source.title, source.edition
+        ),
+    ))
+}
+
 fn arcgis(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let report = s.catalog_arcgis_access(&a.str("terms")?)?;
     Ok(Reply::value(result_json(&report)?, report.status))
@@ -107,6 +118,7 @@ fn outdoors(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError> {
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("catalog.outdoors.get", outdoors),
     ("catalog.arcgis.get", arcgis),
+    ("catalog.region.get", regional),
     ("catalog.service_url.describe", describe),
     ("catalog.directory.query", directory),
 ];
@@ -307,6 +319,26 @@ mod tests {
         assert_eq!(result.pages[0].state, DirectoryState::Partial);
         assert_eq!(result.pages[0].records[0].distributions.len(), 1);
         assert_eq!(result.pages[1].records[0].distributions.len(), 4);
+    }
+
+    #[test]
+    fn regional_query_matches_session_offline() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("Pilot");
+        let id = "catalog.region.get";
+        let expected = result_json(s.catalog_region("hydrographie").unwrap()).unwrap();
+        assert_inspect_matches(
+            &mut s,
+            id,
+            json!({"terms":"Get hydrographie in Québec"}),
+            expected,
+        );
+        assert_eq!(rule_for(find(id).unwrap()), Rule::Allow);
+        assert!(matches!(
+            s.invoke(InvokeRequest::new("catalog.region.import",json!({"dataset_id":"qc.bassins"}))),
+            Outcome::Unavailable{ref state,..} if state == "host-only"
+        ));
+        assert!(!s.can_undo());
     }
 
     #[test]

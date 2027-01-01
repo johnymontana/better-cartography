@@ -139,6 +139,9 @@
     "directory_page": {
       "$ref": "#/$defs/DirectoryPage"
     },
+    "regional_source": {
+      "$ref": "#/$defs/RegionalSource"
+    },
     "stac_collection": {
       "$ref": "#/$defs/StacCollection"
     },
@@ -258,6 +261,7 @@
     "service_inspection",
     "directory_query",
     "directory_page",
+    "regional_source",
     "stac_collection",
     "service_options",
     "scene_search",
@@ -8370,6 +8374,62 @@
         "external_review",
         "unsupported",
         "unverified"
+      ]
+    },
+    "RegionalSource": {
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "aliases": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "publisher": {
+          "type": "string"
+        },
+        "edition": {
+          "type": "string"
+        },
+        "delivery": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "limits": {
+          "type": "string"
+        },
+        "bounds": {
+          "$ref": "#/$defs/GeographicBounds"
+        },
+        "terms": {
+          "type": "string"
+        },
+        "credit": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dataset_id",
+        "title",
+        "aliases",
+        "language",
+        "publisher",
+        "edition",
+        "delivery",
+        "host",
+        "limits",
+        "bounds",
+        "terms",
+        "credit"
       ]
     },
     "SceneSearch": {

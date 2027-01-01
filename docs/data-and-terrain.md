@@ -817,3 +817,32 @@ data transfer. Inspecting metadata is local and does not sign a request.
 
 Run `carto catalog aerial naip.co-2023-30cm --nir` to inspect the same
 tile order and terms offline. Adding `--rendered` refuses that band request.
+
+## Regional sources
+
+Open **Catalog → Regional Sources**. Choose a region or search by a local
+name such as `hydrographie Québec`. Search uses the installed inventory.
+Review the publisher, edition, named distribution and credit. The file
+and service links in a public directory can have different permissions.
+A portal description does not authorize Add.
+
+| Search | Reviewed sample or file | Coverage and limits |
+| --- | --- | --- |
+| hydrographie | [Ville de Québec](https://open.canada.ca/data/en/dataset/b4893e20-3a65-44fe-a428-68c79e303fb4), Hydrographie - Bassins Versants, CC BY 4.0 | The included Étang du Moulin polygon is one GeoJSON feature of 119. No service was verified for this release. |
+| Höhenmodell | [swissALTI3D](https://www.swisstopo.admin.ch/en/height-model-swissalti3d) | Review production STAC tiles, survey year and posting. Demo files are excluded. |
+| awa | [LINZ 50327](https://data.linz.govt.nz/layer/50327-nz-river-centrelines-topo-150k/), version 448226 | Export up to 2,000 river lines as RFC 7946 GeoJSON, under 8 MiB, retaining t50_fid. Use the adaptation credit in the review. |
+| shorelines | [Digital Earth Australia Coastlines](https://doi.org/10.26186/116268), CC BY 4.0 | The included NT02 line from 1999 retains the original unstable-data warning and tidal datum. Never use it for navigation. |
+| eau Afrique | [DE Africa WOfS](https://registry.opendata.aws/deafrica-wofs/), 2023 annual summary | Select the count_clear Int16 chip, EPSG:6933, 30 m. Missing -999 is stored as 65535. Zero clear observations is distinct from a dry observation. |
+| cobertura | [MapBiomas Brasil](https://brasil.mapbiomas.org/en/downloads/codigos-de-legenda/), Coleção 11 | Choose a single-band 2024 class export in EPSG:4326 with the original values. The Portuguese labels and colors follow the Collection 11 CSV. |
+
+For local files, verify the source edition yourself. Matching geometry
+or class values cannot establish publisher identity. The raster limit
+is 96 MiB and 16,777,216 cells. On a page, add visible source credits
+before export. Keep the publisher, CC BY 4.0 link and a description of
+changes with adapted extracts. Printing rights do not authorize a portable
+data package. Inspect the same record with `carto catalog region "awa"`.
+
+For an optional live metadata check, run
+`python3 scripts/catalog/check_regional_source.py --live nz`. Replace
+`nz` with `canada`, `switzerland`, `australia`, `africa` or `brasil`.
+Each invocation contacts one publisher and stops on a redirect or drift.

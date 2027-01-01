@@ -125,10 +125,14 @@ Run this separately from other Xcode builds in the same worktree.
   Add with only the loopback paths and places fixtures. Prepare Offline
   verifies the saved paths subset. Capture `catalog-hiking-offline.png` after
   checking the job, group and child IDs.
-- Start a transfer from the local Catalog fixture. Stop after the first verified range,
-  close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
-  Resume the exact job, verify range reuse and measured storage, then prepare the layer
-  offline and reopen the saved copy. Edit Dunmore’s name locally, then compare
+- The script launches the app twice with the same private fixture server and journal.
+  In the first launch, one hosted test starts a local Catalog transfer, stops after a
+  verified range and closes the saved package. The full suite runs in a new app
+  process. It opens the original document, rebuilds the plan and checks the paused job,
+  budget, byte counts and request count before recording `catalog-transfer.png`.
+  Only then does it resume and verify range reuse, measured storage, Prepare Offline
+  and reopening the saved copy. The private comparison file stays outside the evidence
+  directory. Edit Dunmore’s name locally, then compare
   with a second pinned delivery that changes both the name and population.
   Capture the competing names in `catalog-refresh.png` and verify that an
   unresolved choice prevents Apply. Keep the local name and check that the

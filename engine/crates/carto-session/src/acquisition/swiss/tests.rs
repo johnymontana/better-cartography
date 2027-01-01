@@ -215,12 +215,14 @@ fn swiss_pages_verified_cogs_one_layer_offline_and_refresh_keeps_edits() {
     drop(s);
     let mut s = {
         let _denied = carto_data::http::NetworkDenied::enter();
-        let s = Session::open_package(&path).unwrap();
+        let mut s = Session::open_package(&path).unwrap();
         assert_eq!(
             s.layer_source(id).unwrap().unwrap().snapshot,
             added.snapshot
         );
         assert_eq!(super::super::terrain_tiles_tests::heights(&s, id).1, values);
+        assert!(s.database().is_none());
+        check_swiss_page_export(&mut s, &dir.path().join("alps.svg"));
         s
     };
     let refresh = review(&s, s.swiss_refresh_request(id).unwrap());
@@ -235,4 +237,57 @@ fn swiss_pages_verified_cogs_one_layer_offline_and_refresh_keeps_edits() {
     s.undo().unwrap();
     assert_eq!(s.list_layers().len(), 1);
     FIXTURE.set(None);
+}
+
+fn check_swiss_page_export(s: &mut Session, path: &std::path::Path) {
+    use crate::{PageExportFormat, PageExportOptions, PageSize, PageSpec};
+
+    let page = s
+        .add_page(PageSpec {
+            name: None,
+            size_pt: PageSize::A4.size_pt(false),
+            margins_pt: None,
+            bleed_pt: None,
+            index: None,
+        })
+        .unwrap()
+        .id
+        .to_string();
+    // Centre the LV95 frame on the two adjacent samples checked above.
+    let frame = serde_json::from_value(json!({
+        "at_pt": [40, 40], "size_pt": [96, 96],
+        "center": [2617000, 1091695], "scale_denominator": 1000
+    }))
+    .unwrap();
+    s.add_frame(&page, frame).unwrap();
+    let options = PageExportOptions {
+        format: PageExportFormat::Svg,
+        ..Default::default()
+    };
+    let export =
+        |s: &Session| s.export_page(&page, path, &options, JobRequest::default(), &mut |_| true);
+    let Err(SessionError::Validation(problems)) = export(s) else {
+        panic!("printing a Swiss survey without visible credit must be refused");
+    };
+    assert!(problems.iter().any(|p| p.code == "catalog_use_restricted"));
+    assert!(!path.exists());
+
+    s.add_attribution(&page, crate::art::attribution_tests::spec())
+        .unwrap();
+    export(s).unwrap().into_new().unwrap();
+    let svg = std::fs::read_to_string(path).unwrap();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    assert!(doc.descendants().any(|n| n.has_tag_name("image")));
+    let pilot = carto_catalog::regional::source(swiss::ID).unwrap();
+    assert!(
+        doc.descendants()
+            .filter(|n| n.has_tag_name("text"))
+            .any(|n| {
+                n.descendants()
+                    .filter(|d| d.is_text())
+                    .filter_map(|d| d.text())
+                    .collect::<String>()
+                    == pilot.credit
+            })
+    );
 }
