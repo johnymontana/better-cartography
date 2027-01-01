@@ -217,7 +217,7 @@ records remaining design work and existing owners; it does not change milestone 
 |------|----------|-------|
 | `engine/` | Rust 2024 edition | All behaviour lives in `carto-session`; `carto-ffi` and `carto-cli` are thin wrappers. Apache-2.0. |
 | `app/` | Swift 6, AppKit + SwiftUI | Generated Xcode project (`xcodegen`), edit `app/project.yml` not the project. Proprietary. |
-| `app/iOS/` | Swift 6, UIKit + SwiftUI | Planned (ADR 0019), not on main as of 2026-12-31: the Reader and the iPad authoring app, with their own xcodegen spec, separate from `app/project.yml`. Proprietary, as all of `app/`. |
+| `app/iOS/` | Swift 6, UIKit + SwiftUI | Reader and iPad authoring (ADR 0019). Edit `app/iOS/project.yml` for both apps. Proprietary, as all of `app/`. |
 | `ml/` | Python | Relief-shading model. |
 | `skills/`, `evals/` | Markdown, YAML | Agent playbooks and eval tasks. |
 | `deps/`, `scripts/` | shell | Native dependency builds and the engine packaging script. |
@@ -231,6 +231,7 @@ make engine      # cargo build --workspace
 make bindings    # engine XCFramework + UniFFI Swift bindings → app/Packages/CartoEngine
 make app         # xcodegen generate + xcodebuild (ad-hoc signed) into app/build
 make app-test    # the app's unit tests (hostless bundle; does not launch the app)
+make ios-app     # build both mobile targets for the iOS 27 simulator
 make run         # build and launch the app
 make fixtures    # Natural Earth test data into testdata/natural-earth
 make schemas     # regenerate schemas/*.schema.json after changing a carto-core type
@@ -252,7 +253,7 @@ harmless CoreSimulator noise on this toolchain; ignore it. The app links MLX, wh
 shaders need Xcode's Metal toolchain: `xcodebuild -downloadComponent MetalToolchain` once per
 Xcode install.
 
-Both workflows use standard GitHub-hosted runners. Compute is free for this public
+The workflows use standard GitHub-hosted runners. Compute is free for this public
 repository. Cache and artifact storage remain limited.
 
 - `.github/workflows/ci-fast.yml` runs script and portable Rust checks on Linux when a pull
@@ -424,11 +425,10 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   macOS 27 (`xcode-27`). Keep the five equal and raise them together.
   `scripts/check-deployment-target.sh` (run by CI and `make test`) fails if they differ.
 - Both iOS apps require 27.0 (ADR 0019; ADR 0006, amendment of 2026-12-31): iOS 27.0 and
-  iPadOS 27.0, equal to the macOS minimum. The check above covers only macOS until the slice
-  that adds the first iOS target extends it. A 27.0 app does not launch on the iOS 26.5
-  simulator runtime, the only one on the owner's development Mac on 2026-12-31, which is why
-  the engine spike targets 26.0 as a stopgap: install the iOS 27 runtime before reporting a
-  simulator check.
+  iPadOS 27.0, equal to the macOS minimum. The deployment check includes `app/iOS/project.yml`.
+  Run `scripts/ios/ci.sh` locally and report its result in the PR. The advisory `ios.yml`
+  runs nightly, on relevant pushes to main and on manual dispatch. A simulator build needs
+  the SDK. Launch checks also need an installed iOS 27 runtime.
 - The `gdal` crate is pinned to a git revision until a crates.io release supports GDAL 3.13.
 - `skia-bindings` is vendored in `vendor/` with a build-script patch that keeps Skia's
   hidden `std::exception` typeinfo from breaking DuckDB's error handling (#95); a `skia-safe`

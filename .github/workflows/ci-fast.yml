@@ -48,6 +48,7 @@ jobs:
         with:
           persist-credentials: false
       - run: scripts/check-deployment-target.sh
+      - run: scripts/check-uti-declarations.py
       - run: scripts/check-agent-local-only.sh
       - uses: actions/setup-python@v6
         with:

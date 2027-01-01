@@ -172,8 +172,8 @@ final acceptance. The [notarized Beta 0.5 build](docs/releases/beta-0.5.md) is p
 
 The [Rust engine](engine/) and CLI are [Apache-2.0 licensed](LICENSE).
 All application source under [`app/`](app/) is proprietary. This covers the macOS app
-and the [planned Reader and iPad authoring apps](docs/adr/0019-iphone-reader-and-ipad-authoring.md)
-under `app/iOS/`. You can read and build the source for [personal evaluation](app/LICENSE).
+and the [Reader and iPad authoring apps](docs/adr/0019-iphone-reader-and-ipad-authoring.md)
+under [app/iOS/](app/iOS/). You can read and build the source for [personal evaluation](app/LICENSE).
 Generated engine bindings and frameworks keep the engine license.
 See [NOTICE](NOTICE) for third-party notices.
 
@@ -183,7 +183,7 @@ See [NOTICE](NOTICE) for third-party notices.
 | Path | Contents |
 | --- | --- |
 | [engine/](engine/) | Rust project model, DuckDB and GDAL data layer, Skia rendering, labels, terrain, UniFFI and the `carto` CLI |
-| [app/](app/) | Proprietary app sources. The Mac app uses AppKit, SwiftUI, a Metal canvas and an on-device assistant. The Reader and iPad authoring apps are planned under `app/iOS/`. |
+| [app/](app/) | Proprietary app sources. The Mac app uses AppKit, SwiftUI, a Metal canvas and an on-device assistant. Run `make ios-app` to build the empty Reader and iPad authoring screens for the iOS 27 simulator. |
 | [ml/](ml/) | Relief-shading research and design notes |
 | [skills/](skills/) and [evals/](evals/) | Cartography playbooks, agent tasks and fixtures |
 | [deps/](deps/) | Static GDAL, PROJ and GEOS builds for release packaging and the DuckDB fetch script |
