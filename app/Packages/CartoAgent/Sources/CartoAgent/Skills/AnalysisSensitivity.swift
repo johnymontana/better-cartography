@@ -68,6 +68,13 @@ enum AnalysisSensitivity {
             if let other = Range(match.range(at: 2), in: text), text[other].hasPrefix("k") != kilometres {
                 throw Block("Use the same units for both limits.")
             }
+            // The pair may end before an alternative unit ("5 and 10 m or km").
+            let rest = text.replacingCharacters(in: whole, with: " ")
+            let otherScale = kilometres ? "m|metres?|meters?" : "km|kilometres?|kilometers?"
+            let conflicting = #"\b(?:\#(otherScale)|miles?|mi|feet|foot|ft|yards?|yd|cm|mm|degrees?)\b"#
+            guard rest.range(of: conflicting, options: .regularExpression) == nil else {
+                throw Block("Use the same units for both limits.")
+            }
             limits = [a, b].map { kilometres ? $0 * 1000 : $0 }
             guard limits.allSatisfy(\.isFinite) else { throw Block("Choose finite distances.") }
         }
