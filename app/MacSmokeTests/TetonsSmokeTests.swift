@@ -79,7 +79,10 @@ final class TetonsSmokeTests: XCTestCase {
 
     @MainActor
     func testWorkflowMapSymbols() async throws {
-        try await exercise("Map symbols") { try await $0.mapSymbols() }
+        try await exercise("Map symbols") {
+            try await $0.mapSymbols()
+            try await $0.quietBasemap()
+        }
     }
 
     @MainActor

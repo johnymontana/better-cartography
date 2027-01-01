@@ -193,6 +193,11 @@ Run this separately from other Xcode builds in the same worktree.
 - Compare the map typography before and after the proposed changes in color
   and grayscale. Inspect the printed symbols and linked key together in
   `symbols-key-grayscale.png`. Check individual labels and symbols at print size.
+- Compare `quiet-proof-before.png` and `quiet-proof-after.png` at A4 size.
+  Trace the unchanged route across Mill Crossing and North Bridge. In
+  `quiet-basemap.png`, check that only streets and land are proposed.
+  Discard preserves the map. After Apply, one Undo restores both layers
+  while retaining both pinned names.
 - Open **View → Geoprocessing** and use the mounted **Build Terrain Surface** model to run
   100 m contours. Check for a preview without document changes before adding the group.
   Set Lakes opacity to 50% with the same document edit the inspector uses.

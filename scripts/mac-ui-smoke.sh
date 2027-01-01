@@ -257,7 +257,7 @@ def require_capture(filename):
 
 require_capture("catalog-landsat-review.png")
 
-for name in ("welcome", "aspect-classes", "aspect-key", "source-compatibility", "map-form", "map-description", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
+for name in ("welcome", "quiet-basemap", "quiet-basemap-before", "quiet-basemap-after", "quiet-proof-before", "quiet-proof-after", "aspect-classes", "aspect-key", "source-compatibility", "map-form", "map-description", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
              "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-places", "catalog-connections", "catalog-terrain",
              "overture-district", "overture-subset", "catalog-hiking-review", "catalog-hiking-offline",
              "catalog-hydrosheds", "catalog-hydro-compare", "catalog-hydro-add",

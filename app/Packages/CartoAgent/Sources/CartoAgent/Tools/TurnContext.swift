@@ -77,6 +77,7 @@ public final class TurnContext: Sendable {
         var paintOnly = false
         var typography: MapTypography?
         var hierarchy: VisualHierarchy?
+        var quiet: QuietBasemap?
         var labelOverlapRequired = false
         var sourceInspection: PhaseRouter.SourceInspection?
         var catalogLookouts = false
@@ -299,7 +300,8 @@ public final class TurnContext: Sendable {
             if placement && $0.names == nil { $0.names = NamePlacement() }
             $0.labelEvidence = $0.labelEvidence || diagnostics
             $0.adviceOnly = $0.adviceOnly || style.adviceOnly || diagnostics || keepPins
-            $0.paintOnly = $0.paintOnly || (style.emphasis && style.preserveLabels)
+            if let quiet = style.quiet, $0.quiet == nil { $0.quiet = QuietBasemap(quiet) }
+            $0.paintOnly = $0.paintOnly || (style.quiet == nil && style.emphasis && style.preserveLabels)
             if (style.hierarchy || style.symbols) && $0.hierarchy == nil { $0.hierarchy = VisualHierarchy(request: style) }
             if style.typography && $0.typography == nil { $0.typography = MapTypography() }
             $0.typography?.retainGuide(SkillDiscovery.intent(request.text))
@@ -365,11 +367,16 @@ public final class TurnContext: Sendable {
     }
 
     var requiresAdviceOnly: Bool { state.withLock { $0.adviceOnly } }
+    func protectContext(_ answer: String) {
+        state.withLock { $0.quiet?.protect(answer) }
+    }
     func noteStyleRead(_ id: String, arguments: String, outcome: Outcome) {
-        guard ["layer.tree.list", "layer.style.get", "terrain.layer.get", "label.override.list", "data.layer.describe"].contains(id),
+        guard ["layer.tree.list", "layer.style.get", "terrain.layer.get", "label.override.list", "data.layer.describe",
+               "art.tree.list", "art.frame_override.list"].contains(id),
               case let .success(revision, result, _) = outcome else { return }
         state.withLock {
             $0.typography?.note(id, arguments: arguments, result: result, at: revision)
+            $0.quiet?.note(id, arguments: arguments, result: result, at: revision)
             $0.hierarchy?.note(id, arguments: arguments, result: result, at: revision)
         }
     }
@@ -447,6 +454,11 @@ public final class TurnContext: Sendable {
         if state.withLock({ $0.constraintOnly }), row.kind != "inspect", row.id != "agent.constraint.add" {
             return .denied(reasonCode: "style.constraint_only", scope: row.id,
                 diagnostic: "Only the requested constraint can be submitted for approval. Leave the map unchanged.")
+        }
+        if row.kind != "inspect", let quiet = state.withLock({ $0.quiet }) {
+            let issue = row.id == "agent.proposal.begin" ? quiet.refusal(argumentsJSON, at: lastKnownRevision)
+                : "Review the background in one proposal before applying any style change."
+            if let issue { return .denied(reasonCode: "style.quiet_basemap", scope: row.id, diagnostic: issue) }
         }
         if row.kind != "inspect", let priority = state.withLock({ $0.hierarchy }),
            row.id != "agent.proposal.begin" || !priority.permits(argumentsJSON, at: lastKnownRevision) {

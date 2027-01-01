@@ -142,6 +142,10 @@
       "sha256": "ca4764dcc4159761ad28651bd97f0378b09ff8ae7e62c2003053e982a2485887"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/quiet-basemap.md",
+      "sha256": "da208af06867b1d4977db1d3fbe423bad77c147fc4a4697425d654ce266f79ce"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/relief-shading.md",
       "sha256": "2fa616548bc9e7668ab341ee7d09d17c13644761f4fb109882cbd5e945f6d258"
     },

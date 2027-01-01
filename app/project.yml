@@ -96,6 +96,7 @@ targets:
           - $(SRCROOT)/../skills/name-placement.md
           - $(SRCROOT)/../skills/relief-shading.md
           - $(SRCROOT)/../skills/map-typography.md
+          - $(SRCROOT)/../skills/quiet-basemap.md
           - $(SRCROOT)/../skills/visual-hierarchy.md
           - $(SRCROOT)/../skills/map-symbols.md
           - $(SRCROOT)/../skills/map-color.md
@@ -143,6 +144,7 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/name-placement.md
           - $(TARGET_BUILD_DIR)/skills/relief-shading.md
           - $(TARGET_BUILD_DIR)/skills/map-typography.md
+          - $(TARGET_BUILD_DIR)/skills/quiet-basemap.md
           - $(TARGET_BUILD_DIR)/skills/visual-hierarchy.md
           - $(TARGET_BUILD_DIR)/skills/map-symbols.md
           - $(TARGET_BUILD_DIR)/skills/map-color.md

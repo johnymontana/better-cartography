@@ -370,6 +370,16 @@
     "scope": "full"
   },
   {
+    "id": "quiet-basemap",
+    "purpose": "Reduce visual competition from named background layers while protecting the subject and essential orientation cues.",
+    "positiveRequests": ["Keep the evacuation routes exactly as drawn. Push minor streets and background fills back, but leave crossings and towns easy to find.", "Quiet the basemap", "Tone down Streets while keeping the route unchanged"],
+    "contrastingRequests": ["Make the main route thicker", "Make the rivers the first thing I see, but retain the mountains", "Hide the basemap"],
+    "inputRoles": ["vector-layer", "visual-hierarchy", "map-frame"],
+    "outputRoles": ["reviewed-context"],
+    "inspectionTools": ["layer.tree.list", "layer.style.get", "label.override.list", "art.tree.list", "art.frame_override.list"],
+    "scope": "full"
+  },
+  {
     "id": "visual-hierarchy",
     "purpose": "Emphasize the subject and keep supporting features readable at two sizes.",
     "positiveRequests": ["Make the rivers the first thing I see, but retain the mountains.", "Which features should readers notice first?", "Let the background recede."],
