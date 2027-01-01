@@ -1201,6 +1201,7 @@ struct Journey {
             XCTAssertEqual(sample.engine.revision(), beforeSearch)
             try await Task.sleep(for: .milliseconds(500))
             try capture(window, "catalog-landsat")
+            try await reviewRecordedLandsat(in: window)
 
             // Board 14. Review the cached production seam without sending a request.
             catalog.browse(.elevation)

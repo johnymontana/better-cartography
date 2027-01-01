@@ -522,7 +522,7 @@ impl Session {
         }
         // Search terms omit years. Pin the reviewed survey before ranking
         // so a wider footprint cannot replace a requested year or product.
-        let aerial = (has(&["naip"])
+        let aerial = has(&["naip"])
             || has(&["aerial"])
                 && has(&[
                     "imagery",
@@ -531,12 +531,23 @@ impl Session {
                     "photography",
                     "photo",
                     "photos",
-                ]))
-            && !has(&[
-                "editable", "wms", "wmts", "wfs", "feed", "arcgis", "saved", "paused",
-            ]);
+                ]);
         if aerial {
             use carto_catalog::naip::IDS;
+            if has(&["saved", "paused", "library"]) || has(&["my"]) && has(&["sources"]) {
+                return Err(invalid(
+                    "/text",
+                    "conflict",
+                    "Check My Sources for saved imagery or Activity for a paused download before planning a new survey.",
+                ));
+            }
+            if has(&["editable"]) {
+                return Err(invalid(
+                    "/text",
+                    "conflict",
+                    "NAIP photographs are raster imagery. Request editable vector data separately.",
+                ));
+            }
             let years: Vec<_> = terms
                 .iter()
                 .copied()
@@ -557,7 +568,50 @@ impl Session {
                     "Only the reviewed USDA NAIP surveys from 2021 and 2023 are available. No NAIP Plus, partner image or alternate year will be substituted.",
                 ));
             }
-            if !has(&["landsat", "satellite", "sentinel", "stac"]) {
+            // Earth Search lists these NAIP surveys in STAC. A satellite
+            // product or another publisher needs a separate review.
+            if has(&[
+                "landsat",
+                "satellite",
+                "satellites",
+                "sentinel",
+                "nasa",
+                "feed",
+            ]) {
+                return Err(invalid(
+                    "/text",
+                    "conflict",
+                    "Review USDA NAIP separately from satellite imagery and other sources.",
+                ));
+            }
+            // A connected service may share the survey title. Narrow the
+            // provider before ranking so a bundled tile cannot displace it.
+            let mut services = ["wms", "wmts", "wfs", "arcgis"]
+                .into_iter()
+                .filter(|p| terms.contains(p));
+            if let Some(provider) = services.next() {
+                if !years.is_empty() {
+                    return Err(invalid(
+                        "/text",
+                        "conflict",
+                        "A service title cannot verify a NAIP survey year. Inspect the service or request a reviewed USDA survey separately.",
+                    ));
+                }
+                if services.next().is_some()
+                    || request
+                        .filters
+                        .provider
+                        .as_deref()
+                        .is_some_and(|p| p != provider)
+                {
+                    return Err(invalid(
+                        "/filters",
+                        "conflict",
+                        "Review one imagery service at a time.",
+                    ));
+                }
+                request.filters.provider = Some(provider.into());
+            } else {
                 let choices: Vec<String> = IDS
                     .into_iter()
                     .filter(|id| years.is_empty() || years.iter().any(|year| id.contains(*year)))
@@ -871,6 +925,89 @@ impl Session {
                 ));
             }
             request.dataset_ids = vec![id];
+        }
+        // Trail names describe the target area for a clear-scene request.
+        // Keep the proposal on the same collection as catalog.scene.get.
+        let landsat = has(&["landsat"]);
+        let sentinel = has(&["sentinel"]);
+        let quality = has(&["image", "images", "imagery", "scene", "scenes"])
+            && has(&["clearest", "clear", "cloud", "clouds", "cloudless", "mask"]);
+        if (landsat || sentinel || quality)
+            && !has(&[
+                "saved", "library", "paused", "editable", "wms", "wmts", "wfs", "arcgis", "feed",
+                "aerial", "naip",
+            ])
+        {
+            // A mission name must not select another spacecraft's cache.
+            // Split the mission hyphen, preserving numeric date separators.
+            let normalized = goal
+                .replace("sentinel-", "sentinel ")
+                .replace("landsat-", "landsat ");
+            let tokens: Vec<_> = normalized
+                .split(|c: char| !c.is_alphanumeric() && !matches!(c, '-' | '/'))
+                .filter(|t| !t.is_empty())
+                .collect();
+            if tokens.windows(2).any(|pair| {
+                matches!(
+                    pair,
+                    [
+                        "sentinel",
+                        "1" | "1a"
+                            | "1b"
+                            | "1c"
+                            | "1d"
+                            | "3"
+                            | "3a"
+                            | "3b"
+                            | "4"
+                            | "5"
+                            | "5p"
+                            | "6"
+                            | "6a"
+                            | "6b"
+                    ] | ["landsat", "1" | "2" | "3" | "4" | "5" | "6" | "7"]
+                )
+            }) {
+                return Err(invalid(
+                    "/text",
+                    "unsupported",
+                    "This scene review covers Sentinel-2 and Landsat 8 or 9. Review another mission separately.",
+                ));
+            }
+            // Keep a specifically selected legacy Sentinel-2 recipe when
+            // the goal requires neither Collection 1 nor local masks.
+            const LEGACY: &str = "stac.sentinel-2-l2a-01fccd95";
+            let optical = if sentinel
+                && !quality
+                && !has(&["c1", "collection"])
+                && request
+                    .dataset_ids
+                    .iter()
+                    .chain(&request.filters.dataset_ids)
+                    .any(|d| d == LEGACY)
+            {
+                LEGACY
+            } else {
+                carto_catalog::SENTINEL_C1_DATASET
+            };
+            let wanted = match (landsat, sentinel) {
+                (true, true) => vec![carto_catalog::LANDSAT_DATASET, optical],
+                (true, false) => vec![carto_catalog::LANDSAT_DATASET],
+                (false, _) => vec![optical],
+            };
+            if request.dataset_ids.is_empty() {
+                request.dataset_ids = wanted.into_iter().map(String::from).collect();
+            } else if request
+                .dataset_ids
+                .iter()
+                .any(|id| !wanted.contains(&id.as_str()))
+            {
+                return Err(invalid(
+                    "/dataset_ids",
+                    "conflict",
+                    "Use the requested scene collection. Compare Landsat and Sentinel explicitly to review both.",
+                ));
+            }
         }
         let mut seen = BTreeSet::new();
         for (i, id) in request.dataset_ids.iter().enumerate() {
@@ -1462,6 +1599,68 @@ mod tests {
     }
 
     #[test]
+    fn naip_stac_preserves_year_without_replacing_saved_or_service_sources() {
+        use carto_catalog::naip::IDS;
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let mut s = Session::new("Boulder");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(-105.29, 39.9965, -105.2895, 40.0035))
+            .unwrap();
+        for (text, id) in [
+            ("Find NAIP STAC imagery from 2023", IDS[0]),
+            ("Find 2021 aerial imagery via STAC", IDS[1]),
+        ] {
+            let p = s.catalog_propose(request(text)).unwrap();
+            assert_eq!(p.candidates.len(), 1);
+            assert_eq!(p.candidates[0].dataset_id, id);
+        }
+        for text in [
+            "Get 2023 NAIP from a saved source",
+            "Find my paused 2023 NAIP download",
+            "Get NASA NAIP 2023",
+            "Find NAIP satellite imagery from 2023",
+            "Compare Landsat and NAIP 2023",
+            "Find NAIP 2022 via STAC",
+            "Find 2023 NAIP imagery from ArcGIS",
+            "Get NAIP imagery from 2023 via WMS",
+            "Get WMTS aerial imagery from 2021",
+            "Find NAIP Plus via WMS",
+            "Get editable NAIP 2023",
+            "Get editable 2023 NAIP roads",
+        ] {
+            assert!(s.catalog_propose(request(text)).is_err(), "{text}");
+        }
+        let mut wrong = request("Find NAIP STAC imagery from 2023");
+        wrong.dataset_ids.push(IDS[1].into());
+        assert!(s.catalog_propose(wrong).is_err());
+        for (text, provider) in [
+            ("Get WMTS NAIP imagery", "wmts"),
+            ("Get a WMS aerial image", "wms"),
+            ("Find NAIP imagery from ArcGIS", "arcgis"),
+        ] {
+            let p = s.catalog_propose(request(text)).unwrap();
+            assert_eq!(p.filters.provider.as_deref(), Some(provider));
+            assert!(
+                p.candidates
+                    .iter()
+                    .all(|c| !IDS.contains(&c.dataset_id.as_str()))
+            );
+        }
+        let mut wrong = request("Get WMTS NAIP imagery");
+        wrong.dataset_ids.push(IDS[0].into());
+        assert!(s.catalog_propose(wrong).is_err());
+        let p = s
+            .catalog_propose(request("Find satellite imagery from 2023"))
+            .unwrap();
+        assert!(
+            p.candidates
+                .iter()
+                .any(|c| c.dataset_id.starts_with("stac."))
+        );
+        assert!(s.job_list().is_empty());
+    }
+
+    #[test]
     fn proposal_separates_literal_editions_from_the_subject() {
         let s = Session::new("Edition lookup");
         let missing = s
@@ -1592,6 +1791,63 @@ mod tests {
             )))
             .unwrap();
         assert!(title.natural_earth.is_some());
+        assert!(s.job_list().is_empty());
+    }
+
+    #[test]
+    fn scene_proposals_preserve_the_reviewed_collection() {
+        use carto_catalog::{LANDSAT_DATASET as LANDSAT, SENTINEL_C1_DATASET as C1};
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let s = Session::new("Scene review");
+        for (goal, wanted, other) in [
+            ("Get the clearest image over my trail in July", C1, LANDSAT),
+            ("Find Sentinel-2 scenes in July", C1, LANDSAT),
+            ("Show Landsat here last summer", LANDSAT, C1),
+        ] {
+            let mut r = request(goal);
+            let p = s.catalog_propose(r.clone()).unwrap();
+            assert_eq!(p.candidates.len(), 1);
+            assert_eq!(p.candidates[0].dataset_id, wanted);
+            r.dataset_ids = vec![wanted.into()];
+            assert!(s.catalog_propose(r.clone()).is_ok());
+            r.dataset_ids = vec![other.into()];
+            assert!(s.catalog_propose(r).is_err());
+            let mut filtered = request(goal);
+            filtered.filters.dataset_ids = vec![other.into()];
+            assert!(s.catalog_propose(filtered).is_err());
+        }
+        for text in [
+            "Get Sentinel-1 radar imagery",
+            "Find Sentinel 5P scenes",
+            "Show Landsat 5 imagery",
+            "Compare Landsat-7 and Sentinel-2",
+        ] {
+            assert!(s.catalog_propose(request(text)).is_err(), "{text}");
+        }
+        for text in [
+            "Get Sentinel-2 Collection 1",
+            "Show Landsat 8 and 9",
+            "Find Sentinel scenes 2026-07-01",
+            "Show Landsat 5/1/2026",
+            "Get Sentinel 1-7-2026",
+            "Get Sentinel-2 over a park named “Landsat 5”",
+        ] {
+            assert!(s.catalog_propose(request(text)).is_ok(), "{text}");
+        }
+        let mut legacy = request("Get Sentinel-2 L2A");
+        legacy.dataset_ids = vec!["stac.sentinel-2-l2a-01fccd95".into()];
+        assert!(s.catalog_propose(legacy.clone()).is_ok());
+        legacy.text = "Get Sentinel-2 Collection 1".into();
+        assert!(s.catalog_propose(legacy).is_err());
+        let mut both = request("Compare Landsat and Sentinel scenes");
+        let p = s.catalog_propose(both.clone()).unwrap();
+        assert_eq!(p.candidates.len(), 2);
+        assert_eq!(p.candidates[0].dataset_id, LANDSAT);
+        assert_eq!(p.candidates[1].dataset_id, C1);
+        both.dataset_ids = vec![C1.into(), LANDSAT.into()];
+        assert_eq!(s.catalog_propose(both.clone()).unwrap().candidates.len(), 2);
+        both.dataset_ids = vec!["overture.transportation".into()];
+        assert!(s.catalog_propose(both).is_err());
         assert!(s.job_list().is_empty());
     }
 

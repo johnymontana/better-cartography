@@ -448,22 +448,22 @@ pub(crate) enum CatalogAction {
         /// Plan from the loopback fixture pack served at this URL as well
         /// (`fixture.places`); for testing acquisition.
         #[arg(long, hide = true)]
-        fixture_base_url: Option<String>,
+        fixture_base_url: Option<Box<str>>,
         /// Read Natural Earth's pinned files from this URL
         /// (`<url>/<product>.geojson`) instead of raw.githubusercontent.com;
         /// for testing acquisition on loopback. Replaces
         /// --fixture-base-url's catalog when both are given.
         #[arg(long, hide = true)]
-        natural_earth_base_url: Option<String>,
+        natural_earth_base_url: Option<Box<str>>,
         /// Explicit loopback transport for Census fixtures.
         #[arg(long, hide = true)]
-        census_base_url: Option<String>,
+        census_base_url: Option<Box<str>>,
         /// Read Copernicus GLO-30's tiles from this URL
         /// (`<url>/<name>/<name>.tif`) instead of
         /// copernicus-dem-30m.s3.amazonaws.com; for testing acquisition on
         /// loopback. The last of the --*-base-url catalogs wins.
         #[arg(long, hide = true)]
-        copernicus_base_url: Option<String>,
+        copernicus_base_url: Option<Box<str>>,
         /// The tile zoom of a tiled dataset (aws.terrain-tiles: 0–15,
         /// default 13); refused for other datasets.
         #[arg(long, conflicts_with = "plan")]
@@ -475,14 +475,14 @@ pub(crate) enum CatalogAction {
         /// instead of S3; for testing acquisition on loopback. Like the
         /// other base URLs, the last one applied wins.
         #[arg(long, hide = true)]
-        terrain_tiles_base_url: Option<String>,
+        terrain_tiles_base_url: Option<Box<str>>,
         /// Read Overture from this URL instead of S3: Places from the
         /// fixture pack's two GeoParquet parts at
         /// `<url>/release/<release>/theme=places/type=place/part-{0,1}.parquet`;
         /// for testing acquisition on loopback. The last of the base-URL
         /// flags applied wins (fixture, Natural Earth, then Overture).
         #[arg(long, hide = true)]
-        overture_base_url: Option<String>,
+        overture_base_url: Option<Box<str>>,
         /// Describe this public ArcGIS REST layer or OGC service first, in
         /// this process, so its datasets can be added (#349). A service
         /// dataset's licence is `check` until you record the licence you
@@ -5777,6 +5777,73 @@ mod tests {
                 std::fs::read(original.join("project.json")).unwrap(),
                 before
             );
+        }
+    }
+
+    #[test]
+    fn catalog_cli_add_preserves_a_concurrently_saved_package() {
+        use carto_testkit::catalog::server::{FaultServer, Resource};
+        let server = FaultServer::start();
+        server.set_resource(
+            carto_session::FIXTURE_ASSET_PATH,
+            Resource::new(
+                carto_testkit::catalog::fixtures::read("vector/places-v1.geojson"),
+                "\"v1\"",
+                "application/geo+json",
+            ),
+        );
+        let base = server.base_url();
+        let dir = tempfile::tempdir().unwrap();
+        for json in [false, true] {
+            let package = dir.path().join(format!("map-{json}.bcarto"));
+            let project = package.join("project.json");
+            let mut session = Session::new("Original");
+            session.set_crs("EPSG:4326").unwrap();
+            session
+                .set_view_extent(Bbox::new(10.0, 50.0, 10.1, 50.08))
+                .unwrap();
+            session.save_package(&package).unwrap();
+
+            // A second command publishes between Add's open and its save.
+            let first = crate::open_cli_session_in(&package, None).unwrap();
+            let mut other = crate::open_cli_session_in(&package, None).unwrap();
+            other.set_crs("EPSG:3857").unwrap();
+            crate::save_cli_session(&mut other, &package, false).unwrap();
+            let changed = std::fs::read(&project).unwrap();
+            let stale = std::cell::RefCell::new(Some(first));
+            let mut args = vec![
+                "add",
+                package.to_str().unwrap(),
+                "fixture.places",
+                "--fixture-base-url",
+                &base,
+            ];
+            if json {
+                args.push("--json");
+            }
+            let lines = Arc::new(Mutex::new(Vec::new()));
+            let output = lines.clone();
+            let error = add(
+                action(&args),
+                |_| Ok(stale.borrow_mut().take().unwrap()),
+                false,
+                Arc::new(move |line| output.lock().unwrap().push(line)),
+            )
+            .unwrap_err();
+            assert!(
+                format!("{error:#}").contains("changed on disk"),
+                "{error:#}"
+            );
+            let lines = lines.lock().unwrap();
+            if json {
+                assert!(lines.is_empty(), "{lines:?}");
+            } else {
+                assert!(lines.iter().any(|l| l == "stage add_layer"), "{lines:?}");
+                assert!(!lines.iter().any(|l| l.starts_with("added ")), "{lines:?}");
+            }
+            assert_eq!(std::fs::read(&project).unwrap(), changed);
+            let reopened = Session::open_package(&package).unwrap();
+            assert!(reopened.project().layers.is_empty());
         }
     }
 

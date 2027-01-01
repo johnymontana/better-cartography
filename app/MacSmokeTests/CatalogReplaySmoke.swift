@@ -22,6 +22,7 @@ private struct ReplayClient: CatalogEngineClient, CatalogAcquisitionLauncher {
     func catalogDescribeService(url: String, control: ServiceDescribeControl) throws -> String { throw refusal }
     func catalogSetServiceLicence(requestJson: String) throws -> String { throw refusal }
     func catalogStacSearch(requestJson: String, control: ServiceDescribeControl) throws -> String { throw refusal }
+    func catalogSceneRead(requestJson: String, control: ServiceDescribeControl) throws -> String { throw refusal }
 }
 
 @MainActor
@@ -80,6 +81,24 @@ enum CatalogReplaySmoke {
         let card = document.catalogPlanProposal
         let proposal = try XCTUnwrap(card.proposal)
         XCTAssertEqual(proposal.text, prompt)
+        // A new document spans the world. Terrain Tiles can rank first, but
+        // that extent exceeds its tile limit. The workflow opens the trail
+        // candidate for review and still needs both inputs until delivery.
+        let terrain = try XCTUnwrap(proposal.candidates.first { $0.datasetId == "aws.terrain-tiles" })
+        XCTAssertFalse(terrain.acquirable)
+        let exceedsArea = terrain.blockers.contains { blocker in
+            if case .areaUnsupported = blocker { return true }
+            return false
+        }
+        XCTAssertTrue(exceedsArea)
+        let trails = try XCTUnwrap(proposal.candidates.first { $0.datasetId == "overture.transportation" })
+        XCTAssertTrue(trails.acquirable)
+        XCTAssertTrue(trails.blockers.isEmpty)
+        let workflow = try XCTUnwrap(chat.workflow)
+        XCTAssertEqual(workflow.phase, .suggested)
+        XCTAssertEqual(workflow.catalogProposalID, proposal.proposalId)
+        XCTAssertEqual(workflow.data?.missing, [.trails, .elevation])
+        XCTAssertEqual(workflow.candidates.first?.planID, trails.planId)
         XCTAssertTrue(card.isCardVisible)
         try await Task.sleep(for: .milliseconds(350))
         try capture(window, root: root, name: "catalog-assistant")
@@ -109,8 +128,10 @@ enum CatalogReplaySmoke {
         await catalog.settleInterpretation()
         await catalog.settle()
         XCTAssertEqual(catalog.query, prompt)
-        XCTAssertEqual(catalog.selectedDatasetId, proposal.candidates.first?.datasetId)
-        XCTAssertEqual(catalog.plan?.planId, proposal.candidates.first?.planId)
+        XCTAssertEqual(catalog.workflowSource?.id, workflow.id)
+        XCTAssertEqual(catalog.workflowSource?.proposalID, proposal.proposalId)
+        XCTAssertEqual(catalog.selectedDatasetId, trails.datasetId)
+        XCTAssertEqual(catalog.plan?.planId, trails.planId)
         XCTAssertTrue(document.engine.jobList().isEmpty)
         XCTAssertEqual(try document.engine.projectJson(), before)
         try await Task.sleep(for: .milliseconds(500))
@@ -119,10 +140,11 @@ enum CatalogReplaySmoke {
         let search = try await CatalogReplayAccessibility.control(
             "Search the catalog", role: .textField, host: host, in: window)
         let keyboard = try await CatalogReplayAccessibility.keyLoop(prompt: prompt, host: host, in: window) {
-            guard let candidate = proposal.candidates.first else { return false }
-            return catalog.query == prompt && catalog.selectedDatasetId == candidate.datasetId
-                && catalog.plan?.planId == candidate.planId
+            catalog.query == prompt && catalog.selectedDatasetId == trails.datasetId
+                && catalog.plan?.planId == trails.planId
         }
+        XCTAssertEqual(catalog.selectedDatasetId, trails.datasetId)
+        XCTAssertEqual(catalog.plan?.planId, trails.planId)
         XCTAssertTrue(document.engine.jobList().isEmpty)
         XCTAssertEqual(try document.engine.projectJson(), before)
         controller.showMap()

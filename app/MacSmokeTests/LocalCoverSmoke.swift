@@ -1,17 +1,31 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import CartoEngine
 import SwiftUI
 import XCTest
 @testable import BetterCartography
 
-/// The local file route uses test-owned class codes, never a provider download.
+/// Test-owned class codes through local import and a loopback Catalog acquisition.
 final class LocalCoverSmoke: XCTestCase {
     @MainActor
-    func testSyntheticWorldCoverPage() async throws {
-        guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
-              NSApp.delegate is AppDelegate else { return XCTFail("Expected isolated smoke host") }
+    private func smokeJourney() throws -> Journey {
+        let isolated = Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true
+            && NSApp.delegate is AppDelegate
+        _ = try XCTUnwrap(isolated ? Bundle.main : nil, "Expected isolated smoke host")
         let path = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String)
-        let journey = Journey(root: URL(fileURLWithPath: path, isDirectory: true))
+        return Journey(root: URL(fileURLWithPath: path, isDirectory: true))
+    }
+
+    @MainActor
+    func testSyntheticWorldCoverPage() async throws {
+        let journey = try smokeJourney()
+        try await reviewWorldCover(journey, catalog: false)
+        try await reviewWorldCover(journey, catalog: true)
+    }
+
+    @MainActor
+    private func reviewWorldCover(_ journey: Journey, catalog: Bool) async throws {
+        let route = catalog ? "add" : "local"
         let manager = NSDocumentController.shared
         let document = MapDocument()
         document.fileType = "com.bettercartography.bcarto.project"
@@ -28,31 +42,38 @@ final class LocalCoverSmoke: XCTestCase {
         let json = try engine.catalogLandCover(datasetId: edition, compareWith: nil)
         let legend = try CatalogJSON.decode(CatalogCoverReview.self, from: json).legend
         XCTAssertEqual(legend.id, edition)
-        let file = journey.root.appending(path: "synthetic-v200.tif")
-        let history = engine.documentLifecycleControl()
-        let chip = try await Task.detached {
-            try engine.prepareCoverChip(datasetId: edition, path: file.path, control: .init())
-        }.value
-        // Same staged file and one-file print confirmation as CatalogLocalCoverSheet.
+        XCTAssertEqual(legend.classes.count, 11)
         var layer = ""
-        let added = document.performScopedEngineEdit("Add Land or Water Grid", changesSchema: true,
-            expectedHistory: history, onError: { XCTFail(String(describing: $0)) }) { engine, admission in
-                layer = try engine.commitCoverChipNative(admission: admission, chip: chip, confirmPrintTerms: true)
-                return true
-            }
-        guard added else { return XCTFail("Local cover import failed") }
+        if catalog {
+            layer = try await addWorldCover(document, journey: journey, legend: legend)
+        } else {
+            let file = journey.root.appending(path: "synthetic-v200.tif")
+            let history = engine.documentLifecycleControl()
+            let chip = try await Task.detached {
+                try engine.prepareCoverChip(datasetId: edition, path: file.path, control: .init())
+            }.value
+            // Same staged file and one-file print confirmation as CatalogLocalCoverSheet.
+            let added = document.performScopedEngineEdit("Add Land or Water Grid", changesSchema: true,
+                expectedHistory: history, onError: { XCTFail(String(describing: $0)) }) { engine, admission in
+                    layer = try engine.commitCoverChipNative(admission: admission, chip: chip, confirmPrintTerms: true)
+                    return true
+                }
+            guard added else { return XCTFail("Local cover import failed") }
+            try FileManager.default.removeItem(at: file)
+        }
         document.state.selectedLayerIDs = [layer]
         XCTAssertEqual(document.state.layers.map(\.id), [layer])
-        try FileManager.default.removeItem(at: file)
-
-        let package = journey.root.appending(path: "Synthetic.bcarto", directoryHint: .isDirectory)
+        let before = try XCTUnwrap(engine.layerSource(layerId: layer))
+        let saved = try CatalogJSON.decode(CatalogLayerSourceReport.self, from: before)
+        XCTAssertEqual(saved.attributionText, legend.credit)
+        let package = journey.root.appending(path: "Synthetic-\(route).bcarto", directoryHint: .isDirectory)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             document.save(to: package, ofType: "com.bettercartography.bcarto.project", for: .saveOperation) { error in
                 if let error { continuation.resume(throwing: error) } else { continuation.resume() }
             }
         }
         document.close()
-        try await journey.wait("Close local cover map") { !manager.documents.contains(document) }
+        try await journey.wait("Close WorldCover map") { !manager.documents.contains(document) }
         let (opened, alreadyOpen) = try await manager.openDocument(withContentsOf: package, display: true)
         let cold = try XCTUnwrap(opened as? MapDocument)
         defer { cold.close() }
@@ -62,11 +83,63 @@ final class LocalCoverSmoke: XCTestCase {
         XCTAssertEqual(report.snapshot.datasetId, edition)
         XCTAssertEqual(report.attributionText, legend.credit)
         XCTAssertEqual(report.rights?.printing, .conditional)
-        try await exportPage(cold, journey: journey)
+        XCTAssertEqual(report.snapshot, saved.snapshot)
+        try await exportPage(cold, journey: journey, route: route, longitude: catalog ? -105.5 : -105)
     }
 
     @MainActor
-    private func exportPage(_ document: MapDocument, journey: Journey) async throws {
+    private func addWorldCover(_ document: MapDocument, journey: Journey,
+                               legend: CatalogCoverReview.Edition) async throws -> String {
+        let engine = document.engine
+        let text = try String(contentsOf: journey.root.appending(path: "fixture-port"), encoding: .utf8)
+        let port = try XCTUnwrap(UInt16(text.trimmingCharacters(in: .whitespacesAndNewlines)))
+        try engine.installWorldCoverSmoke(port: port)
+        engine.setJobJournalDirectory(path: journey.root.appending(path: "worldcover-jobs").path)
+        document.catalogJobs.attach()
+        let controller = try XCTUnwrap(document.windowControllers.first as? MapWindowController)
+        let model = try XCTUnwrap(controller.catalogWorkspace?.model)
+        model.interpreter = nil
+        controller.showCatalog()
+        XCTAssertTrue(controller.isCatalogVisible)
+        model.chooseArea(.typedBounds(bounds: .init(west: -105.5005, south: 39.9995, east: -105.4995, north: 40.0005)))
+        model.browse(.landCover)
+        await model.settle()
+        XCTAssertTrue(model.visibleHits.contains { $0.datasetId == legend.id })
+        model.reviewAlternative(legend.id)
+        await model.settle()
+        let plan = try XCTUnwrap(model.plan, model.planError ?? "WorldCover review missing")
+        XCTAssertEqual(plan.datasetId, legend.id)
+        XCTAssertEqual(plan.release.id, "2021-v200")
+        XCTAssertEqual(plan.licence.attribution, legend.credit)
+        XCTAssertEqual(plan.credential, .none)
+        XCTAssertEqual(plan.transfer?.unit, "cog_window")
+        XCTAssertNotNil(plan.transfer?.checkpointBudget)
+        XCTAssertTrue(engine.listLayers().isEmpty)
+        XCTAssertTrue(model.canAdd, model.addDisabledReason ?? "WorldCover Add unavailable")
+        let job = try XCTUnwrap(model.add(), model.addError ?? "WorldCover Add failed to start")
+        try await journey.wait("WorldCover Add") { document.catalogJobs.last?.id == job }
+        XCTAssertEqual(document.catalogJobs.last?.state, .completed, document.catalogJobs.last?.diagnostic ?? "")
+        let status = try CatalogJSON.decode(CatalogTransferStatus.self, from: engine.catalogTransferStatus(planId: plan.planId))
+        let receipt = try XCTUnwrap(status.verifiedDelivery(plan: plan.planId, job: job, role: legend.id,
+            revision: engine.revision(), acceptedJobs: [], reviewedTransfer: plan.transfer))
+        let source = try XCTUnwrap(engine.layerSource(layerId: receipt.layerId))
+        let saved = try CatalogJSON.decode(CatalogLayerSourceReport.self, from: source).snapshot
+        XCTAssertEqual(saved.planId, plan.planId)
+        XCTAssertEqual(saved.release, plan.release)
+        XCTAssertEqual(saved.credential, .none)
+        XCTAssertEqual(saved.completeness, .complete)
+        XCTAssertEqual(saved.resolvedAssets.map(\.location),
+            ["http://127.0.0.1:\(port)/v200/2021/map/ESA_WorldCover_10m_2021_v200_N39W108_Map.tif"])
+        try await journey.wait("WorldCover in layer list") { document.state.layers.contains { $0.id == receipt.layerId } }
+        let window = try XCTUnwrap(controller.window)
+        try await journey.wait("WorldCover delivery window") { window.isVisible && window.attachedSheet == nil }
+        window.displayIfNeeded()
+        try journey.capture(window, "catalog-worldcover-add-delivery")
+        return receipt.layerId
+    }
+
+    @MainActor
+    private func exportPage(_ document: MapDocument, journey: Journey, route: String, longitude: Double) async throws {
         let controller = try XCTUnwrap(document.windowControllers.first as? MapWindowController)
         let window = try XCTUnwrap(controller.window)
         window.setContentSize(NSSize(width: 1440, height: 960))
@@ -77,7 +150,7 @@ final class LocalCoverSmoke: XCTestCase {
         let page = try XCTUnwrap(model.addPage(LayoutPageSpec(name: "Synthetic WorldCover", sizePt: [612, 348])))
         // The frame is centred on the chip. The engine builds both the legend and the printed credit.
         let frame = try document.engine.artAddFrame(pageId: page.id,
-            specJson: #"{"at_pt":[24,24],"size_pt":[260,260],"center":[-105,40],"scale_denominator":1300}"#)
+            specJson: #"{"at_pt":[24,24],"size_pt":[260,260],"center":[\#(longitude),40],"scale_denominator":1300}"#)
         let id = try JSONDecoder().decode(LayoutArtItem.self, from: Data(frame.utf8)).id
         _ = try document.engine.pageLegendAdd(pageId: page.id,
             specJson: #"{"at_pt":[308,28],"frame":"\#(id)","heading":"Synthetic WorldCover 2021 v200","font":{"family":"Helvetica","size_pt":12}}"#)
@@ -100,9 +173,9 @@ final class LocalCoverSmoke: XCTestCase {
             }
             let admission = try XCTUnwrap(runner.destinationAdmission,
                 runner.review.error ?? runner.review.report?.gate ?? "Page export unavailable")
-            let url = journey.root.appending(path: "catalog-worldcover-local-page." + format.fileExtension)
+            let url = journey.root.appending(path: "catalog-worldcover-\(route)-page." + format.fileExtension)
             await runner.destinationChosen(url, admission: admission)
-            try await journey.wait("Export local WorldCover page") { !runner.isRunning }
+            try await journey.wait("Export WorldCover page") { !runner.isRunning }
             guard case .finished(let files, _) = runner.phase, files.contains(url) else {
                 return XCTFail("WorldCover export failed \(runner.phase)")
             }
@@ -112,7 +185,7 @@ final class LocalCoverSmoke: XCTestCase {
             try data.write(to: journey.evidence.appending(path: url.lastPathComponent), options: .withoutOverwriting)
         }
         try await Task.sleep(for: .milliseconds(350))
-        try journey.capture(sheet, "catalog-worldcover-local")
+        try journey.capture(sheet, "catalog-worldcover-\(route)")
     }
 
     @MainActor

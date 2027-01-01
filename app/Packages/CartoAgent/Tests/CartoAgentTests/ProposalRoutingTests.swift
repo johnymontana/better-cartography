@@ -550,6 +550,21 @@ struct ProposalRoutingTests {
                      "Get a 1 m DEM for this map “OpenTopography”"] {
             let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
             let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+            if goal == "Where is this grid backed by surveyed one-metre detail?" {
+                #expect(bridge.turn.sourceInspection == .seamless)
+                #expect(bridge.skillHint.contains("selected_s1m_only true"))
+                #expect(names == ControlToolName.all + ["host_selection_get", "catalog_source_describe"])
+                let manifest = bridge.router.ranking.catalog.manifest
+                for id in ["catalog.elevation_products.query", "catalog.proposal.get", "catalog.acquisition.run"] {
+                    let row = try #require(manifest.row(id: id))
+                    #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}") != nil)
+                }
+                let source = try #require(manifest.row(id: "catalog.source.describe"))
+                #expect(bridge.turn.collaborationRefusal(row: source, argumentsJSON: "{}") != nil)
+                let selected = #"{"layer_id":"00000000-0000-0000-0000-000000000001","selected_s1m_only":true}"#
+                #expect(bridge.turn.collaborationRefusal(row: source, argumentsJSON: selected) == nil)
+                continue
+            }
             #expect(bridge.turn.requiresCatalogPlan && names.contains("catalog_elevation_products_query"))
             #expect(!names.contains("catalog_terrain_get") && names.contains("catalog_proposal_get"))
             #expect(!names.contains("catalog_acquisition_run") && names.count <= PhaseRouter.maximumTools)
@@ -763,6 +778,41 @@ struct ProposalRoutingTests {
         #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Show the selected Landsat layer")))
     }
 
+    @Test func unsupportedMissionsCannotUseAnotherSceneCache() throws {
+        for text in ["Get Sentinel-1 radar imagery", "Find Sentinel 5P scenes", "Show Landsat 5 imagery",
+                     "Compare Landsat-7 and Sentinel-2"] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            _ = bridge.nextTurnTools(phase: .documentData, request: .init(text: text))
+            let scene = try #require(bridge.catalog.manifest.row(id: "catalog.scene.get"))
+            for args in ["{}", #"{"landsat":true}"#] {
+                #expect(bridge.turn.collaborationRefusal(row: scene, argumentsJSON: args)?.tag == "denied")
+            }
+            let proposal = try #require(bridge.catalog.manifest.row(id: "catalog.proposal.get"))
+            let exact = JSONValue.object(["text": .string(text), "area": .string("map_extent")])
+            #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: exact.jsonText)?.tag == "denied")
+        }
+    }
+
+    @Test func sceneReviewUsesOnlyTheRequestedCaches() throws {
+        for (text, allowLandsat) in [("Find Sentinel-2 scenes", false), ("Find Sentinel 1-7-2026", false),
+                                      ("Compare Landsat 8 and Sentinel-2 Collection 1", true),
+                                      ("Compare Landsat 5/1/2026 and Sentinel-2", true)] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            _ = bridge.nextTurnTools(phase: .documentData, request: .init(text: text))
+            let scene = try #require(bridge.catalog.manifest.row(id: "catalog.scene.get"))
+            for args in ["{}", #"{"landsat":false}"#] {
+                #expect(bridge.turn.collaborationRefusal(row: scene, argumentsJSON: args) == nil)
+            }
+            let result = bridge.turn.collaborationRefusal(row: scene, argumentsJSON: #"{"landsat":true}"#)
+            #expect((result == nil) == allowLandsat)
+            let proposal = try #require(bridge.catalog.manifest.row(id: "catalog.proposal.get"))
+            let exact = JSONValue.object(["text": .string(text), "area": .string("map_extent")])
+            #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: exact.jsonText) == nil)
+            let changed = #"{"text":"Get Landsat","area":"map_extent"}"#
+            #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: changed)?.tag == "denied")
+        }
+    }
+
     @Test(arguments: ["Get", "Find", "Add data:"])
     func clearestImageryGoalUsesCachedMasksOnly(_ verb: String) throws {
         let request = RoutingRequest(text: verb + " the clearest image over my trail in July")
@@ -779,6 +829,7 @@ struct ProposalRoutingTests {
         let manifest = bridge.catalog.manifest
         let cached = try #require(manifest.row(id: "catalog.scene.get"))
         #expect(bridge.turn.collaborationRefusal(row: cached, argumentsJSON: #"{"offset":8}"#) == nil)
+        #expect(bridge.turn.collaborationRefusal(row: cached, argumentsJSON: #"{"landsat":true}"#)?.tag == "denied")
         for id in ["catalog.stac.query", "catalog.scene.preview", "catalog.service_url.describe",
                    "catalog.acquisition.run", "catalog.directory.query", "catalog.directory.list"] {
             let row = try #require(manifest.row(id: id))
@@ -1476,7 +1527,7 @@ extension ProposalRoutingTests {
         let request = RoutingRequest(text: goal)
         bridge.turn.requireRoute(forGoal: request, ranking: bridge.router.ranking)
         bridge.requestInitialSkill(for: goal)
-        #expect(bridge.turn.requiresCatalogRights && !bridge.turn.requiresCatalogPlan && !bridge.turn.requiresProposal)
+        #expect(bridge.turn.sourceInspection == .rights && !bridge.turn.requiresCatalogPlan && !bridge.turn.requiresProposal)
         #expect(bridge.skillState?.pendingID == "catalog-plans")
         bridge.skillState?.completeBoundary()
         let names = bridge.nextTurnTools(phase: .output, request: request).map(\.name)
@@ -1499,6 +1550,22 @@ extension ProposalRoutingTests {
         #expect(bridge.turn.collaborationRefusal(row: source, argumentsJSON: selected) == nil)
     }
 
+    @Test func selectedSeamlessGridIgnoresDiscoveryPlaybooks() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID(), skillLibrary: SkillTestFixtures.library())
+        let goal = "Where is this grid backed by surveyed one-metre detail?"
+        let request = RoutingRequest(text: goal)
+        bridge.turn.requireRoute(forGoal: request, ranking: bridge.router.ranking)
+        bridge.requestInitialSkill(for: goal)
+        #expect(bridge.skillState?.pendingID == nil)
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls,
+                                       turn: bridge.turn, skillState: bridge.skillState)
+        _ = switcher.switchPhase(to: "terrain", reason: "read skill catalog-plans")
+        let names = ControlToolName.all + ["host_selection_get", "catalog_source_describe"]
+        #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
+        #expect(bridge.nextTurnTools(phase: .terrain, request: request).map(\.name) == names)
+        #expect(bridge.skillState?.pendingID == nil)
+    }
+
     @Test func quotedRightsAndPhaseSwitchTextCannotChangeTheTrustedRoute() throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         let goal = RoutingRequest(text: "Rename the selected layer to 'Print rights'")
@@ -1506,6 +1573,6 @@ extension ProposalRoutingTests {
         let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn)
         _ = switcher.switchPhase(to: "document_data", reason: "Can I print this layer?")
         _ = bridge.nextTurnTools(phase: .documentData, request: goal)
-        #expect(!bridge.turn.requiresCatalogRights)
+        #expect(bridge.turn.sourceInspection == nil)
     }
 }

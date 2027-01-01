@@ -30,6 +30,35 @@ chip = tiff(12, 12, codes, [step, step, 0], [0, 0, 0, -105 - 6 * step, 40 + 6 * 
 Path(sys.argv[1]).write_bytes(chip)
 PY
 
+# Only the public metadata for the recorded Boulder item enters the app.
+python3 - "$root/landsat-review.json" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+item = json.loads(Path("../testdata/landsat/boulder.json").read_text())
+properties = item["properties"]
+if item["collection"] != "landsat-c2-l2" or not all(
+    asset.get("storage:requester_pays") is True and asset["href"].startswith("s3://usgs-landsat/")
+    for asset in item["assets"].values()
+):
+    sys.exit("Expected a recorded Requester Pays scene")
+west, south, east, north = item["bbox"]
+if not (west <= -105.3 < -105.28 <= east and south <= 40 < 40.02 <= north):
+    sys.exit("Expected Boulder inside the scene bounds")
+candidate = {
+    "item_id": item["id"], "collection": item["collection"], "datetime": properties["datetime"],
+    "cloud_cover": properties["eo:cloud_cover"], "covers_area": True, "epsg": properties["proj:epsg"],
+    "landsat": {"platform": properties["platform"], "level": properties["landsat:correction"],
+                "processed": properties["landsat:product_generated"],
+                "product_id": item["assets"]["red"]["href"].split("/")[-2],
+                "footprint": item["geometry"]["coordinates"][0]},
+}
+Path(sys.argv[1]).write_text(json.dumps({
+    "dataset_id": "stac.landsat-c2-l2-4f81f7d4", "requests": 0, "candidates": [candidate],
+}))
+PY
+
 cp ../testdata/overture-district.json "$root/overture-district.json"
 # Seed one public, immutable source without accessing any user cache.
 name=ne_110m_rivers_lake_centerlines.geojson
@@ -166,12 +195,13 @@ if set(visible_art(svg)) != {"relief", "vector"}:
     sys.exit("Expected embedded terrain and Lakes or Rivers vector geometry in the exported SVG")
 print("Verified embedded terrain PNG and named vector-layer paths in the SVG.")
 
-cover = ET.parse(evidence.parent / "catalog-worldcover-local-page.svg").getroot()
-labels = {"".join(node.itertext()) for node in cover.iter() if node.tag.rsplit("}", 1)[-1] == "text"}
 required = {"10 · Tree cover", "30 · Grassland", "50 · Built-up", "80 · Permanent water bodies",
             "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium"}
-if required - labels:
-    sys.exit(f"Missing WorldCover legend labels or printed edition credit: {sorted(required - labels)}")
+for route in ("local", "add"):
+    cover = ET.parse(evidence.parent / f"catalog-worldcover-{route}-page.svg").getroot()
+    labels = {"".join(node.itertext()) for node in cover.iter() if node.tag.rsplit("}", 1)[-1] == "text"}
+    if required - labels:
+        sys.exit(f"Missing WorldCover {route} legend labels or printed edition credit: {sorted(required - labels)}")
 
 # Verify the mode comparison independently of the domain journey below.
 for mode in ("before", "before-metal", "workbench", "drawing-board", "map-review"):
@@ -186,6 +216,8 @@ if (summary.get("result") != "Passed" or summary.get("passedTests") != 40
 def require_capture(filename):
     if not (evidence / filename).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {filename}")
+
+require_capture("catalog-landsat-review.png")
 
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
              "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-places", "catalog-connections", "catalog-terrain",
@@ -231,6 +263,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "catalog-opentopography",
              "catalog-swissalti3d",
              "catalog-worldcover", "catalog-worldcover-local", "catalog-worldcover-local-page",
+             "catalog-worldcover-add-delivery", "catalog-worldcover-add", "catalog-worldcover-add-page",
              "catalog-osm", "catalog-osm-add"):
     require_capture(f"{name}.png")
 if (evidence.parent / "liechtenstein-260101.osm.pbf").exists():
