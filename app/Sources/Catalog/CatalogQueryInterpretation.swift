@@ -39,6 +39,9 @@ struct CatalogQueryInterpretation: Equatable, Sendable {
     var area: CatalogAreaHint
     var releaseHint: String?            // "latest" or a version-like token; never changes the pinned release
     var unresolved: [String]            // human-readable reasons, e.g. "Route corridor needs one selected line"
+    // Ranking uses the first subject. Keep the order of the accepted words
+    // even when the data and category chips display them separately.
+    var keywordOrder: [String] = []
 
     static let maxDataTerms = 6
     static let maxCategories = 8
@@ -170,7 +173,10 @@ enum CatalogKeywordInterpreter {
     ]
 
     static func interpret(_ query: String) -> CatalogQueryInterpretation {
-        let words = tokens(query)
+        // An edition next to an underscore must not absorb the dataset
+        // word. Preserve ordinary underscored terms in other queries.
+        let splitEdition = query.contains("_") && !editions(in: query).isEmpty
+        let words = tokens(splitEdition ? query.replacingOccurrences(of: "_", with: " ") : query)
         var used = Set<Int>()
         func mark(_ indices: [Int]) { used.formUnion(indices) }
         func indices(_ names: Set<String>) -> [Int] { words.indices.filter { names.contains(words[$0]) } }
@@ -209,31 +215,55 @@ enum CatalogKeywordInterpreter {
             mark(indices(["map", "extent", "whole"]))
         }
 
-        var dataTerms: [String] = [], categories: [String] = []
+        var dataTerms: [String] = [], categories: [String] = [], ordered: [String] = []
+        var conjunction: String?
+        func keep(_ raw: String, in chip: inout [String], limit: Int) {
+            guard chip.count < limit, let term = CatalogQueryInterpretation.term(raw),
+                  !chip.contains(term) else { return }
+            chip.append(term)
+            if let conjunction, !ordered.isEmpty { ordered.append(conjunction) }
+            conjunction = nil
+            ordered.append(term)
+        }
         var i = 0
         while i < words.count {
             defer { i += 1 }
             let word = words[i]
+            // A conjunction signals a compound query to the engine. It
+            // contributes no category and never becomes a chip itself.
+            if word == "and" || word == "or" { conjunction = word; continue }
             guard !used.contains(i), !stopWords.contains(word) else { continue }
             if word.allSatisfy(\.isNumber), i + 1 < words.count,
                ["m", "metre", "metres", "meter", "meters"].contains(words[i + 1]) {
-                categories.append(word + "m"); i += 1
+                keep(word + "m", in: &categories, limit: CatalogQueryInterpretation.maxCategories)
+                i += 1
                 continue
             }
             guard word.contains(where: \.isLetter) else { continue }
             if word == "natural", i + 1 < words.count, words[i + 1] == "earth" {
-                dataTerms.append("natural earth"); i += 1
+                keep("natural earth", in: &dataTerms, limit: CatalogQueryInterpretation.maxDataTerms)
+                i += 1
             } else if collectionWords.contains(word) {
-                dataTerms.append(word)
+                keep(word, in: &dataTerms, limit: CatalogQueryInterpretation.maxDataTerms)
             } else {
-                categories.append(word)
+                keep(word, in: &categories, limit: CatalogQueryInterpretation.maxCategories)
             }
         }
         return CatalogQueryInterpretation(
-            query: query, source: .keywords,
-            dataTerms: CatalogQueryInterpretation.terms(dataTerms, limit: CatalogQueryInterpretation.maxDataTerms),
-            categories: CatalogQueryInterpretation.terms(categories, limit: CatalogQueryInterpretation.maxCategories),
-            area: area, releaseHint: release, unresolved: [])
+            query: query, source: .keywords, dataTerms: dataTerms, categories: categories,
+            area: area, releaseHint: release, unresolved: [], keywordOrder: ordered)
+    }
+
+    /// Match the literal boundaries used by OvertureReleaseReview.query_parts.
+    /// Only the engine decides whether an edition has been retired.
+    static func editions(in text: String) -> [String] {
+        text.split { !($0.isLetter || $0.isNumber || $0 == "-" || $0 == ".") }
+            .compactMap { token in
+                var word = token
+                while word.last == "." { word = word.dropLast() }
+                guard word.wholeMatch(of: #/[0-9]{4}-[0-9]{2}-[0-9]{2}\.[0-9]+/#) != nil else { return nil }
+                return String(word)
+            }
     }
 
     /// Lowercased words; a version keeps its dots and dashes
@@ -261,8 +291,9 @@ enum CatalogKeywordInterpreter {
 
 // MARK: ⌘K composer
 
-/// "Find …" or "Add data …" in the ⌘K composer opens the catalog with the
-/// rest of the sentence. Consulted only when no assistant question is pending.
+/// The ⌘K composer opens dataset searches directly. Keep explicit offline
+/// place requests intact for the assistant’s local lookup. A pending
+/// question takes priority over both routes.
 enum CatalogComposerRoute {
     static func query(from draft: String) -> String? {
         var text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -271,10 +302,10 @@ enum CatalogComposerRoute {
         }
         let lower = text.lowercased()
         if lower == "find" || lower == "add data" || lower == "add data:" { return "" }
-        // Descriptor search cannot answer questions about saved collections
-        // or transfer history. Keep the draft for the Assistant in those cases.
-        if lower.hasPrefix("find "), PhaseRouter.prefersCatalogAssistant(text) { return nil }
         for prefix in ["add data:", "add data ", "find "] where lower.hasPrefix(prefix) {
+            // Both entry points respect explicit Assistant tasks such as
+            // resuming a transfer or finding editable service features.
+            if PhaseRouter.prefersCatalogAssistant(text) { return nil }
             return String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return nil
@@ -363,6 +394,17 @@ extension CatalogSearchModel {
         return current.dataTerms.joined(separator: " ")
     }
 
+    /// Resolve the collection and rank its results with the same words.
+    /// Once a chip is edited or removed, only the visible terms apply.
+    var searchTerms: [String] {
+        if let current = interpretationState.current, current.query == query, current.source == .keywords,
+           !current.dataTerms.isEmpty, !current.categories.isEmpty, !current.keywordOrder.isEmpty,
+           categoryWords == current.categories.joined(separator: " ") {
+            return current.keywordOrder
+        }
+        return [searchText, categoryWords].filter { !$0.isEmpty }
+    }
+
     var chipFingerprint: CatalogChipFingerprint {
         CatalogChipFingerprint(collection: collection, categoryWords: categoryWords, areaKind: areaKind)
     }
@@ -387,7 +429,9 @@ extension CatalogSearchModel {
     /// model's reply if it is still the current query and no chip was edited
     /// meanwhile. A missing or failing model leaves the keyword chips, with
     /// no alert and no search error.
-    func submitQuery(_ text: String) {
+    func submitQuery(_ input: String) {
+        // Keep a pasted key out of both the local model prompt and search chips.
+        let text = CatalogFirmsReport.containsKeyPath(input) ? "FIRMS" : input
         cancelInterpretation()
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // Clearing the sentence clears the data and category chips it set,
@@ -499,7 +543,7 @@ extension CatalogSearchModel {
         if areaKind == before { search() }
 
         guard resolve, !manualCollection else { return }
-        let words = (i.dataTerms + i.categories).joined(separator: " ")
+        let words = searchTerms.joined(separator: " ")
         guard !words.isEmpty else { setInterpretedCollection(.suggested, for: i); return }
         let client = engineClient
         let named = Set(i.dataTerms)
@@ -628,6 +672,7 @@ extension CatalogSearchModel {
         guard let best = groups.values.map(\.count).max(), best > 0 else { return .suggested }
         let leaders = groups.filter { $0.value.count == best }.map { key, _ -> CatalogCollection in
             if key.hasPrefix("overture.") { return .overture(product: String(key.dropFirst("overture.".count))) }
+            if key == "administrative-boundaries" { return .administrativeBoundaries }
             if key == "natural-earth" { return .naturalEarth }
             if key == "elevation" { return .elevation }
             return .suggested
@@ -641,6 +686,7 @@ extension CatalogSearchModel {
         let words: [String] = switch collection {
         case .overture(let product): [product.replacingOccurrences(of: "_", with: " ")]
         case .naturalEarth: ["natural earth"]
+        case .administrativeBoundaries: ["administrative boundaries", "gbopen", "gadm"]
         case .elevation: ["elevation"]
         default: []
         }

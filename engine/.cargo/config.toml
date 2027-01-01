@@ -6,3 +6,11 @@
 # built for 27 launch (#148).
 [env]
 MACOSX_DEPLOYMENT_TARGET = "27.0"
+# The device and simulator use the same minimum as the Mac (ADR 0019).
+IPHONEOS_DEPLOYMENT_TARGET = "27.0"
+
+# The generated CLI parsers need stack slot reuse on Rust's default test
+# threads. Keep this workspace-only override here so it changes the Cargo
+# configuration fingerprint without invalidating CI's dependency cache prefix.
+[profile.dev.package.carto-cli]
+opt-level = 1

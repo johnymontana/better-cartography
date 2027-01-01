@@ -15,7 +15,8 @@ schemars = { workspace = true }
 serde = { workspace = true }
 # `unbounded_depth`: `Project::from_json` reads nested artwork groups (#855)
 # deeper than serde_json's 128-level guard, after bounding the depth itself.
-serde_json = { workspace = true, features = ["unbounded_depth"] }
+# Preserve unknown top-level project fields including numbers outside u64.
+serde_json = { workspace = true, features = ["unbounded_depth", "raw_value"] }
 sha2 = "0.10"
 thiserror = { workspace = true }
 # Style runs (#867) start and end on extended grapheme cluster boundaries;

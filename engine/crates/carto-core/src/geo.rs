@@ -104,6 +104,11 @@ impl Bbox {
         ]
     }
 
+    /// Include points on the boundary.
+    pub fn contains_point(&self, [x, y]: [f64; 2]) -> bool {
+        (self.min_x..=self.max_x).contains(&x) && (self.min_y..=self.max_y).contains(&y)
+    }
+
     /// Finite, nondecreasing geometry bounds may describe a point or a line.
     /// A usable view additionally needs positive width and height (`is_valid`).
     pub fn has_finite_bounds(&self) -> bool {

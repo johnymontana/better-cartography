@@ -110,6 +110,7 @@ fn apply(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let mapping: Option<Vec<RefreshMappingChoice>> = a.opt("mapping")?;
     let request = super::data::job_request(a);
     let apply = RefreshApplyRequest {
+        review: a.opt("review")?,
         refresh_id: refresh_id.clone().unwrap_or_default(),
         edits,
         mapping,
@@ -161,7 +162,23 @@ fn apply(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     }))
 }
 
+fn review(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let report = s.refresh_review(&a.layer_id("layer_id")?)?;
+    let summary = if let Some(diff) = &report.staged {
+        format!(
+            "{} changed fields, {} unresolved conflicts. {}",
+            diff.fields.len(),
+            diff.conflicts,
+            report.advice
+        )
+    } else {
+        report.advice.clone()
+    };
+    Ok(Reply::value(result_json(&report)?, summary))
+}
+
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
+    ("catalog.refresh_review.get", review),
     ("catalog.refresh.preview", preview),
     ("catalog.refresh.apply", apply),
 ];
@@ -233,7 +250,7 @@ mod tests {
                 area_rule: Default::default(),
                 dataset_id: "fixture.places".into(),
                 area: AreaKind::CurrentView {
-                    extent: Bbox::new(10.0, 50.0, 10.1, 50.08),
+                    extent: Bbox::new(10.0, 50.0, 10.06, 50.065),
                 },
                 clip: true,
                 layer_name: None,
@@ -282,10 +299,59 @@ mod tests {
 
     /// The preview without its per-run ids.
     fn comparable(mut v: Value) -> Value {
+        v["analysis"]["review_id"] = Value::Null;
         for key in ["refresh_id", "job_id"] {
             v.as_object_mut().unwrap().remove(key);
         }
         v
+    }
+
+    #[test]
+    fn catalog_refresh_review_is_offline_and_excludes_local_values() {
+        let server = FaultServer::start();
+        let (mut s, _d, local, layer) = session(&server);
+        let id = "catalog.refresh_review.get";
+        let call = || InvokeRequest::new(id, json!({"layer_id":layer}));
+        let start = server.requests().len();
+        let Outcome::Success { result, .. } = s.invoke(call()) else {
+            panic!("offline inspection")
+        };
+        assert_eq!(result["has_baseline"], true);
+        assert!(result["staged"].is_null());
+        assert_eq!(
+            problem(&s.invoke(InvokeRequest::new(id, json!({"layer_id":local})))),
+            ("/layer_id", "no_source")
+        );
+        assert_eq!(server.requests().len(), start);
+        s.set_column(
+            &layer,
+            "population",
+            "CASE WHEN id='A' THEN 456789 ELSE population END",
+        )
+        .unwrap();
+        let p = s
+            .run_refresh_preview(&layer, JobRequest::default(), AcquisitionOptions::default())
+            .unwrap()
+            .into_new()
+            .unwrap();
+        let requests = server.requests().len();
+        let Outcome::Success { result, .. } = s.invoke(call()) else {
+            panic!("offline inspection")
+        };
+        assert_eq!(result["revision"], s.revision());
+        assert_eq!(result["staged"]["review_id"], p.analysis.review_id);
+        assert_eq!(result["staged"]["conflicts"], 1);
+        assert_eq!(result["staged"]["fields"][0]["column"], "population");
+        assert!(!result.to_string().contains("456789"));
+        assert!(!result.to_string().contains(FIXTURE_ASSET_PATH));
+        s.set_column(&layer, "population", "population + 1")
+            .unwrap();
+        let Outcome::Success { result, .. } = s.invoke(call()) else {
+            panic!("stale diff")
+        };
+        assert!(result["staged"].is_null());
+        assert_eq!(server.requests().len(), requests);
+        assert_reads_every_argument(&mut s, id, json!({"layer_id":layer}));
     }
 
     #[test]
@@ -341,6 +407,7 @@ mod tests {
             .run_refresh(
                 &direct_layer,
                 crate::RefreshApplyRequest {
+                    review: None,
                     refresh_id: String::new(),
                     edits: crate::EditPolicy::KeepMine,
                     mapping: None,
@@ -377,7 +444,7 @@ mod tests {
         };
         assert_eq!(revision, before + 1, "one commit");
         assert_eq!(s.undo_label(), Some("Refresh “Fixture Places”"));
-        assert_eq!(result["kept"], json!(["A"]));
+        assert_eq!(result["kept"], json!([]));
         assert_eq!(result["counts"], result_json(&expected.counts).unwrap());
         assert_eq!(result["kept"], result_json(&expected.kept).unwrap());
         assert_eq!(
@@ -410,7 +477,7 @@ mod tests {
         assert_reads_every_argument(
             &mut s,
             APPLY,
-            json!({"layer_id": added, "refresh_id": "x", "edits": "keep_mine", "mapping": []}),
+            json!({"layer_id": added, "refresh_id": "x", "edits": "keep_mine", "mapping": [], "review":{"review_id":"x"}}),
         );
     }
 

@@ -25,6 +25,8 @@ struct StudioEndpoint {
         let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if route == .archive, value.hasPrefix("/"), !value.hasPrefix("//"),
            !value.lowercased().hasPrefix("/vsi"), !value.contains("://") { return false }
+        // FIRMS puts an unlabeled MAP_KEY in the Area and Country API paths.
+        if CatalogFirmsReport.containsKeyPath(value) { return true }
         let once = value.removingPercentEncoding ?? value
         let decoded = once.removingPercentEncoding ?? once
         if decoded.contains("@") || decoded.contains("#") || decoded.contains("\\") { return true }
