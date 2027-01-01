@@ -8,7 +8,8 @@ extension StudioSmokeTests {
     @MainActor
     func testStudioTerrain() async throws {
         let root = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String)
-        let output = URL(fileURLWithPath: root)
+        let screenshots = URL(fileURLWithPath: root)
+        let output = try fixtureDirectory(in: screenshots)
         let doc = MapDocument()
         defer { doc.close() }
         let engine = doc.engine
@@ -36,7 +37,7 @@ extension StudioSmokeTests {
             try await settle()
             let bitmap = try await StudioWindowCapture.capture(window)
             try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(
-                to: output.appending(path: "studio-\(name).png"), options: .withoutOverwriting)
+                to: screenshots.appending(path: "studio-\(name).png"), options: .withoutOverwriting)
         }
         try await settle()
         doc.importTerrain(nil)
