@@ -1435,10 +1435,14 @@ struct Journey {
         }
         try await Task.sleep(for: .milliseconds(700))
         try capture(savedWindow, "catalog-library")
-        savedWindow.setFrame(libraryFrame, display: true)
+        if savedWindow.backingScaleFactor > 1 {
+            savedWindow.setContentSize(Self.retinaTerrainSize)
+        } else {
+            savedWindow.setFrame(libraryFrame, display: true)
+        }
         savedController.showMap()
         // The library resize schedules a new terrain preview. Wait for that
-        // final frame at the restored size before allocating the export tiles.
+        // final frame at the export viewport size before allocating the export tiles.
         try await rendered(reopened, "reopened", terrainIDs: [relief.id, derived.id])
         // Export while the two Final surfaces still match this viewport.
         // Opening the brief resizes the canvas and starts new terrain requests.
@@ -1654,6 +1658,11 @@ struct Journey {
         try await reviewWorkflow()
     }
 
+    // Keep both side panels docked. At 2× a full-height canvas and its
+    // multisample buffers can crowd out a simultaneous export or proposal
+    // preview. The engine budget, Final quality and proof sizes stay fixed.
+    private static let retinaTerrainSize = NSSize(width: 1120, height: 600)
+
     func reviewReliefAndLayout() async throws {
         // Layout proofs and a dual-surface export each own a full sample.
         // Keep their document lifetimes and XCTest deadlines independent.
@@ -1662,7 +1671,7 @@ struct Journey {
         NSDocumentController.shared.addDocument(sample)
         sample.makeWindowControllers()
         let window = try XCTUnwrap(sample.windowForSheet)
-        window.setContentSize(NSSize(width: 1320, height: 1260))
+        window.setContentSize(window.backingScaleFactor > 1 ? Self.retinaTerrainSize : NSSize(width: 1320, height: 1260))
         sample.showWindows()
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
         let relief = try XCTUnwrap(sample.state.layers.first { $0.kind == "terrain" && $0.name == "Relief" })
@@ -1681,7 +1690,7 @@ struct Journey {
         NSDocumentController.shared.addDocument(sample)
         sample.makeWindowControllers()
         let window = try XCTUnwrap(sample.windowForSheet)
-        window.setContentSize(NSSize(width: 1320, height: 1260))
+        window.setContentSize(window.backingScaleFactor > 1 ? Self.retinaTerrainSize : NSSize(width: 1320, height: 1260))
         sample.showWindows()
         window.makeKeyAndOrderFront(nil)
         let controller = try XCTUnwrap(window.windowController as? MapWindowController)
