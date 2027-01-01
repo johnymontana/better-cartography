@@ -49,14 +49,38 @@ public struct ToolBridge: Sendable {
         // The latched overlap route has fixed engine-enforced tools; the whole
         // style skill would push its 4096-token request over budget (#47).
         guard let skillState, !turn.requiresLabelOverlap else { return }
-        if turn.requiresCatalogRights || turn.requiresCatalogPlan { skillState.request("catalog-plans"); return }
+        // The export handoff already delivered the playbook. This run
+        // submits only the exact reviewed request for ordinary approval.
+        if case .mapImage = turn.workflowStep { return }
+        // Acquisition guidance would ask to search TNM for today's tiles.
+        // This question is strictly about the saved grid.
+        if turn.sourceInspection == .seamless { return }
+        if turn.sourceInspection != nil || turn.requiresCatalogPlan { skillState.request("catalog-plans"); return }
         switch SkillDiscovery.choose(trustedGoal, focus: focus) {
-        case .playbook(let id): skillState.request(id)
+        case .playbook(let id):
+            skillState.request(id)
+            if skillState.pendingID == id, turn.workflowStep == nil,
+               (id == "projection-selection" && ProjectionAdvice.isAdvice(trustedGoal)) ||
+               (id == "export" && GuidedMapExport.intent(trustedGoal) != nil) {
+                turn.requireInspectionOnly()
+            }
+            if skillState.pendingID == id, GuidedMapTool.Kind(rawValue: id) != nil { turn.requireInspectionOnly() }
+            if skillState.pendingID == id, GuidedImport.Kind(rawValue: id) != nil { turn.requireImportReview() }
         case .clarify: skillState.clarify()
         case .none, .direct: break
         }
     }
     var skillHint: String {
+        if turn.sourceInspection == .seamless {
+            return """
+            Inspect the saved USGS Seamless 1 m grid offline. Call host_selection_get.
+            Ask for one current layer if the selection is missing, stale or ambiguous.
+            Call catalog_source_describe with its layer_id and selected_s1m_only true.
+            Report seamless_evidence by tile, class, count and example region, including blends, fills,
+            backfill and unknown areas. A 1 m posting cannot establish source resolution or accuracy.
+            Never substitute a fresh search or another product.
+            """
+        }
         guard let skillState else { return "" }
         if skillState.needsClarification { return "Use ask_user to clarify the intended result before editing." }
         guard let id = skillState.pendingID else { return "" }
@@ -77,7 +101,7 @@ public struct ToolBridge: Sendable {
     /// The tools a `switch_phase` answer promised: their names equal
     /// `phaseSwitch.toolNames`, ranked for the same request (#564).
     public func generationTools(for phaseSwitch: PhaseSwitch) -> [any Tool] {
-        if let id = SkillReadState.requestedID(reason: phaseSwitch.reason) { skillState?.request(id) }
+        if turn.sourceInspection != .seamless, let id = SkillReadState.requestedID(reason: phaseSwitch.reason) { skillState?.request(id) }
         // A phase request may tighten, never loosen, the host-goal latch.
         turn.requireProposal(for: phaseSwitch.request, ranking: router.ranking)
         return routedTools(phase: phaseSwitch.phase, request: phaseSwitch.request)
@@ -85,14 +109,25 @@ public struct ToolBridge: Sendable {
 
     private func routedTools(phase: ToolPhase, request: RoutingRequest) -> [any Tool] {
         if skillState?.pendingID != nil, let skillTool { return router.controlTools + [skillTool as any Tool] }
-        if let inspections = turn.catalogRightsTools(router.ranking) {
+        if let inspections = turn.sourceInspectionTools(router.ranking) {
             return router.controlTools + inspections.map { $0 as any Tool }
         }
+        if turn.inspectionOnly {
+            let tools = router.ranking.domainTools(for: phase, request: request)
+            return router.controlTools + tools.filter { $0.row.kind == "inspect" }.map { $0 as any Tool }
+        }
+        if turn.requiresImportReview {
+            guard let list = catalog.tool(named: "layer_tree_list") else { return router.controlTools }
+            return router.controlTools + [list as any Tool]
+        }
         if turn.requiresCatalogPlan {
-            return router.controlTools + router.ranking.catalogPlanTools(limit: PhaseRouter.maximumTools - router.controlTools.count, lookouts: turn.catalogLookouts, health: turn.catalogHealth, library: turn.catalogLibrary, transfer: turn.catalogTransfer).map { $0 as any Tool }
+            return router.controlTools + router.ranking.catalogPlanTools(limit: PhaseRouter.maximumTools - router.controlTools.count, lookouts: turn.catalogLookouts, health: turn.catalogHealth, library: turn.catalogLibrary, transfer: turn.catalogTransfer, survey: turn.catalogSurvey, terrain: turn.catalogTerrain, gebco: turn.catalogGebco, naturalEarth: turn.catalogNaturalEarth, census: turn.catalogCensus, acs: turn.catalogACS, places: turn.catalogPlaces, directory: turn.catalogDirectory, downloadableLayer: turn.catalogDownloadableLayer, scenes: turn.catalogScenes, refresh: turn.catalogRefresh, cover: turn.catalogCover, osm: turn.catalogOSM, only: turn.catalogSingleInspection, aerial: turn.catalogAerial, firms: turn.catalogFirms, recipe: turn.catalogRecipe != nil).map { $0 as any Tool }
         }
         if turn.requiresAdviceOnly {
             return router.controlTools + router.ranking.adviceTools(for: phase, request: request).map { $0 as any Tool }
+        }
+        if let analysis = turn.spatialAnalysis {
+            return router.controlTools + router.ranking.analysisTools(analysis, request: request).map { $0 as any Tool }
         }
         guard turn.requiresProposal else { return router.tools(for: phase, request: request) }
         return router.controlTools + router.ranking.proposalTools(for: phase, request: request,

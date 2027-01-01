@@ -38,7 +38,7 @@
 //! `live`): `resolve_release` as above, `verify` one 64×64 GetMap (or one
 //! tile) at the area's centre through the same checks, then `add_layer`
 //! with a [`carto_core::RasterSource::OgcService`], which the renderer
-//! reads through GDAL's WMS/WMTS drivers with a package cache. The job
+//! reads through GDAL's WMS/WMTS drivers without a package cache. The job
 //! itself never uses those drivers.
 //!
 //! # Axis order
@@ -241,6 +241,17 @@ fn exception_or_missing(
     .into())
 }
 
+/// Neither capabilities nor images are requested as byte ranges. Keeping
+/// missing tiles does not authorize accepting a fragment as a whole tile.
+fn require_whole_response(response: &carto_data::http::HttpResponse) -> Result<(), SessionError> {
+    if response.status == 206 || response.headers.contains_key("content-range") {
+        return Err(verify_failure(
+            "the service returned a partial response for a complete document request",
+        ));
+    }
+    Ok(())
+}
+
 /// One GET for an image, verified as the module documentation says. A
 /// 401/403 is `AuthRequired`, a 429 throttled (both from the client); a
 /// 404/204 or an exception is a missing tile.
@@ -253,7 +264,18 @@ fn fetch_image(
     bytes: &mut u64,
     assets: &mut Vec<ResolvedAsset>,
 ) -> Result<Answer, SessionError> {
-    let response = client.send_same_origin(cx, client.request(cx, url, IMAGE_LIMIT))?;
+    let cap = cx.limits().max_download_bytes;
+    let remaining = cap.saturating_sub(*bytes);
+    if remaining == 0 {
+        return Err(AcquisitionFailure::SizeCap {
+            bytes: bytes.saturating_add(1),
+            cap,
+        }
+        .into());
+    }
+    let limit = remaining.min(IMAGE_LIMIT as u64) as usize;
+    let response = client.send_same_origin(cx, client.request(cx, url, limit))?;
+    require_whole_response(&response)?;
     *bytes += response.bytes.len() as u64;
     if *bytes > cx.limits().max_download_bytes {
         return Err(AcquisitionFailure::SizeCap {
@@ -317,6 +339,7 @@ fn fetch_image(
 /// offered. Returns the document as an asset and, for WMTS, the matrix.
 fn resolve(
     plan: &OgcImageryPlan,
+    descriptor: &DatasetDescriptor,
     cx: &StageContext<'_>,
     client: &Client<'_>,
 ) -> Result<(ResolvedAsset, Option<TileMatrix>), SessionError> {
@@ -325,7 +348,29 @@ fn resolve(
     let response =
         client.send_same_origin(cx, client.request(cx, &url, service::CAPABILITIES_LIMIT))?;
     service::check_response(&url, &response).map_err(job_failure)?;
+    require_whole_response(&response)?;
     let asset = service::document_asset(&url, &response);
+    // A changed capabilities document may revoke storage, change fees,
+    // remove a time or change the matrix origin. Re-inspect before a pixel
+    // request, even for a live link.
+    let prior = descriptor
+        .service
+        .as_ref()
+        .and_then(|service| service.capabilities.sha256.as_ref());
+    if prior.is_none() || prior != asset.sha256.as_ref() {
+        // A fee change needs a specific refusal. Read only the service
+        // metadata here and never echo billing text or follow its links.
+        // Even malformed or fee-free replacements still fail the digest check.
+        let review = std::str::from_utf8(&response.bytes)
+            .ok()
+            .and_then(|text| service::parse_xml(text).ok())
+            .and_then(|doc| service::fee_notice(doc.root_element()))
+            .unwrap_or("Check the layer and terms again");
+        return Err(changed(
+            base,
+            &format!("the reviewed capabilities changed. {review}"),
+        ));
+    }
     let offered = |ok: bool, what: String| {
         if ok {
             Ok(())
@@ -647,7 +692,7 @@ fn run_stored(
             credential: &plan.credential,
         };
         cx.enter(Stage::ResolveRelease)?;
-        let (capabilities, matrix) = resolve(imagery, cx, &client)?;
+        let (capabilities, matrix) = resolve(imagery, descriptor, cx, &client)?;
         let mut assets = vec![capabilities];
         let mut bytes = 0u64;
         let mut requests = 1u64;
@@ -964,7 +1009,7 @@ impl RasterLinkRunner for OgcImageryLiveRunner {
             credential: &plan.credential,
         };
         cx.enter(Stage::ResolveRelease)?;
-        let (capabilities, matrix) = resolve(imagery, cx, &client)?;
+        let (capabilities, matrix) = resolve(imagery, descriptor, cx, &client)?;
         let mut assets = vec![capabilities];
         let mut bytes = 0u64;
         cx.enter(Stage::Verify)?;
@@ -1071,8 +1116,7 @@ impl RasterLinkRunner for OgcImageryLiveRunner {
                 imagery.crs.code
             )),
             transformations: vec![format!(
-                "linked {} {} layer {} live ({}); nothing is stored but visited tiles in the \
-                 package cache",
+                "linked {} {} layer {} live ({}); no image or tile cache is stored",
                 imagery.kind.title(),
                 imagery.version,
                 imagery.layer,

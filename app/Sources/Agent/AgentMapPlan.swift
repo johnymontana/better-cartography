@@ -10,10 +10,35 @@ extension AgentMapBrief {
         let scope: AgentCapabilityScope
         let elevation: MapWorkflowPlan.Binding?
         let terrainProblem: MapWorkflowPlan.Stop?
+        var mapForm: MapForm?
 
         static func read(_ context: Context, from invoker: any AgentRunInvocation,
-                         scope: AgentCapabilityScope) throws -> Self {
+                         scope: AgentCapabilityScope, mapForm: Bool = false) throws -> Self {
             let manifest = try CapabilityManifest.load(from: invoker)
+            if mapForm {
+                let selected = context.layers.filter(\.selected)
+                let form: MapForm
+                if selected.count == 1, let layer = selected.first {
+                    do {
+                        form = try MapForm.inspect(layerID: layer.id, revision: context.revision) { id, arguments in
+                            guard scope.allows(id) else { throw MapWorkflowPlan.Stop.outsideScope(id) }
+                            guard let row = manifest.row(id: id), row.kind == "inspect", row.isImplemented else {
+                                throw MapWorkflowPlan.Stop.unavailable(id)
+                            }
+                            let json = try invoker.invokeForDocument(documentID: context.documentId, operationID: id,
+                                argumentsJSON: arguments.jsonText, expectedRevision: context.revision, idempotencyKey: nil)
+                            guard case .success(let revision, let result, _) = Outcome.decode(json),
+                                  revision == context.revision else { throw AgentMapBrief.BriefError.changed }
+                            return result
+                        }
+                    } catch let stop as MapWorkflowPlan.Stop {
+                        form = .blocked(stop.message)
+                    }
+                } else {
+                    form = .blocked("Which layer should readers compare? Select one vector layer, attach the selection and check the map again.")
+                }
+                return Self(manifest: manifest, scope: scope, elevation: nil, terrainProblem: nil, mapForm: form)
+            }
             let terrain = context.layers.filter { $0.kind == "terrain" && $0.visible }
             func missing(_ stop: MapWorkflowPlan.Stop? = nil) -> Self {
                 Self(manifest: manifest, scope: scope, elevation: nil, terrainProblem: stop)
@@ -57,6 +82,12 @@ extension AgentMapBrief {
 
     var plan: MapWorkflowPlan? {
         guard let target = request.planTarget else { return nil }
+        if target == .mapForm {
+            guard let form, evidence.mapForm == .ready(form.source) else { return nil }
+            return MapWorkflowPlan(origin: origin, target: target, request: request,
+                                   bindings: [.layers([form.source.layerID]), .measure(form)],
+                                   manifest: evidence.manifest, scope: evidence.scope, manual: manualSteps)
+        }
         var bindings: [MapWorkflowPlan.Binding] = []
         var blockers: [MapWorkflowPlan.Role: MapWorkflowPlan.Stop] = [:]
         let layers = context.layers.filter { $0.visible && $0.kind != "group" }.map(\.id)

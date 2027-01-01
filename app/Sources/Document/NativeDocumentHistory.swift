@@ -184,19 +184,3 @@ final class NativeDocumentUndoManager: UndoManager {
     }
     func closeAdmissions() { groupAdmission?.finish(); groupAdmission = nil }
 }
-
-@MainActor
-final class NativeHistoryUndoTarget: NSObject {
-    weak var document: MapDocument?
-    let step: String
-    let actionName: String
-    let changesSchema: Bool
-    let history: DocumentLifecycleControl
-    init(document: MapDocument, step: String, actionName: String, changesSchema: Bool, history: DocumentLifecycleControl) {
-        self.document = document; self.step = step; self.actionName = actionName; self.changesSchema = changesSchema
-        self.history = history
-    }
-    func invoke(undo: Bool) {
-        document?.traverseNativeHistory(step, actionName: actionName, changesSchema: changesSchema, undo: undo, history: history)
-    }
-}

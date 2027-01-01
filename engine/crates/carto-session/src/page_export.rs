@@ -49,6 +49,7 @@ use carto_render::svg::write_svg_page;
 use carto_render::{PngWriter, SvgOptions, SvgUnit, render_tiled};
 use serde::Serialize;
 
+use crate::catalog_rights::HazardWindow;
 use crate::export_presets::{self, PdfxReport, PdfxRequest, ResolvedPdfx};
 use crate::{
     ExportProgress, JobHandle, JobRegistry, JobRequest, JobSpec, JobTicket, Session, SessionError,
@@ -134,6 +135,7 @@ pub struct PageExport {
 #[derive(Debug, Clone)]
 pub struct PageExportJob {
     pub(crate) review: Option<crate::PrintReview>,
+    hazards: HazardWindow,
     agent: Option<publication::AgentExportBinding>,
     dl: DisplayList,
     page_id: PageId,
@@ -248,7 +250,7 @@ impl Session {
             Some(request) => Some(self.resolve_pdfx(request)?),
             None => None,
         };
-        let dl = self.compile_page_for_export(id, options.include_bleed)?;
+        let (dl, hazards) = self.compile_page_for_export(id, options.include_bleed)?;
         let mut pdf_layers = carto_render::pdf::PdfPageLayers::default();
         let mut pdf_profiles = carto_render::pdf::IccProfiles::default();
         let mut warnings = dl.warnings.clone();
@@ -269,6 +271,7 @@ impl Session {
         self.last_warnings.replace(warnings);
         Ok(PageExportJob {
             review: None,
+            hazards,
             agent: self.agent_export_binding(),
             dl,
             page_id: id,
@@ -290,7 +293,7 @@ impl Session {
         &self,
         id: PageId,
         include_bleed: bool,
-    ) -> Result<DisplayList, SessionError> {
+    ) -> Result<(DisplayList, HazardWindow), SessionError> {
         let page = self
             .project
             .page(id)
@@ -303,9 +306,9 @@ impl Session {
         project: &carto_core::Project,
         page: &carto_core::art::Page,
         include_bleed: bool,
-    ) -> Result<DisplayList, SessionError> {
+    ) -> Result<(DisplayList, HazardWindow), SessionError> {
         crate::page_terrain::require_printable(page)?;
-        self.require_print_rights(project, page)?;
+        let hazards = self.require_print_rights(project, page)?;
         let compile = PageCompileOptions { include_bleed };
         // Map frames (#844) build their scenes as a map export does: every
         // feature, labels, the package's assets.
@@ -330,7 +333,7 @@ impl Session {
                 e @ PageCompileError::Map { .. } => SessionError::Other(e.to_string()),
             })?;
         self.hydrate_page_terrain(page, &mut dl)?;
-        Ok(dl)
+        Ok((dl, hazards))
     }
 
     /// [`prepare_page_export`](Self::prepare_page_export) and
@@ -421,6 +424,7 @@ impl PageExportJob {
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Started<PageExport>, SessionError> {
         run_export_job(
+            self.hazards,
             self.review.as_ref(),
             self.agent.as_ref(),
             jobs,
@@ -565,6 +569,7 @@ type WriteFile<'a> =
 /// key returns the existing job and writes nothing.
 #[allow(clippy::too_many_arguments)]
 fn run_export_job<T>(
+    hazards: HazardWindow,
     review: Option<&crate::PrintReview>,
     agent: Option<&publication::AgentExportBinding>,
     jobs: &JobRegistry,
@@ -636,6 +641,7 @@ fn run_export_job<T>(
             )?;
         }
         let publication = staging.publish_issued(stopped, |outputs, recovery, issued| {
+            hazards.before_issue()?;
             publication::issue_export(agent, Some(&handle), outputs, recovery, issued)
         });
         let result = publication::export_publication_result(&publication, agent, Some(&handle))

@@ -51,6 +51,10 @@ pub(crate) fn snapshot(dataset_id: &str) -> SourceSnapshot {
         )
         .unwrap();
     SourceSnapshot {
+        firms: None,
+        class_legend: None,
+        survey: None,
+        overture: None,
         lookout: None,
         dataset_id: plan.dataset_id.clone(),
         provider_id: plan.provider_id.clone(),
@@ -169,6 +173,49 @@ fn content(s: &Session) -> serde_json::Value {
 
 fn codes(diagnostics: &[AttributionDiagnostic]) -> Vec<AttributionCode> {
     diagnostics.iter().map(|d| d.code).collect()
+}
+
+#[test]
+fn controlled_attribution_binds_a_real_source_and_reports_a_change() {
+    use crate::{InvokeRequest, Outcome};
+    let (mut s, dir, page, frame) = session();
+    let layer = catalog_layer(&mut s, dir.path(), "Roads", "overture.transportation");
+    let document = s.document_id().to_string();
+    let preview = s
+        .begin_agent_run_scoped(&document, Some(vec!["page.attribution.get".into()]), true)
+        .unwrap();
+    let full = s.begin_agent_run(&document).unwrap();
+    let add = InvokeRequest::new(
+        "page.attribution.add",
+        serde_json::json!({
+            "page_id":page,"at_pt":[224,810],"scope":{"type":"frame","id":frame},
+            "font":{"family":"Helvetica","size_pt":7.5}
+        }),
+    );
+    let revision = s.revision();
+    assert!(matches!(
+        s.invoke_agent_controlled(&preview, add.clone()),
+        Outcome::Unavailable { .. }
+    ));
+    assert_eq!(s.revision(), revision);
+    assert!(s.invoke_agent_controlled(&full, add.clone()).is_ok());
+    let items = s.art_list(Some(&page)).unwrap();
+    let id = items.last().unwrap().node.id.to_string();
+    assert_eq!(credits(&s, &id), [OVERTURE_OSM]);
+    let block = s.attribution_get(&id).unwrap();
+    assert_eq!(codes(&block.diagnostics), [AttributionCode::Restricted]);
+    assert!(!block.stale);
+    s.set_layer_visibility(&layer, false).unwrap();
+    assert!(s.attribution_get(&id).unwrap().stale);
+    assert_eq!(credits(&s, &id), [OVERTURE_OSM]);
+    full.stop();
+    assert!(matches!(
+        s.invoke_agent_controlled(&full, add),
+        Outcome::Cancelled { .. }
+    ));
+    s.undo().unwrap();
+    s.undo().unwrap();
+    assert_eq!(s.art_list(Some(&page)).unwrap().len(), 1);
 }
 
 /// #884's first acceptance: three Overture layers that share a credit give
@@ -744,6 +791,7 @@ fn conflicting_gnis_receipts_refuse_reopen_and_cannot_supply_page_or_source_cred
         [lookout::ATTRIBUTION]
     );
     let file = package.join("project.json");
+    carto_testkit::unstamp_fixture(&package);
     let original: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     for (pointer, forged) in [
@@ -838,6 +886,17 @@ fn unknown_licences_unreadable_records_and_missing_credits_are_diagnostics() {
     let (mut s, dir, page, _) = session();
     let check = catalog_layer(&mut s, dir.path(), "Land cover", "overture.land_cover");
     let varies = catalog_layer(&mut s, dir.path(), "Landsat", "stac.landsat-c2-l2-4f81f7d4");
+    // Preserve the earlier unresolved terms on this saved edition.
+    {
+        let Some(LayerSource::Catalog { snapshot }) =
+            &mut s.project.layer_mut(varies.parse().unwrap()).unwrap().source
+        else {
+            unreachable!()
+        };
+        snapshot["licence"]["status"] = serde_json::json!("varies");
+        snapshot["licence"]["attribution"] = serde_json::Value::Null;
+        snapshot["attribution"] = serde_json::Value::Null;
+    }
     let unreadable = catalog_layer(&mut s, dir.path(), "Future", "overture.places");
     s.project
         .layer_mut(unreadable.parse().unwrap())

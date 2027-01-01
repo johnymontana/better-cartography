@@ -68,6 +68,8 @@ impl FixtureProvider {
             doc: None,
         };
         let descriptor = DatasetDescriptor {
+            natural_earth: None,
+            boundary: None,
             id: FIXTURE_DATASET_ID.into(),
             provider_id: FIXTURE_PROVIDER_ID.into(),
             provider_name: "Catalog fixture pack".into(),

@@ -11241,6 +11241,30 @@
           "description": "The frame CRS the grids are drawn in, as an authority string.",
           "type": "string"
         },
+        "metres_per_unit": {
+          "description": "Metres per projected frame unit. Absent for angular or unknown units.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "grid_north_deg": {
+          "description": "Grid north clockwise from page up, including placement and view rotation.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "centre_convergence_deg": {
+          "description": "Meridian convergence in degrees at the frame centre, when measurable.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "grids": {
           "type": "array",
           "items": {

@@ -20,6 +20,9 @@ use serde::{Deserialize, Serialize};
 use crate::jobs::{JobId, JobState, Shared};
 use crate::{Session, SessionError};
 
+// iOS has only an in-process owner. Never listen for foreign requests or
+// connect to an address recovered from a journal written by another host.
+pub(crate) const CROSS_PROCESS: bool = !cfg!(target_os = "ios");
 pub(crate) const PROTOCOL: u32 = 1;
 const FRAME_BYTES: usize = 4096;
 const MAX_ENDPOINTS: usize = 64;
@@ -361,7 +364,7 @@ fn uid() -> libc::uid_t {
 }
 
 fn authenticate(stream: &UnixStream) -> io::Result<()> {
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     let peer = {
         let mut user = 0;
         let mut group = 0;
@@ -394,9 +397,9 @@ fn authenticate(stream: &UnixStream) -> io::Result<()> {
         }
         credentials.uid
     };
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
     return Err(io::Error::other("local peer authentication is unavailable"));
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_vendor = "apple", target_os = "linux"))]
     if peer != uid() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -413,7 +416,7 @@ fn configure_stream(stream: &UnixStream) -> io::Result<()> {
     if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     {
         let enabled = 1i32;
         // SAFETY: correct int option buffer and live socket. Raw-FD wrapping
@@ -590,7 +593,7 @@ fn connect(path: &Path, deadline: Instant) -> io::Result<UnixStream> {
     for (to, from) in address.sun_path.iter_mut().zip(path_bytes) {
         *to = *from as libc::c_char;
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     {
         address.sun_len = std::mem::size_of_val(&address) as u8;
     }
@@ -689,7 +692,7 @@ fn unknown_acknowledgement(observed: Option<JobCancellationObservation>) -> Sess
     ))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "ios")))]
 pub(crate) fn cancel_remote(
     address: JobCancelAddress,
     job_id: JobId,
@@ -750,6 +753,11 @@ pub(crate) fn prepare_remote(
     address: JobCancelAddress,
     job_id: JobId,
 ) -> Result<PreparedRemoteCancellation, SessionError> {
+    if !CROSS_PROCESS {
+        return Err(SessionError::JobRefused {
+            reason: "iOS can only cancel jobs in this process".into(),
+        });
+    }
     if address.protocol != PROTOCOL
         || address.registry_id.len() != 36
         || uuid::Uuid::parse_str(&address.registry_id).is_err()
@@ -854,5 +862,36 @@ pub fn cancel_job_from_local_host(
     journal.cancel_from_local_host(job_id)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "ios")))]
 mod tests;
+
+#[test]
+fn journal_endpoint_policy_preserves_in_process_cancellation() {
+    use crate::{JobRequest, JobSpec, JobTicket, JournalHeader};
+
+    let root = tempfile::tempdir().unwrap();
+    let mut session = Session::new("local cancellation");
+    session.set_job_journal_directory(Some(root.path().into()));
+    let JobTicket::New(handle) = session
+        .register_job(JobSpec::export("export.raster.run", JobRequest::default()))
+        .unwrap()
+    else {
+        panic!("an unkeyed job must be new");
+    };
+    handle.start().unwrap();
+    let file = std::fs::read_dir(root.path().join(session.document_id().to_string()))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+        .unwrap();
+    let text = std::fs::read_to_string(file).unwrap();
+    let header = serde_json::from_str::<JournalHeader>(text.lines().next().unwrap()).unwrap();
+    assert_eq!(header.cancel.is_none(), cfg!(target_os = "ios"));
+
+    let receipt = cancel_job_from_local_host(&mut session, handle.id().as_str()).unwrap();
+    assert!(receipt.acknowledged);
+    assert_eq!(receipt.target.unwrap().job_id, *handle.id());
+    handle
+        .finish::<()>(Err(SessionError::Cancelled), Vec::new(), None)
+        .unwrap_err();
+}

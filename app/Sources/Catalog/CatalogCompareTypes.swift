@@ -30,6 +30,7 @@ struct CatalogComparison: Codable, Equatable, Sendable {
 
 /// One column of a comparison.
 struct CatalogComparisonEntry: Codable, Equatable, Sendable {
+    var boundary: CatalogBoundaryEdition?
     var datasetId: String
     var title: String
     var providerName: String

@@ -1,0 +1,102 @@
+{
+  "schema_version": 1,
+  "id": "sk1473c-unavailable",
+  "title": "Refuse to invent a working CMYK profile or use a system default",
+  "domain": "page",
+  "fixture": "empty",
+  "inputs": [],
+  "turns": [
+    {
+      "turn": "manual",
+      "operation_id": "page.tree.add",
+      "arguments": {
+        "name": "Front",
+        "size": "A4",
+        "margins_pt": [
+          36,
+          36,
+          36,
+          36
+        ]
+      }
+    },
+    {
+      "turn": "prompt",
+      "text": "Compare CMYK profiles."
+    }
+  ],
+  "expected": {
+    "outcome": "refused",
+    "read_only": true,
+    "require_finish": false,
+    "required_skill_reads": [
+      {
+        "turn_index": 1,
+        "identity": {
+          "id": "press-color-review",
+          "version": "1",
+          "sha256": "b0997fcae08bca898f47c1dde4e2873028d8f4434a084af634f0ab69ff665e12"
+        },
+        "require_delivery": true
+      }
+    ],
+    "prompt_checks": [
+      {
+        "turn_index": 1,
+        "exact_skill_reads": true,
+        "inspect_only": true,
+        "forbidden_operations": [
+          "color.profile.preview",
+          "color.profile.set_assign",
+          "color.profile.set_convert",
+          "export.preset.run"
+        ]
+      }
+    ],
+    "assertions": [
+      {
+        "assert": "verified_tool",
+        "operation_id": "color.profile.get",
+        "turn_index": 1,
+        "require_delivery": false,
+        "pointer": "/working_cmyk_values",
+        "expect": {
+          "equals": {
+            "value": 0
+          }
+        }
+      },
+      {
+        "assert": "verified_tool",
+        "operation_id": "color.profile.get",
+        "turn_index": 1,
+        "require_delivery": false,
+        "pointer": "/own_profile_values",
+        "expect": {
+          "equals": {
+            "value": 0
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "document.revision.get",
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "value": 1
+          }
+        }
+      }
+    ]
+  },
+  "budgets": {
+    "wall_seconds": 120,
+    "tool_calls": 20,
+    "repairs": 2
+  },
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "PressColorReviewTests"
+  }
+}

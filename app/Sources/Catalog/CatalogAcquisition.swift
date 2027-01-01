@@ -14,11 +14,16 @@ enum CatalogAcquisitionAvailability: Equatable, Sendable {
 protocol CatalogAcquisitionLauncher: Sendable {
     var availability: CatalogAcquisitionAvailability { get }
     func run(planJson: String, planId: String) throws -> String
+    func runApproved(planJson: String, planId: String, awsPayer: String) throws -> String
     func resume(planJson: String, priorJobId: String) throws -> String
     func restart(planJson: String, priorJobId: String) throws -> String
 }
 
 extension CatalogAcquisitionLauncher {
+    func runApproved(planJson: String, planId: String, awsPayer: String) throws -> String {
+        throw EngineError.Failed(message: "This launcher cannot start a paid transfer.")
+    }
+
     func restart(planJson: String, priorJobId: String) throws -> String {
         throw EngineError.Failed(message: "This launcher does not support Start Over.")
     }
@@ -47,6 +52,10 @@ struct EngineCatalogAcquisitionLauncher: CatalogAcquisitionLauncher {
 
     func restart(planJson: String, priorJobId: String) throws -> String {
         try engine.catalogAcquisitionRestart(planJson: planJson, priorJobId: priorJobId)
+    }
+
+    func runApproved(planJson: String, planId: String, awsPayer: String) throws -> String {
+        try engine.catalogAcquisitionRunWithApproval(planJson: planJson, idempotencyKey: planId, awsPayer: awsPayer)
     }
 
     func run(planJson: String, planId: String) throws -> String {
