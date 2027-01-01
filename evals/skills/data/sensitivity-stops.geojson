@@ -1,0 +1,9 @@
+{
+  "type": "FeatureCollection",
+  "crs": {"type":"name","properties":{"name":"EPSG:32631"}},
+  "features": [
+    {"type":"Feature","properties":{"stop_id":"N"},"geometry":{"type":"Point","coordinates":[500000,4000001]}},
+    {"type":"Feature","properties":{"stop_id":"S"},"geometry":{"type":"Point","coordinates":[500000,4000000]}},
+    {"type":"Feature","properties":{"stop_id":"Remote"},"geometry":{"type":"Point","coordinates":[499999,4001000]}}
+  ]
+}

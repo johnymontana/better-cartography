@@ -1,7 +1,7 @@
 # Common tasks. Tabs are required by make.
 ROOT := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 
-.PHONY: help engine test bench-labels bench-labels-baseline bench-scene bench-scene-baseline bench-scene-ab cli fixtures schemas bindings app app-test agent-runner run deps-static duckdb duckdb-extensions clean
+.PHONY: help engine test bench-labels bench-labels-baseline bench-scene bench-scene-baseline bench-scene-ab cli fixtures schemas bindings app app-test ios-app agent-runner run deps-static duckdb duckdb-extensions clean
 
 help:
 	@echo "engine      build the Rust workspace"
@@ -16,6 +16,7 @@ help:
 	@echo "            schemas/capabilities.json from the carto-session capability manifest"
 	@echo "bindings    build the engine XCFramework + Swift bindings"
 	@echo "app         generate and build the Xcode project"
+	@echo "ios-app     build Reader and Authoring for the iOS 27 simulator"
 	@echo "app-test    run the app's unit tests (hostless; the app is not launched)"
 	@echo "agent-runner build the explicit headless eval tool over the production agent"
 	@echo "run         build the app (ad-hoc signed) and launch it"
@@ -30,6 +31,7 @@ engine:
 # the Overture tests need DuckDB's httpfs (`make duckdb-extensions` installs it).
 test:
 	$(ROOT)scripts/check-deployment-target.sh
+	$(ROOT)scripts/check-uti-declarations.py
 	cd $(ROOT)engine && CARTO_REQUIRE_GPU=1 CARTO_REQUIRE_HTTPFS=1 cargo test --workspace
 	$(ROOT)scripts/check-agent-local-only.sh
 
@@ -85,6 +87,9 @@ app: bindings
 app-test: bindings
 	python3 $(ROOT)scripts/prepare-beta-sample.py
 	cd $(ROOT)app && xcodegen generate && $(XCODEBUILD) test 2>&1 | grep -E "error:|warning: .*\.swift|✘|Test run with|TEST (SUCCEEDED|FAILED)" | grep -v CoreSimulator; test $${PIPESTATUS[0]} -eq 0
+
+ios-app:
+	$(ROOT)scripts/ios/ci.sh
 
 agent-runner: bindings
 	python3 $(ROOT)scripts/prepare-beta-sample.py

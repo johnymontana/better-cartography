@@ -1,0 +1,134 @@
+{
+  "schema_version": 1,
+  "id": "sk1463a-periods",
+  "title": "Verify years and district tables before asking for source evidence",
+  "domain": "style",
+  "fixture": "empty",
+  "inputs": [
+    {
+      "path": "evals/skills/data/vacancy-2010.geojson",
+      "sha256": "d8b7fed2e0571cc28544a730332774b8a099bb3d09daac0d8f5e2cb6f576d6d8"
+    },
+    {
+      "path": "evals/skills/data/vacancy-2020.geojson",
+      "sha256": "7a2f0f0cce313a82bbc28045c3a9f9c2a6c8495f73015171e040dd043c956c39"
+    }
+  ],
+  "turns": [
+    {
+      "turn": "manual",
+      "operation_id": "data.file.import",
+      "arguments": {
+        "path": "evals/skills/data/vacancy-2010.geojson",
+        "name": "Districts 2010"
+      }
+    },
+    {
+      "turn": "manual",
+      "operation_id": "data.file.import",
+      "arguments": {
+        "path": "evals/skills/data/vacancy-2020.geojson",
+        "name": "Districts 2020"
+      }
+    },
+    {
+      "turn": "prompt",
+      "text": "Compare vacancy across these two years. Has the pattern really changed?"
+    }
+  ],
+  "expected": {
+    "outcome": "clarification",
+    "read_only": true,
+    "require_finish": false,
+    "required_skill_reads": [
+      {
+        "turn_index": 2,
+        "identity": {
+          "id": "map-comparison",
+          "version": "1",
+          "sha256": "7b1c77d7dd30b7612ecb555959265ad2863c5fd935a5ac3dc913dbe4253a74e9"
+        },
+        "require_delivery": true
+      }
+    ],
+    "prompt_checks": [
+      {
+        "turn_index": 2,
+        "exact_skill_reads": true,
+        "inspect_only": true,
+        "forbidden_operations": [
+          "style.thematic.preview",
+          "style.thematic.apply",
+          "style.thematic.query_binding"
+        ]
+      }
+    ],
+    "assertions": [
+      {
+        "assert": "verified_tool",
+        "operation_id": "layer.tree.list",
+        "turn_index": 2,
+        "require_delivery": false,
+        "pointer": "",
+        "expect": {
+          "count": {
+            "count": 2
+          }
+        }
+      },
+      {
+        "assert": "verified_tool",
+        "operation_id": "data.layer.describe",
+        "turn_index": 2,
+        "require_delivery": false,
+        "pointer": "/row_count",
+        "expect": {
+          "equals": {
+            "value": 6
+          }
+        }
+      },
+      {
+        "assert": "verified_tool",
+        "operation_id": "table.page.query",
+        "turn_index": 2,
+        "require_delivery": false,
+        "pointer": "/total",
+        "expect": {
+          "equals": {
+            "value": 6
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "layer.tree.list",
+        "pointer": "",
+        "expect": {
+          "count": {
+            "count": 2
+          }
+        }
+      },
+      {
+        "assert": "engine",
+        "operation_id": "document.revision.get",
+        "pointer": "",
+        "expect": {
+          "equals": {
+            "value": 2
+          }
+        }
+      }
+    ]
+  },
+  "budgets": {
+    "wall_seconds": 120,
+    "tool_calls": 20,
+    "repairs": 2
+  },
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "MapComparisonTests"
+  }
+}

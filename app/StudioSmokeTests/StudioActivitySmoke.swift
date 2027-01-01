@@ -81,12 +81,14 @@ extension StudioSmokeTests {
         let server = Process()
         let output = Pipe()
         server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        server.arguments = ["-u", script.path, "--port", "0", "--rate", "200"]
+        server.arguments = ["-u", script.path, "--port", "0", "--rate", "100"]
         server.standardOutput = output
         try server.run()
         defer { if server.isRunning { server.terminate() } }
-        let banner = String(decoding: output.fileHandleForReading.availableData, as: UTF8.self)
-        let url = try XCTUnwrap(banner.split(separator: " ").first { $0.hasPrefix("http://127.0.0.1:") })
+        var lines = output.fileHandleForReading.bytes.lines.makeAsyncIterator()
+        let startupLine = try await lines.next()
+        let banner = try XCTUnwrap(startupLine)
+        let url = try XCTUnwrap(banner.split(whereSeparator: { $0.isWhitespace }).first { $0.hasPrefix("http://127.0.0.1:") })
         print("Studio acquisition: fixture listening")
         let doc = MapDocument()
         defer { doc.close() }
@@ -143,9 +145,9 @@ extension StudioSmokeTests {
         XCTAssertTrue(transfer.network)
         XCTAssertTrue(owner.switchStudio(to: .drawing))
         let deadline = ContinuousClock.now.advanced(by: .seconds(4))
-        // The 1,230-byte pack fits in one HTTP range. Completed bytes
-        // only advance at the end of a range. Wait for HEAD and a known
-        // download size, then cancel with that range still in flight.
+        // The first checkpoint needs a complete 512-byte range. At
+        // 100 bytes/s the Activity capture has time to finish before
+        // the first checkpoint. Stop tests the zero-byte restart path.
         while doc.catalogJobs.live?.progress?.total == nil && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(80))
         }
@@ -169,6 +171,8 @@ extension StudioSmokeTests {
         XCTAssertTrue(owner.isCatalogVisible)
         await model.settle()
         XCTAssertEqual(model.plan?.area.bounds, offer.plan.area.bounds)
+        XCTAssertEqual(model.plan?.planId, offer.plan.planId)
+        XCTAssertEqual(model.displayedTransfer?.id, first)
         XCTAssertEqual(model.plan?.datasetId, request.datasetId)
         // No range was completed. Use the action the paused plan offers,
         // scoped to the cancelled job, instead of issuing a second Add.

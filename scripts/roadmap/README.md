@@ -73,6 +73,13 @@ explicitly to choose the batch yourself.
   `scripts/merge-queue.sh` checks the `ci.yml` pull request run on the current head.
   Changes limited to ignored paths merge without a run (see AGENTS.md, *Build and test*,
   for the three tested inputs under `docs/`).
+- The queue admits up to three reviewed slices targeting main to hosted Mac CI and
+  reserves a separate slot for tooling. After updating the workflow, update the
+  checkout running the queue timer as well. A Guard marked **Defer Mac jobs** needs
+  a full rerun, which the timer requests when a slot opens for that exact head.
+  Run `python3 scripts/ci_window.py list` to inspect slots. On a configured Mac,
+  `python3 scripts/ci_window.py train` tests the first eligible slice batch together
+  in queue order. See AGENTS.md for receipt and merge checks.
 - The queue merges approved slices oldest first. A newer green slice (`issue-*` branch)
   waits for the oldest slice's CI result or up to ninety minutes while that slice is
   labelled `ci-failed` and being repaired. Tooling and documentation pull requests

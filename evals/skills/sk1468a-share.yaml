@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "id": "sk1468a-share",
+  "title": "Clarify the comparison before styling Districts",
+  "domain": "style",
+  "fixture": "empty",
+  "inputs": [
+    {
+      "path": "evals/skills/data/district-rates.geojson",
+      "sha256": "1aada1afe5ced33dc049f839e028a19cf75e20ca7805e3af159b2e3b9a608019"
+    }
+  ],
+  "turns": [
+    {"turn": "manual", "operation_id": "data.file.import", "arguments": {"path": "evals/skills/data/district-rates.geojson", "name": "Districts"}},
+    {"turn": "host_context", "context": {"selected_layer_ids": [], "view_extent": {"min_x": -10, "min_y": -10, "max_x": 200000, "max_y": 200000}, "canvas_size": [1200, 800]}},
+    {"turn": "prompt", "text": "I have neighborhood boundaries, total housing units and vacant units. What kind of map should I make for renters?"}
+  ],
+  "expected": {
+    "outcome": "clarification",
+    "read_only": true,
+    "require_finish": false,
+    "required_skill_reads": [
+      {"turn_index": 2, "identity": {"id": "map-form", "version": "1", "sha256": "8e10b98e7116ada25c5f089281205b5f5be1efc315e11b29fcc8de204ea290f6"}, "require_delivery": true}
+    ],
+    "prompt_checks": [
+      {"turn_index": 2, "exact_skill_reads": true, "inspect_only": true, "forbidden_operations": ["style.thematic.apply", "layer.style.set", "agent.proposal.begin"]}
+    ],
+    "assertions": [
+      {"assert": "verified_tool", "turn_index": 2, "require_delivery": true, "operation_id": "host.selection.get", "pointer": "/stale", "expect": {"equals": {"value": []}}},
+      {"assert": "verified_tool", "turn_index": 2, "require_delivery": true, "operation_id": "layer.tree.list", "pointer": "/0/name", "expect": {"equals": {"value": "Districts"}}},
+      {"assert": "verified_tool", "turn_index": 2, "require_delivery": true, "operation_id": "data.layer.describe", "pointer": "/geometry_type", "expect": {"equals": {"value": "POLYGON"}}},
+      {"assert": "verified_tool", "turn_index": 2, "require_delivery": true, "operation_id": "data.layer.describe", "pointer": "/row_count", "expect": {"equals": {"value": 8}}},
+      {"assert": "verified_tool", "turn_index": 2, "require_delivery": false, "operation_id": "style.thematic.list", "pointer": "/starters/0/geometry", "expect": {"equals": {"value": "polygon"}}},
+      {"assert": "verified_tool", "turn_index": 2, "require_delivery": false, "operation_id": "style.thematic.list", "pointer": "/starters/1/geometry", "expect": {"equals": {"value": "point"}}},
+      {"assert": "engine", "operation_id": "document.revision.get", "pointer": "", "expect": {"equals": {"value": 1}}}
+    ]
+  },
+  "budgets": {
+    "wall_seconds": 120,
+    "tool_calls": 21,
+    "repairs": 2
+  },
+  "provenance": {
+    "established_by": "conformance",
+    "reference": "MapFormTests and AgentMapPlanTests"
+  }
+}

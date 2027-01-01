@@ -1,8 +1,9 @@
 Better Cartography
 Copyright (c) 2026 the Better Cartography authors.
 
-The engine is licensed under the Apache License 2.0 (LICENSE); app/ is
-proprietary (app/LICENSE); vendor/ holds patched third-party crates under
+The engine is licensed under the Apache License 2.0 (LICENSE). The macOS, iOS
+and iPadOS applications under app/ are proprietary (app/LICENSE).
+The vendor/ directory holds patched third-party crates under
 their own licenses (see each PATCH.md). See docs/adr/0007.
 
 Third-party components linked into the engine that carry notices of their

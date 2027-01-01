@@ -23,7 +23,9 @@ struct CatalogWorkspaceView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.collection == .mySources || model.collection == .projectFolder {
+            if model.collection == .placeNames {
+                CatalogPlaceNamesView(catalog: model, places: model.places)
+            } else if model.collection == .mySources || model.collection == .projectFolder {
                 if model.collection == .projectFolder {
                     projectFolder
                     Divider()
@@ -59,13 +61,28 @@ struct CatalogWorkspaceView: View {
                         // Keep both subtrees mounted while changing the width.
                         // In particular recipe controls and list scroll survive.
                         HStack(spacing: 0) {
-                            results
+                            Group {
+                                if model.choosingACS {
+                                    CatalogACSSection(model: model)
+                                } else if model.comparingCensus {
+                                    CatalogCensusSection(model: model)
+                                } else {
+                                    results
+                                }
+                            }
                                 .frame(width: compact ? proxy.size.width : 318)
                                 .frame(width: details ? 0 : nil, alignment: .leading)
                                 .clipped().accessibilityHidden(details)
                                 .allowsHitTesting(!details).disabled(details)
                             if !compact { Divider() }
-                            CatalogDetailView(model: model, preview: preview, inventory: recipes.inventory, onEdit: { showsDetails = true })
+                            Group {
+                                if model.choosingACS, let review = model.acs.preview {
+                                    CatalogACSReviewView(model: model, preview: review)
+                                } else {
+                                    CatalogDetailView(model: model, preview: preview, inventory: recipes.inventory,
+                                                      onEdit: { showsDetails = true })
+                                }
+                            }
                                 .frame(width: compact ? proxy.size.width : nil)
                                 .frame(width: compact && !details ? 0 : nil, alignment: .leading)
                                 .clipped().accessibilityHidden(compact && !details)
@@ -94,15 +111,23 @@ struct CatalogWorkspaceView: View {
             recipes.refresh(area: model.areaKind)
         }
         .onChange(of: model.focusRequest) { searchFocused = true }
+        .onChange(of: model.acs.preview != nil) {
+            if model.choosingACS && model.acs.preview != nil { showsDetails = true }
+        }
         .onChange(of: model.reviewRequest) { showsDetails = true }
         .sheet(item: $model.reviewingTransfer, onDismiss: model.endReview) { offer in
             StudioTransferSheet(model: model, offer: offer)
         }
         .sheet(isPresented: $recipes.reviewing) { StudioBasemapPlan(model: recipes) }
-        .sheet(isPresented: $showingConnections, onDismiss: { model.replan() }) {
+        .sheet(isPresented: $showingConnections, onDismiss: {
+            if model.choosingACS { model.chooseACS(model.acs.request) }
+            model.replan()
+        }) {
             CatalogConnectionsSheet(engine: model.document.engine, plan: model.plan)
         }
-        .sheet(isPresented: $compare.isPresented) { CatalogCompareView(model: compare) }
+        .sheet(isPresented: $compare.isPresented) {
+            CatalogCompareView(model: compare, chooseBoundary: { model.reviewAlternative($0) })
+        }
     }
 
     private var planButton: some View {
@@ -180,15 +205,42 @@ struct CatalogWorkspaceView: View {
 
     // MARK: Results
 
+    private var resultsTitle: String {
+        if model.collection == .openStreetMap { return "Liechtenstein · Regional PBF" }
+        if model.collection == .suggested && !model.showsSuggestedRecipe { return "Search Results" }
+        return model.collection.title
+    }
+
     private var results: some View {
         VStack(spacing: 0) {
+            if model.collection == .hydrosheds {
+                CatalogHydroView(model: model, compare: compare)
+                Divider()
+            }
             List(selection: Binding(get: { model.selectedDatasetId }, set: { id in
                 // Refiltering a List can emit nil for a hidden row. Keep the
                 // existing plan visible until an actual choice supersedes it.
                 if let id { model.select(id) }
             })) {
-                Section(model.collection.title) {
-                    if model.collection == .suggested, model.query.isEmpty, let summary = recipes.suggested {
+                if model.collection == .administrativeBoundaries {
+                    Section("United States") {
+                        Button {
+                            compare.compareUSStates(area: model.areaKind)
+                        } label: {
+                            Label("ADM1 · Compare", systemImage: "rectangle.split.3x1")
+                        }
+                        .disabled(compare.isComparing)
+                        .accessibilityHint("Compare full and simplified gbOpen boundaries with GADM for commercial publication")
+                        .selectionDisabled()
+                    }
+                }
+                if model.collection == .openStreetMap {
+                    Section("OpenStreetMap") {
+                        CatalogOSMChooser(model: model).selectionDisabled()
+                    }
+                }
+                Section(resultsTitle) {
+                    if model.showsSuggestedRecipe, let summary = recipes.suggested {
                         CatalogRecipeCard(model: recipes, summary: summary)
                             .selectionDisabled()
                     }
@@ -197,6 +249,10 @@ struct CatalogWorkspaceView: View {
                             Label(error, systemImage: "exclamationmark.triangle")
                             Button("Retry Dataset Search") { model.search() }
                         }.selectionDisabled()
+                    } else if model.collection == .hydrosheds, model.hydroRegion == nil {
+                        Label("Select a region to see available editions.", systemImage: "water.waves")
+                            .font(.callout).foregroundStyle(.secondary)
+                            .selectionDisabled()
                     } else if model.page != nil, model.visibleHits.isEmpty {
                         Text("No cached descriptor matches. Try fewer words or another collection.")
                             .font(.callout).foregroundStyle(.secondary)
@@ -205,10 +261,11 @@ struct CatalogWorkspaceView: View {
                     ForEach(model.searchError == nil ? model.visibleHits : []) { hit in
                         CatalogResultRow(hit: hit).tag(hit.datasetId)
                     }
-                    if model.collection != .projectFolder, let page = model.page {
+                    if model.collection != .projectFolder,
+                       model.collection != .hydrosheds || model.hydroRegion != nil, let page = model.page {
                         HStack {
                             Text("\(page.hits.count) of \(page.total)").monospacedDigit()
-                                .help("Exact resolution first, then matched words, imagery support, matching fields, title and dataset ID.")
+                                .help("Exact resolution first, then matched words, imagery and regional relevance, matching fields, title and dataset ID.")
                             Spacer()
                             if model.searchError != nil {
                                 Button("Refresh") { model.search() }
@@ -335,9 +392,18 @@ private struct CatalogChipView: View {
                 ForEach(model.overtureProducts, id: \.product) { item in
                     Text("Overture · \(item.title)").tag(CatalogCollection.overture(product: item.product))
                 }
+                Text(CatalogCollection.administrativeBoundaries.title).tag(CatalogCollection.administrativeBoundaries)
+                Text(CatalogCollection.openStreetMap.title).tag(CatalogCollection.openStreetMap)
+                Text(CatalogCollection.acs.title).tag(CatalogCollection.acs)
+                Text(CatalogCollection.census.title).tag(CatalogCollection.census)
                 Text(CatalogCollection.naturalEarth.title).tag(CatalogCollection.naturalEarth)
+                Text(CatalogCollection.water.title).tag(CatalogCollection.water)
+                Text(CatalogCollection.hydrosheds.title).tag(CatalogCollection.hydrosheds)
                 Text(CatalogCollection.elevation.title).tag(CatalogCollection.elevation)
                 Text(CatalogCollection.imagery.title).tag(CatalogCollection.imagery)
+                Text(CatalogCollection.aerial.title).tag(CatalogCollection.aerial)
+                Text(CatalogCollection.landCover.title).tag(CatalogCollection.landCover)
+                Text(CatalogCollection.placeNames.title).tag(CatalogCollection.placeNames)
                 Text(CatalogCollection.mySources.title).tag(CatalogCollection.mySources)
                 Text(CatalogCollection.projectFolder.title).tag(CatalogCollection.projectFolder)
                 if model.hasServices {
@@ -358,6 +424,7 @@ private struct CatalogChipView: View {
                     }
                     switch name {
                     case "current_view": model.chooseCurrentView(); editing = false
+                    case CatalogAreaPicker.offlinePlace: editing = false; model.browse(.placeNames)
                     case CatalogAreaPicker.findPlace: findingPlace = true
                     case "place": editing = false
                     default: model.chooseArea(.mapExtent); editing = false
@@ -438,7 +505,8 @@ struct CatalogResultRow: View {
 
     var licenceText: String { CatalogText.licence(status: hit.licenceStatus, name: hit.licenceName, checkedOn: nil) }
     var estimateText: String { CatalogText.inArea(hit.estimates) }
-    var matchedLines: [String] { CatalogText.matched(hit.matched) }
+    private var reasons: [CatalogMatchReason] { hit.matched.filter { $0.field != "retired_release" } }
+    var matchedLines: [String] { CatalogText.matched(reasons) }
 
     private var scopeText: String? {
         switch hit.coverageMatch {
@@ -457,8 +525,11 @@ struct CatalogResultRow: View {
         if let reason = hit.unavailable { parts.append("cannot be added: \(reason)") }
         else if hit.listing == "blocked" { parts.append("listed only") }
         if let credential = CatalogText.credentialNeed(hit.credential) { parts.append(credential) }
-        parts.append(hit.matched.isEmpty ? "matched all datasets"
-            : "matched " + hit.matched.map { "\(CatalogText.fieldTitle($0.field)) \($0.term)" }.joined(separator: ", "))
+        if let notice = hit.retiredEditionNotice { parts.append(notice) }
+        if hit.matched.isEmpty { parts.append("matched all datasets") }
+        else if !reasons.isEmpty {
+            parts.append("matched " + reasons.map { "\(CatalogText.fieldTitle($0.field)) \($0.term)" }.joined(separator: ", "))
+        }
         return parts.joined(separator: "; ")
     }
     private var licenceStatusWords: String {
@@ -492,6 +563,9 @@ struct CatalogResultRow: View {
                 else if hit.listing == "blocked" {
                     Label("Listed only", systemImage: "nosign").font(.caption)
                 }
+                if let notice = hit.retiredEditionNotice {
+                    Label(notice, systemImage: "clock.arrow.circlepath").font(.caption)
+                }
                 if let scopeText { Text(scopeText).font(.caption).foregroundStyle(.secondary) }
                 Text(estimateText).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     .help(estimateText)
@@ -513,7 +587,8 @@ struct CatalogResultRow: View {
 @MainActor
 struct CatalogCollectionsView: View {
     @Bindable var model: CatalogSearchModel
-    @State private var connectingService = false
+    @State private var localSource: CatalogLocalSource?
+    @State private var coverSheet = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -528,20 +603,47 @@ struct CatalogCollectionsView: View {
                     }
                 }
                 Section("Open Data") {
+                    Label(CatalogCollection.water.title, systemImage: "drop").tag(CatalogCollection.water)
                     Label(CatalogCollection.elevation.title, systemImage: "mountain.2").tag(CatalogCollection.elevation)
                     Label(CatalogCollection.imagery.title, systemImage: "photo.on.rectangle.angled").tag(CatalogCollection.imagery)
+                    Label(CatalogCollection.aerial.title, systemImage: "airplane").tag(CatalogCollection.aerial)
+                    Label(CatalogCollection.administrativeBoundaries.title, systemImage: "map").tag(CatalogCollection.administrativeBoundaries)
+                    Label(CatalogCollection.openStreetMap.title, systemImage: "point.topleft.down.to.point.bottomright.curvepath").tag(CatalogCollection.openStreetMap)
+                    Label(CatalogCollection.landCover.title, systemImage: "leaf").tag(CatalogCollection.landCover)
+                    Label(CatalogCollection.acs.title, systemImage: "chart.bar").tag(CatalogCollection.acs)
+                    Label(CatalogCollection.census.title, systemImage: "map").tag(CatalogCollection.census)
                     Label(CatalogCollection.naturalEarth.title, systemImage: "globe.europe.africa").tag(CatalogCollection.naturalEarth)
+                    Label(CatalogCollection.hydrosheds.title, systemImage: "water.waves").tag(CatalogCollection.hydrosheds)
                     if model.hasServices {
                         Label(CatalogCollection.services.title, systemImage: "network").tag(CatalogCollection.services)
                     }
-                    Button { connectingService = true } label: {
-                        Label("Connect a Service…", systemImage: "plus.circle")
+                    Button { model.showingRegions = true } label: {
+                        Label("Regional Sources…", systemImage: "map")
+                    }.buttonStyle(.plain).selectionDisabled()
+                    Button { model.showingOutdoors = true } label: {
+                        Label("Trails and Public Lands…", systemImage: "figure.hiking")
                     }
                     .buttonStyle(.plain)
                     .selectionDisabled()
-                    .accessibilityHint("Describe a WFS or OGC API Features service by URL")
+                    .accessibilityHint("Compare USFS, BLM and PAD-US offline")
+                    Button { model.openDirectory(terms: model.query) } label: {
+                        Label("Search Public Catalogs…", systemImage: "globe")
+                    }
+                    .buttonStyle(.plain)
+                    .selectionDisabled()
+                    .accessibilityHint("Search cached records or review an online search")
+                    Button { model.sourceCandidate = ""; model.addingSource = true } label: {
+                        Label("Add Source…", systemImage: "plus.circle")
+                    }
+                    .buttonStyle(.plain)
+                    .selectionDisabled()
+                    .accessibilityHint("Inspect a web service, a file or a local folder")
                 }
                 Section("On This Mac") {
+                    Button { coverSheet = true } label: {
+                        Label("Land or Water Grid…", systemImage: "square.grid.3x3")
+                    }.buttonStyle(.plain).selectionDisabled()
+                    Label(CatalogCollection.placeNames.title, systemImage: "mappin.and.ellipse").tag(CatalogCollection.placeNames)
                     Label(CatalogCollection.mySources.title, systemImage: "books.vertical").tag(CatalogCollection.mySources)
                 }
                 Section("This Project") {
@@ -553,8 +655,28 @@ struct CatalogCollectionsView: View {
             CatalogFooter(cachedOn: model.page?.cachedOn)
         }
         .onAppear { model.searchIfNeeded() }
-        .sheet(isPresented: $connectingService) {
-            CatalogServiceSheet(client: model.engineClient, document: model.document) { model.servicesDescribed(kind: $0.kind) }
+        .sheet(isPresented: $model.showingOutdoors) {
+            CatalogOutdoorsSheet(engine: model.document.engine, review: model.outdoors, select: model.reviewOutdoorLayers)
+        }
+        .sheet(isPresented: $coverSheet) { CatalogLocalCoverSheet(document: model.document) }
+        .sheet(isPresented: $model.showingRegions) { CatalogRegionSheet(model: model) }
+        .sheet(isPresented: $model.showingDirectory, onDismiss: model.directoryDismissed) {
+            CatalogDirectorySheet(engine: model.document.engine, review: model.directory,
+                                  chooseRegion: model.chooseRegion) { id in
+                model.showingDirectory = false
+                model.servicesDescribed(kind: "arcgis", selected: id)
+            }
+        }
+        .sheet(isPresented: $model.addingSource, onDismiss: {
+            model.sourceCandidate = ""
+            localSource?.inspect(in: model.document)
+            localSource = nil
+            if model.openFeedsAfterSource { model.openDirectory(terms: "", feeds: true) }
+        }) {
+            CatalogServiceSheet(document: model.document, initialURL: model.sourceCandidate, local: $localSource,
+                                review: model.sourceReview, openDirectories: model.choosePublicDirectories) {
+                model.servicesDescribed(kind: $0.kind, selected: $1)
+            }
         }
     }
 
