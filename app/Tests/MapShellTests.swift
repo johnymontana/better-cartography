@@ -40,6 +40,53 @@ struct MapShellTests {
         defaults.removeObject(forKey: MapShellPreferencesStore.key)
     }
 
+    @Test func olderWindowsKeepTheirDocksWithoutRestoringAnotherEditor() throws {
+        _ = NSApplication.shared
+        let domain = "studio-upgrade-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = MapShellPreferencesStore(defaults: defaults)
+        #expect(store.load() == MapShellPreferences())
+        let prior = Data(#"{"version":1,"tab":"assistant","sidebarRequested":false,"inspectorRequested":true,"sidebarWidth":260,"inspectorWidth":335,"tableHeight":195}"#.utf8)
+        defaults.set(prior, forKey: "MapShell.preferences.v1")
+        defaults.set(false, forKey: LayoutWorkspacePreference.key)
+        let first = MapDocument(), second = MapDocument()
+        defer { first.close(); second.close() }
+        let original = try first.engine.projectJson()
+        let a = MapWindowController(document: first, preferences: defaults)
+        first.addWindowController(a)
+        let b = MapWindowController(document: second, preferences: defaults)
+        second.addWindowController(b)
+        #expect(a.studio.mode == .workbench && b.studio.mode == .workbench)
+        #expect(a.inspector?.selectedTab == .assistant && MapInspectorTab.assistant.title == "Chat")
+        #expect(!a.shellPreferences.sidebarRequested && a.shellPreferences.inspectorRequested)
+        #expect(a.shellPreferences.sidebarWidth == 260 && a.shellPreferences.inspectorWidth == 335)
+        #expect(a.shellPreferences.tableHeight == 195 && a.shellPreferences == b.shellPreferences)
+        #expect(!a.responds(to: NSSelectorFromString("toggleAgentChat:")))
+        #expect(a.switchStudio(to: .drawing))
+        #expect(a.switchStudio(to: .proof))
+        #expect(a.switchStudio(to: .workbench))
+        a.showInspector(tab: .data)
+        #expect(b.inspector?.selectedTab == .assistant && b.studio.mode == .workbench)
+        #expect(!LayoutWorkspacePreference.storedValue(defaults))
+        #expect(try first.engine.projectJson() == original)
+        #expect(!first.isDocumentEdited && !second.isDocumentEdited)
+        let reopened = MapDocument()
+        defer { reopened.close() }
+        let next = MapWindowController(document: reopened, preferences: defaults)
+        reopened.addWindowController(next)
+        #expect(next.studio.mode == .workbench && next.inspector?.selectedTab == .data)
+        #expect(!next.shellPreferences.sidebarRequested)
+    }
+
+    @Test func damagedOrMissingFieldsDoNotDiscardOtherWindowChoices() {
+        let prior = Data(#"{"version":1,"tab":"unknown","sidebarRequested":false,"sidebarWidth":"bad","inspectorWidth":999,"tableHeight":180}"#.utf8)
+        let restored = MapShellPreferences.decode(prior)
+        #expect(restored.tab == .style && !restored.sidebarRequested && restored.inspectorRequested)
+        #expect(restored.sidebarWidth == 250 && restored.inspectorWidth == 480 && restored.tableHeight == 180)
+        #expect(MapShellPreferences.decode(Data(#"{"tab":"data"}"#.utf8)) == MapShellPreferences())
+    }
+
     private func fixture(document suppliedDocument: MapDocument? = nil) throws -> (MapDocument, String, URL) {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
