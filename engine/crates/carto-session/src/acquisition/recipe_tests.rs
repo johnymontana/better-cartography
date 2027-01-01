@@ -24,6 +24,8 @@ const AREA: [f64; 4] = [10.02, 50.02, 10.06, 50.06];
 
 fn role(role: &str, dataset_id: &str, layer_name: &str) -> RecipeRole {
     RecipeRole {
+        required: true,
+        alternatives: vec![],
         role: role.into(),
         title: layer_name.into(),
         dataset_id: dataset_id.into(),
@@ -36,6 +38,7 @@ fn role(role: &str, dataset_id: &str, layer_name: &str) -> RecipeRole {
 /// Relief at the bottom, then the two vector roles.
 fn test_recipe() -> BasemapRecipe {
     BasemapRecipe {
+        scale_denominator: None,
         id: RECIPE.into(),
         version: 1,
         title: "Test basemap".into(),
@@ -101,6 +104,7 @@ fn session(server: &FaultServer) -> Session {
 
 fn plan(s: &Session, keep_completed: bool) -> RecipePlan {
     s.catalog_recipe_plan(RecipePlanRequest {
+        choices: Default::default(),
         recipe_id: RECIPE.into(),
         area: AreaKind::MapExtent,
         keep_completed,
@@ -121,6 +125,21 @@ fn last_job(s: &Session) -> crate::JobRecord {
         .rev()
         .find(|j| j.operation_id.as_deref() == Some(RECIPE_OPERATION))
         .expect("a recipe job")
+}
+
+fn reconcile(s: &mut Session, outcome: &RecipeOutcome) -> serde_json::Value {
+    let answer = s.invoke(crate::invoke::InvokeRequest::new(
+        "catalog.recipe.get",
+        serde_json::json!({
+            "recipe_id": outcome.recipe_id, "job_id": outcome.job_id,
+            "recipe_plan_id": outcome.recipe_plan_id
+        }),
+    ));
+    let crate::invoke::Outcome::Success { result, .. } = answer else {
+        panic!("{}", answer.to_json())
+    };
+    assert!(!result.to_string().contains("http"));
+    result
 }
 
 fn top_names(s: &Session) -> Vec<String> {
@@ -263,6 +282,105 @@ fn recipe_add_is_one_undo_step_with_group_and_children() {
     assert_eq!(table_count(&reopened), 2);
 }
 
+#[test]
+fn recipe_receipt_survives_offline_pinning_but_rejects_changed_source_after_reopen() {
+    let server = FaultServer::start();
+    let dir = tempfile::tempdir().unwrap();
+    let journal = dir.path().join("jobs");
+    let package = dir.path().join("recipe.bcarto");
+    let mut s = session(&server);
+    s.set_job_journal_directory(Some(journal.clone()));
+    let outcome = s
+        .run_recipe(plan(&s, false), JobRequest::default(), Default::default())
+        .unwrap()
+        .into_new()
+        .unwrap();
+    let id = outcome.roles[1].layer_id.as_deref().unwrap();
+    let pins = s
+        .run_offline_preparation(id, JobRequest::default(), Default::default())
+        .unwrap()
+        .into_new()
+        .unwrap();
+    assert_eq!(pins.pinned.len(), 1);
+    s.save_package(&package).unwrap();
+    drop(s);
+    drop(server);
+    let _offline = carto_data::http::NetworkDenied::enter();
+    let mut s = Session::open_package(&package).unwrap();
+    s.set_job_journal_directory(Some(journal));
+    let checked = reconcile(&mut s, &outcome);
+    assert_eq!(checked["complete"], true);
+    assert_eq!(checked["offline_ready"], true);
+
+    let layer = s.existing_layer(id).unwrap();
+    let original = s.project.layer(layer).unwrap().source.clone();
+    for (field, replacement) in [
+        (
+            "/resolved_assets/0/location",
+            serde_json::json!("https://changed.example.invalid/places"),
+        ),
+        (
+            "/completeness",
+            serde_json::json!({"kind":"partial","missing":"cells"}),
+        ),
+    ] {
+        let mut source = original.clone();
+        let Some(carto_core::LayerSource::Catalog { snapshot }) = &mut source else {
+            panic!("missing source")
+        };
+        *snapshot.pointer_mut(field).unwrap() = replacement;
+        s.project.layer_mut(layer).unwrap().source = source;
+        let checked = reconcile(&mut s, &outcome);
+        assert_eq!(checked["roles"][1]["verified"], false, "{field}");
+        assert_eq!(checked["complete"], false);
+        assert_eq!(checked["offline_ready"], false);
+    }
+}
+
+#[test]
+fn recipe_incomplete_terrain_requires_review_and_never_claims_full_coverage() {
+    use carto_catalog::{CopernicusTileIndex, TileCell, copernicus_rebased_with_index};
+    let server = FaultServer::start();
+    let mut s = session(&server);
+    let mut recipe = test_recipe();
+    recipe.coverage.south = 49.9;
+    recipe.roles.truncate(1);
+    // The release has our fixture tile but no adjacent tile to the south.
+    let index = CopernicusTileIndex::from_cells([TileCell { lat: 50, lon: 10 }]);
+    let provider = copernicus_rebased_with_index(&server.base_url(), index).unwrap();
+    s.set_acquisition_catalog(Arc::new(
+        Catalog::from_providers(vec![Box::new(provider)], "2026-10-21")
+            .unwrap()
+            .with_recipes(vec![recipe]),
+    ));
+    s.set_view_extent(Bbox::new(10.02, 49.99, 10.06, 50.06))
+        .unwrap();
+    let strict = plan(&s, false);
+    assert!(strict.acquirable);
+    assert!(
+        s.run_recipe(strict, JobRequest::default(), Default::default())
+            .is_err()
+    );
+    assert!(s.list_layers().is_empty());
+    let kept = s
+        .run_recipe(plan(&s, true), JobRequest::default(), Default::default())
+        .unwrap()
+        .into_new()
+        .unwrap();
+    assert!(kept.partial);
+    assert_eq!(kept.group_name, "Test basemap (partial)");
+    assert_eq!(kept.roles[0].status, RoleStatus::Added);
+    assert!(matches!(
+        kept.roles[0].snapshot.as_ref().unwrap().completeness,
+        carto_catalog::Completeness::Partial { .. }
+    ));
+    let checked = reconcile(&mut s, &kept);
+    assert_eq!(checked["roles"][0]["verified"], true);
+    assert_eq!(checked["roles"][0]["complete"], false);
+    assert_eq!(checked["complete"], false);
+    assert_eq!(checked["offline_ready"], false);
+}
+
 /// A failure in a later role (its tile is gone) publishes nothing by
 /// default: no layer, no table, no Undo step; the job fails and lists the
 /// failed role.
@@ -300,6 +418,20 @@ fn recipe_failure_in_a_later_role_publishes_nothing_by_default() {
     let record = last_job(&s);
     assert_eq!(record.state, JobState::Failed);
     let result = record.result.unwrap();
+    let check = s.invoke(crate::invoke::InvokeRequest::new(
+        "catalog.recipe.get",
+        serde_json::json!({
+            "recipe_id":RECIPE,"job_id":record.id,"recipe_plan_id":result["recipe_plan_id"]
+        }),
+    ));
+    let crate::invoke::Outcome::Success {
+        result: checked, ..
+    } = check
+    else {
+        panic!("{}", check.to_json())
+    };
+    assert_eq!(checked["complete"], false);
+    assert_eq!(checked["offline_ready"], false);
     assert_eq!(result["roles"][0]["role"], "relief");
     assert_eq!(result["roles"][0]["status"], "failed");
     assert_eq!(staged(dir.path()), 0);
@@ -340,6 +472,9 @@ fn recipe_keep_completed_publishes_completed_roles_as_one_step() {
     let result = last_job(&s).result.unwrap();
     assert_eq!(result["partial"], true);
     assert_eq!(result["roles"][0]["status"], "failed");
+    let checked = reconcile(&mut s, &outcome);
+    assert_eq!(checked["complete"], false);
+    assert_eq!(checked["offline_ready"], false);
     s.undo().unwrap();
     assert!(s.list_layers().is_empty());
 }
@@ -493,9 +628,9 @@ fn recipe_missing_role_requires_keep_completed() {
     let mut s = session(&server);
     let dir = tempfile::tempdir().unwrap();
     let mut recipe = test_recipe();
-    recipe
-        .roles
-        .push(role("land", "overture.land_cover", "Land Cover"));
+    let mut optional = role("land", "overture.land_cover", "Land Cover");
+    optional.required = false;
+    recipe.roles.push(optional);
     let mut providers: Vec<Box<dyn carto_catalog::Provider>> =
         Catalog::from_json(carto_catalog::BUNDLED_DESCRIPTORS)
             .unwrap()
@@ -595,6 +730,35 @@ fn recipe_progress_reports_role_prefixed_stages() {
     assert_eq!(*recorder.0.lock().unwrap(), plan.stages);
 }
 
+#[test]
+fn recipe_close_at_publication_leaves_layers_and_data_unchanged() {
+    let server = FaultServer::start();
+    let mut s = session(&server);
+    let dir = tempfile::tempdir().unwrap();
+    let reviewed = plan(&s, true);
+    let before = s.project_json().unwrap();
+    let revision = s.revision();
+    let undo = s.undo_label().map(str::to_owned);
+    let prepared = s
+        .begin_recipe(reviewed, JobRequest::default(), staging(dir.path()))
+        .unwrap()
+        .into_new()
+        .unwrap()
+        .prepare()
+        .unwrap();
+
+    // Simulate Close entering before the job cancellation callback.
+    s.agent_document_control().invalidate();
+    assert!(s.commit_recipe(prepared).is_err());
+    assert_eq!(s.project_json().unwrap(), before);
+    assert_eq!(s.revision(), revision);
+    assert_eq!(s.undo_label(), undo.as_deref());
+    assert!(s.list_layers().is_empty());
+    assert_eq!(table_count(&s), 0);
+    assert_ne!(last_job(&s).state, JobState::Completed);
+    assert_eq!(staged(dir.path()), 0);
+}
+
 /// Closing the document (`cancel_acquisitions`, which the window's close
 /// and the session's drop call) cancels a recipe registered for preparing
 /// off the lock: nothing is sent or published, even with keep_completed.
@@ -640,6 +804,7 @@ fn tetons_recipe_preview_is_offline_with_plans_and_blockers() {
     assert_eq!(tetons.roles.len(), 5);
     let plan = s
         .catalog_recipe_plan(RecipePlanRequest {
+            choices: Default::default(),
             recipe_id: TETONS_RECIPE_ID.into(),
             area: AreaKind::MapExtent,
             keep_completed: false,
@@ -699,6 +864,7 @@ fn tetons_recipe_preview_is_offline_with_plans_and_blockers() {
     assert_eq!(plan.recipe_plan_id, plan.expected_id());
     let kept = s
         .catalog_recipe_plan(RecipePlanRequest {
+            choices: Default::default(),
             recipe_id: TETONS_RECIPE_ID.into(),
             area: AreaKind::MapExtent,
             keep_completed: true,
@@ -733,6 +899,7 @@ fn tetons_recipe_does_not_fit_outside_its_coverage() {
     );
     let plan = s
         .catalog_recipe_plan(RecipePlanRequest {
+            choices: Default::default(),
             recipe_id: TETONS_RECIPE_ID.into(),
             area: AreaKind::MapExtent,
             keep_completed: true,
@@ -754,6 +921,7 @@ fn tetons_recipe_does_not_fit_outside_its_coverage() {
     // An unknown recipe is a missing target.
     let error = s
         .catalog_recipe_plan(RecipePlanRequest {
+            choices: Default::default(),
             recipe_id: "nowhere".into(),
             area: AreaKind::MapExtent,
             keep_completed: false,
@@ -767,4 +935,215 @@ fn tetons_recipe_does_not_fit_outside_its_coverage() {
         (problems[0].path.as_str(), problems[0].code.as_str()),
         ("/recipe_id", "missing_target")
     );
+}
+
+#[test]
+fn recipe_presets_plan_offline_and_required_gaps_block_even_partial_add() {
+    use carto_testkit::catalog::recipe::{EXTENT, check_presets};
+    let mut s = Session::new("Recipes");
+    s.set_crs("EPSG:4326").unwrap();
+    let [w, so, e, n] = EXTENT;
+    s.set_view_extent(Bbox::new(w, so, e, n)).unwrap();
+    check_presets(|request| {
+        let request: RecipePlanRequest = serde_json::from_value(request).unwrap();
+        let p = s.catalog_recipe_plan(request.clone()).unwrap();
+        assert_eq!(p.recipe_plan_id, p.expected_id());
+        if !p.acquirable {
+            let partial = s
+                .catalog_recipe_plan(RecipePlanRequest {
+                    keep_completed: true,
+                    ..request
+                })
+                .unwrap();
+            assert!(!partial.acquirable);
+            assert!(
+                s.begin_recipe(
+                    partial,
+                    JobRequest::default(),
+                    AcquisitionOptions::default()
+                )
+                .is_err()
+            );
+        }
+        serde_json::to_value(p).unwrap()
+    });
+    let mut request: RecipePlanRequest = serde_json::from_value(serde_json::json!({
+        "recipe_id":"hiking","area":{"kind":"map_extent"},
+        "choices":{"paths":{"kind":"download","dataset_id":"overture.transportation"}}
+    }))
+    .unwrap();
+    let before = s.catalog_recipe_plan(request.clone()).unwrap();
+    request
+        .choices
+        .insert("water".into(), carto_catalog::RecipeChoice::Omit);
+    let after = s.catalog_recipe_plan(request).unwrap();
+    assert!(after.acquirable && after.roles[1].omitted());
+    assert_eq!(before.roles[2], after.roles[2]);
+    assert_ne!(before.recipe_plan_id, after.recipe_plan_id);
+    assert!(s.job_list().is_empty());
+}
+
+#[test]
+fn recipe_never_adopts_an_account_or_requester_pays_approval() {
+    let _offline = carto_data::http::NetworkDenied::enter();
+    let server = FaultServer::start();
+    let mut s = session(&server);
+    let options = AcquisitionOptions {
+        aws_payer: Some("imagery".into()),
+        ..Default::default()
+    };
+    let error = s
+        .begin_recipe(plan(&s, false), JobRequest::default(), options)
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("Requester Pays"));
+
+    // Even a new bundled recipe listing these as reviewed alternatives
+    // cannot borrow the user's account via the regular catalog planner.
+    let mut recipe = test_recipe();
+    let ids = [
+        carto_catalog::LANDSAT_DATASET,
+        carto_catalog::naip::IDS[0],
+        carto_catalog::firms::TODAY,
+    ];
+    recipe.roles = vec![role("context", "overture.places", "Context")];
+    recipe.roles[0].alternatives = ids.map(String::from).to_vec();
+    s.set_acquisition_catalog(Arc::new(
+        Catalog::from_json(carto_catalog::BUNDLED_DESCRIPTORS)
+            .unwrap()
+            .with_recipes(vec![recipe]),
+    ));
+    for id in ids {
+        let error = s
+            .catalog_recipe_plan(RecipePlanRequest {
+                recipe_id: RECIPE.into(),
+                area: AreaKind::MapExtent,
+                choices: [(
+                    "context".into(),
+                    carto_catalog::RecipeChoice::Download {
+                        dataset_id: id.into(),
+                    },
+                )]
+                .into(),
+                keep_completed: true,
+            })
+            .unwrap_err();
+        let SessionError::Validation(problems) = error else {
+            panic!("expected a recipe refusal for {id}");
+        };
+        assert_eq!(problems[0].path, "/choices");
+        assert_eq!(problems[0].code, "conflict");
+    }
+    assert!(s.job_list().is_empty());
+    assert!(server.requests().is_empty());
+}
+
+#[test]
+fn recipe_reuses_local_layer_and_restores_it_on_undo() {
+    let server = FaultServer::start();
+    let mut s = session(&server);
+    let dir = tempfile::tempdir().unwrap();
+    let first = plan(&s, false).roles[1].plan.clone().unwrap();
+    let saved = s
+        .run_acquisition(first, JobRequest::default(), staging(dir.path()))
+        .unwrap()
+        .into_new()
+        .unwrap();
+    // The first import fits the view to the returned features. A different
+    // request area must not silently inherit this copy.
+    let changed = plan(&s, false);
+    assert_ne!(changed.area.bounds, saved.snapshot.requested_area.bounds);
+    assert!(changed.roles[1].local.is_none());
+    let [w, so, e, n] = AREA;
+    s.set_view_extent(Bbox::new(w, so, e, n)).unwrap();
+    let reviewed = plan(&s, false);
+    let local = reviewed.roles[1].local.as_ref().unwrap();
+    assert_eq!(local.layer_id, saved.layer.id);
+    assert_eq!(local.plan_id, saved.snapshot.plan_id);
+    assert!(reviewed.roles[1].plan.is_none());
+    assert!(!reviewed.stages.iter().any(|s| s.starts_with("places/")));
+    assert!(
+        reviewed.roles[2].plan.is_some(),
+        "only move the saved layer once"
+    );
+    let before = s.project_json().unwrap();
+    let outcome = s
+        .run_recipe(reviewed, JobRequest::default(), staging(dir.path()))
+        .unwrap()
+        .into_new()
+        .unwrap();
+    assert!(!outcome.partial);
+    assert_eq!(children(&s, &outcome.group_id)[1].id, saved.layer.id);
+    assert_eq!(table_count(&s), 2);
+    s.undo().unwrap();
+    assert_eq!(
+        crate::revision::content(&serde_json::from_str(&before).unwrap()),
+        crate::revision::content(s.project())
+    );
+    s.redo().unwrap();
+    let package = dir.path().join("saved.bcarto");
+    s.save_package(&package).unwrap();
+    drop(server);
+    let reopened = Session::open_package(&package).unwrap();
+    let kids = children(&reopened, &outcome.group_id);
+    assert_eq!(kids[1].id, saved.layer.id);
+    for (child, role) in kids.iter().zip(&outcome.roles) {
+        let source = reopened.layer_source(&child.id).unwrap().unwrap();
+        assert_eq!(Some(&source.snapshot), role.snapshot.as_ref());
+        assert!(!child.locked);
+        assert!(reopened.offline_readiness(Some(&child.id)).unwrap().ready);
+    }
+}
+
+#[test]
+fn recipe_all_local_moves_once_without_another_request() {
+    let server = FaultServer::start();
+    let mut s = session(&server);
+    let dir = tempfile::tempdir().unwrap();
+    let mut recipe = test_recipe();
+    recipe.roles = vec![role("places", "fixture.places", "Fixture Places")];
+    s.set_acquisition_catalog(Arc::new(
+        Catalog::from_providers(
+            vec![Box::new(FixtureProvider::pack(&server.base_url()))],
+            "2026-10-21",
+        )
+        .unwrap()
+        .with_recipes(vec![recipe]),
+    ));
+    let acquisition = plan(&s, false).roles[0].plan.clone().unwrap();
+    let saved = s
+        .run_acquisition(acquisition, JobRequest::default(), staging(dir.path()))
+        .unwrap()
+        .into_new()
+        .unwrap();
+    let before = server.requests().len();
+    // Review the original area after the first import fitted the view.
+    let [w, so, e, n] = AREA;
+    s.set_view_extent(Bbox::new(w, so, e, n)).unwrap();
+    let reviewed = plan(&s, false);
+    assert_eq!(reviewed.total_download_bytes.value, Some(0));
+    assert_eq!(reviewed.stages, ["add_group"]);
+    assert_eq!(
+        reviewed.roles[0].local.as_ref().unwrap().layer_id,
+        saved.layer.id
+    );
+    let mut forged = reviewed.clone();
+    forged.roles[0].local.as_mut().unwrap().layer_id =
+        "00000000-0000-0000-0000-000000000000".into();
+    forged.recipe_plan_id = forged.expected_id();
+    assert!(
+        s.begin_recipe(forged, JobRequest::default(), staging(dir.path()))
+            .is_err()
+    );
+    let group = s
+        .run_recipe(reviewed, JobRequest::default(), staging(dir.path()))
+        .unwrap()
+        .into_new()
+        .unwrap();
+    assert_eq!(children(&s, &group.group_id)[0].id, saved.layer.id);
+    assert_eq!(table_count(&s), 1);
+    assert_eq!(server.requests().len(), before);
+    s.undo().unwrap();
+    assert_eq!(s.list_layers()[0].id, saved.layer.id);
+    assert!(s.list_layers()[0].parent_id.is_none());
 }

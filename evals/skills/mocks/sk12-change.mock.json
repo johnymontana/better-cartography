@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "map-color"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "layer.tree.list"}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "style_labels", "reason": "style.thematic.get"}}],
+    [{"tool": "style_thematic_get", "arguments": {"layer_id": "$layer:Districts"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "style_labels", "reason": "style.thematic.list"}}],
+    [{"tool": "style_thematic_list", "arguments": {"layer_id": "$layer:Districts"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "style_labels", "reason": "style.thematic.preview"}}],
+    [
+      {"tool": "style_thematic_preview", "arguments": {"layer_id": "$layer:Districts", "spec": {"value_sql": "\"change_pp\"", "classes": 5, "method": "manual", "breaks": [-4, -0.5, 0.5, 4], "units": "pp", "low": "#0e486b", "high": "#862e17", "null_color": "#d6d6d6", "invalid_color": "#aa2489", "palette": {"name": "Ice and Rust", "kind": "diverging", "source": "Better Cartography", "stops": ["#0e486b", "#5ba0bd", "#f2eee1", "#d78c50", "#862e17"]}}}}
+    ],
+    [
+      {"tool": "finish", "arguments": {"summary": "Separate losses and gains with zero in the neutral class. Preview only.", "outcome": "done"}}
+    ]
+  ]
+}

@@ -174,8 +174,12 @@ struct StudioSceneTests {
         let stale = try #require(model.editor)
         stale.name = "Late edit"
         history.undo()
-        step { model.commit(stale) }
-        #expect(stale.error != nil && history.canRedo)
+        #expect(history.canRedo)
+        // macOS clears Redo when ending even an empty explicit group.
+        // A rejected edit must register nothing and leave history intact.
+        model.commit(stale)
+        #expect(stale.error != nil)
+        #expect(history.canRedo)
         #expect(try document.engine.terrainScenes().scenes.first?.name == "Tetons")
         history.redo()
         #expect(document.engine.pageList() == "[]")
@@ -190,7 +194,8 @@ struct StudioSceneTests {
         #expect(opened.documentId() != document.engine.documentId())
         #expect(reloaded.sceneId == created.sceneId && reloaded.layerId == layer)
         #expect(reloaded.sourceCurrent && !reloaded.usesLinkedFiles)
-        #expect(reloaded.name == "East face" && reloaded.revision == created.revision + 1)
+        #expect(reloaded.name == "East face")
+        #expect(reloaded.revision == created.revision + 1)
         #expect(reloaded.gridCrs == source.gridCrs && reloaded.projectCrs == created.projectCrs)
         #expect(reloaded.crop.minX == source.extent.minX && reloaded.crop.maxY == source.extent.maxY)
         #expect(reloaded.styleScaleDenominator == source.styleScaleDenominator)

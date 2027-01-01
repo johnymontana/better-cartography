@@ -24,7 +24,7 @@
 use std::sync::Arc;
 
 use crate::area::Area;
-use crate::copernicus::{COPERNICUS_MAX_TILES, CopernicusTileIndex, TileCell};
+use crate::copernicus::{COPERNICUS_MAX_TILES, CopernicusProduct, CopernicusTileIndex, TileCell};
 use crate::descriptor::{Coverage, CredentialNeed, DatasetDescriptor, LicenceStatus};
 use crate::plan::{
     AcquisitionPlan, AreaRule, Blocker, CredentialRef, DOWNLOAD_CHUNK_BYTES, Estimate, Estimates,
@@ -54,7 +54,7 @@ pub trait Provider: Send + Sync {
     /// The 1° tile index a tiled provider plans from (Copernicus, #353),
     /// so that its job requests exactly the tiles its plan listed; `None`
     /// for a provider without one.
-    fn tile_index(&self) -> Option<Arc<CopernicusTileIndex>> {
+    fn tile_index(&self, _dataset_id: &str) -> Option<Arc<CopernicusTileIndex>> {
         None
     }
 
@@ -138,7 +138,13 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
                     provider_profile: provider.clone(),
                     destination_host: descriptor.network.destination_host.clone(),
                     intended_use: crate::ConnectionUse::AcquireSnapshot,
-                    cost: crate::ConnectionCost::NoCharge,
+                    cost: if descriptor.id == crate::LANDSAT_DATASET
+                        || crate::naip::IDS.contains(&descriptor.id.as_str())
+                    {
+                        crate::ConnectionCost::AwsRequesterPays
+                    } else {
+                        crate::ConnectionCost::NoCharge
+                    },
                 })
             }
             _ => None,
@@ -167,9 +173,23 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
                 ),
             });
         }
+        if descriptor.provider_id == "gebco" && !request.clip {
+            blockers.push(Blocker::AreaUnsupported {
+                reason: "Enable Clip to area to request a native GEBCO window. Global archives are not downloaded.".into(),
+            });
+        }
         blockers.extend(provider.extra_blockers(descriptor, &area));
+        if crate::is_usgs_window(&descriptor.id) && !request.clip {
+            blockers.push(Blocker::AreaUnsupported {
+                reason: "3DEP 1 m reads native windows only. Crop to the area or choose a coarser product.".into(),
+            });
+        }
         // Listed for discovery only (#835): no plan of it can be added.
-        if let Some(reason) = &descriptor.unavailable {
+        let opentopography = (descriptor.provider_id == crate::opentopography::PROVIDER)
+            .then(|| crate::opentopography::OpenTopographyReview::new(&area));
+        if let Some(review) = &opentopography {
+            blockers.extend(review.blockers());
+        } else if let Some(reason) = &descriptor.unavailable {
             blockers.push(Blocker::ProviderUnavailable {
                 owner: reason.clone(),
             });
@@ -190,6 +210,8 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
             _ => descriptor.detail.clone(),
         };
         let mut plan = AcquisitionPlan {
+            water: None,
+            opentopography,
             transfer: Some(crate::TransferPlan::new(
                 descriptor,
                 &credential,
@@ -234,6 +256,33 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
             },
             area_outline: None,
         };
+        if descriptor.provider_id == "osm" {
+            // Result is a machine-readable working-copy kind. Keep the
+            // area-specific warning with the cost of the full download.
+            plan.estimates.download_bytes.reason = Some(format!(
+                "The whole pinned PBF is downloaded before filtering. {}",
+                crate::osm::coverage(plan.area.bounds)
+            ));
+            plan.estimates.requests.reason =
+                Some("One HEAD and one range per 256 KiB, before any redirects or retries.".into());
+        } else if descriptor.provider_id == crate::osm::LOCAL {
+            plan.transfer = None;
+            plan.estimates.download_bytes = Estimate::known_with(0, "Local files only");
+            plan.estimates.requests = Estimate::known(0);
+        }
+        if plan.opentopography.is_some() {
+            plan.transfer = None;
+            plan.result = "eligibility_review".into();
+        }
+        if descriptor.provider_id == "gebco"
+            && crate::gebco::Window::covering(plan.area.bounds)
+                .is_some_and(crate::gebco::Window::cached)
+        {
+            plan.destination.sends =
+                "Nothing. This extent uses the verified Solent extract bundled with the app."
+                    .into();
+            plan.destination.can_reveal_area = false;
+        }
         // The area rule (#778) is part of the id only when it cuts.
         plan.plan_id = plan.expected_id();
         plan
@@ -270,19 +319,43 @@ pub(crate) enum Family {
     Overture,
     /// A complete pinned file, with a format-specific verification step.
     PinnedVector,
+    Firms,
+    WorldCover,
     /// 1° Cloud Optimized GeoTIFF tiles (#353).
     Copernicus,
+    Swiss,
+    /// Registered numeric windows, with optional source types.
+    Gebco,
     /// Terrarium PNG tiles by zoom (#352).
     AwsTerrain,
+    Naip,
+    OpenTopography,
 }
 
 impl Family {
     pub(crate) fn of(provider_id: &str) -> Option<Family> {
         match provider_id {
+            "firms" => Some(Family::Firms),
             "overture" => Some(Family::Overture),
-            "natural-earth" | "gnis" | "ffla" => Some(Family::PinnedVector),
+            "usgs-water"
+            | "usgs-hydro"
+            | "fws-nwi"
+            | "natural-earth"
+            | "gnis"
+            | "gadm"
+            | "gbopen"
+            | "ffla"
+            | "osm"
+            | "osm-local"
+            | "census"
+            | crate::hydrosheds::PROVIDER => Some(Family::PinnedVector),
             "copernicus" => Some(Family::Copernicus),
+            "swisstopo" => Some(Family::Swiss),
+            "gebco" => Some(Family::Gebco),
             "aws" => Some(Family::AwsTerrain),
+            "naip" => Some(Family::Naip),
+            "worldcover" => Some(Family::WorldCover),
+            crate::opentopography::PROVIDER => Some(Family::OpenTopography),
             _ => None,
         }
     }
@@ -320,10 +393,10 @@ impl BundledProvider {
         self.tile_index = index;
     }
 
-    fn tile_index(&self) -> &CopernicusTileIndex {
+    fn index_for(&self, product: CopernicusProduct) -> &CopernicusTileIndex {
         self.tile_index
             .as_deref()
-            .unwrap_or_else(|| CopernicusTileIndex::bundled())
+            .unwrap_or_else(|| product.index())
     }
 }
 
@@ -354,6 +427,7 @@ impl Provider for BundledProvider {
     fn stages(&self, _descriptor: &DatasetDescriptor) -> Vec<Stage> {
         use Stage::*;
         match self.family {
+            Family::OpenTopography => vec![],
             Family::Overture => vec![
                 ResolveRelease,
                 ReadFooters,
@@ -362,8 +436,14 @@ impl Provider for BundledProvider {
                 ClipWrite,
                 AddLayer,
             ],
-            Family::PinnedVector => vec![ResolveRelease, Download, Verify, ClipWrite, AddLayer],
-            Family::Copernicus | Family::AwsTerrain => {
+            Family::PinnedVector | Family::Firms | Family::Gebco => {
+                vec![ResolveRelease, Download, Verify, ClipWrite, AddLayer]
+            }
+            Family::Naip
+            | Family::WorldCover
+            | Family::Copernicus
+            | Family::Swiss
+            | Family::AwsTerrain => {
                 vec![
                     ResolveRelease,
                     ListTiles,
@@ -380,7 +460,16 @@ impl Provider for BundledProvider {
         let Some(area) = area else {
             return Estimates::unknown(NO_AREA);
         };
+        if crate::water::product(&descriptor.id) {
+            return Estimates::unknown(
+                "Live observations and context. At most 64 pages, 25,000 features and 32 MiB per Add.",
+            );
+        }
         match self.family {
+            Family::Naip => Estimates::unknown(
+                "Compressed tile window bytes are measured only during a payer-approved Add.",
+            ),
+            Family::OpenTopography => crate::opentopography::estimates(),
             Family::Overture => {
                 // Only the pinned parts' bboxes are known offline: they
                 // bound which parts the job reads, not how much of them.
@@ -407,6 +496,11 @@ impl Provider for BundledProvider {
                     ..Estimates::unknown(OVERTURE_UNKNOWN)
                 }
             }
+            Family::Firms => Estimates {
+                requests: Estimate::known_with(1, crate::firms::RATE),
+                ..Estimates::unknown("Detection count depends on overpasses and clouds")
+            },
+            Family::WorldCover => crate::land_cover::estimate(&area.bounds),
             Family::PinnedVector => {
                 // The whole pinned file is downloaded whatever the area, so
                 // its measured size is the download; only numbers measured
@@ -430,6 +524,9 @@ impl Provider for BundledProvider {
                         "the release has {n} features; how many reach into the area is counted \
                          when the job clips the file"
                     )),
+                    (None, _) if descriptor.id == crate::natural_earth::RELIEF_ID => {
+                        Estimate::unknown("shaded relief has raster cells, not features")
+                    }
                     (None, _) => Estimate::unknown("the release's features were not counted"),
                 };
                 Estimates {
@@ -438,7 +535,11 @@ impl Provider for BundledProvider {
                     download_bytes: match bytes {
                         Some(n) => Estimate::known_with(
                             n,
-                            "the whole pinned file, measured; downloaded whatever the area",
+                            if descriptor.natural_earth.is_some() {
+                                "the full pinned file on a cache miss. A verified local copy needs no transfer"
+                            } else {
+                                "the whole pinned file, measured; downloaded whatever the area"
+                            },
                         ),
                         None => Estimate::unknown("the pinned file was not measured"),
                     },
@@ -460,13 +561,29 @@ impl Provider for BundledProvider {
                     tiles: None,
                 }
             }
+            Family::Gebco => crate::gebco::estimate(descriptor, area.bounds),
             Family::Copernicus => {
-                let (present, no_tile) = self.tile_index().tiles_for(&area.bounds);
-                let release = &descriptor.release.id;
-                let mut tiles_reason = format!("1° tiles the {release} release has in the area");
+                let Some(product) = CopernicusProduct::from_id(&descriptor.id) else {
+                    return Estimates::unknown("unrecognised Copernicus product");
+                };
+                let (present, no_tile) = self.index_for(product).tiles_for(&area.bounds);
+                let mut tiles_reason = if descriptor.release.pinned {
+                    format!(
+                        "1° tiles the {} release has in the area",
+                        descriptor.release.id
+                    )
+                } else {
+                    "1° tiles listed in the GLO-90 index".into()
+                };
+                if !present.is_empty() {
+                    tiles_reason.push_str(&format!(
+                        ", {} · DSM · EGM2008 metres",
+                        product.spacing(&present)
+                    ));
+                }
                 if !no_tile.is_empty() {
                     tiles_reason.push_str(&format!(
-                        "; no tile for {} (open ocean)",
+                        "; no tile for {} (open ocean or unpublished)",
                         cell_names(&no_tile)
                     ));
                 }
@@ -478,20 +595,20 @@ impl Provider for BundledProvider {
                     // Only the job's HEADs measure the tiles; no size is
                     // guessed here.
                     download_bytes: Estimate::unknown(
-                        "tile sizes vary with the terrain (a full mountain tile is about 40 MB); \
-                         list_tiles measures each with a HEAD, and an add over the 256 MiB \
-                         download limit stops there, before any tile is downloaded",
+                        "tile sizes vary with the terrain. Compressed blocks are measured during Add. The transfer stops at the reviewed cap",
                     ),
                     disk_bytes: Estimate::unknown(
                         "the managed copy holds each tile cropped to the area; its size is \
                          measured during the job",
                     ),
                     requests: Estimate::unknown(
-                        "one HEAD per tile, then one ranged GET per 256 KiB; sizes are measured \
-                         in list_tiles",
+                        "one HEAD per tile, then ranged GETs for the header and required native blocks",
                     ),
                     tiles: Some(Estimate::known_with(present.len() as u64, tiles_reason)),
                 }
+            }
+            Family::Swiss => {
+                Estimates::unknown("Review the chosen survey and spacing to count the tiles.")
             }
             Family::AwsTerrain => {
                 let zoom = descriptor.xyz.as_ref().map(|t| t.default_zoom);
@@ -545,22 +662,51 @@ impl Provider for BundledProvider {
         }
     }
 
-    fn tile_index(&self) -> Option<Arc<CopernicusTileIndex>> {
-        (self.family == Family::Copernicus).then(|| {
+    fn tile_index(&self, dataset_id: &str) -> Option<Arc<CopernicusTileIndex>> {
+        let product = CopernicusProduct::from_id(dataset_id)?;
+        Some(
             self.tile_index
                 .clone()
-                .unwrap_or_else(|| CopernicusTileIndex::shared().clone())
-        })
+                .unwrap_or_else(|| product.index().clone()),
+        )
     }
 
-    fn extra_blockers(&self, _descriptor: &DatasetDescriptor, area: &Area) -> Vec<Blocker> {
+    fn extra_blockers(&self, descriptor: &DatasetDescriptor, area: &Area) -> Vec<Blocker> {
+        if let Some(source) = crate::census::archive(&descriptor.id)
+            && !source.meets(&area.bounds)
+        {
+            return vec![Blocker::AreaUnsupported {
+                reason: format!(
+                    "This area is outside the indexed United States coverage. {}",
+                    source.regions()
+                ),
+            }];
+        }
         match self.family {
             Family::Copernicus => {
-                let (present, _) = self.tile_index().tiles_for(&area.bounds);
+                let Some(product) = CopernicusProduct::from_id(&descriptor.id) else {
+                    return vec![Blocker::AreaUnsupported {
+                        reason: "unrecognised Copernicus product".into(),
+                    }];
+                };
+                if !descriptor.elevation.as_ref().is_some_and(|e| {
+                    e.vertical_reference == "EGM2008"
+                        && e.vertical_unit == "metres"
+                        && e.surface == crate::Surface::Dsm
+                }) {
+                    return vec![Blocker::AreaUnsupported {
+                        reason: "Copernicus requires known EGM2008 surface heights in metres"
+                            .into(),
+                    }];
+                }
+                let (present, _) = self.index_for(product).tiles_for(&area.bounds);
                 let n = present.len() as u64;
                 if n == 0 {
                     vec![Blocker::AreaUnsupported {
-                        reason: "no GLO-30 tile covers the area (open ocean)".into(),
+                        reason: format!(
+                            "no {} tile covers the area (open ocean or unpublished)",
+                            descriptor.product.to_uppercase()
+                        ),
                     }]
                 } else if n > COPERNICUS_MAX_TILES {
                     vec![Blocker::AreaUnsupported {
@@ -573,7 +719,23 @@ impl Provider for BundledProvider {
                     Vec::new()
                 }
             }
-            Family::Overture | Family::PinnedVector | Family::AwsTerrain => Vec::new(),
+            Family::Firms => crate::firms::check_area(area)
+                .err()
+                .map(|msg| Blocker::AreaUnsupported { reason: msg.into() })
+                .into_iter()
+                .collect(),
+            Family::WorldCover => crate::land_cover::grid(&area.bounds)
+                .err()
+                .map(|why| Blocker::AreaUnsupported { reason: why.into() })
+                .into_iter()
+                .collect(),
+            Family::Gebco => crate::gebco::blockers(descriptor, area.bounds),
+            Family::Naip
+            | Family::Overture
+            | Family::PinnedVector
+            | Family::AwsTerrain
+            | Family::Swiss
+            | Family::OpenTopography => Vec::new(),
         }
     }
 }

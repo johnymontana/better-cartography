@@ -602,7 +602,13 @@ impl Checkpoint {
         usage.requests += 1;
         usage.reserved_body_bytes += bytes;
         // Charge the maximum before sending, even if the process exits.
-        self.save()
+        self.save().inspect_err(|_| {
+            // Dispatch requires a successful save. Drop may have room to
+            // persist the pause after staging is removed.
+            let usage = &mut self.ledger.attempt.usage;
+            usage.requests -= 1;
+            usage.reserved_body_bytes -= bytes;
+        })
     }
 
     pub(super) fn response(
@@ -612,7 +618,7 @@ impl Checkpoint {
         body: u64,
         metadata: u64,
         sent: u64,
-        retry: Option<u64>,
+        retry_after_unix: Option<u64>,
     ) -> io::Result<()> {
         let usage = &mut self.ledger.attempt.usage;
         if body > reserved || reserved > usage.reserved_body_bytes {
@@ -627,7 +633,7 @@ impl Checkpoint {
             .saturating_add(sent);
         usage.peak_buffer_bytes = usage.peak_buffer_bytes.max(body);
         self.sample_memory();
-        self.ledger.attempt.retry_after_unix = retry.map(|delay| now().saturating_add(delay));
+        self.ledger.attempt.retry_after_unix = retry_after_unix;
         if let Some(until) = self.ledger.attempt.retry_after_unix {
             self.ledger.attempt.retry_after_unix = Some(self.extend_throttle(host, until)?);
         }
@@ -840,6 +846,36 @@ mod tests {
     }
 
     #[test]
+    fn catalog_replay_refuses_overflow_and_a_checkpoint_evicted_after_review() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let first = id();
+        let mut transfer = request(root, None).start(first.clone()).unwrap();
+        let key = transfer
+            .bind("https://example.test/a", "\"v1\"", 16)
+            .unwrap();
+        transfer.store(&key, 0, b"abcdefgh").unwrap();
+        // The first block already occupies both staging and checkpoint space.
+        // Neither rejected overflow may charge or erase those bytes.
+        let before = transfer.ledger.attempt.usage.clone();
+        assert_eq!(before.staged_bytes, 8);
+        assert_eq!(before.checkpoint_bytes, 8);
+        assert!(transfer.staged(u64::MAX).is_err());
+        assert_eq!(transfer.ledger.attempt.usage, before);
+        assert!(transfer.store(&key, u64::MAX, b"abcdefgh").is_err());
+        assert_eq!(transfer.ledger.attempt.usage, before);
+        let saved = Ledger::inspect(root, &digest("plan")).unwrap().unwrap();
+        assert_eq!(saved.attempt.usage, before);
+        drop(transfer);
+
+        let reviewed = request(root, Some(&first)).preflight().unwrap();
+        let directory = root.join(digest("plan"));
+        fs::rename(&directory, root.join("evicted")).unwrap();
+        assert!(reviewed.start(id()).is_err());
+        assert!(!directory.exists(), "no silent fallback to a fresh Add");
+    }
+
+    #[test]
     fn only_locked_matching_attempts_reuse_verified_bytes() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
@@ -1025,6 +1061,39 @@ mod tests {
     }
 
     #[test]
+    fn catalog_replay_failed_reservation_save_does_not_charge_an_unsent_request() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let first = id();
+        let mut transfer = request(root, None).start(first.clone()).unwrap();
+        let key = transfer.bind("a", "v1", 24).unwrap();
+        transfer.begin_request("a", 8).unwrap();
+        transfer.response("a", 8, 8, 4, 12, None).unwrap();
+        transfer.store(&key, 0, b"abcdefgh").unwrap();
+        transfer.begin_request("a", 8).unwrap(); // Dispatched, no response.
+
+        // Fail just the next atomic replacement, then let Drop save the pause.
+        let status = transfer.dir.join("status.json");
+        let saved = transfer.dir.join("saved.json");
+        fs::rename(&status, &saved).unwrap();
+        fs::create_dir(&status).unwrap();
+        assert!(transfer.begin_request("a", 8).is_err());
+        fs::remove_dir(&status).unwrap();
+        fs::rename(saved, status).unwrap();
+        drop(transfer);
+
+        let mut resumed = request(root, Some(&first)).start(id()).unwrap();
+        let usage = &resumed.ledger.attempt.usage;
+        assert_eq!(usage.requests, 2);
+        assert_eq!(usage.reserved_body_bytes, 16);
+        assert_eq!(usage.observed_body_bytes, 8);
+        assert_eq!(resumed.reuse(&key, 0, 8).unwrap().unwrap(), b"abcdefgh");
+        resumed.begin_request("a", 8).unwrap();
+        resumed.begin_request("a", 8).unwrap();
+        assert!(resumed.begin_request("a", 1).is_err());
+    }
+
+    #[test]
     fn interrupted_reservation_and_per_host_backoff_survive_restart() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
@@ -1032,7 +1101,9 @@ mod tests {
         assert!(require_space(root, u64::MAX).is_err());
         assert!(transfer.begin_request("one", 9).is_err());
         transfer.begin_request("one", 8).unwrap();
-        transfer.response("one", 8, 2, 21, 14, Some(3600)).unwrap();
+        transfer
+            .response("one", 8, 2, 21, 14, Some(now() + 3600))
+            .unwrap();
         assert_eq!(transfer.ledger.attempt.usage.observed_body_bytes, 2);
         let mut restart = request(root, None);
         restart.review = Some(Review::Restart(transfer.ledger.attempt.job_id.clone()));
@@ -1065,8 +1136,10 @@ mod tests {
         // Both requests were in flight before either 429 arrived.
         first.begin_request("one", 8).unwrap();
         second.begin_request("one", 8).unwrap();
-        first.response("one", 8, 0, 0, 0, Some(3600)).unwrap();
-        second.response("one", 8, 0, 0, 0, Some(0)).unwrap();
+        first
+            .response("one", 8, 0, 0, 0, Some(now() + 3600))
+            .unwrap();
+        second.response("one", 8, 0, 0, 0, Some(now())).unwrap();
         let mut third = start("third");
         assert!(third.begin_request("one", 8).is_err());
         assert_eq!(third.ledger.attempt.usage.requests, 0);

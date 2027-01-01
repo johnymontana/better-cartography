@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use crate::{InvokeRequest, PdfxRequest, Session, SessionError};
 
 mod artwork;
+mod required_names;
 mod terrain;
 
 /// Shared by preflight and the publication check. Hidden or transparent

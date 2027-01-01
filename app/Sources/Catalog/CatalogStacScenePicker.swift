@@ -5,18 +5,41 @@ import SwiftUI
 /// The scenes of a STAC imagery dataset (#347), in the detail view's
 /// grouped style (boards 04 and 14): nothing is sent until Find Scenes… is
 /// clicked; then one row per scene (date, cloud cover, coverage of the
-/// area, CRS, a thumbnail when the item has one) with a check to add it to
+/// area, CRS and band assignments) with a check to add it to
 /// the mosaic, in the order checked. The plan inspector's Imagery section
 /// shows what was chosen; the engine plans and composites.
 @MainActor
 struct CatalogStacScenePicker: View {
     @Bindable var model: CatalogSearchModel
+    @State private var approval: CatalogSceneRead?
+    @State private var shown = 12
 
     var body: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 10) {
+                if model.selectedDatasetId == CatalogStac.sentinelC1ID || model.selectedDatasetId == CatalogStac.landsatID {
+                    TextField("Date interval in UTC", text: Binding(
+                        get: { model.imagery.datetime ?? "" }, set: { model.setSceneDates($0) }))
+                    Text("Example 2026-07-01T00:00:00Z/2026-07-31T23:59:59Z").font(.caption).foregroundStyle(.secondary)
+                    if model.selectedDatasetId == CatalogStac.landsatID {
+                        Text("Find Scenes sends dates and bounds to earth-search.aws.element84.com. It reads public metadata only.")
+                            .font(.caption)
+                        Label("AWS Requester Pays", systemImage: "creditcard")
+                            .font(.callout.weight(.medium))
+                        Text("Choose Landsat 8 or 9 scenes, then review your payer before Add. AWS bills requests and transfer from usgs-landsat.s3.us-west-2.amazonaws.com. No previews are downloaded.")
+                            .font(.caption).fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text("Find Scenes sends the bounds and dates to earth-search.aws.element84.com. Masks and bands need separate approval.").font(.caption)
+                    }
+                } else if let source = model.descriptor {
+                    let provider = source.service?.serviceUrl.map { StudioEndpoint($0, route: .service).provider } ?? source.providerName
+                    Label("Find Scenes sends the search area and filters to \(provider) using the STAC API.", systemImage: "network")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 HStack {
                     Button {
+                        shown = 12
                         model.findScenes()
                     } label: {
                         Label(model.sceneSearch == nil ? "Find Scenes…" : "Search Again", systemImage: "magnifyingglass")
@@ -32,12 +55,6 @@ struct CatalogStacScenePicker: View {
                         Button("Clear") { model.setScenes([]) }.controlSize(.small)
                     }
                 }
-                if let source = model.descriptor {
-                    Label("Find Scenes sends the search area and filters to \(source.providerName) using the STAC API.",
-                          systemImage: "network")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
                 if let message = model.sceneNotice {
                     Label(message, systemImage: "viewfinder").font(.callout)
                 }
@@ -47,15 +64,40 @@ struct CatalogStacScenePicker: View {
                 }
                 if let search = model.sceneSearch {
                     Text(CatalogStac.searchSummary(search)).font(.caption).foregroundStyle(.secondary)
-                    ForEach(search.candidates) { candidate in
+                    if search.datasetId == CatalogStac.sentinelC1ID {
+                        CatalogSceneOverview(search: search, area: model.plan?.area.bounds)
+                        if let read = model.sceneRead {
+                            HStack {
+                                ProgressView().controlSize(.small)
+                                Text(read.purpose == .mask ? "Checking local coverage…" : "Reading RGB bands…")
+                                Button("Stop") { model.stopPixelRead() }
+                            }
+                        }
+                    }
+                    ForEach(search.candidates.prefix(shown)) { candidate in
                         CatalogSceneRow(candidate: candidate,
                                         position: model.imagery.scenes.firstIndex(of: candidate.itemId),
                                         toggle: { model.toggleScene(candidate.itemId) })
+                        if let id = search.searchId, search.datasetId == CatalogStac.sentinelC1ID, candidate.problem == nil {
+                            CatalogSceneActions(candidate: candidate, preview: model.scenePreviews[candidate.itemId],
+                                                request: { purpose in
+                                approval = CatalogSceneRead(searchId: id, itemId: candidate.itemId,
+                                                            purpose: purpose, area: model.areaKind)
+                            }, use: {
+                                model.setStretch(.fixed(min: 0, max: 0.3))
+                                model.setScenes([candidate.itemId])
+                            })
+                            .disabled(model.sceneRead != nil || model.isSearchingScenes)
+                        }
                     }
-                } else {
-                    Text(model.plan?.blockers.contains(.scenesNotChosen) == true
-                         ? "Find scenes and choose at least one before adding this product."
-                         : "Inspect scene coverage and band assignments before adding.")
+                    if shown < search.candidates.count {
+                        Button("Show More Scenes") { shown += 12 }
+                    }
+                } else if model.plan?.blockers.contains(.scenesNotChosen) == true {
+                    Text("Use Find Scenes to review this area and choose at least one scene before Add to Map.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                } else if model.plan != nil {
+                    Text("Inspect scene coverage and band assignments before adding.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -63,18 +105,24 @@ struct CatalogStacScenePicker: View {
         } label: {
             Label("Scenes", systemImage: "photo.on.rectangle.angled")
         }
+        .onDisappear { model.stopPixelRead() }
+        .alert(item: $approval) { read in
+            let subject = read.purpose == .mask ? "20 m classification mask" : "10 m red, green and blue bands"
+            return Alert(title: Text("Read the \(subject)?"),
+                         message: Text(verbatim: "\(read.itemId)\nRange requests to e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com can reveal the area. Limit 64 MiB and 128 requests. No layer will be added."),
+                         primaryButton: .default(Text("Read")) { model.readScene(read) },
+                         secondaryButton: .cancel())
+        }
     }
 }
 
-/// One scene: a check (with its place in the mosaic), the facts and the
-/// thumbnail.
+/// One scene, its place in the mosaic, the facts and the band assignments.
 @MainActor
 struct CatalogSceneRow: View {
     let candidate: CatalogSceneCandidate
     /// Its index in the chosen scenes, when chosen.
     let position: Int?
     let toggle: () -> Void
-    @State private var requestedPreview: String?
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -94,6 +142,11 @@ struct CatalogSceneRow: View {
                     Text("\(asset.role.capitalized) · \(asset.key)")
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
+                if let status = candidate.landsat {
+                    Text("\(status.platform) · \(status.level) · processed \(String(status.processed.prefix(10)))")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text(status.productId).font(.caption.monospaced()).textSelection(.enabled)
+                }
                 if let problem = candidate.problem {
                     Text(problem).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 }
@@ -103,31 +156,17 @@ struct CatalogSceneRow: View {
         .accessibilityLabel(Self.accessibilityText(candidate, position: position))
     }
 
-    /// Browsing or restoring results never fetches thumbnail imagery.
-    @ViewBuilder private var thumbnail: some View {
-        if let href = candidate.thumbnail, let url = URL(string: href),
-           url.scheme == "https", let host = url.host, url.query == nil,
-           url.user == nil, url.password == nil, url.fragment == nil {
-            if requestedPreview == href {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image): image.resizable().scaledToFill()
-                    case .failure: Image(systemName: "exclamationmark.triangle")
-                    default: ProgressView().controlSize(.small)
-                    }
-                }.frame(width: 44, height: 44).clipShape(.rect(cornerRadius: 4))
-            } else {
-                Button { requestedPreview = href } label: {
-                    Label("Load preview from \(host)", systemImage: "photo")
-                        .font(.caption).fixedSize(horizontal: false, vertical: true)
-                }.buttonStyle(.link).frame(maxWidth: 118)
-            }
-        }
+    /// Never load an asset when a result scrolls into view.
+    private var thumbnail: some View {
+        Image(systemName: "photo").frame(width: 30, height: 30).foregroundStyle(.tertiary)
     }
 
     static func accessibilityText(_ c: CatalogSceneCandidate, position: Int?) -> String {
         var text = "Scene \(c.itemId), \(c.summary)"
         if let position { text += ", chosen, mosaic position \(position + 1)" }
+        if let status = c.landsat {
+            text += ", \(status.platform), product \(status.productId), processed \(String(status.processed.prefix(10)))"
+        }
         if let problem = c.problem { text += ", cannot be used: \(problem)" }
         return text
     }
@@ -152,20 +191,23 @@ struct CatalogImagerySection: View {
                 }
                 .labelsHidden().fixedSize()
             }
-            LabeledContent("Scenes", value: model.imagery.scenes.isEmpty && model.plan?.blockers.contains(.scenesNotChosen) == true
-                           ? "Choose scenes in Details" : Self.scenesText(model.imagery))
+            LabeledContent("Scenes", value: Self.scenesText(model.imagery, plan: model.plan))
             Picker("Stretch", selection: Binding(get: { Self.stretchKind(model.imagery.stretch) },
                                                  set: { model.setStretch(Self.stretch($0)) })) {
                 Text("Percentile 2–98").tag("percentile")
                 Text("Fixed 0–0.3 reflectance").tag("fixed")
             }
-            Text("A composite of several scenes is not one observation; the first valid sample in the order above wins. No cloud masking; values are the scenes' declared scale and offset.")
+            Text(model.selectedDatasetId == CatalogStac.landsatID
+                 ? "First valid pixel wins. Each band uses its own scale and offset. QA_PIXEL excludes fill, clouds, cirrus, shadow and snow."
+                 : "The first valid sample in the chosen order wins. The composite keeps each scene’s scale and offset and applies no cloud mask.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
 
-    static func scenesText(_ r: CatalogImageryRequest) -> String {
+    static func scenesText(_ r: CatalogImageryRequest, plan: CatalogAcquisitionPlan?) -> String {
         if r.scenes.isEmpty {
+            guard let plan else { return "None chosen" }
+            if plan.blockers.contains(.scenesNotChosen) { return "Choose in Find Scenes" }
             let n = r.maxScenes ?? 1
             return "Searched when added · \(n) scene\(n == 1 ? "" : "s")"
         }
@@ -181,8 +223,7 @@ struct CatalogImagerySection: View {
     }
 }
 
-/// Why a catalog dataset cannot be added in this build (#835: Earth Search
-/// Landsat's requester-pays bands), in the detail view's grouped style;
+/// Why a catalog dataset cannot be added in this build. The notice is
 /// shown in place of Find Scenes…, so nothing is offered that would send a
 /// request for scenes the build cannot read.
 @MainActor
