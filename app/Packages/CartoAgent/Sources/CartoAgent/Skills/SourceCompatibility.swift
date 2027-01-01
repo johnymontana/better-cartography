@@ -39,6 +39,7 @@ enum SourceCompatibility {
         let fields: Set<String>
         let release: String?
         let dataset: String?
+        let delivered: Bounds?
 
         init(title: String, schema: JSONValue, snapshot: JSONValue?, descriptor: JSONValue?) {
             let columns = schema["columns"]?.arrayValue ?? []
@@ -49,6 +50,7 @@ enum SourceCompatibility {
             let retrieval = snapshot?["retrieved_on"]?.stringValue
             let requested = Bounds(snapshot?["requested_area"]?["bounds"])
             let delivered = Bounds(snapshot?["delivered_area"])
+            self.delivered = delivered
             let completion = snapshot?["completeness"]?["kind"]?.stringValue ?? "unknown"
             let geometry = schema["geometry_type"]?.stringValue ?? "unknown geometry"
             let crs = schema["crs"]?.stringValue ?? "unknown CRS"
@@ -91,6 +93,20 @@ enum SourceCompatibility {
             report = (lines + risks).joined(separator: "\n")
             blockers = risks
         }
+    }
+
+    /// Overlapping envelopes cannot prove compatibility, but disjoint ones
+    /// rule out coverage of a shared area even after a reader confirms it.
+    static func conflicts(_ a: Evidence, _ b: Evidence) -> [String] {
+        var risks: [String] = []
+        if a.dataset != nil && a.dataset == b.dataset && a.release != b.release {
+            risks.append("Different releases of one dataset. Check boundary changes and definitions.")
+        }
+        if let x = a.delivered, let y = b.delivered,
+           x.e <= y.w || y.e <= x.w || x.n <= y.s || y.n <= x.s {
+            risks.append("Delivered bounds do not overlap. Verify both sources cover the same area before comparing.")
+        }
+        return risks
     }
 
     struct Plan: Sendable {
@@ -177,10 +193,10 @@ enum SourceCompatibility {
         var parts = ["Source review · revision \(session.revision) · \(clean(SkillDiscovery.intent(goal)))",
                      a.report, b.report,
                      "Shared fields · \(common.isEmpty ? "none" : common.joined(separator: ", ")). Matching names or bounding boxes cannot establish common geography."]
-        let conflict = a.dataset != nil && a.dataset == b.dataset && a.release != b.release
-        if conflict { parts.append("Different releases of one dataset. Check boundary changes and definitions.") }
+        let risks = conflicts(a, b)
+        parts.append(contentsOf: risks)
         let report = parts.joined(separator: "\n")
-        let plan = Plan(selection: selected, report: report, issues: conflict || !a.blockers.isEmpty || !b.blockers.isEmpty)
+        let plan = Plan(selection: selected, report: report, issues: !risks.isEmpty || !a.blockers.isEmpty || !b.blockers.isEmpty)
         let question = PendingQuestion(question: report + "\nEnter both documented observation years in this order (e.g. 2019 / 2019). A release or retrieval date alone is insufficient.",
                                        options: [split, unknown, cancel])
         return .ask(.init(revision: session.revision, question: question, compatibility: plan))

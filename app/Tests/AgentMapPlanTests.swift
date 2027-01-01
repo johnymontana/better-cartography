@@ -205,6 +205,11 @@ struct AgentMapPlanTests {
         try await settle(chat)
         chat.confirmMapForm(choice, for: source, document: document)
         #expect(chat.mapBrief?.plan?.steps.last?.skill?.id == "thematic-fill")
+        let confirmed = try #require(chat.mapBrief)
+        let revision = document.state.revision
+        #expect(confirmed.nextStep(at: revision, selection: [layer]) == "Review Choropleth")
+        #expect(confirmed.nextStep(at: revision, selection: ["another"]).contains("Selection changed"))
+        #expect(confirmed.nextStep(at: revision, selection: []).contains("Selection changed"))
         chat.closeBrief()
         #expect(chat.mapBrief == nil)
         #expect(try document.engine.projectJson() == snapshot)
