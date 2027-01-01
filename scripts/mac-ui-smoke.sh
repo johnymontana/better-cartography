@@ -263,7 +263,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "catalog-hydrosheds", "catalog-hydro-compare", "catalog-hydro-add",
              "iceland-advice", "compose-page", "compose-layout",
              "projection-skill", "projection-paraphrase", "direct-hide-lakes", "river-style", "map-color", "color-accessibility",
-             "map-comparison", "comparison-current", "comparison-shared",
+             "map-comparison", "comparison-approval", "comparison-current", "comparison-shared",
              "relief-before", "relief-before-metal", "join-inspection",
              "join-review", "district-preview", "district-binding",
              "legend-review", "legend-restore", "legend-proof",
