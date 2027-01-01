@@ -224,6 +224,13 @@ jobs:
         env:
           CARTO_REQUIRE_HTTPFS: "1"
         run: cargo test --workspace
+      - name: Linked extension and offline HTTP tests (iOS engine on the Mac)
+        working-directory: engine
+        env:
+          CARTO_NO_HTTP_TRANSPORT: "1"
+        run: >-
+          cargo test -p carto-data --features linked-duckdb-extensions --lib --
+          a_build_without_a_transport a_bundle_for_linked linked_extensions_are_checked
       # PLAN §4.7's label budget for its placement step: the bench asserts that 5 000
       # candidates place in under 100 ms, then criterion runs each benchmark once
       # (`--test`). Builds only carto-labels and its pure-Rust dependencies, optimized.

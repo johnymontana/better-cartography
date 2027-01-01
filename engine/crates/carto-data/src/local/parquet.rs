@@ -339,7 +339,8 @@ impl ParquetColumn {
             db.run(|c| c.query_row(&format!("SELECT count(*) FROM {from}"), [], |r| r.get(0)))?
         };
         check(stop)?;
-        db.execute_batch("LOAD parquet; SET SESSION enable_geoparquet_conversion=false;")?;
+        db.load_import_extension("parquet")?;
+        db.execute_batch("SET SESSION enable_geoparquet_conversion=false;")?;
         let status = db.local_project(table, choice, &cols, &from, &geometry);
         let reset = db.execute_batch("RESET SESSION enable_geoparquet_conversion;");
         status?;

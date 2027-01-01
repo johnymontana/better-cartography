@@ -149,7 +149,7 @@ fn query_input_class(message: &str) -> bool {
 fn config() -> Result<duckdb::Config, DataError> {
     let config = match crate::runtime::resources() {
         Some(resources) => resources.config()?,
-        None => duckdb::Config::default(),
+        None => crate::runtime::unbundled_config()?,
     };
     Ok(config.with("storage_compatibility_version", STORAGE_VERSION)?)
 }
@@ -234,7 +234,7 @@ pub struct ImportSummary {
 impl Database {
     pub fn open_in_memory() -> Result<Self, DataError> {
         let conn = Connection::open_in_memory_with_flags(config()?)?;
-        if crate::runtime::resources().is_none() {
+        if crate::runtime::installs_extensions() {
             conn.execute_batch("INSTALL spatial;")
                 .map_err(spatial_error)?;
         }
@@ -243,7 +243,7 @@ impl Database {
 
     pub fn open(path: &Path) -> Result<Self, DataError> {
         let conn = Connection::open_with_flags(path, config()?)?;
-        if crate::runtime::resources().is_none() {
+        if crate::runtime::installs_extensions() {
             conn.execute_batch("INSTALL spatial;")
                 .map_err(spatial_error)?;
         }
@@ -309,9 +309,13 @@ impl Database {
     }
     fn initialize_connection(conn: &Connection) -> Result<(), DataError> {
         // Packaged apps load the signed extension by absolute bundle path;
-        // development retains DuckDB's normal per-user installation cache.
+        // development retains DuckDB's normal per-user installation cache. A
+        // build with the extension linked into DuckDB (iOS) loads nothing: it
+        // checks that DuckDB loaded spatial when the database was created.
         if let Some(resources) = crate::runtime::resources() {
             resources.load_spatial(conn)?;
+        } else if crate::runtime::extensions_linked() {
+            crate::runtime::require_linked_extension(conn, "spatial")?;
         } else {
             conn.execute_batch("LOAD spatial;").map_err(spatial_error)?;
         }
@@ -340,6 +344,15 @@ impl Database {
     /// after a failed statement (see [`Database`]).
     pub fn conn(&self) -> &Connection {
         &self.conn
+    }
+
+    /// File importers can only use extensions already present on iOS.
+    pub(crate) fn load_import_extension(&self, name: &'static str) -> Result<(), DataError> {
+        if crate::runtime::extensions_linked() {
+            crate::runtime::require_linked_extension(&self.conn, name)
+        } else {
+            self.execute_batch(&format!("LOAD {name};"))
+        }
     }
 
     /// Run `f` on the connection and [recover](Self::recover) if it fails.
@@ -1776,7 +1789,8 @@ static PARSER: OnceLock<Result<Mutex<Connection>, String>> = OnceLock::new();
 /// opened on first use.
 fn parser_connection() -> Result<Connection, DataError> {
     let parser = PARSER.get_or_init(|| {
-        duckdb::Config::default()
+        crate::runtime::unbundled_config()
+            .map_err(|e| e.to_string())?
             .threads(1)
             .and_then(|c| c.enable_external_access(false))
             .and_then(Connection::open_in_memory_with_flags)
@@ -1788,7 +1802,12 @@ fn parser_connection() -> Result<Connection, DataError> {
     };
     let parser = parser.as_ref().map_err(|e| not_started(e))?;
     let conn = parser.lock().unwrap_or_else(PoisonError::into_inner);
-    conn.try_clone().map_err(|e| not_started(&e))
+    let parser = conn.try_clone().map_err(|e| not_started(&e))?;
+    drop(conn);
+    if crate::runtime::extensions_linked() {
+        crate::runtime::require_linked_extension(&parser, "spatial")?;
+    }
+    Ok(parser)
 }
 
 /// Check, with DuckDB's own parser on `parser` (a connection to the
@@ -2236,12 +2255,16 @@ impl StatementCounter {
             if ffi::duckdb_create_config(&mut config) != ffi::DuckDBSuccess {
                 return Err("could not configure a database".into());
             }
-            let configured = [(c"threads", c"1"), (c"enable_external_access", c"false")]
-                .into_iter()
-                .all(|(name, value)| {
-                    ffi::duckdb_set_config(config, name.as_ptr(), value.as_ptr())
-                        == ffi::DuckDBSuccess
-                });
+            let mut settings = vec![(c"threads", c"1"), (c"enable_external_access", c"false")];
+            if crate::runtime::extensions_linked() {
+                settings.extend([
+                    (c"autoinstall_known_extensions", c"false"),
+                    (c"autoload_known_extensions", c"false"),
+                ]);
+            }
+            let configured = settings.into_iter().all(|(name, value)| {
+                ffi::duckdb_set_config(config, name.as_ptr(), value.as_ptr()) == ffi::DuckDBSuccess
+            });
             let mut error = null_mut();
             let opened = configured
                 && ffi::duckdb_open_ext(c":memory:".as_ptr(), &mut counter.db, config, &mut error)
@@ -2258,6 +2281,13 @@ impl StatementCounter {
                 };
                 ffi::duckdb_free(error.cast());
                 return Err(message);
+            }
+            if crate::runtime::extensions_linked() {
+                // This temporary connection borrows the live database. The
+                // counter still owns it and closes it in Drop.
+                let probe = Connection::open_from_raw(counter.db).map_err(|e| e.to_string())?;
+                crate::runtime::require_linked_extension(&probe, "spatial")
+                    .map_err(|e| e.to_string())?;
             }
             if ffi::duckdb_connect(counter.db, &mut counter.conn) != ffi::DuckDBSuccess {
                 return Err("could not connect to its database".into());
@@ -2944,6 +2974,14 @@ mod tests {
             ("COPY (SELECT 1) TO '/tmp/x.csv'", NOT_A_SELECT),
             ("COPY squares FROM '/etc/passwd'", NOT_A_SELECT),
             ("ATTACH '/tmp/x.duckdb' AS x", NOT_A_SELECT),
+            (
+                "ATTACH '/tmp/x.duckdb' AS x (ENCRYPTION_KEY '0123456789abcdef')",
+                NOT_A_SELECT,
+            ),
+            (
+                "PRAGMA add_parquet_key('test', '0123456789abcdef')",
+                NOT_A_SELECT,
+            ),
             ("SET enable_external_access = true", NOT_A_SELECT),
             ("PRAGMA enable_profiling", NOT_A_SELECT),
             ("UPDATE squares SET name = 'x'", NOT_A_SELECT),
@@ -2996,6 +3034,14 @@ mod tests {
             ("LOAD httpfs", "load"),
             ("COPY (SELECT 1) TO '/tmp/p322.csv'", "copy to"),
             ("ATTACH '/tmp/p322.duckdb' AS x", "attach"),
+            (
+                "ATTACH '/tmp/p322.duckdb' AS x (ENCRYPTION_KEY '0123456789abcdef')",
+                "encrypted attach",
+            ),
+            (
+                "PRAGMA add_parquet_key('test', '0123456789abcdef')",
+                "parquet key",
+            ),
             ("SET enable_external_access = true", "set"),
             ("SELECT 1; DROP TABLE squares", "multiple"),
             ("UPDATE squares SET name = 'x'", "update"),

@@ -632,7 +632,9 @@ impl PackageContents {
     }
 }
 pub(crate) fn exchange(candidate: &Path, destination: &Path) -> Result<(), SessionError> {
-    #[cfg(target_os = "macos")]
+    // Darwin's atomic swap exists on every Apple platform (macOS 10.12,
+    // iOS 10.0), so an iOS host replaces an existing package the same way.
+    #[cfg(target_vendor = "apple")]
     {
         use std::os::unix::ffi::OsStrExt;
         let a = std::ffi::CString::new(candidate.as_os_str().as_bytes())
@@ -654,7 +656,7 @@ pub(crate) fn exchange(candidate: &Path, destination: &Path) -> Result<(), Sessi
         }
         Ok(())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(target_vendor = "apple"))]
     {
         let _ = (candidate, destination);
         Err(fail(

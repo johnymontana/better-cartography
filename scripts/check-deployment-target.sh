@@ -1,31 +1,33 @@
 #!/usr/bin/env bash
-# The minimum macOS (ADR 0006) is written in five places that must agree (#175): the app,
-# the engine, the engine's and the agent's Swift packages and the static vcpkg dependencies. Print each and
-# fail when one is missing or they differ. CI's Engine job and `make test` run it.
+# ADR 0006 and ADR 0019 require one deployment floor across macOS and iOS.
+# A missing or ambiguous setting is as much an error as a different version.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
-# file|sed expression printing the version from the line that holds it
+# file|sed expression printing the version|optional label
+# Accept the Mac-only Swift manifests and a matching iOS floor in the same list.
+swift_platforms='s/^[[:space:]]*platforms:[[:space:]]*\[\.macOS("\([0-9.]*\)")\(,[[:space:]]*\.iOS("\1")\)\{0,1\}\].*/\1/p'
 CHECKS=(
   'app/project.yml|s/^[[:space:]]*MACOSX_DEPLOYMENT_TARGET:[[:space:]]*"\([0-9.]*\)".*/\1/p'
-  'engine/.cargo/config.toml|s/^[[:space:]]*MACOSX_DEPLOYMENT_TARGET[[:space:]]*=[[:space:]]*"\([0-9.]*\)".*/\1/p'
-  'app/Packages/CartoEngine/Package.swift|s/.*platforms:[[:space:]]*\[\.macOS("\([0-9.]*\)")\].*/\1/p'
-  'app/Packages/CartoAgent/Package.swift|s/.*platforms:[[:space:]]*\[\.macOS("\([0-9.]*\)")\].*/\1/p'
+  'engine/.cargo/config.toml|s/^[[:space:]]*MACOSX_DEPLOYMENT_TARGET[[:space:]]*=[[:space:]]*"\([0-9.]*\)".*/\1/p|macOS'
+  'engine/.cargo/config.toml|s/^[[:space:]]*IPHONEOS_DEPLOYMENT_TARGET[[:space:]]*=[[:space:]]*"\([0-9.]*\)".*/\1/p|iOS'
+  "app/Packages/CartoEngine/Package.swift|$swift_platforms"
+  "app/Packages/CartoAgent/Package.swift|$swift_platforms"
   'deps/triplets/arm64-osx-release.cmake|s/^[[:space:]]*set(VCPKG_OSX_DEPLOYMENT_TARGET[[:space:]]*"\([0-9.]*\)").*/\1/p'
 )
 
 status=0
 first=""
 for check in "${CHECKS[@]}"; do
-  file="${check%%|*}"
-  expr="${check#*|}"
+  IFS='|' read -r file expr label <<< "$check"
+  description="$file${label:+ ($label)}"
   found="$(sed -n "$expr" "$ROOT/$file")"
   if [[ -z "$found" || "$found" == *$'\n'* ]]; then
-    echo "error: $file: expected exactly one deployment target, found '${found//$'\n'/, }'" >&2
+    echo "error: $description: expected exactly one deployment target, found '${found//$'\n'/, }'" >&2
     status=1
     continue
   fi
-  printf '%-42s %s\n' "$file" "$found"
+  printf '%-42s %s\n' "$description" "$found"
   if [[ -z "$first" ]]; then
     first="$found"
   elif [[ "$found" != "$first" ]]; then
@@ -34,6 +36,6 @@ for check in "${CHECKS[@]}"; do
 done
 
 if [[ $status -ne 0 ]]; then
-  echo "error: the macOS deployment targets above must all be equal (AGENTS.md, Known constraints)" >&2
+  echo "error: the macOS and iOS deployment targets above must all be equal (AGENTS.md, Known constraints)" >&2
 fi
 exit $status
