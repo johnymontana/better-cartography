@@ -637,8 +637,9 @@ The owner authorized this work alongside the existing sequence on 2026-12-28, pa
 ([index #1229](https://github.com/johnymontana/better-cartography/issues/1229)) is selected for
 implementation in full. It runs in parallel with M5.2, Studio UI and the drain of approved
 Catalog v2 pull requests (M8, [milestone 16](https://github.com/johnymontana/better-cartography/milestone/16)),
-which gates nothing. #1267 stays open as the owner's gate. The order above is unchanged for the
-other milestones. AGENTS.md records the order inside milestone 21.
+which gates no milestone. #1267 stays open as the owner's gate, and implementation proceeds
+while it is open. The order above is unchanged for the other milestones. AGENTS.md records the
+order inside milestone 21.
 
 **M5.2 implementation may begin now while M5 human verification is pending.**
 Keep the [M5 checks](docs/m5-status.md#what-remains) and acceptance issues open until

@@ -66,16 +66,18 @@ other milestones is unchanged.
   PNG/SVG/PDF export), then physical relief (#1335, #1336, #1339), then survey,
   photogrammetry, web, recovery and qualification. Slices land as one pull request per
   issue, tested and merged in order as local CI trains. #1267 stays open as the owner's
-  gate. Issues labelled `needs-human` stay the owner's.
+  gate: it is not marked satisfied, and implementation proceeds while it is open. Issues
+  labelled `needs-human` stay the owner's.
 - M5.2 (milestone 19) continues as described above.
 - Studio UI (milestone 20) is active again. See *Product design and UX references*.
 - Catalog v2 (M8, [milestone 16](https://github.com/johnymontana/better-cartography/milestone/16)):
-  its approved pull requests are being drained through local CI trains. It runs beside the
-  other work and gates nothing.
+  its approved pull requests are being drained through local CI trains. The drain runs
+  beside the other work and gates no milestone.
 
 One orchestrating session owns these four streams as of 2026-12-31. Earlier agent threads
-for them are retired. A resumed thread first reads the handover note on its stream's index
-issue (#1229, #1091 or #1218).
+for them are retired. A thread that resumes does not continue on its earlier instructions;
+it first reads the comment headed "Owner decision recorded 2026-12-31" on its stream's
+index issue (#1229, #1091 or #1218; the Catalog v2 drain has no index issue).
 
 M5 remains open for the offline package check (#913) and independent PDF/X-4 validation
 (#914). Technical qualification (#390) and then customer and print-shop acceptance (#391)
@@ -269,8 +271,9 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   them (`ls -ld .claude/worktrees .claude/cache`). They can be ordinary folders or symlinks
   to `/Volumes/Samsung2T/better-cartography/{worktrees,cache}` on an external drive (the
   setup of 2026-10-30, which also needs both listed under `permissions.additionalDirectories`
-  in `.claude/settings.local.json` so agents can write there). On this Mac, as of 2026-12-31,
-  they are ordinary folders on the internal disk and `/Volumes/Samsung2T` is not mounted.
+  in `.claude/settings.local.json` so agents can write there). On the owner's development
+  Mac, as of 2026-12-31, they are ordinary folders on the internal disk and
+  `/Volumes/Samsung2T` is not mounted.
   Check free space where the worktree lives (`df -h .` from it), not
   `df -h /`. Documentation-only work
   needs no build-cache seed. When builds are required, seed its build caches:
@@ -301,8 +304,8 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   merge gate described above. `scripts/merge-queue.sh` (#732) runs on a timer and merges
   oldest first. It holds newer slices (`issue-*` branches) while the oldest approved
   slice's CI is pending or it is being repaired (`scripts/roadmap/README.md`). As of
-  2026-12-31 the owner runs that timer outside this Mac: an approved pull request with a
-  green hosted gate can merge without further action. The queue
+  2026-12-31 the owner runs that timer outside the development Mac: an approved pull
+  request with a green hosted gate can merge without further action. The queue
   marks a failed gate `ci-failed` with the reason. Follow the retry policy above, then fix
   any persistent failure, push and remove the label. CI tests each pull request against
   main as it was when the run started. The run on main after the merge catches what two
