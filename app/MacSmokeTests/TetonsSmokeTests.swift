@@ -62,7 +62,11 @@ final class TetonsSmokeTests: XCTestCase {
 
     @MainActor
     func testWorkflowColorKeys() async throws {
-        try await exercise("Color keys") { try await $0.colorKeys() }
+        try await exercise("Color keys") {
+            try await $0.colorKeys()
+            // Close the palette document before starting the comparison's own history.
+            try await $0.compareDistrictMaps()
+        }
     }
 
     @MainActor
