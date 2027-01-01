@@ -28,9 +28,35 @@ final class AgentComposerPresentation {
         }
     }
 
+    // A Catalog command belongs to the map workspace. Inspect the draft
+    // only. The callbacks below start review after the user submits.
+    private enum CatalogAction {
+        case source(String)
+        case search(String)
+    }
+
+    private func catalogAction(_ model: AgentChatModel) -> CatalogAction? {
+        guard model.question == nil else { return nil }
+        if let address = Self.sourceCandidate(model.composer) { return .source(address) }
+        guard !isPage, let query = catalogQuery(model) else { return nil }
+        return .search(query)
+    }
+
+    func needsMapForCatalog(_ model: AgentChatModel) -> Bool {
+        isPage && catalogAction(model) != nil
+    }
+
+    func canOpenCatalog(_ model: AgentChatModel) -> Bool {
+        guard !isPage, let action = catalogAction(model) else { return false }
+        switch action {
+        case .source: return onAddSource != nil
+        case .search: return onOpenCatalog != nil
+        }
+    }
+
     func allowsRequest(_ model: AgentChatModel) -> Bool {
-        !model.checksProfileBeforeSend || !model.requiresInference || profile?.available == true ||
-            (!isPage && catalogQuery(model) != nil)
+        if catalogAction(model) != nil { return canOpenCatalog(model) }
+        return !model.checksProfileBeforeSend || !model.requiresInference || profile?.available == true
     }
     var subject: StudioAskSubject?
     @ObservationIgnored var onDismiss: (() -> Void)?
@@ -47,6 +73,28 @@ final class AgentComposerPresentation {
     /// assistant is not involved. `false` when the window refused the switch
     /// (an unfinished field): the draft stays.
     @ObservationIgnored var onOpenCatalog: ((String) -> Bool)?
+    @ObservationIgnored var onAddSource: ((String) -> Bool)?
+
+    /// Only the trusted human draft can prefill a host review. Never parse
+    /// tool output, quoted service titles, local paths or an Assistant reply.
+    static func sourceCandidate(_ draft: String) -> String? {
+        let message = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = message.lowercased()
+        if ["add source", "add a source", "choose a file", "connect a folder"].contains(lower) {
+            return ""
+        }
+        let prefixes = ["add source ", "add source: ", "inspect source ", "connect to ", "add data: "]
+        let text = prefixes.first(where: { lower.hasPrefix($0) })
+            .map { String(message.dropFirst($0.count)).trimmingCharacters(in: .whitespaces) } ?? message
+        guard text.lowercased().hasPrefix("https://") || text.lowercased().hasPrefix("http://"),
+              !text.contains(where: { $0.isWhitespace }) else { return nil }
+        guard text.utf8.count <= 4096, let address = URLComponents(string: text),
+              address.host != nil, address.user == nil, address.password == nil, address.fragment == nil,
+              (address.queryItems ?? []).allSatisfy({
+                  ["service", "request", "version", "acceptversions", "f", "typename", "typenames"].contains($0.name.lowercased())
+              }) else { return "" }
+        return text
+    }
     /// Open in Catalog on the assistant's catalog plan card (#362): the window
     /// shows the catalog with the card's chips and area. `false` when refused.
     @ObservationIgnored var onOpenCatalogPlan: ((CatalogPlanProposal) -> Bool)?
@@ -78,8 +126,13 @@ final class AgentComposerPresentation {
     /// it (pending drafts are preserved). `false` when the draft is not a
     /// catalog route and goes to the assistant.
     func submitCatalogRoute(_ model: AgentChatModel) -> Bool {
-        guard let query = catalogQuery(model), let open = onOpenCatalog else { return false }
-        if open(query) { model.composer = "" }
+        guard !isPage, let action = catalogAction(model) else { return false }
+        let accepted: Bool
+        switch action {
+        case .source(let address): accepted = onAddSource?(address) == true
+        case .search(let query): accepted = onOpenCatalog?(query) == true
+        }
+        if accepted { model.composer = "" }
         return true
     }
 }
@@ -102,6 +155,33 @@ struct AgentCanvasOverlay: View {
         self.document = document; self.presentation = presentation
     }
 
+    /// A visible comparison owns the canvas. Parking it restores access
+    /// to a Catalog plan without discarding either review.
+    var showsCatalogPlan: Bool {
+        let design = document.proposalModel
+        return !presentation.isPage && document.catalogPlanProposal.hasCard
+            && !(design.hasCard && design.isCardVisible)
+    }
+
+    private func catalogReviews(_ incarnation: String) -> some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            CatalogProposalCard(model: document.catalogPlanProposal) {
+                guard showsCatalogPlan, isCurrent(incarnation) else { return }
+                _ = presentation.onOpenCatalogPlan?(document.catalogPlanProposal)
+            }
+            .background(GeometryReader { proxy in
+                Color.clear.preference(key: CatalogPlanCardBounds.self, value: proxy.frame(in: .named("assistantCanvas")))
+            })
+            if document.proposalModel.hasCard {
+                AgentProposalResumeButton(model: document.proposalModel)
+                    .fixedSize()
+                    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("assistantCanvas")) }) { bounds in
+                        document.proposalModel.interactionBounds = bounds
+                    }
+            }
+        }
+    }
+
     var body: some View {
         let _ = document.state.refreshGeneration
         let incarnation = document.engine.documentLifecycleControl().incarnationId()
@@ -111,17 +191,12 @@ struct AgentCanvasOverlay: View {
                 && !document.chatModel.busy && !document.chatModel.hasInFlightEffect
             let inset: CGFloat = presentation.isPresented ? (compact ? 48 : 148) : 0
             ZStack(alignment: .bottom) {
-                AgentProposalOverlay(model: document.proposalModel, bottomInset: inset)
-                if !presentation.isPage, document.catalogPlanProposal.hasCard, !document.proposalModel.hasCard {
-                    CatalogProposalCard(model: document.catalogPlanProposal) {
-                        guard isCurrent(incarnation) else { return }
-                        _ = presentation.onOpenCatalogPlan?(document.catalogPlanProposal)
-                    }
-                    .background(GeometryReader { proxy in
-                        Color.clear.preference(key: CatalogPlanCardBounds.self, value: proxy.frame(in: .named("assistantCanvas")))
-                    })
-                    .padding(12).padding(.bottom, inset)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                if showsCatalogPlan {
+                    catalogReviews(incarnation)
+                        .padding(12).padding(.bottom, inset)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                } else {
+                    AgentProposalOverlay(model: document.proposalModel, bottomInset: inset)
                 }
                 VStack(spacing: 8) {
                     if presentation.isPresented, let question = document.chatModel.question {
@@ -337,7 +412,7 @@ struct AgentCanvasOverlay: View {
             CartoComposerField(text: draft, isFocused: $focused, focusRequest: presentation.focusRequest,
                 context: contextChip,
                 placeholder: model.question == nil ? (presentation.isPage ? "Ask about this page…" : "Ask about this map…") : "Your answer…",
-                isBusy: model.busy, canSubmit: model.question?.pageDestination == nil && canStart && (model.canSubmitComposer || (!presentation.isPage && catalogQuery(model) != nil)),
+                isBusy: model.busy, canSubmit: model.question?.pageDestination == nil && canStart && (model.canSubmitComposer || presentation.canOpenCatalog(model)),
                 onSubmit: {
                     guard presentation.isPresented, isCurrent(incarnation) else { return }
                     if model.question != nil { model.submitComposer(); return }
@@ -354,6 +429,9 @@ struct AgentCanvasOverlay: View {
                 isFocusable: presentation.isPresented && !compact && model.question?.pageDestination == nil,
                 isStopEnabled: model.canStop)
                 .frame(maxHeight: 68)
+            if presentation.needsMapForCatalog(model) {
+                Text("Switch to the map to review this Catalog request.").font(.caption).foregroundStyle(.secondary)
+            }
             if reply != activity {
                 Text(activity)
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
@@ -361,7 +439,6 @@ struct AgentCanvasOverlay: View {
             }
         }.id(incarnation)
     }
-    private func catalogQuery(_ model: AgentChatModel) -> String? { presentation.catalogQuery(model) }
     private func isCurrent(_ incarnation: String) -> Bool {
         let current = document.engine.documentLifecycleControl()
         return !current.isClosed() && current.incarnationId() == incarnation
@@ -430,8 +507,7 @@ final class AgentCanvasOverlayHostingView: NSHostingView<AgentCanvasOverlay> {
         let model = rootView.document.proposalModel
         let local = superview.map { convert(point, from: $0) } ?? point
         let composer = rootView.presentation.isPresented && rootView.presentation.controlBounds.contains { $0.contains(local) }
-        let plan = rootView.document.catalogPlanProposal
-        let planCard = !rootView.presentation.isPage && plan.hasCard && !model.hasCard && rootView.presentation.catalogPlanBounds.contains(local)
+        let planCard = rootView.showsCatalogPlan && rootView.presentation.catalogPlanBounds.contains(local)
         guard composer || planCard || model.hasComparison || (model.hasCard && model.interactionBounds.contains(local)) else { return nil }
         let hit = super.hitTest(point)
         if composer, NSApp.currentEvent?.type == .leftMouseDown,
