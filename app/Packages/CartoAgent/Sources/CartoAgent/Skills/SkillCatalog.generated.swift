@@ -406,7 +406,7 @@ extension SkillCatalog {
             identity: SkillIdentity(id: "color-accessibility", version: "1",
                 sha256: "ce19b3349a9073a5949b629280b18e9190751efbbc3f99ab2c2b1717f08cc973"),
             purpose: "Review grayscale legibility, contrast over imagery and colorblind simulations at the intended size.",
-            positiveRequests: ["Will this still work in black and white?", "How do these trails compare in grayscale?", "Check the key for colorblind readers.", "Inspect low contrast over relief.", "Which labels disappear without hue?"],
+            positiveRequests: ["Will this still work in black and white?", "How do these trails compare in grayscale?", "Check the key for colorblind readers.", "Inspect low contrast over relief.", "Which labels disappear without hue?", "Check whether these colors work in grayscale."],
             contrastingRequests: ["Set the lake fill to black.", "Which colors distinguish the land cover categories?", "Increase the town label size.", "How do I export a PNG?"],
             inputRoles: ["vector-layer", "thematic-binding", "page-artwork"],
             outputRoles: ["grayscale-proof", "contrast-review"],

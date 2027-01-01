@@ -46,6 +46,7 @@ struct MapCheckFixture {
     /// chooses Allow and false chooses Deny.
     func run(_ goal: String, skill: String, replies: [String] = [], calls: Int = 20,
              approval: (operation: String, allow: Bool)? = nil,
+             beforeApproval: (() throws -> Void)? = nil,
              review: (PendingQuestion) throws -> Void = { _ in }) async throws -> AgentRunSummary {
         let history = try TemporaryDirectory()
         let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(history), engine.documentId())
@@ -77,6 +78,7 @@ struct MapCheckFixture {
             }
             #expect(call.operationID == approval.operation && call.expectedRevision == revision)
             #expect(engine.revision() == revision, "Nothing may change before the decision")
+            try beforeApproval?()
             if approval.allow { try await runner.approve(approvalID: id) } else { try await runner.denyApproval() }
         }
         let summary = try await AgentRunnerTests.ended(events).0
