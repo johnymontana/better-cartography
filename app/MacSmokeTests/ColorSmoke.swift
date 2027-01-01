@@ -122,7 +122,6 @@ extension Journey {
                 }
             }.padding(24).frame(width: 950)
         }
-        try await compareDistrictMaps()
     }
 }
 
