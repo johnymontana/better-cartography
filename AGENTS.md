@@ -79,8 +79,8 @@ selections stand. The relative order of the other milestones is unchanged.
   and the plan for the remaining skills.
 - Studio UI (milestone 20) is active again. See *Product design and UX references*.
 - Catalog v2 (M8, [milestone 16](https://github.com/johnymontana/better-cartography/milestone/16)):
-  its approved pull requests are being drained through local CI trains. The drain runs
-  beside the other work and gates no milestone.
+  complete. Its last 25 pull requests merged on 2026-12-31 as one local CI train, and the
+  milestone has no open issue.
 
 Implementation in these streams paused late on 2026-12-31 for the handover. An agent that
 takes them up does not continue on an earlier thread's instructions. It reads

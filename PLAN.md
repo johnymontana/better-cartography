@@ -635,9 +635,9 @@ The owner authorized this work alongside the existing sequence on 2026-12-28, pa
 
 **Parallel work (owner decision of 2026-12-31).** [3D cartographic scenes and publishing, milestone 21](https://github.com/johnymontana/better-cartography/milestone/21)
 ([index #1229](https://github.com/johnymontana/better-cartography/issues/1229)) is selected for
-implementation in full. It runs in parallel with M5.2, Studio UI and the drain of approved
-Catalog v2 pull requests (M8, [milestone 16](https://github.com/johnymontana/better-cartography/milestone/16)),
-which gates no milestone. #1267 stays open as the owner's gate, and implementation proceeds
+implementation in full. It runs in parallel with M5.2 and Studio UI. The drain of approved
+Catalog v2 pull requests (M8, [milestone 16](https://github.com/johnymontana/better-cartography/milestone/16))
+ran beside them and finished that day; the milestone has no open issue. #1267 stays open as the owner's gate, and implementation proceeds
 while it is open. The order above is unchanged for the other milestones. AGENTS.md records the
 order inside milestone 21. Implementation paused late on 2026-12-31 for a handover to a new
 coding agent; [the handover](docs/handover-2026-12-31.md) records where each stream stood.

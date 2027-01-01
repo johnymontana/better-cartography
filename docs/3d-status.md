@@ -35,9 +35,15 @@ So `965f057aa` is now known to compile and to pass the engine checks, which the 
 *Not verified* could not say. Nothing is known about `7a869f705` or `f23f8fca4`.
 
 The first step for whoever continues is the app half of the check on `integration/3d`, then
-*Landing the stack*. [The handover](handover-2026-12-31.md) has the state of the other
-streams, including whether the Catalog v2 pull requests have reached main; when they have,
-merge main into `integration/3d` before the cascade.
+*Landing the stack*.
+
+**Main moved after this was measured.** The 25 Catalog v2 pull requests merged late on
+2026-12-31 and main is now `f953faa28`. Where the text below says main is `400cf1343`, read
+the new head. `integration/3d` conflicts with it in two files,
+`engine/crates/carto-session/src/acquisition.rs` and `page_export.rs`; merge main into
+`integration/3d` and repeat the engine checks before the cascade. `issue-1269` (#1443) and
+#1273 merge cleanly with the new main. [The handover](handover-2026-12-31.md) has the state
+of the other streams.
 
 ## The existing stack
 
