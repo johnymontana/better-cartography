@@ -39,19 +39,18 @@ extension MapWindowController {
                     catalogWorkspace?.model.review(inputs)
                     presentCatalogInspector()
                 }
-            case .recipe(let area, let keep):
+            case .recipe(let request):
                 showCatalog()
                 guard isCatalogVisible, let workspace = catalogWorkspace else { return }
                 workspace.model.browse(.suggested)
-                workspace.model.chooseArea(area)
-                workspace.recipes.keepCompleted = keep
-                workspace.recipes.refresh(area: area)
+                workspace.model.chooseArea(request.area)
+                workspace.recipes.restore(request)
                 workspace.recipes.reviewing = true
             }
             return
         }
         if job.offline || job.operation == "catalog.refresh.preview" { showStyle(nil); return }
-        if job.network { showCatalog(); return }
+        if job.catalogJob { showCatalog(); return }
         switch job.kind {
         case .terrain, .terrainRender:
             let target = TerrainWorkspaceRecipe.allCases.first { $0.tools.contains(job.operation ?? "") }
@@ -69,7 +68,7 @@ extension MapWindowController {
 private extension StudioJob {
     var routeTitle: String {
         if offline || operation == "catalog.refresh.preview" { return "Layer Source" }
-        if network { return "Review in Catalog" }
+        if catalogJob { return "Review in Catalog" }
         return switch kind {
         case .terrain, .terrainRender: "Geoprocessing"
         case .model: "Models…"
@@ -214,7 +213,7 @@ private struct StudioActivityView: View {
                         if case .source(let id) = activity.review(for: job.id),
                            !document.state.layers.contains(where: { $0.id == id }) {
                             Text("Source layer no longer available").font(.caption)
-                        } else if job.network || job.kind == .terrain || (!job.live && job.state != .unknownEffect) {
+                        } else if job.catalogJob || job.kind == .terrain || (!job.live && job.state != .unknownEffect) {
                             Button(job.routeTitle) { open(job) }.buttonStyle(.link)
                                 .accessibilityLabel(job.routeTitle + " for " + job.title)
                         }

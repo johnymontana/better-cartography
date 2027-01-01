@@ -1775,3 +1775,19 @@ Inspection remains available, and regeneration preserves explicit manual label
 overrides. This conservative refusal does not complete broader v1 constraint or
 model/native qualification under #50; Terrain v2 and the separate #328 remote
 generation counterparts remain outside this admission.
+
+**Amended 2026-12-31 (ADR 0019): host-only rows on more than one host.** The owner's
+direction of 2026-12-31 adds an iPad authoring host, which has no AppKit
+([ADR 0019](0019-iphone-reader-and-ipad-authoring.md)). `host-only` now means "exists only
+through the native host". A host-only row names its binding per host: an AppKit selector or
+view on the Mac, a UIKit or SwiftUI one on iPad. The native-host adapter contract of #326 is
+otherwise unchanged, and the registry stays engine-owned and is not forked. A capability that
+a host cannot perform is reported unavailable on that host with a reason; it is never hidden
+and never a silent no-op. Exported FFI items carry no platform condition, so on a host that
+cannot perform one the refusal is a typed run-time outcome (PL-27, PD-28).
+
+This amendment changes no row, schema or test. How the iPad host records availability is
+settled in the iPad track; the design proposes an overlay keyed by row id in which a missing
+row is unavailable (PD-D23), with the `HostOnly` wording and the `app_surface()` roots
+following in code (PD-E12). Better Cartography Reader runs no engine and has no capability
+rows.

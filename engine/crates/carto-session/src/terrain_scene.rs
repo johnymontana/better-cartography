@@ -219,6 +219,17 @@ impl Session {
 
     // Roll back the command if it would leave a valid but unsavable document.
     pub(crate) fn commit_scene_edit(&mut self, edit: Box<dyn Command>) -> Result<(), SessionError> {
+        // Check the engine build before touching history. A launch-time
+        // environment variable must never enable a distributed binary.
+        let development =
+            cfg!(any(debug_assertions, test)) || option_env!("CARTO_SCENE_AUTHORING") == Some("1");
+        if !development {
+            return Err(problem(
+                "/scene_id",
+                "read_only",
+                "This build allows scene inspection only. Use an opted-in development build to edit scenes.",
+            ));
+        }
         self.history
             .transaction(&mut self.project, edit.label(), |history, project| {
                 history.execute(project, edit)?;

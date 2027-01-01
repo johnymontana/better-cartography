@@ -48,6 +48,7 @@ mod tests {
             .create_terrain_scene(&layer, "Guide", None, None, s.revision())
             .unwrap()
             .scene_id;
+        s.take_change_events();
         let run = s.begin_agent_run(&s.document_id().to_string()).unwrap();
         let before = s.scene_appearance(&id).unwrap();
         assert_inspect_matches(

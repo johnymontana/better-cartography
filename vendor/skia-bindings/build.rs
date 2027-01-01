@@ -121,6 +121,9 @@ fn main() -> Result<(), io::Error> {
                 panic!("Refusing to full-build skia with no-compile feature");
             }
 
+            // Better Cartography patch, see PATCH.md: never for an iOS target.
+            binaries_config::refuse_in_tree_source_build(&cargo_target);
+
             println!("STARTING A FULL BUILD");
             println!("HOST: {}", cargo::host());
 
