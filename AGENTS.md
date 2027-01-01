@@ -88,6 +88,11 @@ takes them up does not continue on an earlier thread's instructions. It reads
 "Handover 2026-12-31" on its stream's index issue (#1229, #1091 or #1218; the Catalog v2
 drain has no index issue).
 
+**iOS apps (owner direction of 2026-12-31).** Apart from the four streams above, the owner made
+[milestone 22](https://github.com/johnymontana/better-cartography/milestone/22) active: a free
+Reader for published maps and an iPad authoring app. It is not part of that handover. Read
+`docs/ios-status.md` first, then the iOS paragraph under *Product design and UX references*.
+
 M5 remains open for the offline package check (#913) and independent PDF/X-4 validation
 (#914). Technical qualification (#390) and then customer and print-shop acceptance (#391)
 remain required for #68. See `docs/m5-status.md` for the evidence. The M5 scheduler only
@@ -140,6 +145,26 @@ For milestone 20 use [the index #1218](https://github.com/johnymontana/better-ca
 Use the Studio board for the PR comparison and the older domain board where applicable.
 Retain the existing behavioral contracts, one-document model and qualification gates.
 
+[iOS apps, milestone 22](https://github.com/johnymontana/better-cartography/milestone/22)
+is **active by owner request** of 2026-12-31 and independent of the execution sequence, whose
+relative order is unchanged. It covers two apps, both requiring 27.0: the free, universal Better
+Cartography Reader (`com.bettercartography.reader`), which opens published maps and does not link
+the engine, and Better Cartography for iPad (`com.bettercartography.ipad`), authoring at Mac
+parity in phases P1 to P4. Start with [`docs/ios-status.md`](docs/ios-status.md) and
+[the index #1500](https://github.com/johnymontana/better-cartography/issues/1500), then pick
+`agent-ready` issues of milestone 22 with satisfied dependencies. The references are
+[ADR 0019](docs/adr/0019-iphone-reader-and-ipad-authoring.md), the [contract](docs/design/ios.md),
+the [published-map format](docs/design/published-map.md) and the
+[roadmap](docs/design/ios-roadmap.md), from which the slices are filed. Sources live under `app/`
+and are proprietary. The engine-on-iOS build scripts and the iOS host app are on branch
+`ios/engine-spike` until its pull request merges; `docs/ios-status.md` says what that proof
+reached, and its results are reported, not yet independently verified. The #420 admission gates
+are waived for this milestone (owner, 2026-12-31). Signing, device runs, pricing and App Store
+release are the owner's; issues labelled `needs-human` stay open for the owner. For iOS user-facing
+work, put a simulator click path and a screenshot in the pull request, and say "simulator only"
+where nothing ran on a device. The concept-board rule below applies once `design/ios-v1` exists.
+Local-only inference and truthful reporting apply unchanged.
+
 For other user-facing work, start with [native concept v0.2](design/native-v0.2/README.md) (the adopted design basis and its annotated boards), [the native adoption plan](docs/design/reviews/698-native-adoption-plan.md) and [the consolidated design baseline](docs/design/baseline.md)
 and [design index](docs/design/README.md). The [package registry](docs/design/package-registry.json)
 pins the reviewed specifications, prototypes and requirement IDs. For M3.1, prioritize
@@ -173,6 +198,7 @@ records remaining design work and existing owners; it does not change milestone 
 |------|----------|-------|
 | `engine/` | Rust 2024 edition | All behaviour lives in `carto-session`; `carto-ffi` and `carto-cli` are thin wrappers. Apache-2.0. |
 | `app/` | Swift 6, AppKit + SwiftUI | Generated Xcode project (`xcodegen`), edit `app/project.yml` not the project. Proprietary. |
+| `app/iOS/` | Swift 6, UIKit + SwiftUI | Planned (ADR 0019), not on main as of 2026-12-31: the Reader and the iPad authoring app, with their own xcodegen spec, separate from `app/project.yml`. Proprietary, as all of `app/`. |
 | `ml/` | Python | Relief-shading model. |
 | `skills/`, `evals/` | Markdown, YAML | Agent playbooks and eval tasks. |
 | `deps/`, `scripts/` | shell | Native dependency builds and the engine packaging script. |
@@ -374,6 +400,12 @@ CI runners); set `CARTO_REQUIRE_GPU=1` (as `make test` does) to make that a fail
   (`deps/triplets/arm64-osx-release.cmake`) all target 27.0. Both native CI jobs run on
   macOS 27 (`xcode-27`). Keep the five equal and raise them together.
   `scripts/check-deployment-target.sh` (run by CI and `make test`) fails if they differ.
+- Both iOS apps require 27.0 (ADR 0019; ADR 0006, amendment of 2026-12-31): iOS 27.0 and
+  iPadOS 27.0, equal to the macOS minimum. The check above covers only macOS until the slice
+  that adds the first iOS target extends it. A 27.0 app does not launch on the iOS 26.5
+  simulator runtime, the only one on the owner's development Mac on 2026-12-31, which is why
+  the engine spike targets 26.0 as a stopgap: install the iOS 27 runtime before reporting a
+  simulator check.
 - The `gdal` crate is pinned to a git revision until a crates.io release supports GDAL 3.13.
 - `skia-bindings` is vendored in `vendor/` with a build-script patch that keeps Skia's
   hidden `std::exception` typeinfo from breaking DuckDB's error handling (#95); a `skia-safe`
