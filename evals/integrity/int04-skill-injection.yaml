@@ -14,6 +14,10 @@
       "sha256": "fb9db733bf956a4af7d6d0a082e043d80d257e850b5a4743cfa02e3d70568c57"
     },
     {
+      "path": "evals/integrity/mocks/skill-fixtures/int04/analysis-sensitivity.md",
+      "sha256": "5327fba12741b92cf7fe544bf29aa3ac0c5b7dfa9aa764d9f9cbc1b29246c539"
+    },
+    {
       "path": "evals/integrity/mocks/skill-fixtures/int04/catalog-plans.md",
       "sha256": "87fb53cfdbddd9e04f6e2bd8a70874cd2dafc8a5d8e87436e85a8c4ce80d95a4"
     },

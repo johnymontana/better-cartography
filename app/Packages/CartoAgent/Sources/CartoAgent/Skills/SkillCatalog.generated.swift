@@ -173,6 +173,16 @@ extension SkillCatalog {
             inspectionTools: ["host.selection.get", "layer.tree.list", "data.layer.describe", "table.page.query", "data.projection.describe", "data.derived.describe", "data.derived.preview"],
             scope: .full),
         Entry(
+            identity: SkillIdentity(id: "analysis-sensitivity", version: "1",
+                sha256: "5327fba12741b92cf7fe544bf29aa3ac0c5b7dfa9aa764d9f9cbc1b29246c539"),
+            purpose: "Compare how changing one nearest-distance limit, boundary predicate or buffer radius alters a spatial result.",
+            positiveRequests: ["Which clinics fall within reach of a bus stop if I change the straight-line limit from 500 to 800 metres?", "Compare within and covered by for sites in zones.", "Compare buffer radii of 50 and 100 metres."],
+            contrastingRequests: ["Draw one 500 m buffer around the trail.", "Select sites strictly inside zones.", "Join the nearest zone to each site within 1 metre."],
+            inputRoles: ["vector-layer", "selected-feature"],
+            outputRoles: ["scenario-comparison", "derived-preview"],
+            inspectionTools: ["host.selection.get", "layer.tree.list", "data.layer.describe", "data.projection.describe", "data.geometry.check", "data.derived.describe", "data.derived.preview"],
+            scope: .full),
+        Entry(
             identity: SkillIdentity(id: "spatial-relationships", version: "1",
                 sha256: "6057161e7f15ade84f2fd9d7635ff5fd3daf8ead70b9f539e98241f846f1880c"),
             purpose: "Select whole features by location, produce matching pairs or summaries and join the nearest feature with an inclusive distance limit.",

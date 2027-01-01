@@ -274,7 +274,7 @@ for name in ("welcome", "source-compatibility", "map-form", "map-description", "
              "overlay-preview", "regions-merge", "regions-dissolve",
              "regions-preview", "buffer-trail", "buffer-trail-preview",
              "buffer-feet", "buffer-feet-preview", "join-within",
-             "join-covered", "join-preview", "measure-trail",
+             "join-covered", "join-preview", "analysis-sensitivity", "sensitivity-preview", "measure-trail",
              "measure-parcel", "page-composition", "route-portrait",
              "route-landscape", "frame-orientation", "frame-orientation-layout", "page-typography", "page-typography-A",
              "page-typography-B", "map-typography", "visual-hierarchy",

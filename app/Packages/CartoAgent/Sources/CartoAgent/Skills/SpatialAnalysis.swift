@@ -34,6 +34,7 @@ enum SpatialAnalysis: String, Sendable, CaseIterable {
         return self == .buffer ? review + ["table.page.query"] : review
     }
     static func match(_ text: String) -> Self? {
+        guard !AnalysisSensitivity.matches(text) else { return nil }
         let words = Set(text.split { !$0.isLetter && !$0.isNumber }.map(String.init))
         func has(_ values: Set<String>) -> Bool { !words.isDisjoint(with: values) }
         if has(["zoom", "hide", "rename", "export", "projection", "project", "scale", "palette"]) { return nil }
@@ -125,6 +126,23 @@ public struct SpatialReview: Sendable, Equatable, Identifiable {
     public let geometryCheck: JSONValue?
 
     public init?(summary: AgentRunSummary, run: UUID) {
+        if let offer = summary.sensitivity {
+            guard summary.stage == .completed, !summary.hasInFlightEffect, offer.revision == summary.finalRevision,
+                  AnalysisSensitivity.matches(summary.goal),
+                  let receipt = summary.skillReads.last, receipt.key.runID == run, receipt.observedByModel,
+                  receipt.identity.id == MapCheck.sensitivity.rawValue,
+                  SkillCatalog.entries.contains(where: { $0.identity == receipt.identity }) else { return nil }
+            id = run
+            revision = offer.revision
+            source = offer.source
+            feature = nil
+            selectedRows = offer.selection
+            geometryCheck = nil
+            request = offer.request
+            title = offer.title
+            detail = offer.detail
+            return
+        }
         let text = SkillDiscovery.intent(summary.goal)
         guard summary.stage == .completed, !summary.hasInFlightEffect,
               let task = SpatialAnalysis.match(text),
