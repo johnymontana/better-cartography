@@ -97,6 +97,8 @@ jobs:
       # Local models only (#41): no cloud provider or download in the agent's inference path.
       - name: Agent local-only guard
         run: scripts/check-agent-local-only.sh
+      - name: Native dependency pins
+        run: scripts/check-native-pins.py
       - uses: ./.github/actions/linux-rust
       - name: Format
         working-directory: engine
