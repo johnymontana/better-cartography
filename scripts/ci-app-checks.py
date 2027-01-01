@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the two hostless Swift test bundles alongside the explicit-mock evals.
+"""Run the hostless Swift tests alongside the explicit-mock evals.
 
 Build the app for testing, the runner and the CLI first. Only one Xcode process
 uses DerivedData. Only one eval uses the CLI (the sandbox checks this with pgrep).
@@ -101,14 +101,23 @@ async def main(profile):
             # A concurrent local Engine job may relink its CLI in the same target.
             carto = Path(shutil.copy2(carto, out / "carto"))
         checks = (
-            ([("swift", tests)], ROOT / "app", out / "swift-jobs"),
+            ([("swift", tests), ("resources", ["make", "-C", ROOT, "resource-test"])],
+             ROOT / "app", out / "swift-jobs"),
             (eval_commands(carto, out), ROOT / "engine", out / "eval-jobs"),
         )
         jobs = (run_checks(*check) for check in checks)
         if os.environ.get("CARTO_LOCAL_CI_SERIAL") or os.environ.get("CARTO_APP_CHECKS_SERIAL") == "1":
             passed = [await job for job in jobs]
         else:
-            passed = await asyncio.gather(*jobs)
+            # Wait for both process groups on cancellation. gather can return
+            # after just one lane exits, so asyncio.run cancels the other a
+            # second time while it is still reaping its child.
+            runs = [asyncio.create_task(job) for job in jobs]
+            try:
+                passed = await asyncio.gather(*runs)
+            except asyncio.CancelledError:
+                await asyncio.gather(*runs, return_exceptions=True)
+                raise
     finally:
         (out / "carto").unlink(missing_ok=True)
     print(f"Swift tests passed={passed[0]}, explicit-mock evals passed={passed[1]}")
