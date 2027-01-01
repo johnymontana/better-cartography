@@ -278,8 +278,9 @@ repository. Cache and artifact storage remain limited.
   `docs/handover-2026-12-31.md` describes the private 9.8.1 copy on the owner's development
   Mac and how local CI is pointed at it.
 - For pushes and pull requests both workflows ignore `docs/`, `changelog.d/`, `website/`,
-  root Markdown files and `.github/workflows/website.yml`. Three test inputs under `docs/`
-  trigger both workflows under the usual approval rules. They are `docs/m3-status.md`,
+  root Markdown files and `.github/workflows/website.yml`. Four test inputs under `docs/`
+  trigger both workflows under the usual approval rules. They are
+  `docs/design/studio-routes.md`, `docs/m3-status.md`,
   `docs/qa/tetons-fixture/rivers-style.json` and `docs/qa/tetons-fixture/terrain-import.json.in`.
   Keep both filters aligned with `CI_IGNORED` in `scripts/local_ci_plan.py`, which the queue uses.
 
