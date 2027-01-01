@@ -281,6 +281,15 @@ pub fn fetch_cacheable(
     perform(request, cancel, false, true, false)
 }
 
+/// One GET, including a redirect as its own response. Callers reviewing
+/// an untrusted address must decide whether any next hop is allowed.
+pub fn fetch_one(
+    request: &HttpRequest<'_>,
+    cancel: &AtomicBool,
+) -> Result<HttpResponse, HttpError> {
+    perform(request, cancel, false, false, true)
+}
+
 /// Most redirects [`fetch_same_origin`] follows, as the shim's own cap.
 const MAX_REDIRECTS: usize = 5;
 

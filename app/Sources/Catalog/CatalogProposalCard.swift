@@ -39,6 +39,12 @@ struct CatalogProposalCard: View {
                                 .font(.caption)
                         }
                     }
+                    if let comparison = proposal.naturalEarth {
+                        Text(comparison.rationale).font(.caption).fixedSize(horizontal: false, vertical: true)
+                        if let edition = comparison.selected?.edition {
+                            Text("Layer edition \(edition) · 1:\(comparison.selectedMillions)M").font(.caption.weight(.medium))
+                        }
+                    }
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(proposal.candidates) { candidate in row(candidate) }

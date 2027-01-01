@@ -1,0 +1,18 @@
+[
+  {
+    "request": {"theme":"rivers","ground_width_km":40075,"print_width_mm":350},
+    "suggested":110, "selected":110, "dataset_id":"natural-earth.ne_110m_rivers_lake_centerlines", "edition":"5.0.0"
+  },
+  {
+    "request": {"theme":"rivers","ground_width_km":1500,"print_width_mm":150,"scale_millions":50},
+    "suggested":10, "selected":50, "dataset_id":"natural-earth.ne_50m_rivers_lake_centerlines", "edition":"5.0.0"
+  },
+  {
+    "request": {"theme":"boundaries","ground_width_km":6000,"print_width_mm":120,"boundary":"united_kingdom"},
+    "suggested":50, "selected":50, "unavailable":"United Kingdom viewpoint"
+  },
+  {
+    "request": {"theme":"coastline","ground_width_km":6000,"print_width_mm":0},
+    "refused":true
+  }
+]
