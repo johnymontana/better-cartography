@@ -147,6 +147,3 @@ mod row_admission_tests;
 
 #[cfg(test)]
 mod cancel_tests;
-
-#[cfg(test)]
-mod s7;

@@ -1,9 +1,6 @@
 //! Pick the semantic feature carried by a rendered path. Traverse from the
 //! front, using the same filled markers, stroke caps/joins/dashes, transforms
 //! and clips that the canvas paints. The probe is in display coordinates.
-// Branch-only R04 measurement.
-pub mod s7;
-
 use carto_core::LayerId;
 use carto_core::display_list::{DisplayList, FeatureRef, Group, Item, Paint, PathItem};
 use skia_safe::{Matrix, Path, PathBuilder, PathOp, path_utils};
