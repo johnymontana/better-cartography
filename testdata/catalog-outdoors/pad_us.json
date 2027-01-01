@@ -1,0 +1,158 @@
+{
+  "modified": 1785443258000,
+  "metadata": {
+    "id": 0,
+    "name": "Outdoor fixture",
+    "type": "Feature Layer",
+    "capabilities": "Query",
+    "supportedQueryFormats": "JSON, geoJSON",
+    "geometryType": "esriGeometryPolygon",
+    "hasZ": false,
+    "hasM": false,
+    "maxRecordCount": 2000,
+    "fields": [
+      {
+        "name": "OBJECTID",
+        "type": "esriFieldTypeOID"
+      },
+      {
+        "name": "Category",
+        "type": "esriFieldTypeString"
+      },
+      {
+        "name": "Mang_Name",
+        "type": "esriFieldTypeString"
+      },
+      {
+        "name": "Des_Tp",
+        "type": "esriFieldTypeString"
+      },
+      {
+        "name": "Unit_Nm",
+        "type": "esriFieldTypeString"
+      },
+      {
+        "name": "Src_Date",
+        "type": "esriFieldTypeString"
+      },
+      {
+        "name": "Source_PAID",
+        "type": "esriFieldTypeString"
+      },
+      {
+        "name": "Pub_Access",
+        "type": "esriFieldTypeString"
+      },
+      {
+        "name": "Access_Src",
+        "type": "esriFieldTypeString"
+      },
+      {
+        "name": "Access_Dt",
+        "type": "esriFieldTypeString"
+      }
+    ],
+    "extent": {
+      "spatialReference": {
+        "wkid": 4326
+      }
+    }
+  },
+  "page": {
+    "type": "FeatureCollection",
+    "features": [
+      {
+        "type": "Feature",
+        "id": 1,
+        "properties": {
+          "OBJECTID": 1,
+          "Category": "Designation",
+          "Mang_Name": "USFS",
+          "Des_Tp": "Wilderness",
+          "Unit_Nm": "Fixture unit",
+          "Src_Date": "2024",
+          "Source_PAID": "000A",
+          "Pub_Access": "Open",
+          "Access_Src": "Local steward",
+          "Access_Dt": "2024"
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                10.01,
+                50.01
+              ],
+              [
+                10.05,
+                50.01
+              ],
+              [
+                10.05,
+                50.05
+              ],
+              [
+                10.01,
+                50.05
+              ],
+              [
+                10.01,
+                50.01
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "type": "Feature",
+        "id": 2,
+        "properties": {
+          "OBJECTID": 2,
+          "Category": "Designation",
+          "Mang_Name": "USFS",
+          "Des_Tp": "Conservation",
+          "Unit_Nm": "Fixture unit",
+          "Src_Date": "2024",
+          "Source_PAID": "000B",
+          "Pub_Access": null,
+          "Access_Src": "Local steward",
+          "Access_Dt": "2024"
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                10.03,
+                50.01
+              ],
+              [
+                10.07,
+                50.01
+              ],
+              [
+                10.07,
+                50.05
+              ],
+              [
+                10.03,
+                50.05
+              ],
+              [
+                10.03,
+                50.01
+              ]
+            ]
+          ]
+        }
+      }
+    ],
+    "crs": {
+      "type": "name",
+      "properties": {
+        "name": "EPSG:4326"
+      }
+    }
+  }
+}

@@ -931,6 +931,25 @@ struct AgentRunnerTests {
         }
     }
 
+    @Test func explicitResumeRejectsPrivateFirmsGoalsIncludingConversationFallback() async throws {
+        let fixture = try await Self.harness([])
+        let conversation = try fixture.store.createConversation(title: "Private link")
+        let request = "Show /api/country/csv/fixture-only/VIIRS_NOAA20_NRT/USA/1"
+        let runner = AgentRunner(documentID: fixture.host.documentID(), host: fixture.host, coordinator: fixture.coordinator,
+                                 store: fixture.store, conversationID: conversation)
+        ConversationFixtureScope.current?.track(runner, coordinator: fixture.coordinator)
+        for goal: String? in [request, nil] {
+            let id = try fixture.store.beginRun(conversationID: conversation, model: Fixtures.textIdentity,
+                                                goal: goal, baseRevision: 0)
+            try fixture.store.endRun(id, state: .interrupted, finalRevision: 0, transcript: nil)
+            #expect(fixture.store.allowsGenericResume(id))
+            await #expect(throws: AgentRunnerError.recoveryRequiresInspection) {
+                _ = try await runner.resume(interruptedRunID: id, profile: Self.profile, explicitlyRequested: true)
+            }
+        }
+        #expect(fixture.store.runs(conversationID: conversation).count == 2)
+    }
+
     @Test func explicitResumeRejectsRecoveredUnknownEffects() async throws {
         let fixture = try await Self.harness([])
         let conversation = try fixture.store.createConversation(title: "Recovered")
@@ -1468,25 +1487,45 @@ final class RunnerManifestGate: Sendable {
 }
 
 extension AgentRunnerTests {
+    @Test func selectedSeamlessEvidenceReachesTheModelOffline() async throws {
+        let layer = UUID().uuidString.lowercased()
+        let arguments = JSONValue.object(["layer_id": .string(layer), "selected_s1m_only": .bool(true)])
+        let report: JSONValue = .object([
+            "layer_id": .string(layer), "dataset_id": .string("usgs.3dep-s1m"),
+            "release_id": .string("saved-fixture"),
+            "seamless_evidence": .array([.string("44 blend cells"), .string("110 unknown cells")]),
+        ])
+        try await inspectSavedSource(layer: layer, arguments: arguments, report: report,
+            goal: "Where is this grid backed by surveyed one-metre detail?",
+            answer: "The saved footprints include 44 blend cells. Source quality is unknown in 110 cells.")
+    }
+
     @Test func selectedLookoutRightsReachTheModelWithoutAnAcquisitionProposal() async throws {
         let layer = UUID().uuidString.lowercased()
         let arguments = JSONValue.object(["layer_id": .string(layer), "selected_rights_only": .bool(true)])
-        let selection: JSONValue = .object(["selected_layer_ids": .array([.string(layer)]), "stale": .array([])])
         let report: JSONValue = .object([
             "layer_id": .string(layer), "dataset_id": .string("gnis.montana-lookout-sites"),
             "release_id": .string("fixture"), "attribution_text": .null,
             "rights": .object(["printing": .string("unknown"), "notice": .string("Review this edition in Catalog.")]),
         ])
+        try await inspectSavedSource(layer: layer, arguments: arguments, report: report,
+            goal: "Can I print the selected Montana lookouts layer?",
+            answer: "Printing rights for this edition are unknown. Review the edition in Catalog.")
+    }
+
+    private func inspectSavedSource(layer: String, arguments: JSONValue, report: JSONValue,
+                                    goal: String, answer: String) async throws {
+        let selection: JSONValue = .object(["selected_layer_ids": .array([.string(layer)]), "stale": .array([])])
         let fixture = try await Self.harness([
             FakeTurn(steps: [.toolCall(name: "host_selection_get", argumentsJSON: "{}")]),
             FakeTurn(steps: [.toolCall(name: "catalog_source_describe", argumentsJSON: arguments.jsonText)]),
-            FakeTurn(steps: [.text("Printing rights for this edition are unknown. Review the edition in Catalog.")]),
+            FakeTurn(steps: [.text(answer)]),
         ], outcomes: [
             "host.selection.get": [.success(revision: 0, result: selection, summary: "One layer selected")],
             "catalog.source.describe": [.success(revision: 0, result: report, summary: "Saved edition")],
         ])
         let stream = fixture.runner.subscribe()
-        _ = try await fixture.runner.start(goal: "Can I print the selected Montana lookouts layer?", profile: Self.profile)
+        _ = try await fixture.runner.start(goal: goal, profile: Self.profile)
         let (summary, _) = try await Self.ended(stream)
         #expect(summary.stage == .completed, Comment(rawValue: summary.message))
         #expect(summary.catalogPlan == nil && summary.stagedProposal == nil)

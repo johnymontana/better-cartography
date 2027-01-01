@@ -108,6 +108,14 @@ pub(crate) fn proposal_lines(p: &CatalogProposal) -> Vec<String> {
         out.push("candidates none: no bundled dataset matches the words".into());
     }
     for c in &p.candidates {
+        if let Some(b) = &c.boundary {
+            out.push(format!(
+                "{}  {}  credit {}",
+                b.source,
+                b.detail(),
+                b.credit.as_deref().unwrap_or("unverified")
+            ));
+        }
         let matched: Vec<String> = c
             .matched
             .iter()
@@ -130,6 +138,18 @@ pub(crate) fn proposal_lines(p: &CatalogProposal) -> Vec<String> {
             },
             c.plan_id
         ));
+        if let Some(usage) = &c.service_use {
+            out.push(format!("use  {usage}"));
+        }
+        if c.dataset_id.starts_with("hydrosheds.") {
+            out.push(c.summary.clone());
+            if let Some(credit) = &c.attribution {
+                out.push(credit.clone());
+            }
+        }
+        if let Some(text) = c.review_text() {
+            out.push(format!("review  {text}"));
+        }
         if let Some(review) = &c.release_review {
             out.push(format!("edition review  {}", review.message));
         }
@@ -160,6 +180,110 @@ mod tests {
         crate::catalog::lines(action, |p| crate::open_cli_session_in(p, None))
     }
 
+    #[test]
+    fn gbopen_cli_proposal_keeps_the_restricted_choice_and_credits_the_alternative() {
+        use carto_catalog::boundary::{GADM, SIMPLIFIED};
+
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("boundaries.bcarto");
+        carto_session::Session::new("Boundaries")
+            .save_package(&package)
+            .unwrap();
+        let path = package.to_str().unwrap();
+        let goal = "Download and package GADM";
+        let lines = run(&["propose", path, goal]).unwrap();
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with(&format!("candidate {GADM} "))
+                    && line.contains("blocked:")
+                    && line.contains("permission"))
+        );
+        assert!(lines.iter().any(|line| line.contains("USA ADM1")
+            && line.contains("2018")
+            && line.contains("simplified")
+            && line.contains("www.geoboundaries.org")));
+        let raw = run(&["propose", path, goal, "--json"]).unwrap();
+        let proposal: carto_session::CatalogProposal = serde_json::from_str(&raw[0]).unwrap();
+        assert_eq!(proposal.candidates.len(), 2);
+        assert_eq!(proposal.candidates[0].dataset_id, GADM);
+        assert!(!proposal.candidates[0].acquirable);
+        assert_eq!(proposal.candidates[1].dataset_id, SIMPLIFIED);
+        assert!(proposal.candidates[1].acquirable);
+        assert!(run(&["propose", path, goal, "--dataset", SIMPLIFIED]).is_err());
+    }
+
+    #[test]
+    fn water_cli_proposal_reports_discharge_once_without_assuming_observations() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("water.bcarto");
+        let mut session = carto_session::Session::new("Watershed");
+        session.set_crs("EPSG:4326").unwrap();
+        session
+            .set_view_extent(carto_session::Bbox::new(-105.18, 40.05, -105.17, 40.06))
+            .unwrap();
+        session.save_package(&package).unwrap();
+        let output = run(&[
+            "propose",
+            package.to_str().unwrap(),
+            "Show streamflow in this watershed last month",
+        ])
+        .unwrap();
+        let notes: Vec<_> = output
+            .iter()
+            .filter(|line| line.contains("Discharge 00060"))
+            .collect();
+        assert_eq!(notes.len(), 1, "{output:?}");
+        for part in [
+            "UTC",
+            "ft³/s",
+            "m³/s",
+            "unknown until Add",
+            "do not mean zero",
+        ] {
+            assert!(notes[0].contains(part), "{output:?}");
+        }
+        assert!(
+            output
+                .iter()
+                .any(|line| line.starts_with("candidate usgs-water.continuous ")
+                    && line.contains("blocked:"))
+        );
+    }
+
+    #[test]
+    fn hydrosheds_cli_proposal_preserves_credit_and_regional_refusal() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("water.bcarto");
+        let mut s = carto_session::Session::new("Water");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(carto_session::Bbox::new(-110.85, 43.65, -110.70, 43.8))
+            .unwrap();
+        s.save_package(&package).unwrap();
+        let name = package.to_str().unwrap();
+        let text = "rivers and lakes in this watershed";
+        let result = run(&["propose", name, text, "--json"]).unwrap();
+        let p: carto_session::CatalogProposal = serde_json::from_str(&result[0]).unwrap();
+        assert_eq!(p.candidates.len(), 2);
+        assert_eq!(p.candidates[0].dataset_id, "hydrosheds.rivers-na");
+        assert_eq!(p.candidates[1].dataset_id, "hydrosheds.lakes");
+        let summary = run(&["propose", name, text]).unwrap().join(" ");
+        for phrase in [
+            "0.1 m³/s",
+            "10 ha",
+            "unknown",
+            "10.1002/hyp.9740",
+            "10.1038/ncomms13603",
+        ] {
+            assert!(summary.contains(phrase));
+        }
+        let refused = run(&["plan", name, "hydrosheds.rivers-gr", "--json"]).unwrap();
+        let plan: serde_json::Value = serde_json::from_str(&refused[0]).unwrap();
+        assert_eq!(plan["acquirable"], false);
+    }
+
     /// CAT-07: `carto catalog propose --json` prints what the session
     /// proposes, and each candidate's plan request, given to `carto catalog
     /// plan --json` with the same area, gives the same plan id. Saves
@@ -186,6 +310,23 @@ mod tests {
         let old_json = run(&["propose", p, old, "--json"]).unwrap();
         let proposal: carto_session::CatalogProposal = serde_json::from_str(&old_json[0]).unwrap();
         let candidate = &proposal.candidates[0];
+        let mut example = proposal.clone();
+        let row = &mut example.candidates[0];
+        row.dataset_id = "census.county-2024-20m".into();
+        row.summary = "Check the GEOID".into();
+        assert!(
+            super::proposal_lines(&example)
+                .iter()
+                .any(|s| s == "review  Check the GEOID")
+        );
+        let row = &mut example.candidates[0];
+        row.dataset_id = "wfs.untrusted".into();
+        assert_eq!(row.review_text(), None);
+        row.dataset_id = "opentopography.usgs-1m".into();
+        row.summary = "\x1b[0m".into();
+        assert_eq!(row.review_text(), None);
+        row.summary = "a".repeat(2049);
+        assert_eq!(row.review_text(), None);
         assert_eq!(
             candidate.release_review.as_ref().unwrap().replacement,
             candidate.release_id
@@ -225,6 +366,12 @@ mod tests {
         assert!(out[6].starts_with("area -110.850000,43.650000,-110.700000,43.800000 EPSG:4326 lon_lat, frozen at revision "), "{}", out[6]);
         assert_eq!(out[7], format!("proposal {}", direct.proposal_id));
         assert!(out[8].starts_with("nothing was sent"));
+        let editable = run(&["propose", p, "Get editable trails"]).unwrap();
+        assert!(
+            editable
+                .iter()
+                .any(|line| line.contains("Editable features · completeness unknown until Add"))
+        );
         // Named datasets, a blocked one, and a request no dataset matches.
         let out = run(&["propose", p, "land", "--dataset", "overture.land_cover"]).unwrap();
         assert!(out[4].contains("blocked: licence to check"), "{out:?}");

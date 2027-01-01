@@ -75,12 +75,39 @@ struct RasterPreparationTests {
         #expect(model.input == report.recipe.request)
     }
 
+    @Test func classMapsKeepTheirEditionAndNearestSamplingAcrossReruns() throws {
+        let grid = #"""
+        {"epsg":4326,"size":[2,2],"affine":[0,1,0,2,0,-1],
+        "bands":[{"band":1,"datatype":"Byte","nodata":"0","scale":1,"offset":0,"unit":"","masked":false,"alpha":false}],
+        "class_legend":{"dataset_id":"worldcover.map-2021-v200","classes":[[10,"#006400","Tree cover"]]}}
+        """#
+        let info = try CatalogJSON.decode(RasterGridInput.self, from: grid)
+        var draft = RasterGridDraft()
+        draft.resampling = "bilinear"
+        draft.useGrid(info, source: UUID().uuidString)
+        let request = try #require(draft.request)
+        #expect(request.targetEpsg == 4326 && request.origin == [0, 2])
+        #expect(request.categorical && request.resampling == "nearest")
+        #expect(request.bands == [1] && request.scaling == "preserve")
+        #expect(request.datatype == "uint8" && request.nodata == 0)
+        draft.bands = "2"
+        #expect(draft.correction?.contains("class legend") == true && draft.request == nil)
+        draft.bands = "1"
+        draft.categorical = false
+        #expect(draft.correction?.contains("class legend") == true && draft.request == nil)
+        draft.useRecipe(request, legend: info.classLegend)
+        #expect(draft.classDatasetID == "worldcover.map-2021-v200" && draft.request == request)
+        let ordinary = try CatalogJSON.decode(RasterGridInput.self, from: grid.replacingOccurrences(of: "class_legend", with: "other"))
+        draft.useGrid(ordinary, source: UUID().uuidString)
+        #expect(draft.classDatasetID == nil && !draft.categorical && draft.request == nil)
+    }
+
     @Test func malformedFieldsNeverFallBackToPreviousValues() throws {
         var draft = RasterGridDraft()
         draft.source = UUID().uuidString
         draft.epsg = "4326"
-        draft.west = "-110"
-        draft.north = "41"
+        draft.west = "-110.25"
+        draft.north = "41.5"
         draft.xStep = "0.125"
         draft.yStep = "0.25"
         draft.columns = "5"
@@ -90,9 +117,21 @@ struct RasterPreparationTests {
         #expect(draft.request == nil)
         draft.categorical = true
         let request = try #require(draft.request)
+        #expect(request.targetEpsg == 4326 && request.origin == [-110.25, 41.5])
+        #expect(request.polygon?.first == [-110, 41])
         #expect(request.bands == [3, 1] && request.resampling == "nearest" && request.polygon?.count == 3)
         let json = try CatalogJSON.encodeText(request)
         #expect(json.contains("\"target_epsg\"") && json.contains("\"write_mask\""))
+        draft.epsg = ""
+        #expect(draft.request == nil)
+        draft.epsg = "26912"
+        draft.north = "nan"
+        #expect(draft.request == nil)
+        draft.north = "4200000"
+        draft.west = "500000"
+        draft.polygon = ""
+        let revised = try #require(draft.request)
+        #expect(revised.targetEpsg == 26912 && revised.origin == [500000, 4200000])
         draft.bands = "3, , 1"
         #expect(draft.request == nil)
         draft.bands = "1"

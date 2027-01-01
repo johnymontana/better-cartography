@@ -215,8 +215,13 @@ final class AgentChatModel {
     @ObservationIgnored private var briefWrite: Task<Void, Never>?
     var composer = "" {
         didSet {
+            containsPrivateFeedKey = CatalogFirmsReport.containsKeyPath(composer)
             if composer != oldValue, areaQuestion != nil { areaQuestion = nil; unavailable = nil }
         }
+    }
+    private(set) var containsPrivateFeedKey = false
+    private var hasSendableDraft: Bool {
+        !containsPrivateFeedKey && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     private var attachesSelection = true
     /// The composer's removable selection chip (#507): read once when a
@@ -234,7 +239,7 @@ final class AgentChatModel {
 
     var canSubmitComposer: Bool {
         question != nil
-            ? question?.pageDestination == nil && stage == .waitingForInput && !stopping && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? question?.pageDestination == nil && stage == .waitingForInput && !stopping && hasSendableDraft
             : canSend
     }
     func submitComposer() {
@@ -303,11 +308,11 @@ final class AgentChatModel {
               let details = approvalDetails, details.reasonCode == Self.protectedLayerReason else { return nil }
         return AgentProtectionQuestion(approvalID: id, operationID: approval.operationID, layerIDs: details.targets)
     }
-    var canSend: Bool { targetWarning == nil && !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canSend: Bool { targetWarning == nil && !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight && hasSendableDraft }
     var canStop: Bool { busy && !stopping }
     var canResume: Bool { !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight }
     var canContinueNative: Bool { nativeInput != nil && stage == .waitingForInput && !stopping }
-    var canSteer: Bool { targetWarning == nil && workflowStep == nil && busy && runReadyForCorrections && runner != nil && !stopping && !transitioning && !backend.nativePreparationInFlight && !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canSteer: Bool { targetWarning == nil && workflowStep == nil && busy && runReadyForCorrections && runner != nil && !stopping && !transitioning && !backend.nativePreparationInFlight && hasSendableDraft }
 
     func reload(conversationID selected: UUID? = nil) {
         guard !busy, !closed, !hasInFlightEffect else { return }
@@ -383,6 +388,13 @@ final class AgentChatModel {
         }
     }
 
+    /// A legacy request can contain a private URL even if today's composer
+    /// would reject it. Never use it as a button label or a new prompt.
+    static func recoveryGoal(for run: RunRecord) -> String? {
+        let goal = run.goal ?? "Resume interrupted run"
+        return CatalogFirmsReport.containsKeyPath(goal) ? nil : goal
+    }
+
     func useCurrentArea() {
         guard canResume, let areaQuestion else { return }
         composer = areaQuestion.confirmedGoal
@@ -413,8 +425,12 @@ final class AgentChatModel {
     }
 
     func resume(_ run: RunRecord) {
-        guard canResume, recoveryRuns.contains(where: { $0.id == run.id }) else { return }
-        beginAction(goal: run.goal ?? "Resume interrupted run", recovery: run.id)
+        guard canResume, let saved = recoveryRuns.first(where: { $0.id == run.id }) else { return }
+        guard let goal = Self.recoveryGoal(for: saved) else {
+            unavailable = CatalogFirmsReport.keyHint
+            return
+        }
+        beginAction(goal: goal, recovery: saved.id)
     }
 
     var canReprepareProposal: Bool { !closed && !busy && !loadingHistory && !hasInFlightEffect && !backend.nativePreparationInFlight }
@@ -422,16 +438,36 @@ final class AgentChatModel {
         unavailable = "The map changed again. Check the current selection and request a fresh preview."
     }
 
-    func reprepareProposal(_ context: ProposalRequestContext, revision: UInt64, replay: ProposalReplay) {
+    /// Check the original draft and both stored treatments before retiring
+    /// the proposal. Only this checked request can enter Chat history.
+    @MainActor
+    struct ReprepareRequest {
+        let context: ProposalRequestContext
+        let revision: UInt64
+        let replay: ProposalReplay
+        let goal: String
+
+        init?(_ context: ProposalRequestContext, revision: UInt64, replay: ProposalReplay) {
+            let layout = context.targetLayerIDs.contains { $0.hasPrefix("art:") || $0.hasPrefix("setup:") }
+            let kind = layout ? "artwork or page IDs (prefix before the colon identifies the type)" : "layer IDs"
+            let values = JSONValue.array(replay.steps).jsonText
+            let other = replay.alternative.map { " Alternative steps: " + JSONValue.array($0).jsonText } ?? ""
+            guard ![context.humanRequest, replay.previousID, values, other].contains(where: {
+                CatalogFirmsReport.containsKeyPath($0)
+            }) else { return nil }
+            self.context = context
+            self.revision = revision
+            self.replay = replay
+            self.goal = "Re-prepare this original user request using current reads and ONLY these original \(kind): \(context.targetLayerIDs.joined(separator: ", ")). If any target is unavailable or ambiguous, ask the user. Use a new operation_id distinct from \(replay.previousID) and base_revision \(revision). Stage a fresh unapplied proposal with exactly these operations, targets and values. Steps: \(values)\(other) Original user request: \(context.humanRequest)"
+        }
+    }
+
+    func reprepareProposal(_ request: ReprepareRequest) {
+        let context = request.context
         guard canReprepareProposal, backend.documentID == context.documentID,
               backend.incarnation?.uuidString.lowercased() == context.incarnation else { return }
-        let layout = context.targetLayerIDs.contains { $0.hasPrefix("art:") || $0.hasPrefix("setup:") }
-        let kind = layout ? "artwork or page IDs (prefix before the colon identifies the type)" : "layer IDs"
-        let values = JSONValue.array(replay.steps).jsonText
-        let other = replay.alternative.map { " Alternative steps: " + JSONValue.array($0).jsonText } ?? ""
-        let goal = "Re-prepare this original user request using current reads and ONLY these original \(kind): \(context.targetLayerIDs.joined(separator: ", ")). If any target is unavailable or ambiguous, ask the user. Use a new operation_id distinct from \(replay.previousID) and base_revision \(revision). Stage a fresh unapplied proposal with exactly these operations, targets and values. Steps: \(values)\(other) Original user request: \(context.humanRequest)"
-        beginAction(goal: goal, recovery: nil, attachSelection: false, proposalContext: context,
-                    replay: .design(revision: revision, replay: replay))
+        beginAction(goal: request.goal, recovery: nil, attachSelection: false, proposalContext: context,
+                    replay: .design(revision: request.revision, replay: request.replay))
     }
 
     private func beginAction(goal: String, recovery: UUID?, attachSelection: Bool = true,
@@ -590,7 +626,8 @@ final class AgentChatModel {
     }
     func answer(_ text: String? = nil) {
         let answer = (text ?? composer).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !answer.isEmpty, let current = question, current.pageDestination == nil || answer == "Cancel",
+        guard !answer.isEmpty, !CatalogFirmsReport.containsKeyPath(answer),
+              let current = question, current.pageDestination == nil || answer == "Cancel",
               stage == .waitingForInput, !stopping, let runner else { return }
         composer = ""; question = nil; append(.init(kind: .user, text: answer))
         perform { try await runner.answer(answer) }
@@ -1216,6 +1253,9 @@ extension AgentChatModel {
             ("Measure", old.measure?.rawValue ?? "", request.measure?.rawValue ?? ""),
             ("Constraints", old.constraints, request.constraints)
         ]
+        guard !fields.contains(where: { _, before, after in
+            before != after && CatalogFirmsReport.containsKeyPath(after)
+        }) else { return }
         let changes: [String] = fields.compactMap { field, before, after in
             before == after ? nil : "\(field) → \(after.isEmpty ? "unspecified" : after)"
         }
@@ -1519,6 +1559,11 @@ extension AgentChatModel {
 
     func changeWorkflowTitle(_ id: UUID, title: String) {
         guard ownsWorkflow(id), canResume else { return }
+        guard !CatalogFirmsReport.containsKeyPath(title) else {
+            unavailable = CatalogFirmsReport.keyHint
+            return
+        }
+        if unavailable == CatalogFirmsReport.keyHint { unavailable = nil }
         workflow?.changeTitle(title.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 

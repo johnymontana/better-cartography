@@ -25,7 +25,7 @@ impl RasterRunner for ReliefRunner {
         descriptor: &DatasetDescriptor,
         cx: &mut StageContext<'_>,
     ) -> Result<RasterDelivered, SessionError> {
-        let (archive, asset) = pinned_files::verified_file(plan, descriptor, cx)?;
+        let (archive, asset) = pinned_files::verified_file(plan, descriptor, cx, None)?;
         cx.enter(Stage::ClipWrite)?;
         let geotiff = cx.staging().join("relief.tif");
         let b = if plan.clip { plan.area.bounds } else { WORLD };

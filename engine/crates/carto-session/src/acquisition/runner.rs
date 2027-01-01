@@ -40,6 +40,7 @@ pub(crate) trait AcquisitionRunner: Send + Sync {
 /// from, and what identifies it.
 pub(crate) struct Delivered {
     pub lookout: Option<carto_catalog::lookout::LookoutDelivery>,
+    pub firms: Option<carto_catalog::firms::FirmsDelivery>,
     pub file: PathBuf,
     pub assets: Vec<ResolvedAsset>,
     /// `None` unless the runner measured it (a vector source has none).
@@ -90,12 +91,13 @@ pub(crate) struct StageContext<'a> {
     pub(super) hook: Option<&'a (dyn Fn(Stage) + Send + Sync)>,
     pub(super) stage: Stage,
     pub(super) reached: Vec<Stage>,
-    /// The plan's profile's secret (#338), resolved at begin; reached only
-    /// through [`bearer_for`](Self::bearer_for).
+    /// Resolved at begin. AWS credentials are only used for signed requests.
     pub(super) credential: Option<&'a crate::Secret>,
     /// The descriptor's `network.destination_host`: the one authority the
     /// credential is sent to.
     pub(super) credential_host: &'a str,
+    /// Per-Add approval. Never set on offline, recipe or refresh operations.
+    pub(super) aws: Option<super::requester_pays::Allowance>,
     /// Added to every later `done` (#353): cumulative progress across
     /// several files. Reset when a stage is entered.
     pub(super) progress_offset: u64,
@@ -184,7 +186,7 @@ impl StageContext<'_> {
     /// Persist the reservation before dispatch. A transport interruption or
     /// process death leaves that reservation charged, without reporting an
     /// invented measurement. One count per HTTP client call, not TCP frames.
-    fn bounded(
+    pub(super) fn bounded(
         &self,
         mut request: HttpRequest<'_>,
         fetch: impl FnOnce(&HttpRequest<'_>, &AtomicBool) -> Result<HttpResponse, HttpError>,
@@ -252,12 +254,7 @@ impl StageContext<'_> {
             .begin_request(host, reserved)
             .map_err(super::transfer::failure)?;
         let reply = fetch(&request, self.cancel).map_err(|e| self.http_error(&request, e))?;
-        let retry = (reply.status == 429).then(|| {
-            reply
-                .header("retry-after")
-                .and_then(|s| s.parse::<u64>().ok())
-                .unwrap_or(60)
-        });
+        let retry_after_unix = (reply.status == 429).then(|| reply.retry_after_deadline(60));
         cache
             .borrow_mut()
             .response(
@@ -266,7 +263,7 @@ impl StageContext<'_> {
                 reply.bytes.len() as u64,
                 reply.header_bytes,
                 reply.request_bytes,
-                retry,
+                retry_after_unix,
             )
             .map_err(super::transfer::failure)?;
         Ok(reply)
@@ -279,6 +276,8 @@ impl StageContext<'_> {
         self.local_budget.get().is_some()
             || self.checkpoint.is_some()
             || self.provider_id == carto_catalog::USGS_PROVIDER_ID
+            || self.provider_id == carto_catalog::hydrosheds::PROVIDER
+            || self.provider_id == "osm"
             || matches!(
                 carto_catalog::TransferUnit::for_provider(self.provider_id),
                 carto_catalog::TransferUnit::CogWindow | carto_catalog::TransferUnit::ParquetGroup
@@ -290,6 +289,26 @@ impl StageContext<'_> {
             return self.fetch_same_origin(request);
         }
         self.bounded(request, carto_data::http::fetch)
+    }
+
+    /// One anonymous request to the exact reviewed URL. ArcGIS operations
+    /// share an origin, so a redirect could switch layers or operations.
+    pub(super) fn fetch_public_once(
+        &self,
+        url: &str,
+        limit: usize,
+    ) -> Result<HttpResponse, SessionError> {
+        self.bounded(
+            HttpRequest {
+                url,
+                range: None,
+                if_match: None,
+                bearer: None,
+                limit,
+                timeout: self.limits.request_timeout,
+            },
+            carto_data::http::fetch_one,
+        )
     }
 
     /// Follow redirects only on the request's own origin (#349).
@@ -313,6 +332,69 @@ impl StageContext<'_> {
         head_only: bool,
         strict: bool,
     ) -> Result<HttpResponse, SessionError> {
+        // Only reviewed paid imagery hosts may sign a request. In particular,
+        // the public STAC search and item re-check never receive a key.
+        if matches!(
+            self.credential_host,
+            carto_catalog::LANDSAT_HOST | carto_catalog::naip::HOST
+        ) && authority_matches(request.url, self.credential_host)
+        {
+            let (Some(allowance), Some(secret)) = (&self.aws, self.credential) else {
+                return Err(SessionError::Other(
+                    "Review the AWS payer and authorize this imagery Add first.".into(),
+                ));
+            };
+            let mut request = request;
+            if head_only {
+                request.limit = 0;
+                request.range = None;
+            }
+            allowance.reserve(request.limit)?;
+            #[cfg(test)]
+            if let Some(url) = super::requester_pays::fixture(request.url) {
+                assert!(request.bearer.is_none());
+                return self.bounded(
+                    HttpRequest {
+                        url: &url,
+                        ..request
+                    },
+                    if head_only {
+                        carto_data::http::head
+                    } else if strict {
+                        carto_data::http::partial_hop
+                    } else {
+                        carto_data::http::fetch_one
+                    },
+                );
+            }
+            let distribution = if self.credential_host == carto_catalog::naip::HOST {
+                carto_data::http::S3Distribution::Naip
+            } else {
+                carto_data::http::S3Distribution::Landsat
+            };
+            return self.bounded(request, |req, cancel| {
+                carto_data::http::requester_pays_fetch(
+                    req,
+                    cancel,
+                    head_only,
+                    secret.expose(),
+                    distribution,
+                )
+            });
+        }
+        #[cfg(test)]
+        if self.aws.is_some()
+            && let Some(url) = super::requester_pays::fixture(request.url)
+        {
+            assert!(request.bearer.is_none());
+            return self.bounded(
+                HttpRequest {
+                    url: &url,
+                    ..request
+                },
+                carto_data::http::fetch_one,
+            );
+        }
         carto_data::http::fetch_same_origin_with(
             request,
             head_only,
@@ -394,6 +476,12 @@ impl StageContext<'_> {
     /// (libcurl drops a custom Authorization header on a cross-host
     /// redirect; `credential_tests` proves it).
     pub(crate) fn bearer_for(&self, url: &str) -> Option<&str> {
+        if matches!(
+            self.credential_host,
+            carto_catalog::LANDSAT_HOST | carto_catalog::naip::HOST
+        ) {
+            return None;
+        }
         let secret = self.credential?;
         authority_matches(url, self.credential_host).then(|| secret.expose())
     }

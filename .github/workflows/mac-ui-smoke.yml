@@ -51,8 +51,8 @@ jobs:
           workspaces: engine
           save-if: 'false'
           key: release-no-lto-16-${{ steps.profile.outputs.os }}-${{ steps.profile.outputs.hash }}-${{ steps.profile.outputs.gdal }}
-      - name: Build the release engine and bindings
-        run: scripts/build-engine.sh release
+      - name: Build the smoke engine and bindings with the release profile
+        run: scripts/build-engine.sh smoke
       - uses: actions/cache/restore@v6
         with:
           path: |
@@ -81,5 +81,7 @@ jobs:
             ${{ steps.smoke.outputs.evidence }}/*.png
             ${{ steps.smoke.outputs.evidence }}/smoke.log
             ${{ steps.smoke.outputs.evidence }}/summary.json
+            ${{ steps.smoke.outputs.evidence }}/catalog-report/index.html
+            ${{ steps.smoke.outputs.evidence }}/catalog-report/report.json
           retention-days: 3
           if-no-files-found: error

@@ -36,6 +36,28 @@ struct LayerOfflineTextTests {
         #expect(LayerSourceNotice(row, readable: { _ in false }) == nil)
     }
 
+    @Test func aLocalArchiveReportsBoundsAndAStoredPartialImageCanBeChecked() throws {
+        let local = #"""
+        {"ready":true,"layers":[{"layer_id":"map","layer_name":"Subset","kind":"vector",
+         "state":{"state":"offline"},"linked_files":["/tmp/example.pmtiles"],"tile_source":"PMTiles",
+         "covered_area":{"west":9.9,"south":49.9,"east":10.1,"north":50.1},
+         "source_pinning":{"state":"not_applicable"}}]}
+        """#
+        let archive = try layer(local)
+        #expect(LayerOfflineText.offline(archive).contains("Local archive · bounds"))
+        #expect(!LayerOfflineText.canPrepare(archive))
+        let partial = #"""
+        {"ready":true,"layers":[{"layer_id":"map","layer_name":"Trails","kind":"raster",
+         "state":{"state":"offline"},"linked_files":[],"map_delivery":"Partial display image · 2 missing tiles or chunks",
+         "covered_area":null,"source_pinning":{"state":"not_pinned","pinnable":0,
+         "bytes_estimate":{"value":null,"reason":"no remote source"},"gaps":[]}}]}
+        """#
+        let stored = try layer(partial)
+        #expect(stored.mapDelivery?.hasPrefix("Partial") == true)
+        #expect(stored.coveredArea == nil)
+        #expect(LayerOfflineText.canPrepare(stored))
+    }
+
     @Test func aCatalogLayerIsReadyWithItsCoveredAreaAndPinnableFiles() throws {
         let r = try layer(Self.notPinned)
         #expect(r.state == .offline)
