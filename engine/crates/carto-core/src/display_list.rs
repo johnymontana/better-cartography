@@ -13,7 +13,9 @@ use crate::project::LayerId;
 use crate::style::Color;
 
 mod label_diagnostics;
-pub use label_diagnostics::{LabelDecision, LabelDiagnostics, LabelReason, LabelState};
+pub use label_diagnostics::{
+    LabelDecision, LabelDiagnostics, LabelReason, LabelState, RequiredLabel, RequiredName,
+};
 mod image_pixels;
 pub use image_pixels::{ImagePixels, TerrainImageOrigin};
 

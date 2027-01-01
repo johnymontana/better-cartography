@@ -223,6 +223,45 @@ fn actual_metal_matches_cpu_masks_and_values_and_fallback_is_explicit() {
     gpu.inject_gpu_allocation_failure(true);
     assert!(gpu.execute_window(&p, &mut source, w, &control).is_err());
 }
+/// Where the Metal executor is not built (iOS and its simulator, Linux),
+/// `Auto` runs every node on the CPU kernels and records why; the result is
+/// the CPU backend's, and only `RequireMetal` refuses.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn without_the_metal_executor_auto_runs_on_the_cpu_and_says_why() {
+    let mut source = Fixture::new(129, 131);
+    let p = plan(&source.grid, true);
+    let control = TerrainReadControl::new(32 * 1024 * 1024).unwrap();
+    let w = whole(&source.grid);
+    let cpu = TerrainExecutor::new(Backend::Cpu, 0)
+        .execute_window(&p, &mut source, w, &control)
+        .unwrap();
+    let mut auto = TerrainExecutor::new(Backend::Auto, 0);
+    assert!(!auto.metal_available());
+    assert_eq!(
+        auto.metal_unavailable_reason(),
+        Some("Metal unavailable on this platform")
+    );
+    let result = auto.execute_window(&p, &mut source, w, &control).unwrap();
+    assert_eq!(result.tile.values, cpu.tile.values);
+    assert_eq!(result.tile.valid, cpu.tile.valid);
+    assert_eq!(result.tile.filled, cpu.tile.filled);
+    assert!(
+        result
+            .stats
+            .nodes
+            .iter()
+            .all(|n| n.backend == ActualBackend::Cpu && n.fallback.is_some())
+    );
+    drop((result, cpu));
+    let mut required = TerrainExecutor::new(Backend::RequireMetal, 0);
+    assert!(
+        required
+            .execute_window(&p, &mut source, w, &control)
+            .is_err()
+    );
+    assert_eq!(control.used_bytes(), 0);
+}
 #[test]
 fn composed_and_branch_support_accumulates_per_edge() {
     let g = grid(100, 100);

@@ -50,6 +50,7 @@ fn scene_features_reject_ambiguous_keys_and_retain_identity() {
         .create_terrain_scene(&terrain, "Guide", None, None, s.revision())
         .unwrap()
         .scene_id;
+    s.take_change_events();
     let before = s.project.layers.clone();
     let catalog = s.scene_features(&id).unwrap();
     assert!(catalog.features.is_empty());

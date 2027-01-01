@@ -33,7 +33,7 @@ impl Database {
             "tsv" => format!("read_csv_auto({path}, delim = '\t', sample_size = -1)"),
             "parquet" | "geoparquet" => format!("read_parquet({path})"),
             "xlsx" => {
-                self.execute_batch("LOAD excel;").map_err(|e| {
+                self.load_import_extension("excel").map_err(|e| {
                     DataError::Other(format!(
                         "XLSX import needs DuckDB's optional excel extension: {e}"
                     ))
@@ -276,6 +276,77 @@ impl Database {
             quote_ident(other_table)
         );
         self.alter_table(table, &sql)
+    }
+}
+
+/// A Census boundary's key is only meaningful within its level and vintage.
+/// Check every row, including those outside the map's clipped extent. Never
+/// echo an untrusted row or coerce a numeric code back into padded text.
+#[derive(Clone, Copy, Debug)]
+pub struct CensusJoin {
+    pub county: bool,
+    pub vintage: u16,
+}
+
+impl CensusJoin {
+    pub fn check_file(&self, db: &Database, path: &Path, key: &str) -> Result<(), DataError> {
+        self.validate(db, &db.table_reader(path)?, &db.table_columns(path)?, key)
+    }
+
+    pub fn check_snapshot(&self, db: &Database, table: &str, key: &str) -> Result<(), DataError> {
+        self.validate(db, &quote_ident(table), &db.describe(table)?, key)
+    }
+
+    fn validate(
+        &self,
+        db: &Database,
+        reader: &str,
+        columns: &[ColumnInfo],
+        key: &str,
+    ) -> Result<(), DataError> {
+        let field = |name: &str| columns.iter().find(|c| c.name.eq_ignore_ascii_case(name));
+        let (level, width) = if self.county {
+            ("county", 5)
+        } else {
+            ("state", 2)
+        };
+        if field("GEOLEVEL").is_none() || field("VINTAGE").is_none() {
+            return Err(DataError::Other(format!(
+                "GEOID requires GEOLEVEL ({level}) and VINTAGE ({}) in the statistics table.",
+                self.vintage
+            )));
+        }
+        if field(key).is_none_or(|c| c.data_type != "VARCHAR") {
+            return Err(DataError::Other(format!(
+                "GEOID must be {width}-digit text, including leading zeros."
+            )));
+        }
+        let sql = format!(
+            "SELECT count(*)>0 AND count(*) FILTER (WHERE (lower(GEOLEVEL::VARCHAR)='{level}') IS NOT TRUE)=0,
+            count(*) FILTER (WHERE (VINTAGE::VARCHAR='{}') IS NOT TRUE)=0,
+            count(*) FILTER (WHERE regexp_full_match({},'[0-9]{{{width}}}') IS NOT TRUE)=0 FROM {reader}",
+            self.vintage,
+            quote_ident(key)
+        );
+        let (level_ok, vintage_ok, format_ok): (bool, bool, bool) =
+            db.run(|conn| conn.query_row(&sql, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))))?;
+        if !level_ok {
+            return Err(DataError::Other(format!(
+                "GEOID requires GEOLEVEL {level} on every statistics row."
+            )));
+        }
+        if !vintage_ok {
+            return Err(DataError::Other(format!(
+                "GEOID requires VINTAGE {}. Review a crosswalk before switching years.",
+                self.vintage
+            )));
+        }
+        if !format_ok {
+            return Err(DataError::Other(format!(
+                "GEOID requires {width}-digit text on every statistics row."
+            )));
+        }
+        Ok(())
     }
 }
 

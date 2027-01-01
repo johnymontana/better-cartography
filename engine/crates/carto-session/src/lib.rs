@@ -42,6 +42,7 @@ pub mod local {
 }
 pub use vector_import::{LayerImportSummary, PreparedVectorImport, VectorImportSnapshot};
 
+pub mod acs;
 pub mod capabilities;
 mod constraint_edits;
 use constraint_edits::EditIntent;
@@ -85,7 +86,8 @@ mod package_io;
 mod prepared_data;
 mod publication;
 pub use package_io::{
-    PackageContents, PackageWriteSnapshot, PreparedPackageRead, PreparedPackageWrite,
+    CompatibilityStatus, PackageCompatibility, PackageContents, PackageWriteSnapshot,
+    PreparedPackageRead, PreparedPackageWrite, StampState,
 };
 mod tile_layers;
 mod vector_tiles;
@@ -1133,6 +1135,7 @@ pub struct RasterExport {
 /// engine lock) is free; see [`Session::prepare_raster_export`].
 #[derive(Debug, Clone)]
 pub struct RasterExportJob {
+    hazards: catalog_rights::HazardWindow,
     preview_only: bool,
     agent: Option<publication::AgentExportBinding>,
     dl: DisplayList,
@@ -1292,6 +1295,7 @@ impl RasterExportJob {
                             .is_some_and(publication::AgentExportBinding::stopped)
                 },
                 |outputs, recovery, issued| {
+                    self.hazards.before_issue()?;
                     publication::issue_export(
                         self.agent.as_ref(),
                         handle,
@@ -1708,6 +1712,7 @@ pub struct Session {
     /// operations that may already have replaced a table.
     data_revision: u64,
     package_dir: Option<PathBuf>,
+    cli_origin: Option<Box<package_io::CliOrigin>>,
     /// `Some(n)` when the source this session read had schema `n`, older
     /// than the current one, and this session has not itself written the
     /// package since: the document id and revision were assigned on load
@@ -1785,15 +1790,24 @@ pub struct Session {
     /// The catalog search, plan and acquisition read instead of the bundled
     /// one (#336: the loopback fixture provider); `None`: the bundled one.
     acquisition_catalog: Option<std::sync::Arc<carto_catalog::Catalog>>,
+    outdoor_checks: std::collections::BTreeMap<
+        carto_catalog::outdoors::OutdoorSource,
+        carto_catalog::outdoors::OutdoorListing,
+    >,
+    /// User-selected PBF paths for this document. Never persisted.
+    osm_selection: Option<acquisition::osm::LocalSelection>,
     /// Where connection profiles' secrets are resolved (#338); `None`: no
     /// profile is connected.
+    acs_pending: Option<acs::Pending>,
     credential_store: Option<std::sync::Arc<dyn credentials::CredentialStore>>,
     /// The latest scene search of each STAC dataset (#347), session memory
     /// only: a plan naming its scenes pins their identity from it.
-    scene_searches: std::collections::BTreeMap<String, carto_catalog::SceneSearch>,
+    scene_searches: std::collections::BTreeMap<String, stac::CachedSceneSearch>,
     /// The staged catalog refresh preview (#360): one per session, a newer
     /// one replaces it, applying takes it.
     staged_refresh: Option<Box<acquisition::PreparedRefresh>>,
+    /// Only the most recently registered preview may replace the staged one.
+    latest_refresh_job: RefCell<Option<JobId>>,
     /// The National Map products URL the USGS search reads (#354); `None`:
     /// [`carto_catalog::TNM_PRODUCTS_URL`]. Set only by
     /// `set_catalog_usgs_base_url` (tests, the CLI's hidden flag).
@@ -1835,6 +1849,7 @@ impl Session {
             db: None,
             data_revision: 0,
             package_dir: None,
+            cli_origin: None,
             migrated_from_schema: None,
             inherited_identity_from: None,
             tile_cache_directory: None,
@@ -1871,10 +1886,14 @@ impl Session {
             terrain_job_before_publication: None,
             #[cfg(any(test, feature = "test-support"))]
             database_query_test_configuration: None,
+            osm_selection: None,
             acquisition_catalog: None,
+            outdoor_checks: Default::default(),
+            acs_pending: None,
             credential_store: None,
             scene_searches: Default::default(),
             staged_refresh: None,
+            latest_refresh_job: RefCell::default(),
             tnm_api_url: None,
             tile_snapshot_facts: RefCell::default(),
         }
@@ -1975,6 +1994,10 @@ impl Session {
         }
         if replacement.scene_searches.is_empty() {
             replacement.scene_searches = self.scene_searches.clone();
+            // A reopened document must review Collection 1 pixels in its own session.
+            replacement
+                .scene_searches
+                .remove(carto_catalog::SENTINEL_C1_DATASET);
         }
         if replacement.tnm_api_url.is_none() {
             replacement.tnm_api_url = self.tnm_api_url.clone();
@@ -3377,10 +3400,11 @@ impl Session {
     ) -> Result<RasterExportJob, SessionError> {
         let geometry = raster_export_geometry(&self.project, options)?;
         let scale = map_scale_denominator(&self.project, &geometry.viewport);
-        self.require_layer_uses(&self.project.layers, Some(scale), intended)?;
+        let hazards = self.require_layer_uses(&self.project.layers, Some(scale), intended)?;
         require_legacy_terrain_free(&self.project, &geometry.viewport)?;
         let db = self.db.as_ref().ok_or(SessionError::NoDatabase)?;
         let mut job = raster_job(db, &self.project, options, self.export_scene_options())?;
+        job.hazards = hazards;
         job.preview_only = matches!(intended, catalog_rights::CatalogUse::Viewing);
         job.agent = self.agent_export_binding();
         self.last_warnings.replace(job.dl.warnings.clone());
@@ -3485,6 +3509,7 @@ fn raster_job_with_admission(
         None
     };
     Ok(RasterExportJob {
+        hazards: Default::default(),
         preview_only: false,
         agent: None,
         dl,
@@ -11892,7 +11917,14 @@ pub use feature_hits::{FeatureHits, FeatureProbe, FeatureRef};
 // `catalog_describe` and `catalog_plan`, offline inspections over the
 // bundled descriptors of `carto-catalog`.
 mod catalog;
+pub mod catalog_directory;
+mod water;
+pub use carto_catalog::water::{WaterReview, WaterSelection, product as is_water_product};
 mod catalog_library;
+mod catalog_places;
+pub mod outdoors;
+pub use carto_catalog::places::{PlaceExtract, PlaceQuery};
+pub use catalog_places::PlaceStore;
 // Route corridor, selected polygon and typed bounds (#778).
 mod catalog_area;
 pub use carto_catalog::{
@@ -11902,31 +11934,41 @@ pub use carto_catalog::{
 };
 pub use carto_catalog::{AreaFootprint, AreaOutline, AreaRule, CUT_TO_AREA, FeatureBinding};
 // The bundled Earth Search imagery (#835).
+pub use carto_catalog::census::{CensusRequest, CensusReview, CensusTable};
 pub use carto_catalog::{
-    EARTH_SEARCH_API, LANDSAT_UNAVAILABLE, SCENES_NOT_CHOSEN, UNTIL_SCENES_CHOSEN,
+    EARTH_SEARCH_API, LANDSAT_DATASET, LANDSAT_HOST, LANDSAT_PROFILE, SCENES_NOT_CHOSEN,
+    UNTIL_SCENES_CHOSEN,
 };
-pub use carto_catalog::{EditionRights, PublicationReview, UseDecision};
-pub use catalog::CatalogSearchRequest;
+pub use carto_catalog::{EditionRights, OvertureOptions, PublicationReview, UseDecision};
+pub use catalog::{CatalogReplay, CatalogSearchRequest};
 // Compare up to three catalog datasets for one area, offline (#779).
 mod catalog_compare;
+mod catalog_natural_earth;
+mod catalog_terrain;
+pub use carto_catalog::natural_earth::{NaturalEarthComparison, NaturalEarthRequest};
 pub use carto_catalog::{CompareRequest, Comparison, ComparisonEntry};
+pub use carto_catalog::{TerrainChoice, TerrainOptions, TerrainOptionsRequest};
 // The assistant's catalog plan proposal, offline (#362, CAT-07).
 mod catalog_proposal;
 mod catalog_registry;
-pub use carto_catalog::{CatalogProposal, ProposalCandidate, ProposalRequest};
+pub use carto_catalog::{CatalogProposal, ProposalCandidate, ProposalRequest, opentopography};
 // Connect a Service (#349): WFS 2.0.0 and OGC API Features descriptors,
 // described on request and kept in the session.
 mod catalog_service;
 // WMS/WMTS capabilities and imagery plans (#348).
 mod catalog_imagery;
+pub use carto_catalog::ServiceInspection;
 pub use carto_catalog::{
     ImageryAxisOrder, OgcImageryDelivery, OgcImageryPlan, OgcImageryRequest, OgcImageryStorageMode,
     RESULT_LIVE_SERVICE_LINK, RESULT_SERVICE_IMAGE,
 };
 pub use carto_catalog::{ServiceDescription, ServiceEndpoint, ServiceKind};
-pub use catalog_service::{ServiceLicence, describe_service};
+pub(crate) use catalog_service::arcgis;
+pub use catalog_service::{ServiceLicence, describe_service, inspect_arcgis, inspect_service};
 // STAC discovery and scene search (#347), reusable by #355.
 mod stac;
+pub use acquisition::swiss::SwissSearch;
+pub use carto_catalog::swiss;
 pub use carto_catalog::{
     DisplayStretch, IMAGERY_RECIPES, ImageryDelivered, ImageryRecipe, ImageryRequest,
     SceneCandidate, ScenePriority, SceneSearch, SceneSearchRequest, ServiceOptions, StacCollection,
@@ -11946,13 +11988,18 @@ pub use tnm::{
 };
 // Add to Map as a cancellable network job (#336).
 mod acquisition;
+pub use acquisition::osm::PreparedOsmFiles;
 pub use acquisition::{
     ACQUISITION_OPERATION, AcquisitionFailure, AcquisitionLimits, AcquisitionOptions,
     AcquisitionOutcome, AcquisitionSnapshot, AuthReason, PreparedAcquisition, Sleeper,
 };
+pub use acquisition::{
+    LocalCover, PreparedRegion, PreparedSceneRead, RegionalFile, RegionalVector, VerifiedSceneRead,
+};
 pub use carto_catalog::{
     FIXTURE_ASSET_PATH, FixtureProvider, OVERTURE_RELEASE, overture_fixture_key, plan_id,
 };
+pub use carto_catalog::{SceneReadRequest, SceneReadResult};
 // A suggested basemap: one recipe, one job, one grouped Undo step (#361).
 pub use acquisition::{
     PreparedRecipe, RECIPE_ADD_GROUP_STAGE, RECIPE_OPERATION, RecipeOutcome, RecipePlanRequest,
@@ -12178,10 +12225,12 @@ pub use offline::{
 // Refresh a catalog layer with a preview (#360).
 pub use acquisition::{
     EditPolicy, PreparedRefresh, REFRESH_APPLY_OPERATION, REFRESH_COMPARE_STAGE,
-    REFRESH_PREVIEW_OPERATION, RefreshAddedColumn, RefreshApplyRequest, RefreshAttributeChange,
-    RefreshBlocker, RefreshChange, RefreshColumnMapping, RefreshCounts, RefreshEdits,
-    RefreshLabelOverrides, RefreshMappingChoice, RefreshOutcome, RefreshPreview, RefreshReference,
-    RefreshSchema, RefreshSnapshot,
+    REFRESH_PREVIEW_OPERATION, RefreshAddedColumn, RefreshAnalysis, RefreshApplyRequest,
+    RefreshApproval, RefreshAttributeChange, RefreshBlocker, RefreshChange, RefreshColumnMapping,
+    RefreshConflict, RefreshCounts, RefreshDiff, RefreshEdits, RefreshFieldDelta, RefreshGrid,
+    RefreshHistory, RefreshInspection, RefreshLabelOverrides, RefreshMappingChoice, RefreshOutcome,
+    RefreshPreview, RefreshRecord, RefreshReference, RefreshResolution, RefreshSchema,
+    RefreshSnapshot, RefreshVersion,
 };
 pub use acquisition::{RefreshFeatureOverride, RefreshFeatureOverrides};
 

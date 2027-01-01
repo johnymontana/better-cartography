@@ -1,1 +1,1 @@
-Create and rename 3D scenes from prepared terrain in Studio or with `carto scene`. Save a copy and reopen the scene summary offline, including its crop, scale and terrain link, even in a map with no pages (#1269).
+Inspect saved 3D scenes offline, including their crop, scale and terrain link, even in a map with no pages. Debug, test and explicitly enabled builds can also create and rename scenes from prepared terrain in Studio or with `carto scene` (#1269).

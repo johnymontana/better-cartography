@@ -11,6 +11,7 @@ use std::{
     },
 };
 
+// Desktop allowances pending the iPad resource profile (PL-22).
 pub(super) const CACHE_ALLOWANCE: usize = 128 << 20;
 const SUBMISSION_ALLOWANCE: u64 = 512 << 20;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

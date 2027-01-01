@@ -1,0 +1,1 @@
+- The Assistant can preview category, sequential and diverging palettes. Recorded class keys show actual colors, counts, missing values and empty ranges for comparison across maps (#1110).

@@ -14,6 +14,7 @@
 //! statistics meet the area: `resolve_release → read_footers → download →
 //! verify → clip_write → add_layer`.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -26,6 +27,136 @@ use crate::catalog::Catalog;
 use crate::descriptor::DatasetDescriptor;
 use crate::provider::BundledProvider;
 use crate::snapshot::ResolvedAsset;
+
+/// The exact working-copy columns and a locally computed checksum of the
+/// retained rows, after clipping and seam removal. Never a publisher digest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OvertureSubset {
+    pub options: OvertureOptions,
+    pub local_sha256: String,
+}
+
+/// A GeoParquet projection. An explicit empty list keeps only the feature
+/// key and geometry. Omitting the option keeps the descriptor's full schema.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct OvertureOptions {
+    pub fields: Vec<String>,
+    /// Divide dense work into smaller local batches, under the same cap.
+    pub split: bool,
+}
+
+impl OvertureOptions {
+    pub(crate) fn normalized(&self, descriptor: &DatasetDescriptor) -> Result<Self, CatalogError> {
+        if descriptor.provider_id != OVERTURE_PROVIDER_ID {
+            return Err(CatalogError::InvalidRequest(
+                "Overture fields apply only to Overture datasets.".into(),
+            ));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        if self.fields.len() > descriptor.columns.len()
+            || self.fields.iter().any(|field| {
+                !seen.insert(field) || !descriptor.columns.iter().any(|c| c.name == *field)
+            })
+        {
+            return Err(CatalogError::InvalidRequest(
+                "Select each field once from this Overture edition’s reviewed columns.".into(),
+            ));
+        }
+        Ok(Self {
+            fields: descriptor
+                .columns
+                .iter()
+                .filter(|c| matches!(c.name.as_str(), "id" | "geometry") || seen.contains(&c.name))
+                .map(|c| c.name.clone())
+                .collect(),
+            split: self.split,
+        })
+    }
+}
+
+impl crate::AcquisitionPlan {
+    pub fn overture_options(&self) -> Option<&OvertureOptions> {
+        self.service_options.as_ref()?.overture.as_ref()
+    }
+}
+
+/// Compressed sizes measured from the pinned Buildings footers. Keeping
+/// per-part totals avoids bundling every column offset of 65,536 groups.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CostGuide {
+    release: String,
+    fields: Vec<String>,
+    parts: Vec<(String, u64, u64, Vec<u64>)>,
+}
+
+fn buildings_guide(
+    descriptor: &DatasetDescriptor,
+    plan: &crate::AcquisitionPlan,
+) -> Option<(u64, u64, u64)> {
+    static GUIDE: OnceLock<CostGuide> = OnceLock::new();
+    let guide = GUIDE.get_or_init(|| {
+        serde_json::from_str(include_str!("../assets/overture-building-costs.json"))
+            .expect("reviewed Buildings costs")
+    });
+    if descriptor.id != "overture.buildings"
+        || guide.release != plan.release.id
+        || guide.parts.len() != descriptor.part_index.len()
+    {
+        return None;
+    }
+    let (mut metadata, mut groups, mut projected, mut outlines) = (0, 0, 0, 0);
+    for (part, (etag, bytes, n, amounts)) in descriptor.part_index.iter().zip(&guide.parts) {
+        if !part.bbox?.meets(&plan.area.bounds) {
+            continue;
+        }
+        if part.etag.as_ref()? != etag || amounts.len() != guide.fields.len() {
+            return None;
+        }
+        metadata += bytes;
+        groups += n;
+        for (name, size) in guide.fields.iter().zip(amounts) {
+            if matches!(name.as_str(), "id" | "geometry") || name.starts_with("bbox.") {
+                outlines += size;
+                projected += size;
+            } else if plan
+                .overture_options()
+                .is_none_or(|o| o.fields.contains(name))
+            {
+                projected += size;
+            }
+        }
+    }
+    (groups > 0).then(|| (metadata, projected / groups, outlines / groups))
+}
+
+/// A measured reference group is not an estimate of the number of groups
+/// a district needs. The latter remains unknown until Add verifies the
+/// intersecting row-group envelopes and selected byte spans.
+pub(crate) fn guide_plan(descriptor: &DatasetDescriptor, plan: &mut crate::AcquisitionPlan) {
+    let Some((metadata, mean, outlines)) = buildings_guide(descriptor, plan) else {
+        return;
+    };
+    plan.estimates.download_bytes = crate::Estimate::unknown(format!(
+        "{metadata} bytes of pinned metadata. Measured mean per candidate row group: {mean} bytes with these fields, {outlines} bytes for outlines only. Add checks the total against the cap before reading any group."
+    ));
+    // Existing uncustomized plans retain their legacy identities. Refuse
+    // impossible explicit projections before starting even a metadata read.
+    if plan.overture_options().is_some()
+        && let Some(budget) = plan
+            .transfer
+            .as_ref()
+            .and_then(|t| t.checkpoint_budget.as_ref())
+        && metadata > budget.metadata_bytes.min(budget.body_bytes)
+    {
+        plan.blockers.push(crate::Blocker::AreaUnsupported {
+            reason: "Even the Buildings footers exceed this job’s limit. Choose a smaller district before Add.".into(),
+        });
+        plan.acquirable = false;
+    }
+}
 
 /// The provider id, the first segment of every Overture dataset id.
 pub const OVERTURE_PROVIDER_ID: &str = "overture";
@@ -50,6 +181,31 @@ pub struct OvertureReleaseReview {
 }
 
 impl OvertureReleaseReview {
+    /// Separate known Overture editions before lexical search. Keep other
+    /// version terms intact. A comparison mentioning both still needs review.
+    pub fn query_parts(text: &str) -> (Cow<'_, str>, Option<&'static str>) {
+        if !text.contains(RETIRED_OVERTURE_RELEASE) && !text.contains(OVERTURE_RELEASE) {
+            return (Cow::Borrowed(text), None);
+        }
+        let mut edition = None;
+        let mut terms = Vec::new();
+        for word in text.split(|c: char| !c.is_alphanumeric() && c != '-' && c != '.') {
+            match word.trim_end_matches('.') {
+                RETIRED_OVERTURE_RELEASE => edition = Some(RETIRED_OVERTURE_RELEASE),
+                OVERTURE_RELEASE => {
+                    edition.get_or_insert(OVERTURE_RELEASE);
+                }
+                _ if !word.is_empty() => terms.push(word),
+                _ => {}
+            }
+        }
+        if edition.is_some() {
+            (Cow::Owned(terms.join(" ")), edition)
+        } else {
+            (Cow::Borrowed(text), None)
+        }
+    }
+
     /// Limit the offer to the three reviewed products and the same dataset.
     pub fn for_release(d: &DatasetDescriptor, release: &str) -> Option<Self> {
         if release != RETIRED_OVERTURE_RELEASE
@@ -161,6 +317,43 @@ pub fn overture_fixture_parts() -> Vec<ResolvedAsset> {
     ]
 }
 
+/// The separate, synthetic district pack shares the real projection,
+/// geometry, validator and range paths with all enabled themes. Its data
+/// lives only in testdata. No URL is accepted from the fixture metadata.
+fn district_parts(base: &str, product: &str) -> Vec<ResolvedAsset> {
+    #[derive(Deserialize)]
+    struct Pin {
+        etag: String,
+        bytes: u64,
+        bbox: GeographicBounds,
+    }
+    let pins: BTreeMap<String, Pin> =
+        serde_json::from_str(include_str!("../assets/overture-district-pins.json"))
+            .expect("district fixture metadata");
+    let names: &[&str] = match product {
+        "places" | "addresses" | "connectors" => &["points"],
+        "transportation" => &["lines"],
+        _ => &["west", "east"],
+    };
+    names
+        .iter()
+        .map(|name| {
+            let pin = &pins[*name];
+            ResolvedAsset {
+                location: format!("{base}/{name}.parquet"),
+                bytes: Some(pin.bytes),
+                etag: Some(pin.etag.clone()),
+                bbox: Some(pin.bbox),
+                last_modified: None,
+                sha256: None,
+                pinned: None,
+                published_checksum: None,
+                item: None,
+            }
+        })
+        .collect()
+}
+
 /// The bundled Overture provider read from `base_url`
 /// (`http://127.0.0.1:PORT`) instead of S3: tests and `carto catalog add
 /// --overture-base-url` serve the fixture pack's two parts at their
@@ -181,12 +374,20 @@ pub fn overture_rebased(base_url: &str) -> Result<BundledProvider, CatalogError>
             "the Overture base URL {base_url:?} is not an http(s) URL without a query"
         )));
     }
+    let district = base
+        .strip_prefix("http://127.0.0.1:")
+        .and_then(|s| s.strip_suffix("/district-v1"))
+        .and_then(|s| s.parse::<u16>().ok())
+        .is_some_and(|port| port > 0);
     let descriptors: Vec<DatasetDescriptor> = Catalog::bundled()
         .descriptors()
         .filter(|d| d.provider_id == OVERTURE_PROVIDER_ID)
         .cloned()
         .map(|mut d| {
-            let parts = if d.product == "places" {
+            let parts = if district {
+                d.release.note = Some("Synthetic district fixture on loopback.".into());
+                district_parts(base, &d.product)
+            } else if d.product == "places" {
                 let mut parts = overture_fixture_parts();
                 for asset in &mut parts {
                     asset.location = overture_part_url(base, &asset.location);
