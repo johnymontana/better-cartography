@@ -98,7 +98,7 @@ extension StudioSmokeTests {
         host.layoutPreferenceChanged(enabled: true)
         host.showLayout()
         XCTAssertEqual(layout.selectedPage?.id, first.id)
-        let package = output.appending(path: "Atlas.bcarto")
+        let package = try fixtureDirectory(in: output).appending(path: "Atlas.bcarto")
         try doc.engine.savePackage(path: package.path)
         let other = MapDocument()
         defer { other.close() }
