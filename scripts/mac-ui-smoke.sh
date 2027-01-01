@@ -13,11 +13,25 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   echo "evidence=$evidence" >> "$GITHUB_OUTPUT"
 fi
 
+# Seed one public, immutable source without accessing any user cache.
+name=ne_110m_rivers_lake_centerlines.geojson
+fixture="../testdata/natural-earth-examples/$name"
+digest=$(shasum -a 256 "$fixture" | cut -d' ' -f1)
+grep -Fxq "$digest  $name" ../testdata/natural-earth.sha256
+mkdir -p "$root/source-test/natural-earth-cache-v1"
+cp "$fixture" "$root/source-test/natural-earth-cache-v1/$digest"
+
 xcodegen generate --spec project-smoke.yml
+python3 ../scripts/catalog/add_source_fixture.py "$root/ogc-address" &
+source_server_pid=$!
 # Serve only the pinned fixture pack, slowly enough to stop between ranges.
 python3 ../scripts/catalog-fixture-serve.py --port 0 --port-file "$root/fixture-port" --rate 180 >"$root/fixture.log" 2>&1 &
 fixture_pid=$!
 stop_catalog_fixtures() {
+  if [[ -n "${source_server_pid:-}" ]]; then
+    kill "$source_server_pid" 2>/dev/null || true
+    wait "$source_server_pid" 2>/dev/null || true
+  fi
   if [[ -n "${fixture_pid:-}" ]]; then
     kill "$fixture_pid" 2>/dev/null || true
     wait "$fixture_pid" 2>/dev/null || true
@@ -40,10 +54,18 @@ for _ in {1..300}; do
     fixture_pid=""
     fixture_failed "exit $fixture_status"
   fi
-  [[ -s "$root/fixture-port" ]] && break
+  if [[ -n "${source_server_pid:-}" ]] && ! kill -0 "$source_server_pid" 2>/dev/null; then
+    source_status=0
+    wait "$source_server_pid" || source_status=$?
+    source_server_pid=""
+    echo "Add Source fixture exited before launch (status $source_status)." | tee -a "$evidence/smoke.log" >&2
+    exit 1
+  fi
+  [[ -s "$root/fixture-port" && -s "$root/ogc-address" ]] && break
   sleep 0.1
 done
 [[ -s "$root/fixture-port" ]] || fixture_failed "timeout"
+[[ -s "$root/ogc-address" ]] || { echo "Add Source fixture failed to start."; exit 1; }
 result="$root/Smoke.xcresult"
 xcodebuild test -project BetterCartographySmoke.xcodeproj -scheme MacSmoke \
   -configuration Debug -destination 'platform=macOS' -derivedDataPath build \
@@ -96,9 +118,9 @@ for mode in ("before", "before-metal", "workbench", "drawing-board", "map-review
         sys.exit(f"Missing or invalid capture: {image.name}")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 25
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 27
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly 25 passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly 27 passed Mac smoke tests, with no failures or skips")
 for name in ("welcome", "quiet-basemap", "quiet-basemap-before", "quiet-basemap-after", "quiet-proof-before", "quiet-proof-after", "aspect-classes", "aspect-key", "source-compatibility", "map-form", "map-description", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
              "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-connections", "catalog-terrain",
              "iceland-advice", "compose-page", "compose-layout",
@@ -124,7 +146,10 @@ for name in ("welcome", "quiet-basemap", "quiet-basemap-before", "quiet-basemap-
              "name-placement", "name-frames", "required-names",
              "visitor-plan", "visitor-plan-needs-elevation",
              "workflow-catalog", "workflow-review", "workflow-continued",
-             "catalog-3dep-surveys", "catalog-3dep-review"):
+             "catalog-gebco-plan", "catalog-gebco",
+             "catalog-3dep-surveys", "catalog-3dep-review",
+             "catalog-intake", "catalog-intake-cancel",
+             "natural-earth-scales", "natural-earth-inset", "natural-earth-offline", "natural-earth-rivers"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")
 PY

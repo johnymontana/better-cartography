@@ -31,6 +31,8 @@ struct StudioJob: Identifiable, Equatable {
     let state: JobState
     let operation: String?
     let network: Bool
+    let bundled: Bool
+    var catalogJob: Bool { network || bundled }
     let detail: String
     let fraction: Double?
     let canStop: Bool
@@ -41,6 +43,7 @@ struct StudioJob: Identifiable, Equatable {
 
     var live: Bool { [.queued, .running, .cancelling].contains(state) }
     var category: String {
+        if bundled { return "Offline" }
         if network { return "Network" }
         switch kind {
         case .terrainRender: return "Relief"
@@ -51,7 +54,8 @@ struct StudioJob: Identifiable, Equatable {
         }
     }
 
-    init(_ record: JobRecord, owner: UUID, stopSent: Bool = false) {
+    init(_ record: JobRecord, owner: UUID, bundled: Bool = false, stopSent: Bool = false) {
+        self.bundled = bundled
         self.owner = owner
         id = record.id
         kind = record.kind
@@ -61,10 +65,10 @@ struct StudioJob: Identifiable, Equatable {
         published = record.outputs.filter(\.published).map(\.path)
         recoveryDirectory = record.recoveryDirectory
         let late = record.state == .completed && (stopSent || record.cancelRequested)
-        let download = NetworkJobPresentation(record: record, stages: [], stopSent: stopSent)
+        let download = NetworkJobPresentation(record: record, stages: [], bundled: bundled, stopSent: stopSent)
         let pin = record.operationId == "catalog.offline.run"
         let remoteTerrain = record.operationId == "terrain.offline.run"
-        network = download != nil || pin || remoteTerrain
+        network = (download != nil && !bundled) || pin || remoteTerrain
         canStop = [.queued, .running].contains(record.state) && !record.cancelRequested
         needsReview = [.unknownEffect, .failed].contains(record.state) || late
             || download?.partial == true || recoveryDirectory != nil
@@ -79,6 +83,7 @@ struct StudioJob: Identifiable, Equatable {
             detail = "Result unknown. Check the destination and map before trying again."
         case .failed:
             if pin || remoteTerrain { detail = "Offline preparation failed. Check the layer’s source." }
+            else if bundled { detail = "Import failed. Check the bundled source in Catalog." }
             else { detail = download == nil ? "Failed. Check the original settings and destination." :
                 "Download failed. Check the source and access in Catalog." }
         case .cancelled: detail = download?.detail ?? "Cancelled"
@@ -210,7 +215,8 @@ final class StudioActivity {
         var observed = record
         if sent && record.state == .completed { observed.cancelRequested = true }
         document?.catalogJobs.observe(observed, sequence: sequence)
-        let job = StudioJob(record, owner: owner, stopSent: sent)
+        let bundled = document?.catalogJobs.presentation(for: record, stages: [])?.bundled == true
+        let job = StudioJob(record, owner: owner, bundled: bundled, stopSent: sent)
         if job.live {
             running[job.id] = (sequence, record)
             if let index = active.firstIndex(where: { $0.id == job.id }) {
