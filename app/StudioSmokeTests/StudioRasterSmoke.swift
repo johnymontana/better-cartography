@@ -10,7 +10,8 @@ extension StudioSmokeTests {
         guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
               NSDocumentController.shared.documents.isEmpty else { throw StudioSample.Failure.requiresIsolatedHost }
         let root = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CartoAgentQARoot") as? String)
-        let output = URL(fileURLWithPath: root)
+        let screenshots = URL(fileURLWithPath: root)
+        let output = try fixtureDirectory(in: screenshots)
         let source = URL(filePath: #filePath).deletingLastPathComponent()
             .appending(path: "../../testdata/catalog-fixtures/raster/dem-nodata.tif").standardized
         let copy = output.appending(path: "Elevation.tif")
@@ -61,7 +62,7 @@ extension StudioSmokeTests {
                     break
                 }
             }
-            try png.write(to: output.appending(path: "studio-\(state).png"), options: .withoutOverwriting)
+            try png.write(to: screenshots.appending(path: "studio-\(state).png"), options: .withoutOverwriting)
         }
         group { host.canvas?.zoomToFit(nil) }
         try await settle()
