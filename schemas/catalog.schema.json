@@ -52,6 +52,18 @@
     "search_page": {
       "$ref": "#/$defs/SearchPage"
     },
+    "place_extract": {
+      "$ref": "#/$defs/PlaceExtract"
+    },
+    "place_query": {
+      "$ref": "#/$defs/PlaceQuery"
+    },
+    "place_page": {
+      "$ref": "#/$defs/PlacePage"
+    },
+    "place_candidates": {
+      "$ref": "#/$defs/PlaceCandidates"
+    },
     "estimates": {
       "$ref": "#/$defs/Estimates"
     },
@@ -166,6 +178,10 @@
     "lookout_inventory",
     "search_request",
     "search_page",
+    "place_extract",
+    "place_query",
+    "place_page",
+    "place_candidates",
     "estimates",
     "stage",
     "blocker",
@@ -5409,6 +5425,299 @@
         "partial",
         "outside",
         "unknown"
+      ]
+    },
+    "PlaceExtract": {
+      "description": "Host-only authorization to open a selected local file. The request is\nnever returned as a result, persisted or exposed to an Assistant tool.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "format": {
+          "$ref": "#/$defs/PlaceFormat"
+        },
+        "edition": {
+          "description": "Source edition supplied by the user, not the file modification time.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "format",
+        "edition"
+      ]
+    },
+    "PlaceFormat": {
+      "type": "string",
+      "enum": [
+        "gnis",
+        "geonames",
+        "geonames_aliases"
+      ]
+    },
+    "PlaceQuery": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "description": "Empty text inspects source summaries without listing the entire index.",
+          "type": "string",
+          "default": ""
+        },
+        "offset": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "default": 0
+        },
+        "source_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "feature_class": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "jurisdiction": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "edition": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "PlacePage": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlaceSource"
+          }
+        },
+        "total": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "offset": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "hits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlaceHit"
+          }
+        }
+      },
+      "required": [
+        "version",
+        "sources",
+        "total",
+        "offset",
+        "hits"
+      ]
+    },
+    "PlaceSource": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "$ref": "#/$defs/PlaceFormat"
+        },
+        "edition": {
+          "type": "string"
+        },
+        "credit": {
+          "type": "string"
+        },
+        "sha256": {
+          "description": "Hash of the uncompressed source text including original line endings.",
+          "type": "string"
+        },
+        "indexed": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "format",
+        "edition",
+        "credit",
+        "sha256",
+        "indexed",
+        "skipped"
+      ]
+    },
+    "PlaceHit": {
+      "type": "object",
+      "properties": {
+        "candidate": {
+          "$ref": "#/$defs/PlaceCandidate"
+        },
+        "title": {
+          "type": "string"
+        },
+        "matched": {
+          "$ref": "#/$defs/PlaceSpelling"
+        },
+        "credit": {
+          "type": "string"
+        },
+        "latitude": {
+          "type": "number",
+          "format": "double"
+        },
+        "longitude": {
+          "type": "number",
+          "format": "double"
+        },
+        "datum": {
+          "type": "string"
+        },
+        "manual_label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "review_area": {
+          "description": "Approximate search window, never an administrative boundary. Present\nto the user before passing it into any dataset plan.",
+          "$ref": "#/$defs/AreaKind"
+        }
+      },
+      "required": [
+        "candidate",
+        "title",
+        "matched",
+        "credit",
+        "latitude",
+        "longitude",
+        "datum",
+        "review_area"
+      ]
+    },
+    "PlaceCandidate": {
+      "type": "object",
+      "properties": {
+        "source_id": {
+          "type": "string"
+        },
+        "feature_class": {
+          "type": "string"
+        },
+        "jurisdiction": {
+          "type": "string"
+        },
+        "edition": {
+          "type": "string"
+        },
+        "revision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "source_id",
+        "feature_class",
+        "jurisdiction",
+        "edition"
+      ]
+    },
+    "PlaceSpelling": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "language": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "script": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "alternate_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "used_from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "used_to": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "text",
+        "script",
+        "status"
+      ]
+    },
+    "PlaceCandidates": {
+      "description": "The Assistant sees only bounded distinguishing fields. In particular\nit never receives free-form imported names, labels, coordinates or paths.",
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlaceCandidate"
+          }
+        },
+        "guidance": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "total",
+        "candidates",
+        "guidance"
       ]
     },
     "CatalogConnections": {

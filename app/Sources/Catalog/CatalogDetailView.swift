@@ -287,13 +287,15 @@ struct CatalogDescriptorFacts: View {
 /// which opens the place search (#56).
 enum CatalogAreaPicker {
     static let findPlace = "find_place"
+    static let offlinePlace = "offline_place"
 
     @MainActor @ViewBuilder
     static func items(_ kind: CatalogAreaKind, polygonHelp: String? = nil) -> some View {
         Text(CatalogAreaKind.mapExtent.title).tag("map_extent")
         Text("Current view").tag("current_view")
         if case .place = kind { Text(kind.title).tag("place") }
-        Text("Place…").tag(findPlace)
+        Text("Place names on this Mac…").tag(offlinePlace)
+        Text("Place via Apple Maps…").tag(findPlace)
         choiceItems(kind, polygonHelp: polygonHelp)
     }
 }
@@ -422,6 +424,7 @@ struct CatalogActionBar: View {
             if CatalogAreaPicker.choose(name, model: model, choosing: $choosingArea) { return }
             switch name {
             case "current_view": model.chooseCurrentView()
+            case CatalogAreaPicker.offlinePlace: model.browse(.placeNames)
             case CatalogAreaPicker.findPlace: findingPlace = true
             case "place": break
             default: model.chooseArea(.mapExtent)
@@ -430,7 +433,7 @@ struct CatalogActionBar: View {
             CatalogAreaPicker.items(model.areaKind, polygonHelp: model.areaFeatureHelp(polygon: true))
         }
         .frame(minWidth: 122, idealWidth: 166, maxWidth: 208)
-        .help("Map extent follows the document; Current view is a snapshot of what the map shows now; Place… finds a place by name through Apple Maps.")
+        .help("Map extent follows the document; Current view is a snapshot of what the map shows now; Choose local place names or submit a name to Apple Maps.")
         .popover(isPresented: $findingPlace, arrowEdge: .top) {
             PlaceSearchPopover { candidate in model.choosePlace(candidate); findingPlace = false }
         }

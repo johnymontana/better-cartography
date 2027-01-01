@@ -107,8 +107,8 @@ impl GeographicBounds {
 
 /// The providers a [`AreaKind::Place`] may name: `apple_maps` for a place
 /// the app looked up through MapKit (#56), `manual` for bounds typed by
-/// hand (the CLI, which never contacts a geocoder).
-pub const PLACE_PROVIDERS: &[&str] = &["apple_maps", "manual"];
+/// hand, or an approximate window around a locally reviewed GNIS or GeoNames point.
+pub const PLACE_PROVIDERS: &[&str] = &["apple_maps", "manual", "gnis", "geonames"];
 
 /// Which area the caller asked for, before it is frozen.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

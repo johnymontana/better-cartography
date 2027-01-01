@@ -11885,6 +11885,9 @@ pub use feature_hits::{FeatureHits, FeatureProbe, FeatureRef};
 // bundled descriptors of `carto-catalog`.
 mod catalog;
 mod catalog_library;
+mod catalog_places;
+pub use carto_catalog::places::{PlaceExtract, PlaceQuery};
+pub use catalog_places::PlaceStore;
 // Route corridor, selected polygon and typed bounds (#778).
 mod catalog_area;
 pub use carto_catalog::{

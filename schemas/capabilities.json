@@ -10362,6 +10362,111 @@
       }
     },
     {
+      "id": "catalog.place.query",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Locate a place offline in selected GNIS and GeoNames extracts. Return ranked source IDs, jurisdictions, classes and dates. Ask which candidate to use. Never geocode, select an area or change a label.",
+      "arguments": [
+        {
+          "name": "text",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Only the place spelling, without request words. For Locate Springfield offline use Springfield."
+        },
+        {
+          "name": "offset",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Skip this many matches, ten per page.",
+          "minimum": 0,
+          "maximum": 200000
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/PlaceCandidates"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1163",
+      "tests": [
+        "catalog_place_query_is_a_redacted_offline_inspection",
+        "catalog_cli_places_are_offline",
+        "catalog_ffi_places_match_local_index"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_place_store"
+        ],
+        "ffi": [
+          "Engine.catalog_place_query"
+        ],
+        "cli": [
+          "catalog places"
+        ],
+        "native": [
+          "CatalogPlaceNamesView"
+        ]
+      }
+    },
+    {
+      "id": "catalog.place.set",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "action",
+      "summary": "Only the host can replace the local place index with selected extracts or edit a reviewed label. No paths or labels are accepted from tools.",
+      "arguments": [
+        {
+          "name": "version",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Version shown to the user by the host."
+        }
+      ],
+      "result": {
+        "type": "string"
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "host_mediated",
+      "prerequisites": [
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1163",
+      "tests": [
+        "places_replace_atomically_and_keep_the_reviewed_label",
+        "catalog_place_query_is_a_redacted_offline_inspection"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_place_store"
+        ],
+        "ffi": [
+          "Engine.catalog_place_prepare",
+          "Engine.catalog_place_label"
+        ],
+        "cli": [
+          "catalog places-prepare",
+          "catalog places-label"
+        ],
+        "native": [
+          "CatalogPlaceNamesView"
+        ]
+      }
+    },
+    {
       "id": "catalog.proposal.get",
       "version": 1,
       "domain": "catalog",

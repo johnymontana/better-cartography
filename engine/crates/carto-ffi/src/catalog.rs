@@ -113,6 +113,36 @@ impl Engine {
         encoded(serde_json::to_string(&plan))
     }
 
+    /// Offline names use their own index. Hold no engine lock during disk I/O.
+    pub fn catalog_place_query(&self, query_json: String) -> Result<String, EngineError> {
+        let query = serde_json::from_str(&query_json)
+            .map_err(|_| EngineError::Failed("Invalid place query.".into()))?;
+        let store = self.with_infallible(|s| s.catalog_place_store());
+        encoded(serde_json::to_string(&store.query(&query)?))
+    }
+
+    /// Called only after the host grants the selected extracts.
+    pub fn catalog_place_prepare(
+        &self,
+        version: String,
+        extracts_json: String,
+    ) -> Result<String, EngineError> {
+        let files: Vec<carto_session::PlaceExtract> = serde_json::from_str(&extracts_json)
+            .map_err(|_| EngineError::Failed("Invalid extract selection.".into()))?;
+        let store = self.with_infallible(|s| s.catalog_place_store());
+        encoded(serde_json::to_string(&store.prepare(&version, &files)?))
+    }
+
+    pub fn catalog_place_label(
+        &self,
+        version: String,
+        source_id: String,
+        label: Option<String>,
+    ) -> Result<String, EngineError> {
+        let store = self.with_infallible(|s| s.catalog_place_store());
+        Ok(store.label(&version, &source_id, label)?)
+    }
+
     /// Offline library references. No grant, path, URL or credential.
     pub fn catalog_library_query(
         &self,
@@ -788,6 +818,49 @@ mod tests {
         assert!(engine.catalog_search(request.to_string()).is_err());
         assert_eq!(engine.revision(), revision);
         assert!(engine.job_list().is_empty());
+    }
+
+    #[test]
+    fn catalog_ffi_places_match_local_index() {
+        use carto_testkit::catalog::gazetteer;
+        let dir = tempfile::tempdir().unwrap();
+        gazetteer::isolated(dir.path(), || {
+            let _offline = carto_data::http::NetworkDenied::enter();
+            let e = Engine::new();
+            let files = serde_json::to_string(&gazetteer::extracts()).unwrap();
+            let query = |text: &str| {
+                serde_json::from_str::<carto_catalog::places::PlacePage>(
+                    &e.catalog_place_query(json!({"text":text}).to_string())
+                        .unwrap(),
+                )
+                .unwrap()
+            };
+            let version = query("").version;
+            e.catalog_place_prepare(version.clone(), files.clone())
+                .unwrap();
+            assert_eq!(query("Springfield").total, 2);
+            let page = query("Munchen");
+            assert_eq!(page.hits[0].title, "München");
+            assert_eq!(
+                query("慕尼黑").hits[0].matched.language.as_deref(),
+                Some("zh")
+            );
+            assert_eq!(query("Monachium").hits[0].matched.status, "historical");
+            assert!(
+                e.catalog_place_label(version, "gnis:1001".into(), None)
+                    .is_err()
+            );
+            let latest = e
+                .catalog_place_label(page.version, "geonames:1001".into(), Some("Home".into()))
+                .unwrap();
+            assert_eq!(
+                query("Munchen").hits[0].manual_label.as_deref(),
+                Some("Home")
+            );
+            let refused = files.replace("gnis.txt", "refused.txt");
+            assert!(e.catalog_place_prepare(latest, refused).is_err());
+            assert_eq!(query("Springfield").total, 2);
+        });
     }
 
     #[test]

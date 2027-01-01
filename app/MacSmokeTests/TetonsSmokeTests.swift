@@ -238,6 +238,95 @@ struct Journey {
         }
     }
 
+    /// Exercise the real offline page and bridge with the same extracts as
+    /// the session and CLI. Refuse to write outside this isolated QA root.
+    func offlinePlaces(_ catalog: CatalogSearchModel, window: NSWindow) async throws {
+        guard ProcessInfo.processInfo.environment["CARTO_CONFIG_DIR"] == root.appending(path: "source-test").path else {
+            throw Failure("Expected the smoke-only place library")
+        }
+        let revision = catalog.document.engine.revision()
+        let initialArea = catalog.areaKind
+        let initialDataset = catalog.selectedDatasetId
+        let inputs = root.appending(path: "gazetteer")
+        let places = catalog.places
+        catalog.browse(.placeNames)
+        try await wait("Place names did not mount") { places.page != nil && !places.busy }
+        XCTAssertTrue(catalog.visibleHits.isEmpty)
+        let selected: [CatalogPlacesModel.Input] = [
+            .init(url: inputs.appending(path: "gnis.txt"), format: .gnis, edition: "2026-11-02"),
+            .init(url: inputs.appending(path: "geonames.txt"), format: .geonames, edition: "2026-11-02"),
+            .init(url: inputs.appending(path: "aliases.txt"), format: .aliases, edition: "2026-11-02")
+        ]
+        places.files = selected
+        await places.prepare()
+        XCTAssertNil(places.error)
+        XCTAssertEqual(places.page?.sources.count, 3)
+        func findPlace(_ text: String) async throws -> CatalogPlacePage.Hit {
+            places.text = text
+            await places.search()
+            return try XCTUnwrap(places.page?.hits.first, places.error ?? "No local match for \(text)")
+        }
+        let first = try await findPlace("Springfield")
+        XCTAssertEqual(places.page?.hits.map(\.id), ["gnis:1001", "gnis:1002"])
+        XCTAssertEqual(first.candidate.jurisdiction, "US · Illinois · River")
+        let accent = try await findPlace("Munchen")
+        XCTAssertEqual(accent.title, "München")
+        let chinese = try await findPlace("慕尼黑")
+        XCTAssertEqual(chinese.matched.script, "Han")
+        XCTAssertEqual(chinese.matched.language, "zh")
+        let historical = try await findPlace("Monachium")
+        XCTAssertEqual(historical.matched.status, "historical")
+        places.select(historical)
+        places.label = "Field notes"
+        await places.saveLabel()
+        XCTAssertEqual(places.selected?.manualLabel, "Field notes")
+        let saved = places.page?.version
+        places.files = selected + [.init(url: inputs.appending(path: "aliases.txt"), format: .aliases, edition: "2026-11-02")]
+        await places.prepare()
+        XCTAssertNotNil(places.error)
+        XCTAssertEqual(places.page?.version, saved)
+        let preserved = try await findPlace("Monachium")
+        XCTAssertEqual(preserved.matched.status, "historical")
+        XCTAssertEqual(preserved.manualLabel, "Field notes")
+        places.files = [.init(url: inputs.appending(path: "refused.txt"), format: .gnis, edition: "2026-11-02")]
+        await places.prepare()
+        XCTAssertNotNil(places.error)
+        XCTAssertEqual(places.page?.version, saved)
+        let next = inputs.appending(path: "aliases.txt")
+        let changed = try String(contentsOf: next, encoding: .utf8).replacingOccurrences(of: "Monachium", with: "Monachia")
+        try changed.write(to: next, atomically: true, encoding: .utf8)
+        places.files = selected
+        await places.prepare()
+        XCTAssertNil(places.error)
+        XCTAssertEqual(places.page?.total, 0)
+        let refreshed = try await findPlace("Monachia")
+        XCTAssertEqual(refreshed.manualLabel, "Field notes")
+        XCTAssertEqual(refreshed.id, historical.id)
+        XCTAssertEqual(refreshed.credit, historical.credit)
+        let result = try await findPlace("慕尼黑")
+        places.select(result)
+        XCTAssertEqual(places.page?.total, 1)
+        guard case let .place(name, provider, bounds) = result.reviewArea else {
+            throw Failure("Missing local search bounds")
+        }
+        XCTAssertEqual(provider, "geonames")
+        XCTAssertTrue(name.contains(result.id))
+        XCTAssertFalse(name.contains("Field notes"))
+        XCTAssertTrue(bounds.west <= result.longitude && result.longitude <= bounds.east)
+        XCTAssertTrue(bounds.south <= result.latitude && result.latitude <= bounds.north)
+        XCTAssertEqual(catalog.areaKind, initialArea)
+        try await Task.sleep(for: .milliseconds(450))
+        try capture(window, "catalog-places")
+        await places.chooseArea(in: catalog)
+        await catalog.settle()
+        XCTAssertEqual(catalog.areaKind, result.reviewArea)
+        XCTAssertEqual(catalog.selectedDatasetId, initialDataset)
+        XCTAssertEqual(catalog.document.engine.revision(), revision)
+        catalog.chooseArea(initialArea)
+        await catalog.settle()
+        try log("Verified original, alternate and historical place names, ambiguous matches, refusal and label retention.")
+    }
+
     /// Exercise Show More's model action separately from the mounted 50-row search.
     /// The bundled Natural Earth collection fits one production page on this branch.
     private func verifyOfflineCatalogPaging(_ document: MapDocument) async throws {
@@ -515,6 +604,9 @@ struct Journey {
             try capture(window, "catalog-search")
             try await verifyOfflineCatalogPaging(sample)
             try await compareElevation(sample, controller: controller, window: window)
+            // Returning from place lookup pins the selected dataset, so
+            // compare all three results before leaving the DEM search.
+            try await offlinePlaces(catalog, window: window)
             try await inspectSource(sample, model: catalog, window: window)
         }
 

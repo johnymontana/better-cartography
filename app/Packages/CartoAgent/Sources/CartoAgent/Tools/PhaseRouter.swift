@@ -510,12 +510,29 @@ extension PhaseRouter {
                 || !terms.isDisjoint(with: ["collection", "collections", "source", "sources", "stations", "station", "dataset", "datasets"])))
     }
 
+    /// Shared by the ⌘K composer and the assistant. Quoted names and
+    /// dataset titles cannot switch the trusted route.
+    public static func asksForPlaces(_ request: RoutingRequest) -> Bool {
+        let words = catalogRequestText(request).split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        guard let first = words.first, words.contains("offline"),
+              !asksForLibrary(words), !asksForTransfer(words) else { return false }
+        if first == "locate" { return true }
+        guard first == "find" || first == "search",
+              words.contains("place") || words.contains("places") else { return false }
+        // Named publishers and explicit dataset requests still use descriptor
+        // search, even when the user is offline.
+        let terms = Set(words)
+        return !terms.isSuperset(of: ["natural", "earth"])
+            && terms.isDisjoint(with: ["overture", "layer", "layers", "dataset", "datasets", "collection", "collections"])
+    }
+
     /// A normal Find request opens descriptor search. The saved-source
-    /// library, transfer journal and selected grid need offline inspections.
+    /// library, transfer journal, place index and selected grid need offline inspections.
     public static func prefersCatalogAssistant(_ draft: String) -> Bool {
-        let text = catalogRequestText(RoutingRequest(text: draft))
+        let request = RoutingRequest(text: draft)
+        let text = catalogRequestText(request)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
-        return asksForLibrary(words) || asksForTransfer(words) || asksForGebcoEvidence(words)
+        return asksForLibrary(words) || asksForTransfer(words) || asksForGebcoEvidence(words) || asksForPlaces(request)
     }
 
     /// The trusted goal names data or asks for local Catalog evidence.
@@ -525,7 +542,7 @@ extension PhaseRouter {
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
         if asksForTransfer(words) || asksForGebcoEvidence(words) { return true }
-        if asksForLibrary(words) { return true }
+        if asksForLibrary(words) || asksForPlaces(request) { return true }
         if first == "where", asksForSurvey(words), nonCatalogWords.isDisjoint(with: words),
            words.contains("grid") || words.contains("s1m") { return true }
         let verbs: Set<String> = ["get", "fetch", "download"]
@@ -586,8 +603,9 @@ extension PhaseRanking {
     /// The catalog route's tools (#362): the proposal and the catalog's other
     /// offline inspections. Prioritize requested status tools within the
     /// same five slots used by the bridge and its phase-switch guard.
-    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false, survey: Bool = false, terrain: Bool = false, gebco: Bool = false, naturalEarth: Bool = false) -> [String] {
+    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false, survey: Bool = false, terrain: Bool = false, gebco: Bool = false, naturalEarth: Bool = false, places: Bool = false) -> [String] {
         if gebco { return ["catalog.gebco.describe"] }
+        if places { return ["catalog.place.query"] }
         var ids = ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query",
                    "catalog.comparison.get", "host.selection.get"]
         if terrain && !survey {
@@ -602,8 +620,8 @@ extension PhaseRanking {
         return Array(ids.prefix(PhaseRouter.maximumDomainTools))
     }
 
-    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false, survey: Bool = false, terrain: Bool = false, gebco: Bool = false, naturalEarth: Bool = false) -> [ManifestTool] {
-        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer, survey: survey, terrain: terrain, gebco: gebco, naturalEarth: naturalEarth)
+    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false, survey: Bool = false, terrain: Bool = false, gebco: Bool = false, naturalEarth: Bool = false, places: Bool = false) -> [ManifestTool] {
+        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer, survey: survey, terrain: terrain, gebco: gebco, naturalEarth: naturalEarth, places: places)
         return Array(ids.compactMap { id -> ManifestTool? in
             guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }

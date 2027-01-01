@@ -13,6 +13,7 @@ enum CatalogCollection: Hashable, Sendable {
     /// any STAC collection described in this window.
     case imagery
     case mySources
+    case placeNames
     case projectFolder
     /// Datasets of the services described in this window (#349).
     case services
@@ -25,6 +26,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .elevation: "Elevation"
         case .imagery: "Imagery"
         case .mySources: "My Sources"
+        case .placeNames: "Place names"
         case .projectFolder: "Project Folder"
         case .services: "Connected Services"
         }
@@ -33,7 +35,7 @@ enum CatalogCollection: Hashable, Sendable {
     func applying(to filters: CatalogSearchFilters) -> CatalogSearchFilters {
         var result = filters
         switch self {
-        case .suggested, .mySources, .projectFolder: break
+        case .suggested, .mySources, .projectFolder, .placeNames: break
         case .overture(let product): result.datasetIds = ["overture.\(product)"]
         case .naturalEarth: result.role = "natural_earth"
         case .elevation: result.role = "elevation"
@@ -53,7 +55,7 @@ enum CatalogCollection: Hashable, Sendable {
         // STAC imagery (#347) is raster too, but it is not elevation.
         case .elevation: hit.geometry.isRaster && !Self.naturalEarth.contains(hit) && !CatalogStac.isStac(hit.datasetId) && !Self.services.contains(hit)
         case .imagery: CatalogStac.isStac(hit.datasetId)
-        case .mySources, .projectFolder: false
+        case .mySources, .projectFolder, .placeNames: false
         case .services: ["wfs.", "ogc-features.", "wms.", "wmts."].contains { hit.datasetId.hasPrefix($0) }
         }
     }
@@ -121,6 +123,8 @@ final class CatalogSearchModel {
     let sourceReview = CatalogSourceReview()
 
     let document: MapDocument
+    let places: CatalogPlacesModel
+    private var placeTargetDatasetId: String?
     @ObservationIgnored private let client: any CatalogEngineClient
     @ObservationIgnored var workflowSource: (id: UUID, proposalID: String)?
     @ObservationIgnored private let launcher: any CatalogAcquisitionLauncher
@@ -282,6 +286,7 @@ final class CatalogSearchModel {
     init(document: MapDocument, client: any CatalogEngineClient, launcher: any CatalogAcquisitionLauncher,
          pageSize: UInt32 = 50) {
         self.pageSize = pageSize
+        places = CatalogPlacesModel(engine: document.engine)
         self.document = document; self.client = client; self.launcher = launcher
         lastExtent = document.state.extent
         lastCRS = document.state.crs
@@ -290,12 +295,12 @@ final class CatalogSearchModel {
     // MARK: Derived presentation
 
     /// The page's hits in the chosen collection, in the engine's order.
-    var visibleHits: [CatalogSearchHit] { showingLibrary ? [] : page?.hits ?? [] }
+    var visibleHits: [CatalogSearchHit] { showingLocalCollection ? [] : page?.hits ?? [] }
 
-    private var showingLibrary: Bool { collection == .mySources || collection == .projectFolder }
+    private var showingLocalCollection: Bool { collection == .mySources || collection == .projectFolder || collection == .placeNames }
 
     func chooseCollection(_ value: CatalogCollection) {
-        if value == .mySources || value == .projectFolder { browse(value); return }
+        if value == .mySources || value == .projectFolder || value == .placeNames { browse(value); return }
         interpretationState.userEdited = true
         collection = value
         manualCollection = value != .suggested
@@ -417,7 +422,7 @@ final class CatalogSearchModel {
         if chip.editable { interpretationState.userEdited = true }
         switch chip.kind {
         case .data:
-            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .imagery, .mySources, .projectFolder, .services]
+            let all: [CatalogCollection] = [.suggested, .naturalEarth, .elevation, .imagery, .mySources, .placeNames, .projectFolder, .services]
                 + overtureProducts.map { .overture(product: $0.product) }
             let match = all.first { $0.title.localizedCaseInsensitiveCompare(value) == .orderedSame }
             if value.isEmpty { chooseCollection(.suggested) } else if let match { chooseCollection(match) }
@@ -534,12 +539,15 @@ final class CatalogSearchModel {
             return
         }
         beforeProjectFolder = nil
+        if collection == .placeNames, self.collection != collection {
+            placeTargetDatasetId = selectedDatasetId
+        }
         self.collection = collection
         manualCollection = collection != .suggested
         filters.datasetIds = []; filters.role = nil
         query = ""; categoryWords = ""
         resetInterpretation()
-        if showingLibrary {
+        if showingLocalCollection {
             searchSequence &+= 1
             isSearching = false
             select(nil)
@@ -573,12 +581,12 @@ final class CatalogSearchModel {
     }
 
     func searchIfNeeded() {
-        if page == nil, !isSearching, !showingLibrary { search() }
+        if page == nil, !isSearching, !showingLocalCollection { search() }
     }
 
     func search() {
-        if showingLibrary {
-            // The library has its own search field. A submitted catalog
+        if showingLocalCollection {
+            // Local collections have their own search fields. A submitted catalog
             // query here comes from the command bar.
             guard !query.isEmpty else { return }
             collection = .suggested
@@ -589,7 +597,7 @@ final class CatalogSearchModel {
 
     /// Append in place. Existing row IDs, selection and the scroll anchor survive.
     var canLoadNextPage: Bool {
-        !showingLibrary && !isSearching && page?.nextCursor != nil && loadedRequest == searchRequest
+        !showingLocalCollection && !isSearching && page?.nextCursor != nil && loadedRequest == searchRequest
             && loadedRevision == UInt64(clamping: document.state.revision)
     }
 
@@ -799,6 +807,16 @@ final class CatalogSearchModel {
         chooseArea(.place(name: candidate.title, provider: "apple_maps", bounds: candidate.bounds))
     }
 
+    /// Return from local label review to the dataset whose area picker
+    /// opened it. No plan or provider request runs until the user chooses.
+    func useOfflineArea(_ area: CatalogAreaKind) {
+        guard collection == .placeNames else { return }
+        chooseArea(area)
+        if let id = placeTargetDatasetId { reviewSavedSource(id) }
+        else { browse(.suggested) }
+        placeTargetDatasetId = nil
+    }
+
     /// The document moved on: a plan is frozen at a revision, so plan again
     /// (the map extent follows the document; a view snapshot is resent).
     func documentChanged() {
@@ -812,7 +830,7 @@ final class CatalogSearchModel {
         lastCRS = document.state.crs
         if contextChanged { invalidateAreaChoices() }
         else if let plan, plan.area.frozenAtRevision == revision { return }
-        if !showingLibrary, isSearching || page != nil { search() }
+        if !showingLocalCollection, isSearching || page != nil { search() }
         terrainChoice = nil
         replan()
     }

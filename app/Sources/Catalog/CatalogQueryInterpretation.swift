@@ -261,8 +261,9 @@ enum CatalogKeywordInterpreter {
 
 // MARK: ⌘K composer
 
-/// "Find …" or "Add data …" in the ⌘K composer opens the catalog with the
-/// rest of the sentence. Consulted only when no assistant question is pending.
+/// The ⌘K composer opens dataset searches directly. Keep explicit offline
+/// place requests intact for the assistant’s local lookup. A pending
+/// question takes priority over both routes.
 enum CatalogComposerRoute {
     static func query(from draft: String) -> String? {
         var text = draft.trimmingCharacters(in: .whitespacesAndNewlines)

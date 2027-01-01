@@ -34,6 +34,7 @@ pub mod lookout;
 pub mod natural_earth;
 mod ogc_imagery;
 mod overture;
+pub mod places;
 mod plan;
 mod proposal;
 mod provider;
@@ -181,6 +182,10 @@ struct CatalogSchemas {
     lookout_inventory: lookout::LookoutInventory,
     search_request: SearchRequest,
     search_page: SearchPage,
+    place_extract: places::PlaceExtract,
+    place_query: places::PlaceQuery,
+    place_page: places::PlacePage,
+    place_candidates: places::PlaceCandidates,
     estimates: Estimates,
     stage: Stage,
     blocker: Blocker,

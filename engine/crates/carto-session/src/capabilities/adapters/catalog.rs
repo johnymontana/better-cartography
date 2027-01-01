@@ -380,7 +380,17 @@ pub(super) fn run_refusal(error: SessionError) -> Result<Reply, SessionError> {
     Ok(Reply::Outcome(outcome))
 }
 
-/// `catalog.connection.list` (#338): profile names, never a secret.
+fn places(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let query = crate::PlaceQuery {
+        text: a.str("text")?,
+        offset: a.opt::<usize>("offset")?.unwrap_or_default(),
+        ..Default::default()
+    };
+    let page = s.catalog_place_store().query(&query)?.candidates();
+    let summary = format!("{} offline place matches. {}", page.total, page.guidance);
+    Ok(Reply::value(result_json(&page)?, summary))
+}
+
 fn library(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let scope = a.str("scope")?;
     let text = a.str("text")?;
@@ -415,6 +425,7 @@ fn connections(s: &mut Session, _: &mut Arguments) -> Result<Reply, SessionError
 
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("catalog.library.query", library),
+    ("catalog.place.query", places),
     ("catalog.connection.list", connections),
     ("catalog.dataset.query", query),
     ("catalog.dataset.describe", describe),
@@ -518,6 +529,74 @@ mod tests {
         "catalog.acquisition.preview",
     ];
     const RUN: &str = "catalog.acquisition.run";
+
+    #[test]
+    fn catalog_place_query_is_a_redacted_offline_inspection() {
+        use carto_testkit::catalog::gazetteer;
+        let dir = tempfile::tempdir().unwrap();
+        gazetteer::isolated(dir.path(), || {
+            let _offline = carto_data::http::NetworkDenied::enter();
+            let mut session = Session::new("Place names");
+            let store = session.catalog_place_store();
+            let inputs: Vec<crate::PlaceExtract> =
+                serde_json::from_value(gazetteer::extracts().into()).unwrap();
+            let page = store.prepare("empty", &inputs).unwrap();
+            store
+                .label(&page.version, "gnis:1001", Some("Private wording".into()))
+                .unwrap();
+            let op = "catalog.place.query";
+            let args = json!({"text":"Springfield","offset":0});
+            let query: crate::PlaceQuery = serde_json::from_value(args.clone()).unwrap();
+            let local = store.query(&query).unwrap();
+            let revision = session.revision();
+            let plan = session
+                .catalog_plan(PlanRequest {
+                    area_rule: Default::default(),
+                    dataset_id: "overture.places".into(),
+                    area: local.hits[0].review_area.clone(),
+                    clip: true,
+                    layer_name: None,
+                    credential: Default::default(),
+                    zoom: None,
+                    service_options: None,
+                    ogc_imagery: None,
+                })
+                .unwrap();
+            assert_eq!(plan.area.kind, local.hits[0].review_area);
+            assert!(
+                !serde_json::to_string(&plan)
+                    .unwrap()
+                    .contains("Private wording")
+            );
+            assert_eq!(session.revision(), revision);
+            let result = local.candidates();
+            assert_eq!(result.total, 2);
+            assert_eq!(result.candidates[0].source_id, "gnis:1001");
+            assert!(result.guidance.contains("Ask which"));
+            let direct = result_json(&result).unwrap();
+            assert!(!direct.to_string().contains("Private wording"));
+            assert_inspect_matches(&mut session, op, args.clone(), direct);
+            assert_reads_every_argument(&mut session, op, args);
+            assert_eq!(rule_for(find(op).unwrap()), Rule::Allow);
+            for (id, input) in [
+                ("catalog.place.set", json!({"version":page.version})),
+                (op, json!({"text":"name","path":"private.txt"})),
+                (op, json!({"text":"name","offset":-1})),
+            ] {
+                assert!(!matches!(
+                    session.invoke(InvokeRequest::new(id, input)),
+                    Outcome::Success { .. }
+                ));
+            }
+            assert_eq!(
+                session
+                    .catalog_lookout_inventory(None)
+                    .unwrap()
+                    .accepted_rows,
+                82
+            );
+        });
+    }
 
     #[test]
     fn catalog_library_query_is_an_offline_inspection() {

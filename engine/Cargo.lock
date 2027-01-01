@@ -566,6 +566,9 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "carto-core",
+ "flate2",
+ "icu_normalizer",
+ "icu_properties",
  "jsonschema",
  "ring",
  "schemars",
@@ -575,6 +578,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "uuid",
+ "zip",
 ]
 
 [[package]]

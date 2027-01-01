@@ -43,6 +43,21 @@ struct CatalogPlanInspector: View {
         if model.collection == .projectFolder {
             ContentUnavailableView("Local Inspection", systemImage: "folder",
                 description: Text("Review the selected source before adding data. No provider request is required."))
+        } else if model.collection == .placeNames {
+            Form {
+                Section("Catalog Search Area") {
+                    LabeledContent("Current area", value: model.areaKind.title)
+                    if let hit = model.places.selected, case let .place(name, _, bounds) = hit.reviewArea {
+                        LabeledContent("Proposed area", value: name)
+                        Text(CatalogText.bounds(bounds))
+                            .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                        Text("Choose Use Area for Catalog Search to apply these bounds. Saving a label leaves the area unchanged.")
+                            .font(.callout)
+                    } else {
+                        Text("Choose a place to preview its search bounds.").foregroundStyle(.secondary)
+                    }
+                }
+            }.formStyle(.grouped)
         } else if let plan = model.plan {
             CatalogPlanForm(plan: plan, layerName: $model.layerName,
                             layerNames: Dictionary(model.document.state.layers.map { ($0.id, $0.name) },
@@ -229,6 +244,8 @@ struct CatalogPlanForm: View {
         // #56: the place was looked up before this plan; say what went where.
         if case .place(_, "apple_maps", _) = plan.area.kind {
             rows.append(("Place lookup", placeLookup))
+        } else if case .place(_, let provider, _) = plan.area.kind, ["gnis", "geonames"].contains(provider) {
+            rows.append(("Place lookup", "Offline · approximate point window. No name was sent."))
         }
         return rows
     }

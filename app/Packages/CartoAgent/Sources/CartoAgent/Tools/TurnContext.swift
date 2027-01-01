@@ -85,6 +85,7 @@ public final class TurnContext: Sendable {
         var naturalEarthGoal: String?
         var catalogGebco = false
         var catalogLibrary = false
+        var catalogPlaces = false
         var catalogSurvey = false
         var catalogTerrain = false
         var catalogBareEarth = false
@@ -112,6 +113,7 @@ public final class TurnContext: Sendable {
     /// proposal, and it never adds data. Only the trusted host goal sets this
     /// latch (`requireRoute(forGoal:ranking:)`); model-authored `switch_phase`
     /// text goes through `requireProposal` alone and cannot set it.
+    var catalogPlaces: Bool { state.withLock { $0.catalogPlaces } }
     var catalogNaturalEarth: Bool { state.withLock { $0.naturalEarthGoal != nil } }
     var catalogLibrary: Bool { state.withLock { $0.catalogLibrary } }
     var catalogLookouts: Bool { state.withLock { $0.catalogLookouts } }
@@ -134,6 +136,7 @@ public final class TurnContext: Sendable {
                 $0.catalogPlanRequired = true
                 if naturalEarth, $0.naturalEarthGoal == nil { $0.naturalEarthGoal = request.text }
                 $0.catalogNamedArea = $0.catalogNamedArea || PhaseRouter.needsCatalogAreaReview(request)
+                $0.catalogPlaces = $0.catalogPlaces || PhaseRouter.asksForPlaces(request)
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
                 $0.catalogGebco = $0.catalogGebco || PhaseRouter.asksForGebcoEvidence(words)
                 $0.catalogHealth = $0.catalogHealth || asksForHealth
@@ -371,11 +374,18 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "workflow.review_required", scope: row.id,
                 diagnostic: "Choose the local file and confirm the import in native review.")
         }
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain, gebco: catalogGebco, naturalEarth: catalogNaturalEarth).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain, gebco: catalogGebco, naturalEarth: catalogNaturalEarth, places: catalogPlaces).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
-            return .denied(reasonCode: "catalog.plan_only", scope: row.id,
-                diagnostic: catalogGebco ? "Read the selected layer with catalog.gebco.describe only. No new data or export is needed." : "This request can only inspect the catalog. The user adds data in Catalog.")
+            let diagnostic: String
+            if catalogGebco {
+                diagnostic = "Read the selected layer with catalog.gebco.describe only. No new data or export is needed."
+            } else if catalogPlaces {
+                diagnostic = "Locate offline only with catalog.place.query. Ask which candidate before the user chooses an area or label."
+            } else {
+                diagnostic = "This request can only inspect the catalog. The user adds data in Catalog."
+            }
+            return .denied(reasonCode: "catalog.plan_only", scope: row.id, diagnostic: diagnostic)
         }
         // An inspection cannot silently reword a requested scale or
         // boundary viewpoint before opening a proposal for review.

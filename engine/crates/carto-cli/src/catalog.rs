@@ -81,6 +81,38 @@ pub(crate) enum CatalogAction {
         #[arg(long, requires = "package")]
         layer: Option<String>,
     },
+    /// Inspect offline place names, ten at a time. Omit text for version and source summaries.
+    Places {
+        #[arg(default_value = "")]
+        text: String,
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+        #[arg(long)]
+        source_id: Option<String>,
+        #[arg(long)]
+        feature_class: Option<String>,
+        #[arg(long)]
+        jurisdiction: Option<String>,
+        #[arg(long)]
+        edition: Option<String>,
+    },
+    /// Replace this account's offline selection with reviewed local files.
+    PlacesPrepare {
+        /// From catalog places. Existing labels survive for matching publisher IDs.
+        #[arg(long)]
+        version: String,
+        /// JSON array of {path,format,edition}. Use gnis, geonames or geonames_aliases and YYYY-MM-DD.
+        #[arg(long)]
+        extracts: String,
+    },
+    /// Save a label for a reviewed place. Omit --label to restore the source name.
+    PlacesLabel {
+        source_id: String,
+        #[arg(long)]
+        version: String,
+        #[arg(long)]
+        label: Option<String>,
+    },
     /// Query saved references in this project or the current user library. Always offline.
     Library {
         package: PathBuf,
@@ -1534,6 +1566,46 @@ pub(crate) fn lines(
                 apply.or(rollback).as_deref(),
             )?,
         )?]),
+        CatalogAction::Places {
+            text,
+            offset,
+            source_id,
+            feature_class,
+            jurisdiction,
+            edition,
+        } => {
+            let query = carto_session::PlaceQuery {
+                text,
+                offset,
+                source_id,
+                feature_class,
+                jurisdiction,
+                edition,
+            };
+            Ok(vec![serde_json::to_string(
+                &Session::new("Find a place")
+                    .catalog_place_store()
+                    .query(&query)?,
+            )?])
+        }
+        CatalogAction::PlacesPrepare { version, extracts } => {
+            let files: Vec<carto_session::PlaceExtract> = serde_json::from_str(&extracts)
+                .map_err(|_| anyhow::anyhow!("Expected an array of PlaceExtract objects"))?;
+            let page = Session::new("Prepare places")
+                .catalog_place_store()
+                .prepare(&version, &files)?;
+            Ok(vec![serde_json::to_string(&page)?])
+        }
+        CatalogAction::PlacesLabel {
+            version,
+            source_id,
+            label,
+        } => {
+            let version = Session::new("Review label")
+                .catalog_place_store()
+                .label(&version, &source_id, label)?;
+            Ok(vec![serde_json::to_string(&version)?])
+        }
         CatalogAction::Transfer { package, plan_id } => {
             let status = open(&package)?.catalog_transfer_status(&plan_id)?;
             Ok(vec![serde_json::to_string(&status)?])
@@ -3293,6 +3365,77 @@ mod tests {
         assert_ne!(page.hits[0].dataset_id, first.hits[0].dataset_id);
         next[1] = "satellite";
         assert!(lines(action(&next), |_| unreachable!()).is_err());
+    }
+
+    #[test]
+    fn catalog_cli_places_are_offline() {
+        use carto_testkit::catalog::gazetteer;
+        let dir = tempfile::tempdir().unwrap();
+        gazetteer::isolated(dir.path(), || {
+            let _offline = carto_data::http::NetworkDenied::enter();
+            let files = serde_json::to_string(&gazetteer::extracts()).unwrap();
+            let query = |text: &str| {
+                serde_json::from_str::<carto_catalog::places::PlacePage>(
+                    &run_lines(&["places", text])[0],
+                )
+                .unwrap()
+            };
+            let initial = query("").version;
+            run_lines(&[
+                "places-prepare",
+                "--version",
+                &initial,
+                "--extracts",
+                &files,
+            ]);
+            let page = query("Springfield");
+            assert_eq!(page.total, 2);
+            assert_eq!(query("Munchen").hits[0].title, "München");
+            assert_eq!(
+                query("慕尼黑").hits[0].matched.language.as_deref(),
+                Some("zh")
+            );
+            assert_eq!(query("Monachium").hits[0].matched.status, "historical");
+            run_lines(&[
+                "places-label",
+                "gnis:1001",
+                "--version",
+                &page.version,
+                "--label",
+                "Home",
+            ]);
+            assert_eq!(
+                query("Springfield").hits[0].manual_label.as_deref(),
+                Some("Home")
+            );
+            assert!(
+                lines(
+                    action(&[
+                        "places-prepare",
+                        "--version",
+                        &page.version,
+                        "--extracts",
+                        &files
+                    ]),
+                    |_| unreachable!()
+                )
+                .is_err()
+            );
+            let refused = files.replace("gnis.txt", "refused.txt");
+            assert!(
+                lines(
+                    action(&[
+                        "places-prepare",
+                        "--version",
+                        &query("").version,
+                        "--extracts",
+                        &refused
+                    ]),
+                    |_| unreachable!()
+                )
+                .is_err()
+            );
+        });
     }
 
     #[test]
