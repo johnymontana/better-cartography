@@ -764,7 +764,9 @@ fn contour_style() -> Result<VectorStyle, SessionError> {
     VectorStyle::from_json(r##"{"rules":[{"name":"Index contours","filter":"is_index","symbol":{"layers":[{"type":"stroke","color":"#795d45","width":0.8}]}},{"name":"Intermediate contours","filter":"NOT is_index","symbol":{"layers":[{"type":"stroke","color":"#94765c","width":0.35}]}}]}"##).map_err(|e|error(e.to_string()))
 }
 fn class_style(settings: &ClassSettings) -> Result<VectorStyle, SessionError> {
-    const SLOPE: [&str; 5] = ["#e5f5b1", "#a1d76a", "#fdd977", "#ef8a62", "#b3584f"];
+    // Newly generated slope classes darken monotonically with steepness.
+    // Regeneration retains the existing style and hand-edited labels.
+    const SLOPE: [&str; 5] = ["#fff5d6", "#fdd977", "#f6a244", "#c45a24", "#743218"];
     const ASPECT: [&str; 8] = [
         "#e8b6b2", "#ead29d", "#cbd6a0", "#a6cfbc", "#a9cbdc", "#b5bae0", "#ceb4da", "#dfb0c4",
     ];

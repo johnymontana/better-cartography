@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "map-typography"}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [{"tool": "layer_style_get", "arguments": {"layer_id": "$layer:Countries"}}],
+    [{"tool": "label_override_list", "arguments": {"layer_id": "$layer:Countries"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "data.layer.describe"}}],
+    [{"tool": "data_layer_describe", "arguments": {"layer_id": "$layer:Countries"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "style_labels", "reason": "label.preview.render"}}],
+    [{"tool": "label_preview_render", "arguments": {"width": 640, "height": 480, "extent": {"min_x": 19751000, "min_y": -2085500, "max_x": 19879000, "max_y": -1989500}}}],
+    [
+      {"tool": "agent_proposal_begin", "arguments": {"title": "Upright regional names", "rationale": "Keep names upright and use 11 pt semibold at the reviewed scale. Check the accented pin and label placement after Apply.", "base_revision": 3, "steps": [{"operation": "layer.style.set_patch", "arguments": {"layer_id": "$layer:Countries", "patch": [{"op": "replace", "path": "/rules/0/symbol/layers/1/size", "value": 11}, {"op": "replace", "path": "/rules/0/symbol/layers/1/font", "value": {"weight": 600, "italic": false}}]}}]}}
+    ]
+  ]
+}

@@ -33,6 +33,9 @@ pub struct LayerSourceSummary {
     pub release_id: String,
     /// `YYYY-MM-DD`.
     pub retrieved_on: String,
+    /// A feed with a time-bounded receipt, in UTC seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feed_expires_at: Option<i64>,
     /// [`SourceSnapshot::attribution_text`].
     pub attribution: Option<String>,
     /// `complete`, `partial` or `unknown`.
@@ -102,18 +105,44 @@ fn snapshot_of(layer: &Layer) -> Result<Option<SourceSnapshot>, SessionError> {
     })
 }
 
+fn stored_snapshot(layer: &Layer) -> Option<&serde_json::Value> {
+    match &layer.source {
+        Some(LayerSource::Catalog { snapshot }) => Some(snapshot),
+        Some(LayerSource::RasterPreparationV1 {
+            catalog_snapshot, ..
+        }) => catalog_snapshot.as_ref(),
+        None | Some(LayerSource::TerrainSurfaceV1 { .. } | LayerSource::LocalFileV1 { .. }) => None,
+    }
+}
+
+/// Copy one original receipt without nesting the previous preparation.
+/// Refuse unreadable evidence before creating another independently usable layer.
+pub(crate) fn retained_snapshot(layer: &Layer) -> Result<Option<serde_json::Value>, SessionError> {
+    snapshot_of(layer)?;
+    Ok(stored_snapshot(layer).cloned())
+}
+
 /// [`snapshot_of`] with the bare parse error. The attribution block's
 /// credits read it too (`art::attribution`, #884).
 pub(crate) fn parse_snapshot(layer: &Layer) -> Result<Option<SourceSnapshot>, serde_json::Error> {
-    match &layer.source {
-        None
-        | Some(
-            LayerSource::TerrainSurfaceV1 { .. }
-            | LayerSource::RasterPreparationV1 { .. }
-            | LayerSource::LocalFileV1 { .. },
-        ) => Ok(None),
-        Some(LayerSource::Catalog { snapshot }) => SourceSnapshot::from_stored(snapshot).map(Some),
+    let source = stored_snapshot(layer)
+        .map(SourceSnapshot::from_stored)
+        .transpose()?;
+    if let Some(LayerSource::RasterPreparationV1 { recipe, .. }) = &layer.source {
+        // A class map cannot lose its edition or borrow another edition's
+        // rights, even if a legacy document has no retained receipt.
+        let legend = source.as_ref().and_then(|s| s.class_legend.as_ref());
+        if legend != recipe.class_legend.as_ref()
+            || source
+                .as_ref()
+                .is_some_and(|s| legend.is_some_and(|l| l.dataset_id != s.dataset_id))
+        {
+            return Err(serde::de::Error::custom(
+                "The prepared classes have missing or inconsistent catalog evidence.",
+            ));
+        }
     }
+    Ok(source)
 }
 
 fn provider_name(catalog: &Catalog, snapshot: &SourceSnapshot) -> Option<String> {
@@ -141,6 +170,7 @@ pub(crate) fn summary_of(catalog: &Catalog, layer: &Layer) -> Option<LayerSource
         dataset_id: snapshot.dataset_id.clone(),
         release_id: snapshot.release.id.clone(),
         retrieved_on: snapshot.retrieved_on.clone(),
+        feed_expires_at: snapshot.firms.as_ref().map(|feed| feed.expires_at),
         attribution: snapshot.attribution_text(),
         completeness: completeness_word(&snapshot.completeness).into(),
     })
@@ -175,7 +205,12 @@ pub(crate) fn validate_frozen_sources(layers: &[Layer]) -> Result<(), SessionErr
     walk(layers, &mut all);
     for layer in all {
         if let Some(LayerSource::Catalog { snapshot }) = &layer.source
-            && SourceSnapshot::claims_frozen_lookout(snapshot)
+            && (SourceSnapshot::claims_frozen_lookout(snapshot)
+                || snapshot["provider_id"] == "firms"
+                || !snapshot["firms"].is_null()
+                || snapshot["dataset_id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("firms.")))
         {
             snapshot_of(layer)?;
         }
@@ -438,6 +473,7 @@ mod tests {
         stored["release"]["id"] = serde_json::json!(carto_catalog::RETIRED_OVERTURE_RELEASE);
         stored["release"]["date"] = serde_json::json!("2026-09-23");
         std::fs::write(&file, serde_json::to_vec(&project).unwrap()).unwrap();
+        carto_testkit::unstamp_fixture(&package);
 
         let _offline = carto_data::http::NetworkDenied::enter();
         let reopened = Session::open_package(&package).unwrap();
@@ -526,6 +562,7 @@ mod tests {
         layer["provenance"]["snapshot"] =
             serde_json::json!({"dataset_id": "x", "from_the_future": true});
         std::fs::write(&path, serde_json::to_string(&json).unwrap()).unwrap();
+        carto_testkit::unstamp_fixture(&package);
         let s = Session::open_package(&package).unwrap();
         let error = s.layer_source(&outcome.layer.id).unwrap_err().to_string();
         assert!(

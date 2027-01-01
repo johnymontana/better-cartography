@@ -17,6 +17,7 @@ import Observation
 
 /// Codable mirror of `catalog.schema.json#/$defs/CatalogProposal`.
 struct CatalogProposalValue: Codable, Equatable, Sendable {
+    var naturalEarth: CatalogNaturalEarthComparison?
     var proposalId: String
     var text: String
     var words: [String]
@@ -32,10 +33,12 @@ struct CatalogProposalValue: Codable, Equatable, Sendable {
 
 /// Codable mirror of `catalog.schema.json#/$defs/ProposalCandidate`.
 struct CatalogProposalCandidate: Codable, Equatable, Identifiable, Sendable {
+    var boundary: CatalogBoundaryEdition?
     var datasetId: String
     var title: String
     var providerName: String
     var geometry: CatalogGeometry
+    var serviceUse: String?
     var summary: String
     var detail: String?
     var matched: [CatalogMatchReason]
@@ -62,6 +65,7 @@ struct CatalogProposalCandidate: Codable, Equatable, Identifiable, Sendable {
 /// no dataset matched them, and the card names them.
 enum CatalogProposalChips {
     static func interpretation(of proposal: CatalogProposalValue) -> CatalogQueryInterpretation {
+        let editions = CatalogKeywordInterpreter.editions(in: proposal.text)
         let matched = Set(proposal.candidates.flatMap { $0.matched.map(\.term) })
         let words = proposal.words.filter(matched.contains)
         let data = words.filter(CatalogKeywordInterpreter.collectionWords.contains)
@@ -70,7 +74,9 @@ enum CatalogProposalChips {
             query: proposal.text, source: .model,
             dataTerms: CatalogQueryInterpretation.terms(data, limit: CatalogQueryInterpretation.maxDataTerms),
             categories: CatalogQueryInterpretation.terms(categories, limit: CatalogQueryInterpretation.maxCategories),
-            area: area(proposal.areaRequest), releaseHint: nil, unresolved: [])
+            area: area(proposal.areaRequest),
+            releaseHint: proposal.candidates.compactMap { $0.releaseReview?.retired }
+                .first { editions.contains($0) }, unresolved: [])
     }
 
     /// The area hint of the proposal's area: only the map extent, which the
@@ -94,6 +100,13 @@ final class CatalogPlanProposal {
     private(set) var revision: UInt64?
     private(set) var runID: UUID?
     var isCardVisible = false
+    private(set) var descriptions: [String: String] = [:]
+
+    var data: WorkflowData? {
+        guard let review = document?.activeChat?.workflow, review.runID == runID,
+              review.catalogProposalID == proposal?.proposalId else { return nil }
+        return review.data
+    }
     /// Why Open in Catalog did nothing (an unfinished field), shown on the card.
     private(set) var message: String?
     @ObservationIgnored private var incarnation: String?
@@ -116,6 +129,28 @@ final class CatalogPlanProposal {
         guard !lifecycle.isClosed(), lifecycle.incarnationId() == expectedIncarnation else { return }
         proposal = next.proposal; revision = next.revision; runID = completion.key.runID; incarnation = expectedIncarnation
         message = nil; isCardVisible = true
+        descriptions = [:]
+        let engine = document.engine
+        let run = completion.key.runID
+        let proposal = next.proposal
+        Task { [weak self] in
+            let lines = await Task.detached {
+                var lines: [String: String] = [:]
+                for candidate in proposal.candidates.prefix(3) {
+                    // catalogDescribe reads bundled descriptors only. Never
+                    // describe a remote service from a proposal.
+                    let id = candidate.datasetId
+                    guard let json = try? engine.catalogDescribe(datasetId: id),
+                          let dataset = try? CatalogJSON.decode(CatalogDatasetDescriptor.self, from: json),
+                          dataset.id == id, dataset.release.id == candidate.releaseId else { continue }
+                    lines[id] = CatalogText.comparison(dataset, area: proposal.area.bounds)
+                }
+                return lines
+            }.value
+            guard let self, self.runID == run, self.incarnation == expectedIncarnation,
+                  self.proposal == proposal else { return }
+            self.descriptions = lines
+        }
     }
 
     static func decode(_ completion: AgentToolCompletion) -> (proposal: CatalogProposalValue, revision: UInt64)? {
@@ -154,6 +189,10 @@ final class CatalogPlanProposal {
         if let review = document.activeChat?.workflow, review.runID == runID,
            review.catalogProposalID == proposal.proposalId, review.phase == .suggested {
             catalog.workflowSource = (review.id, proposal.proposalId)
+            if let data = review.data,
+               let next = review.candidates.first(where: { data.needs($0.datasetID) }) {
+                catalog.select(next.datasetID)
+            }
         }
         message = nil; isCardVisible = false
         return true
@@ -178,7 +217,11 @@ final class CatalogPlanProposal {
             catalog.areaRule = first.planRequest.areaRule ?? .intersect
             catalog.select(nil)
             catalog.resetImagery()
-            catalog.select(first.datasetId)
+            catalog.select(first.datasetId, water: first.planRequest.serviceOptions?.water)
+            if let survey = first.planRequest.serviceOptions?.survey, first.datasetId == CatalogSwissSurvey.dataset {
+                catalog.chooseSurvey(survey.choice)
+            }
+            catalog.setOverture(first.planRequest.serviceOptions?.overture)
         }
     }
 }

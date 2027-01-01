@@ -54,6 +54,7 @@ struct AgentMapPlanView: View {
 
     private var output: String {
         switch plan.target {
+        case .mapForm: "Map form"
         case .pagePDF: "PDF page"
         case .pagePNG: "PNG page"
         case .pageSVG: "SVG page"
@@ -65,6 +66,8 @@ struct AgentMapPlanView: View {
 
     private func ids(_ binding: MapWorkflowPlan.Binding) -> String {
         switch binding {
+        case .measure(let recommendation):
+            "Layer \(recommendation.source.layerID)\nGeometry \(recommendation.source.geometry)\nRevision \(recommendation.source.revision)"
         case .layers(let ids): ids.joined(separator: "\n")
         case .elevation(let layerID, let sourceIDs):
             "Layer \(layerID)\nSources\n" + sourceIDs.joined(separator: "\n")

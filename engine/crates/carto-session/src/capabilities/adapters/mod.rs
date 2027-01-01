@@ -75,6 +75,7 @@ mod art_text_style;
 mod art_text_style_tests;
 mod catalog;
 mod catalog_compare;
+mod catalog_natural_earth;
 mod catalog_proposal;
 mod changeset;
 mod color;
@@ -194,6 +195,7 @@ pub(super) const LISTS: &[&[(&str, Handler)]] = &[
     stac::HANDLERS,
     elevation::HANDLERS,
     catalog_compare::HANDLERS,
+    catalog_natural_earth::HANDLERS,
     catalog_proposal::HANDLERS,
     page::HANDLERS,
     art::HANDLERS,

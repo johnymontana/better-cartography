@@ -9,12 +9,17 @@ license.workspace = true
 # entirely from the descriptors embedded in this crate (CAT-01); providers
 # reach the network only inside #336's acquisition job.
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 carto-core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 schemars = { workspace = true }
 thiserror = { workspace = true }
 sha2 = "0.10"
+icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
+icu_properties = { version = "2.3", default-features = false, features = ["compiled_data"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+zip = { version = "6.0.0", default-features = false, features = ["deflate-flate2"] }
 ring = "0.17"
 base64 = "0.22"
 tempfile = { workspace = true }

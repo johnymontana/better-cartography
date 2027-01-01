@@ -177,13 +177,32 @@ pub struct ImageryRecipe {
 /// in the collection's `item_assets` (its items since processing baseline
 /// 04.00 declare their own offset −0.1, which the job applies per scene and
 /// records), Landsat C2 L2 scale 0.0000275 offset −0.2. Earth Search's Landsat band hrefs are `s3://usgs-landsat`
-/// requester-pays objects, which this build cannot read; describing it
-/// says so.
+/// Requester Pays objects. The reviewed 8/9 route uses a separate signed Add.
 ///
 /// Each recipe has a bundled descriptor in `assets/descriptors.json`
 /// (#835), checked against it when the bundle loads
 /// ([`check_bundled_stac`]); changing one means changing the other.
 pub const IMAGERY_RECIPES: &[ImageryRecipe] = &[
+    // Collection 1 is separate from the original L2A recipe. Its COGs
+    // use a different host, EO names and a nonzero reflectance offset.
+    ImageryRecipe {
+        id: "earth-search-sentinel-2-c1-l2a",
+        api_host: "earth-search.aws.element84.com",
+        collection: "sentinel-2-c1-l2a",
+        red: "red",
+        green: "green",
+        blue: "blue",
+        scale: 0.0001,
+        offset: -0.1,
+        nodata: 0.0,
+        data_type: "uint16",
+        resolution_m: 10.0,
+        cloud_cover_property: "eo:cloud_cover",
+        info_assets: &["scl"],
+        processing_level: "L2A",
+        doc_url: "https://element84.com/earth-search/",
+        verified_on: "2026-12-29",
+    },
     ImageryRecipe {
         id: "earth-search-sentinel-2-l2a",
         api_host: "earth-search.aws.element84.com",
@@ -218,16 +237,18 @@ pub const IMAGERY_RECIPES: &[ImageryRecipe] = &[
         info_assets: &["qa_pixel"],
         processing_level: "L2SP",
         doc_url: "https://www.usgs.gov/landsat-missions/landsat-collection-2-level-2-science-products",
-        verified_on: "2026-10-22",
+        verified_on: "2026-12-29",
     },
 ];
 
 /// The Earth Search API root the bundled STAC descriptors name (#835).
 pub const EARTH_SEARCH_API: &str = "https://earth-search.aws.element84.com/v1";
 
-/// Why the bundled Earth Search Landsat descriptor cannot be added (#835,
-/// deferred to #834).
-pub const LANDSAT_UNAVAILABLE: &str = "bands are requester-pays on s3://usgs-landsat; see #834";
+/// The only paid route. Searching this collection still uses public
+/// Earth Search metadata, without sending the AWS profile.
+pub const LANDSAT_DATASET: &str = "stac.landsat-c2-l2-4f81f7d4";
+pub const LANDSAT_HOST: &str = "usgs-landsat.s3.us-west-2.amazonaws.com";
+pub const LANDSAT_PROFILE: &str = "landsat-aws";
 
 /// `Ok` when the bundled STAC descriptor `d` (in `assets/descriptors.json`,
 /// #835) is what its [`ImageryRecipe`] says: the same API host and
@@ -263,6 +284,14 @@ pub fn check_bundled_stac(d: &crate::DatasetDescriptor) -> Result<(), String> {
     let product = crate::service_product_id(&endpoint.service_url, &endpoint.collection);
     if d.provider_id != STAC_PROVIDER_ID || d.product != product {
         return differs("the product", d.product.clone(), product);
+    }
+    if d.id == LANDSAT_DATASET
+        && (stac.asset_host != LANDSAT_HOST
+            || endpoint.service_url != EARTH_SEARCH_API
+            || !matches!(&d.credential, crate::CredentialNeed::ApiKey { provider_profile } if provider_profile == LANDSAT_PROFILE)
+            || d.unavailable.is_some())
+    {
+        return Err("Landsat requires the reviewed Earth Search and Requester Pays route".into());
     }
     if stac.collection_id != recipe.collection {
         return differs(
@@ -456,6 +485,10 @@ pub struct ImageryRequest {
 #[serde(deny_unknown_fields)]
 pub struct ImagerySelection {
     pub scenes: Vec<SceneRecord>,
+    /// Reviewed Collection 1 band identities in red, green, blue order by item.
+    /// Add requires matching session evidence, including after a restart.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub preview_keys: std::collections::BTreeMap<String, [String; 3]>,
 }
 
 /// Provider-specific plan options. Each service family adds its own field
@@ -464,13 +497,22 @@ pub struct ImagerySelection {
 #[serde(default, deny_unknown_fields)]
 pub struct ServiceOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water: Option<crate::water::WaterSelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub survey: Option<crate::swiss::Survey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imagery: Option<ImageryRequest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overture: Option<crate::OvertureOptions>,
 }
 
 impl ServiceOptions {
     /// No option is set.
     pub fn is_empty(&self) -> bool {
         self.imagery.is_none()
+            && self.overture.is_none()
+            && self.survey.is_none()
+            && self.water.is_none()
     }
 }
 
@@ -478,6 +520,9 @@ impl ServiceOptions {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SceneAsset {
+    /// Collection 1 RGB facts actually used, including any per-item overrides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radiometry: Option<BandRef>,
     pub key: String,
     /// `red`, `green`, `blue` or `info`.
     pub role: String,
@@ -491,16 +536,127 @@ pub struct SceneAsset {
     pub published_size: Option<u64>,
 }
 
-/// One scene of a composite.
+/// Collection 1 scene classification evidence for the exact frozen
+/// footprint. Denominator includes unobserved sites, never just valid cells.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClearCoverage {
+    pub area_key: String,
+    pub scene_id: String,
+    pub asset_key: String,
+    pub etag: String,
+    pub bytes_read: u64,
+    pub inside: u64,
+    pub observed: u64,
+    pub clear: u64,
+    pub clear_percent: Option<f64>,
+}
+
+impl ClearCoverage {
+    /// Nearest-neighbour SCL. Only vegetation, bare ground and water (4–6)
+    /// count as clear. Shadows, uncertain pixels and snow are conservative
+    /// exclusions. No data or defective samples alone give no estimate.
+    pub fn from_scl(
+        area_key: String,
+        scene_id: String,
+        etag: String,
+        bytes_read: u64,
+        classes: &[f32],
+        inside: &[bool],
+    ) -> Result<Self, &'static str> {
+        if classes.len() != inside.len() {
+            return Err("The classification grid and area do not align.");
+        }
+        let (mut total, mut observed, mut clear) = (0, 0, 0);
+        for (&v, &include) in classes.iter().zip(inside) {
+            if !include {
+                continue;
+            }
+            total += 1;
+            if v.is_nan() || v == 0. || v == 1. {
+                continue;
+            }
+            if !v.is_finite() || v.fract() != 0. || !(2.0..=11.0).contains(&v) {
+                return Err(
+                    "Expected integer Sentinel-2 SCL classes 0–11. Check the mask and resampling.",
+                );
+            }
+            observed += 1;
+            if (4.0..=6.0).contains(&v) {
+                clear += 1;
+            }
+        }
+        Ok(Self {
+            area_key,
+            scene_id,
+            asset_key: "scl".into(),
+            etag,
+            bytes_read,
+            inside: total,
+            observed,
+            clear,
+            clear_percent: (observed > 0).then(|| 100. * clear as f64 / total as f64),
+        })
+    }
+}
+
+pub const SENTINEL_C1_DATASET: &str = "stac.sentinel-2-c1-l2a-a7f9cdcd";
+pub const SENTINEL_C1_HOST: &str = "e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com";
+
+/// Only scene IDs from the reviewed search can be supplied, never asset URLs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SceneReadRequest {
+    pub area: AreaKind,
+    pub search_id: String,
+    pub item_id: String,
+    pub purpose: SceneReadPurpose,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SceneReadPurpose {
+    ClearCoverage,
+    PreviewBands,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SceneReadResult {
+    pub request: SceneReadRequest,
+    pub bytes_read: u64,
+    pub coverage: Option<ClearCoverage>,
+    pub preview_png: Option<String>,
+    pub band_ranges: Option<[[f64; 2]; 3]>,
+}
+
+/// Landsat sensor, processing edition, footprint and delivered contribution.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LandsatLineage {
+    pub platform: String,
+    pub product_id: String,
+    pub level: String,
+    pub processed: String,
+    /// Closed WGS84 scene polygon. Valid pixels are recorded as alpha,
+    /// independently of the provider's scene footprint.
+    pub footprint: Vec<[f64; 2]>,
+    /// Final pixels contributed after QA, nodata and priority.
+    pub valid_pixels: Option<u64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SceneRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landsat: Option<LandsatLineage>,
     pub item_id: String,
     pub collection: String,
     pub datetime: Option<String>,
     pub cloud_cover: Option<f64>,
     pub processing_level: Option<String>,
     pub epsg: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<ClearCoverage>,
     pub assets: Vec<SceneAsset>,
 }
 
@@ -566,6 +722,8 @@ pub struct SearchRequestRecord {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SceneCandidate {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landsat: Option<LandsatLineage>,
     pub item_id: String,
     pub collection: String,
     pub datetime: Option<String>,
@@ -576,15 +734,70 @@ pub struct SceneCandidate {
     pub epsg: Option<u32>,
     /// The item's thumbnail, without its query.
     pub thumbnail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<ClearCoverage>,
     pub assets: Vec<SceneAsset>,
     /// Why it cannot be composited (a missing band, an unreadable href).
     pub problem: Option<String>,
+}
+
+/// Unknown coverage stays last. Global cloud cover is a tie-breaker,
+/// never a substitute for local evidence.
+pub fn compare_scene_coverage(a: &SceneCandidate, b: &SceneCandidate) -> std::cmp::Ordering {
+    let pct = |s: &SceneCandidate| {
+        s.coverage
+            .as_ref()
+            .and_then(|c| c.clear_percent)
+            .unwrap_or(-1.)
+    };
+    pct(b)
+        .total_cmp(&pct(a))
+        .then_with(|| {
+            a.cloud_cover
+                .unwrap_or(101.)
+                .total_cmp(&b.cloud_cover.unwrap_or(101.))
+        })
+        .then_with(|| a.item_id.cmp(&b.item_id))
+}
+
+/// Bounded Assistant response. It never carries raw asset links or
+/// coordinates from an unrelated document.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SceneEvidence {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footprint: Option<GeographicBounds>,
+    pub item_id: String,
+    pub datetime: Option<String>,
+    pub global_cloud_percent: Option<f64>,
+    pub local_clear_percent: Option<f64>,
+    pub observed_cells: Option<u64>,
+    pub area_cells: Option<u64>,
+    pub mask_available: bool,
+    pub usable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SceneEvidencePage {
+    pub area_key: Option<String>,
+    pub date_filter: Option<String>,
+    pub scenes: Vec<SceneEvidence>,
+    pub incomplete: bool,
+    pub next: Option<u32>,
+    pub guidance: String,
 }
 
 /// What a scene search found.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SceneSearch {
+    /// Digest of the original result and area. Ranking annotations do not
+    /// change the identity of the reviewed metadata.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub search_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub area_key: String,
     pub dataset_id: String,
     /// `YYYY-MM-DD`.
     pub searched_on: String,
@@ -606,11 +819,7 @@ fn is_instant(text: &str) -> bool {
     let digits =
         |r: std::ops::Range<usize>| b.get(r).is_some_and(|s| s.iter().all(u8::is_ascii_digit));
     if b.len() < 20
-        || !digits(0..4)
-        || b[4] != b'-'
-        || !digits(5..7)
-        || b[7] != b'-'
-        || !digits(8..10)
+        || !text.get(..10).is_some_and(crate::valid_survey_date)
         || !matches!(b[10], b'T' | b't')
         || !digits(11..13)
         || b[13] != b':'
@@ -621,12 +830,7 @@ fn is_instant(text: &str) -> bool {
         return false;
     }
     let num = |r: std::ops::Range<usize>| text[r].parse::<u32>().unwrap_or(99);
-    if !(1..=12).contains(&num(5..7))
-        || !(1..=31).contains(&num(8..10))
-        || num(11..13) > 23
-        || num(14..16) > 59
-        || num(17..19) > 60
-    {
+    if num(11..13) > 23 || num(14..16) > 59 || num(17..19) > 60 {
         return false;
     }
     let mut rest = &text[19..];
@@ -668,11 +872,9 @@ pub fn validate_datetime(datetime: &str) -> Result<(), String> {
                     return Err(format!("{end:?} is not a date-time: {usage}"));
                 }
             }
-            if !open(a)
-                && !open(b)
-                && rfc3339_seconds(a)
-                    .zip(rfc3339_seconds(b))
-                    .is_some_and(|(x, y)| x > y)
+            if instant_key(a)
+                .zip(instant_key(b))
+                .is_some_and(|(x, y)| x > y)
             {
                 return Err(format!("the interval {text:?} ends before it starts"));
             }
@@ -752,6 +954,14 @@ pub fn normalize_imagery(request: &ImageryRequest) -> Result<ImageryRequest, Str
         {
             return Err("selection: it must list exactly the chosen scenes, in order".into());
         }
+        if selection.preview_keys.iter().any(|(id, keys)| {
+            !out.scenes.contains(id)
+                || keys
+                    .iter()
+                    .any(|k| k.len() != 64 || !k.bytes().all(|b| b.is_ascii_hexdigit()))
+        }) {
+            return Err("selection: review the previewed bands of the chosen scenes again".into());
+        }
     }
     Ok(out)
 }
@@ -759,7 +969,19 @@ pub fn normalize_imagery(request: &ImageryRequest) -> Result<ImageryRequest, Str
 /// Seconds since 1970-01-01T00:00:00Z of an RFC 3339 date-time
 /// ([`validate_datetime`]'s instants), with its fraction; `None` otherwise.
 pub fn rfc3339_seconds(text: &str) -> Option<f64> {
-    let text = text.trim();
+    let (seconds, leap, digits) = instant_key(text.trim())?;
+    let fraction = if digits.is_empty() {
+        0.0
+    } else {
+        format!("0.{digits}").parse::<f64>().ok()?
+    };
+    Some((seconds + i64::from(leap)) as f64 + fraction)
+}
+
+/// Compare UTC instants without rounding an epoch timestamp to floating point.
+/// A leap second sorts after all fractions of :59 but before the next minute.
+/// Decimal fractions without trailing zeroes sort exactly as strings.
+fn instant_key(text: &str) -> Option<(i64, bool, &str)> {
     if !is_instant(text) {
         return None;
     }
@@ -775,10 +997,10 @@ pub fn rfc3339_seconds(text: &str) -> Option<f64> {
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
     let mut rest = &text[19..];
-    let mut fraction = 0.0;
+    let mut fraction = "";
     if let Some(f) = rest.strip_prefix('.') {
         let k = f.bytes().take_while(u8::is_ascii_digit).count();
-        fraction = format!("0.{}", &f[..k]).parse::<f64>().ok()?;
+        fraction = f[..k].trim_end_matches('0');
         rest = &f[k..];
     }
     let offset = match rest.as_bytes() {
@@ -791,26 +1013,25 @@ pub fn rfc3339_seconds(text: &str) -> Option<f64> {
         }
         _ => return None,
     };
-    Some((days * 86_400 + hh * 3600 + mm * 60 + ss - offset) as f64 + fraction)
+    let seconds = days * 86_400 + hh * 3600 + mm * 60 + ss.min(59) - offset;
+    Some((seconds, ss == 60, fraction))
 }
 
 /// Whether an item's `datetime` lies in `filter` (an instant: the same
 /// moment; an interval: within it, ends included, open ends unbounded).
 /// An item without a readable date-time matches no filter.
 pub fn datetime_matches(filter: &str, datetime: Option<&str>) -> bool {
-    let Some(at) = datetime.and_then(rfc3339_seconds) else {
+    let Some(at) = datetime.map(str::trim).and_then(instant_key) else {
         return false;
     };
     let filter = filter.trim();
-    let bound = |s: &str| {
-        (!s.is_empty() && s != "..")
-            .then(|| rfc3339_seconds(s))
-            .flatten()
-    };
+    let open = |s: &str| s.is_empty() || s == "..";
     match filter.split_once('/') {
-        None => rfc3339_seconds(filter).is_some_and(|t| (t - at).abs() < 1e-3),
+        None => instant_key(filter) == Some(at),
         Some((a, b)) => {
-            bound(a).is_none_or(|start| at >= start) && bound(b).is_none_or(|end| at <= end)
+            !(open(a) && open(b))
+                && (open(a) || instant_key(a).is_some_and(|start| at >= start))
+                && (open(b) || instant_key(b).is_some_and(|end| at <= end))
         }
     }
 }
@@ -901,6 +1122,8 @@ mod tests {
     fn descriptor() -> DatasetDescriptor {
         let product = service_product_id(API, "sentinel-2-l2a");
         DatasetDescriptor {
+            natural_earth: None,
+            boundary: None,
             id: format!("stac.{product}"),
             provider_id: STAC_PROVIDER_ID.into(),
             provider_name: "Earth Search".into(),
@@ -947,6 +1170,7 @@ mod tests {
             parts: None,
             part_index: Vec::new(),
             service: Some(ServiceEndpoint {
+                arcgis: None,
                 kind: ServiceKind::Stac,
                 service_url: API.into(),
                 version: "1.0.0".into(),
@@ -1018,6 +1242,9 @@ mod tests {
 
     fn scenes(ids: &[&str]) -> ServiceOptions {
         ServiceOptions {
+            water: None,
+            survey: None,
+            overture: None,
             imagery: Some(ImageryRequest {
                 scenes: ids.iter().map(|s| s.to_string()).collect(),
                 ..ImageryRequest::default()
@@ -1054,6 +1281,9 @@ mod tests {
             selection: None,
         };
         let json = serde_json::to_value(ServiceOptions {
+            water: None,
+            survey: None,
+            overture: None,
             imagery: Some(request.clone()),
         })
         .unwrap();
@@ -1187,6 +1417,9 @@ mod tests {
             },
         ] {
             let r = request(Some(ServiceOptions {
+                water: None,
+                survey: None,
+                overture: None,
                 imagery: Some(bad.clone()),
             }));
             assert!(c.plan(&r, a.clone()).is_err(), "{bad:?}");
@@ -1254,6 +1487,8 @@ mod tests {
         for ok in [
             "2026-10-21T18:32:01Z",
             "2026-10-21T18:32:01.369Z",
+            "2024-02-29t18:32:01z",
+            "/2000-02-29T00:00:00Z",
             "2026-10-21T18:32:01+02:00",
             "2026-07-01T00:00:00Z/2026-09-30T23:59:59Z",
             "../2026-09-30T23:59:59Z",
@@ -1266,6 +1501,10 @@ mod tests {
             "2026-10-21",
             "yesterday",
             "2026-13-01T00:00:00Z",
+            "2026-02-29T00:00:00Z",
+            "1900-02-29T00:00:00Z",
+            "2026-04-31T00:00:00Z/..",
+            "../2026-02-31T00:00:00Z",
             "../..",
             "2026-09-30T00:00:00Z/2026-07-01T00:00:00Z",
             "2026-07-01T00:00:00Z/2026-08-01T00:00:00Z/2026-09-01T00:00:00Z",
@@ -1285,5 +1524,61 @@ mod tests {
         assert!(!datetime_matches("2026-09-01T00:00:00Z/..", at));
         assert!(datetime_matches("2026-08-01T10:00:00Z", at));
         assert!(!datetime_matches("2026-07-01T00:00:00Z/..", None));
+    }
+
+    #[test]
+    fn stac_datetime_filters_use_exact_instants_and_inclusive_utc_bounds() {
+        let july = "2026-07-01T00:00:00Z/2026-07-31T23:59:59.999999999Z";
+        assert!(datetime_matches(july, Some("2026-06-30T20:00:00-04:00")));
+        assert!(datetime_matches(
+            july,
+            Some("2026-08-01T01:59:59.9999999990+02:00")
+        ));
+        assert!(!datetime_matches(july, Some("2026-08-01T02:00:00+02:00")));
+        let at = Some("2026-07-01T00:00:00.000000001Z");
+        assert!(datetime_matches("2026-06-30T20:00:00.0000000010-04:00", at));
+        assert!(!datetime_matches("2026-07-01T00:00:00Z", at));
+        assert!(!datetime_matches("../2026-07-01T00:00:00Z", at));
+        assert!(!datetime_matches("2026-02-31T00:00:00Z/..", at));
+        assert!(!datetime_matches("../..", at));
+        assert!(
+            validate_datetime("2026-07-01T00:00:00.000000001Z/2026-06-30T20:00:00-04:00").is_err()
+        );
+        assert!(rfc3339_seconds("2026-02-31T00:00:00Z").is_none());
+        assert!(!datetime_matches(
+            "2016-12-31T23:59:60Z",
+            Some("2017-01-01T00:00:00Z")
+        ));
+    }
+}
+
+#[cfg(test)]
+mod scene_coverage_tests {
+    use super::*;
+    #[test]
+    fn clear_mask_counts_the_site_and_rejects_interpolated_classes() {
+        let read = |v: &[f32]| {
+            ClearCoverage::from_scl(
+                "area".into(),
+                "scene".into(),
+                "etag".into(),
+                52,
+                v,
+                &[true, true, true, true, false],
+            )
+        };
+        let c = read(&[4., 5., 0., 9., 6.]).unwrap();
+        assert_eq!(
+            (c.inside, c.observed, c.clear, c.clear_percent),
+            (4, 3, 2, Some(50.))
+        );
+        assert!(
+            read(&[0., f32::NAN, 1., 0., 4.])
+                .unwrap()
+                .clear_percent
+                .is_none()
+        );
+        assert!(read(&[4., 4.5, 0., 0., 1.]).is_err());
+        assert!(read(&[4.]).is_err());
     }
 }
