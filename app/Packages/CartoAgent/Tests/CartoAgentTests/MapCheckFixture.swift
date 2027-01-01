@@ -42,7 +42,16 @@ struct MapCheckFixture {
         try engine.setHostContext(json: String(decoding: try JSONSerialization.data(withJSONObject: context), as: UTF8.self))
     }
 
+    struct Approval {
+        let operation: String
+        let allow: Bool
+        var beforeDecision: () throws -> Void = {}
+    }
+
+    /// `approval` answers the engine's card for one staged operation: true
+    /// chooses Allow and false chooses Deny.
     func run(_ goal: String, skill: String, replies: [String] = [], calls: Int = 20,
+             approval: Approval? = nil,
              review: (PendingQuestion) throws -> Void = { _ in }) async throws -> AgentRunSummary {
         let history = try TemporaryDirectory()
         let (store, _) = try ConversationFixtures.open(ConversationFixtures.service(history), engine.documentId())
@@ -66,6 +75,16 @@ struct MapCheckFixture {
             #expect(engine.revision() == revision)
             try review(question)
             try await runner.answer(reply)
+        }
+        if let approval {
+            let event = try await AgentRunnerTests.wait(questions) { if case .approval = $0.value { true } else { false } }
+            guard case .approval(let call) = event.value, case .needsApproval(let id, _, _) = call.outcome else {
+                throw AgentRunnerError.noPendingApproval
+            }
+            #expect(call.operationID == approval.operation && call.expectedRevision == revision)
+            #expect(engine.revision() == revision, "Nothing may change before the decision")
+            try approval.beforeDecision()
+            if approval.allow { try await runner.approve(approvalID: id) } else { try await runner.denyApproval() }
         }
         let summary = try await AgentRunnerTests.ended(events).0
         #expect(summary.skillReads.map(\.identity.id) == [skill])

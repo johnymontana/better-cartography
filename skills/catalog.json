@@ -352,11 +352,21 @@
   {
     "id": "map-color",
     "purpose": "Choose a palette for land cover, ordered rates or deviations around a reference and preview fixed classes.",
-    "positiveRequests": ["Which colors distinguish the land cover categories?", "How should vacancy rates be shaded across both years?", "Which palette shows changes from zero?", "Choose colors for land cover, vacancy rates and changes from zero."],
+    "positiveRequests": ["Which colors distinguish the land cover categories?", "How should vacancy rates be shaded across both years?", "Which palette shows changes from zero?", "Choose colors for land cover, vacancy rates and changes from zero.", "Change the vacancy map palette."],
     "contrastingRequests": ["Which choropleth presets fit Lakes?", "Make the lakes stand out.", "Will this still work in black and white?", "Set the lake fill to blue."],
     "inputRoles": ["vector-layer", "thematic-binding"],
     "outputRoles": ["thematic-key", "classification-preview"],
     "inspectionTools": ["layer.tree.list", "style.thematic.get", "style.thematic.list", "style.thematic.preview"],
+    "scope": "full"
+  },
+  {
+    "id": "map-comparison",
+    "purpose": "Compare two district maps over time with fixed breaks and identify misleading color changes.",
+    "positiveRequests": ["Compare vacancy across these two years. Has the pattern really changed?", "Compare district rates between periods.", "Are these two district maps comparable?"],
+    "contrastingRequests": ["Change the vacancy map palette.", "Shade districts by vacancy rate.", "How should vacancy rates be shaded across both years?"],
+    "inputRoles": ["vector-layer", "thematic-binding", "page-artwork"],
+    "outputRoles": ["comparison-review"],
+    "inspectionTools": ["layer.tree.list", "data.layer.describe", "style.thematic.get_preset", "art.frame.get", "page.legend.get"],
     "scope": "full"
   },
   {

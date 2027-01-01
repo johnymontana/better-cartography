@@ -4,11 +4,13 @@ import Foundation
 /// A check starts only from the complete human goal and a delivered bundled
 /// playbook. The model cannot grant authority by naming a skill or operation.
 enum MapCheck: String, Sendable {
+    case comparison = "map-comparison"
     case diagnostics = "map-diagnostics"
     case refresh = "derived-refresh"
     case offline = "offline-review"
 
     static func route(_ goal: String) -> Self? {
+        if MapComparison.matches(goal) { return .comparison }
         if OfflineReview.matches(goal) { return .offline }
         if MapDiagnostics.target(goal) != nil { return .diagnostics }
         if DerivedRefresh.matches(goal) { return .refresh }
@@ -17,6 +19,7 @@ enum MapCheck: String, Sendable {
 
     func allows(_ id: String) -> Bool {
         switch self {
+        case .comparison: id == "style.thematic.apply"
         case .offline: id == "terrain.source.verify"
         case .diagnostics: id == "layer.scale_range.set"
         case .refresh: id == "data.derived.apply"
@@ -26,6 +29,7 @@ enum MapCheck: String, Sendable {
     struct Review: Sendable {
         let revision: UInt64
         let question: PendingQuestion
+        var comparison: MapComparison.Plan?
         var diagnostics: MapDiagnostics.Plan?
         var refresh: DerivedRefresh.Plan?
     }
@@ -34,6 +38,28 @@ enum MapCheck: String, Sendable {
         case done(String)
         case blocked(String)
         case ask(Review)
+        case approval(Approval)
+    }
+
+    /// An assistant run's classification change stops at the engine's own
+    /// approval even after the host's question. The exact reviewed request
+    /// waits for the ordinary Allow or Deny. Nothing is granted for the person.
+    struct Approval: Sendable {
+        let action: Action
+        let summary: @Sendable (UInt64) -> String
+
+        func matches(_ call: AgentToolCompletion, runID: UUID) -> Bool {
+            call.key.runID == runID && call.operationID == action.id && call.expectedRevision == action.revision
+                && call.arguments.jsonText == action.arguments.jsonText
+        }
+
+        /// The verified report for the approved call, or nil when it did not
+        /// make exactly the reviewed change.
+        func applied(_ call: AgentToolCompletion, runID: UUID, outcome: Outcome) -> String? {
+            guard matches(call, runID: runID), case .success(let revision, .bool(true), _) = outcome,
+                  revision == action.revision + 1 else { return nil }
+            return summary(revision)
+        }
     }
 
     struct Block: Error {
@@ -89,6 +115,19 @@ enum MapCheck: String, Sendable {
         }
 
         mutating func edit(_ id: String, _ args: JSONValue) throws -> JSONValue {
+            guard case .applied(let value) = try submit(id, args) else {
+                throw Block("\(id) returned needs_approval. Check History before trying again.")
+            }
+            return value
+        }
+
+        enum Submission {
+            case applied(JSONValue)
+            case approval(Action)
+        }
+
+        /// `edit` for a change the engine may hold for the person's approval.
+        mutating func submit(_ id: String, _ args: JSONValue) throws -> Submission {
             guard let tool = bridge.catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.kind == "action", tool.row.isImplemented, revision == monitor.currentRevision(),
                   monitor.reserveWorkflowCall() else { throw Block("The reviewed change is no longer available.") }
@@ -96,11 +135,12 @@ enum MapCheck: String, Sendable {
             let result = bridge.turn.withReviewedAction(action) {
                 tool.run(argumentsJSON: args.jsonText, expectedRevision: revision)
             }
+            if case .needsApproval = result.outcome { return .approval(action) }
             guard case .success(let current, let value, _) = result.outcome, current == revision + 1 else {
                 throw Block("\(id) returned \(result.outcome.tag). Check History before trying again.")
             }
             revision = current
-            return value
+            return .applied(value)
         }
     }
 
@@ -112,6 +152,8 @@ enum MapCheck: String, Sendable {
                       monitor.currentRevision() == revision else { throw Block("The map changed. Start a new check.") }
                 let result: Result
                 switch self {
+                case .comparison:
+                    result = try MapComparison.inspect(plan: review?.comparison, reply: reply, session: &session)
                 case .offline:
                     result = try OfflineReview.inspect(session)
                 case .refresh:

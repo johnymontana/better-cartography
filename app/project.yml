@@ -95,6 +95,7 @@ targets:
           - $(SRCROOT)/../skills/visual-hierarchy.md
           - $(SRCROOT)/../skills/map-symbols.md
           - $(SRCROOT)/../skills/map-color.md
+          - $(SRCROOT)/../skills/map-comparison.md
           - $(SRCROOT)/../skills/color-accessibility.md
         outputFiles:
           - $(TARGET_BUILD_DIR)/skills/projection-selection.md
@@ -133,6 +134,7 @@ targets:
           - $(TARGET_BUILD_DIR)/skills/visual-hierarchy.md
           - $(TARGET_BUILD_DIR)/skills/map-symbols.md
           - $(TARGET_BUILD_DIR)/skills/map-color.md
+          - $(TARGET_BUILD_DIR)/skills/map-comparison.md
           - $(TARGET_BUILD_DIR)/skills/color-accessibility.md
         # End generated skills
     dependencies:

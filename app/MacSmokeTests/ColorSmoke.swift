@@ -14,7 +14,8 @@ extension Journey {
     /// Run the same scripted SDK calls as the CLI, with a fresh native
     /// Assistant conversation. Only the fixture layer ID differs between hosts.
     func colorConversation(_ task: String, document: MapDocument, aliases: [String: String],
-                           artwork: [String: String] = [:]) async throws -> [AgentChatRow] {
+                           artwork: [String: String] = [:], replies: [String] = [], approvingLayer: String? = nil,
+                           review: (PendingQuestion) -> Void = { _ in }) async throws -> [AgentChatRow] {
         let input = try JSONValue.parse(String(contentsOf: skillTasks.appending(path: task + ".yaml"), encoding: .utf8))
         let prompt = try XCTUnwrap(input["turns"]?.arrayValue?.last?["text"]?.stringValue)
         var config = try String(contentsOf: skillTasks.appending(path: "mocks/\(task).mock.json"), encoding: .utf8)
@@ -47,8 +48,30 @@ extension Journey {
         defer { chat.invalidate(closing: true) }
         chat.composer = prompt
         chat.submitComposer()
+        for reply in replies {
+            try await wait("Comparison review") { chat.question != nil || !chat.busy }
+            let question = try XCTUnwrap(chat.question, chat.rows.last?.text ?? "Missing comparison review")
+            XCTAssertTrue(question.options.contains(reply), question.question)
+            review(question)
+            AgentQuestionOptions(model: chat, question: question).choose(reply)
+        }
+        if let approvingLayer {
+            let revision = document.engine.revision()
+            try await wait("Exact approval") { chat.approval != nil || !chat.busy }
+            let approval = try XCTUnwrap(chat.approval, chat.rows.last?.text ?? "No exact approval")
+            XCTAssertEqual(approval.operationID, "style.thematic.apply")
+            XCTAssertEqual(approval.arguments["layer_id"]?.stringValue, approvingLayer)
+            XCTAssertEqual(approval.expectedRevision, revision)
+            XCTAssertEqual(document.engine.revision(), revision, "Nothing may change before Allow")
+            XCTAssertEqual(UInt64(clamping: document.state.revision), revision)
+            try await captureColorReview("comparison-approval") {
+                StudioPermissionDecision(document: document, model: chat, request: approval)
+                    .padding().frame(width: 460)
+            }
+            chat.respond(to: approval, decision: .allow)
+        }
         try await wait("Color preview") { !chat.busy }
-        XCTAssertEqual(chat.stage, .completed, task)
+        XCTAssertEqual(chat.stage, .completed, "\(task) · \(chat.rows.last?.text ?? "no result")")
         XCTAssertEqual(provider.model.turnsPlayed, script.count)
         let conversation = try XCTUnwrap(chat.conversationID)
         let keys = chat.rows.compactMap(\.thematicKey)
