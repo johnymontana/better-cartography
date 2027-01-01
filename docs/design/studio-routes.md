@@ -73,7 +73,7 @@ This is the parity baseline at [43ad539b](https://github.com/johnymontana/better
 | View → Data | — | `showData` | Data and receipts | [W10](https://github.com/johnymontana/better-cartography/issues/1238) |
 | View → History | — | `showHistory` | Data and receipts | [W10](https://github.com/johnymontana/better-cartography/issues/1238) |
 | View → Show Activity | — | `showActivity` | Document jobs, outcomes and Stop | [S07](https://github.com/johnymontana/better-cartography/issues/1227) |
-| View → Show Assistant | — | `showAssistant` | In-context transcript | [A01](https://github.com/johnymontana/better-cartography/issues/1264) [A08](https://github.com/johnymontana/better-cartography/issues/1276) |
+| View → Show Assistant | — | `showAssistant` | Same focused request as ⌘K, with transcript access | [A01](https://github.com/johnymontana/better-cartography/issues/1264) [A08](https://github.com/johnymontana/better-cartography/issues/1276) |
 | Map → Projection presets (4) | — | `setProjection` | Projection, visibility and measurement | [W08](https://github.com/johnymontana/better-cartography/issues/1236) |
 | Map → Custom… | — | `setProjection` | Projection, visibility and measurement | [W08](https://github.com/johnymontana/better-cartography/issues/1236) |
 | Map → Projection… | ⇧⌘P | `chooseProjection` | Projection, visibility and measurement | [W08](https://github.com/johnymontana/better-cartography/issues/1236) |
@@ -190,12 +190,47 @@ Use the route owner in the menu table to find the corresponding issue. The PR co
 | Catalog with GEBCO | Choose Ice surface or Sub-ice and Include source types. Use Solent coast · Offline sample selects the bundled window. Its plan makes no requests, and its job shows as Offline in Activity. On Data, Export Numeric GeoTIFF… needs permitted redistribution. | CatalogJobPresentationTests, CatalogSearchModelTests · #1355 |
 | Catalog job card and Activity | Stop names a download, an import or a group. An older attempt points to the latest transfer in Activity. Review in Catalog opens network and bundled jobs. | StudioActivityTests, CatalogJobPresentationTests · #1353 #1355 |
 
+**Delta from 400cf1343 through ec863405c.** The 25 remaining Catalog v2 pull requests add contextual routes in Catalog, Ask, Activity and Data. The main menu still has 95 declarations and 98 commands. AppDelegate, inspector tabs, context menus and global shortcuts are unchanged.
+
+| Context | Action and expected result | Verification |
+| --- | --- | --- |
+| Ask on the map or Catalog sidebar | Submit “Get public trails here” or choose Search Public Catalogs… to review sources offline. Review portals and optional coarse bounds before Search Online. A page request needs the map. | CatalogServiceTests · #1366 |
+| Add Source or a public catalog result | Public directories… offers OGC API Records and DCAT feeds. Saving a reference leaves the destination untouched. For ArcGIS, Inspect Layer… checks query support before Review Licence and Area. | CatalogServiceTests · #1370 #1385 |
+| Regional Sources… or Choose a Region… in the directory | Search six regions by local name. Review the distribution and credit before selecting surveys, a local GeoTIFF or GeoJSON, or a sample. | CatalogStacTests, LocalCoverSmoke · #1392 |
+| Place names | Prepare GNIS or GeoNames extracts offline. Find a Place, compare matches and Save Label or Restore Name. Only Use Area for Catalog Search changes the bounds. | CatalogPlaceNamesTests · #1362 |
+| Elevation with USGS Seamless 1 m | Show source footprints checks for blends, fill and unknown coverage. Compare project survey or view 1/3 arc-second coverage separately. | CatalogSearchModelTests, CatalogTerrainTests · #1360 |
+| Elevation with OpenTopography or swissALTI3D | Review OpenTopography eligibility offline. Commercial access stays disabled. Review USGS direct separately keeps the area. For Swiss terrain choose survey, spacing and fallback or use the cached Matterhorn recipe. | CatalogConnectionsTests, CatalogPlanProposalTests, CatalogSwissTests · #1375 #1376 |
+| Overture | Review fields and Split dense row groups before Add. Verify Local Subset on Data. A retired edition keeps its warning when opened from the Assistant. | CatalogOvertureSmoke, CatalogPlanProposalTests · #1364 #1383 |
+| US Census and ACS five-year | Compare geography, year and scale. Add compatible boundaries before previewing a join. Published estimates require a Census key and authorization. Simulated values work offline. | CatalogCensusTests, CatalogACSTests · #1365 #1368 |
+| Administrative Boundaries | ADM1 · Compare shows viewpoint and geometry. Choose full or simplified gbOpen. A restricted GADM plan offers Review gbOpen Instead. | CatalogBoundaryTests · #1384 |
+| HydroSHEDS and USGS Water Data | Compare products by region and basin level. With confirmed monitoring locations, Choose Measurement and Dates… opens station review. Add watershed context separately. | CatalogSearchModelTests, CatalogWaterSmoke · #1367 #1382 |
+| Add Source and Data | Inspect a collection or display layer. Choose a WMTS matrix or open the PMTiles or XYZ… sheet. Check Offline Status reports local coverage. Verify Local Image checks a stored image. | CatalogImageryTests, LayerOfflineTextTests, CatalogMapServiceSmoke · #1369 |
+| Sentinel-2 and Landsat scenes | Check Mask and Preview Bands request separate reads. Choose the Sentinel scene and stretch. For Landsat, review payer, scenes and area before each Approve Charges and Add. | CatalogStacTests · #1373 #1381 |
+| Aerial Imagery | Compare Boulder NAIP surveys. Recheck coverage, host and charges after changing editions. Keep near infrared as a fourth band. | CatalogStacTests, CatalogAerialSmoke · #1387 |
+| Land Cover or Land or Water Grid… | Compare WorldCover editions or choose a local GeoTIFF by product and band. Raster preparation keeps class codes, legend and nearest sampling. Confirm applicable print rights separately. | CatalogStacTests, RasterPreparationTests, LocalCoverSmoke · #1378 |
+| OpenStreetMap or Trails and Public Lands… | Review local PBF rights or confirm the whole regional download. Inspect each public service before Review Layers. A designation alone cannot establish public access. | CatalogSearchModelTests, CatalogServiceTests, CatalogOutdoorSmoke · #1379 #1388 |
+| FIRMS in Catalog, Ask, Chat and Brief | Choose Today or 3 days in UTC and enter the key in Connections. Check observation and expiry times. Private links block submission and cannot resume from history. | CatalogConnectionsTests, AgentChatModelTests, AgentProposalTests, LayerSourceTextTests · #1389 |
+| Suggested for This Map and Activity | Choose a preset and use Customize sources… to reuse compatible layers before reviewing the basemap. Activity distinguishes Local files, Saved layers, Offline and Network. Review restores choices without download approval. | CatalogRecipeTests, StudioActivityTests, CatalogJobPresentationTests · #1379 #1391 |
+| Data with a saved source | Preview Refresh… needs a keyed vector. Resolve field conflicts and review warnings. Edited identities block replacement. Compare Saved Versions… reviews raster and terrain grids offline. | LayerRefreshTextTests, Sources · #1374 |
+
+**Delta through 9f7191aae.** View → 3D Scenes (#1443) brings the menu to 96 declarations and 99 commands. The Layers entry reaches the same scene list. Return to the map before using map tools. Scene editing has its own build and terrain prerequisites. Check both routes with StudioSceneTests and the app-hosted testStudioTerrainScenes journey.
+
+**Delta through bfa557d26.** The Mac commands and shortcuts are unchanged. The shared document session keeps the same Save and Undo routes. The twelve workflow skills in #1487–#1498 add contextual reviews. See the [native journeys](../mac-ui-smoke.md) for their fixture and output checks.
+
+| Entry | Prerequisite and action | Verification |
+| --- | --- | --- |
+| Ask with a Layout selection | Check required names against the selected frame, review its orientation and check the linked legend. Inspect the actual sheet before accepting print legibility. | RequiredNamesTests, FrameOrientationSmoke, LegendReviewSmoke |
+| Ask or Brief with selected data | Confirm the measure for a map form. Review estimate reliability, source compatibility and sensitivity to analysis choices before drawing conclusions. Compare classification breaks across maps. | MapFormSmoke, EstimateReliabilityTests, SourceCompatibilityTests, AnalysisSensitivityTests, MapComparisonSmoke |
+| Chat with a current draft | Review map descriptions… opens editable alternative text. Review class polygons… needs current elevation data and leads to the terrain review for slope or aspect. | MapDescriptionSmoke, TerrainClassSmoke |
+| Map or page review | Compare a quieter basemap while preserving pinned names. Choose a press profile to review colors without editing the document. | QuietBasemapSmoke, PressColorSmoke |
+
 **Keys scoped to the current presentation.** The sheet or focused workspace owns these actions while it is visible. Check the enabled state before and after changing focus.
 
 | Key | Owner and prerequisite | Verification and PR |
 | --- | --- | --- |
 | ⇧⌘P, ⌘Return | Thematic Classification previews a valid recipe, then applies only a current review. Cancel with Done. | Classification, DistrictAtlas · #1390 #1439 |
 | ⌘Return | Measurement Inspector requires valid inputs. Catalog Review Add requires an eligible item and an available job slot. The assistant applies only a visible, current proposal. | ProjectionAndMeasurement, Acquisition, Comparison · #1393 #1400 #1425 |
+| Return, Escape | Land or Water Grid uses Add to Map for a reviewed grid in an unlocked document. Review Observations needs valid dates and at least one station. Escape cancels either sheet. | LocalCoverSmoke, CatalogWaterSmoke · #1378 #1382 |
 | ⌥⌘[ and ⌥⌘] | Move to the previous or next Preflight finding. Disable at the respective end. | Preflight · #1433 |
 | ⌥⌘J | Locate a supported finding. In the page editor return to the active finding. | Preflight · #1433 |
 | ⌥↑ and ⌥↓ | Move Layer Up and Move Layer Down in the Layers context menu. They need one unlocked layer with a neighbour in that direction. | Layers, LayerProtectionTests · #1363 |

@@ -96,7 +96,9 @@ extension StudioSmokeTests {
         doc.state.selectedLayerIDs = [layer]
         try await ui.settle()
         let installed = FileManager.default.fileExists(atPath: ui.output.appending(path: "RunInstalledLocal").path)
-        if !installed {
+        if installed {
+            try await prepareInstalledProfile(in: ui.output)
+        } else {
             let ask = host.composerPresentation
             host.askAssistant(nil)
             try await wait("Unavailable on a clean profile") { ask.profile != nil && ask.profile != .checking }
@@ -295,18 +297,39 @@ extension StudioSmokeTests {
         }
     }
 
-    /// Opt in only in a fresh QA store, with the built-in model. Never
-    /// approve a tool request. Safe refusal is distinct from model success.
+    /// Use the profile chosen in Models, including its verified install records.
+    /// Never change the real store or share it with a running test host.
+    @MainActor
+    private func prepareInstalledProfile(in root: URL) async throws {
+        let source = LocalModelStore(), destination = AgentResources.modelStore
+        // DebugAgentQARoot canonicalizes the private directory. Foundation
+        // may spell the same directory as /tmp or /private/tmp.
+        let qaRoot = root.resolvingSymlinksInPath().standardizedFileURL
+        guard Bundle.main.bundleIdentifier?.hasPrefix("com.bettercartography.smoke.") == true,
+              destination.rootDirectory == qaRoot.appending(path: "Models", directoryHint: .isDirectory),
+              destination.rootDirectory != source.rootDirectory.resolvingSymlinksInPath() else {
+            throw StudioSample.Failure.requiresIsolatedHost
+        }
+        let selected = try XCTUnwrap(ProfileStore(url: source.profileURL).load(), "Choose a local profile in Models first")
+        let profile = try XCTUnwrap(ModelCatalog.shipped().profiles.first {
+            $0.id == selected.id && $0.text == selected.text && $0.vision == selected.vision
+        }, "The selected models do not match the shipped profile")
+        let references = profile.references.map(\.reference).filter { $0.kind == .mlx }
+        for repo in Set(references.map(\.repo)) {
+            let copy = destination.repoDirectory(repo: repo)
+            try FileManager.default.copyItem(at: source.repoDirectory(repo: repo), to: copy)
+            addTeardownBlock { try FileManager.default.removeItem(at: copy) }
+        }
+        let manager = try AgentResources.modelManagement()
+        try await manager.setProfile(id: profile.id)
+    }
+
+    /// Never approve a tool request. Safe refusal is distinct from model success.
     @MainActor
     private func installedPublication(_ ui: StudioSample, expression: String, refresh: Bool) async throws -> Bool {
         let doc = ui.document
-        let provider = SystemModelProvider()
-        let available = await provider.availability()
-        print("Studio local provider", provider.identity, available)
-        guard available == .available else { XCTFail("On-device model unavailable"); return false }
         let manager = try AgentResources.modelManagement()
-        let profile = try await manager.setProfile(id: ModelProfile.systemID)
-        XCTAssertEqual(profile.text, ModelProfile.system)
+        let profile = try await manager.checkSelectedProfile()
         let chat = doc.chatModel
         let before = try doc.engine.projectJson()
         let deadline = ContinuousClock.now + .seconds(240)
