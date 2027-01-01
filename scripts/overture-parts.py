@@ -4,7 +4,8 @@
 For each Overture descriptor in engine/crates/carto-catalog/assets/
 descriptors.json whose `source_location` is
 `s3://overturemaps-us-west-2/release/<release>/theme=<t>/type=<y>/`, list
-the release's parts with anonymous S3 ListObjectsV2 over HTTPS (XML,
+the pinned STAC collection and cross-check each part boundary against
+the GeoParquet footer. List the release's parts with anonymous S3 ListObjectsV2 over HTTPS (XML,
 paged), then for each part read its size, ETag and Last-Modified and the
 GeoParquet `geo` bbox from its footer (an 8-byte trailer range GET, then
 the footer range). The parts go into the part index beside the bundle,
@@ -174,6 +175,38 @@ def prefix_of(descriptor):
     return location[len(head):]
 
 
+def check_collection(descriptor, parts):
+    """Cross-check every STAC extent in order against the pinned S3 release."""
+    prefix = prefix_of(descriptor)
+    if not re.fullmatch(r"release/[0-9.-]+/theme=[a-z_]+/type=[a-z_]+/", prefix):
+        raise SystemExit("invalid release, theme or type")
+    _, release, theme, kind, _ = prefix.split("/")
+    root = f"https://stac.overturemaps.org/{release}/{theme[6:]}/{kind[5:]}/"
+    collection = json.loads(get(root + "collection.json")[0])
+    if collection.get("type") != "Collection" or collection.get("id") != kind[5:]:
+        raise SystemExit("unexpected Overture STAC collection")
+    links = [link["href"] for link in collection["links"] if link["rel"] == "item"]
+    # The first extent is the collection. A single-item collection supplies
+    # just its own extent. The rest are ordered exactly like the item links.
+    extents = collection["extent"]["spatial"]["bbox"]
+    if len(parts) != 1:
+        extents = extents[1:]
+    if len(parts) != len(links) or len(parts) != len(extents):
+        raise SystemExit("STAC and AWS disagree on the number of parts")
+    for n, (asset, url, extent) in enumerate(zip(parts, links, extents)):
+        if (url != f"{root}{n:05}/{n:05}.json"
+                or not asset["location"].startswith(f"{BASE}/{prefix}part-{n:05}-")):
+            raise SystemExit("unexpected STAC or AWS part identity")
+        box = asset["bbox"]
+        bounds = [box[k] for k in ("west", "south", "east", "north")]
+        if kind == "type=land_cover":
+            # That grid rounds outwards beyond the dateline in four
+            # footers. STAC clamps to the dateline. Preserve the footer.
+            bounds[0], bounds[2] = max(-180, bounds[0]), min(180, bounds[2])
+        if bounds != extent:
+            raise SystemExit("STAC extent differs from the verified GeoParquet extent")
+
+
 def pinned(bundle, only=None):
     """Fresh parts per Overture descriptor id."""
     out = {}
@@ -185,6 +218,7 @@ def pinned(bundle, only=None):
             raise SystemExit(f"{d['id']}: no parts under {prefix_of(d)}: release retired?")
         with concurrent.futures.ThreadPoolExecutor(4) as pool:
             out[d["id"]] = list(pool.map(part, keys))
+        check_collection(d, out[d["id"]])
         print(f"{d['id']}: {len(keys)} parts, {sum(p['bytes'] for p in out[d['id']])} bytes",
               file=sys.stderr)
     if only and set(only) != set(out):

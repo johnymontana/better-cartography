@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "thematic-fill"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "data.layer.describe"}}],
+    [{"tool": "data_layer_describe", "arguments": {"layer_id": "$layer:Districts"}}],
+    [{"tool": "finish", "arguments": {"summary": "Confirm vacant units and all units in the classifier and inspect the classes before Apply.", "outcome": "done"}}]
+  ]
+}

@@ -1,0 +1,79 @@
+name: BetterCartographyMobile
+options:
+  deploymentTarget:
+    iOS: "27.0"
+  createIntermediateGroups: true
+  xcodeVersion: "27.0"
+configFiles:
+  Debug: Signing.xcconfig
+  Release: Signing.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    SUPPORTS_MACCATALYST: NO
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+    STRING_CATALOG_GENERATE_SYMBOLS: YES
+
+targets:
+  Reader:
+    type: application
+    platform: iOS
+    sources:
+      - Reader/Sources
+      - Reader/Resources
+      - path: Reader/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bettercartography.reader
+        TARGETED_DEVICE_FAMILY: "1,2"
+    info:
+      path: build/Info/Reader.plist
+      properties:
+        CFBundleDisplayName: Better Cartography Reader
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+
+  Authoring:
+    type: application
+    platform: iOS
+    sources:
+      - Authoring/Sources
+      - Authoring/Resources
+      - path: Authoring/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bettercartography.ipad
+        TARGETED_DEVICE_FAMILY: "2"
+    info:
+      path: build/Info/Authoring.plist
+      properties:
+        CFBundleDisplayName: Better Cartography
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        # Export the project type now. Register as a handler with document opening (P08).
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.bettercartography.bcarto.project
+            UTTypeDescription: Better Cartography Map
+            UTTypeConformsTo: [com.apple.package, public.composite-content]
+            UTTypeTagSpecification:
+              public.filename-extension: [bcarto]
+schemes:
+  Reader:
+    build:
+      targets:
+        Reader: all
+  Authoring:
+    build:
+      targets:
+        Authoring: all

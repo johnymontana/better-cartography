@@ -23,6 +23,7 @@ final class StudioTerrainVectors {
     let generated: Bool
     let grid: String
     let run = TerrainVectorRecipeRun()
+    var guidance: AgentClassReview?
     private let original: Draft
     var name: String
     var draft: Draft {
@@ -83,6 +84,14 @@ final class StudioTerrainVectors {
         guard !document.terrainRequests.isClosed, document.state.layers.contains(where: { $0.id == sourceID })
             else { return "Choose an available elevation input." }
         if d.replace && (!generated || document.state.isLocked(sourceID)) { return "Unlock this layer to replace it." }
+        if let guidance {
+            guard document.engine.revision() == guidance.request.revision,
+                  document.state.selectedLayerID == sourceID, !document.state.isProtectedFromAssistant(sourceID)
+            else { return "The selected surface changed. Review the current input again." }
+            if let ranges, ranges.count > (d.aspect ? 8 : 6) {
+                return "The default colours would repeat. Use up to eight aspect sectors or five slope classes."
+            }
+        }
         if d.customArea {
             let minimum: UInt32 = contours ? 2 : 1
             guard (Int64(d.column) ?? -1) >= 0, (Int64(d.row) ?? -1) >= 0,
@@ -127,7 +136,7 @@ final class StudioTerrainVectors {
     }
 
     var canAdd: Bool {
-        run.featureCount != nil && !run.request.isLoading && problem == nil &&
+        run.featureCount != nil && (guidance == nil || run.featureCount != 0) && !run.request.isLoading && problem == nil &&
             (draft.replace || !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
@@ -155,6 +164,12 @@ final class StudioTerrainVectors {
     @discardableResult func add() -> Bool {
         guard canAdd else { return false }
         let verb = draft.replace ? "Regenerate" : "Generate"
-        return run.add(to: document, name: name, action: verb + (contours ? " Contours" : " Class Polygons"))
+        let count = run.featureCount
+        guard run.add(to: document, name: name, action: verb + (contours ? " Contours" : " Class Polygons")) else { return false }
+        if let guidance, let count, let ranges, let layer = document.state.selectedLayerID {
+            guidance.published(engine: document.engine, layer: layer, source: sourceID, count: count,
+                               aspect: draft.aspect, boundaries: ranges)
+        }
+        return true
     }
 }

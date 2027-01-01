@@ -1,0 +1,11 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {"type":"Feature","properties":{"district_id":"006","year":2020,"vacancy_pct":"suppressed","households":100,"residents":220},"geometry":{"type":"Polygon","coordinates":[[[0.5,0],[1.5,0],[1.5,1],[0.5,1],[0.5,0]]]}},
+    {"type":"Feature","properties":{"district_id":"005","year":2020,"vacancy_pct":null,"households":100,"residents":220},"geometry":{"type":"Polygon","coordinates":[[[-0.5,0],[0.5,0],[0.5,1],[-0.5,1],[-0.5,0]]]}},
+    {"type":"Feature","properties":{"district_id":"004","year":2020,"vacancy_pct":"15","households":100,"residents":220},"geometry":{"type":"Polygon","coordinates":[[[-1.5,0],[-0.5,0],[-0.5,1],[-1.5,1],[-1.5,0]]]}},
+    {"type":"Feature","properties":{"district_id":"003","year":2020,"vacancy_pct":"30","households":100,"residents":220},"geometry":{"type":"Polygon","coordinates":[[[0.5,-1],[1.5,-1],[1.5,0],[0.5,0],[0.5,-1]]]}},
+    {"type":"Feature","properties":{"district_id":"002","year":2020,"vacancy_pct":"10","households":100,"residents":220},"geometry":{"type":"Polygon","coordinates":[[[-0.5,-1],[0.5,-1],[0.5,0],[-0.5,0],[-0.5,-1]]]}},
+    {"type":"Feature","properties":{"district_id":"001","year":2020,"vacancy_pct":"5","households":100,"residents":220},"geometry":{"type":"Polygon","coordinates":[[[-1.5,-1],[-0.5,-1],[-0.5,0],[-1.5,0],[-1.5,-1]]]}}
+  ]
+}

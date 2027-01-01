@@ -1,0 +1,6 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {"type":"Feature","properties":{"area":"town"},"geometry":{"type":"Polygon","coordinates":[[[-0.004,-0.005],[0.004,-0.005],[0.004,0.005],[-0.004,0.005],[-0.004,-0.005]]]}}
+  ]
+}

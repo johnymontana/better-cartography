@@ -160,7 +160,7 @@ fn query_input_class(message: &str) -> bool {
 fn config() -> Result<duckdb::Config, DataError> {
     let config = match crate::runtime::resources() {
         Some(resources) => resources.config()?,
-        None => duckdb::Config::default(),
+        None => crate::runtime::unbundled_config()?,
     };
     Ok(config.with("storage_compatibility_version", STORAGE_VERSION)?)
 }
@@ -245,7 +245,7 @@ pub struct ImportSummary {
 impl Database {
     pub fn open_in_memory() -> Result<Self, DataError> {
         let conn = Connection::open_in_memory_with_flags(config()?)?;
-        if crate::runtime::resources().is_none() {
+        if crate::runtime::installs_extensions() {
             conn.execute_batch("INSTALL spatial;")
                 .map_err(spatial_error)?;
         }
@@ -254,7 +254,7 @@ impl Database {
 
     pub fn open(path: &Path) -> Result<Self, DataError> {
         let conn = Connection::open_with_flags(path, config()?)?;
-        if crate::runtime::resources().is_none() {
+        if crate::runtime::installs_extensions() {
             conn.execute_batch("INSTALL spatial;")
                 .map_err(spatial_error)?;
         }
@@ -326,9 +326,13 @@ impl Database {
     }
     fn initialize_connection(conn: &Connection) -> Result<(), DataError> {
         // Packaged apps load the signed extension by absolute bundle path;
-        // development retains DuckDB's normal per-user installation cache.
+        // development retains DuckDB's normal per-user installation cache. A
+        // build with the extension linked into DuckDB (iOS) loads nothing: it
+        // checks that DuckDB loaded spatial when the database was created.
         if let Some(resources) = crate::runtime::resources() {
             resources.load_spatial(conn)?;
+        } else if crate::runtime::extensions_linked() {
+            crate::runtime::require_linked_extension(conn, "spatial")?;
         } else {
             conn.execute_batch("LOAD spatial;").map_err(spatial_error)?;
         }
@@ -357,6 +361,15 @@ impl Database {
     /// after a failed statement (see [`Database`]).
     pub fn conn(&self) -> &Connection {
         &self.conn
+    }
+
+    /// File importers can only use extensions already present on iOS.
+    pub(crate) fn load_import_extension(&self, name: &'static str) -> Result<(), DataError> {
+        if crate::runtime::extensions_linked() {
+            crate::runtime::require_linked_extension(&self.conn, name)
+        } else {
+            self.execute_batch(&format!("LOAD {name};"))
+        }
     }
 
     /// Run `f` on the connection and [recover](Self::recover) if it fails.
@@ -463,7 +476,9 @@ impl Database {
             tables
                 .into_iter()
                 .filter(|t| {
-                    !generalization::is_derived(&t.name) && !t.name.starts_with("__carto_gpx_")
+                    !generalization::is_derived(&t.name)
+                        && !t.name.starts_with("__carto_gpx_")
+                        && !t.name.starts_with("__carto_refresh_")
                 })
                 .collect()
         })
@@ -534,6 +549,18 @@ impl Database {
     /// render makes of the old table while the file is read is dropped
     /// with the others.
     pub fn import_vector(&self, path: &Path, table: &str) -> Result<ImportSummary, DataError> {
+        self.import_vector_window(path, table, None)
+    }
+
+    /// For a verified single-geometry source, skip rows with disjoint
+    /// envelopes before building its table and R-tree. The caller still
+    /// applies the exact area filter to this superset of candidates.
+    pub fn import_vector_window(
+        &self,
+        path: &Path,
+        table: &str,
+        bounds: Option<Bbox>,
+    ) -> Result<ImportSummary, DataError> {
         crate::vector::guard_kml(path)?;
         check_user_identifier(table)?;
         let t = quote_ident(table);
@@ -554,8 +581,16 @@ impl Database {
         for column in columns {
             check_user_identifier(&column)?;
         }
+        let window = match bounds {
+            Some(b) if b.is_valid() => format!(
+                " WHERE ST_Intersects_Extent(geom, ST_MakeEnvelope({}, {}, {}, {}))",
+                b.min_x, b.min_y, b.max_x, b.max_y
+            ),
+            Some(_) => return Err(DataError::Other("Invalid vector window".into())),
+            None => String::new(),
+        };
         self.execute_batch(&format!(
-            "CREATE OR REPLACE TABLE {t} AS SELECT * FROM {reader}({p});"
+            "CREATE OR REPLACE TABLE {t} AS SELECT * FROM {reader}({p}){window};"
         ))?;
         {
             // After the table is replaced, under the lock copies are made
@@ -736,12 +771,42 @@ impl Database {
         if known.tables.contains(&key) {
             return Ok(name);
         }
-        if !self.has_table(&name)? {
-            let (t, g, n) = (
-                quote_ident(table),
-                quote_ident(geometry_column),
-                quote_ident(&name),
+        let (t, g, n) = (
+            quote_ident(table),
+            quote_ident(geometry_column),
+            quote_ident(&name),
+        );
+        let mut exists = self.has_table(&name)?;
+        if exists {
+            // COPY FROM DATABASE compacts implicit rowids after an area filter.
+            // The cached geometry has *explicit* ids and keeps the old gaps.
+            // Trust a persisted copy only for equal, dense domains. This check
+            // runs once per opened database and bucket, never per frame.
+            let sql = format!(
+                "SELECT a.len = b.len AND (a.len = 0 OR \
+                 (a.lo = 0 AND b.lo = 0 AND a.hi = a.len - 1 AND b.hi = b.len - 1)) \
+                 FROM (SELECT count(*) AS len, min(rowid) AS lo, max(rowid) AS hi FROM {t}) a, \
+                      (SELECT count(*) AS len, min(rowid) AS lo, max(rowid) AS hi FROM {n}) b"
             );
+            let reusable: bool = self.run(|conn| conn.query_row(&sql, [], |row| row.get(0)))?;
+            if !reusable {
+                let columns = self.describe(&name)?;
+                if !columns
+                    .iter()
+                    .map(|c| c.name.as_str())
+                    .eq(["rowid", GEN_GEOM])
+                {
+                    return Err(DataError::Other(
+                        "Unexpected generalized geometry columns".into(),
+                    ));
+                }
+                // Remove only the disposable copy. A failed rebuild must
+                // never leave the stale geometry available to the fallback.
+                self.execute_batch(&format!("DROP TABLE {n}"))?;
+                exists = false;
+            }
+        }
+        if !exists {
             let idx = quote_ident(&format!("{name}_rtree"));
             let create = format!(
                 "BEGIN TRANSACTION;\n\
@@ -1741,7 +1806,8 @@ static PARSER: OnceLock<Result<Mutex<Connection>, String>> = OnceLock::new();
 /// opened on first use.
 fn parser_connection() -> Result<Connection, DataError> {
     let parser = PARSER.get_or_init(|| {
-        duckdb::Config::default()
+        crate::runtime::unbundled_config()
+            .map_err(|e| e.to_string())?
             .threads(1)
             .and_then(|c| c.enable_external_access(false))
             .and_then(Connection::open_in_memory_with_flags)
@@ -1753,7 +1819,12 @@ fn parser_connection() -> Result<Connection, DataError> {
     };
     let parser = parser.as_ref().map_err(|e| not_started(e))?;
     let conn = parser.lock().unwrap_or_else(PoisonError::into_inner);
-    conn.try_clone().map_err(|e| not_started(&e))
+    let parser = conn.try_clone().map_err(|e| not_started(&e))?;
+    drop(conn);
+    if crate::runtime::extensions_linked() {
+        crate::runtime::require_linked_extension(&parser, "spatial")?;
+    }
+    Ok(parser)
 }
 
 /// Check, with DuckDB's own parser on `parser` (a connection to the
@@ -2201,12 +2272,16 @@ impl StatementCounter {
             if ffi::duckdb_create_config(&mut config) != ffi::DuckDBSuccess {
                 return Err("could not configure a database".into());
             }
-            let configured = [(c"threads", c"1"), (c"enable_external_access", c"false")]
-                .into_iter()
-                .all(|(name, value)| {
-                    ffi::duckdb_set_config(config, name.as_ptr(), value.as_ptr())
-                        == ffi::DuckDBSuccess
-                });
+            let mut settings = vec![(c"threads", c"1"), (c"enable_external_access", c"false")];
+            if crate::runtime::extensions_linked() {
+                settings.extend([
+                    (c"autoinstall_known_extensions", c"false"),
+                    (c"autoload_known_extensions", c"false"),
+                ]);
+            }
+            let configured = settings.into_iter().all(|(name, value)| {
+                ffi::duckdb_set_config(config, name.as_ptr(), value.as_ptr()) == ffi::DuckDBSuccess
+            });
             let mut error = null_mut();
             let opened = configured
                 && ffi::duckdb_open_ext(c":memory:".as_ptr(), &mut counter.db, config, &mut error)
@@ -2223,6 +2298,13 @@ impl StatementCounter {
                 };
                 ffi::duckdb_free(error.cast());
                 return Err(message);
+            }
+            if crate::runtime::extensions_linked() {
+                // This temporary connection borrows the live database. The
+                // counter still owns it and closes it in Drop.
+                let probe = Connection::open_from_raw(counter.db).map_err(|e| e.to_string())?;
+                crate::runtime::require_linked_extension(&probe, "spatial")
+                    .map_err(|e| e.to_string())?;
             }
             if ffi::duckdb_connect(counter.db, &mut counter.conn) != ffi::DuckDBSuccess {
                 return Err("could not connect to its database".into());
@@ -2909,6 +2991,14 @@ mod tests {
             ("COPY (SELECT 1) TO '/tmp/x.csv'", NOT_A_SELECT),
             ("COPY squares FROM '/etc/passwd'", NOT_A_SELECT),
             ("ATTACH '/tmp/x.duckdb' AS x", NOT_A_SELECT),
+            (
+                "ATTACH '/tmp/x.duckdb' AS x (ENCRYPTION_KEY '0123456789abcdef')",
+                NOT_A_SELECT,
+            ),
+            (
+                "PRAGMA add_parquet_key('test', '0123456789abcdef')",
+                NOT_A_SELECT,
+            ),
             ("SET enable_external_access = true", NOT_A_SELECT),
             ("PRAGMA enable_profiling", NOT_A_SELECT),
             ("UPDATE squares SET name = 'x'", NOT_A_SELECT),
@@ -2961,6 +3051,14 @@ mod tests {
             ("LOAD httpfs", "load"),
             ("COPY (SELECT 1) TO '/tmp/p322.csv'", "copy to"),
             ("ATTACH '/tmp/p322.duckdb' AS x", "attach"),
+            (
+                "ATTACH '/tmp/p322.duckdb' AS x (ENCRYPTION_KEY '0123456789abcdef')",
+                "encrypted attach",
+            ),
+            (
+                "PRAGMA add_parquet_key('test', '0123456789abcdef')",
+                "parquet key",
+            ),
             ("SET enable_external_access = true", "set"),
             ("SELECT 1; DROP TABLE squares", "multiple"),
             ("UPDATE squares SET name = 'x'", "update"),
@@ -6094,6 +6192,47 @@ mod tests {
             );
             assert!(worst > tolerance / 10.0, "feature {id}: hardly simplified");
         }
+    }
+
+    #[test]
+    fn copied_geometry_uses_the_compacted_feature_ids() {
+        let Some((db, tmp)) = rings() else {
+            return;
+        };
+        db.execute_batch("DELETE FROM rings WHERE name = 'south'")
+            .unwrap();
+        let name = db.generalized_source("rings", "geom", 10, 0.01).unwrap();
+        let path = tmp.path().join("filtered.duckdb");
+        db.copy_to_file(&path).unwrap();
+        let copy = Database::open(&path).unwrap();
+        let rows = |db: &Database| -> i64 {
+            db.conn()
+                .query_row(
+                    "SELECT count(*) FROM rings JOIN rings__gen10 USING (rowid) \
+                 WHERE ST_Intersects(geom, __carto_geom)",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(rows(&db), 2);
+        assert_eq!(
+            copy.generalized_source("rings", "geom", 10, 0.01).unwrap(),
+            name
+        );
+        assert_eq!(rows(&copy), 2);
+        assert_eq!(rows(&db), 2, "the original still uses its own ids");
+        drop(copy);
+        let reopened = Database::open(&path).unwrap();
+        let (derived, log) = reopened
+            .statements_run_by(|| reopened.generalized_source("rings", "geom", 10, 0.01))
+            .unwrap();
+        assert_eq!(derived.unwrap(), name);
+        assert!(
+            !log.iter()
+                .any(|q| q.contains("DROP TABLE") || q.contains("CREATE TABLE"))
+        );
+        assert_eq!(rows(&reopened), 2);
     }
 
     /// Re-importing a table drops its generalized copies, so the next render

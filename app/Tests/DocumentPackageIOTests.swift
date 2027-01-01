@@ -1733,7 +1733,6 @@ private final class PackageWriteProbe: @unchecked Sendable {
 }
 
 private final class PackageProbeDocument: DraftAwareDocument {
-    let engine = Engine()
     let probe = PackageWriteProbe()
     private(set) var saveCallbacks = 0
     private(set) var presentedErrors = 0

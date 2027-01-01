@@ -1,4 +1,5 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import CartoAgent
 import CartoEngine
 import Foundation
 import Observation
@@ -27,14 +28,13 @@ extension Engine: CatalogRecipeLauncher {
 }
 
 /// "Suggested for This Map"'s basemap card (#361, board 04): the bundled
-/// recipes for the map area and the plan of the first one that fits. Every
-/// value comes from the engine's offline inspections; the model adds no
-/// recipe logic. Add goes to `launcher`, the single call site.
+/// recipes for the map area and the plan of the selected preset. Every
+/// source decision is replanned by the engine. Add goes to `launcher`.
 @MainActor @Observable
 final class CatalogRecipeModel {
     let document: MapDocument
     let inventory = StudioProductInventory()
-    var reviewing = false
+    var reviewing = false { didSet { if oldValue && !reviewing { edit() } } }
     @ObservationIgnored private let client: any CatalogRecipeClient
     @ObservationIgnored private let launcher: any CatalogRecipeLauncher
 
@@ -47,13 +47,12 @@ final class CatalogRecipeModel {
     private(set) var error: String?
     private(set) var addError: String?
     private(set) var isPlanning = false
-    private(set) var launched: (plan: String, job: String)?
 
     var awaitingRecipe: Bool {
-        guard let launched else { return false }
-        return switch document.catalogJobs.terminalStates[launched.job] {
+        guard let started else { return false }
+        return switch document.catalogJobs.terminalStates[started.job] {
         case .cancelled, .failed: false
-        case .completed: launched.plan == plan?.recipePlanId
+        case .completed: started.plan.recipePlanId == plan?.recipePlanId
         default: true
         }
     }
@@ -83,23 +82,132 @@ final class CatalogRecipeModel {
         self.document = document; self.client = client; self.launcher = launcher
     }
 
-    /// The recipe the card shows: the first that fits the area.
-    var suggested: CatalogRecipeSummary? { recipes.first(where: \.fits) }
+    /// Keep explicit source choices separate for each preset for as long
+    /// as this Catalog workspace stays open, including area changes.
+    private(set) var selectedID: String?
+    private var choices: [String: [String: CatalogRecipeChoice]] = [:]
+    var customizing = false { didSet { if oldValue && !customizing { edit() } } }
+    private(set) var reviewedID: String?
+    var confirmedOSMPlan: String?
 
-    /// Add Basemap is enabled when the engine says the plan can run.
+    /// An explicit regional PBF choice downloads the whole file even when
+    /// the map covers only a small part of the region.
+    var downloadsRegionalOSM: Bool {
+        plan?.roles.contains { $0.missing == nil && $0.plan?.providerId == "osm" } == true
+    }
+    private(set) var started: (job: String, plan: CatalogRecipePlan)?
+
+    var suggested: CatalogRecipeSummary? {
+        recipes.first { $0.recipeId == selectedID } ?? recipes.first(where: \.fits)
+    }
+
+    func select(_ id: String) {
+        guard recipes.contains(where: { $0.recipeId == id }) else { return }
+        selectedID = id
+        replan()
+    }
+
+    func choice(for role: String) -> CatalogRecipeChoice? {
+        guard let recipe = suggested else { return nil }
+        return choices[recipe.recipeId]?[role]
+    }
+
+    func choose(_ choice: CatalogRecipeChoice?, for role: String) {
+        guard let recipe = suggested else { return }
+        choices[recipe.recipeId, default: [:]][role] = choice
+        replan()
+    }
+
+    func review() {
+        guard !isPlanning, let plan else { return }
+        reviewedID = plan.recipePlanId
+    }
+
+    func edit() {
+        reviewedID = nil
+        confirmedOSMPlan = nil
+    }
+
+    /// A refreshed preview can differ from the job the user actually
+    /// approved. Keep progress and errors tied to its frozen stage list.
+    var activePlan: CatalogRecipePlan? {
+        guard let started, started.job == document.catalogJobs.live?.id,
+              started.plan.recipeId == suggested?.recipeId else { return nil }
+        return started.plan
+    }
+
+    var jobFailure: String? {
+        guard let started, let job = document.catalogJobs.last, started.job == job.id,
+              started.plan.recipeId == suggested?.recipeId else { return nil }
+        switch job.state {
+        case .failed, .cancelled, .unknownEffect:
+            return job.diagnostic ?? "No group confirmed. Check the job before retrying."
+        default: return nil
+        }
+    }
+
+    var delivered: CatalogRecipeOutcome? {
+        guard let job = document.catalogJobs.last, job.operationId == NetworkJobPresentation.recipeOperationID,
+              job.state == .completed, let json = job.resultJson,
+              let outcome = try? CatalogJSON.decode(CatalogRecipeOutcome.self, from: json),
+              outcome.recipeId == suggested?.recipeId, let group = outcome.groupId,
+              let reviewed = outcome.recipePlanId, job.idempotencyKey?.split(separator: "#").first.map(String.init) == reviewed,
+              document.state.layers.contains(where: { $0.id == group && $0.kind == "group" }) else { return nil }
+        if let started {
+            guard job.id == started.job, outcome.matchesReview(started.plan) else { return nil }
+        }
+        // The job records what was added. A later move, deletion or reorder
+        // can leave the group itself intact while changing its contents.
+        let children = document.state.layers.filter { $0.parentId == group }.map(\.id)
+        guard outcome.matchesChildren(children) else { return nil }
+        return outcome
+    }
+
+    /// A refreshed preview can have a different plan ID. Use the job the user
+    /// started, or the validated delivery receipt after reopening Catalog.
+    var assistantCheck: CatalogRecipeCheck? {
+        if let started {
+            guard started.plan.recipeId == suggested?.recipeId,
+                  document.catalogJobs.terminalStates[started.job] != nil else { return nil }
+            return CatalogRecipeCheck(recipeID: started.plan.recipeId, planID: started.plan.recipePlanId, jobID: started.job)
+        }
+        guard let outcome = delivered, let recipe = outcome.recipeId, let plan = outcome.recipePlanId,
+              let job = document.catalogJobs.last else { return nil }
+        return CatalogRecipeCheck(recipeID: recipe, planID: plan, jobID: job.id)
+    }
+
+    /// The engine decides whether all included roles can run.
     var canAdd: Bool {
         guard !document.isLocked, !awaitingRecipe, !inventory.loading, existingLayer == nil, let plan, planJSON != nil,
               !isPlanning, error == nil else { return false }
-        return plan.acquirable
+        if downloadsRegionalOSM, confirmedOSMPlan != plan.recipePlanId { return false }
+        return plan.acquirable && !plan.needsSeparateApproval && document.catalogJobs.live == nil
     }
 
     /// List the recipes for `area` and plan the one that fits (offline).
     func refresh(area: CatalogAreaKind) {
         self.area = area
-        replan(listing: true)
+        replan()
     }
 
-    private func replan(listing: Bool = false) {
+    /// Activity stores only the inputs. Recheck local layers and prices and
+    /// require a fresh group review, including any full-file confirmation.
+    func restore(_ request: CatalogRecipePlanRequest) {
+        selectedID = request.recipeId
+        choices[request.recipeId] = request.choices
+        area = request.area
+        if keepCompleted == request.keepCompleted { replan() }
+        else { keepCompleted = request.keepCompleted }
+    }
+
+    private func replan() {
+        edit()
+        plan = nil
+        planJSON = nil
+        addError = nil
+        error = nil
+        let selected = selectedID
+        let choices = self.choices
         sequence &+= 1
         let sequence = sequence
         let area = area
@@ -107,17 +215,18 @@ final class CatalogRecipeModel {
         let engine = document.engine
         let client = client
         isPlanning = true
-        planJSON = nil
-        addError = nil
         inFlight = Task { @MainActor [weak self] in
+            guard self?.sequence == sequence else { return }
             let reply: Result<([CatalogRecipeSummary], (String, CatalogRecipePlan)?), Error>
             do {
                 let areaJSON = try CatalogJSON.encodeText(area)
                 let listed = try await Task.detached { try client.catalogRecipeList(areaJson: areaJSON) }.value
+                guard self?.sequence == sequence else { return }
                 let recipes = try CatalogJSON.decode([CatalogRecipeSummary].self, from: listed)
-                if let fit = recipes.first(where: \.fits) {
+                if let fit = recipes.first(where: { $0.recipeId == selected }) ?? recipes.first(where: \.fits) {
                     let request = try CatalogJSON.encodeText(
-                        CatalogRecipePlanRequest(recipeId: fit.recipeId, area: area, keepCompleted: keep))
+                        CatalogRecipePlanRequest(recipeId: fit.recipeId, area: area, keepCompleted: keep,
+                                                 choices: choices[fit.recipeId] ?? [:]))
                     let text = try await Task.detached { try client.catalogRecipePlan(requestJson: request) }.value
                     reply = .success((recipes, (text, try CatalogJSON.decode(CatalogRecipePlan.self, from: text))))
                 } else {
@@ -155,13 +264,22 @@ final class CatalogRecipeModel {
     /// Add Basemap: the reviewed plan, byte for byte, to the launcher.
     @discardableResult
     func add() -> String? {
-        guard canAdd, let planJSON, let plan else { return nil }
+        guard canAdd, let planJSON, let plan, reviewedID == plan.recipePlanId else { return nil }
+        guard plan.area.frozenAtRevision == document.engine.revision() else {
+            replan()
+            addError = "The map changed. Review the updated sources before adding the group."
+            return nil
+        }
         do {
             addError = nil
-            let id = try launcher.runRecipe(planJson: planJSON, recipePlanId: plan.recipePlanId)
-            launched = (plan.recipePlanId, id)
-            document.studioActivity.remember(.recipe(plan.area.reviewArea, plan.keepCompleted), for: id)
-            return id
+            let job = try launcher.runRecipe(planJson: planJSON, recipePlanId: plan.recipePlanId)
+            document.catalogJobs.rememberRecipeLaunch(job, plan: plan)
+            let request = CatalogRecipePlanRequest(recipeId: plan.recipeId, area: plan.area.reviewArea,
+                                                   keepCompleted: plan.keepCompleted, choices: choices[plan.recipeId] ?? [:])
+            document.studioActivity.remember(.recipe(request), for: job)
+            started = (job, plan)
+            edit()
+            return job
         }
         catch { addError = CatalogText.message(error); return nil }
     }
@@ -190,14 +308,23 @@ final class CatalogRecipeModel {
 
     static func line(_ role: CatalogRecipePlanRole) -> RoleLine {
         let download: String
-        if let estimate = role.plan?.estimates.downloadBytes {
-            download = estimate.value.map { "≈ " + CatalogText.bytes($0) }
-                ?? "unknown: \(estimate.reason ?? "not estimated")"
+        if let local = role.local {
+            download = local.offline ? "Saved · Offline · No download" : "Check local files"
+        } else if role.choice?.kind == "omit" {
+            download = role.required ? "Required source missing" : "Omitted"
+        } else if let estimate = role.plan?.estimates.downloadBytes {
+            if let bytes = estimate.value, role.plan?.providerId == "osm" {
+                let size = "\(bytes.formatted()) bytes"
+                download = estimate.reason.map { "\(size) · \($0)" } ?? size
+            } else {
+                download = estimate.value.map { "≈ " + CatalogText.bytes($0) }
+                    ?? "unknown: \(estimate.reason ?? "not estimated")"
+            }
         } else {
             download = "unknown: not in this build"
         }
         return RoleLine(role: role.role, title: role.title, dataset: role.plan?.title ?? role.datasetId,
-                        licence: role.plan.map { CatalogText.licence($0.licence) } ?? "—",
+                        licence: role.plan.map { CatalogText.licence($0.licence) } ?? role.local?.licence ?? "—",
                         download: download, missing: role.missing)
     }
 
@@ -215,8 +342,13 @@ final class CatalogRecipeModel {
         if let existingLayer {
             return "“\(existingLayer)” already covers this request. Add the remaining sources individually."
         }
-        guard let plan, !plan.acquirable else { return nil }
+        guard let plan else { return nil }
+        if plan.needsSeparateApproval { return "Review and authorize connected or paid sources individually." }
+        guard !plan.acquirable else { return nil }
         if !plan.fits { return "The map area is outside this basemap's coverage." }
+        if plan.roles.contains(where: { $0.required && $0.missing != nil }) {
+            return "Restore the required source or choose a compatible alternative."
+        }
         if !plan.missingRoles.isEmpty && !plan.keepCompleted {
             return "Some layers cannot be added for this area. Turn on Keep completed layers to add the rest."
         }
