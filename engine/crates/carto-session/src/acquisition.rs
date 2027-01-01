@@ -104,6 +104,7 @@ mod land_cover;
 mod raster_commit;
 mod runner;
 pub use land_cover::LocalCover;
+mod requester_pays;
 // A STAC true-colour composite (#347).
 mod stac_imagery;
 pub(crate) mod swiss;
@@ -204,6 +205,9 @@ pub trait Sleeper: Send + Sync {
 /// stage under their locked checkpoint, all others in temporary storage.
 #[derive(Clone, Default)]
 pub struct AcquisitionOptions {
+    /// Fresh, explicit approval for this Add on the named AWS profile.
+    /// Never read from a plan, project, previous attempt or model request.
+    pub aws_payer: Option<String>,
     #[cfg(test)]
     pub natural_earth_cache: Option<PathBuf>,
     pub limits: AcquisitionLimits,
@@ -923,6 +927,17 @@ impl Session {
         // running the normal catalog, revision and transfer checks.
         transfer::refresh_service_dates(self, &mut plan);
         let mut capture = self.capture_role(&plan)?;
+        if plan.dataset_id == carto_catalog::LANDSAT_DATASET {
+            requester_pays::check_consent(
+                &plan,
+                capture.credential.as_ref(),
+                options.aws_payer.as_deref(),
+            )?;
+        } else if options.aws_payer.is_some() {
+            return Err(SessionError::Other(
+                "Requester Pays consent applies only to the bundled Landsat collection.".into(),
+            ));
+        }
         if let Some(limit) = plan.transfer.as_ref().and_then(|t| t.max_download_bytes) {
             options.limits.max_download_bytes = options.limits.max_download_bytes.min(limit);
         }
@@ -942,9 +957,12 @@ impl Session {
         let flag = capture.cancel.clone();
         // A job Cancel and the document lifecycle share this gate. Controlled
         // Agent dispatch keeps its own, independent Stop and ordering permit.
+        // Paid S3 reads cannot resume, so they have no transfer checkpoint
+        // to supply this gate when Cancel arrives during raster adoption.
         let publication = if plan.dataset_id == carto_catalog::lookout::DATASET
             || matches!(plan.provider_id.as_str(), "osm" | "osm-local")
             || capture.transfer.is_some()
+            || options.aws_payer.is_some()
         {
             Some(self.agent_document_control().native_commit_control()?)
         } else {
@@ -1640,6 +1658,16 @@ pub(crate) fn prepare_role(
         reached: Vec::new(),
         credential: credential.as_ref(),
         credential_host: &descriptor.network.destination_host,
+        aws: if plan.dataset_id == carto_catalog::LANDSAT_DATASET && role.is_none() {
+            requester_pays::check_consent(
+                &plan,
+                credential.as_ref(),
+                options.aws_payer.as_deref(),
+            )?;
+            Some(requester_pays::Allowance::default())
+        } else {
+            None
+        },
         progress_offset: 0,
         progress_total: None,
         tile_index,

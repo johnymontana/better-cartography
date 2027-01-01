@@ -1,6 +1,6 @@
 //! `carto catalog search … --offline` through the real binary (#835): the
 //! process denies networking before the search runs and the bundled
-//! Earth Search Sentinel-2 descriptor is printed. Sends nothing.
+//! Earth Search descriptors are returned. Sends nothing.
 use std::process::Command;
 
 #[test]
@@ -26,6 +26,32 @@ fn catalog_cli_offline_search_finds_sentinel_2() {
         "{stdout}"
     );
     assert!(lines.last().unwrap().starts_with("descriptors cached "));
+}
+
+#[test]
+fn catalog_cli_offline_landsat_keeps_data_terms_separate_from_aws_access() {
+    let output = Command::new(env!("CARGO_BIN_EXE_carto"))
+        .env("CARTO_JOB_JOURNAL_DIR", "")
+        .args(["catalog", "search", "landsat", "--offline", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let page: carto_session::CatalogSearchPage = serde_json::from_slice(&output.stdout).unwrap();
+    let hit = &page.hits[0];
+    assert_eq!(hit.dataset_id, carto_session::LANDSAT_DATASET);
+    assert_eq!(hit.licence_status, carto_session::LicenceStatus::Known);
+    assert_eq!(hit.licence_name.as_deref(), Some("Public domain"));
+    assert_eq!(hit.unavailable, None);
+    assert_eq!(
+        hit.credential,
+        carto_catalog::CredentialNeed::ApiKey {
+            provider_profile: "landsat-aws".into(),
+        }
+    );
 }
 
 #[test]

@@ -102,17 +102,25 @@ pub(super) const ROWS: &[Capability] = &[
     },
     Capability {
         id: "catalog.scene.get",
-        version: 1,
+        version: 2,
         domain: Domain::Catalog,
         kind: Kind::Inspect,
-        summary: "Inspect up to eight Collection 1 scenes from the latest reviewed search, with dates, scene cloud cover and measured local coverage when available. Match the footprint and date interval before recommending an image. No network access.",
-        arguments: &[opt(
-            "offset",
-            ValueType::Integer,
-            Unit::None,
-            "Use the returned next offset.",
-        )
-        .integer_range(0, 1000)],
+        summary: "Inspect up to eight Sentinel-2 Collection 1 or Landsat scenes from the latest reviewed search, with dates, scene cloud cover and measured local coverage when available. Match the footprint and date interval before recommending an image. No network access.",
+        arguments: &[
+            opt(
+                "landsat",
+                ValueType::Boolean,
+                Unit::None,
+                "Set true for Landsat. Report the host and AWS approval blocker. No payment or pixel reads.",
+            ),
+            opt(
+                "offset",
+                ValueType::Integer,
+                Unit::None,
+                "Use the returned next offset.",
+            )
+            .integer_range(0, 1000),
+        ],
         result: ValueType::Json {
             schema: "catalog.schema.json#/$defs/SceneEvidencePage",
         },
@@ -127,10 +135,62 @@ pub(super) const ROWS: &[Capability] = &[
             "clear_mask_counts_the_site_and_rejects_interpolated_classes",
         ],
         bindings: Bindings {
-            session: &["Session.catalog_scene_evidence"],
-            ffi: &["Engine.catalog_scene_evidence"],
+            session: &[
+                "Session.catalog_scene_evidence",
+                "Session.catalog_scene_evidence_for",
+            ],
+            ffi: &[
+                "Engine.catalog_scene_evidence",
+                "Engine.catalog_landsat_evidence",
+            ],
             cli: &["catalog stac search"],
             native: &["CatalogSceneActions"],
+        },
+    },
+    Capability {
+        id: "catalog.acquisition.run_paid",
+        version: 1,
+        domain: Domain::Catalog,
+        kind: Kind::Job,
+        summary: "Host only. The user names the AWS profile after reviewing the service, footprint and S3 billing for this one Add. A saved plan cannot authorize charges.",
+        arguments: &[
+            arg(
+                "aws_payer",
+                ValueType::String,
+                Unit::None,
+                "Approved AWS profile name. Never a secret.",
+            ),
+            arg(
+                "plan",
+                ValueType::Json {
+                    schema: "catalog.schema.json#/$defs/AcquisitionPlan",
+                },
+                Unit::None,
+                "The reviewed plan.",
+            ),
+        ],
+        result: ValueType::Object {
+            doc: "One acquisition job ID. No reusable billing grant.",
+        },
+        availability: Availability::HostOnly,
+        effect: Effect::Download,
+        prerequisites: &[
+            Prerequisite::OpenDocument,
+            Prerequisite::Network,
+            Prerequisite::UserConsent,
+        ],
+        cancellable: true,
+        undoable: true,
+        owner: "#834",
+        tests: &[
+            "landsat_approval_precedes_any_read_and_expired_access_stops_at_head",
+            "landsat_boulder_calibration_quality_and_lineage",
+        ],
+        bindings: Bindings {
+            session: &["Session.begin_acquisition"],
+            ffi: &["Engine.catalog_acquisition_run_with_approval"],
+            cli: &["catalog add"],
+            native: &["CatalogSearchModel"],
         },
     },
     Capability {

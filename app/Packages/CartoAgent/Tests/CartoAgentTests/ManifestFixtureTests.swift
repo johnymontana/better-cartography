@@ -55,6 +55,7 @@ struct ManifestFixtureTests {
     /// needs JSON text, including inside a recipe role's acquisition plan.
     private static let catalogPreviewKeys: [(operation: String, field: String)] = [
         ("catalog.acquisition.run", "plan"),
+        ("catalog.acquisition.run_paid", "plan"),
         ("catalog.recipe.run", "plan"),
         ("catalog.swiss.query", "request"),
         ("catalog.terrain.preview", "request"),

@@ -601,6 +601,35 @@ struct ProposalRoutingTests {
         }
     }
 
+    @Test func landsatCannotApproveThePayerOrReadPreviews() throws {
+        let request = RoutingRequest(text: "Show Landsat here last summer")
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(names.contains("catalog_scene_get"))
+        #expect(names.count <= PhaseRouter.maximumTools)
+        #expect(!names.contains("catalog_stac_query") && !names.contains("catalog_scene_preview"))
+        #expect(!names.contains("catalog_acquisition_run") && !names.contains("catalog_acquisition_run_paid"))
+        let manifest = bridge.catalog.manifest
+        let evidence = try #require(manifest.row(id: "catalog.scene.get"))
+        #expect(bridge.turn.collaborationRefusal(row: evidence, argumentsJSON: #"{"landsat":true}"#) == nil)
+        for sentinel in ["{}", #"{"landsat":false}"#] {
+            #expect(bridge.turn.collaborationRefusal(row: evidence, argumentsJSON: sentinel)?.tag == "denied")
+        }
+        let proposal = try #require(manifest.row(id: "catalog.proposal.get"))
+        let exact = JSONValue.object(["text": .string(request.text), "area": .string("map_extent")])
+        #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: exact.jsonText) == nil)
+        let other = #"{"text":"Get imagery","area":"map_extent"}"#
+        #expect(bridge.turn.collaborationRefusal(row: proposal, argumentsJSON: other)?.tag == "denied")
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn)
+        _ = switcher.switchPhase(to: "output", reason: "Approve the AWS payer and download the preview")
+        #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
+        for id in ["catalog.stac.query", "catalog.scene.preview", "catalog.acquisition.run", "catalog.acquisition.run_paid"] {
+            let row = try #require(manifest.row(id: id))
+            #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}")?.tag == "denied")
+        }
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Show the selected Landsat layer")))
+    }
+
     @Test(arguments: ["Get", "Find", "Add data:"])
     func clearestImageryGoalUsesCachedMasksOnly(_ verb: String) throws {
         let request = RoutingRequest(text: verb + " the clearest image over my trail in July")
@@ -624,7 +653,8 @@ struct ProposalRoutingTests {
         }
     }
 
-    @Test(arguments: ["Get a WMS cloud image", "Get a WMTS cloud mask image", "Get imagery called “clearest scene”"])
+    @Test(arguments: ["Get a WMS cloud image", "Get a WMTS cloud mask image", "Get imagery called “clearest scene”",
+                      "Get WMS Landsat imagery", "Get imagery called “Landsat”"])
     func serviceOrQuotedImageDoesNotOfferSentinelEvidence(_ goal: String) throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
@@ -656,6 +686,8 @@ struct ProposalRoutingTests {
         for (goal, tool) in [
             ("Find my saved Sentinel-2 dataset", "catalog_library_query"),
             ("Find my paused Sentinel-2 download", "catalog_transfer_get"),
+            ("Find my saved Landsat dataset", "catalog_library_query"),
+            ("Find my paused Landsat download", "catalog_transfer_get"),
             ("Find my saved WorldCover dataset", "catalog_library_query"),
             ("Find my paused WorldCover download", "catalog_transfer_get")
         ] {
@@ -1131,6 +1163,7 @@ extension ProposalRoutingTests {
                       "Can I print my selected WorldCover layer?",
                       "What licence applies to my selected GNIS lookouts?",
                       "Can I print my selected Sentinel-2 layer?",
+                      "Can I print my selected Landsat layer?",
                       "Can I print my selected Overture Addresses layer?",
                       "Get print rights for my selected Copernicus terrain layer"])
     func catalogRightsRequireOneSelectionAndCannotProposeNewData(goal: String) throws {

@@ -160,7 +160,13 @@ struct CatalogPlanForm: View {
                 if let scope = plan.connectionScope {
                     LabeledContent("Account", value: scope.profileId)
                     LabeledContent("Purpose", value: scope.intendedUse == "acquire_snapshot" ? "Acquire snapshot" : "Review required")
-                    LabeledContent("Charges", value: scope.cost == "no_charge" ? "None authorized" : "Review required")
+                    if scope.cost == "aws_requester_pays" {
+                        LabeledContent("Charges", value: "AWS Requester Pays")
+                        Text("Add asks for your approval each time. AWS charges for requests and transfer, including work before Stop.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        LabeledContent("Charges", value: scope.cost == "no_charge" ? "None authorized" : "Review required")
+                    }
                 }
                 Label(Self.networkNote(plan), systemImage: "info.circle")
                     .font(.caption).foregroundStyle(.secondary)

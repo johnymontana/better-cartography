@@ -163,6 +163,8 @@ unsafe extern "C" {
         sent: *mut std::ffi::c_long,
         received: *mut std::ffi::c_long,
         require_partial: c_int,
+        aws_userpwd: *const c_char,
+        aws_scope: *const c_char,
     ) -> *mut HttpResult;
     fn CPLHTTPDestroyResult(result: *mut HttpResult);
 }
@@ -408,7 +410,7 @@ pub fn partial_hop(
     if request.range.is_none() {
         return Err(HttpError::InvalidUrl("a byte interval is required".into()));
     }
-    perform_inner(request, cancel, false, false, true, true)
+    perform_with_auth(request, cancel, false, false, true, true, None)
 }
 
 fn perform(
@@ -418,16 +420,117 @@ fn perform(
     follow: bool,
     no_cache: bool,
 ) -> Result<HttpResponse, HttpError> {
-    perform_inner(request, cancel, head, follow, no_cache, false)
+    perform_with_auth(request, cancel, head, follow, no_cache, false, None)
 }
 
-fn perform_inner(
+/// A closed list of reviewed USGS buckets. Neither host nor signing
+/// region is supplied by STAC, the user or the assistant.
+#[derive(Clone, Copy)]
+pub enum S3Distribution {
+    Landsat,
+}
+
+impl S3Distribution {
+    fn scope(self) -> &'static CStr {
+        match self {
+            Self::Landsat => c"aws:amz:us-west-2:s3",
+        }
+    }
+
+    fn permits(self, url: &str) -> bool {
+        match self {
+            Self::Landsat=>url.strip_prefix("https://usgs-landsat.s3.us-west-2.amazonaws.com/collection02/level-2/standard/oli-tirs/")
+                .and_then(|path|path.strip_suffix(".TIF")).is_some_and(|p|
+                    p.len() < 240 && p.bytes().all(|c| c.is_ascii_alphanumeric() || b"_/".contains(&c)))
+        }
+    }
+}
+
+/// A separate transport for reviewed Requester Pays origins.
+/// This key type never becomes a bearer token, URL or Debug value.
+struct SigningKey<'a> {
+    scope: &'static CStr,
+    pair: CString,
+    session: Option<&'a str>,
+}
+
+fn signing_key(secret: &str, distribution: S3Distribution) -> Result<SigningKey<'_>, HttpError> {
+    let refusal = || {
+        HttpError::InvalidUrl("Use an AWS access key ID, secret access key and (for temporary keys) session token in Catalog Connections.".into())
+    };
+    let (id, rest) = secret.split_once(':').ok_or_else(refusal)?;
+    let (key, session) = rest
+        .split_once(':')
+        .map_or((rest, None), |(key, token)| (key, Some(token)));
+    let valid = |c: u8| c.is_ascii_alphanumeric() || b"+/=".contains(&c);
+    if id.len() != 20
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        || !(id.starts_with("AKIA") || id.starts_with("ASIA"))
+        || id.starts_with("ASIA") != session.is_some()
+        || key.len() != 40
+        || !key.bytes().all(valid)
+        || session.is_some_and(|v| v.is_empty() || v.len() > 4000 || !v.bytes().all(valid))
+    {
+        return Err(refusal());
+    }
+    Ok(SigningKey {
+        scope: distribution.scope(),
+        pair: CString::new(&secret[..id.len() + 1 + key.len()]).map_err(|_| refusal())?,
+        session,
+    })
+}
+
+/// Local format check only. Does not authenticate or send the credential.
+pub fn valid_aws_key(secret: &str) -> bool {
+    signing_key(secret, S3Distribution::Landsat).is_ok()
+}
+
+/// Exactly one signed HEAD or validator-bound ranged GET; no automatic
+/// retry or redirect. The host supplied consent before issuing the job.
+pub fn requester_pays_fetch(
+    request: &HttpRequest<'_>,
+    cancel: &AtomicBool,
+    head: bool,
+    secret: &str,
+    distribution: S3Distribution,
+) -> Result<HttpResponse, HttpError> {
+    if !distribution.permits(request.url)
+        || request.bearer.is_some()
+        || if head {
+            request.range.is_some()
+        } else {
+            request.if_match.is_none()
+                || request.range.is_none_or(|(start, end)| {
+                    end.checked_sub(start).and_then(|n| n.checked_add(1))
+                        != Some(request.limit as u64)
+                })
+        }
+    {
+        return Err(HttpError::InvalidUrl(
+            "Landsat requires a reviewed USGS S3 window".into(),
+        ));
+    }
+    perform_with_auth(
+        request,
+        cancel,
+        head,
+        false,
+        true,
+        !head,
+        Some(signing_key(secret, distribution)?),
+    )
+}
+
+fn perform_with_auth(
     request: &HttpRequest<'_>,
     cancel: &AtomicBool,
     head: bool,
     follow: bool,
     no_cache: bool,
     require_partial: bool,
+    aws: Option<SigningKey<'_>>,
 ) -> Result<HttpResponse, HttpError> {
     if cancel.load(Ordering::Acquire) {
         return Err(HttpError::Cancelled);
@@ -451,6 +554,12 @@ fn perform_inner(
             return Err(HttpError::InvalidUrl("an invalid If-Match value".into()));
         }
         headers.push_str(&format!("If-Match: {etag}\r\n"));
+    }
+    if let Some(key) = &aws {
+        headers.push_str("x-amz-request-payer: requester\r\n");
+        if let Some(token) = key.session {
+            headers.push_str(&format!("x-amz-security-token: {token}\r\n"));
+        }
     }
     if let Some(token) = request.bearer {
         if !header_value_ok(token) {
@@ -493,6 +602,10 @@ fn perform_inner(
             &mut sent,
             &mut received,
             c_int::from(require_partial),
+            aws.as_ref()
+                .map_or(std::ptr::null(), |key| key.pair.as_ptr()),
+            aws.as_ref()
+                .map_or(std::ptr::null(), |key| key.scope.as_ptr()),
         )
     };
     if raw.is_null() {
@@ -1029,6 +1142,92 @@ mod tests {
         assert!(matches!(&error, HttpError::InvalidUrl(_)));
         assert!(!error.to_string().contains("secret"));
         assert!(server.requests_for("/a.bin").is_empty());
+    }
+
+    #[test]
+    fn landsat_signs_only_the_bounded_request() {
+        use std::io::{Read, Write};
+        let pair = format!("ASIA{}:{}:TESTTOKEN", "A".repeat(16), "z".repeat(40));
+        let never = AtomicBool::new(false);
+        let unsafe_target =
+            get("https://usgs-landsat.s3.us-west-2.amazonaws.com.example.org/red.tif");
+        assert!(
+            requester_pays_fetch(&unsafe_target, &never, true, &pair, S3Distribution::Landsat)
+                .is_err()
+        );
+        assert!(!valid_aws_key(&pair.replace(":TESTTOKEN", "")));
+        assert!(!valid_aws_key(&format!("{pair}\r\n")));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/red.TIF", listener.local_addr().unwrap());
+        let reader = std::thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            let mut raw = vec![];
+            while !raw.ends_with(b"\r\n\r\n") {
+                let mut byte = [0_u8];
+                conn.read_exact(&mut byte).unwrap();
+                raw.extend(byte);
+                assert!(raw.len() < 8192);
+            }
+            conn.write_all(b"HTTP/1.1 302 Found\r\nLocation: /other\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+            String::from_utf8(raw).unwrap().to_ascii_lowercase()
+        });
+        let req = HttpRequest {
+            range: Some((5, 7)),
+            if_match: Some("\"tile\""),
+            ..get(&url)
+        };
+        let reply = perform_with_auth(
+            &req,
+            &never,
+            false,
+            false,
+            true,
+            true,
+            Some(signing_key(&pair, S3Distribution::Landsat).unwrap()),
+        )
+        .unwrap();
+        assert_eq!(reply.status, 302);
+        let request = reader.join().unwrap();
+        assert!(request.contains("authorization: aws4-hmac-sha256 credential=asia"));
+        assert!(request.contains("/us-west-2/s3/aws4_request"));
+        assert!(request.contains("x-amz-request-payer: requester"));
+        assert!(request.contains("x-amz-security-token: testtoken"));
+        assert!(request.contains("range: bytes=5-7"));
+        assert!(!request.contains(&"z".repeat(40)));
+        assert!(!request.contains("bearer"));
+    }
+
+    #[test]
+    fn landsat_signed_range_rejects_a_full_body_at_the_headers() {
+        let (server, url) = served();
+        server.script(
+            "/a.bin",
+            vec![Fault::Malformed {
+                mime: "application/octet-stream",
+                body: BODY.to_vec(),
+            }],
+        );
+        let pair = format!("AKIA{}:{}", "A".repeat(16), "z".repeat(40));
+        let req = HttpRequest {
+            range: Some((5, 7)),
+            limit: 3,
+            if_match: Some("\"rev-1\""),
+            ..get(&url)
+        };
+        let reply = perform_with_auth(
+            &req,
+            &AtomicBool::new(false),
+            false,
+            false,
+            true,
+            true,
+            Some(signing_key(&pair, S3Distribution::Landsat).unwrap()),
+        )
+        .unwrap();
+        assert_eq!(reply.status, 200);
+        assert!(reply.bytes.is_empty());
+        assert_eq!(server.requests_for("/a.bin").len(), 1);
     }
 
     #[test]

@@ -441,8 +441,7 @@ final class CatalogSearchModel {
     /// blocked by its licence: the plan inspector offers Record Licence
     /// (`catalog.service_licence.set`, the user's own entry).
     var canRecordServiceLicence: Bool {
-        // STAC collections (#347) record theirs too; one this build cannot
-        // add (#835, Landsat) is not offered it.
+        // Never offer a licence entry to bypass a provider or account blocker.
         guard let id = selectedDatasetId,
               ["wfs.", "ogc-features.", "wms.", "wmts.", "stac."].contains(where: { id.hasPrefix($0) }),
               descriptor?.unavailable == nil,
@@ -551,7 +550,7 @@ final class CatalogSearchModel {
     private var issuedPlan: (id: UUID, sequence: UInt64, document: String, revision: Int)?
 
     func offer() -> StudioTransferOffer? {
-        guard canAdd, let plan else { return nil }
+        guard canAdd, let plan, plan.connectionScope?.cost != "aws_requester_pays" else { return nil }
         let sheet = transferOffer(plan)
         issuedPlan = (sheet.id, planSequence, document.engine.documentLifecycleControl().documentId(), document.state.revision)
         addError = nil
@@ -1156,11 +1155,21 @@ final class CatalogSearchModel {
     /// Add to Map: the plan the user reviewed, byte for byte, to the single
     /// launcher. Disabled (and a no-op) while `canAdd` is false.
     @discardableResult
-    func add() -> String? {
-        guard canAdd, let planJSON, let plan else { return nil }
+    func add(approvedPlan: CatalogAcquisitionPlan? = nil) -> String? {
+        guard canAdd, let planJSON, let plan, document.catalogJobs.live == nil else { return nil }
         do {
+            let jobID: String
+            if let scope = plan.connectionScope, scope.cost == "aws_requester_pays" {
+                guard approvedPlan == plan else {
+                    addError = "Review the current plan and approve its AWS payer for this Add."
+                    return nil
+                }
+                jobID = try launcher.runApproved(planJson: planJSON, planId: plan.planId, awsPayer: scope.profileId)
+            } else {
+                guard approvedPlan == nil else { return nil }
+                jobID = try launcher.run(planJson: planJSON, planId: plan.planId)
+            }
             addError = nil
-            let jobID = try launcher.run(planJson: planJSON, planId: plan.planId)
             registerTransfer(jobID, plan: plan)
             return jobID
         }

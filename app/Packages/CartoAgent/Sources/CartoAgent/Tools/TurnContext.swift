@@ -84,6 +84,7 @@ public final class TurnContext: Sendable {
         var catalogCover = false
         var catalogRefresh = false
         var catalogScenes = false
+        var landsatGoal: String?
         var catalogTransfer = false
         var catalogACS = false
         var catalogDirectory = false
@@ -173,7 +174,12 @@ public final class TurnContext: Sendable {
                 $0.catalogHealth = $0.catalogHealth || asksForHealth
                 $0.catalogCover = $0.catalogCover || PhaseRouter.asksForLandCover(words)
                 $0.catalogRefresh = $0.catalogRefresh || PhaseRouter.asksForSourceRefresh(words)
-                $0.catalogScenes = $0.catalogScenes || PhaseRouter.asksForScenes(words)
+                if PhaseRouter.asksForScenes(words) {
+                    $0.catalogScenes = true
+                    if words.contains("landsat"), !words.contains("sentinel"), $0.landsatGoal == nil {
+                        $0.landsatGoal = request.text
+                    }
+                }
                 $0.catalogACS = $0.catalogACS || PhaseRouter.asksForACS(words)
                 $0.catalogCensus = $0.catalogCensus || PhaseRouter.asksForCensus(words)
                 if ($0.catalogACS || $0.catalogCensus) && $0.censusGoal == nil {
@@ -441,6 +447,18 @@ public final class TurnContext: Sendable {
                 diagnostic = "This request can only inspect the catalog. The user adds data in Catalog."
             }
             return .denied(reasonCode: "catalog.plan_only", scope: row.id, diagnostic: diagnostic)
+        }
+        // Omitting landsat reads the independent Sentinel cache. Never
+        // substitute that evidence for an explicit Landsat request.
+        if row.id == "catalog.scene.get", state.withLock({ $0.landsatGoal != nil }),
+           (try? JSONValue.parse(argumentsJSON))?["landsat"]?.boolValue != true {
+            return .denied(reasonCode: "catalog.landsat_evidence", scope: row.id,
+                diagnostic: "Set landsat to true to inspect the reviewed Landsat scenes, host and payer requirements.")
+        }
+        if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.landsatGoal }),
+           (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal {
+            return .denied(reasonCode: "catalog.landsat_goal", scope: row.id,
+                diagnostic: "Keep the original Landsat request. The user reviews the scene, dates and payer before Add.")
         }
         if row.id == "catalog.directory.query", catalogDownloadableLayer {
             guard let query = (try? JSONValue.parse(argumentsJSON))?["query"],

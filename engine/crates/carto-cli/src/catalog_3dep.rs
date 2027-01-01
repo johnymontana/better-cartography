@@ -314,7 +314,7 @@ pub(crate) fn run(
                 args.json,
                 events,
                 sink,
-                (resume, restart),
+                crate::catalog::AddReview::for_attempt(resume, restart, None)?,
             )
         }
     }

@@ -3383,9 +3383,18 @@
       ]
     },
     "SceneRecord": {
-      "description": "One scene of a composite.",
       "type": "object",
       "properties": {
+        "landsat": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LandsatLineage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "item_id": {
           "type": "string"
         },
@@ -3441,6 +3450,54 @@
         "item_id",
         "collection",
         "assets"
+      ]
+    },
+    "LandsatLineage": {
+      "description": "Landsat sensor, processing edition, footprint and delivered contribution.",
+      "type": "object",
+      "properties": {
+        "platform": {
+          "type": "string"
+        },
+        "product_id": {
+          "type": "string"
+        },
+        "level": {
+          "type": "string"
+        },
+        "processed": {
+          "type": "string"
+        },
+        "footprint": {
+          "description": "Closed WGS84 scene polygon. Valid pixels are recorded as alpha,\nindependently of the provider's scene footprint.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "valid_pixels": {
+          "description": "Final pixels contributed after QA, nodata and priority.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "platform",
+        "product_id",
+        "level",
+        "processed",
+        "footprint"
       ]
     },
     "ClearCoverage": {
@@ -4192,7 +4249,7 @@
       ]
     },
     "ConnectionScope": {
-      "description": "Disclosure only. The host must still start the operation and resolve this\naccount against the installed destination. No paid requests are supported.",
+      "description": "Disclosure only. The host must still start the operation and resolve this\naccount against the installed destination. A cost disclosure is never consent.",
       "type": "object",
       "properties": {
         "profile_id": {
@@ -4229,7 +4286,8 @@
     "ConnectionCost": {
       "type": "string",
       "enum": [
-        "no_charge"
+        "no_charge",
+        "aws_requester_pays"
       ]
     },
     "Stage": {
@@ -7630,6 +7688,16 @@
       "description": "One item a search found, as the scene picker shows it.",
       "type": "object",
       "properties": {
+        "landsat": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LandsatLineage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "item_id": {
           "type": "string"
         },
@@ -7857,6 +7925,16 @@
       "description": "Bounded Assistant response. It never carries raw asset links or\ncoordinates from an unrelated document.",
       "type": "object",
       "properties": {
+        "footprint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeographicBounds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "item_id": {
           "type": "string"
         },

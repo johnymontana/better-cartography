@@ -594,8 +594,8 @@ struct CatalogSearchHit: Codable, Equatable, Identifiable, Sendable {
     var score: UInt32
     var listing: String?
     var coverageMatch: String?
-    /// Why this build cannot add the dataset (#835: Earth Search Landsat);
-    /// `nil` when it can. Absent from the JSON then.
+    /// Why this build cannot add the dataset. A supported dataset can
+    /// still require a credential or approval in the acquisition plan.
     var unavailable: String?
     var id: String { datasetId }
 

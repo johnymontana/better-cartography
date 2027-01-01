@@ -199,6 +199,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "name-placement", "name-frames",
              "visitor-plan", "visitor-plan-needs-elevation",
              "catalog-sentinel-c1", "catalog-connected-stac", "catalog-connected-stac-export",
+             "catalog-landsat",
              "workflow-catalog", "workflow-review", "workflow-continued", "catalog-census",
              "catalog-acs-join", "catalog-acs-applied",
              "catalog-gebco-plan", "catalog-gebco",

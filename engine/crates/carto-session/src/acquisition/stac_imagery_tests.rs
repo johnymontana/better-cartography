@@ -1910,6 +1910,7 @@ impl ConformanceSubject for Subject {
         let (hook_job, hook_control, reached) =
             (job.clone(), control.clone(), self.reached.clone());
         let options = AcquisitionOptions {
+            aws_payer: None,
             natural_earth_cache: None,
             limits: AcquisitionLimits {
                 request_timeout: control.request_timeout,
@@ -2267,7 +2268,7 @@ fn live_earth_search_sentinel2_composite() {
 #[ignore = "live: needs CARTO_LIVE_PROVIDERS=1 and the network"]
 fn live_earth_search_landsat_composite() {
     if live() {
-        live_composite("landsat-c2-l2");
+        landsat::approved_live_pinned();
     }
 }
 
@@ -2452,3 +2453,6 @@ fn live_earth_search_sentinel2_pinned_composite_is_reproducible() {
         serde_json::to_string(&first.grid).unwrap()
     );
 }
+
+#[path = "stac_imagery_tests_landsat.rs"]
+mod landsat;

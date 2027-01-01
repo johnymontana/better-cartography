@@ -17,11 +17,20 @@ struct CatalogStacScenePicker: View {
     var body: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 10) {
-                if model.selectedDatasetId == "stac.sentinel-2-c1-l2a-a7f9cdcd" {
+                if model.selectedDatasetId == "stac.sentinel-2-c1-l2a-a7f9cdcd" || model.selectedDatasetId == CatalogStac.landsatID {
                     TextField("Date interval in UTC", text: Binding(
                         get: { model.imagery.datetime ?? "" }, set: { model.setSceneDates($0) }))
                     Text("Example 2026-07-01T00:00:00Z/2026-07-31T23:59:59Z").font(.caption).foregroundStyle(.secondary)
-                    Text("Find Scenes sends the bounds and dates to earth-search.aws.element84.com. Masks and bands need separate approval.").font(.caption)
+                    if model.selectedDatasetId == CatalogStac.landsatID {
+                        Text("Find Scenes sends dates and bounds to earth-search.aws.element84.com. It reads public metadata only.")
+                            .font(.caption)
+                        Label("AWS Requester Pays", systemImage: "creditcard")
+                            .font(.callout.weight(.medium))
+                        Text("Choose Landsat 8 or 9 scenes, then review your payer before Add. AWS bills requests and transfer from usgs-landsat.s3.us-west-2.amazonaws.com. No previews are downloaded.")
+                            .font(.caption).fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text("Find Scenes sends the bounds and dates to earth-search.aws.element84.com. Masks and bands need separate approval.").font(.caption)
+                    }
                 } else if let source = model.descriptor {
                     let provider = source.service?.serviceUrl.map { StudioEndpoint($0, route: .service).provider } ?? source.providerName
                     Label("Find Scenes sends the search area and filters to \(provider) using the STAC API.", systemImage: "network")
@@ -133,6 +142,11 @@ struct CatalogSceneRow: View {
                     Text("\(asset.role.capitalized) · \(asset.key)")
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
+                if let status = candidate.landsat {
+                    Text("\(status.platform) · \(status.level) · processed \(String(status.processed.prefix(10)))")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text(status.productId).font(.caption.monospaced()).textSelection(.enabled)
+                }
                 if let problem = candidate.problem {
                     Text(problem).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 }
@@ -150,6 +164,9 @@ struct CatalogSceneRow: View {
     static func accessibilityText(_ c: CatalogSceneCandidate, position: Int?) -> String {
         var text = "Scene \(c.itemId), \(c.summary)"
         if let position { text += ", chosen, mosaic position \(position + 1)" }
+        if let status = c.landsat {
+            text += ", \(status.platform), product \(status.productId), processed \(String(status.processed.prefix(10)))"
+        }
         if let problem = c.problem { text += ", cannot be used: \(problem)" }
         return text
     }
@@ -180,7 +197,9 @@ struct CatalogImagerySection: View {
                 Text("Percentile 2–98").tag("percentile")
                 Text("Fixed 0–0.3 reflectance").tag("fixed")
             }
-            Text("A composite of several scenes is not one observation; the first valid sample in the order above wins. No cloud masking; values are the scenes' declared scale and offset.")
+            Text(model.selectedDatasetId == CatalogStac.landsatID
+                 ? "First valid pixel wins. Each band uses its own scale and offset. QA_PIXEL excludes fill, clouds, cirrus, shadow and snow."
+                 : "The first valid sample in the chosen order wins. The composite keeps each scene’s scale and offset and applies no cloud mask.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -204,8 +223,7 @@ struct CatalogImagerySection: View {
     }
 }
 
-/// Why a catalog dataset cannot be added in this build (#835: Earth Search
-/// Landsat's requester-pays bands), in the detail view's grouped style;
+/// Why a catalog dataset cannot be added in this build. The notice is
 /// shown in place of Find Scenes…, so nothing is offered that would send a
 /// request for scenes the build cannot read.
 @MainActor

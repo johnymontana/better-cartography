@@ -70,9 +70,7 @@ struct CatalogDetailView: View {
                     if d.providerId != "osm-local" {
                         CatalogSaveSources(document: model.document, ids: [d.id], endpoint: d.service).id(d.id)
                     }
-                    // #347: a STAC dataset's scenes, searched on request;
-                    // one this build cannot add (#835, Landsat) says why
-                    // instead of offering a search.
+                    // A STAC dataset searches for scenes only on request.
                     if let reason = d.unavailable, model.plan?.opentopography == nil {
                         CatalogUnavailableNote(reason: reason)
                     } else if CatalogStac.isStac(d.id) {
@@ -403,6 +401,20 @@ struct CatalogActionBar: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20).padding(.vertical, 12)
         .background(.bar)
+        .onChange(of: model.plan?.planId) { payerReview = nil; confirmingRestart = nil }
+        .confirmationDialog("Approve AWS charges for this Add?", isPresented: Binding(
+            get: { payerReview != nil }, set: { if !$0 { payerReview = nil } }
+        ), presenting: payerReview) { reviewed in
+            Button("Approve Charges and Add", role: .destructive) {
+                if model.add(approvedPlan: reviewed) == nil { refresh &+= 1 }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { reviewed in
+            if let scope = reviewed.connectionScope {
+                let scenes = reviewed.serviceOptions?.imagery?.scenes.joined(separator: ", ") ?? reviewed.requestedDetail ?? ""
+                Text("Payer profile · \(scope.profileId)\n\(scope.destinationHost)\n\(reviewed.title) · \(CatalogText.area(reviewed.area))\n\(scenes)\nAWS Requester Pays bills S3 requests and transfer at your account rates. Up to 4,096 requests and 256 MiB of payload. Stopping cannot undo charges already incurred.")
+            }
+        }
         .task(id: transferKey) {
             transfer = nil
             transferError = nil
@@ -510,9 +522,13 @@ struct CatalogActionBar: View {
             Text(model.document.catalogJobs.live?.id == current?.attempt?.jobId
                  ? "Transfer in progress" : "Another transfer is using this plan.").font(.caption)
         } else {
-            Button { model.reviewingTransfer = model.offer() } label: {
-                Label("Review Add…", systemImage: "plus")
-            }
+            Button {
+                if let plan = model.plan, plan.connectionScope?.cost == "aws_requester_pays" {
+                    payerReview = plan
+                } else {
+                    model.reviewingTransfer = model.offer()
+                }
+            } label: { Label("Review Add…", systemImage: "plus") }
                 .buttonStyle(.borderedProminent).controlSize(.large)
                 .disabled(!model.canAdd || model.document.catalogJobs.live != nil ||
                           (model.plan?.transfer?.checkpointBudget != nil && current == nil))
@@ -521,6 +537,7 @@ struct CatalogActionBar: View {
         }
     }
 
+    @State private var payerReview: CatalogAcquisitionPlan?
     @State private var confirmingRestart: String?
     @State private var connecting = false
     @State private var findingPlace = false

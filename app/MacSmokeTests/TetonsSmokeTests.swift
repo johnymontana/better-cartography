@@ -880,6 +880,27 @@ struct Journey {
             try await Task.sleep(for: .milliseconds(500))
             try capture(window, "catalog-sentinel-c1")
 
+            XCTAssertTrue(controller.showCatalog(query: "Landsat"))
+            await catalog.settleInterpretation()
+            XCTAssertTrue(catalog.visibleHits.contains { $0.datasetId == CatalogStac.landsatID })
+            catalog.select(CatalogStac.landsatID)
+            await catalog.settle()
+            let landsatDates = "2026-06-01T00:00:00Z/2026-08-31T23:59:59Z"
+            catalog.setSceneDates(landsatDates)
+            await catalog.settle()
+            let reviewed = try XCTUnwrap(catalog.plan)
+            XCTAssertEqual(reviewed.datasetId, CatalogStac.landsatID)
+            XCTAssertEqual(reviewed.serviceOptions?.imagery?.datetime, landsatDates)
+            XCTAssertEqual(reviewed.destination.destinationHost, "usgs-landsat.s3.us-west-2.amazonaws.com")
+            XCTAssertTrue(reviewed.blockers.contains(.scenesNotChosen))
+            XCTAssertNil(catalog.sceneSearch)
+            XCTAssertNil(catalog.sceneRead)
+            XCTAssertFalse(catalog.canAdd)
+            XCTAssertNil(catalog.add())
+            XCTAssertEqual(sample.engine.revision(), beforeSearch)
+            try await Task.sleep(for: .milliseconds(500))
+            try capture(window, "catalog-landsat")
+
             // Board 14. Review the cached production seam without sending a request.
             catalog.browse(.elevation)
             await catalog.settle()

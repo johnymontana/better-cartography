@@ -90,12 +90,13 @@ pub(crate) struct StageContext<'a> {
     pub(super) hook: Option<&'a (dyn Fn(Stage) + Send + Sync)>,
     pub(super) stage: Stage,
     pub(super) reached: Vec<Stage>,
-    /// The plan's profile's secret (#338), resolved at begin; reached only
-    /// through [`bearer_for`](Self::bearer_for).
+    /// Resolved at begin. AWS credentials are only used for signed requests.
     pub(super) credential: Option<&'a crate::Secret>,
     /// The descriptor's `network.destination_host`: the one authority the
     /// credential is sent to.
     pub(super) credential_host: &'a str,
+    /// Per-Add approval. Never set on offline, recipe or refresh operations.
+    pub(super) aws: Option<super::requester_pays::Allowance>,
     /// Added to every later `done` (#353): cumulative progress across
     /// several files. Reset when a stage is entered.
     pub(super) progress_offset: u64,
@@ -315,6 +316,62 @@ impl StageContext<'_> {
         head_only: bool,
         strict: bool,
     ) -> Result<HttpResponse, SessionError> {
+        // Only the paid Landsat route may sign a request. In particular,
+        // the public STAC search and item re-check never receive a key.
+        if self.credential_host == carto_catalog::LANDSAT_HOST
+            && authority_matches(request.url, self.credential_host)
+        {
+            let (Some(allowance), Some(secret)) = (&self.aws, self.credential) else {
+                return Err(SessionError::Other(
+                    "Review the AWS payer and authorize this Landsat Add first.".into(),
+                ));
+            };
+            let mut request = request;
+            if head_only {
+                request.limit = 0;
+                request.range = None;
+            }
+            allowance.reserve(request.limit)?;
+            #[cfg(test)]
+            if let Some(url) = super::requester_pays::fixture(request.url) {
+                assert!(request.bearer.is_none());
+                return self.bounded(
+                    HttpRequest {
+                        url: &url,
+                        ..request
+                    },
+                    if head_only {
+                        carto_data::http::head
+                    } else if strict {
+                        carto_data::http::partial_hop
+                    } else {
+                        carto_data::http::fetch_one
+                    },
+                );
+            }
+            return self.bounded(request, |req, cancel| {
+                carto_data::http::requester_pays_fetch(
+                    req,
+                    cancel,
+                    head_only,
+                    secret.expose(),
+                    carto_data::http::S3Distribution::Landsat,
+                )
+            });
+        }
+        #[cfg(test)]
+        if self.aws.is_some()
+            && let Some(url) = super::requester_pays::fixture(request.url)
+        {
+            assert!(request.bearer.is_none());
+            return self.bounded(
+                HttpRequest {
+                    url: &url,
+                    ..request
+                },
+                carto_data::http::fetch_one,
+            );
+        }
         carto_data::http::fetch_same_origin_with(
             request,
             head_only,
@@ -396,6 +453,9 @@ impl StageContext<'_> {
     /// (libcurl drops a custom Authorization header on a cross-host
     /// redirect; `credential_tests` proves it).
     pub(crate) fn bearer_for(&self, url: &str) -> Option<&str> {
+        if self.credential_host == carto_catalog::LANDSAT_HOST {
+            return None;
+        }
         let secret = self.credential?;
         authority_matches(url, self.credential_host).then(|| secret.expose())
     }

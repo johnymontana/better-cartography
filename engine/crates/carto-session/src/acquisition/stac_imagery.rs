@@ -254,7 +254,13 @@ fn record_of(item: &Object, collection: &StacCollection) -> Result<SceneRecord, 
                 .or_else(|| text(p.get("s2:processing_baseline")).map(|b| format!("baseline {b}")))
         })
         .or_else(|| collection.processing_level.clone());
+    let processing_level = candidate
+        .landsat
+        .as_ref()
+        .map(|l| l.level.clone())
+        .or(processing_level);
     Ok(SceneRecord {
+        landsat: candidate.landsat,
         item_id: candidate.item_id,
         collection: candidate.collection,
         datetime: candidate.datetime,
@@ -268,6 +274,13 @@ fn record_of(item: &Object, collection: &StacCollection) -> Result<SceneRecord, 
 
 /// Why `now` differs from the `pinned` identity of the same item.
 fn changed_from(pinned: &SceneRecord, now: &SceneRecord) -> Option<String> {
+    if (pinned.landsat.is_some() || now.landsat.is_some())
+        && (pinned.landsat != now.landsat || pinned.assets != now.assets)
+    {
+        return Some(
+            "the reviewed Landsat edition, footprint, QA_PIXEL or band calibration changed".into(),
+        );
+    }
     if pinned.datetime != now.datetime {
         return Some(format!(
             "its datetime is {} (was {})",
@@ -687,6 +700,16 @@ impl RasterRunner for StacImageryRunner {
             .as_ref()
             .ok_or_else(|| verify("not a STAC imagery dataset"))?;
         let request = imagery(plan);
+        let paid = plan.dataset_id == carto_catalog::LANDSAT_DATASET;
+        if paid != cx.aws.is_some()
+            || paid
+                && (collection.asset_host != carto_catalog::LANDSAT_HOST
+                    || endpoint.service_url != carto_catalog::EARTH_SEARCH_API)
+        {
+            return Err(verify(
+                "Use a separate reviewed Landsat Add and approve its AWS account.",
+            ));
+        }
 
         cx.enter(Stage::ResolveRelease)?;
         let (scenes, mut assets, rule) = resolve_scenes(plan, endpoint, collection, cx)?;
@@ -697,9 +720,26 @@ impl RasterRunner for StacImageryRunner {
         let client = Client {
             credential: &plan.credential,
         };
-        let bands = [&collection.red, &collection.green, &collection.blue];
+        let rgb = [&collection.red, &collection.green, &collection.blue];
+        bind_scenes(cx, &scenes, rgb)?;
+        let quality = crate::stac::landsat::quality_band();
+        let mut bands = rgb.to_vec();
+        if paid {
+            for scene in &scenes {
+                let lineage = scene
+                    .record
+                    .landsat
+                    .as_ref()
+                    .ok_or_else(|| verify("Unverified Landsat distribution."))?;
+                if !crate::stac::landsat::overlaps(lineage, &plan.area.bounds) {
+                    return Err(verify(
+                        "The Landsat scene footprint misses the requested area. Choose another scene. No paid requests sent.",
+                    ));
+                }
+            }
+            bands.push(&quality);
+        }
         let total_assets = (scenes.len() * bands.len()) as u64;
-        bind_scenes(cx, &scenes, bands)?;
         // Byte budget of the range reader: the job's download cap.
         let budget = cx
             .limits()
@@ -725,7 +765,17 @@ impl RasterRunner for StacImageryRunner {
                 if cx.cancelled() {
                     return Err(SessionError::Cancelled);
                 }
-                let href = item_asset_href(&scene.item, &band.asset_key).ok_or_else(|| {
+                let href = if paid {
+                    scene
+                        .record
+                        .assets
+                        .iter()
+                        .find(|a| a.key == band.asset_key)
+                        .map(|a| a.href.clone())
+                } else {
+                    item_asset_href(&scene.item, &band.asset_key)
+                }
+                .ok_or_else(|| {
                     verify(format!(
                         "item {} has no {} asset",
                         scene.record.item_id, band.asset_key
@@ -743,7 +793,9 @@ impl RasterRunner for StacImageryRunner {
                         .selection
                         .as_ref()
                         .and_then(|s| s.preview_keys.get(&scene.record.item_id))
-                        .map(|keys| keys[c].as_str()),
+                        // The preview covers RGB. A fourth QA band has no RGB key.
+                        .and_then(|keys| keys.get(c))
+                        .map(String::as_str),
                 };
                 let BandWindow {
                     values,
@@ -874,8 +926,8 @@ impl RasterRunner for StacImageryRunner {
 
         cx.enter(Stage::ClipWrite)?;
         let out = cx.staging().join("composite.tif");
-        let applied = composite(&grid, &windows, scenes.len(), &request.stretch, &out, cx)?;
-        let records: Vec<SceneRecord> = scenes.iter().map(|s| s.record.clone()).collect();
+        let mut records: Vec<SceneRecord> = scenes.iter().map(|s| s.record.clone()).collect();
+        let applied = composite(&grid, &windows, &mut records, &request.stretch, &out, cx)?;
         let stretch_text = match request.stretch {
             DisplayStretch::Percentile { low, high } => format!(
                 "stretched each band from percentile {low} to percentile {high} of the composited \
@@ -919,10 +971,14 @@ impl RasterRunner for StacImageryRunner {
                 "AOI-local windows of each band; full assets were not downloaded separately \
                  ({read_bytes} window bytes processed, full assets {full})"
             ),
-            format!(
-                "values are raw × scale + offset as each item declares ({scale_text}); no cloud \
+            if paid {
+                "Landsat Collection 2 OLI. Applied each asset's scale and offset. QA_PIXEL bits 0–5 exclude fill, dilated cloud, cirrus, cloud, shadow and snow. Alpha also excludes missing RGB. USGS AWS S3 Requester Pays.".into()
+            } else {
+                format!(
+                    "values are raw × scale + offset as each item declares ({scale_text}); no cloud \
                  masking and no reflectance conversion beyond that"
-            ),
+                )
+            },
             if records.len() > 1 {
                 format!(
                     "a composite of {} scenes, not one observation: {FIRST_VALID_RULE}",
@@ -1036,6 +1092,7 @@ fn mosaic_rows(
     scenes: usize,
     y: usize,
     rows: usize,
+    mut counts: Option<&mut [u64]>,
 ) -> Result<[Vec<f32>; 3], SessionError> {
     let cells = grid.width * rows;
     let mut out = [
@@ -1056,8 +1113,17 @@ fn mosaic_rows(
         if channels.len() != 3 {
             continue;
         }
+        let quality = windows
+            .iter()
+            .find(|w| w.scene == scene && w.channel == 3)
+            .map(|w| window_rows(w, grid, y, rows))
+            .transpose()?;
         for i in 0..cells {
-            if filled[i] {
+            if filled[i]
+                || quality
+                    .as_ref()
+                    .is_some_and(|q| !q[i].is_finite() || (q[i] as u16 & 0x3f) != 0)
+            {
                 continue;
             }
             let (r, g, b) = (channels[0][i], channels[1][i], channels[2][i]);
@@ -1066,6 +1132,9 @@ fn mosaic_rows(
                 out[1][i] = g;
                 out[2][i] = b;
                 filled[i] = true;
+                if let Some(ref mut n) = counts {
+                    n[scene] += 1;
+                }
             }
         }
     }
@@ -1099,11 +1168,13 @@ fn percentile(hist: &[u64], lo: f64, hi: f64, count: u64, p: f64) -> f64 {
 fn composite(
     grid: &Grid,
     windows: &[Window],
-    scenes: usize,
+    records: &mut [SceneRecord],
     stretch: &DisplayStretch,
     out: &Path,
     cx: &mut StageContext<'_>,
 ) -> Result<[[f64; 2]; 3], SessionError> {
+    let scenes = records.len();
+    let mut counts = vec![0; scenes];
     let strips = grid.height.div_ceil(STRIP_ROWS);
     // The range per band: fixed, or two passes over the strips (min/max,
     // then a histogram), never the whole raster in memory.
@@ -1114,7 +1185,7 @@ fn composite(
             for strip in 0..strips {
                 let y = strip * STRIP_ROWS;
                 let rows = STRIP_ROWS.min(grid.height - y);
-                let m = mosaic_rows(grid, windows, scenes, y, rows)?;
+                let m = mosaic_rows(grid, windows, scenes, y, rows, None)?;
                 for (c, values) in m.iter().enumerate() {
                     for v in values.iter().filter(|v| v.is_finite()) {
                         range[c][0] = range[c][0].min(f64::from(*v));
@@ -1131,7 +1202,7 @@ fn composite(
             for strip in 0..strips {
                 let y = strip * STRIP_ROWS;
                 let rows = STRIP_ROWS.min(grid.height - y);
-                let m = mosaic_rows(grid, windows, scenes, y, rows)?;
+                let m = mosaic_rows(grid, windows, scenes, y, rows, None)?;
                 for (c, values) in m.iter().enumerate() {
                     let [lo, hi] = range[c];
                     for v in values.iter().filter(|v| v.is_finite()) {
@@ -1180,7 +1251,7 @@ fn composite(
     for strip in 0..strips {
         let y = strip * STRIP_ROWS;
         let rows = STRIP_ROWS.min(grid.height - y);
-        let m = mosaic_rows(grid, windows, scenes, y, rows)?;
+        let m = mosaic_rows(grid, windows, scenes, y, rows, Some(&mut counts))?;
         let mut rgba = vec![0u8; grid.width * rows * 4];
         for i in 0..grid.width * rows {
             let mut all = true;
@@ -1203,6 +1274,16 @@ fn composite(
         cx.bytes(strip as u64 + 1, Some(strips as u64))?;
     }
     writer.finish()?;
+    if records.iter().any(|r| r.landsat.is_some()) && counts.iter().all(|n| *n == 0) {
+        return Err(verify(
+            "No valid Landsat pixels in the requested window after QA_PIXEL and RGB nodata filtering.",
+        ));
+    }
+    for (record, n) in records.iter_mut().zip(counts) {
+        if let Some(l) = &mut record.landsat {
+            l.valid_pixels = Some(n);
+        }
+    }
     Ok(applied)
 }
 
@@ -1262,7 +1343,7 @@ mod tests {
             window(dir.path(), &grid, 1, 1, &[210.0, 211.0, 212.0, 0.0]),
             window(dir.path(), &grid, 1, 2, &[220.0, 221.0, 222.0, 0.0]),
         ];
-        let [r, g, b] = mosaic_rows(&grid, &windows, 2, 0, 2).unwrap();
+        let [r, g, b] = mosaic_rows(&grid, &windows, 2, 0, 2, None).unwrap();
         assert_eq!([r[0], g[0], b[0]], [200.0, 210.0, 220.0]);
         assert_eq!([r[1], g[1], b[1]], [101.0, 111.0, 121.0]);
         assert_eq!([r[2], g[2], b[2]], [202.0, 212.0, 222.0]);

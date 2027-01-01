@@ -112,8 +112,7 @@ struct CatalogStacTests {
     /// unknown until scenes are chosen; selecting it describes and plans it
     /// without a scene search (Find Scenes… sends one only when clicked),
     /// and Add stays disabled until scenes are chosen, with the reason.
-    /// Choosing a scene plans again and Add is enabled. Landsat is listed
-    /// with why it cannot be added and is never addable.
+    /// Choosing a scene plans again. Landsat also requires its own payer.
     @Test func bundledSentinel2IsFoundAndAddWaitsForScenes() async throws {
         let document = MapDocument()
         defer { document.close() }
@@ -156,20 +155,110 @@ struct CatalogStacTests {
         await model.settle()
         #expect(model.plan?.blockers.isEmpty == true)
         #expect(model.canAdd)
+        let sentinel = try #require(model.plan)
+        // A payment confirmation must never fall through to a free Add,
+        // even if the selection changes while the dialog is visible.
+        #expect(model.add(approvedPlan: sentinel) == nil)
+        #expect(launcher.planIds.isEmpty)
 
         model.query = "satellite imagery"
         model.search()
         await model.settle()
         let landsat = try #require(model.visibleHits.first { $0.datasetId == "stac.landsat-c2-l2-4f81f7d4" })
-        #expect(landsat.unavailable == "bands are requester-pays on s3://usgs-landsat; see #834")
-        #expect(CatalogResultRow(hit: landsat).accessibilityValueText.contains("cannot be added"))
+        #expect(landsat.unavailable == nil)
         model.select(landsat.datasetId)
         await model.settle()
         #expect(model.descriptor?.unavailable == landsat.unavailable)
-        #expect(model.plan?.blockers.contains(.providerUnavailable(owner: try #require(landsat.unavailable))) == true)
+        #expect(model.plan?.blockers.contains(.credentialMissing(providerProfile: CatalogStac.landsatProfile)) == true)
+        #expect(model.plan?.blockers.contains(.scenesNotChosen) == true)
+        #expect(model.plan?.destination.destinationHost == "usgs-landsat.s3.us-west-2.amazonaws.com")
+        #expect(model.add() == nil && launcher.planIds.isEmpty)
+        let evidence = try document.engine.catalogLandsatEvidence(offset: 0)
+        #expect(evidence.contains("AWS Requester Pays"))
+        #expect(evidence.contains(#""scenes":[]"#))
         #expect(!model.canAdd)
         #expect(!model.canRecordServiceLicence, "a licence would not make it addable")
         #expect(!client.calls.contains { if case .stac = $0 { true } else { false } })
+    }
+
+    @Test func landsatPayerAndSceneMatchTheOfflinePlan() throws {
+        let engine = Engine()
+        _ = try engine.setCrs(crs: "EPSG:4326")
+        try engine.setViewExtent(extent: ViewExtent(minX: -105.3, minY: 40, maxX: -105.28, maxY: 40.02))
+        let revision = engine.revision()
+        var request = CatalogPlanRequest(datasetId: CatalogStac.landsatID, area: .mapExtent)
+        request.credential = .profile(profileId: "survey")
+        let scene = "LC09_L2SP_033032_20261227_02_T1"
+        request.serviceOptions = CatalogServiceOptions(imagery: CatalogImageryRequest(scenes: [scene]))
+        let json = try engine.catalogPlan(requestJson: try CatalogJSON.encodeText(request))
+        let reviewed = try CatalogJSON.decode(CatalogAcquisitionPlan.self, from: json)
+        #expect(reviewed.connectionScope?.profileId == "survey")
+        #expect(reviewed.connectionScope?.cost == "aws_requester_pays")
+        #expect(reviewed.serviceOptions?.imagery?.scenes == [scene])
+        #expect(!json.contains("aws_payer"))
+        // A user-supplied reference alone cannot grant permission.
+        #expect(throws: (any Error).self) {
+            _ = try engine.catalogAcquisitionRun(planJson: json, idempotencyKey: nil)
+        }
+        #expect(engine.revision() == revision)
+        let candidate = try CatalogJSON.decode(CatalogSceneCandidate.self, from: #"""
+        {"item_id":"LC09_L2SP_033032_20261227_02_T1","landsat":{"platform":"landsat-9",
+        "product_id":"LC09_L2SP_033032_20261227_20261228_02_T1","level":"L2SP","processed":"2026-12-28T00:00:00Z",
+        "footprint":[[-106,39],[-104,39],[-104,41],[-106,41],[-106,39]],"valid_pixels":null}}
+        """#)
+        #expect(candidate.landsat?.validPixels == nil)
+        #expect(CatalogSceneRow.accessibilityText(candidate, position: nil).contains("processed 2026-12-28"))
+    }
+
+    @Test func landsatRequiresApprovalOfTheExactPayerScenesAndAreaForEachAdd() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let revision = document.engine.revision()
+        let reply = #"""
+        {"dataset_id":"stac.landsat-c2-l2-4f81f7d4","requests":1,
+         "candidates":[{"item_id":"LC09_L2SP_033032_20261227_02_T1"}]}
+        """#
+        let client = RecordingCatalogClient(engine: document.engine, sceneReply: reply, planProfile: "survey")
+        let launcher = RecordingLauncher()
+        let model = CatalogSearchModel(document: document, client: client, launcher: launcher)
+        model.select(CatalogStac.landsatID)
+        model.chooseArea(.typedBounds(bounds: .init(west: -105.3, south: 40, east: -105.28, north: 40.02)))
+        await model.settle()
+        #expect(!model.canAdd && model.sceneSearch == nil)
+        model.findScenes()
+        await model.settle()
+        let scene = try #require(model.sceneSearch?.candidates.first?.itemId)
+        model.toggleScene(scene)
+        await model.settle()
+        let reviewed = try #require(model.plan)
+        #expect(model.canAdd && reviewed.connectionScope?.cost == "aws_requester_pays")
+        #expect(reviewed.transfer?.checkpointBudget == nil)
+        #expect(model.add() == nil)
+        var wrongPayer = reviewed
+        wrongPayer.connectionScope?.profileId = "different"
+        #expect(model.add(approvedPlan: wrongPayer) == nil)
+        var wrongScenes = reviewed
+        wrongScenes.serviceOptions?.imagery?.scenes = []
+        #expect(model.add(approvedPlan: wrongScenes) == nil)
+        #expect(launcher.planIds.isEmpty)
+
+        model.chooseArea(.typedBounds(bounds: .init(west: -105.3, south: 40, east: -105.29, north: 40.01)))
+        #expect(model.add(approvedPlan: reviewed) == nil)
+        await model.settle()
+        model.findScenes()
+        await model.settle()
+        model.toggleScene(scene)
+        await model.settle()
+        let current = try #require(model.plan)
+        let json = try #require(model.planJSON)
+        #expect(model.canAdd && current.planId != reviewed.planId)
+        #expect(model.add(approvedPlan: reviewed) == nil)
+        #expect(model.add(approvedPlan: current) == "paid-job")
+        #expect(model.add() == nil)
+        #expect(launcher.approvedPayers == ["survey"] && launcher.planIds == [current.planId])
+        #expect(launcher.planJSONs == [json])
+        #expect(model.sceneRead == nil && model.scenePreviews.isEmpty)
+        #expect(document.engine.jobList().isEmpty && document.engine.revision() == revision)
     }
 
     @Test func sceneReviewRejectsLateSearchesAndStalePixelApprovals() async throws {

@@ -558,3 +558,57 @@ source credit in a visible page attribution block. Export the prepared
 GeoTIFF for raw cell values in another GIS. Use a type that holds every
 code, such as Int16 for CORINE. The raw file does not include the page
 legend or credit.
+
+## Landsat 8 and 9 imagery
+
+In **Catalog → Imagery → Landsat Collection 2 Level-2**, choose a small area
+and a UTC date interval. **Find Scenes** sends the bounds and dates to
+[Earth Search](https://earth-search.aws.element84.com/v1). It reads public
+metadata. It does not sign requests or load previews. Select one or more
+scenes, then check the dates, mosaic order, coverage and USGS credit.
+
+**Add to Map** uses the [USGS AWS Open Data distribution](https://registry.opendata.aws/usgs-landsat/).
+It requires an AWS account permitted to read the **usgs-landsat** bucket
+with Requester Pays enabled. The Mac app stores the key in Keychain. Choose
+a local payer profile name that is safe to include in the project.
+Enter your access key ID and secret access key in the connection sheet.
+For temporary keys, include the session token. **Test Keychain** checks
+the local entry without sending it.
+
+Before every Add, confirm the profile, scene selection, area and host
+`usgs-landsat.s3.us-west-2.amazonaws.com`. AWS bills that account for
+requests and transfer at its current rates, even if you stop an import.
+An attempt reserves at most 4,096 signed S3 requests and 256 MiB of response
+payload. AWS pricing determines the actual charge. The app checks the
+selected product against Earth Search, reads just the required windows
+and refuses changed or inaccessible assets. It never switches to
+LandsatLook or another account. An expired key requires a fresh Add.
+
+The composite uses each red, green and blue asset's own scale and offset.
+QA_PIXEL bits 0–5 exclude fill, dilated clouds, cirrus, cloud, shadow and
+snow. A missing RGB channel also makes a pixel transparent. The first
+valid scene wins at overlaps. A scene outline cannot guarantee clear
+pixels within it. The saved layer records its observation date, processing
+edition, sensor, source footprint and count of pixels contributed by
+each scene. The alpha band records the delivered footprint.
+
+### CLI
+
+The CLI uses its own private credentials file (mode 0600). Use
+`carto catalog connect landsat-aws --profile survey --stdin` with one line
+of input from your secret manager formatted as `ACCESS_KEY_ID:SECRET_ACCESS_KEY`
+or `ACCESS_KEY_ID:SECRET_ACCESS_KEY:SESSION_TOKEN`. Keep credentials out of
+command arguments, plans and chat. With a project framed around Boulder,
+the following commands search metadata and inspect a plan.
+
+```sh
+id=stac.landsat-c2-l2-4f81f7d4
+carto catalog stac search Map.bcarto "$id" --datetime 2026-12-27T00:00:00Z/2026-12-27T23:59:59Z
+carto catalog plan Map.bcarto "$id" --scenes LC09_L2SP_033032_20261227_02_T1 --profile survey
+```
+
+Only if the listed scene and payer match your intent, run
+`carto catalog add` with the same arguments and the extra option
+`--approve-aws-payer survey`. That option authorizes paid reads for that
+one Add. The Assistant can review the latest scene metadata offline.
+It cannot authorize AWS charges.

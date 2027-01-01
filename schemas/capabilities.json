@@ -9307,6 +9307,64 @@
       }
     },
     {
+      "id": "catalog.acquisition.run_paid",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "job",
+      "summary": "Host only. The user names the AWS profile after reviewing the service, footprint and S3 billing for this one Add. A saved plan cannot authorize charges.",
+      "arguments": [
+        {
+          "name": "aws_payer",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Approved AWS profile name. Never a secret."
+        },
+        {
+          "name": "plan",
+          "type": "json",
+          "schema": "catalog.schema.json#/$defs/AcquisitionPlan",
+          "unit": "none",
+          "required": true,
+          "doc": "The reviewed plan."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "One acquisition job ID. No reusable billing grant."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "download",
+      "prerequisites": [
+        "open_document",
+        "network",
+        "user_consent"
+      ],
+      "cancellable": true,
+      "undoable": true,
+      "owner": "#834",
+      "tests": [
+        "landsat_approval_precedes_any_read_and_expired_access_stops_at_head",
+        "landsat_boulder_calibration_quality_and_lineage"
+      ],
+      "bindings": {
+        "session": [
+          "Session.begin_acquisition"
+        ],
+        "ffi": [
+          "Engine.catalog_acquisition_run_with_approval"
+        ],
+        "cli": [
+          "catalog add"
+        ],
+        "native": [
+          "CatalogSearchModel"
+        ]
+      }
+    },
+    {
       "id": "catalog.acs.apply",
       "version": 1,
       "domain": "catalog",
@@ -11788,11 +11846,18 @@
     },
     {
       "id": "catalog.scene.get",
-      "version": 1,
+      "version": 2,
       "domain": "catalog",
       "kind": "inspect",
-      "summary": "Inspect up to eight Collection 1 scenes from the latest reviewed search, with dates, scene cloud cover and measured local coverage when available. Match the footprint and date interval before recommending an image. No network access.",
+      "summary": "Inspect up to eight Sentinel-2 Collection 1 or Landsat scenes from the latest reviewed search, with dates, scene cloud cover and measured local coverage when available. Match the footprint and date interval before recommending an image. No network access.",
       "arguments": [
+        {
+          "name": "landsat",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Set true for Landsat. Report the host and AWS approval blocker. No payment or pixel reads."
+        },
         {
           "name": "offset",
           "type": "integer",
@@ -11823,10 +11888,12 @@
       ],
       "bindings": {
         "session": [
-          "Session.catalog_scene_evidence"
+          "Session.catalog_scene_evidence",
+          "Session.catalog_scene_evidence_for"
         ],
         "ffi": [
-          "Engine.catalog_scene_evidence"
+          "Engine.catalog_scene_evidence",
+          "Engine.catalog_landsat_evidence"
         ],
         "cli": [
           "catalog stac search"

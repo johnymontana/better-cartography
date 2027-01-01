@@ -1182,6 +1182,7 @@ impl RefreshSnapshot {
             stage: Stage::ResolveRelease,
             reached: Vec::new(),
             credential: credential.as_ref(),
+            aws: None,
             credential_host: &descriptor.network.destination_host,
             progress_offset: 0,
             progress_total: None,

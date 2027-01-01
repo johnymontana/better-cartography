@@ -354,6 +354,11 @@ pub(crate) enum CatalogAction {
     /// or cancelled job exits 1 with its diagnostic and saves nothing.
     Add {
         package: PathBuf,
+        /// Charge the named AWS profile for this Requester Pays Add.
+        /// Up to 4,096 S3 requests and 256 MiB of payload. AWS rates
+        /// apply even if cancelled. A plan alone never authorizes charges.
+        #[arg(long, value_name = "PROFILE", conflicts_with_all = ["resume", "restart", "service", "pbf"])]
+        approve_aws_payer: Option<String>,
         /// Local OSM v0.6 snapshot. Repeat for up to four overlapping extracts.
         #[arg(long, requires = "confirm_odbl", conflicts_with = "service")]
         pbf: Vec<PathBuf>,
@@ -412,22 +417,22 @@ pub(crate) enum CatalogAction {
         /// Plan from the loopback fixture pack served at this URL as well
         /// (`fixture.places`); for testing acquisition.
         #[arg(long, hide = true)]
-        fixture_base_url: Option<String>,
+        fixture_base_url: Option<Box<str>>,
         /// Read Natural Earth's pinned files from this URL
         /// (`<url>/<product>.geojson`) instead of raw.githubusercontent.com;
         /// for testing acquisition on loopback. Replaces
         /// --fixture-base-url's catalog when both are given.
         #[arg(long, hide = true)]
-        natural_earth_base_url: Option<String>,
+        natural_earth_base_url: Option<Box<str>>,
         /// Explicit loopback transport for Census fixtures.
         #[arg(long, hide = true)]
-        census_base_url: Option<String>,
+        census_base_url: Option<Box<str>>,
         /// Read Copernicus GLO-30's tiles from this URL
         /// (`<url>/<name>/<name>.tif`) instead of
         /// copernicus-dem-30m.s3.amazonaws.com; for testing acquisition on
         /// loopback. The last of the --*-base-url catalogs wins.
         #[arg(long, hide = true)]
-        copernicus_base_url: Option<String>,
+        copernicus_base_url: Option<Box<str>>,
         /// The tile zoom of a tiled dataset (aws.terrain-tiles: 0–15,
         /// default 13); refused for other datasets.
         #[arg(long, conflicts_with = "plan")]
@@ -439,14 +444,14 @@ pub(crate) enum CatalogAction {
         /// instead of S3; for testing acquisition on loopback. Like the
         /// other base URLs, the last one applied wins.
         #[arg(long, hide = true)]
-        terrain_tiles_base_url: Option<String>,
+        terrain_tiles_base_url: Option<Box<str>>,
         /// Read Overture from this URL instead of S3: Places from the
         /// fixture pack's two GeoParquet parts at
         /// `<url>/release/<release>/theme=places/type=place/part-{0,1}.parquet`;
         /// for testing acquisition on loopback. The last of the base-URL
         /// flags applied wins (fixture, Natural Earth, then Overture).
         #[arg(long, hide = true)]
-        overture_base_url: Option<String>,
+        overture_base_url: Option<Box<str>>,
         /// Describe this WFS 2.0.0 or OGC API Features service first, in
         /// this process, so its datasets can be added (#349). A service
         /// dataset's licence is `check` until you record the licence you
@@ -837,6 +842,12 @@ fn scene_lines(search: &carto_session::SceneSearch) -> Vec<String> {
             .matched
             .map_or_else(|| "unknown".to_string(), |n| n.to_string())
     )];
+    if search.dataset_id == carto_session::LANDSAT_DATASET {
+        out.push(format!(
+            "Public metadata only. Add uses {} · AWS Requester Pays · account and approval required.",
+            carto_session::LANDSAT_HOST
+        ));
+    }
     for c in &search.candidates {
         out.push(format!(
             "scene {} {} cloud {} covers {} epsg {}",
@@ -848,6 +859,12 @@ fn scene_lines(search: &carto_session::SceneSearch) -> Vec<String> {
             c.epsg
                 .map_or_else(|| "unknown".to_string(), |e| e.to_string())
         ));
+        if let Some(record) = &c.landsat {
+            out.push(format!(
+                "  {} · {} · QA_PIXEL · 30 m",
+                record.platform, record.product_id
+            ));
+        }
         if let Some(problem) = &c.problem {
             out.push(format!("  problem {problem}"));
         }
@@ -1474,6 +1491,7 @@ pub(crate) fn add(
 ) -> Result<()> {
     let CatalogAction::Add {
         package,
+        approve_aws_payer,
         pbf,
         confirm_odbl,
         resume,
@@ -1505,6 +1523,7 @@ pub(crate) fn add(
     else {
         unreachable!("add runs CatalogAction::Add")
     };
+    let review = AddReview::for_attempt(resume, restart, approve_aws_payer)?;
     if plan.is_none()
         && (!pbf.is_empty()
             || dataset_id
@@ -1619,15 +1638,31 @@ pub(crate) fn add(
         }
         (None, None) => bail!("give a dataset id or --plan"),
     };
-    add_session(
-        session,
-        &package,
-        plan,
-        json,
-        events,
-        sink,
-        (resume, restart),
-    )
+    add_session(session, &package, plan, json, events, sink, review)
+}
+
+/// Only a fresh Add can carry a one-time AWS billing decision.
+/// Neither the saved plan nor a paused transfer supplies this consent.
+pub(crate) enum AddReview {
+    Fresh { aws_payer: Option<String> },
+    Resume(String),
+    Restart(String),
+}
+
+impl AddReview {
+    pub(crate) fn for_attempt(
+        resume: Option<String>,
+        restart: Option<String>,
+        aws_payer: Option<String>,
+    ) -> Result<Self> {
+        match (resume, restart, aws_payer) {
+            (None, None, aws_payer) => Ok(Self::Fresh { aws_payer }),
+            (Some(id), None, None) => Ok(Self::Resume(id)),
+            (None, Some(id), None) => Ok(Self::Restart(id)),
+            (Some(_), Some(_), _) => bail!("choose either --resume or --restart"),
+            _ => bail!("--approve-aws-payer is for a fresh Add only"),
+        }
+    }
 }
 
 fn transfer_failure_context(dataset: &str, id: &str) -> String {
@@ -1656,9 +1691,8 @@ pub(crate) fn add_session(
     json: bool,
     events: bool,
     sink: Sink,
-    review: (Option<String>, Option<String>),
+    review: AddReview,
 ) -> Result<()> {
-    let (resume, restart) = review;
     if !plan.acquirable {
         let reasons: Vec<String> = plan.blockers.iter().map(|b| b.reason()).collect();
         bail!("the plan cannot be acquired: {}", reasons.join("; "));
@@ -1676,17 +1710,21 @@ pub(crate) fn add_session(
         .as_ref()
         .and_then(|t| t.checkpoint_budget.as_ref())
         .map(|_| (plan.dataset_id.clone(), plan.plan_id.clone()));
-    let result = match (resume, restart) {
-        (Some(prior), None) => session
+    let result = match review {
+        AddReview::Resume(prior) => session
             .resume_acquisition(plan, &prior, AcquisitionOptions::default())
             .map(Started::New),
-        (None, Some(prior)) => session
+        AddReview::Restart(prior) => session
             .restart_acquisition(plan, &prior, AcquisitionOptions::default())
             .map(Started::New),
-        (None, None) => {
-            session.run_acquisition(plan, JobRequest::default(), AcquisitionOptions::default())
-        }
-        (Some(_), Some(_)) => bail!("choose either --resume or --restart"),
+        AddReview::Fresh { aws_payer } => session.run_acquisition(
+            plan,
+            JobRequest::default(),
+            AcquisitionOptions {
+                aws_payer,
+                ..Default::default()
+            },
+        ),
     };
     session.set_job_observer(None);
     stages.flush();
@@ -3468,6 +3506,9 @@ pub(crate) fn plan_lines(p: &AcquisitionPlan) -> Vec<String> {
             ),
         );
     }
+    if p.dataset_id == carto_session::LANDSAT_DATASET {
+        out.push("AWS Requester Pays · use --approve-aws-payer PROFILE for this Add only. AWS charges S3 requests and transfer at account rates, including any completed before cancellation. Limit 4,096 requests and 256 MiB payload.".into());
+    }
     if let Some(budget) = p
         .transfer
         .as_ref()
@@ -4548,16 +4589,25 @@ mod tests {
             })
             .unwrap();
         assert_eq!(json, [serde_json::to_string(&app).unwrap()]);
-        // Landsat says why it cannot be added, under its line.
+        // Both Sentinel editions precede Landsat. All three need a scene
+        // selection before the provider can estimate the transfer.
         let out = run_lines(&["search", "satellite", "imagery"]);
         let at = out
             .iter()
             .position(|l| l.starts_with("stac.landsat-c2-l2-4f81f7d4  "))
             .unwrap();
-        assert!(out[at].contains("features unknown  "), "{}", out[at]);
-        assert_eq!(
-            out[at + 1],
-            "  unavailable: bands are requester-pays on s3://usgs-landsat; see #834"
+        assert!(
+            out[at].starts_with(
+                "stac.landsat-c2-l2-4f81f7d4  Landsat Collection 2 Level-2  Earth Search by Element 84 \
+                 (earth-search.aws.element84.com)  raster  licence known: Public domain  \
+                 features unknown: unknown until scenes are chosen  matched "
+            ),
+            "{}",
+            out[at]
+        );
+        assert!(
+            out.get(at + 1)
+                .is_none_or(|s| !s.starts_with("  unavailable:"))
         );
         assert!(out[0].starts_with("stac.sentinel-2-c1-l2a-a7f9cdcd  "));
         assert!(out[1].starts_with("stac.sentinel-2-l2a-01fccd95  "));
@@ -5317,7 +5367,15 @@ mod tests {
             let output = Arc::new(Mutex::new(Vec::new()));
             let into = output.clone();
             let sink: Sink = Arc::new(move |line| into.lock().unwrap().push(line));
-            let result = add_session(session, &package, plan, true, false, sink, (None, None));
+            let result = add_session(
+                session,
+                &package,
+                plan,
+                true,
+                false,
+                sink,
+                AddReview::Fresh { aws_payer: None },
+            );
             let requests = server.requests_for(&route);
             assert!(requests.iter().any(|r| r.method == "GET"));
             drop(server);
@@ -5670,6 +5728,89 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(error.contains("search ID") && !error.contains("secret"));
+    }
+
+    #[test]
+    fn catalog_cli_landsat_payer_cannot_authorize_another_transfer() {
+        let args = [
+            "carto",
+            "catalog",
+            "add",
+            "map.bcarto",
+            "--plan",
+            "plan.json",
+            "--approve-aws-payer",
+            "survey",
+        ];
+        Cli::try_parse_from(args).unwrap();
+        for other in [
+            &["--resume", "job"][..],
+            &["--restart", "job"],
+            &["--service", "https://never.invalid/"],
+            &["--pbf", "local.osm.pbf", "--confirm-odbl"],
+        ] {
+            assert!(Cli::try_parse_from(args.iter().chain(other)).is_err());
+        }
+        for (resume, restart) in [(Some("job".into()), None), (None, Some("job".into()))] {
+            assert!(AddReview::for_attempt(resume, restart, Some("survey".into())).is_err());
+        }
+        assert!(matches!(
+            AddReview::for_attempt(None, None, Some("survey".into())).unwrap(),
+            AddReview::Fresh { aws_payer: Some(profile) } if profile == "survey"
+        ));
+    }
+
+    #[test]
+    fn catalog_cli_landsat_payer_is_separate_from_offline_plan() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("review.bcarto");
+        let mut s = Session::new("Landsat");
+        s.set_crs("EPSG:4326").unwrap();
+        s.set_view_extent(Bbox::new(-105.3, 40., -105.28, 40.02))
+            .unwrap();
+        s.save_package(&package).unwrap();
+        let p = package.to_str().unwrap();
+        let id = carto_session::LANDSAT_DATASET;
+        let scene = "LC09_L2SP_033032_20261227_02_T1";
+        let open = |path: &Path| crate::open_cli_session_in(path, None);
+        let args = [
+            "plan",
+            p,
+            id,
+            "--scenes",
+            scene,
+            "--profile",
+            "survey",
+            "--json",
+        ];
+        let plan = lines(action(&args), open).unwrap();
+        let plan: AcquisitionPlan = serde_json::from_str(&plan[0]).unwrap();
+        assert!(plan.acquirable, "{:?}", plan.blockers);
+        assert!(
+            plan_lines(&plan)
+                .iter()
+                .any(|line| line.contains("--approve-aws-payer"))
+        );
+        let raw = serde_json::to_value(&plan).unwrap();
+        assert_eq!(raw["connection_scope"]["cost"], "aws_requester_pays");
+        assert_eq!(raw["connection_scope"]["profile_id"], "survey");
+        assert_eq!(raw["service_options"]["imagery"]["scenes"][0], scene);
+        assert!(raw.get("aws_payer").is_none());
+        let error = lines(action(&["add", p, id, "--scenes", scene]), open).unwrap_err();
+        assert!(format!("{error:#}").contains("landsat-aws"));
+        let add = action(&[
+            "add",
+            p,
+            id,
+            "--scenes",
+            scene,
+            "--approve-aws-payer",
+            "survey",
+        ]);
+        assert!(
+            matches!(add, CatalogAction::Add {approve_aws_payer: Some(ref account), ..} if account=="survey")
+        );
     }
 
     #[test]

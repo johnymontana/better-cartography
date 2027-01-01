@@ -454,7 +454,14 @@ impl Client<'_> {
                 }
                 // A HEAD's 403 is often a GET-signed URL refusing the
                 // method: the probe falls back to a range GET.
-                403 if head => return Ok(response),
+                403 if head && cx.aws.is_none() => return Ok(response),
+                400 if cx.aws.is_some() => {
+                    return Err(AcquisitionFailure::AuthRequired {
+                        credential: self.credential.clone(),
+                        reason: super::AuthReason::Refused,
+                    }
+                    .into());
+                }
                 401 | 403 => {
                     return Err(AcquisitionFailure::AuthRequired {
                         credential: self.credential.clone(),

@@ -502,6 +502,9 @@ extension PhaseRouter {
               ["get", "find", "compare", "show", "check"].contains(first) || words.starts(with: ["add", "data"]),
               !asksForLibrary(words), !asksForTransfer(words), !namesDirectoryFeed(words),
               terms.isDisjoint(with: ["editable", "wms", "wmts", "wfs", "export", "png", "jpg", "jpeg", "svg", "pdf", "tiff", "geotiff"]) else { return false }
+        if terms.contains("landsat") {
+            return terms.isDisjoint(with: ["layer", "layers", "hide", "opacity", "rename", "style", "color", "colour"])
+        }
         return !terms.isDisjoint(with: ["image", "images", "imagery", "scene", "scenes", "sentinel"])
             && (terms.contains("sentinel") || !qualityWords.isDisjoint(with: terms))
     }

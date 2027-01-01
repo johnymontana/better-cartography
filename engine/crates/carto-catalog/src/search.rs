@@ -64,7 +64,7 @@ fn listing(d: &DatasetDescriptor) -> ListingStatus {
             && crate::three_dep_product(&d.product).is_some_and(|p| !p.addable))
     {
         ListingStatus::Blocked
-    } else if d.licence.status != LicenceStatus::Known {
+    } else if d.licence.status != LicenceStatus::Known || d.id == crate::LANDSAT_DATASET {
         ListingStatus::Review
     } else {
         ListingStatus::Supported

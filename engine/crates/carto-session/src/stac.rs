@@ -35,6 +35,7 @@
 //! A signed or expiring href (a query string) is never recorded: every
 //! candidate, plan and snapshot field holds the href without its query.
 
+pub(crate) mod landsat;
 use std::collections::BTreeSet;
 use std::sync::atomic::AtomicBool;
 
@@ -944,6 +945,10 @@ pub struct BandWant {
 /// Why an item's assets cannot be selected.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum AssetSelectionError {
+    #[error(
+        "Choose an Earth Search Landsat 8 or 9 Collection 2 product with matching USGS RGB and QA_PIXEL assets on AWS Requester Pays."
+    )]
+    UnverifiedLandsat,
     #[error("item {item_id} has no {want} band asset")]
     MissingBand { item_id: String, want: String },
     #[error("item {item_id} has more than one {want} band asset ({})", keys.join(", "))]
@@ -1175,12 +1180,19 @@ pub fn scene_candidate(
         .and_then(|a| live_href(a, base.as_deref()))
         .filter(|h| h.starts_with("https://") || h.starts_with("http://"))
         .map(|h| without_query(&h));
+    let paid = collection.asset_host == carto_catalog::LANDSAT_HOST;
+    if paid && !landsat::valid_id(&item_id) {
+        return Err(AssetSelectionError::UnverifiedLandsat);
+    }
     let mut candidate = SceneCandidate {
+        landsat: None,
         item_id: item_id.clone(),
         collection: text(item.get("collection"))
             .unwrap_or_else(|| collection.collection_id.clone()),
         datetime: props.and_then(|p| text(p.get("datetime"))),
-        cloud_cover: props.and_then(|p| number(p.get(cloud_key))),
+        cloud_cover: props
+            .and_then(|p| number(p.get(cloud_key)))
+            .filter(|v| (0.0..=100.).contains(v)),
         bbox: bbox_of(item.get("bbox")),
         covers_area: false,
         epsg: item_epsg(item),
@@ -1208,6 +1220,13 @@ pub fn scene_candidate(
                 asset.radiometry = Some(effective_band(item, band));
             }
         }
+    }
+    if paid {
+        candidate.thumbnail = None;
+        candidate.landsat = Some(
+            landsat::reviewed(item, collection, &mut assets)
+                .ok_or(AssetSelectionError::UnverifiedLandsat)?,
+        );
     }
     candidate.problem = band_hosts_problem(&assets[..3], &collection.asset_host);
     if candidate.problem.is_none() && candidate.epsg.is_none() {
@@ -2035,7 +2054,24 @@ pub(crate) fn stac_search_with(
     for item in &traversal.items {
         let mut candidate = match scene_candidate(item, collection) {
             Ok(c) => c,
+            Err(_) if collection.asset_host == carto_catalog::LANDSAT_HOST => SceneCandidate {
+                item_id: text(item.get("id"))
+                    .filter(|id| landsat::valid_id(id))
+                    .unwrap_or_else(|| "(unsupported scene)".into()),
+                landsat: None,
+                collection: collection.collection_id.clone(),
+                datetime: None,
+                cloud_cover: None,
+                bbox: None,
+                covers_area: false,
+                epsg: None,
+                thumbnail: None,
+                coverage: None,
+                assets: vec![],
+                problem: Some(AssetSelectionError::UnverifiedLandsat.to_string()),
+            },
             Err(e) => SceneCandidate {
+                landsat: None,
                 item_id: text(item.get("id")).unwrap_or_default(),
                 collection: collection.collection_id.clone(),
                 datetime: item.get("properties").and_then(|p| text(p.get("datetime"))),
@@ -2050,6 +2086,12 @@ pub(crate) fn stac_search_with(
             },
         };
         candidate.covers_area = candidate.bbox.is_some_and(|b| b.contains(&area.bounds));
+        if let Some(scene) = &candidate.landsat
+            && !landsat::overlaps(scene, &area.bounds)
+        {
+            candidate.problem =
+                Some("The Landsat scene footprint misses the requested area.".into());
+        }
         // With a cloud limit, a scene above it or without a cloud cover is
         // left out, as the job's own search leaves it out: the picker never
         // offers a scene a filter-only plan would not use.
@@ -2220,12 +2262,46 @@ impl crate::Session {
     /// Cached review only. Unknown masks are never inferred from
     /// scene-wide eo:cloud_cover. Do not send provider titles or links.
     pub fn catalog_scene_evidence(&self, offset: u32) -> carto_catalog::SceneEvidencePage {
-        use carto_catalog::{SENTINEL_C1_DATASET, SceneEvidence, SceneEvidencePage};
-        let Some(search) = self
-            .scene_searches
-            .get(SENTINEL_C1_DATASET)
-            .map(|c| &c.search)
-        else {
+        self.catalog_scene_evidence_for(offset, false)
+    }
+
+    /// Local review only. A missing Landsat search can never fall back to
+    /// another collection. Share the destination, never account identifiers.
+    pub fn catalog_scene_evidence_for(
+        &self,
+        offset: u32,
+        landsat: bool,
+    ) -> carto_catalog::SceneEvidencePage {
+        use carto_catalog::{
+            LANDSAT_DATASET, LANDSAT_HOST, LANDSAT_PROFILE, SENTINEL_C1_DATASET, SceneEvidence,
+            SceneEvidencePage,
+        };
+        let dataset = if landsat {
+            LANDSAT_DATASET
+        } else {
+            SENTINEL_C1_DATASET
+        };
+        let guidance = if self.connected_profile_for(LANDSAT_PROFILE).is_some() {
+            "A connection exists. Its access has not been tested."
+        } else {
+            "No Landsat AWS credential. Connect an eligible AWS account in Catalog."
+        };
+        let approval = format!(
+            "Landsat 8/9 · {LANDSAT_HOST} · {guidance} AWS Requester Pays bills requests and transfer. Footprint gives the scene bounding box. Verify the image outline, season and year. Only the user can approve the named payer and start Add. No paid previews."
+        );
+        let Some(search) = self.scene_searches.get(dataset).map(|c| &c.search) else {
+            if landsat {
+                return SceneEvidencePage {
+                    area_key: None,
+                    date_filter: None,
+                    scenes: vec![],
+                    next: None,
+                    incomplete: true,
+                    guidance: format!(
+                        "No Landsat search. Ask the user to review the dates and choose Find Scenes. {approval}"
+                    ),
+                };
+            }
             return SceneEvidencePage{area_key:None,date_filter:None,scenes:vec![],next:None,incomplete:true,
                 guidance:"No reviewed Collection 1 search. Confirm the trail or view and the year, then use Find Scenes. Only the user can approve pixel reads.".into()};
         };
@@ -2240,6 +2316,7 @@ impl crate::Session {
                     .as_ref()
                     .filter(|e| e.area_key == search.area_key && e.scene_id == c.item_id);
                 SceneEvidence {
+                    footprint: c.bbox,
                     item_id: c.item_id.clone(),
                     datetime: c.datetime.clone(),
                     global_cloud_percent: c.cloud_cover,
@@ -2252,9 +2329,18 @@ impl crate::Session {
             })
             .collect::<Vec<_>>();
         let end = offset.saturating_add(scenes.len() as u32);
-        SceneEvidencePage{area_key:Some(search.area_key.clone()),date_filter:search.request.datetime.clone(),scenes,
-            incomplete:search.truncated.is_some(),next:((end as usize)<search.candidates.len()).then_some(end),
-            guidance:"Only the last reviewed footprint and dates are covered. Confirm they match. Local percentages use SCL classes 4–6. Null is unknown. Ask the user to choose Check Mask for any missing evidence. Add remains a separate user action.".into()}
+        SceneEvidencePage {
+            area_key: Some(search.area_key.clone()),
+            date_filter: search.request.datetime.clone(),
+            scenes,
+            incomplete: search.truncated.is_some(),
+            next: ((end as usize) < search.candidates.len()).then_some(end),
+            guidance: if landsat {
+                approval
+            } else {
+                "Only the last reviewed footprint and dates are covered. Confirm they match. Local percentages use SCL classes 4–6. Null is unknown. Ask the user to choose Check Mask for any missing evidence. Add remains a separate user action.".into()
+            },
+        }
     }
 
     /// The scene identity a STAC plan's explicit scenes pin: each from the
@@ -2272,7 +2358,13 @@ impl crate::Session {
             .iter()
             .map(|id| {
                 let c = search.candidates.iter().find(|c| &c.item_id == id)?;
+                if dataset_id == carto_catalog::LANDSAT_DATASET
+                    && (c.landsat.is_none() || c.problem.is_some())
+                {
+                    return None;
+                }
                 Some(carto_catalog::SceneRecord {
+                    landsat: c.landsat.clone(),
                     item_id: c.item_id.clone(),
                     collection: c.collection.clone(),
                     datetime: c.datetime.clone(),

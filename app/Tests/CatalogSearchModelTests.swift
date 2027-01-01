@@ -12,11 +12,13 @@ final class RecordingCatalogClient: CatalogEngineClient {
     private let recorded = Mutex<[Call]>([])
     private let failPlans: Bool
     private let sceneReply: String?
+    private let planProfile: String?
     init(engine: Engine = Engine(), failPlans: Bool = false, sceneReply: String? = nil,
-         sceneResponse: String? = nil) {
+         planProfile: String? = nil, sceneResponse: String? = nil) {
         self.engine = engine
         self.failPlans = failPlans
         self.sceneReply = sceneReply ?? sceneResponse
+        self.planProfile = planProfile
     }
     var calls: [Call] { recorded.withLock { $0 } }
 
@@ -31,6 +33,12 @@ final class RecordingCatalogClient: CatalogEngineClient {
     func catalogPlan(requestJson: String) throws -> String {
         recorded.withLock { $0.append(.plan(requestJson)) }
         if failPlans { throw EngineError.Failed(message: "/view_extent: the view is not one lon/lat rectangle") }
+        if let planProfile {
+            // Plan against a name only. No test credential enters the shared engine store.
+            var request = try CatalogJSON.decode(CatalogPlanRequest.self, from: requestJson)
+            request.credential = .profile(profileId: planProfile)
+            return try engine.catalogPlan(requestJson: CatalogJSON.encodeText(request))
+        }
         return try engine.catalogPlan(requestJson: requestJson)
     }
     func catalogDescribeService(url: String, control: ServiceDescribeControl) throws -> String {
@@ -56,15 +64,20 @@ struct NotInThisBuildLauncher: CatalogAcquisitionLauncher {
 }
 
 final class RecordingLauncher: CatalogAcquisitionLauncher {
-    private let runs = Mutex<[(json: String, id: String)]>([])
+    private let runs = Mutex<[(json: String, id: String, payer: String?)]>([])
     var availability: CatalogAcquisitionAvailability { .available }
     var planJSONs: [String] { runs.withLock { $0.map(\.json) } }
     var planIds: [String] { runs.withLock { $0.map(\.id) } }
+    var approvedPayers: [String] { runs.withLock { $0.compactMap(\.payer) } }
     func run(planJson: String, planId: String) throws -> String {
         runs.withLock { entries in
-            entries.append((planJson, planId))
+            entries.append((planJson, planId, nil))
             return "job-\(entries.count)"
         }
+    }
+    func runApproved(planJson: String, planId: String, awsPayer: String) throws -> String {
+        runs.withLock { $0.append((planJson, planId, awsPayer)) }
+        return "paid-job"
     }
 }
 

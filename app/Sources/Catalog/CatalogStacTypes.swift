@@ -144,6 +144,14 @@ struct CatalogSceneReadResult: Decodable, Sendable {
     let coverage: CatalogClearCoverage?
 }
 
+/// Approved Landsat metadata. The scene outline is separate from the
+/// number of output pixels actually contributed after QA and mosaic order.
+struct CatalogLandsatLineage: Codable, Equatable, Sendable {
+    let platform, productId, level, processed: String
+    let footprint: [[Double]]
+    let validPixels: UInt64?
+}
+
 /// One item a scene search found.
 struct CatalogSceneCandidate: Codable, Equatable, Sendable, Identifiable {
     var itemId: String
@@ -153,6 +161,7 @@ struct CatalogSceneCandidate: Codable, Equatable, Sendable, Identifiable {
     var bbox: CatalogGeographicBounds?
     var coversArea: Bool
     var epsg: UInt32?
+    var landsat: CatalogLandsatLineage?
     var coverage: CatalogClearCoverage?
     /// Metadata only. The view never fetches this link.
     var thumbnail: String?
@@ -163,7 +172,7 @@ struct CatalogSceneCandidate: Codable, Equatable, Sendable, Identifiable {
     var id: String { itemId }
 
     private enum Keys: String, CodingKey {
-        case itemId, collection, datetime, cloudCover, bbox, coversArea, epsg, thumbnail, assets, problem, coverage
+        case itemId, collection, datetime, cloudCover, bbox, coversArea, epsg, thumbnail, assets, problem, coverage, landsat
     }
 
     init(from decoder: any Decoder) throws {
@@ -175,6 +184,7 @@ struct CatalogSceneCandidate: Codable, Equatable, Sendable, Identifiable {
         bbox = try c.decodeIfPresent(CatalogGeographicBounds.self, forKey: .bbox)
         coversArea = try c.decodeIfPresent(Bool.self, forKey: .coversArea) ?? false
         epsg = try c.decodeIfPresent(UInt32.self, forKey: .epsg)
+        landsat = try c.decodeIfPresent(CatalogLandsatLineage.self, forKey: .landsat)
         coverage = try c.decodeIfPresent(CatalogClearCoverage.self, forKey: .coverage)
         thumbnail = try c.decodeIfPresent(String.self, forKey: .thumbnail)
         assets = try c.decodeIfPresent([CatalogSceneAsset].self, forKey: .assets) ?? []
@@ -185,7 +195,8 @@ struct CatalogSceneCandidate: Codable, Equatable, Sendable, Identifiable {
     var summary: String {
         let date = datetime.map { CatalogText.date(String($0.prefix(10))) } ?? "Date unknown"
         let cloud = cloudCover.map { "\(Int($0.rounded()))% cloud" } ?? "cloud unknown"
-        let covers = coversArea ? "covers the area" : "covers part of the area"
+        let covers = landsat == nil ? (coversArea ? "covers the area" : "covers part of the area")
+            : (coversArea ? "scene bounds contain the area" : "check scene footprint")
         let crs = epsg.map { "EPSG:\($0)" } ?? "CRS unknown"
         return "\(date) · \(cloud) · \(covers) · \(crs)"
     }
@@ -229,6 +240,7 @@ struct CatalogImageryDelivered: Codable, Equatable, Sendable {
         var itemId: String
         var datetime: String?
         var cloudCover: Double?
+        var landsat: CatalogLandsatLineage?
     }
     var scenes: [Scene]
     var priority: CatalogScenePriority
@@ -240,6 +252,8 @@ struct CatalogImageryDelivered: Codable, Equatable, Sendable {
 
 /// Presentation of a STAC dataset (#347).
 enum CatalogStac {
+    static let landsatID = "stac.landsat-c2-l2-4f81f7d4"
+    static let landsatProfile = "landsat-aws"
     /// Whether `datasetId` is a STAC dataset (`stac.<product>`).
     static func isStac(_ datasetId: String) -> Bool { datasetId.hasPrefix("stac.") }
 

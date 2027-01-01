@@ -50,7 +50,10 @@ fn query(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
 }
 
 fn evidence(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
-    let page = s.catalog_scene_evidence(a.opt::<u32>("offset")?.unwrap_or(0));
+    let page = s.catalog_scene_evidence_for(
+        a.opt::<u32>("offset")?.unwrap_or(0),
+        a.opt::<bool>("landsat")?.unwrap_or(false),
+    );
     Ok(Reply::value(result_json(&page)?, page.guidance.clone()))
 }
 
@@ -141,7 +144,21 @@ mod tests {
             json!({"offset":0}),
             result_json(&expected).unwrap(),
         );
+        let paid = s.catalog_scene_evidence_for(0, true);
+        assert!(paid.scenes.is_empty() && paid.guidance.contains("No Landsat AWS credential"));
+        assert!(paid.guidance.contains(carto_catalog::LANDSAT_HOST));
+        let args = json!({"offset":0,"landsat":true});
+        assert_inspect_matches(
+            &mut s,
+            "catalog.scene.get",
+            args.clone(),
+            result_json(&paid).unwrap(),
+        );
+        assert_reads_every_argument(&mut s, "catalog.scene.get", args);
         assert_eq!(rule_for(find("catalog.scene.get").unwrap()), Rule::Allow);
+        assert!(
+            matches!(s.invoke(InvokeRequest::new("catalog.acquisition.run_paid",json!({}))),Outcome::Unavailable{ref state,..} if state=="host-only")
+        );
         assert!(
             matches!(s.invoke(InvokeRequest::new("catalog.scene.preview",json!({}))),Outcome::Unavailable{ref state,..} if state=="host-only")
         );

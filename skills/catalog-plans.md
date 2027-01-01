@@ -1,6 +1,6 @@
 ---
 id: catalog-plans
-version: "28"
+version: "29"
 tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "catalog.elevation_products.query", "catalog.terrain.get", "catalog.gebco.describe", "catalog.natural_earth.get", "catalog.place.query", "catalog.census.describe", "catalog.directory.query", "catalog.acs.describe", "catalog.source.list", "catalog.scene.get", "catalog.refresh_review.get", "catalog.legend.get", "catalog.osm.get", "terrain.layer.get"]
 ---
 # Catalog plans
@@ -11,6 +11,10 @@ Roads or relief alone cannot prove either. Users Add.
 Sentinel-2: catalog_scene_get offline with confirmed area and dates.
 Give IDs, dates, missing masks and gaps. Rank measured local clear % only.
 Users run Find Scenes and Check Mask.
+
+Landsat: catalog_scene_get with landsat true. Match footprint, season and
+year. Give scene IDs, dates, S3 host, account and AWS Requester Pays fees.
+Users approve each Add. No keys, previews, mirror switches or charges.
 
 Forest change: catalog_legend_get with compare_with. Report editions and classes.
 WorldCover methods differ. Require crosswalk and comparable quality before change.
@@ -58,11 +62,11 @@ catalog_proposal_get. No statistics fetch or join.
 Keep editable requests verbatim. Give feature IDs, service_use and gaps.
 Only Add verifies all pages. WMS and WMTS are display only.
 
-Use catalog_library_query (user/project, keywords) for saved IDs and dates.
-For one host_selection_get layer_id call catalog_source_describe with
-selected_rights_only true. Report edition, rights and actions or unknown.
-Conditional print requires visible exact credit. Renew in Connections.
-Never ask for secrets, accept fees, record terms or reuse consent.
+catalog_library_query (user/project, keywords) for IDs and dates.
+catalog_source_describe one host_selection_get layer_id, selected_rights_only
+true. Give edition, rights and actions or unknown. Conditional print needs
+exact visible credit. Renew in Connections. No secrets, fees, accepting
+terms or consent reuse.
 
 Depths: catalog_gebco_describe, no args, one layer. Report edition,
 variant, matching codes, classes, counts and warnings or unknown. Only 10–17
@@ -81,9 +85,9 @@ zoom only as requested. Else show defaults and ask. Honor bare_earth and
 require_known_datum. Give surface, spacing, datum, zoom, uncertain bytes
 and gaps. Never substitute surface for ground.
 
-For "Get trails and huts for this valley" call catalog_proposal_get once
-with exact text and map_extent. Same for “here” or “this map”. Use current_view
-with host view_extent only on request. Corridors and polygons need one feature
+“Get trails and huts for this valley”: catalog_proposal_get once with
+exact text and map_extent. Same for here/this map. Use current_view with
+host view_extent only on request. Corridors and polygons need one feature
 from host_selection_get. Never invent bounds.
 
 Outlines: selected_polygon, one district, exact text. Give release, id,
@@ -101,13 +105,13 @@ coverage and terms. Keep external links, basin level and Pfafstetter text.
 Small streams may be missing. Outlets start at 10 ha. No navigation or
 cross-release joins. Clarify overlapping regions.
 
-Plan up to three datasets offline for one area. Show IDs, licences, blockers,
-unknown estimates, unmatched, uncovered and not_searched. The host shows
-Open in Catalog and ends the turn. Nothing downloaded. Users start Add.
-Never call catalog_acquisition_run. Inspect via catalog_dataset_describe.
-Use catalog_dataset_query with {"text":"1m DEM","filters":{"role":"elevation"},"limit":3}.
-Keep filters and pass next_cursor as cursor. Check availability even for IDs.
-Compare two or three IDs for the area via catalog_comparison_get.
+Plan ≤3 datasets offline for one area. Give IDs, licences, blockers,
+unknown estimates, unmatched, uncovered and not_searched. Open in Catalog
+ends the turn. Users start Add. Never call catalog_acquisition_run.
+Inspect via catalog_dataset_describe. Use catalog_dataset_query with
+{"text":"1m DEM","filters":{"role":"elevation"},"limit":3}. Keep filters
+and use next_cursor as cursor. Check availability even for IDs.
+Compare 2–3 IDs and area via catalog_comparison_get.
 
 switch_phase reason "read skill catalog-plans".
 catalog_registry_get ID: version, metadata/sample/export dates or unknown.

@@ -6131,7 +6131,7 @@
       "provider_name": "Earth Search by Element 84 (earth-search.aws.element84.com)",
       "product": "landsat-c2-l2-4f81f7d4",
       "title": "Landsat Collection 2 Level-2",
-      "summary": "Global Landsat 4–9 surface reflectance in Earth Search's STAC API. Listed for discovery only: its band files are requester-pays objects on s3://usgs-landsat, which this build does not read.",
+      "summary": "Landsat 8 and 9 surface reflectance. Find Scenes reads public Earth Search metadata. Adding imagery bills your AWS account for S3 requests and data transfer.",
       "geometry": {
         "raster": {
           "bands": 4
@@ -6142,17 +6142,17 @@
         "id": "unpinned",
         "date": null,
         "pinned": false,
-        "verified_on": "2026-10-22",
-        "note": "a live STAC API has no release: the collection's recipe was verified against its collection JSON on 2026-10-22; each composite records the items and assets it read"
+        "verified_on": "2026-12-29",
+        "note": "Live STAC API. The Landsat 9 RGB and QA_PIXEL distribution was checked against USGS LandsatLook on 2026-12-29. Each composite records its scene and processing edition."
       },
       "licence": {
-        "status": "varies",
-        "name": null,
-        "url": null,
-        "attribution": null,
-        "checked_on": null,
+        "status": "known",
+        "name": "Public domain",
+        "url": "https://registry.opendata.aws/usgs-landsat/",
+        "attribution": "Landsat Collection 2 imagery courtesy of the U.S. Geological Survey",
+        "checked_on": "2026-12-29",
         "restrictions": [],
-        "note": "license: proprietary; licence link: Public Domain (https://www.usgs.gov/core-science-systems/hdds/data-policy)"
+        "note": "USGS requests citation. The data are unrestricted. AWS Requester Pays charges are separate."
       },
       "attribution_required": false,
       "columns": [
@@ -6177,11 +6177,15 @@
       "detail": "30 m native (recipe)",
       "source_location": "https://earth-search.aws.element84.com/v1",
       "network": {
-        "destination_host": "earth-search.aws.element84.com",
-        "sends": "HTTPS GET item searches to earth-search.aws.element84.com with the area's bounding box and date filter; its band files are requester-pays s3://usgs-landsat objects this build does not read",
+        "destination_host": "usgs-landsat.s3.us-west-2.amazonaws.com",
+        "sends": "Public scene search sends area and dates to earth-search.aws.element84.com. Add rechecks the selected item there. AWS Requester Pays charges the selected AWS account for signed HEAD and ranged GET requests and transfer of RGB and QA_PIXEL windows in us-west-2. No previews. Rates depend on the AWS account.",
         "can_reveal_area": true
       },
-      "credential": "none",
+      "credential": {
+        "api_key": {
+          "provider_profile": "landsat-aws"
+        }
+      },
       "feature_key": null,
       "keywords": [
         "stac",
@@ -6196,7 +6200,7 @@
         "earth search",
         "surface reflectance"
       ],
-      "estimate_basis": "not addable in this build: bands are requester-pays on s3://usgs-landsat; see #834",
+      "estimate_basis": "Four 30 m COG windows per scene. Compressed transfer and AWS charges depend on the selected blocks and account.",
       "pinned_assets": [],
       "feature_count": null,
       "xyz": null,
@@ -6326,13 +6330,12 @@
             null
           ],
           "processing_level": "L2SP",
-          "asset_host": "",
+          "asset_host": "usgs-landsat.s3.us-west-2.amazonaws.com",
           "recipe_id": "earth-search-landsat-c2-l2",
-          "recipe_verified_on": "2026-10-22",
+          "recipe_verified_on": "2026-12-29",
           "scenes_required": true
         }
-      },
-      "unavailable": "bands are requester-pays on s3://usgs-landsat; see #834"
+      }
     },
     {
       "id": "worldcover.map-2020-v100",
