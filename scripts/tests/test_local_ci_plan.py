@@ -106,8 +106,15 @@ class HostedCiNeeded(unittest.TestCase):
                 self.assertIn("contains(github.event.pull_request.labels.*.name, 'approved')", jobs["guard"]["if"])
                 self.assertIn("github.event.label.name == 'approved'", jobs["guard"]["if"])
                 self.assertIn("github.event.action != 'closed'", jobs["guard"]["if"])
-                self.assertEqual(jobs["engine"]["if"], "needs.guard.outputs.deferred != 'yes'")
-                self.assertEqual(jobs["app"]["if"], "needs.guard.outputs.deferred != 'yes' && needs.guard.outputs.app == 'yes'")
+                mac = "needs.guard.outputs.deferred != 'yes' && needs.guard.outputs.ios_only != 'yes'"
+                self.assertEqual(jobs["engine"]["if"], mac)
+                self.assertEqual(jobs["app"]["if"], mac + " && needs.guard.outputs.app == 'yes'")
+                guard = jobs["guard"]
+                self.assertEqual(guard["outputs"]["ios_only"], "${{ steps.changes.outputs.ios_only }}")
+                steps = {s.get("name"): s for s in guard["steps"]}
+                self.assertIn("steps.changes.outputs.ios_only == 'yes'", steps["iOS-only changes"]["if"])
+                self.assertIn("steps.changes.outputs.ios_only != 'yes'", steps["Check Mac queue"]["if"])
+                self.assertIn("ios-only --null", steps["Changed paths"]["run"])
                 group = workflow["concurrency"]["group"]
                 self.assertIn("format('ci-refs/pull/{0}/merge', github.event.number)", group)
                 self.assertIn("!github.event.pull_request.merged", group)
@@ -119,6 +126,55 @@ class HostedCiNeeded(unittest.TestCase):
                 self.assertEqual(set(triggers["pull_request"]["types"]), {"opened", "reopened", "synchronize"})
                 self.assertTrue(all(job["runs-on"] == "ubuntu-latest" and "needs" not in job
                                     for job in jobs.values()))
+
+
+class IosOnly(unittest.TestCase):
+    def test_local_train_keeps_guard_and_skips_only_the_applicable_mac_jobs(self):
+        scripts = Path(__file__).parents[1].resolve()
+        source = (scripts / "local-ci.sh").read_text()
+        decide = source.split("# Which jobs to run.", 1)[1].split("export RUNNER_TEMP", 1)[0]
+        select = source.split("run_jobs=()", 1)[1].split("mode_args=(job-mode)", 1)[0]
+        body = ('set -euo pipefail\nbase=$(git rev-list --max-parents=0 HEAD)\nmerge=HEAD\n' + decide
+                + '\njobs="guard engine app"\nrun_jobs=()\n' + select + '\necho "${run_jobs[*]}"')
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            def git(*args):
+                subprocess.run(["git", *args], cwd=root, check=True)
+            git("init", "-q", "-b", "main")
+            git("-c", "user.name=CI", "-c", "user.email=ci@example.invalid", "commit", "--allow-empty", "-qm", "base")
+            for path, expected in [("app/iOS/x.swift", "guard"), ("docs/x.md", "guard"),
+                                   ("engine/x.rs", "guard engine"), ("app/x.swift", "guard engine app")]:
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).touch()
+                git("add", path)
+                env = {**os.environ, "CARTO_LOCAL_CI_FULL": "", "CARTO_LOCAL_CI_NEXTEST": "0",
+                       "PLAN_TOOL": str(scripts / "local_ci_plan.py")}
+                git("-c", "user.name=CI", "-c", "user.email=ci@example.invalid", "commit", "-qm", path)
+                result = subprocess.check_output(["bash", "-c", body], cwd=root, env=env, text=True)
+                self.assertEqual(result.strip(), expected, path)
+
+    def test_only_ios_roots_with_optional_ignored_paths(self):
+        paths = ["app/iOS/App.swift", "scripts/ios/build.sh", "README.md", "docs/ios-status.md",
+                 ".github/workflows/website.yml", "changelog.d/1.md", ""]
+        self.assertTrue(plan.ci_needed(paths))
+        self.assertTrue(plan.ios_only(paths))
+        self.assertFalse(plan.app_job_needed(paths))
+        self.assertFalse(plan.ios_only(["docs/only.md", ""]))
+        for other in ["app/iOS2/Sources", "scripts/ios-check", "engine/y.rs", "design/ios-v1/README.md",
+                      "schemas/capabilities.ipad.json", "app/Packages/PublishedMapKit/source.swift",
+                      *plan.DOC_INPUTS]:
+            self.assertFalse(plan.ios_only(paths + [other]), other)
+        self.assertTrue(plan.app_job_needed(paths + ["app/Sources/App.swift"]))
+        self.assertFalse(plan.app_job_needed(paths + ["engine/y.rs"]))
+
+    def test_cli_accepts_newline_and_nul_separated_inventories(self):
+        command = ["python3", str(Path(__file__).parents[1] / "local_ci_plan.py")]
+        paths = b"app/iOS/x.swift\nchangelog.d/1.md\n"
+        self.assertEqual(subprocess.check_output([*command, "ios-only"], input=paths), b"yes\n")
+        self.assertEqual(subprocess.check_output([*command, "app-needed"], input=paths), b"no\n")
+        self.assertEqual(subprocess.check_output([*command, "ios-only"], input=paths+b"engine/y.rs\n"), b"no\n")
+        self.assertEqual(subprocess.check_output([*command, "ios-only", "--null"],
+                         input=b"scripts/ios/a\nfile\0docs/d.md\0"), b"yes\n")
 
 
 class AppJobNeeded(unittest.TestCase):
