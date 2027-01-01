@@ -18,6 +18,20 @@ struct AgentProposalTests {
         document.importFile(at: source); manager.endUndoGrouping()
         return (document, try #require(document.engine.listLayers().first).id, directory)
     }
+
+    private func studioCanvas(_ document: MapDocument) throws -> (MapCanvasViewController, MapCanvasView) {
+        let defaults = try #require(UserDefaults(suiteName: "proposal-canvas-\(UUID())"))
+        let owner = MapWindowController(document: document, preferences: defaults)
+        document.addWindowController(owner)
+        let window = try #require(owner.window)
+        window.contentView?.layoutSubtreeIfNeeded()
+        let controller = try #require(owner.canvas)
+        let canvas = try #require(controller.view as? MapCanvasView)
+        try #require(canvas.window === window)
+        #expect(!window.isVisible)
+        return (controller, canvas)
+    }
+
     private func stageCompletion(_ document: MapDocument, layer: String, id: String, opacity: Double = 0.5) throws -> AgentToolCompletion {
         let revision = document.engine.revision()
         let arguments: JSONValue = .object(["operation_id": .string(id), "title": .string("Emphasize trail"),
@@ -316,12 +330,39 @@ struct AgentProposalTests {
         document.proposalModel.invalidate()
     }
 
+    @Test func detachedCanvasCannotRouteToolsZoomOrProposalEscape() async throws {
+        let (document, layer, directory) = try fixture()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let (controller, canvas) = try studioCanvas(document)
+        let zoom = NSMenuItem(title: "Zoom In", action: #selector(MapCanvasViewController.zoomIn(_:)), keyEquivalent: "+")
+        let other = NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        try #require(canvas.window?.makeFirstResponder(canvas) == true)
+        #expect(controller.validateMenuItem(zoom))
+        #expect(controller.validateMenuItem(other))
+        let revision = document.engine.revision(), extent = controller.extent
+        canvas.removeFromSuperview()
+        try #require(canvas.window == nil)
+        #expect(!controller.validateMenuItem(zoom))
+        #expect(canvas.permitsInput?() == false)
+        canvas.onToggleLabels?()
+        #expect(!controller.labelsMode)
+        canvas.onPan?(30, 10)
+        #expect(!controller.hasActiveCanvasGesture && controller.extent == extent)
+        document.undoManager?.beginUndoGrouping()
+        controller.zoomIn(nil)
+        document.undoManager?.endUndoGrouping()
+        #expect(document.engine.revision() == revision && controller.extent == extent)
+
+        try await stage(document, layer: layer, id: "detached-canvas")
+        #expect(canvas.onProposalEscape?() == false)
+        #expect(document.proposalModel.isCardVisible)
+        await document.proposalModel.discard()
+    }
+
     @Test func comparisonRetiresAnInflightGestureAndRestoresNormalCanvasCallbacks() async throws {
         let (document, layer, directory) = try fixture()
         defer { document.close(); try? FileManager.default.removeItem(at: directory) }
-        let controller = MapCanvasViewController(document: document)
-        controller.loadViewIfNeeded()
-        let canvas = try #require(controller.view as? MapCanvasView)
+        let (controller, canvas) = try studioCanvas(document)
         let base = document.engine.viewExtent()
         canvas.onPan?(30, 10)
         #expect(controller.extent != base)
@@ -637,9 +678,7 @@ extension AgentProposalTests {
         let model = document.proposalModel
         await model.apply()
         #expect(!model.hasProposal && model.hasAppliedCard && !model.hasComparison)
-        let controller = MapCanvasViewController(document: document)
-        controller.loadViewIfNeeded()
-        let canvas = try #require(controller.view as? MapCanvasView)
+        let (_, canvas) = try studioCanvas(document)
         let applied = try document.engine.projectJson()
         #expect(canvas.onProposalEscape?() == true)
         #expect(!model.isCardVisible && model.hasAppliedCard)
@@ -685,9 +724,7 @@ extension AgentProposalTests {
         chat.consume(.init(runID: run, documentID: chat.documentID, revision: 0, value: .approval(AgentToolCompletion(
             key: .init(runID: run, index: 1), operationID: "layer.opacity.set", arguments: .object([:]), expectedRevision: nil,
             outcome: .needsApproval(approvalID: "a1", effect: "reversible_edit", scope: "layer.opacity.set")))))
-        let controller = MapCanvasViewController(document: document)
-        controller.loadViewIfNeeded()
-        let canvas = try #require(controller.view as? MapCanvasView)
+        let (_, canvas) = try studioCanvas(document)
         #expect(canvas.subviews.contains { $0 is AgentPermissionHostingView })
         let model = document.proposalModel
         let before = try document.engine.projectJson()
@@ -717,15 +754,12 @@ extension AgentProposalTests {
         chat.consume(.init(runID: run, documentID: chat.documentID, revision: 0, value: .approval(AgentToolCompletion(
             key: .init(runID: run, index: 1), operationID: "layer.opacity.set", arguments: .object([:]), expectedRevision: nil,
             outcome: .needsApproval(approvalID: "a1", effect: "reversible_edit", scope: "layer.opacity.set")))))
-        let controller = MapCanvasViewController(document: document)
-        controller.loadViewIfNeeded()
-        let canvas = try #require(controller.view as? MapCanvasView)
+        let (_, canvas) = try studioCanvas(document)
+        let surface = try #require(canvas.superview)
         #expect(!canvas.isFlipped)
         let overlay = try #require(canvas.subviews.first { $0 is AgentPermissionHostingView } as? AgentPermissionHostingView)
         #expect(overlay.isFlipped)
-        // The hostless bundle runs no SwiftUI layout pass, so the card's frame
-        // is set as its preference reports it: 120 × 60 at the top right with
-        // 12 pt padding, in the overlay's own top-left-origin space.
+        // Supply the card's geometry in the overlay's top-left-origin space.
         let card = CGRect(x: overlay.bounds.width - 132, y: 12, width: 120, height: 60)
         chat.permissionCardBounds = card
         // The card sits at the top right: in the canvas's unflipped space, the
@@ -735,12 +769,13 @@ extension AgentProposalTests {
         #expect(overlay.takesClick(at: onCard), "a click on the card reaches it")
         let mirrored = NSPoint(x: onCard.x, y: canvas.bounds.height - onCard.y)
         #expect(!overlay.takesClick(at: mirrored))
-        #expect(canvas.hitTest(mirrored) === canvas, "the mirrored spot reaches the map")
-        #expect(canvas.hitTest(NSPoint(x: canvas.bounds.midX, y: canvas.bounds.midY)) === canvas)
+        #expect(canvas.hitTest(surface.convert(mirrored, from: canvas)) === canvas, "the mirrored spot reaches the map")
+        let middle = NSPoint(x: canvas.bounds.midX, y: canvas.bounds.midY)
+        #expect(canvas.hitTest(surface.convert(middle, from: canvas)) === canvas)
         // Hidden, the card takes no clicks at all.
         chat.hidePermissionQuestion()
         #expect(!overlay.takesClick(at: onCard))
-        #expect(canvas.hitTest(onCard) === canvas)
+        #expect(canvas.hitTest(surface.convert(onCard, from: canvas)) === canvas)
     }
     @Test func affectedEditShowsOutOfDateAndMissingHumanContextCannotReprepare() async throws {
         let (document, layer, directory) = try fixture()
@@ -752,9 +787,7 @@ extension AgentProposalTests {
         let model = document.proposalModel
         model.refreshStatus(); try await settle(model)
         #expect(model.isOutOfDate && model.hasProposal && !model.hasComparison && !model.canApply)
-        let controller = MapCanvasViewController(document: document)
-        controller.loadViewIfNeeded()
-        let canvas = try #require(controller.view as? MapCanvasView)
+        let (_, canvas) = try studioCanvas(document)
         let before = try document.engine.projectJson()
         #expect(canvas.onProposalEscape?() == true)
         #expect(!model.isCardVisible && model.hasProposal)
