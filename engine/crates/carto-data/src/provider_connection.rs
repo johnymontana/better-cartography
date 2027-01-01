@@ -40,6 +40,8 @@ pub struct ParquetRowGroup {
     pub offset: u64,
     /// From `offset` to the end of its last column chunk, as declared.
     pub bytes: u64,
+    /// Original byte interval of each leaf, in footer schema order.
+    pub chunks: Vec<std::ops::Range<u64>>,
     /// `None` when any of the four `bbox.*` leaves lacks statistics.
     pub bbox: Option<RowGroupBbox>,
 }
@@ -190,9 +192,10 @@ impl ProviderConnection {
                 .filter(|p| !p.contains(['*', '?', '[', ']', '\\']))
                 .ok_or_else(|| DataError::Other("unsupported staging path".into()))?;
             conn.execute_batch(&format!(
-                "SET allowed_directories = [{}]; SET enable_external_access = false; \
+                "SET temp_directory = {}; SET allowed_directories = [{}]; SET enable_external_access = false; \
                  SET enable_external_file_cache = false; SET max_temp_directory_size = '0B'; \
                  SET memory_limit = '512MB'; SET threads = 2;",
+                quote_literal(&format!("{directory}/spill")),
                 quote_literal(&format!("{directory}/"))
             ))?;
         } else if let Some(resources) = &resources {
@@ -314,12 +317,25 @@ impl ProviderConnection {
                     rows: non_negative(&file, num_rows)?,
                     offset: start,
                     bytes: 0,
+                    chunks: Vec::new(),
                     bbox: None,
                 });
                 extremes.push([None; 4]);
             }
             let current = row_groups.last_mut().expect("pushed above");
-            let end = (current.offset + current.bytes).max(start + size);
+            let end = start
+                .checked_add(size)
+                .ok_or_else(|| DataError::Other("invalid column chunk end".into()))?;
+            let field = current.chunks.len();
+            if current.chunks.last().is_some_and(|prev| start < prev.end)
+                || columns.get(field) != Some(&path)
+            {
+                return Err(DataError::Other(
+                    "overlapping chunks or changing Parquet schema".into(),
+                ));
+            }
+            current.chunks.push(start..end);
+            let end = (current.offset + current.bytes).max(end);
             current.offset = current.offset.min(start);
             current.bytes = end - current.offset;
             let slot = match path.as_str() {
@@ -341,6 +357,9 @@ impl ProviderConnection {
             }
         }
         for (group, [xmin, xmax, ymin, ymax]) in row_groups.iter_mut().zip(extremes) {
+            if group.chunks.len() != columns.len() {
+                return Err(DataError::Other("incomplete row group".into()));
+            }
             if let (Some(xmin_min), Some(xmax_max), Some(ymin_min), Some(ymax_max)) =
                 (xmin, xmax, ymin, ymax)
             {
@@ -385,6 +404,60 @@ impl ProviderConnection {
         })
     }
 
+    /// Permit spill only inside this import's private directory. Never
+    /// inherit DuckDB's process-relative default temporary directory.
+    pub fn allow_spill(&self, bytes: u64) -> Result<(), DataError> {
+        if self.staging.is_none() || bytes > 128 * 1024 * 1024 {
+            return Err(DataError::Other("invalid private spill allowance".into()));
+        }
+        self.conn
+            .execute_batch(&format!("SET max_temp_directory_size = '{bytes}B';"))?;
+        Ok(())
+    }
+
+    /// Split a dense scan into separately materialized batches. The
+    /// original row number is used before filtering, not as a feature id.
+    pub fn copy_partition_into(
+        &self,
+        path: &Path,
+        select: &str,
+        predicate: &str,
+        table: &str,
+        rows: std::ops::Range<u64>,
+    ) -> Result<u64, DataError> {
+        self.append(path, select, predicate, table, Some(rows))
+    }
+
+    /// Remove only identical seam copies. Different rows sharing one id
+    /// cannot safely be resolved by taking whichever part arrived first.
+    pub fn deduplicate_seams(&self, table: &str) -> Result<u64, DataError> {
+        self.check()?;
+        let t = quote_ident(table);
+        let duplicates: bool = self.conn.query_row(
+            &format!(
+                "SELECT EXISTS (SELECT 1 FROM {t} GROUP BY id HAVING id IS NULL OR count(*) > 1)"
+            ),
+            [],
+            |row| row.get(0),
+        )?;
+        if duplicates {
+            // Parallel DISTINCT has no stable output order. Refresh binds row
+            // order to the review, so identical seam copies must collapse to
+            // the same sequence on the next read of the same parts.
+            self.conn.execute_batch(&format!(
+                "CREATE OR REPLACE TABLE {t} AS SELECT DISTINCT * FROM {t} ORDER BY id"
+            ))?;
+            let conflict: bool = self.conn.query_row(
+                &format!("SELECT EXISTS (SELECT 1 FROM {t} GROUP BY id HAVING id IS NULL OR count(*) > 1)"),
+                [], |row| row.get(0),
+            )?;
+            if conflict {
+                return Err(DataError::Other("missing or conflicting feature id".into()));
+            }
+        }
+        Ok(self.row_count(table)?.unwrap_or_default())
+    }
+
     /// Append the rows of `path` that satisfy `predicate`, projected by
     /// `select`, to `table` (made by the first call); the rows added.
     /// `select` and `predicate` are engine constants and
@@ -398,10 +471,31 @@ impl ProviderConnection {
         predicate: &str,
         table: &str,
     ) -> Result<u64, DataError> {
+        self.append(path, select, predicate, table, None)
+    }
+
+    fn append(
+        &self,
+        path: &Path,
+        select: &str,
+        predicate: &str,
+        table: &str,
+        rows: Option<std::ops::Range<u64>>,
+    ) -> Result<u64, DataError> {
         let u = quote_literal(&self.local_path(path, false)?);
         let t = quote_ident(table);
+        let (options, filter) = match rows {
+            None => ("", String::new()),
+            Some(r) => (
+                ", file_row_number = true",
+                format!(
+                    " AND file_row_number >= {} AND file_row_number < {}",
+                    r.start, r.end
+                ),
+            ),
+        };
         let source = format!(
-            "SELECT {select} FROM read_parquet({u}, can_have_nan = false) WHERE {predicate}"
+            "SELECT {select} FROM read_parquet({u}, can_have_nan = false{options}) WHERE {predicate}{filter}"
         );
         let before = self.row_count(table)?;
         let sql = if before.is_some() {
@@ -510,6 +604,32 @@ mod tests {
     /// ([`for_test`]: a failure with `CARTO_REQUIRE_HTTPFS=1`).
     fn open() -> Option<ProviderConnection> {
         for_test("provider_connection", Arc::new(AtomicBool::new(false)))
+    }
+
+    #[test]
+    fn seam_deduplication_stabilizes_refresh_order_and_rejects_conflicting_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let provider =
+            ProviderConnection::open(Arc::new(AtomicBool::new(false)), dir.path()).unwrap();
+        provider
+            .conn
+            .execute_batch(
+                "CREATE TABLE parts AS SELECT i % 4096 AS id, 'road' AS kind FROM range(4097) t(i)",
+            )
+            .unwrap();
+        assert_eq!(provider.deduplicate_seams("parts").unwrap(), 4096);
+        let displaced: i64 = provider
+            .conn
+            .query_row("SELECT count(*) FROM parts WHERE rowid <> id", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(displaced, 0);
+        provider
+            .conn
+            .execute_batch("INSERT INTO parts VALUES (1, 'trail')")
+            .unwrap();
+        assert!(provider.deduplicate_seams("parts").is_err());
     }
 
     #[test]

@@ -23,32 +23,49 @@
 //!   nothing: plans are inspections. One Undo step per add is #336's
 //!   contract, and [`Stage::as_str`] names are what its job reports.
 
+pub mod acs;
 mod area;
+pub mod boundary;
 mod catalog;
+pub mod census;
 mod compare;
 mod connection;
 mod copernicus;
 mod descriptor;
+pub mod directory;
+pub mod firms;
 pub mod gebco;
+pub mod hydrosheds;
+pub mod land_cover;
 pub mod lookout;
+pub mod naip;
 pub mod natural_earth;
 mod ogc_imagery;
+pub mod opentopography;
+pub mod osm;
+pub mod outdoors;
 mod overture;
+pub mod places;
 mod plan;
 mod proposal;
 mod provider;
 mod recipe;
+pub mod regional;
 pub mod registry;
+pub mod replay;
 mod rights;
 pub use rights::{EditionRights, PublicationReview, UseDecision};
+mod s1m;
 mod search;
 mod service;
 mod snapshot;
 mod stac;
+pub mod swiss;
 mod terrain_options;
 mod transfer;
 mod usgs;
 mod usgs_project;
+pub mod water;
 mod xyz;
 
 use schemars::JsonSchema;
@@ -86,8 +103,9 @@ pub use natural_earth::{
 };
 pub use overture::{
     BUNDLED_OVERTURE_PARTS, OVERTURE_HTTPS_BASE, OVERTURE_PROVIDER_ID, OVERTURE_RELEASE,
-    OvertureReleaseReview, RETIRED_OVERTURE_RELEASE, overture_bundled_parts, overture_fixture_key,
-    overture_fixture_parts, overture_part_url, overture_rebased,
+    OvertureOptions, OvertureReleaseReview, OvertureSubset, RETIRED_OVERTURE_RELEASE,
+    overture_bundled_parts, overture_fixture_key, overture_fixture_parts, overture_part_url,
+    overture_rebased,
 };
 pub use plan::{
     AcquisitionPlan, AreaOutline, AreaRule, Blocker, CredentialRef, DOWNLOAD_CHUNK_BYTES, Estimate,
@@ -99,13 +117,13 @@ pub use search::{CoverageMatch, ListingStatus, SearchError, SearchFilters, Searc
 pub use proposal::{
     CatalogProposal, PROPOSAL_MAX_CANDIDATES, PROPOSAL_MAX_TEXT, PROPOSAL_MAX_WORDS,
     PROPOSAL_STOP_WORDS, ProposalCandidate, ProposalRequest, choose_candidates, proposal_id,
-    proposal_words, uncovered_words, unmatched_words, unsearched_words,
+    proposal_words, uncovered_words, unmatched_words, unsearched_words, wants_editable_features,
 };
 pub use provider::{BundledProvider, NO_AREA, Provider};
 pub use recipe::{
     BUNDLED_RECIPES, BasemapRecipe, FIXTURE_RECIPE_ID, MissingRole, RECIPE_BUNDLE_SCHEMA_VERSION,
-    RecipeBundle, RecipePlan, RecipePlanRole, RecipeRole, RecipeSummary, TETONS_RECIPE_ID,
-    fixture_recipe, recipe_plan_id,
+    RecipeBundle, RecipeChoice, RecipePlan, RecipePlanRole, RecipeRole, RecipeSummary,
+    ReusableLayer, TETONS_RECIPE_ID, fixture_recipe, recipe_plan_id,
 };
 pub use snapshot::{
     AssetItem, CUT_TO_AREA, Completeness, KEPT_INTERSECTING_AREA, PinnedCopy, ResolvedAsset,
@@ -115,6 +133,7 @@ pub use terrain_options::*;
 pub use transfer::*;
 pub use xyz::*;
 // USGS 3DEP through The National Map (#354).
+pub use s1m::*;
 pub use usgs::*;
 pub use usgs_project::*;
 // WFS 2.0.0 and OGC API Features service descriptors (#349).
@@ -176,9 +195,20 @@ struct CatalogSchemas {
     transfer_status: TransferStatus,
     gebco_evidence: gebco::GebcoEvidence,
     snapshot: SourceSnapshot,
+    firms_report: firms::FirmsReport,
     lookout_inventory: lookout::LookoutInventory,
+    osm_request: osm::OsmRequest,
+    osm_review: osm::OsmReview,
+    acs_request: acs::AcsRequest,
+    acs_status: acs::AcsStatus,
+    census_request: census::CensusRequest,
+    census_review: census::CensusReview,
     search_request: SearchRequest,
     search_page: SearchPage,
+    place_extract: places::PlaceExtract,
+    place_query: places::PlaceQuery,
+    place_page: places::PlacePage,
+    place_candidates: places::PlaceCandidates,
     estimates: Estimates,
     stage: Stage,
     blocker: Blocker,
@@ -190,11 +220,22 @@ struct CatalogSchemas {
     recipe: BasemapRecipe,
     recipe_summary: RecipeSummary,
     recipe_plan: RecipePlan,
+    arcgis_item_request: ArcgisItemRequest,
+    arcgis_access: ArcgisAccess,
+    outdoor_comparison: outdoors::OutdoorComparison,
     service_description: ServiceDescription,
     service_inspection: ServiceInspection,
+    directory_query: directory::DirectoryQuery,
+    directory_page: directory::DirectoryPage,
+    regional_source: regional::RegionalSource,
     stac_collection: StacCollection,
     service_options: ServiceOptions,
     scene_search: SceneSearch,
+    cover_review: land_cover::CoverReview,
+    scene_evidence_page: SceneEvidencePage,
+    naip_survey: naip::NaipSurvey,
+    scene_read_request: SceneReadRequest,
+    scene_read_result: SceneReadResult,
     scene_search_request: SceneSearchRequest,
     imagery_delivered: ImageryDelivered,
     elevation_product_search: ElevationProductSearch,

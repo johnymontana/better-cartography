@@ -134,7 +134,12 @@ struct AgentChatPanel: View {
                 VStack(alignment: .leading) {
                     Text("Interrupted runs do not restart automatically. Inspect History and the map before resuming.").font(.caption)
                     ForEach(model.recoveryRuns, id: \.id) { run in
-                        Button("Resume “\(run.goal ?? "Interrupted run")”") { model.resume(run) }.disabled(!model.canResume)
+                        if let goal = AgentChatModel.recoveryGoal(for: run) {
+                            Button("Resume “\(goal)”") { model.resume(run) }.disabled(!model.canResume)
+                        } else {
+                            Text("This FIRMS request used a private link. Start a new request in Catalog.")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
@@ -167,6 +172,9 @@ struct AgentChatPanel: View {
             }
             .padding(.horizontal, 9).padding(.vertical, 5)
             .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 7))
+            if model.containsPrivateFeedKey {
+                Text(CatalogFirmsReport.keyHint).font(.caption).foregroundStyle(.orange)
+            }
             HStack {
                 if model.question?.pageDestination == nil {
                     Button(model.question == nil ? "Ask…" : "Answer…") {
