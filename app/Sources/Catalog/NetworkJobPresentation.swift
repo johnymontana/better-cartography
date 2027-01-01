@@ -24,6 +24,11 @@ struct NetworkJobPresentation: Equatable {
         case savedLayers = "Saved layers"
     }
     let source: Source
+    var bundled: Bool { source == .bundled }
+
+    init?(record: JobRecord, stages: [String], bundled: Bool, stopSent: Bool = false) {
+        self.init(record: record, stages: stages, source: bundled ? .bundled : .network, stopSent: stopSent)
+    }
     var sourceLabel: String { source.rawValue }
 
     /// A finished job shows the outcome instead of an active checklist.
