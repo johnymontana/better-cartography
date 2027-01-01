@@ -322,34 +322,79 @@ where the reason is `no_crs`, `no_operation`, `operation_area` or `author_disabl
 | Rule | Statement |
 | --- | --- |
 | One operation | Nodes, check points and the reported accuracy come from the single operation pinned by `projection::resolve_in_area` and opened with `Projection::open` (`engine/crates/carto-data/src/terrain/projection.rs`). `window::transform_points` is not used, because it lets GDAL pick its own operation. The pipeline string, PROJ version, `proj.db` hash and grid list are written into `operation` |
-| Domain | Outside a projection's valid area PROJ returns plausible wrong coordinates. A node is valid only if it round-trips within tolerance. A cell is valid only if its four nodes are valid and its centre check passes. Invalid nodes are NaN. A fix in an invalid cell shows no dot, with the reason. `lon_wrap` declares longitude wrap. Interrupted projections give invalid cells along the interruptions (*unverified*, S5) |
+| Domain | Outside a projection's valid area PROJ returns plausible wrong coordinates. A node is valid only if it round-trips within tolerance. A cell is valid only if its four nodes are valid and its centre check passes. Invalid nodes are NaN. A fix in an invalid cell shows no dot, with the reason. `lon_wrap` declares longitude wrap. Mask interrupted cells at the refinement cap (S5) |
 | Tolerance | `tolerance_m` is a quarter of a native pixel on the ground or 0.05 m, whichever is larger |
 | Refinement | The builder halves the spacing until the largest error at the check points (cell centres plus 1,024 random interior points) is within the tolerance. Where the caps stop it first, the measured error is stated and the author accepts a finding |
 | Caps | 1,025 nodes per axis and 262,144 nodes per lattice. That admits a 33 × 33 local lattice and a 361 × 181 or 721 × 361 world lattice |
 | Self-check | After encoding, the writer reads the lattice back through the reference reader and measures again. If the measured error exceeds the figure about to be written, the build fails |
 | Encodings | `f64le`, and `f32le_offset` (an f64 origin plus f32 deltas) only when its quantisation error is under 1/64 of the tolerance |
 
-Worked number, *unverified* until S5: a 33 × 33 lattice over the Tetons extent has a bilinear
-error of about 0.03 m.
+**Measured lattice errors (S5, 2027-01-01).** The [Mac probe](https://github.com/johnymontana/better-cartography/commit/87ed6a1ccf1b50d6b255a25db445e6d8c5cbd28f)
+used PROJ 9.8.1, 12 px per point, every cell centre and 1,024 seeded interior points in each
+direction. Pairs are forward / inverse. A grid size listed once applies in both directions.
+Errors are maxima in metres at samples in accepted cells, rounded up to a millimetre.
+The reference uses projected distances for
+eastings and northings and great-circle distances for geographic coordinates.
+
+| Frame | Nodes | Tolerance (m) | Error (m) | Cells above tolerance at the cap |
+| --- | --- | ---: | ---: | ---: |
+| NAD83 / UTM 12N (Tetons) | 33×33 | 1.2788 | 0.041 / 0.041 | 0 / 0 |
+| Lambert-93 | 33×33 / 65×65 | 14.6991 | 12.450 / 3.808 | 0 / 0 |
+| Equal Earth | 721×361 | 734.9537 | 304.925 / 670.952 | 0 / 7060 |
+| Robinson | 721×361 | 734.9537 | 331.440 / 720.269 | 0 / 3968 |
+| Polar stereographic | 361×181 / 721×361 | 183.7384 | 116.326 / 183.206 | 0 / 1180 |
+| Interrupted Goode homolosine | 721×361 | 734.9537 | 734.940 / 734.311 | 7294 / 2599 |
+| OSGB36 with OSTN15 | 33×33 | 7.3495 | 3.063 / 3.422 | 0 / 0 |
+| OSGB36 without grids | 33×33 | 7.3495 | 2.934 / 3.285 | 0 / 0 |
+| LV95 | 33×33 | 7.3495 | 1.928 / 1.996 | 0 / 0 |
+| NAD27 / UTM 12N without grids | 33×33 | 1.2788 | 0.060 / 0.061 | 0 / 0 |
+| Equidistant cylindrical, wrapped | 33×33 | 36.7477 | 0.239 / 0.240 | 0 / 0 |
+| Clarke 1866, ballpark tie | 33×33 | 1.2788 | 0.060 / 0.061 | 0 / 0 |
+
+An over-tolerance cell has finite, round-tripping corners and a failing centre. Counts exclude
+cells with an invalid corner or centre. In interrupted Goode homolosine, 69,930 inverse nodes
+failed the domain check, and the largest forward error before excluding bad cells exceeded
+7,000 km. Refinement alone cannot resolve a discontinuity within these caps. Mask those cells
+and report the gap. No sampled extra point in a retained cell missed tolerance. This sample
+does not establish a worst-case bound between points.
+
+Keep the quarter-pixel tolerance with the 0.05 m floor. With an origin at the midpoint of
+each output range, maximum node quantisation was below 1/64 of tolerance for every tested
+lattice. Always recheck the encoded cells, especially at interruptions. A wrapped 169° to
+191° test crossed the antimeridian continuously with inverse longitudes above 180°.
 
 **Approximate ties (RD-D10).** The resolver forbids ballpark operations and fails with "no
 non-ballpark horizontal operation covers the entire extent". When it fails, publishing retries in
 a second mode that admits a ballpark operation. If one exists, the frame is written with
 `tie: "approximate"` and no datum figure, a reader labels the dot "Approximate position", and the
 finding is `transformed` and must be accepted. If none exists, the frame is `kind: "none"` with a
-reason. S6 lists which CRSs land in each case.
+reason.
+
+**Resolver outcomes (S6).** The test UTM definition with a Clarke 1866 ellipsoid and no
+datum tie required a ballpark geographic offset. Allowing ballpark operations did not repair
+a missing OSTN15 grid or the bounded grid reader's refusal of the selected NAD27 grid.
+In a separate process with only `proj.db`, excluding missing grids from operation selection
+gave OSGB36 operation (6) at a stated 2 m and NAD27 operation (6) at 7 m, both without
+ballpark offsets. These are diagnostic comparisons. The strict resolver and grid admission
+rules remain unchanged.
 
 **Agreement with the drawn map (RD-D11).** Vector layers are reprojected for drawing by DuckDB
 spatial's own PROJ through `ST_Transform` (9.1.1 in the extension measured on a development Mac
 on 2026-12-31), not by the engine's PROJ. For each distinct source CRS among the drawn vector
 layers, the publish check transforms the check points both ways and records the largest
-difference as `drawn_data_offset_m`. Above a quarter pixel or 1 m it becomes a `transformed`
+difference as `drawn_data_offset_m`. If it exceeds a quarter pixel or 1 m, flag a `transformed`
 finding that names the layers. The lattice stays on the engine's pinned operation, because that
 is where a true position belongs in the frame CRS; following a less accurate drawing path would
-move the dot off the layers that are native to the frame CRS. S8 measures NAD27, OSGB36, LV95 and
-NAD83 UTM. Making the drawing path use the pinned operation is an engine defect outside this
-milestone: one line on
+move the dot off the layers that are native to the frame CRS. Track the drawing discrepancy on
 [#731](https://github.com/johnymontana/better-cartography/issues/731).
+
+**Drawing offsets (S8).** For each paired check point the prototype compared the pinned
+operation with DuckDB spatial (PROJ 9.1.1) from WGS 84 to the frame and back. Maximum
+differences in metres, rounded up to a millimetre, were 3.317 for OSGB36 with OSTN15,
+0.504 for NAD83 UTM and 0.002 for LV95. The separate grid-free diagnostics gave
+0.002 for OSGB36 and 0.001 for NAD27. Keep the reporting threshold at the smaller of a
+quarter pixel and 1 m. Include the offset in registration even below the threshold.
+A frame with no usable operation has no measured offset.
 
 **Several frames, or none.** Every map frame on a page has its own georeference, outline polygon
 and z order, and a frame with its own CRS (`FrameView.crs`) has its own lattices. A fix is
@@ -399,6 +444,18 @@ The id rasterizer and the label boxes are new engine code. `feature_pick::featur
 probe with no rasterizer and matches only paths, and `carto-render`'s `raster.rs` always
 anti-aliases. Parity (S7, then a merge gate): `carto publish identify` agrees with
 `feature_pick::feature_at` at the same point to within one grid cell.
+
+**Tap measurements (S7, 2027-01-01).** At 12 px per point, keep `grid_divisor` 2 and
+one cell of tolerance for direct path picks. Across the three Tetons vector layers and two
+Natural Earth layers, 1,915 of 1,920 id or empty results agreed exactly and all agreed
+within the surrounding 3 × 3 cells. Samples included 256 stratified taps per layer and
+128 taps jittered inside divisor-2 ink cells, so use the comparison as a fixture test.
+
+At a 22 pt touch radius on a 3× phone at native detail, the nearest id and the path
+picker's topmost id agreed on 1,871 of 1,920 taps. Hit presence agreed on 1,919.
+Test nearest ink separately from draw order. At the centres of 40 clipped label ink boxes,
+the box index selected all 40 intended features and paths alone selected one. These are
+prototype results. The CLI and Reader checks remain open.
 
 ## Legend and toggle groups
 
