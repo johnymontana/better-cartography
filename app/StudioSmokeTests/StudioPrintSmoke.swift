@@ -26,7 +26,8 @@ extension StudioSmokeTests {
         groups.groupsByEvent = false
         groups.beginUndoGrouping()
         let model = try XCTUnwrap(host.layoutWorkspace?.model)
-        let source = output.appending(path: "Watershed.geojson")
+        let inputs = try fixtureDirectory(in: output)
+        let source = inputs.appending(path: "Watershed.geojson")
         try #"{"type":"FeatureCollection","crs":{"type":"name","properties":{"name":"EPSG:3857"}},"features":[{"type":"Feature","properties":{"name":"North"},"geometry":{"type":"Polygon","coordinates":[[[0,0],[310,60],[420,0],[595,40],[570,355],[420,260],[290,435],[190,362],[0,420],[0,0]]]}},{"type":"Feature","properties":{"name":"South"},"geometry":{"type":"Polygon","coordinates":[[[160,532],[380,440],[445,540],[595,425],[570,685],[290,735],[0,674],[0,460],[160,532]]]}}]}"#
             .write(to: source, atomically: true, encoding: .utf8)
         XCTAssertTrue(doc.performEngineEdit("Import", changesSchema: true) { engine in
@@ -37,7 +38,7 @@ extension StudioSmokeTests {
             return true
         })
         do {
-            let channel = output.appending(path: "Channel.geojson")
+            let channel = inputs.appending(path: "Channel.geojson")
             try #"{"type":"FeatureCollection","crs":{"type":"name","properties":{"name":"EPSG:3857"}},"features":[{"type":"Feature","properties":{"name":"Marsh Creek"},"geometry":{"type":"LineString","coordinates":[[18,410],[95,396],[164,365],[220,378],[251,392],[296,386],[322,365],[355,360],[388,371],[469,364],[580,321]]}}]}"#
                 .write(to: channel, atomically: true, encoding: .utf8)
             XCTAssertTrue(doc.performEngineEdit("Add channel", changesSchema: true) { engine in

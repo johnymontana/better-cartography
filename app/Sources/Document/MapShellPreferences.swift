@@ -23,8 +23,27 @@ struct MapShellPreferences: Codable, Equatable {
         min(max(value.isFinite ? value : fallback, lower), max(lower, upper))
     }
     static func decode(_ data: Data?) -> Self {
-        guard let data, let value = try? JSONDecoder().decode(Self.self, from: data), value.version == 1 else { return Self() }
+        guard let data, let value = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
         return value.bounded(contentSize: CGSize(width: 1280, height: 800))
+    }
+}
+
+// Keep the pre-Studio v1 format, including "assistant" for the Chat tab.
+// Recover compatible fields independently. Room and task state belong to
+// the live window and must never redirect a newly opened document.
+extension MapShellPreferences {
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        guard try fields.decode(Int.self, forKey: .version) == version else {
+            throw DecodingError.dataCorruptedError(forKey: .version, in: fields,
+                                                   debugDescription: "Unsupported window preferences")
+        }
+        tab = (try? fields.decode(MapInspectorTab.self, forKey: .tab)) ?? tab
+        sidebarRequested = (try? fields.decode(Bool.self, forKey: .sidebarRequested)) ?? sidebarRequested
+        inspectorRequested = (try? fields.decode(Bool.self, forKey: .inspectorRequested)) ?? inspectorRequested
+        sidebarWidth = (try? fields.decode(Double.self, forKey: .sidebarWidth)) ?? sidebarWidth
+        inspectorWidth = (try? fields.decode(Double.self, forKey: .inspectorWidth)) ?? inspectorWidth
+        tableHeight = (try? fields.decode(Double.self, forKey: .tableHeight)) ?? tableHeight
     }
 }
 
