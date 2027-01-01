@@ -71,6 +71,26 @@ struct CatalogSearchModelTests {
         return (CatalogSearchModel(document: document, client: client, launcher: launcher), document)
     }
 
+    @Test func closingAddSourceCancelsTheTicketAndForgetsTheDraftWithoutWaitingForTheView() {
+        let (catalog, document) = model(RecordingCatalogClient())
+        defer { document.close() }
+        let revision = document.engine.revision()
+        let ticket = ServiceDescribeControl()
+        catalog.sourceCandidate = "https://example.org/ogc"
+        catalog.addingSource = true
+        let draft = catalog.sourceReview
+        draft.url = catalog.sourceCandidate
+        draft.query = "stations"
+        draft.selected = ["stations-31"]
+        draft.control = ticket
+        catalog.addingSource = false
+        #expect(ticket.isCancelled())
+        #expect(draft.control == nil)
+        #expect(draft.url.isEmpty && draft.query.isEmpty && draft.selected.isEmpty)
+        #expect(catalog.sourceCandidate.isEmpty)
+        #expect(document.engine.revision() == revision)
+    }
+
     @Test func searchSelectDescribesAndPlansOnceWithoutAnythingElse() async throws {
         let client = RecordingCatalogClient()
         let (model, document) = model(client)
@@ -254,6 +274,68 @@ struct CatalogSearchModelTests {
         #expect(document.engine.listLayers().count == layers)
     }
 
+    @Test func gebcoNumericExportNeedsBothEditionAndCurrentTerms() {
+        func evidence(_ edition: String?) -> GebcoEvidence {
+            GebcoEvidence(matched: false, edition: edition, variant: nil, cells: 0,
+                          missingElevations: 0, sourceTypes: [], interpretation: "", warning: "")
+        }
+        let grid = evidence("GEBCO_2026")
+        #expect(grid.canExportNumericGrid(redistribution: .conditional))
+        #expect(grid.canExportNumericGrid(redistribution: .allowed))
+        #expect(!grid.canExportNumericGrid(redistribution: .blocked))
+        #expect(!grid.canExportNumericGrid(redistribution: .unknown))
+        #expect(!grid.canExportNumericGrid(redistribution: nil))
+        #expect(!evidence(nil).canExportNumericGrid(redistribution: .conditional))
+    }
+
+    @Test func gebcoEditionAndSourceTypesRequireReviewedAdd() async throws {
+        let client = RecordingCatalogClient()
+        let launcher = RecordingLauncher()
+        let (model, document) = model(client, launcher: launcher)
+        defer { document.close() }
+        model.browse(.elevation)
+        await model.settle()
+        var choice = try #require(CatalogGebco(id: "gebco.2026-surface"))
+        model.select(choice.id)
+        model.chooseTypedBounds(.init(west: -1.8, south: 50.7, east: -1.2, north: 50.8))
+        await model.settle()
+        #expect(model.canAdd && model.plan?.destination.canRevealArea == true)
+        let remote = try #require(model.plan)
+        #expect(!remote.usesBundledSolent)
+        #expect(CatalogPlanForm.networkRows(remote).first?.value == remote.destination.destinationHost)
+        model.chooseArea(CatalogGebco.solent)
+        #expect(!model.canAdd)
+        #expect(model.add() == nil)
+        await model.settle()
+        #expect(model.canAdd && model.plan?.destination.canRevealArea == false)
+        let firstID = model.plan?.planId
+        choice.subIce = true
+        choice.includeTypes = true
+        model.select(choice.id)
+        await model.settle()
+        let plan = try #require(model.plan)
+        #expect(plan.datasetId == "gebco.2026-sub-ice-tid")
+        #expect(plan.planId != firstID)
+        #expect(plan.release.id == "GEBCO_2026")
+        #expect(plan.usesBundledSolent)
+        #expect(CatalogPlanForm.networkRows(plan).first?.value == "On this Mac · Solent sample")
+        #expect(CatalogPlanForm.networkNote(plan).contains("no network requests"))
+        var unknown = plan
+        unknown.estimates.requests.value = nil
+        #expect(!unknown.usesBundledSolent)
+        #expect(plan.estimates.requests.value == 0)
+        #expect(!plan.destination.canRevealArea)
+        #expect(launcher.planIds.isEmpty)
+        model.clip = false
+        await model.settle()
+        #expect(!model.canAdd && model.add() == nil)
+        #expect(launcher.planIds.isEmpty)
+        model.clip = true
+        await model.settle()
+        #expect(model.add() == "job-1")
+        #expect(launcher.planIds == [plan.planId])
+    }
+
     @Test func projectFolderSuspendsProviderActionsWithoutClearingInputs() async throws {
         let client = RecordingCatalogClient()
         let (model, document) = model(client)
@@ -348,6 +430,7 @@ struct CatalogSearchModelTests {
         await model.settle()
         #expect(Set(model.visibleHits.map(\.datasetId)) == [
             "aws.terrain-tiles", "copernicus.glo-30", "copernicus.glo-90",
+            "gebco.2026-sub-ice", "gebco.2026-sub-ice-tid", "gebco.2026-surface", "gebco.2026-surface-tid",
             // #354: USGS 3DEP through The National Map.
             "usgs.3dep-13as", "usgs.3dep-1as", "usgs.3dep-1as-tetons", "usgs.3dep-1m",
         ])

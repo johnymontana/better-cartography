@@ -114,4 +114,18 @@ mod tests {
             other => panic!("{}", other.to_json()),
         }
     }
+
+    #[test]
+    fn intake_is_host_only_and_sends_nothing_from_assistant() {
+        let server = FaultServer::start();
+        let id = "catalog.service_url.list";
+        let row = find(id).unwrap();
+        assert!(row.prerequisites.contains(&Prerequisite::Network));
+        assert!(row.prerequisites.contains(&Prerequisite::UserConsent));
+        let mut s = Session::new("Handoff");
+        let outcome = s.invoke(InvokeRequest::new(id, json!({"url":server.url("/ogc")})));
+        assert!(matches!(outcome,Outcome::Unavailable { ref state, .. } if state=="host-only"));
+        assert!(server.requests().is_empty());
+        assert!(!s.can_undo());
+    }
 }

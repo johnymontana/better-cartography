@@ -101,6 +101,9 @@ pub(crate) fn proposal_lines(p: &CatalogProposal) -> Vec<String> {
         format!("uncovered {}", list(&p.uncovered)),
         format!("not searched {}", list(&p.not_searched)),
     ];
+    if let Some(comparison) = &p.natural_earth {
+        out.push(comparison.explanation());
+    }
     if p.candidates.is_empty() {
         out.push("candidates none: no bundled dataset matches the words".into());
     }
