@@ -673,6 +673,7 @@ mod tests {
     ) -> DatasetDescriptor {
         let product = service_product_id(URL, "usa:states");
         DatasetDescriptor {
+            natural_earth: None,
             id: format!("wfs.{product}"),
             provider_id: "wfs".into(),
             provider_name: "example.org".into(),
@@ -996,4 +997,24 @@ mod tests {
                 .unwrap()
         );
     }
+}
+
+/// A provider's listing, before asking for a schema or sampling a feature.
+/// Neither field is an instruction, an address, or evidence of compatibility.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ListedCollection {
+    pub name: String,
+    pub title: Option<String>,
+}
+
+/// A single read-only Add Source response. Only inspected descriptors can
+/// be selected for registration. A partial list is never interpreted as a
+/// replacement for a previously saved source.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceInspection {
+    pub description: ServiceDescription,
+    pub uninspected: Vec<ListedCollection>,
+    pub incomplete: Vec<String>,
 }

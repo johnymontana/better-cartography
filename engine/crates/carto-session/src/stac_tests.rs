@@ -941,3 +941,81 @@ fn bundled_sentinel_2_searches_scenes_without_a_describe() {
     // The bundled Landsat stays beside it.
     assert!(s.catalog_describe("stac.landsat-c2-l2-4f81f7d4").is_ok());
 }
+
+#[test]
+fn intake_stac_discloses_relative_licence_without_following_it() {
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut collection: Value =
+        serde_json::from_slice(&doc(&server, "stac/api/collection-s2.json")).unwrap();
+    collection["links"] = serde_json::json!([
+        {"rel": "license", "href": "../terms/v1?signature=never-echo#private"},
+        {"rel": "license", "href": "//other.example/never-echo"}
+    ]);
+    server.set_resource(
+        "/stac/api/collections/s2-fixture",
+        json(serde_json::to_vec(&collection).unwrap()),
+    );
+    let report = crate::inspect_service(
+        &base,
+        Some("s2-fixture"),
+        &crate::AcquisitionLimits::default(),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    let note = report.description.datasets[0]
+        .licence
+        .note
+        .as_deref()
+        .unwrap();
+    assert!(note.contains("licence link: ../terms/v1"), "{note}");
+    let evidence = serde_json::to_string(&report).unwrap();
+    assert!(!evidence.contains("never-echo") && !evidence.contains("#private"));
+    assert!(server.requests().iter().all(|r| !r.route.contains("terms")));
+}
+
+#[test]
+fn intake_static_stac_lists_late_collections_without_following_web_or_token_links() {
+    let server = FaultServer::start();
+    let base = serve_static(&server);
+    let mut links = Vec::new();
+    for n in 1..=40 {
+        links.push(serde_json::json!({"rel":"child","href":format!("./district-{n}.json")}));
+        let record =
+            serde_json::json!({"type":"Collection","id":format!("district-{n}"),"links":[]});
+        server.set_resource(
+            &format!("/stac/static/district-{n}.json"),
+            json(serde_json::to_vec(&record).unwrap()),
+        );
+    }
+    for link in [
+        "../outside.json",
+        "./login",
+        "./offer.json?token=never-echo",
+    ] {
+        links.push(serde_json::json!({"rel":"child","href":link}));
+    }
+    let mut landing: Value =
+        serde_json::from_slice(&doc(&server, "stac/static/catalog.json")).unwrap();
+    landing["links"] = Value::Array(links);
+    server.set_resource(
+        "/stac/static/catalog.json",
+        json(serde_json::to_vec(&landing).unwrap()),
+    );
+    let report = crate::inspect_service(
+        &base,
+        None,
+        &crate::AcquisitionLimits::default(),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    assert_eq!(report.uninspected.len(), 40);
+    assert_eq!(report.uninspected[30].name, "district-31");
+    assert!(!report.incomplete.is_empty());
+    assert_eq!(server.requests().len(), 41);
+    assert!(
+        !serde_json::to_string(&report)
+            .unwrap()
+            .contains("never-echo")
+    );
+}

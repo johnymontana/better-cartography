@@ -27,6 +27,15 @@ fn encoded(result: serde_json::Result<String>) -> Result<String, EngineError> {
 
 #[uniffi::export]
 impl Engine {
+    pub fn catalog_gebco_evidence(&self, layer_id: String) -> Result<String, EngineError> {
+        let evidence = self.with(|s| s.gebco_evidence(&layer_id))?;
+        encoded(serde_json::to_string(&evidence))
+    }
+
+    pub fn catalog_export_gebco(&self, layer_id: String, path: String) -> Result<(), EngineError> {
+        self.with(|s| s.export_gebco(&layer_id, std::path::Path::new(&path)))
+    }
+
     pub fn catalog_registry_status(&self, dataset_id: String) -> Result<String, EngineError> {
         let report = self.with(|s| s.catalog_registry_status(&dataset_id))?;
         encoded(serde_json::to_string(&report))
@@ -371,6 +380,143 @@ impl Engine {
     }
 }
 
+/// Immutable inspection scoped to this document and the exact address the
+/// user approved. Swift can read a report but cannot author descriptors.
+#[derive(uniffi::Object)]
+pub struct CatalogInspection {
+    owner: String,
+    url: String,
+    report: carto_session::ServiceInspection,
+}
+
+#[uniffi::export]
+impl CatalogInspection {
+    pub fn report_json(&self) -> Result<String, EngineError> {
+        encoded(serde_json::to_string(&self.report))
+    }
+}
+
+#[uniffi::export]
+impl Engine {
+    /// No session lock during network I/O. A new address needs a fresh
+    /// review, even when it differs from the previous one only by port.
+    pub fn catalog_inspect_service(
+        &self,
+        url: String,
+        collection: Option<String>,
+        previous: Option<Arc<CatalogInspection>>,
+        control: Arc<ServiceDescribeControl>,
+    ) -> Result<Arc<CatalogInspection>, EngineError> {
+        let owner = self.document_id();
+        let stale =
+            || EngineError::Failed("Reopen Add Source and inspect this address again.".into());
+        if owner.is_empty() {
+            return Err(stale());
+        }
+        if let Some(prior) = &previous {
+            if prior.owner != owner
+                || prior.url != url
+                || !prior
+                    .report
+                    .uninspected
+                    .iter()
+                    .any(|item| Some(&item.name) == collection.as_ref())
+                || prior.report.description.datasets.len() >= 64
+            {
+                return Err(stale());
+            }
+        } else if collection.is_some() {
+            return Err(stale());
+        }
+        let mut report = carto_session::inspect_service(
+            &url,
+            collection.as_deref(),
+            &carto_session::AcquisitionLimits::default(),
+            &control.cancelled,
+        )?;
+        if control.is_cancelled() || self.document_id() != owner {
+            return Err(EngineError::from(SessionError::Cancelled));
+        }
+        if let (Some(prior), Some(name)) = (previous, collection) {
+            let old = &prior.report.description;
+            let fresh = &report.description;
+            if fresh.service_url != old.service_url
+                || fresh.kind != old.kind
+                || fresh.version != old.version
+                || fresh.retrieved_on != old.retrieved_on
+                || fresh.licence_text != old.licence_text
+                || fresh.datasets.len() + fresh.unsupported.len() != 1
+                || fresh.datasets.iter().any(|d| {
+                    d.service.as_ref().is_none_or(|s| s.collection != name)
+                        || old.datasets.iter().any(|prior| prior.id == d.id)
+                })
+                || fresh.unsupported.iter().any(|item| item.name != name)
+            {
+                return Err(stale());
+            }
+            let mut combined = prior.report.clone();
+            combined.uninspected.retain(|item| item.name != name);
+            combined
+                .description
+                .datasets
+                .extend(report.description.datasets);
+            combined
+                .description
+                .unsupported
+                .extend(report.description.unsupported);
+            for reason in report.incomplete {
+                if !combined.incomplete.contains(&reason) {
+                    combined.incomplete.push(reason);
+                }
+            }
+            report = combined;
+        }
+        Ok(Arc::new(CatalogInspection { owner, url, report }))
+    }
+
+    pub fn catalog_inspection_duplicates(
+        &self,
+        inspection: Arc<CatalogInspection>,
+    ) -> Result<Vec<String>, EngineError> {
+        self.with(|s| {
+            if s.document_id().to_string() != inspection.owner {
+                return Err(SessionError::Other(
+                    "The document changed. Inspect again.".into(),
+                ));
+            }
+            s.catalog_inspection_duplicates(&inspection.report)
+        })
+    }
+
+    /// No network. Browse registers checked descriptors in the window.
+    /// A library save additionally verifies a reviewed scope and version.
+    pub fn catalog_accept_inspection(
+        &self,
+        inspection: Arc<CatalogInspection>,
+        dataset_ids: Vec<String>,
+        scope: Option<String>,
+        version: Option<String>,
+    ) -> Result<bool, EngineError> {
+        if scope.is_some() != version.is_some() {
+            return Err(EngineError::Failed(
+                "Review the library before saving.".into(),
+            ));
+        }
+        self.with(|s| {
+            if s.document_id().to_string() != inspection.owner {
+                return Err(SessionError::Other(
+                    "The document changed. Inspect again.".into(),
+                ));
+            }
+            s.catalog_register_selection(
+                &inspection.report.description,
+                &dataset_ids,
+                scope.as_deref().zip(version.as_deref()),
+            )
+        })
+    }
+}
+
 /// Cancels one Connect a Service describe (#349) without the engine lock:
 /// the sheet's Cancel. A cancelled describe stops its request and adds
 /// nothing to the catalog.
@@ -504,10 +650,45 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
+    use super::ServiceDescribeControl;
     use carto_session::{AcquisitionPlan, CatalogSearchPage, DatasetDescriptor};
     use serde_json::json;
 
     use crate::Engine;
+
+    #[test]
+    fn catalog_gebco_ffi_and_export() {
+        let engine = Engine::new();
+        let plan=engine.catalog_plan(json!({"dataset_id":"gebco.2026-surface-tid","clip":true,"area":{"kind":"typed_bounds","bounds":carto_catalog::gebco::SOLENT.bounds()}}).to_string()).unwrap();
+        let plan: AcquisitionPlan = serde_json::from_str(&plan).unwrap();
+        assert_eq!(plan.estimates.requests.value, Some(0));
+        let layer = engine
+            .with(|s| {
+                Ok(
+                    s.run_acquisition(plan, Default::default(), Default::default())?
+                        .into_new()
+                        .unwrap()
+                        .layer
+                        .id,
+                )
+            })
+            .unwrap();
+        let expected = engine.with(|s| s.gebco_evidence(&layer)).unwrap();
+        assert!(expected.matched);
+        assert_eq!(
+            serde_json::from_str::<carto_catalog::gebco::GebcoEvidence>(
+                &engine.catalog_gebco_evidence(layer.clone()).unwrap()
+            )
+            .unwrap(),
+            expected
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("numeric.tif").to_str().unwrap().to_owned();
+        engine
+            .catalog_export_gebco(layer.clone(), out.clone())
+            .unwrap();
+        assert!(engine.catalog_export_gebco(layer, out).is_err());
+    }
 
     #[test]
     fn catalog_terrain_ffi_matches_session() {
@@ -813,6 +994,72 @@ mod tests {
         server.set_resource("/ogc/n/3", json(page_with_next(3, None)));
         let dir = tempfile::tempdir().unwrap();
         let (engine, _) = fixture(&server, dir.path());
+        let listing = engine
+            .catalog_inspect_service(base.clone(), None, None, ServiceDescribeControl::new())
+            .unwrap();
+        let report: carto_session::ServiceInspection =
+            serde_json::from_str(&listing.report_json().unwrap()).unwrap();
+        assert_eq!(report.uninspected[0].name, "places");
+        assert!(report.description.datasets.is_empty());
+        let before = server.requests().len();
+        let cancel = ServiceDescribeControl::new();
+        cancel.cancel();
+        assert!(
+            engine
+                .catalog_inspect_service(base.clone(), None, None, cancel)
+                .is_err()
+        );
+        assert!(
+            engine
+                .catalog_inspect_service(
+                    server.url("/foreign"),
+                    Some("places".into()),
+                    Some(listing.clone()),
+                    ServiceDescribeControl::new()
+                )
+                .is_err()
+        );
+        assert_eq!(before, server.requests().len());
+        let detail = engine
+            .catalog_inspect_service(
+                base.clone(),
+                Some("places".into()),
+                Some(listing),
+                ServiceDescribeControl::new(),
+            )
+            .unwrap();
+        let reviewed = &detail.report.description.datasets[0];
+        let ids = vec![reviewed.id.clone()];
+        assert!(engine.catalog_describe(ids[0].clone()).is_err());
+        assert!(
+            Engine::new()
+                .catalog_accept_inspection(detail.clone(), ids.clone(), None, None)
+                .is_err()
+        );
+        assert!(
+            engine
+                .catalog_accept_inspection(
+                    detail.clone(),
+                    vec!["overture.places".into()],
+                    None,
+                    None
+                )
+                .is_err()
+        );
+        let rev = engine.revision();
+        assert!(
+            !engine
+                .catalog_accept_inspection(detail.clone(), ids.clone(), None, None)
+                .unwrap()
+        );
+        assert_eq!(engine.revision(), rev);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(
+                &engine.catalog_describe(ids[0].clone()).unwrap()
+            )
+            .unwrap(),
+            serde_json::to_value(reviewed).unwrap()
+        );
         let reply: serde_json::Value =
             serde_json::from_str(&engine.catalog_describe_service(base.clone()).unwrap()).unwrap();
         assert_eq!(reply["kind"], "ogc_features");
