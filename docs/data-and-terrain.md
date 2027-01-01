@@ -174,6 +174,68 @@ carto catalog plan map.bcarto hydrosheds.rivers-na --area typed-bounds \
 Review `water.json` and the licence. To authorize the download and add the
 layer, run `carto catalog add map.bcarto --plan water.json`.
 
+## Suggested basemaps
+
+Open **Catalog → Suggested for This Map** and choose a preset. Scale
+describes the intended printed output. It leaves canvas zoom unchanged.
+
+| Preset | Output | Required inputs | Optional inputs |
+| --- | ---: | --- | --- |
+| World reference | 1:110,000,000 | Land, places | Lakes, rivers |
+| Regional editorial | 1:10,000,000 | Land, cities | Rivers, major roads |
+| Hiking | 1:25,000 | Roads and paths | Relief, water, places |
+| Urban context | 1:15,000 | Buildings, streets | Water, places |
+| Tetons | 1:100,000 | Relief, countries, roads and paths, buildings, places | None |
+
+For a hiking map, choose **Customize sources**. Automatic prefers an
+unlocked, visible, ungrouped offline layer with the same source, edition,
+rights, area and detail. Review a proposed move before accepting it. You
+can request a fresh download instead. Choices stay with this preset while
+the Catalog window is open. Removing an optional input keeps the other
+choices. Restore a missing required input or choose a compatible alternative
+before Add. The OpenStreetMap trail and street alternatives cover only
+Liechtenstein. A USGS one-metre survey needs project review under Elevation.
+
+**Review group** lists the layers from bottom to top. Check each destination,
+credit, licence, transfer estimate and coverage gap. An unknown amount can
+only be measured during acquisition. Hiking coverage varies, so verify paths
+before field use. **Add to Map** starts one job. By default a failure adds
+nothing. **Keep completed layers** permits a partial group on failure.
+Cancel leaves the map unchanged. Edit or reorder layers in the group or use
+Undo once to restore the original map.
+
+After Add, expand **Prepare Offline** to inspect each child. Verify a local
+Overture subset or prepare source files where supported. Save the map.
+The layer inspector retains each child’s source and credit after reopening.
+Check publishing rights separately before sharing.
+
+A Local Assistant request such as “Build a hiking basemap from saved data”
+inspects the open map offline. Review the role and plan IDs, missing inputs,
+and any additional downloads. Only you can start Add. For a status check,
+use the reviewed plan and job IDs so the assistant can verify the actual
+group and its current children.
+
+The CLI lists and previews recipes offline. To compare a plan without relief
+to one missing its required paths, run
+
+```sh
+carto catalog recipe list Trails.bcarto
+carto catalog recipe preview Trails.bcarto hiking --choices '{"relief":{"kind":"omit"}}'
+carto catalog recipe preview Trails.bcarto hiking --choices '{"paths":{"kind":"omit"}}' --json
+```
+
+After review, `carto catalog recipe add` accepts the same preset and
+`--choices` JSON. For a saved source use `{"kind":"existing","layer_id":"…"}`
+as the role value. For a new acquisition use
+`{"kind":"download","dataset_id":"overture.transportation"}`.
+
+A regional OpenStreetMap choice downloads the entire Liechtenstein file
+before clipping. Confirm that download in **Review group**. In the CLI, save
+the output of `catalog recipe preview --json` with the desired choices. Check
+the PBF size, coverage and credits, then pass that file to
+`carto catalog recipe add Trails.bcarto hiking --plan review.json`. Add uses
+the saved choices and requires a new preview if the group changed.
+
 ## Natural Earth
 
 Open **Catalog → Natural Earth → Compare scales**. Choose a theme and

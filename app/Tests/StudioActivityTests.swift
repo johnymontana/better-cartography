@@ -132,6 +132,44 @@ struct StudioActivityTests {
         #expect(receipt.catalogJob && !receipt.network && receipt.detail == "Added to the map")
     }
 
+    @Test func savedBasemapActivityRequiresEveryIncludedRoleToBeLocal() throws {
+        let map = MapDocument()
+        defer { map.close() }
+        _ = try map.engine.setCrs(crs: "EPSG:4326")
+        try map.engine.setViewExtent(extent: ViewExtent(minX: -110.85, minY: 43.65, maxX: -110.65, maxY: 43.85))
+        let json = try map.engine.catalogRecipePlan(
+            requestJson: #"{"recipe_id":"world-reference","area":{"kind":"map_extent"}}"#)
+        var plan = try CatalogJSON.decode(CatalogRecipePlan.self, from: json)
+        let jobs = map.studioActivity
+        for index in plan.roles.indices {
+            let input = try #require(plan.roles[index].plan)
+            plan.roles[index].plan = nil
+            if plan.roles[index].required {
+                plan.roles[index].local = .init(layerId: "saved-\(index)", planId: input.planId, offline: true)
+            } else {
+                plan.roles[index].choice = .init(kind: "omit")
+            }
+            if index == 0 { map.catalogJobs.rememberRecipeLaunch("mixed", plan: plan) }
+        }
+        map.catalogJobs.rememberRecipeLaunch("saved", plan: plan)
+        #expect(map.catalogJobs.source(for: record("saved", .running, network: true)) == .network)
+        var mixed = record("mixed", .running, network: true)
+        mixed.operationId = NetworkJobPresentation.recipeOperationID
+        jobs.receive(mixed, sequence: 1)
+        #expect(jobs.active.first?.network == true)
+        var saved = record("saved", .running, network: true)
+        saved.operationId = NetworkJobPresentation.recipeOperationID
+        saved.progress = JobProgress(stage: "add_group", done: 0, total: 1)
+        jobs.receive(saved, sequence: 2)
+        let grouped = try #require(jobs.active.first { $0.id == saved.id })
+        #expect(grouped.category == "Saved layers" && grouped.catalogJob && !grouped.network)
+        #expect(grouped.detail == "Adding group to the map" && grouped.fraction == nil)
+        saved.state = .failed
+        jobs.receive(saved, sequence: 3)
+        #expect(jobs.recent.first?.detail.contains("saved layers") == true)
+        #expect(!jobs.stop(grouped))
+    }
+
     @Test func retiredActionsCannotStopAnotherJob() {
         let map = MapDocument()
         let other = MapDocument()

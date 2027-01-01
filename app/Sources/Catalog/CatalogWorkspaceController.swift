@@ -61,6 +61,9 @@ final class CatalogWorkspaceController {
         recipes.refresh(area: model.areaKind)
         model.loadIndex()
         if model.page == nil { model.search() } else { model.documentChanged() }
+        if let plan = recipes.plan, plan.area.frozenAtRevision != model.document.engine.revision() {
+            recipes.refresh(area: model.areaKind)
+        }
         preview.activate(for: model.areaKind)
         model.requestSearchFocus()
     }

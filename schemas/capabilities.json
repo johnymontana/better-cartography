@@ -11598,6 +11598,103 @@
       }
     },
     {
+      "id": "catalog.recipe.get",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Offline role-to-plan mapping for a bundled recipe, with required inputs, saved layers, gaps and download totals. With both job_id and recipe_plan_id, reconcile that job against its actual children before reporting completion or offline readiness. Never starts Add.",
+      "arguments": [
+        {
+          "name": "recipe_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "Bundled preset id such as hiking."
+        },
+        {
+          "name": "area",
+          "type": "enum",
+          "values": [
+            "map_extent",
+            "current_view"
+          ],
+          "unit": "none",
+          "required": false,
+          "doc": "Planning only. Defaults to map_extent."
+        },
+        {
+          "name": "view_extent",
+          "type": "json",
+          "schema": "project.schema.json#/$defs/Bbox",
+          "unit": "map_units",
+          "required": false,
+          "doc": "The current view's extent in map CRS units, as the app's host context reports it: required when area is current_view, refused otherwise."
+        },
+        {
+          "name": "choices",
+          "type": "object",
+          "shape": "Map of role names to RecipeChoice (catalog.schema.json). Use {kind: omit}, {kind: existing, layer_id} or {kind: download, dataset_id}. Missing keys prefer compatible saved layers.",
+          "unit": "none",
+          "required": false,
+          "doc": "Explicit source choices to include in the reviewed plan."
+        },
+        {
+          "name": "keep_completed",
+          "type": "boolean",
+          "unit": "none",
+          "required": false,
+          "doc": "Planning only. Request a partial group on failure."
+        },
+        {
+          "name": "job_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The recipe job the user started in Catalog."
+        },
+        {
+          "name": "recipe_plan_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "The plan id the user reviewed for that job."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Planning gives recipe_id, recipe_plan_id, scale_denominator, roles, missing_roles, total_download_bytes and acquirable. Reconciliation gives state, job_id, group_id, role and layer ids, complete and offline_ready."
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1157",
+      "tests": [
+        "catalog_recipe_rows_match_session"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_recipe_plan",
+          "Session.job_record",
+          "Session.offline_readiness"
+        ],
+        "ffi": [
+          "Engine.invoke"
+        ],
+        "cli": [
+          "capability invoke"
+        ],
+        "native": [
+          "PhaseRouter"
+        ]
+      }
+    },
+    {
       "id": "catalog.recipe.list",
       "version": 1,
       "domain": "catalog",
@@ -11668,14 +11765,14 @@
       "version": 1,
       "domain": "catalog",
       "kind": "inspect",
-      "summary": "Plan a basemap recipe without acquiring, offline: one acquisition plan per role over one area frozen as EPSG:4326 lon/lat bounds at this revision (each with its release, destination, licence, blockers and estimates or unknown with a reason), the roles that cannot be acquired for the area and why, the job's stages (<role>/<stage>, then add_group), the total download (known only when every role's is), and whether it can run. Missing roles need keep_completed. Commits nothing; catalog.recipe.run runs the plan.",
+      "summary": "Plan a basemap recipe without acquiring, offline: one acquisition plan per role over one area frozen as EPSG:4326 lon/lat bounds at this revision (each with its release, destination, licence, blockers and estimates or unknown with a reason), the roles that cannot be acquired for the area and why, the job's stages (<role>/<stage>, then add_group), the total download (known only when every role's is), and whether it can run. Required gaps prevent Add. Optional gaps need explicit omission or keep_completed. Commits nothing; catalog.recipe.run runs the plan.",
       "arguments": [
         {
           "name": "recipe_id",
           "type": "string",
           "unit": "none",
           "required": true,
-          "doc": "A recipe id, as catalog.recipe.list reports it (tetons)."
+          "doc": "A recipe id, as catalog.recipe.list reports it (for example, hiking)."
         },
         {
           "name": "area",
@@ -11695,6 +11792,14 @@
           "unit": "map_units",
           "required": false,
           "doc": "The current view's extent in map CRS units, as the app's host context reports it: required when area is current_view, refused otherwise."
+        },
+        {
+          "name": "choices",
+          "type": "object",
+          "shape": "Map of role names to RecipeChoice (catalog.schema.json). Use {kind: omit}, {kind: existing, layer_id} or {kind: download, dataset_id}. Missing keys prefer compatible saved layers.",
+          "unit": "none",
+          "required": false,
+          "doc": "Explicit source choices to include in the reviewed plan."
         },
         {
           "name": "keep_completed",
@@ -11766,7 +11871,7 @@
       ],
       "result": {
         "type": "object",
-        "shape": "job_id, group_id, group_name, partial, roles[] ({role, status: added|failed|missing|not_run, layer_id, snapshot (catalog.schema.json#/$defs/SourceSnapshot), duplicate_ids, code, reason}) and warnings; a replayed idempotency key returns the recorded job and adds nothing."
+        "shape": "job_id, group_id, group_name, partial, roles[] ({role, status: added|failed|missing|omitted|not_run, layer_id, snapshot (catalog.schema.json#/$defs/SourceSnapshot), duplicate_ids, code, reason}) and warnings; a replayed idempotency key returns the recorded job and adds nothing."
       },
       "availability": {
         "state": "implemented"

@@ -121,8 +121,8 @@ pub use proposal::{
 pub use provider::{BundledProvider, NO_AREA, Provider};
 pub use recipe::{
     BUNDLED_RECIPES, BasemapRecipe, FIXTURE_RECIPE_ID, MissingRole, RECIPE_BUNDLE_SCHEMA_VERSION,
-    RecipeBundle, RecipePlan, RecipePlanRole, RecipeRole, RecipeSummary, TETONS_RECIPE_ID,
-    fixture_recipe, recipe_plan_id,
+    RecipeBundle, RecipeChoice, RecipePlan, RecipePlanRole, RecipeRole, RecipeSummary,
+    ReusableLayer, TETONS_RECIPE_ID, fixture_recipe, recipe_plan_id,
 };
 pub use snapshot::{
     AssetItem, CUT_TO_AREA, Completeness, KEPT_INTERSECTING_AREA, PinnedCopy, ResolvedAsset,

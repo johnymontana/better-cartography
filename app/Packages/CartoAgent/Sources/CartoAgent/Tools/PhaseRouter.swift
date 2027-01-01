@@ -595,6 +595,22 @@ extension PhaseRouter {
         return true
     }
 
+    /// Route the original basemap goal to the bounded offline role report.
+    /// A quoted name, code span or layer edit cannot select a recipe.
+    static func requestedRecipe(_ words: [String]) -> String? {
+        guard let first = words.first, ["build", "plan", "preview", "get", "add", "check", "verify", "make", "create"].contains(first)
+        else { return nil }
+        let terms = Set(words)
+        guard !asksForTransfer(words), !asksForSourceRefresh(words), !terms.isDisjoint(with: ["basemap", "recipe"]),
+              terms.isDisjoint(with: ["style", "delete", "rename", "export", "print", "hide", "png", "pdf"]) else { return nil }
+        if terms.contains("hiking") { return "hiking" }
+        if terms.contains("urban") { return "urban-context" }
+        if terms.contains("world") { return "world-reference" }
+        if terms.contains("regional") { return "regional-editorial" }
+        if terms.contains("tetons") { return "tetons" }
+        return nil
+    }
+
     static func asksForOSM(_ words: [String]) -> Bool {
         guard let first = words.first else { return false }
         let terms = Set(words)
@@ -756,7 +772,7 @@ extension PhaseRouter {
         // A public district request needs the selected polygon before proposing data.
         if words.first == "get", asksForDistrictOutlines(words) { return true }
         return asksForLibrary(words) || asksForTransfer(words) || asksForGebcoEvidence(words) || asksForCensus(words) || asksForACS(words) || asksForPlaces(request)
-            || firmsIntent(words) != nil || asksForSourceRefresh(words) || asksForDownloadableLayer(words) || asksForOpenTopography(words) || asksForOSM(words) || asksForArcGIS(words) || asksForOutdoors(words)
+            || requestedRecipe(words) != nil || firmsIntent(words) != nil || asksForSourceRefresh(words) || asksForDownloadableLayer(words) || asksForOpenTopography(words) || asksForOSM(words) || asksForArcGIS(words) || asksForOutdoors(words)
             || (asksForAdministrativeBoundaries(words)
                 && !Set(words).isDisjoint(with: ["commercial", "package", "publication", "redistribution", "gadm"]))
             || (asksForSwissSurvey(words) && words != ["find", "swissalti3d"])
@@ -772,6 +788,7 @@ extension PhaseRouter {
         let text = catalogRequestText(request)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
+        if requestedRecipe(words) != nil { return true }
         if asksForAerial(words) || asksForOutdoors(words) || asksForArcGIS(words) || asksForOSM(words) || asksForAdministrativeBoundaries(words) { return true }
         if firmsIntent(words) != nil || asksForSourceRefresh(words) || asksForOpenTopography(words) || asksForSwissSurvey(words) || asksForLandCover(words) { return true }
         if asksForTransfer(words) || asksForGebcoEvidence(words) || asksForCensus(words) || asksForACS(words) { return true }
@@ -858,7 +875,7 @@ extension PhaseRanking {
     /// The catalog route's tools (#362): the proposal and the catalog's other
     /// offline inspections. Prioritize requested status tools within the
     /// same five slots used by the bridge and its phase-switch guard.
-    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false, survey: Bool = false, terrain: Bool = false, gebco: Bool = false, naturalEarth: Bool = false, census: Bool = false, acs: Bool = false, places: Bool = false, directory: Bool = false, downloadableLayer: Bool = false, scenes: Bool = false, refresh: Bool = false, cover: Bool = false, osm: Bool = false, only: String? = nil, aerial: Bool = false, firms: PhaseRouter.FirmsIntent? = nil) -> [String] {
+    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false, survey: Bool = false, terrain: Bool = false, gebco: Bool = false, naturalEarth: Bool = false, census: Bool = false, acs: Bool = false, places: Bool = false, directory: Bool = false, downloadableLayer: Bool = false, scenes: Bool = false, refresh: Bool = false, cover: Bool = false, osm: Bool = false, only: String? = nil, aerial: Bool = false, firms: PhaseRouter.FirmsIntent? = nil, recipe: Bool = false) -> [String] {
         if refresh || firms != nil {
             var checks = [refresh ? "catalog.refresh_review.get" : "catalog.firms.describe", "catalog.source.list"]
             if refresh && firms != nil { checks.append("catalog.firms.describe") }
@@ -868,6 +885,7 @@ extension PhaseRanking {
             checks.append("host.selection.get")
             return Array(checks.prefix(PhaseRouter.maximumDomainTools))
         }
+        if recipe { return ["catalog.recipe.get"] }
         if gebco { return ["catalog.gebco.describe"] }
         if places { return ["catalog.place.query"] }
         if downloadableLayer {
@@ -902,8 +920,8 @@ extension PhaseRanking {
         return Array(ids.prefix(PhaseRouter.maximumDomainTools))
     }
 
-    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false, survey: Bool = false, terrain: Bool = false, gebco: Bool = false, naturalEarth: Bool = false, census: Bool = false, acs: Bool = false, places: Bool = false, directory: Bool = false, downloadableLayer: Bool = false, scenes: Bool = false, refresh: Bool = false, cover: Bool = false, osm: Bool = false, only: String? = nil, aerial: Bool = false, firms: PhaseRouter.FirmsIntent? = nil) -> [ManifestTool] {
-        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer, survey: survey, terrain: terrain, gebco: gebco, naturalEarth: naturalEarth, census: census, acs: acs, places: places, directory: directory, downloadableLayer: downloadableLayer, scenes: scenes, refresh: refresh, cover: cover, osm: osm, only: only, aerial: aerial, firms: firms)
+    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false, survey: Bool = false, terrain: Bool = false, gebco: Bool = false, naturalEarth: Bool = false, census: Bool = false, acs: Bool = false, places: Bool = false, directory: Bool = false, downloadableLayer: Bool = false, scenes: Bool = false, refresh: Bool = false, cover: Bool = false, osm: Bool = false, only: String? = nil, aerial: Bool = false, firms: PhaseRouter.FirmsIntent? = nil, recipe: Bool = false) -> [ManifestTool] {
+        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer, survey: survey, terrain: terrain, gebco: gebco, naturalEarth: naturalEarth, census: census, acs: acs, places: places, directory: directory, downloadableLayer: downloadableLayer, scenes: scenes, refresh: refresh, cover: cover, osm: osm, only: only, aerial: aerial, firms: firms, recipe: recipe)
         return Array(ids.compactMap { id -> ManifestTool? in
             guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }

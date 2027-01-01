@@ -120,6 +120,11 @@ Run this separately from other Xcode builds in the same worktree.
   Exercise **Review Layers**, refuse Add before licence review, then add the
   editable trail and verify the winter closure and motor-use field. Rust tests
   separately cover the portal identity checks and the three publishers.
+- Open **Suggested for This Map → Hiking → Customize sources**. Remove
+  relief and water, review the group in `catalog-hiking-review.png` and run
+  Add with only the loopback paths and places fixtures. Prepare Offline
+  verifies the saved paths subset. Capture `catalog-hiking-offline.png` after
+  checking the job, group and child IDs.
 - Start a transfer from the local Catalog fixture. Stop after the first verified range,
   close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
   Resume the exact job, verify range reuse and measured storage, then prepare the layer

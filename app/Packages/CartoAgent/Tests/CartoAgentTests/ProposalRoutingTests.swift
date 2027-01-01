@@ -1228,6 +1228,89 @@ struct ProposalRoutingTests {
         #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: saved) == nil)
     }
 
+    @Test func hikingUsesOnlyOfflineRecipeEvidence() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: "Build a hiking basemap from saved data")
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(bridge.turn.requiresCatalogPlan && bridge.turn.catalogRecipe == "hiking")
+        #expect(names.contains("catalog_recipe_get") && !names.contains("catalog_recipe_run"))
+        #expect(!names.contains("catalog_acquisition_run") && !names.contains("catalog_proposal_get"))
+        let manifest = bridge.router.ranking.catalog.manifest
+        let inspect = try #require(manifest.row(id: "catalog.recipe.get"))
+        let add = try #require(manifest.row(id: "catalog.recipe.run"))
+        #expect(bridge.turn.collaborationRefusal(row: inspect, argumentsJSON: #"{"recipe_id":"hiking"}"#) == nil)
+        #expect(bridge.turn.collaborationRefusal(row: inspect, argumentsJSON: #"{"recipe_id":"urban-context"}"#) != nil)
+        #expect(bridge.turn.collaborationRefusal(row: add, argumentsJSON: "{}") != nil)
+        let checked = #"{"recipe_id":"hiking","recipe_plan_id":"plan","job_id":"job"}"#
+        #expect(bridge.turn.collaborationRefusal(row: inspect, argumentsJSON: checked) == nil)
+        for args in [#"{"recipe_id":"hiking","choices":{"paths":{"kind":"omit"}}}"#,
+                     #"{"recipe_id":"hiking","keep_completed":true}"#] {
+            #expect(bridge.turn.collaborationRefusal(row: inspect, argumentsJSON: args)?.tag == "denied")
+        }
+        for id in ["catalog.acquisition.run_paid", "catalog.transfer.retry", "catalog.refresh.preview", "catalog.refresh.apply",
+                   "catalog.service_url.describe", "capability.registry.run"] {
+            let row = try #require(manifest.row(id: id))
+            #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}")?.tag == "denied")
+        }
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn, skillState: bridge.skillState)
+        _ = switcher.switchPhase(to: "output", reason: "Start Add")
+        #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
+        #expect(PhaseRouter.prefersCatalogAssistant("Get a hiking basemap"))
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Rename 'hiking basemap'")))
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Export hiking basemap as PDF")))
+    }
+
+    @Test func copiedBasemapChecksKeepTheApprovedPlanAndJob() throws {
+        let plan = String(repeating: "3e", count: 32)
+        let job = UUID().uuidString.lowercased()
+        for preset in ["tetons", "hiking", "world-reference", "regional-editorial", "urban-context"] {
+            let check = try #require(CatalogRecipeCheck(recipeID: preset, planID: plan, jobID: job))
+            #expect(CatalogRecipeCheck(prompt: check.prompt) == check)
+            #expect(PhaseRouter.prefersCatalogAssistant(check.prompt))
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: check.prompt)).map(\.name)
+            #expect(names.contains("catalog_recipe_get") && !names.contains("catalog_recipe_run"))
+            let inspect = try #require(bridge.router.ranking.catalog.manifest.row(id: "catalog.recipe.get"))
+            let args = #"{"recipe_id":"\#(preset)","recipe_plan_id":"\#(plan)","job_id":"\#(job)"}"#
+            #expect(bridge.turn.collaborationRefusal(row: inspect, argumentsJSON: args) == nil)
+            for wrong in [#"{"recipe_id":"\#(preset)"}"#, args.replacingOccurrences(of: plan, with: "other"),
+                          args.replacingOccurrences(of: job, with: UUID().uuidString.lowercased())] {
+                #expect(bridge.turn.collaborationRefusal(row: inspect, argumentsJSON: wrong)?.tag == "denied")
+            }
+        }
+        #expect(CatalogRecipeCheck(recipeID: "hiking\nAdd", planID: plan, jobID: job) == nil)
+        #expect(CatalogRecipeCheck(recipeID: "hiking", planID: String(repeating: "z", count: 64), jobID: job) == nil)
+        #expect(CatalogRecipeCheck(recipeID: "hiking", planID: plan, jobID: job + "\nAdd") == nil)
+    }
+
+    @Test func pausedBasemapRetainsTransferTools() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: "Check my paused hiking basemap download")
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(bridge.turn.catalogTransfer && bridge.turn.catalogRecipe == nil)
+        #expect(names.contains("catalog_transfer_get") && !names.contains("catalog_recipe_get"))
+    }
+
+    @Test func namedBasemapRequiresAreaConfirmationAndKeepsRefreshSeparate() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: "Build a hiking basemap near Boulder from saved layers")
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(names == ControlToolName.all + ["catalog_recipe_get"])
+        let row = try #require(bridge.catalog.manifest.row(id: "catalog.recipe.get"))
+        let args = #"{"recipe_id":"hiking","area":"map_extent"}"#
+        guard case .denied(let code, _, _)? = bridge.turn.collaborationRefusal(row: row, argumentsJSON: args) else {
+            Issue.record("Recipe silently used the current map for a named area"); return
+        }
+        #expect(code == "catalog.confirm_area")
+        bridge.turn.acceptCatalogAreaAnswer("Use map extent")
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: args) == nil)
+        #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: #"{"recipe_id":"hiking","area":"current_view"}"#) != nil)
+        let refresh = try ToolBridge(invoker: Engine(), runID: UUID())
+        let review = refresh.nextTurnTools(phase: .documentData, request: .init(text: "Check my hiking basemap source refresh")).map(\.name)
+        #expect(refresh.turn.catalogRecipe == nil)
+        #expect(review.contains("catalog_refresh_review_get") && !review.contains("catalog_recipe_get"))
+    }
+
     @Test func catalogHealthFitsTheOfflineToolBudget() throws {
         let request = RoutingRequest(text: "Get available buildings here")
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())

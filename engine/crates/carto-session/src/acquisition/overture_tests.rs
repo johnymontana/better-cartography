@@ -1484,3 +1484,63 @@ fn overture_district_refresh_shows_missing_ids_and_dropped_fields_before_apply()
         OVERTURE_RELEASE
     );
 }
+
+#[test]
+fn hiking_recipe_uses_reviewed_overture_roles_and_skips_omitted_inputs() {
+    let server = FaultServer::start();
+    let (mut s, dir, r) = district_setup(&server);
+    let input = crate::RecipePlanRequest {
+        recipe_id: "hiking".into(),
+        area: r.area,
+        choices: std::collections::BTreeMap::from([
+            ("relief".into(), carto_catalog::RecipeChoice::Omit),
+            ("water".into(), carto_catalog::RecipeChoice::Omit),
+        ]),
+        keep_completed: false,
+    };
+    let plan = s.catalog_recipe_plan(input).unwrap();
+    assert!(plan.acquirable, "{:?}", plan.missing_roles);
+    assert!(server.requests().is_empty());
+    let group = s
+        .run_recipe(plan.clone(), JobRequest::default(), Default::default())
+        .unwrap()
+        .into_new()
+        .unwrap();
+    assert_eq!(group.recipe_plan_id, plan.recipe_plan_id);
+    assert!(!group.partial);
+    assert_eq!(
+        group.roles.iter().map(|r| r.status).collect::<Vec<_>>(),
+        [
+            crate::RoleStatus::Omitted,
+            crate::RoleStatus::Omitted,
+            crate::RoleStatus::Added,
+            crate::RoleStatus::Added
+        ]
+    );
+    assert_eq!(server.requests_for("/district-v1/west.parquet").len(), 0);
+    let path = dir.path().join("hiking.bcarto");
+    s.undo().unwrap();
+    assert!(!s.list_layers().iter().any(|l| l.id == group.group_id));
+    s.redo().unwrap();
+    s.save_package(&path).unwrap();
+    drop(server);
+    let reopened = Session::open_package(&path).unwrap();
+    let children: Vec<_> = reopened
+        .list_layers()
+        .into_iter()
+        .filter(|l| l.parent_id.as_ref() == Some(&group.group_id))
+        .collect();
+    assert_eq!(children.len(), 2);
+    for (child, role) in children.iter().zip(&group.roles[2..]) {
+        assert_eq!(Some(&child.id), role.layer_id.as_ref());
+        let source = reopened.layer_source(&child.id).unwrap().unwrap();
+        assert_eq!(Some(&source.snapshot), role.snapshot.as_ref());
+        assert!(source.snapshot.attribution.is_some());
+        assert_eq!(
+            source.snapshot.edition_rights(reopened.catalog()).viewing,
+            carto_catalog::UseDecision::Allowed
+        );
+        assert!(!child.locked);
+        assert!(reopened.offline_readiness(Some(&child.id)).unwrap().ready);
+    }
+}

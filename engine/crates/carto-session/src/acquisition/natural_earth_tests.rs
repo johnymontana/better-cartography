@@ -617,6 +617,7 @@ fn natural_earth_50m_world_pack_once_then_airplane_mode() {
     let server = FaultServer::start();
     let cache = tempfile::tempdir().unwrap();
     let request = RecipePlanRequest {
+        choices: Default::default(),
         recipe_id: "natural-earth-50m-de-facto".into(),
         area: AreaKind::TypedBounds {
             bounds: carto_catalog::natural_earth::WORLD,

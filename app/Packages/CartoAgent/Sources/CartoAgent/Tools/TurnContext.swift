@@ -107,6 +107,8 @@ public final class TurnContext: Sendable {
         var catalogGebco = false
         var catalogLibrary = false
         var catalogPlaces = false
+        var catalogRecipe: String?
+        var recipeCheck: CatalogRecipeCheck?
         var catalogSurvey = false
         var catalogTerrain = false
         var catalogBareEarth = false
@@ -154,6 +156,7 @@ public final class TurnContext: Sendable {
     var catalogCensus: Bool { state.withLock { $0.catalogCensus } }
     var catalogTerrain: Bool { state.withLock { $0.catalogTerrain } }
     var catalogTransfer: Bool { state.withLock { $0.catalogTransfer } }
+    var catalogRecipe: String? { state.withLock { $0.catalogRecipe } }
     var catalogSurvey: Bool { state.withLock { $0.catalogSurvey } }
 
     func requireCatalogPlan(forGoal request: RoutingRequest, ranking: PhaseRanking) {
@@ -173,6 +176,10 @@ public final class TurnContext: Sendable {
         state.withLock {
             if !$0.proposalRequired {
                 $0.catalogPlanRequired = true
+                if $0.catalogRecipe == nil, let preset = PhaseRouter.requestedRecipe(words) {
+                    $0.catalogRecipe = preset
+                    $0.recipeCheck = CatalogRecipeCheck(prompt: request.text)
+                }
                 if administrative, $0.administrativeGoal == nil { $0.administrativeGoal = request.text }
                 if openTopography, $0.openTopographyGoal == nil { $0.openTopographyGoal = request.text }
                 if swiss, $0.swissGoal == nil { $0.swissGoal = request.text }
@@ -469,7 +476,7 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "workflow.review_required", scope: row.id,
                 diagnostic: "Choose the local file and confirm the import in native review.")
         }
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain, gebco: catalogGebco, naturalEarth: catalogNaturalEarth, census: catalogCensus, acs: catalogACS, places: catalogPlaces, directory: catalogDirectory, downloadableLayer: catalogDownloadableLayer, scenes: catalogScenes, refresh: catalogRefresh, cover: catalogCover, osm: catalogOSM, only: catalogSingleInspection, aerial: catalogAerial, firms: catalogFirms).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain, gebco: catalogGebco, naturalEarth: catalogNaturalEarth, census: catalogCensus, acs: catalogACS, places: catalogPlaces, directory: catalogDirectory, downloadableLayer: catalogDownloadableLayer, scenes: catalogScenes, refresh: catalogRefresh, cover: catalogCover, osm: catalogOSM, only: catalogSingleInspection, aerial: catalogAerial, firms: catalogFirms, recipe: catalogRecipe != nil).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             let diagnostic: String
@@ -477,6 +484,8 @@ public final class TurnContext: Sendable {
                 diagnostic = "Inspect FIRMS offline. Report observation, retrieval and expiry separately. Thermal points cannot establish route safety. Only the user can review a new Add."
             } else if catalogRefresh {
                 diagnostic = "Inspect the selected layer's saved source and current staged diff with catalog.refresh_review.get. Only the user can start Preview Refresh, resolve conflicts and apply changes."
+            } else if catalogRecipe != nil {
+                diagnostic = "Review saved layers, gaps, credits and download estimates with catalog.recipe.get. Only the user can change sources or start Add."
             } else if catalogSingleInspection == "catalog.outdoors.get" {
                 diagnostic = "Use catalog.outdoors.get for access evidence. Trail presence and land management do not prove access. Only the user can inspect a service or start Add."
             } else if catalogArcGIS {
@@ -497,6 +506,18 @@ public final class TurnContext: Sendable {
                 diagnostic = "This request can only inspect the catalog. The user adds data in Catalog."
             }
             return .denied(reasonCode: "catalog.plan_only", scope: row.id, diagnostic: diagnostic)
+        }
+        if row.id == "catalog.recipe.get", let preset = catalogRecipe {
+            let args = try? JSONValue.parse(argumentsJSON)
+            guard args?["recipe_id"]?.stringValue == preset, args?["choices"] == nil, args?["keep_completed"] == nil else {
+                return .denied(reasonCode: "catalog.preserve_request", scope: row.id,
+                    diagnostic: "Inspect the requested preset. Leave source changes and Add to the user in Catalog.")
+            }
+            if let check = state.withLock({ $0.recipeCheck }),
+               args?["recipe_plan_id"]?.stringValue != check.planID || args?["job_id"]?.stringValue != check.jobID {
+                return .denied(reasonCode: "catalog.preserve_request", scope: row.id,
+                    diagnostic: "Check the exact recipe_plan_id and job_id supplied by the user before reporting the result.")
+            }
         }
         if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.firmsGoal?.text }),
            (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal {
@@ -615,7 +636,7 @@ public final class TurnContext: Sendable {
                 return .denied(reasonCode: "catalog.district_required", scope: row.id,
                     diagnostic: "Keep the original request and use the selected district polygon. Ask for one if missing.")
             }
-        } else if requiresCatalogPlan, ["catalog.proposal.get", "catalog.comparison.get", "catalog.elevation_products.query", "catalog.terrain.get"].contains(row.id),
+        } else if requiresCatalogPlan, ["catalog.proposal.get", "catalog.comparison.get", "catalog.elevation_products.query", "catalog.terrain.get", "catalog.recipe.get"].contains(row.id),
                   state.withLock({ $0.catalogNamedArea }) {
             let args = try? JSONValue.parse(argumentsJSON)
             let usesMap = row.id == "catalog.terrain.get"

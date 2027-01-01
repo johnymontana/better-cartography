@@ -221,7 +221,7 @@ require_capture("catalog-landsat-review.png")
 
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
              "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-places", "catalog-connections", "catalog-terrain",
-             "overture-district", "overture-subset",
+             "overture-district", "overture-subset", "catalog-hiking-review", "catalog-hiking-offline",
              "catalog-hydrosheds", "catalog-hydro-compare", "catalog-hydro-add",
              "iceland-advice", "compose-page", "compose-layout",
              "projection-skill", "projection-paraphrase", "direct-hide-lakes", "river-style", "map-color", "color-accessibility",

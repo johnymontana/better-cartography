@@ -17,7 +17,7 @@ extension CatalogArea {
 
 enum StudioJobReview {
     case dataset(CatalogSearchModel.Review)
-    case recipe(CatalogAreaKind, Bool)
+    case recipe(CatalogRecipePlanRequest)
     case source(String)
 }
 

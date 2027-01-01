@@ -7352,6 +7352,15 @@
       "description": "A basemap recipe: the datasets of each map role, for one region.",
       "type": "object",
       "properties": {
+        "scale_denominator": {
+          "description": "Intended output denominator, independent of canvas zoom.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
         "id": {
           "description": "`^[a-z0-9-]+$`.",
           "type": "string"
@@ -7398,6 +7407,17 @@
       "description": "One role of a recipe and the dataset that fills it.",
       "type": "object",
       "properties": {
+        "required": {
+          "type": "boolean",
+          "default": true
+        },
+        "alternatives": {
+          "description": "Explicit alternatives, never selected by a failed download.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "role": {
           "description": "`^[a-z_]+$`, unique in its recipe.",
           "type": "string"
@@ -7441,6 +7461,14 @@
       "description": "A recipe as \"Suggested for This Map\" lists it, with whether the map\narea fits its coverage.",
       "type": "object",
       "properties": {
+        "scale_denominator": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
         "recipe_id": {
           "type": "string"
         },
@@ -7495,6 +7523,14 @@
       "description": "The plan of a recipe: one acquisition plan per role over one frozen\narea. Making it is an inspection: nothing is sent or committed.",
       "type": "object",
       "properties": {
+        "scale_denominator": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
         "recipe_plan_id": {
           "description": "[`recipe_plan_id`] of the recipe, `keep_completed` and the roles'\nplan ids; the recipe job binds to it.",
           "type": "string"
@@ -7550,7 +7586,7 @@
           "$ref": "#/$defs/Estimate"
         },
         "acquirable": {
-          "description": "`fits && (missing_roles.is_empty() || keep_completed)` and at least\none role can run.",
+          "description": "Fits with no required gap, at least one included layer, and\nno missing optional source unless keeping completed layers.",
           "type": "boolean"
         },
         "cached_on": {
@@ -7580,6 +7616,29 @@
       "description": "One role of a recipe plan.",
       "type": "object",
       "properties": {
+        "required": {
+          "type": "boolean"
+        },
+        "choice": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RecipeChoice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "local": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReusableLayer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "role": {
           "type": "string"
         },
@@ -7590,7 +7649,7 @@
           "type": "string"
         },
         "plan": {
-          "description": "The role's acquisition plan; `None` only when the dataset is not in\nthis build's catalog.",
+          "description": "Absent for local reuse, missing datasets and omitted roles.",
           "anyOf": [
             {
               "$ref": "#/$defs/AcquisitionPlan"
@@ -7610,9 +7669,95 @@
       },
       "additionalProperties": false,
       "required": [
+        "required",
         "role",
         "title",
         "dataset_id"
+      ]
+    },
+    "RecipeChoice": {
+      "description": "The user’s source override for one role. An absent choice prefers an\nexact compatible local layer, then the preset's default edition.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "dataset_id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "download"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "dataset_id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "layer_id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "existing"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "layer_id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "omit"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ReusableLayer": {
+      "description": "A layer that can be moved into the group without acquiring another copy.",
+      "type": "object",
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "plan_id": {
+          "type": "string"
+        },
+        "credit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "licence": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "offline": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layer_id",
+        "plan_id",
+        "offline"
       ]
     },
     "MissingRole": {
