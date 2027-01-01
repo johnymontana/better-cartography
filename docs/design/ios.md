@@ -685,16 +685,28 @@ test.
   type has no catch-all (inference; S-KEYS runs the test). PD-E9 carries them through verbatim.
   Unknown files in the package already survive.
 
-**The document-safety tasks of #86**, carried by #1500 decision 15:
+**The document-safety tasks of #86** are tracked under [#1500](https://github.com/johnymontana/better-cartography/issues/1500)
+decision 15. The linked slices identify where each task will be tested. The iCloud Drive
+sync test and owner gates still apply.
 
-| #86 task | Closed by |
-| --- | --- |
-| Transfer, open and reopen without Mac-only resources or absolute paths; fonts, linked assets, caches | The open report; fonts and links above; round-trip fixtures (PD-02) |
-| Unknown objects survive unchanged, or the app refuses before modification | PD-E9, the compatibility lock, `package_compatibility` (PD-08) |
-| Termination and suspension during save, low disk and memory, cancellation, future-schema documents; keep the last good copy | PD-09 to PD-11, PD-16; gates G2 and G3 |
-| Hardware, OS and resource candidates stated separately from the Mac | *Resources and performance* |
-| Interaction and supported-operation matrix; unsupported editing labelled | *Input model*; the matrix below; PD-28 |
-| Mac to iPad to Mac fixtures preserve content and identity, including interrupted saves | PD-02; gates G1, G2, G5 |
+| #86 task | Contract | Milestone 22 slices |
+| --- | --- | --- |
+| Transfer, open and reopen without Mac-only resources or absolute paths, including fonts, linked assets and caches | Check compatibility, report missing resources and test round trips (PD-02, PD-07, PD-17). | [P 07 #1569](https://github.com/johnymontana/better-cartography/issues/1569), [P 08 #1570](https://github.com/johnymontana/better-cartography/issues/1570), [P 12 #1574](https://github.com/johnymontana/better-cartography/issues/1574), [P 22 #1584](https://github.com/johnymontana/better-cartography/issues/1584) |
+| Preserve unknown content or refuse before modification | Inspect the package and apply the compatibility lock before edits (PD-E9, PD-08). | [P 07 #1569](https://github.com/johnymontana/better-cartography/issues/1569), [P 08 #1570](https://github.com/johnymontana/better-cartography/issues/1570), [P 12 #1574](https://github.com/johnymontana/better-cartography/issues/1574), [P 22 #1584](https://github.com/johnymontana/better-cartography/issues/1584) |
+| Keep document identity across revisions and return edits to the Mac | Check identity at open and preserve the saved revision (PD-13, PD-14). The Mac change awaits OD 11. | [P 06 #1568](https://github.com/johnymontana/better-cartography/issues/1568), [P 09 #1571](https://github.com/johnymontana/better-cartography/issues/1571) |
+| Protect the last good copy through termination, suspension, low disk or memory, cancellation, conflicts and future schemas | Refuse unsafe opens, cancel writes, recover edits and test interrupted saves (PD-08 to PD-11, PD-15, PD-16, G2 and G3). | [P 07 #1569](https://github.com/johnymontana/better-cartography/issues/1569), [P 09 #1571](https://github.com/johnymontana/better-cartography/issues/1571), [P 10 #1572](https://github.com/johnymontana/better-cartography/issues/1572), [P 11 #1573](https://github.com/johnymontana/better-cartography/issues/1573), [P 22 #1584](https://github.com/johnymontana/better-cartography/issues/1584) |
+| Qualify iPad hardware, OS and resource limits separately | Measure performance and memory on devices (PD-29, G3). | [F 09 #1540](https://github.com/johnymontana/better-cartography/issues/1540), [F 10 #1541](https://github.com/johnymontana/better-cartography/issues/1541), [P 24 #1586](https://github.com/johnymontana/better-cartography/issues/1586) |
+| Support touch, Pencil, keyboard and accessibility, and explain unavailable operations | Check routes against the operation matrix, canvas input and label editing (PD-25 to PD-28). | [P 14 #1576](https://github.com/johnymontana/better-cartography/issues/1576), [P 15 #1577](https://github.com/johnymontana/better-cartography/issues/1577), [P 19 #1581](https://github.com/johnymontana/better-cartography/issues/1581), [P 21 #1583](https://github.com/johnymontana/better-cartography/issues/1583) |
+| Preserve content and identity in Mac → iPad → Mac fixtures, including interrupted saves | Test each stored schema and verify the saved package on the Mac (PD-02, G1, G2 and G5). | [P 06 #1568](https://github.com/johnymontana/better-cartography/issues/1568), [P 09 #1571](https://github.com/johnymontana/better-cartography/issues/1571), [P 22 #1584](https://github.com/johnymontana/better-cartography/issues/1584) |
+
+**Discovery tasks not carried into implementation**
+
+- The owner selected full authoring and waived the #420 admission and budget exercise
+  on 2026-12-31. This settles the companion comparison. It supplies no customer or device evidence.
+- Distribution and pricing remain owner gates. The iPad decision does not change the
+  Mac App Store investigation (#83) or Mac purchase rights (#407).
+- [ADR 0019](../adr/0019-iphone-reader-and-ipad-authoring.md) records the product decision
+  and implementation split. Device measurements and phase acceptance remain outstanding.
 
 ### Phases and the supported-operation matrix
 

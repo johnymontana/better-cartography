@@ -5,6 +5,7 @@ needs the app job, and the job scripts generated from .github/workflows/ci.yml.
 Usage (from local-ci.sh):
   local_ci_plan.py app-needed [--null]   # paths on stdin; prints "yes" or "no"
   local_ci_plan.py ci-needed [--null]    # paths on stdin; "no" when hosted CI ignores them all
+  local_ci_plan.py ios-only [--null]     # only iOS paths and optional ignored paths
   local_ci_plan.py job-mode [--serial] JOB...
                                         # NUL-separated paths on stdin
   local_ci_plan.py steps CI_YML OUT_DIR [--nextest]
@@ -23,8 +24,11 @@ DOC_INPUTS = {
     "docs/qa/tetons-fixture/terrain-import.json.in",
 }
 
-# Run App for the native build, its direct fixtures and the production eval
-# bridge. Engine still tests the whole Rust workspace for every approved change.
+# Classify before app/ below. Shared packages, design boards and schemas
+# stay on the Mac gate, even if their names contain "iOS".
+IOS_ONLY = ("app/iOS/", "scripts/ios/")
+
+# Run App for the native build, its direct fixtures and the production eval bridge.
 APP_PATHS = (
     "app/", "evals/", "skills/", ".github/", "deps/", "vendor/",
     "engine/.cargo/", "engine/crates/carto-ffi/", "engine/crates/uniffi-bindgen/",
@@ -48,18 +52,29 @@ APP_FILES = DOC_INPUTS | {
 }
 
 
-def app_job_needed(paths):
-    return any(path in APP_FILES or path.startswith(APP_PATHS) for path in paths)
-
-
 # The merge queue uses the same exclusions and exceptions as both workflows.
 CI_IGNORED = re.compile(
-    r"^(docs/|changelog\.d/|website/|[^/]+\.md$|\.github/workflows/website\.yml$)"
+    r"^(docs/|changelog\.d/|website/|[^/]+\.md\Z|\.github/workflows/website\.yml\Z)"
 )
 
 
+def ci_paths(paths):
+    return (p for p in paths if p and (p in DOC_INPUTS or not CI_IGNORED.match(p)))
+
+
 def ci_needed(paths):
-    return any(path in DOC_INPUTS or not CI_IGNORED.match(path) for path in paths if path)
+    return any(ci_paths(paths))
+
+
+def ios_only(paths):
+    # An empty diff or a docs-only PR has no iOS change to gate.
+    relevant = list(ci_paths(paths))
+    return bool(relevant) and all(p.startswith(IOS_ONLY) for p in relevant)
+
+
+def app_job_needed(paths):
+    return any(p in APP_FILES or p.startswith(APP_PATHS)
+               for p in ci_paths(paths) if not p.startswith(IOS_ONLY))
 
 
 def scheduling_mode(paths, jobs, force_serial=False):
@@ -166,15 +181,11 @@ def generate_steps(ci_yml, out_dir, nextest=False):
 
 
 def main(argv):
-    if len(argv) >= 2 and argv[1] == "app-needed":
+    checks = {"app-needed": app_job_needed, "ci-needed": ci_needed, "ios-only": ios_only}
+    if len(argv) >= 2 and argv[1] in checks:
         paths = sys.stdin.read()
         changed = paths.split("\0") if "--null" in argv[2:] else paths.splitlines()
-        print("yes" if app_job_needed(changed) else "no")
-        return 0
-    if len(argv) >= 2 and argv[1] == "ci-needed":
-        paths = sys.stdin.read()
-        changed = paths.split("\0") if "--null" in argv[2:] else paths.splitlines()
-        print("yes" if ci_needed(changed) else "no")
+        print("yes" if checks[argv[1]](changed) else "no")
         return 0
     if len(argv) >= 3 and argv[1] == "job-mode":
         arguments = argv[2:]

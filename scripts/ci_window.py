@@ -6,13 +6,41 @@ import os
 from pathlib import Path
 import subprocess
 
+from local_ci_plan import ios_only
+
 
 WINDOW = 3
 REPO = os.environ.get("CARTO_REPO") or os.environ.get(
     "GITHUB_REPOSITORY", "johnymontana/better-cartography")
 
 
-def window(pulls, train=False):
+def github_ios_only(pr):
+    # The open-PR list has no file inventory. REST includes rename sources,
+    # which GitHub's GraphQL path field omits. Only waive a slot for a
+    # complete list from the same head (REST truncates at 3,000 files).
+    number = str(pr["number"])
+    rows = subprocess.check_output([
+        "gh", "api", "--paginate", f"repos/{REPO}/pulls/{number}/files?per_page=100",
+        "--jq", ".[] | {filename, previous_filename, status} | @json"
+    ], text=True)
+    files = [json.loads(line) for line in rows.splitlines()]
+    paths = []
+    for file in files:
+        paths.append(file["filename"])
+        if file["status"] == "renamed":
+            paths.append(file.get("previous_filename"))
+        elif file["status"] not in {"added", "modified", "changed", "removed", "copied"}:
+            return False
+    if not all(paths) or not ios_only(paths):
+        return False
+    current = json.loads(subprocess.check_output([
+        "gh", "pr", "view", number, "--repo", REPO, "--json", "headRefOid,changedFiles"
+    ], text=True))
+    return (current["headRefOid"] == pr["head"]["sha"]
+            and current["changedFiles"] == len(files) == len({f["filename"] for f in files}))
+
+
+def window(pulls, train=False, *, is_ios_only=None):
     # The merge queue lets tooling move independently of issue-* slices.
     # Keep one separate tooling slot so a queue correction can land under load.
     slices, tools = [], []
@@ -23,12 +51,18 @@ def window(pulls, train=False):
         if pr["base"]["ref"] != "main":
             continue
         is_slice = pr["head"]["ref"].startswith("issue-")
+        # Bound the number of file queries once each lane is filled.
+        if (is_slice and len(slices) == WINDOW) or (not is_slice and (train or tools)):
+            continue
+        if "ci-failed" in labels and not train:
+            continue
+        if is_ios_only and is_ios_only(pr):
+            continue
         if train and is_slice and ("ci-failed" in labels or pr["head"]["repo"] != REPO):
             # Never skip a broken predecessor or execute a fork on the local Mac.
             break
-        if "ci-failed" not in labels:
-            (slices if is_slice else tools).append((pr["number"], pr["head"]["sha"]))
-    return slices[:WINDOW] + ([] if train else tools[:1])
+        (slices if is_slice else tools).append((pr["number"], pr["head"]["sha"]))
+    return slices + tools
 
 
 def snapshot(train=False):
@@ -39,7 +73,7 @@ def snapshot(train=False):
         "--jq", ".[] | {number, state, draft, labels, base: {ref: .base.ref}, "
         "head: {sha: .head.sha, ref: .head.ref, repo: .head.repo.full_name}} | @json"
     ], text=True)
-    return window((json.loads(line) for line in rows.splitlines()), train)
+    return window((json.loads(line) for line in rows.splitlines()), train, is_ios_only=github_ios_only)
 
 
 def main():
