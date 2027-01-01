@@ -149,3 +149,7 @@ view equation; #846 composes in this order and hit-tests through the inverse; #8
 pixel and PDF rules; #895/#898 the rotation sign and geotransform. The examples become test fixtures;
 a slice needing another space or sign amends this ADR first. Groups, frames and anchors add parent
 kinds and fields without changing an equation here.
+
+## Studio screen proofs · 2026-12-30
+
+The [comparison contract](../design/studio.md#proof-room) applies the same page geometry, camera and backing scale to the document and proof. When a terrain sheet exceeds the screen budget, the pair and visible plate sampler share the reduced scale. A full-resolution retry applies to both. The change affects screen sampling only. It leaves page points, frame transforms, export DPI and physical output dimensions intact. A screen proof cannot establish [PDF/X-4 conformance](0016-pdf-x-4-production-profile.md).

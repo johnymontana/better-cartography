@@ -12,6 +12,16 @@ Read [experience principles](experience-principles.md), [shell](application-shel
 
 The [combined native design](../../design/studio-v1/README.md) is the target for a full UI replacement. [Milestone 20](https://github.com/johnymontana/better-cartography/milestone/20) is active. Follow its [production requirements](studio.md), [execution map](studio-roadmap.md), [route inventory](studio-routes.md) and [owner acceptance](https://github.com/johnymontana/better-cartography/issues/1218). The combined native study governs mode switching. The numbered boards clarify visual states. The original behavioral contracts and current engineering obligations continue.
 
+## iOS apps · milestone 22
+
+By owner direction of 2026-12-31, [milestone 22](https://github.com/johnymontana/better-cartography/milestone/22) adds a free universal Reader for published maps and an iPad authoring app that mirrors Studio v1. It is active and independent of the execution sequence. Start with [owner acceptance and the index #1500](https://github.com/johnymontana/better-cartography/issues/1500), [ADR 0019](../adr/0019-iphone-reader-and-ipad-authoring.md) and the [status record](../ios-status.md).
+
+- [Design contract](ios.md): both apps. Scope, the contracts carried over from the Mac, the Reader's screens and requirements (RD), the iPad shell, routes, input, document layer, phases P0 to P4 and requirements (PD), the shared platform requirements (PL), accessibility, localization and the board list of the design package.
+- [Published-map format](published-map.md): the `.bcmap` file the Reader opens and the `.bcfield` file it returns, with the publishing requirements (PM).
+- [Slices and dependencies](ios-roadmap.md): the three tracks (foundation, publish and reader, iPad), their slices and gates. Issues are filed from it.
+
+The design package `design/ios-v1` does not exist yet. It is built as its own slice, by the method of native concept v0.2 and Studio v1, and is registered in [package-registry.json](package-registry.json) by that slice; the registry has no iOS entry until then. Nothing in the contract is implemented, and the engine-on-iOS proof on branch `ios/engine-spike` is reported, not independently verified.
+
 ## Existing implementation reference · native concept v0.2
 
 On 2026-10-16 the owner adopted the runnable SwiftUI concept in [design/native-v0.2](../../design/native-v0.2/README.md) as the basis for the product design. It supersedes the v0.1 HTML fixtures as the visual and interaction reference for the shell, assistant surfaces, catalog, geoprocessing and vector editing. The v0.1 specifications below keep their requirement IDs as behavioural contracts. M5 decision D-6 on [#68](https://github.com/johnymontana/better-cartography/issues/68) uses boards 18–23 as the M5 reference.
