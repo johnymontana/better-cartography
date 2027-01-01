@@ -201,6 +201,7 @@ struct PassLayer {
 /// Labels collected while the layers are built, placed by [`finish`](Self::finish).
 #[derive(Default)]
 pub(crate) struct LabelPass {
+    required_names: Vec<String>,
     export: Option<Arc<ExportSceneAdmission>>,
     export_error: Option<String>,
     requests: Vec<LabelRequest>,
@@ -244,6 +245,13 @@ struct LabelLayer<'a> {
 }
 
 impl LabelPass {
+    pub(crate) fn for_proof(required_names: Vec<String>) -> Self {
+        Self {
+            required_names,
+            ..Self::default()
+        }
+    }
+
     /// The layers registered until the matching
     /// [`leave_group`](Self::leave_group) are in `group`.
     pub(crate) fn enter_group(&mut self, group: &Layer) {
@@ -1725,6 +1733,9 @@ mod tests {
         hand.anchor_px = Some([125., 100.]);
         hand.shield = Some(LabelShield::Trail);
         let crowded = named(5, "Lac élevé", [310., 110.]);
+        pass.required_names = ["secret", "出口", "Refugio", "LAC ÉLEVÉ", "Missing"]
+            .map(str::to_owned)
+            .to_vec();
         pass.requests = vec![hidden, clipped, duplicate, hand, crowded];
         let obstacle = FeatureRef {
             layer: object.id,
@@ -1762,6 +1773,45 @@ mod tests {
         assert_eq!(by_id(4).reason, LabelReason::ManualPosition);
         assert_eq!(by_id(5).reason, LabelReason::Obstacle);
         assert!(by_id(5).obstacle_box.is_some());
+        let q = &d.required_names;
+        assert_eq!(q[0].examples[0].state, LabelState::Hidden);
+        assert_eq!(q[1].examples[0].state, LabelState::Clipped);
+        assert_eq!(q[2].count, 2);
+        assert_eq!(q[2].examples[0].reason, LabelReason::DuplicateName);
+        assert_eq!(q[2].examples[1].id, by_id(4).id);
+        assert!(q[2].examples[1].pinned);
+        assert!(q[2].examples[1].bounds.is_some());
+        assert_eq!(q[3].examples[0].state, LabelState::Unplaced);
+        assert_eq!(q[4].count, 0);
+    }
+
+    #[test]
+    fn proof_finds_required_names_beyond_both_diagnostic_limits() {
+        let layer = named_layer("Map");
+        let mut pass = LabelPass::for_proof(vec![
+            "Ninth".into(),
+            "Lake".into(),
+            format!("id:{}:299:0:0", layer.id),
+        ]);
+        pass.layer(&layer, LabelObstacle::Off);
+        for i in (0..300).rev() {
+            let mut r = request(0, if i == 8 { "Ninth" } else { "Lake" }, [0., 0.]);
+            r.feature = FeatureRef {
+                layer: layer.id,
+                feature_id: i,
+            };
+            pass.requests.push(r);
+        }
+        let trace = DecisionTrace::start(&pass.requests);
+        let d = diagnostics(&pass, trace, &[], &[], &[], &[], &[]);
+        assert_eq!(d.unplaced, 300);
+        assert_eq!(d.decisions.len(), 256);
+        let q = &d.required_names;
+        assert_eq!(q[0].examples[0].feature_id, 8);
+        assert_eq!(q[1].count, 299);
+        assert_eq!(q[1].examples.len(), 3);
+        assert_eq!(q[1].examples[0].feature_id, 0);
+        assert_eq!(q[2].examples[0].feature_id, 299);
     }
 
     #[test]

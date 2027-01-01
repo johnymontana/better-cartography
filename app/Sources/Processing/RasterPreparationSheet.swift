@@ -263,6 +263,7 @@ private struct RasterGridEditor: View {
                     HStack {
                         field("Result name", $model.draft.name)
                         field("Bands in order, separated by commas", $model.draft.bands)
+                            .disabled(model.draft.classDatasetID != nil)
                     }
                     HStack {
                         field("Target EPSG", $model.draft.epsg)
@@ -285,7 +286,11 @@ private struct RasterGridEditor: View {
         } else {
             GroupBox("Stored values") {
                 VStack(alignment: .leading, spacing: 8) {
+                    if let edition = model.draft.classDatasetID {
+                        Label("Keep the class legend for \(edition)", systemImage: "swatchpalette")
+                    }
                     Toggle("Category codes · nearest sampling, raw values", isOn: $model.draft.categorical)
+                        .disabled(model.draft.classDatasetID != nil)
                     if !model.draft.categorical {
                         HStack {
                             Picker("Sampling", selection: $model.draft.resampling) {

@@ -658,6 +658,7 @@ mod tests {
             json.as_object_mut().unwrap().remove(key);
         }
         std::fs::write(path, json.to_string()).unwrap();
+        carto_testkit::unstamp_fixture(&package);
         package
     }
 

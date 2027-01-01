@@ -658,6 +658,296 @@ fn natural_earth_countries_list_three_rules_then_four() {
     assert_eq!(reopened.legend_get(&id).unwrap(), got);
 }
 
+/// The label and swatch must be linked in the exported page. Checking for
+/// the right set of colours alone would miss a palette shifted by one row.
+fn check_class_swatch(doc: &roxmltree::Document<'_>, label: &str, hex: &str) {
+    let fill = named(doc, label)
+        .descendants()
+        .find_map(|n| n.attribute("fill"))
+        .unwrap();
+    if let Some(id) = fill.strip_prefix("url(#").and_then(|s| s.strip_suffix(')')) {
+        let gradient = doc
+            .descendants()
+            .find(|n| n.attribute("id") == Some(id))
+            .unwrap();
+        let stops: Vec<_> = gradient
+            .children()
+            .filter_map(|n| n.attribute("stop-color"))
+            .collect();
+        assert_eq!(stops, [hex, hex], "{label}");
+    } else {
+        assert_eq!(fill, hex, "{label}");
+    }
+}
+
+/// Small synthetic chips with native codes. The reference rows are from
+/// USGS LSDS-2103 Table 2-2 and the Copernicus CORINE v20 100 m class table.
+#[test]
+fn land_cover_local_editions_keep_codes_swatches_and_credits_across_save_and_export() {
+    let _offline = carto_data::http::NetworkDenied::enter();
+    check_local_cover(
+        "worldcover.map-2021-v200",
+        [-105., 40.],
+        "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium",
+        [
+            (10, "#006400", "Tree cover"),
+            (30, "#ffff4c", "Grassland"),
+            (50, "#fa0000", "Built-up"),
+            (80, "#0064c8", "Permanent water bodies"),
+        ],
+    );
+    check_local_cover(
+        "annual-nlcd.conus-2023",
+        [-105., 40.],
+        "USGS Annual NLCD Collection 1.0, 2023 (CONUS). https://doi.org/10.5066/P94UXNTS",
+        [
+            (11, "#466b9f", "Open Water"),
+            (31, "#b3ac9f", "Barren Land (Rock/Sand/Clay)"),
+            (41, "#68ab5f", "Deciduous Forest"),
+            (95, "#6c9fb8", "Emergent Herbaceous Wetlands"),
+        ],
+    );
+    check_local_cover(
+        "corine.clc-2018",
+        [10., 50.],
+        "CORINE 2018 (EEA). Generated using European Union's Copernicus Land Monitoring Service information. https://doi.org/10.2909/960998c1-1870-4e82-8051-6485205ebbac",
+        [
+            (111, "#e6004d", "Continuous urban fabric"),
+            (
+                243,
+                "#e6cc4d",
+                "Land principally occupied by agriculture, with significant areas of natural vegetation",
+            ),
+            (311, "#80ff00", "Broad-leaved forest"),
+            (523, "#e6f2ff", "Sea and ocean"),
+        ],
+    );
+}
+
+fn check_local_cover(
+    edition: &str,
+    center: [f64; 2],
+    credit: &str,
+    samples: [(u16, &str, &str); 4],
+) {
+    use carto_core::raster_preparation::{
+        RasterPrecision, RasterRequest, RasterSampling, RasterScaling,
+    };
+    use gdal::{Dataset, DriverManager, raster::Buffer, spatial_ref::SpatialRef};
+
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("chip.tif");
+    let codes = samples.map(|s| s.0);
+    let step = 1. / 256.;
+    let origin = [center[0] - step, center[1] + step];
+    let mut ds = DriverManager::get_driver_by_name("GTiff")
+        .unwrap()
+        .create_with_band_type::<u16, _>(&src, 2, 2, 1)
+        .unwrap();
+    ds.set_spatial_ref(&SpatialRef::from_epsg(4326).unwrap())
+        .unwrap();
+    ds.set_geo_transform(&[origin[0], step, 0., origin[1], 0., -step])
+        .unwrap();
+    ds.rasterband(1)
+        .unwrap()
+        .write((0, 0), (2, 2), &mut Buffer::new((2, 2), codes.to_vec()))
+        .unwrap();
+    ds.close().unwrap();
+    let check_codes = |path: &Path| {
+        let ds = Dataset::open(path).unwrap();
+        assert_eq!(ds.raster_count(), 1);
+        let raw = ds.rasterband(1).unwrap().read_band_as::<u16>().unwrap();
+        assert_eq!(raw.data(), &codes);
+    };
+
+    let mut s = Session::new("Class maps");
+    s.set_crs("EPSG:4326").unwrap();
+    let chip = crate::LocalCover::prepare(&src, edition, s.revision(), Default::default()).unwrap();
+    let layer = s
+        .add_local_cover(chip.confirm_print_terms().unwrap())
+        .unwrap()
+        .id;
+    let id = layer.parse().unwrap();
+    std::fs::remove_file(src).unwrap();
+    let page = page(&mut s);
+    let mut frame = frame_spec("Map", [40., 40.], [120., 100.], 50_000.);
+    frame.center = Some(center);
+    let frame = s.add_frame(&page, frame).unwrap().node.id.to_string();
+    let legend = s
+        .add_legend(
+            &page,
+            LegendSpec {
+                name: Some("Legend".into()),
+                at_pt: [40., 160.],
+                heading: None,
+                ..spec(&frame)
+            },
+        )
+        .unwrap();
+    let art = legend.record.node.id.to_string();
+    assert!(
+        s.require_print_rights(s.project(), &s.project().pages[0])
+            .is_err(),
+        "print still requires a visible credit"
+    );
+    let mut attribution = crate::art::attribution_tests::spec();
+    attribution.font = carto_core::art::FontSpec::new("Helvetica", 6.);
+    s.add_attribution(&page, attribution).unwrap();
+
+    let verify = |session: &Session| {
+        let layer = session.project().layer(id).unwrap();
+        let source = session.layer_source(&id.to_string()).unwrap().unwrap();
+        assert_eq!(source.snapshot.dataset_id, edition);
+        assert_eq!(source.attribution_text.as_deref(), Some(credit));
+        use carto_catalog::UseDecision::{Conditional, Unknown};
+        let rights = source.snapshot.edition_rights(session.catalog());
+        assert_eq!(rights.printing, Conditional);
+        assert_eq!(
+            (rights.embedding, rights.redistribution),
+            (Unknown, Unknown)
+        );
+        let mut changed = source.snapshot.clone();
+        changed.class_legend.as_mut().unwrap().classes[0].1 = "#ffffff".into();
+        assert_eq!(changed.edition_rights(session.catalog()).printing, Unknown);
+        let mut changed = source.snapshot.clone();
+        changed.licence.publication = None;
+        assert_eq!(changed.edition_rights(session.catalog()).printing, Unknown);
+        let mut changed = source.snapshot.clone();
+        changed.plan_id = "0".repeat(64);
+        assert_eq!(changed.edition_rights(session.catalog()).printing, Unknown);
+        let legend = carto_core::raster_style::class_legend(layer).unwrap();
+        assert_eq!(legend.dataset_id, edition);
+        let carto_core::LayerKind::Raster { source, style } = &layer.kind else {
+            panic!("expected a raster")
+        };
+        assert_eq!(Some(style), legend.style().as_ref());
+        check_codes(
+            &carto_data::xyz::raster_file_path(source, session.raster_package_dir()).unwrap(),
+        );
+        let labels = labels(&session.legend_get(&art).unwrap());
+        for (code, hex, name) in samples {
+            assert!(legend.classes.contains(&(code, hex.into(), name.into())));
+            assert!(labels.contains(&format!("{code} · {name}")));
+        }
+    };
+    verify(&s);
+    let package = dir.path().join("cover.bcarto");
+    s.save_package(&package).unwrap();
+    drop(s);
+    let mut reopened = Session::open_package(&package).unwrap();
+    verify(&reopened);
+    let preflight = reopened
+        .preflight_run(&crate::PreflightRequest {
+            profile: crate::PreflightProfile::Proof,
+            scope: crate::PreflightScope::Document,
+            output_intent: None,
+            effect_dpi: None,
+            include_bleed: false,
+        })
+        .unwrap();
+    assert!(
+        !preflight
+            .findings
+            .iter()
+            .any(|f| f.code == crate::FindingCode::Attribution
+                && f.severity == crate::FindingSeverity::Error),
+        "{:?}",
+        preflight.findings
+    );
+
+    let svg = dir.path().join("edition.svg");
+    export(&reopened, &page, &svg, PageExportFormat::Svg);
+    let text = std::fs::read_to_string(&svg).unwrap();
+    let doc = roxmltree::Document::parse(&text).unwrap();
+    let (texts, _) = svg_legend(&svg);
+    for (code, hex, name) in samples {
+        let label = format!("{code} · {name}");
+        assert!(texts.contains(&label));
+        check_class_swatch(&doc, &label, hex);
+    }
+    assert!(
+        doc.descendants()
+            .filter(|n| n.has_tag_name("text"))
+            .any(|n| {
+                n.descendants()
+                    .filter(|d| d.is_text())
+                    .filter_map(|d| d.text())
+                    .collect::<String>()
+                    == credit
+            })
+    );
+
+    // A raw GIS export is independent of the page rendering. In particular,
+    // a byte-sized result cannot represent the full CORINE legend.
+    let mut request = RasterRequest {
+        source: id,
+        name: "Raw classes".into(),
+        bands: vec![1],
+        target_epsg: 4326,
+        origin,
+        resolution: [step, step],
+        size: [2, 2],
+        polygon: None,
+        categorical: true,
+        resampling: Some(RasterSampling::Nearest),
+        datatype: RasterPrecision::UInt8,
+        scaling: RasterScaling::Preserve,
+        nodata: 0.,
+        write_mask: true,
+    };
+    if edition == "corine.clc-2018" {
+        assert!(reopened.raster_estimate(request.clone()).is_err());
+        request.datatype = RasterPrecision::Int16;
+    }
+    let preview = reopened
+        .raster_preview(request, Default::default())
+        .unwrap();
+    let prepared = reopened.raster_apply(preview, Default::default()).unwrap();
+    let exported = dir.path().join("classes.tif");
+    reopened
+        .export_prepared_raster(prepared, &exported)
+        .unwrap();
+    check_codes(&exported);
+}
+
+#[test]
+fn controlled_legend_label_respects_scope_stop_revision_and_undo() {
+    use crate::{InvokeRequest, Outcome};
+    let (mut s, page, frame, _, _, _) = session();
+    let legend = s.add_legend(&page, spec(&frame)).unwrap();
+    let id = legend.record.node.id.to_string();
+    let rows = s.legend_overrides(&id).unwrap();
+    let request = InvokeRequest::new(
+        "page.legend_override.apply",
+        serde_json::json!({
+            "art_id":id,"expected_revision":rows.revision,
+            "action":{"op":"set","entry_id":rows.list.entries[0].entry_id,"label":"Park boundary"}
+        }),
+    );
+    let document = s.document_id().to_string();
+    let preview = s
+        .begin_agent_run_scoped(&document, Some(vec!["page.legend.get".into()]), true)
+        .unwrap();
+    let full = s.begin_agent_run(&document).unwrap();
+    let before = content(&s);
+    assert!(matches!(
+        s.invoke_agent_controlled(&preview, request.clone()),
+        Outcome::Unavailable { .. }
+    ));
+    assert_eq!(content(&s), before);
+    assert!(s.invoke_agent_controlled(&full, request.clone()).is_ok());
+    assert_eq!(s.revision(), rows.revision + 1);
+    assert_eq!(labels(&s.legend_get(&id).unwrap())[0], "Park boundary");
+    assert!(!s.invoke_agent_controlled(&full, request.clone()).is_ok());
+    full.stop();
+    assert!(matches!(
+        s.invoke_agent_controlled(&full, request),
+        Outcome::Cancelled { .. }
+    ));
+    s.undo().unwrap();
+    assert_eq!(content(&s), before);
+}
+
 #[test]
 fn manual_legend_entries_follow_their_rule_or_require_reconciliation() {
     use crate::LegendOverrideAction::{Reconcile, Reorder, Set};

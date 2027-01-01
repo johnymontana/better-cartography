@@ -1,0 +1,26 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {"type": "Feature", "properties": {"category": "Camp"}, "geometry": {"type": "Point", "coordinates": [0.002, 0.0001]}},
+    {
+      "type": "Feature",
+      "properties": {"category": "Camp"},
+      "geometry": {"type": "Point", "coordinates": [0.00236, 0.0003]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"category": "Shelter"},
+      "geometry": {"type": "Point", "coordinates": [0.00255, -0.0002]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"category": "Camp"},
+      "geometry": {"type": "Point", "coordinates": [-0.002, -0.0016]}
+    },
+    {
+      "type": "Feature",
+      "properties": {"category": "Shelter"},
+      "geometry": {"type": "Point", "coordinates": [-0.0028, 0.0017]}
+    }
+  ]
+}

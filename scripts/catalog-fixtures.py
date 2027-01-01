@@ -737,9 +737,9 @@ TYPE_SIZE = {SHORT: 2, LONG: 4, ASCII: 1, DOUBLE: 8}
 def tiff(width, height, values, scale, tiepoint, geokeys, unit, nodata=None,
          sample_format=3, bits=32, value_scale=None, value_offset=None):
     """A little-endian, uncompressed, single-strip GeoTIFF: Float32 by
-    default; `sample_format` 1 and `bits` 16 write UInt16 (a STAC band,
-    #347), `value_scale`/`value_offset` its GDAL scale and offset."""
-    fmt = {(3, 32): "<f", (1, 16): "<H"}[(sample_format, bits)]
+    default. With 16 bits, sample formats 1 and 2 write UInt16 and
+    Int16 respectively. value_scale and value_offset are GDAL metadata."""
+    fmt = {(3, 32): "<f", (1, 16): "<H", (2, 16): "<h"}[(sample_format, bits)]
     pixels = b"".join(struct.pack(fmt, v) for v in values)
     assert len(pixels) == width * height * bits // 8
     items = []
@@ -770,6 +770,10 @@ def tiff(width, height, values, scale, tiepoint, geokeys, unit, nodata=None,
     ]
     if nodata is not None:
         entries.append((42113, ASCII, (repr(nodata).removesuffix(".0")).encode() + b"\0"))
+    return encode_tiff(entries, pixels)
+
+
+def encode_tiff(entries, pixels):
     ifd_offset = 8
     ifd_size = 2 + 12 * len(entries) + 4
     data_offset = ifd_offset + ifd_size
@@ -811,6 +815,59 @@ def tiff(width, height, values, scale, tiepoint, geokeys, unit, nodata=None,
     ifd += struct.pack("<I", 0)
     assert len(ifd) == ifd_size
     return b"II*\0" + struct.pack("<I", ifd_offset) + bytes(ifd) + bytes(out_of_line) + pixels
+
+
+def regional_smoke_grids():
+    """Test-owned crops matching the two regional raster import tests (#1165)."""
+    geographic = [1, 1, 0, 3, 1024, 0, 1, 2, 1025, 0, 1, 1, 2048, 0, 1, 4326]
+    projected = [1, 1, 0, 3, 1024, 0, 1, 1, 1025, 0, 1, 1, 3072, 0, 1, 6933]
+    return {
+        "synthetic-mapbiomas.tif": tiff(2, 2, [3, 33, 3, 33], [0.00027, 0.00027, 0],
+                                        [0, 0, 0, -51, -19, 0], geographic, None,
+                                        sample_format=1, bits=16),
+        # Zero observations is valid. Only -999 means missing.
+        "synthetic-deafrica.tif": tiff(2, 2, [0, 9, 32767, -999], [30, 30, 0],
+                                       [0, 0, 0, 2000000, 100000, 0], projected, None,
+                                       nodata=-999, sample_format=2, bits=16),
+    }
+
+
+def worldcover_smoke_tile():
+    """Synthetic v200 N39W108. Only one 512² block of the 36,000² grid exists."""
+    side = 512
+    across = (36000 + side - 1) // side
+    x, y = 30000, 24000  # (-105.5, 40), on native-grid boundaries.
+    block = bytearray(side * side)
+    for row in range(12):
+        start = (y % side - 6 + row) * side + x % side - 6
+        left, right = (10, 30) if row < 6 else (50, 80)
+        block[start:start + 12] = bytes([left] * 6 + [right] * 6)
+    pixels = zlib.compress(block)
+    offsets = [0] * (across * across)
+    sizes = [0] * len(offsets)
+    index = (y // side) * across + x // side
+    sizes[index] = len(pixels)
+    colors = {10: "006400", 20: "ffbb22", 30: "ffff4c", 40: "f096ff", 50: "fa0000",
+              60: "b4b4b4", 70: "f0f0f0", 80: "0064c8", 90: "0096a0", 95: "00cf75", 100: "fae6a0"}
+    palette = [0] * 768
+    for code, rgb in colors.items():
+        for component, value in enumerate(bytes.fromhex(rgb)):
+            palette[component * 256 + code] = value * 257
+    attrs = {"product_type": "LandCover Map", "product_tile": "N39W108", "product_version": "V2.0.0",
+             "algorithm_version": "V2.0.0", "time_start": "2021-01-01T00:00:00Z", "time_end": "2021-12-31T23:59:59Z"}
+    items = "".join(f'<Item name="{key}">{value}</Item>' for key, value in attrs.items())
+    entries = [
+        (256, SHORT, [36000]), (257, SHORT, [36000]), (258, SHORT, [8]),
+        (259, SHORT, [8]), (262, SHORT, [3]), (277, SHORT, [1]), (284, SHORT, [1]),
+        (320, SHORT, palette), (322, SHORT, [side]), (323, SHORT, [side]),
+        (324, LONG, offsets), (325, LONG, sizes), (339, SHORT, [1]),
+        (33550, DOUBLE, [1 / 12000, 1 / 12000, 0]), (33922, DOUBLE, [0, 0, 0, -108, 42, 0]),
+        (34735, SHORT, [1, 1, 0, 3, 1024, 0, 1, 2, 1025, 0, 1, 1, 2048, 0, 1, 4326]),
+        (42112, ASCII, f"<GDALMetadata>{items}</GDALMetadata>".encode() + b"\0"),
+        (42113, ASCII, b"0\0"),
+    ]
+    offsets[index] = len(encode_tiff(entries, b""))
+    return encode_tiff(entries, pixels)
 
 
 def dem_nodata():

@@ -69,4 +69,29 @@ pub struct LabelDiagnostics {
     pub evidence_limited: bool,
     /// At most 256 rows. Problems first, then layer order, class and feature ID.
     pub decisions: Vec<LabelDecision>,
+    /// Ephemeral, requested only for a particular page proof. Keep these
+    /// results separate from the ordinary diagnostics contract and budget.
+    #[serde(skip)]
+    pub required_names: Vec<RequiredName>,
+}
+
+/// Count every match, retaining at most three stable choices per query.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RequiredName {
+    pub count: usize,
+    pub examples: Vec<RequiredLabel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RequiredLabel {
+    pub id: String,
+    pub layer_id: LayerId,
+    pub feature_id: i64,
+    pub state: LabelState,
+    pub reason: LabelReason,
+    pub pinned: bool,
+    pub overridden: bool,
+    pub opacity: f32,
+    /// Union of placement boxes (including repeats), in frame coordinates.
+    pub bounds: Option<[f32; 4]>,
 }

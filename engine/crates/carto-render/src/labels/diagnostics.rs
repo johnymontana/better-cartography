@@ -147,7 +147,23 @@ pub(super) fn diagnostics(
         trace[owners[p.label_id as usize]].drawn += 1;
     }
 
-    // Count everything, but never format a name or build a stable ID for
+    if !pass.required_names.is_empty() {
+        result.required_names = required_names(
+            pass,
+            &trace,
+            fixed
+                .iter()
+                .map(|(i, p)| (*i, p))
+                .chain(placed.iter().map(|p| {
+                    (
+                        owners[p.label_id as usize],
+                        &candidates[p.candidate_index].position,
+                    )
+                })),
+        );
+    }
+
+    // For ordinary diagnostics, never format a name or build a stable ID for
     // rows beyond the cap. Break ties by class and stable feature ID,
     // independent of the database scan order.
     let requests = &pass.requests;
@@ -252,4 +268,78 @@ pub(super) fn diagnostics(
     result.truncated = rows.len() < result.total;
     result.decisions = rows;
     result
+}
+
+/// Inspect *all* requests before the diagnostic sample is taken. Cap retained
+/// state independently of the frame density, even for a very common name.
+fn required_names<'a>(
+    pass: &LabelPass,
+    trace: &[DecisionTrace],
+    positions: impl Iterator<Item = (usize, &'a Position)>,
+) -> Vec<carto_core::display_list::RequiredName> {
+    use carto_core::display_list::{RequiredLabel, RequiredName};
+    let queries: Vec<_> = pass
+        .required_names
+        .iter()
+        .take(12)
+        .map(|q| q.trim().to_lowercase())
+        .collect();
+    let mut choices = vec![(0usize, Vec::new()); queries.len()];
+    let by_id = queries.iter().any(|q| q.starts_with("id:"));
+    for (i, r) in pass.requests.iter().enumerate() {
+        let key = by_id.then(|| id(r));
+        let text = r.text.trim();
+        let folded = (text.chars().take(129).count() <= 128).then(|| text.to_lowercase());
+        for (q, (count, examples)) in queries.iter().zip(&mut choices) {
+            let found = match q.strip_prefix("id:") {
+                Some(stable) => key.as_deref() == Some(stable),
+                None => folded.as_ref() == Some(q),
+            };
+            if found {
+                *count += 1;
+                examples.push((r.layer, r.class, r.feature.feature_id, i));
+                examples.sort_unstable();
+                examples.truncate(3);
+            }
+        }
+    }
+
+    let mut bounds: HashMap<usize, Option<[f32; 4]>> = choices
+        .iter()
+        .flat_map(|(_, rows)| rows.iter().map(|row| (row.3, None)))
+        .collect();
+    for (i, position) in positions {
+        if let Some(entry) = bounds.get_mut(&i) {
+            for &[x, y, u, v] in &position.boxes {
+                *entry = Some(match *entry {
+                    Some([a, b, c, d]) => [a.min(x), b.min(y), c.max(u), d.max(v)],
+                    None => [x, y, u, v],
+                });
+            }
+        }
+    }
+    choices
+        .into_iter()
+        .map(|(count, rows)| RequiredName {
+            count,
+            examples: rows
+                .into_iter()
+                .map(|(_, _, _, i)| {
+                    let r = &pass.requests[i];
+                    let (state, reason) = trace[i].classify(r);
+                    RequiredLabel {
+                        id: id(r),
+                        layer_id: r.feature.layer,
+                        feature_id: r.feature.feature_id,
+                        state,
+                        reason,
+                        pinned: r.anchor_px.is_some(),
+                        overridden: r.label_override.is_some(),
+                        opacity: pass.layers[r.layer].opacity,
+                        bounds: bounds[&i],
+                    }
+                })
+                .collect(),
+        })
+        .collect()
 }

@@ -1,0 +1,2 @@
+// Device settings belong in the developer's gitignored local file.
+#include? "Signing.local.xcconfig"

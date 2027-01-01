@@ -3,7 +3,7 @@
 //! `catalog.recipe.run` runs [`Session::run_recipe`] inline, as
 //! `catalog.acquisition.run` runs its job.
 
-use carto_catalog::{AreaKind, RecipePlan};
+use carto_catalog::{AreaKind, Completeness, RecipePlan, SourceSnapshot};
 
 use super::super::registry::{Arguments, Handler, Reply, result_json};
 use super::catalog::{area_kind, run_refusal};
@@ -22,16 +22,33 @@ fn list(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     Ok(Reply::value(result_json(&recipes)?, summary))
 }
 
-fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+fn request(a: &mut Arguments) -> Result<RecipePlanRequest, SessionError> {
     let recipe_id = a.str("recipe_id")?;
     let area = a.opt_str("area")?;
     let area = area_kind(a, area)?.unwrap_or(AreaKind::MapExtent);
     let keep_completed = a.opt_bool("keep_completed")?.unwrap_or(false);
-    let plan = s.catalog_recipe_plan(RecipePlanRequest {
+    let choices = a
+        .opt::<serde_json::Value>("choices")?
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|_| {
+            a.refuse(
+                "choices",
+                "type",
+                "Use a map of recipe roles to source choices.".into(),
+            )
+        })?
+        .unwrap_or_default();
+    Ok(RecipePlanRequest {
+        choices,
         recipe_id,
         area,
         keep_completed,
-    })?;
+    })
+}
+
+fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    let plan = s.catalog_recipe_plan(request(a)?)?;
     let summary = if plan.acquirable {
         let missing = match plan.missing_roles.len() {
             0 => String::new(),
@@ -55,12 +72,142 @@ fn preview(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
             .map(|m| format!("{}: {}", m.role, m.reason))
             .collect();
         format!(
-            "Plan for {}: cannot run without keep_completed ({}); nothing was sent",
+            "Plan for {}: review missing sources before Add ({}); nothing was sent",
             plan.title,
             missing.join("; ")
         )
     };
     Ok(Reply::value(result_json(&plan)?, summary))
+}
+
+// Prepare Offline attaches a local copy to each retained asset. It does
+// not change the acquired source, the original digest or the coverage.
+fn delivery(value: &serde_json::Value) -> Option<SourceSnapshot> {
+    let mut source = SourceSnapshot::from_stored(value).ok()?;
+    for asset in &mut source.resolved_assets {
+        asset.pinned = None;
+    }
+    Some(source)
+}
+
+/// Only return role evidence, never a job's raw snapshot, saved URLs or
+/// arbitrary layer names. A completed job may have been undone since Add.
+fn get(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
+    use serde_json::json;
+    let input = request(a)?;
+    let job_id = a.opt_str("job_id")?;
+    let plan_id = a.opt_str("recipe_plan_id")?;
+    let (job_id, plan_id) =
+        match (job_id, plan_id) {
+            (None, None) => {
+                let p = s.catalog_recipe_plan(input)?;
+                let roles: Vec<_> = p.roles.iter().map(|role| {
+                let plan = role.plan.as_ref();
+                let local = role.local.as_ref();
+                let descriptor = s.catalog().describe(&role.dataset_id);
+                json!({
+                    "role":role.role,"required":role.required,"dataset_id":role.dataset_id,
+                    "plan_id": plan.map(|p| &p.plan_id).or_else(|| local.map(|l| &l.plan_id)),
+                    "local_layer_id":local.map(|l| &l.layer_id),"omitted":role.omitted(),
+                    "download_bytes":plan.map(|p| &p.estimates.download_bytes),
+                    "credit":descriptor.and_then(|d| d.licence.attribution.as_ref()),
+                    "access":descriptor.map(|d| &d.licence.name),
+                    "needs_download":plan.is_some() && role.missing.is_none()
+                })
+            }).collect();
+                return Ok(Reply::value(
+                    json!({
+                        "recipe_id":p.recipe_id,"recipe_plan_id":p.recipe_plan_id,
+                        "scale_denominator":p.scale_denominator,"fits":p.fits,
+                        "roles":roles,"missing_roles":p.missing_roles,
+                        "total_download_bytes":p.total_download_bytes,"acquirable":p.acquirable
+                    }),
+                    "Preview only. Review downloads and saved layers in Catalog. Nothing was sent.",
+                ));
+            }
+            (Some(job), Some(plan))
+                if input.choices.is_empty()
+                    && !input.keep_completed
+                    && input.area == AreaKind::MapExtent =>
+            {
+                (job, plan)
+            }
+            _ => {
+                return Err(a.refuse(
+                    "job_id",
+                    "conflict",
+                    "For reconciliation, give only recipe_id, job_id and recipe_plan_id.".into(),
+                ));
+            }
+        };
+    let Some(job) = s
+        .job_record(&job_id)
+        .filter(|j| j.operation_id.as_deref() == Some(crate::RECIPE_OPERATION))
+    else {
+        return Err(a.refuse("job_id", "missing_target", "No such recipe job.".into()));
+    };
+    let Some(result) = job.result.as_ref() else {
+        return Ok(Reply::value(
+            json!({"job_id":job.id,"state":job.state,"complete":false,"offline_ready":false}),
+            "There is no verified group for this job.",
+        ));
+    };
+    if result["recipe_plan_id"] != plan_id || result["recipe_id"] != input.recipe_id {
+        return Err(a.refuse(
+            "recipe_plan_id",
+            "mismatch",
+            "This job did not run that reviewed recipe plan.".into(),
+        ));
+    }
+    let group = result["group_id"]
+        .as_str()
+        .and_then(|id| s.existing_layer(id).ok())
+        .and_then(|id| s.project.layer(id));
+    let children = group
+        .and_then(|l| l.children())
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut complete = job.state == crate::JobState::Completed
+        && result["partial"] == false
+        && !children.is_empty();
+    let mut ready = true;
+    let mut roles = Vec::new();
+    let mut index = 0;
+    for role in result["roles"].as_array().into_iter().flatten() {
+        let id = role["layer_id"].as_str();
+        let added = role["status"] == "added";
+        let recorded = delivery(&role["snapshot"]);
+        let verified = added
+            && recorded.is_some()
+            && children.get(index).is_some_and(|l| {
+                if let Some(carto_core::LayerSource::Catalog { snapshot }) = &l.source {
+                    id == Some(l.id.to_string().as_str()) && delivery(snapshot) == recorded
+                } else {
+                    false
+                }
+            });
+        if added {
+            index += 1;
+        }
+        // Older receipts can say partial=false even with a partial terrain layer.
+        let covered =
+            verified && recorded.is_some_and(|s| s.completeness == Completeness::Complete);
+        let offline = covered
+            && s.offline_readiness(id)
+                .is_ok_and(|r| r.ready && r.layers.len() == 1);
+        if role["status"] != "omitted" {
+            complete &= covered;
+            ready &= offline;
+        }
+        roles.push(json!({"role":role["role"],"status":role["status"],"plan_id":role["snapshot"]["plan_id"],
+            "layer_id":id,"verified":verified,"complete":covered,"offline":offline}));
+    }
+    complete &= index == children.len();
+    Ok(Reply::value(
+        json!({"job_id":job.id,"recipe_id":input.recipe_id,"recipe_plan_id":plan_id,
+        "group_id":result["group_id"],"state":job.state,"roles":roles,"complete":complete,"offline_ready":complete && ready}),
+        "Checked recorded role and layer IDs against the current map.",
+    ))
 }
 
 fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
@@ -111,18 +258,24 @@ fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
     let mut summary = format!(
         "Added “{}”: {added} of {} layer(s) in one group",
         outcome.group_name,
-        outcome.roles.len()
+        outcome
+            .roles
+            .iter()
+            .filter(|r| r.status != RoleStatus::Omitted)
+            .count()
     );
     let missing: Vec<&str> = outcome
         .roles
         .iter()
-        .filter(|r| r.status != RoleStatus::Added)
+        .filter(|r| !matches!(r.status, RoleStatus::Added | RoleStatus::Omitted))
         .map(|r| r.role.as_str())
         .collect();
     if !missing.is_empty() {
         summary.push_str(&format!("; not added: {}", missing.join(", ")));
     }
     let result = serde_json::json!({
+        "recipe_id": outcome.recipe_id,
+        "recipe_plan_id": outcome.recipe_plan_id,
         "job_id": outcome.job_id,
         "group_id": outcome.group_id,
         "group_name": outcome.group_name,
@@ -139,6 +292,7 @@ fn run(s: &mut Session, a: &mut Arguments) -> Result<Reply, SessionError> {
 
 pub(super) const HANDLERS: &[(&str, Handler)] = &[
     ("catalog.recipe.list", list),
+    ("catalog.recipe.get", get),
     ("catalog.recipe.preview", preview),
     ("catalog.recipe.run", run),
 ];
@@ -220,6 +374,7 @@ mod tests {
         // preview
         let direct = s
             .catalog_recipe_plan(RecipePlanRequest {
+                choices: Default::default(),
                 recipe_id: FIXTURE_RECIPE_ID.into(),
                 area: AreaKind::MapExtent,
                 keep_completed: true,
@@ -236,7 +391,7 @@ mod tests {
             "catalog.recipe.preview",
             json!({"recipe_id": FIXTURE_RECIPE_ID, "area": "current_view",
                    "view_extent": {"min_x":10.0,"min_y":50.0,"max_x":10.1,"max_y":50.08},
-                   "keep_completed": false}),
+                   "keep_completed": false, "choices": {}}),
         );
         let outcome = s.invoke(InvokeRequest::new(
             "catalog.recipe.preview",
@@ -249,7 +404,33 @@ mod tests {
             (errors[0].path.as_str(), errors[0].code.as_str()),
             ("/recipe_id", "missing_target")
         );
-        for id in ["catalog.recipe.list", "catalog.recipe.preview"] {
+        assert_reads_every_argument(
+            &mut s,
+            "catalog.recipe.get",
+            json!({"recipe_id":FIXTURE_RECIPE_ID,"job_id":"x","recipe_plan_id":"z","choices":{},
+                   "keep_completed":false,"area":"current_view",
+                   "view_extent":{"min_x":10.0,"min_y":50.0,"max_x":10.1,"max_y":50.08}}),
+        );
+        let Outcome::Success { result, .. } = s.invoke(InvokeRequest::new(
+            "catalog.recipe.get",
+            json!({"recipe_id":FIXTURE_RECIPE_ID}),
+        )) else {
+            panic!("preview failed")
+        };
+        assert_eq!(
+            result["roles"][0]["plan_id"],
+            direct.roles[0].plan.as_ref().unwrap().plan_id
+        );
+        assert!(!result.to_string().contains("http"));
+        let bad = s.invoke(InvokeRequest::new("catalog.recipe.get", json!({
+            "recipe_id":"hiking","choices":{"paths":{"kind":"download","dataset_id":"secret-token"}}})));
+        assert!(matches!(bad, Outcome::ValidationError { .. }));
+        assert!(!bad.to_json().contains("secret-token"));
+        for id in [
+            "catalog.recipe.list",
+            "catalog.recipe.preview",
+            "catalog.recipe.get",
+        ] {
             let row = find(id).unwrap();
             assert_eq!(rule_for(row), Rule::Allow, "{id}");
             assert!(!row.prerequisites.contains(&Prerequisite::Network));
@@ -301,6 +482,17 @@ mod tests {
         let job = s.job_record(result["job_id"].as_str().unwrap()).unwrap();
         assert_eq!(job.state, crate::JobState::Completed);
         assert_eq!(job.label, "Adding Fixture basemap");
+        let check = json!({"recipe_id":FIXTURE_RECIPE_ID,"job_id":job.id,"recipe_plan_id":plan["recipe_plan_id"]});
+        let Outcome::Success {
+            result: verified, ..
+        } = s.invoke(InvokeRequest::new("catalog.recipe.get", check.clone()))
+        else {
+            panic!("reconciliation failed")
+        };
+        assert_eq!(verified["complete"], true);
+        assert_eq!(verified["offline_ready"], true);
+        assert_eq!(verified["roles"][0]["layer_id"], roles[0]["layer_id"]);
+        assert!(!verified.to_string().contains("http"));
         // A replayed key returns the recorded job, adds and sends nothing.
         let requests = server.requests().len();
         let replay = invoke_approved(
@@ -347,6 +539,15 @@ mod tests {
         assert_eq!(server.requests().len(), requests);
         let plan = preview(&mut s);
         assert_reads_every_argument(&mut s, RUN, json!({"recipe_plan_id": "x", "plan": plan}));
+        s.undo().unwrap(); // view extent
+        s.undo().unwrap(); // Add
+        let Outcome::Success { result: undone, .. } =
+            s.invoke(InvokeRequest::new("catalog.recipe.get", check))
+        else {
+            panic!("reconciliation failed")
+        };
+        assert_eq!(undone["complete"], false);
+        assert_eq!(undone["offline_ready"], false);
     }
 
     #[test]
