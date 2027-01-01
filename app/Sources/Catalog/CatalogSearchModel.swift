@@ -888,6 +888,7 @@ final class CatalogSearchModel {
     private func registerTransfer(_ jobID: String, plan: CatalogAcquisitionPlan) {
         issuedPlan = nil
         document.catalogJobs.remember(id: jobID, offer: transferOffer(plan))
+        document.catalogJobs.rememberLaunch(jobID, plan: plan)
         reviewingJobID = nil
         let inputs = reviewInputs(dataset: plan.datasetId, area: plan.area.reviewArea, jobID: jobID)
         document.studioActivity.remember(.dataset(inputs), for: jobID)

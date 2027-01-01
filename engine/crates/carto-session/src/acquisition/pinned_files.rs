@@ -253,6 +253,49 @@ pub(super) fn strong(etag: Option<&str>) -> Option<&str> {
     })
 }
 
+/// Validate an identity-encoded slice of the exact approved object. A 200
+/// response to a partial request must never be used as a full-file fallback.
+pub(super) fn check_interval(
+    response: &HttpResponse,
+    url: &str,
+    etag: &str,
+    bytes: u64,
+    at: u64,
+    len: u64,
+) -> Result<(), SessionError> {
+    let last = at + len - 1;
+    if response.status == 412
+        || (response.status == 206 && strong(response.header("etag")) != Some(etag))
+    {
+        return Err(AcquisitionFailure::Changed {
+            location: without_query(url),
+        }
+        .into());
+    }
+    if response.status != 206 {
+        return Err(Client::failed(url, response).into());
+    }
+    let expected = format!("bytes {at}-{last}/{}", bytes);
+    if response.header("content-range") != Some(expected.as_str())
+        || response.bytes.len() as u64 != len
+        || (response.headers.contains_key("content-length")
+            && response
+                .header("content-length")
+                .and_then(|v| v.parse::<u64>().ok())
+                != Some(len))
+        || (response.headers.contains_key("content-encoding")
+            && !response
+                .header("content-encoding")
+                .is_some_and(|s| s.eq_ignore_ascii_case("identity")))
+    {
+        return Err(AcquisitionFailure::Verify {
+            reason: "Invalid pinned byte range or encoding.".into(),
+        }
+        .into());
+    }
+    Ok(())
+}
+
 /// `Retry-After` in whole seconds (the HTTP-date form is not read).
 fn retry_after(response: &HttpResponse) -> Option<u64> {
     response.header("retry-after")?.parse().ok()

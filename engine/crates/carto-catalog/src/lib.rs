@@ -29,6 +29,7 @@ mod compare;
 mod connection;
 mod copernicus;
 mod descriptor;
+pub mod gebco;
 pub mod lookout;
 mod natural_earth;
 mod ogc_imagery;
@@ -171,6 +172,7 @@ struct CatalogSchemas {
     plan_request: PlanRequest,
     plan: AcquisitionPlan,
     transfer_status: TransferStatus,
+    gebco_evidence: gebco::GebcoEvidence,
     snapshot: SourceSnapshot,
     lookout_inventory: lookout::LookoutInventory,
     search_request: SearchRequest,

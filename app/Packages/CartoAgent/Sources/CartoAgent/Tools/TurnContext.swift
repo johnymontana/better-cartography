@@ -82,6 +82,7 @@ public final class TurnContext: Sendable {
         var catalogLookouts = false
         var catalogHealth = false
         var catalogTransfer = false
+        var catalogGebco = false
         var catalogLibrary = false
         var catalogSurvey = false
         var catalogTerrain = false
@@ -112,6 +113,7 @@ public final class TurnContext: Sendable {
     /// text goes through `requireProposal` alone and cannot set it.
     var catalogLibrary: Bool { state.withLock { $0.catalogLibrary } }
     var catalogLookouts: Bool { state.withLock { $0.catalogLookouts } }
+    var catalogGebco: Bool { state.withLock { $0.catalogGebco } }
     var catalogHealth: Bool { state.withLock { $0.catalogHealth } }
     var catalogTerrain: Bool { state.withLock { $0.catalogTerrain } }
     var catalogTransfer: Bool { state.withLock { $0.catalogTransfer } }
@@ -127,6 +129,7 @@ public final class TurnContext: Sendable {
                 $0.catalogPlanRequired = true
                 $0.catalogNamedArea = $0.catalogNamedArea || PhaseRouter.needsCatalogAreaReview(request)
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
+                $0.catalogGebco = $0.catalogGebco || PhaseRouter.asksForGebcoEvidence(words)
                 $0.catalogHealth = $0.catalogHealth || asksForHealth
                 $0.catalogTerrain = $0.catalogTerrain || PhaseRouter.asksForTerrain(words)
                 $0.catalogBareEarth = $0.catalogBareEarth || PhaseRouter.asksForBareEarth(words)
@@ -360,11 +363,11 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "workflow.review_required", scope: row.id,
                 diagnostic: "Choose the local file and confirm the import in native review.")
         }
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain, gebco: catalogGebco).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             return .denied(reasonCode: "catalog.plan_only", scope: row.id,
-                diagnostic: "This request can only inspect the catalog. The user adds data in Catalog.")
+                diagnostic: catalogGebco ? "Read the selected layer with catalog.gebco.describe only. No new data or export is needed." : "This request can only inspect the catalog. The user adds data in Catalog.")
         }
         if row.id == "catalog.terrain.get", state.withLock({ $0.catalogBareEarth }) {
             struct Request: Decodable { let bare_earth: Bool }

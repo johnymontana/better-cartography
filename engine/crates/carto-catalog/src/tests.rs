@@ -124,6 +124,8 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
             // the benchmark's file live on 2026-10-22.
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-22"));
             assert_eq!(d.licence.checked_on.as_deref(), Some("2026-10-22"));
+        } else if d.provider_id == "gebco" {
+            assert_eq!(d.release.verified_on.as_deref(), Some("2026-12-28"));
         } else if d.provider_id == STAC_PROVIDER_ID {
             // #347 verified the Earth Search recipes against the collection
             // JSON on 2026-10-22 (#835 bundles them); the licence wording
@@ -243,6 +245,10 @@ fn search_explains_matches_and_lists_all_on_empty_text() {
             "aws.terrain-tiles",
             "copernicus.glo-30",
             "copernicus.glo-90",
+            "gebco.2026-sub-ice",
+            "gebco.2026-sub-ice-tid",
+            "gebco.2026-surface",
+            "gebco.2026-surface-tid",
             "usgs.3dep-13as",
             "usgs.3dep-1as",
             "usgs.3dep-1as-tetons",
@@ -769,7 +775,7 @@ fn every_family_declares_its_stage_table() {
     for d in catalog.descriptors() {
         let expected: &[&str] = match d.provider_id.as_str() {
             "overture" => &overture,
-            "natural-earth" | "gnis" | "ffla" => &pinned,
+            "gebco" | "natural-earth" | "gnis" | "ffla" => &pinned,
             "copernicus" | "aws" | "usgs" => &tiles,
             // STAC composites (#347; bundled by #835).
             "stac" => &pinned,
@@ -2448,6 +2454,148 @@ fn bundled_sentinel_2_plan_needs_scenes_and_landsat_is_unavailable() {
             Some(format!("not addable in this build: {LANDSAT_UNAVAILABLE}"))
         );
     }
+}
+
+#[test]
+fn gebco_does_not_displace_land_terrain_for_a_trail_proposal() {
+    let catalog = Catalog::bundled();
+    let at = area(-110.8, 43.7, -110.7, 43.8);
+    let words = proposal_words("Get trails and elevation for this valley");
+    let hits = catalog.proposal_hits(&words, &SearchFilters::default(), &at, &[]);
+    let picked = choose_candidates(&hits, PROPOSAL_MAX_CANDIDATES);
+    assert!(picked.iter().any(|h| h.dataset_id == "aws.terrain-tiles"));
+    assert!(
+        picked
+            .iter()
+            .any(|h| h.dataset_id == "overture.transportation")
+    );
+    assert_eq!(unmatched_words(&words, &hits), ["valley"]);
+
+    // The Elevation column already indexes this word on all four GEBCO grids.
+    let filters = SearchFilters {
+        provider: Some("gebco".into()),
+        ..Default::default()
+    };
+    let hits = catalog.proposal_hits(&words, &filters, &at, &[]);
+    assert!(hits.iter().any(|h| h.dataset_id.starts_with("gebco.")));
+    assert_eq!(
+        search("GEBCO sub-ice elevation").hits[0].dataset_id,
+        "gebco.2026-sub-ice"
+    );
+}
+
+#[test]
+fn gebco_plans_price_only_registered_numeric_windows() {
+    use crate::gebco::{Product, SOLENT, Window};
+    let catalog = Catalog::bundled();
+    let w = SOLENT.bounds();
+    assert_eq!(Window::covering(w), Some(SOLENT));
+    let coast = area(w.west, w.south, w.east, w.north);
+    let mut ids = BTreeSet::new();
+    for d in catalog.descriptors().filter(|d| d.provider_id == "gebco") {
+        let product = Product::for_id(&d.id).unwrap();
+        assert_eq!(d.pinned_assets.len(), 1 + usize::from(product.include_tid));
+        assert_eq!(d.release.id, gebco::EDITION);
+        assert!(d.licence.attribution.as_ref().unwrap().contains(gebco::DOI));
+        let p = catalog.plan(&request(&d.id), coast.clone()).unwrap();
+        assert!(p.acquirable && ids.insert(p.plan_id));
+        assert_eq!(p.estimates.requests.value, Some(0));
+        assert_eq!(p.estimates.download_bytes.value, Some(0));
+        assert!(!p.destination.can_reveal_area);
+        let p = catalog.plan(&request(&d.id), area(0., 0., 1., 1.)).unwrap();
+        assert!(p.acquirable && p.destination.can_reveal_area);
+        let files = d.pinned_assets.len() as u64;
+        let metadata = 21596 + 6940 * (files - 1) + 8 * 484 * files;
+        assert_eq!(p.estimates.requests.value, Some(247 * files));
+        assert_eq!(
+            p.estimates.download_bytes.value,
+            Some(metadata + 240 * 240 * (1 + files))
+        );
+        let t = p.transfer.unwrap();
+        assert_eq!(t.unit, TransferUnit::FileRange);
+        assert!(t.checkpoint_budget.is_some());
+        let blocked = catalog
+            .plan(&request(&d.id), area(-180., -90., 180., 90.))
+            .unwrap();
+        assert!(!blocked.acquirable);
+        assert!(
+            blocked
+                .estimates
+                .download_bytes
+                .reason
+                .unwrap()
+                .contains(&product.archive_bytes().to_string())
+        );
+    }
+    assert_eq!(ids.len(), 4);
+    assert!(
+        Window::covering(area(179.999, 89.999, 180., 90.).bounds)
+            .unwrap()
+            .supported()
+    );
+    assert!(
+        !Window {
+            col: u32::MAX,
+            row: 0,
+            width: 1,
+            height: 1
+        }
+        .supported()
+    );
+}
+
+#[test]
+fn gebco_solent_source_bytes_are_pinned_without_sign_based_masks() {
+    use sha2::{Digest, Sha256};
+    assert_eq!(
+        gebco::SOLENT_ELEVATION,
+        include_bytes!("../assets/gebco/sub-solent.i16le")
+    );
+    assert_eq!(
+        format!("{:x}", Sha256::digest(gebco::SOLENT_ELEVATION)),
+        "b25b42e9d1106c6f880040666b0de2418154ffe2969de2ae1df33bbc958d1982"
+    );
+    assert_eq!(
+        format!("{:x}", Sha256::digest(gebco::SOLENT_TID)),
+        "ea4780201dcd9e6062fb5829206d10b2fe2d3142813d3e60257c036e43735eb2"
+    );
+    assert_eq!(
+        gebco::SOLENT_ELEVATION
+            .chunks_exact(2)
+            .zip(gebco::SOLENT_TID)
+            .filter(|(bytes, tid)| i16::from_le_bytes([bytes[0], bytes[1]]) > 0 && **tid == 16)
+            .count(),
+        50
+    );
+}
+
+#[test]
+fn gebco_evidence_never_uses_height_sign_or_fills_to_classify_a_depth() {
+    use crate::gebco::{GebcoEvidence, MISSING, Product};
+    let p = Product::for_id("gebco.2026-sub-ice-tid").unwrap();
+    let heights = [-113, 12, MISSING, 0, -1, -500, 2, -20];
+    let codes = [0, 16, 11, 48, 70, 72, -3, MISSING];
+    let evidence = GebcoEvidence::from_verified(p, &heights, Some(&codes));
+    assert_eq!(evidence.missing_elevations, 1);
+    assert_eq!(
+        evidence
+            .source_types
+            .iter()
+            .map(|entry| (entry.code, entry.category.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (None, "unknown"),
+            (Some(-3), "unknown"),
+            (Some(0), "land"),
+            (Some(16), "direct"),
+            (Some(48), "indirect"),
+            (Some(70), "mixed"),
+            (Some(72), "constraint")
+        ]
+    );
+    assert_eq!(evidence.warning, gebco::WARNING);
+    let unmatched = GebcoEvidence::from_verified(p, &heights, Some(&codes[1..]));
+    assert!(!unmatched.matched && unmatched.source_types.is_empty());
 }
 
 #[test]

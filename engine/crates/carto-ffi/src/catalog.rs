@@ -27,6 +27,15 @@ fn encoded(result: serde_json::Result<String>) -> Result<String, EngineError> {
 
 #[uniffi::export]
 impl Engine {
+    pub fn catalog_gebco_evidence(&self, layer_id: String) -> Result<String, EngineError> {
+        let evidence = self.with(|s| s.gebco_evidence(&layer_id))?;
+        encoded(serde_json::to_string(&evidence))
+    }
+
+    pub fn catalog_export_gebco(&self, layer_id: String, path: String) -> Result<(), EngineError> {
+        self.with(|s| s.export_gebco(&layer_id, std::path::Path::new(&path)))
+    }
+
     pub fn catalog_registry_status(&self, dataset_id: String) -> Result<String, EngineError> {
         let report = self.with(|s| s.catalog_registry_status(&dataset_id))?;
         encoded(serde_json::to_string(&report))
@@ -508,6 +517,40 @@ mod tests {
     use serde_json::json;
 
     use crate::Engine;
+
+    #[test]
+    fn catalog_gebco_ffi_and_export() {
+        let engine = Engine::new();
+        let plan=engine.catalog_plan(json!({"dataset_id":"gebco.2026-surface-tid","clip":true,"area":{"kind":"typed_bounds","bounds":carto_catalog::gebco::SOLENT.bounds()}}).to_string()).unwrap();
+        let plan: AcquisitionPlan = serde_json::from_str(&plan).unwrap();
+        assert_eq!(plan.estimates.requests.value, Some(0));
+        let layer = engine
+            .with(|s| {
+                Ok(
+                    s.run_acquisition(plan, Default::default(), Default::default())?
+                        .into_new()
+                        .unwrap()
+                        .layer
+                        .id,
+                )
+            })
+            .unwrap();
+        let expected = engine.with(|s| s.gebco_evidence(&layer)).unwrap();
+        assert!(expected.matched);
+        assert_eq!(
+            serde_json::from_str::<carto_catalog::gebco::GebcoEvidence>(
+                &engine.catalog_gebco_evidence(layer.clone()).unwrap()
+            )
+            .unwrap(),
+            expected
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("numeric.tif").to_str().unwrap().to_owned();
+        engine
+            .catalog_export_gebco(layer.clone(), out.clone())
+            .unwrap();
+        assert!(engine.catalog_export_gebco(layer, out).is_err());
+    }
 
     #[test]
     fn catalog_terrain_ffi_matches_session() {

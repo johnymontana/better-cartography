@@ -565,6 +565,346 @@
       "feature_count": null
     },
     {
+      "id": "gebco.2026-surface",
+      "provider_id": "gebco",
+      "provider_name": "GEBCO",
+      "product": "2026-surface",
+      "title": "GEBCO 2026 · Ice surface",
+      "summary": "Land and ocean elevations including ice surfaces. Positive up in metres. Never use for navigation or safety at sea.",
+      "geometry": {
+        "raster": {
+          "bands": 1
+        }
+      },
+      "coverage": "global",
+      "release": {
+        "id": "GEBCO_2026",
+        "date": null,
+        "pinned": true,
+        "verified_on": "2026-12-28",
+        "note": "Published April 2026. Files dated 17 April. DOI 10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain · acknowledge GEBCO",
+        "url": "https://www.gebco.net/data-products-gridded-bathymetry-data/gebco2026-grid",
+        "attribution": "GEBCO Bathymetric Compilation Group 2026 (2026). The GEBCO_2026 Grid - a continuous terrain model for oceans and land at 15 arc-second intervals. NERC EDS British Oceanographic Data Centre NOC. doi:10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa",
+        "checked_on": "2026-12-28",
+        "restrictions": [
+          "Credit GEBCO and describe adaptations. Do not imply endorsement by GEBCO, IHO or IOC.",
+          "Never use for navigation or safety at sea."
+        ],
+        "note": "A compilation with varied quality and resolution. Check regional errata at https://www.gebco.net/data-products/gridded-bathymetry-data/data-set-errata"
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "Elevation",
+          "data_type": "Int16",
+          "doc": "Metres positive upward, missing −32767. Sign does not identify water."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": {
+        "surface": "unknown",
+        "vertical_unit": "metres",
+        "vertical_reference": "Assumed mean sea level. Shallow-water datums may differ.",
+        "native_resolution_m": null,
+        "nodata": "−32767"
+      },
+      "detail": "15 arc-seconds · EPSG:4326 · cell centres",
+      "source_location": "https://dap.ceda.ac.uk/bodc/gebco/global/gebco_2026/ice_surface_elevation/netcdf/GEBCO_2026.nc",
+      "network": {
+        "destination_host": "dap.ceda.ac.uk",
+        "sends": "HTTPS ranges of pinned NetCDF headers, coordinates and rows. No archive fallback.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "bathymetry",
+        "ocean",
+        "depths",
+        "coast",
+        "seafloor",
+        "terrain",
+        "marine"
+      ],
+      "estimate_basis": "Window size plus validation requests. A GeoTIFF archive alternative would require 4,241,629,269 bytes. This build never downloads archives or treats WMS colours as heights.",
+      "pinned_assets": [
+        {
+          "location": "https://dap.ceda.ac.uk/bodc/gebco/global/gebco_2026/ice_surface_elevation/netcdf/GEBCO_2026.nc",
+          "bytes": 7466018396,
+          "sha256": null,
+          "etag": "\"69e8d8d5-1bd02665c\"",
+          "last_modified": "Wed, 22 Apr 2026 14:19:01 GMT"
+        }
+      ],
+      "feature_count": null
+    },
+    {
+      "id": "gebco.2026-surface-tid",
+      "provider_id": "gebco",
+      "provider_name": "GEBCO",
+      "product": "2026-surface-tid",
+      "title": "GEBCO 2026 · Ice surface + source types",
+      "summary": "Land and ocean elevations including ice surfaces. Positive up in metres. Never use for navigation or safety at sea.",
+      "geometry": {
+        "raster": {
+          "bands": 2
+        }
+      },
+      "coverage": "global",
+      "release": {
+        "id": "GEBCO_2026",
+        "date": null,
+        "pinned": true,
+        "verified_on": "2026-12-28",
+        "note": "Published April 2026. Files dated 17 April. DOI 10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain · acknowledge GEBCO",
+        "url": "https://www.gebco.net/data-products-gridded-bathymetry-data/gebco2026-grid",
+        "attribution": "GEBCO Bathymetric Compilation Group 2026 (2026). The GEBCO_2026 Grid - a continuous terrain model for oceans and land at 15 arc-second intervals. NERC EDS British Oceanographic Data Centre NOC. doi:10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa",
+        "checked_on": "2026-12-28",
+        "restrictions": [
+          "Credit GEBCO and describe adaptations. Do not imply endorsement by GEBCO, IHO or IOC.",
+          "Never use for navigation or safety at sea."
+        ],
+        "note": "A compilation with varied quality and resolution. Check regional errata at https://www.gebco.net/data-products/gridded-bathymetry-data/data-set-errata"
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "Elevation",
+          "data_type": "Int16",
+          "doc": "Metres positive upward, missing −32767. Sign does not identify water."
+        },
+        {
+          "name": "Type Identifier",
+          "data_type": "Int8",
+          "doc": "Uninterpolated GEBCO source code. 0 is land. 127 is missing in the source."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": {
+        "surface": "unknown",
+        "vertical_unit": "metres",
+        "vertical_reference": "Assumed mean sea level. Shallow-water datums may differ.",
+        "native_resolution_m": null,
+        "nodata": "−32767"
+      },
+      "detail": "15 arc-seconds · EPSG:4326 · cell centres",
+      "source_location": "https://dap.ceda.ac.uk/bodc/gebco/global/gebco_2026/ice_surface_elevation/netcdf/GEBCO_2026.nc",
+      "network": {
+        "destination_host": "dap.ceda.ac.uk",
+        "sends": "HTTPS ranges of pinned NetCDF headers, coordinates and rows. No archive fallback.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "bathymetry",
+        "ocean",
+        "depths",
+        "coast",
+        "seafloor",
+        "terrain",
+        "marine",
+        "TID",
+        "source types"
+      ],
+      "estimate_basis": "Window size plus validation requests. A GeoTIFF archive alternative would require 4,337,780,245 bytes. This build never downloads archives or treats WMS colours as heights.",
+      "pinned_assets": [
+        {
+          "location": "https://dap.ceda.ac.uk/bodc/gebco/global/gebco_2026/ice_surface_elevation/netcdf/GEBCO_2026.nc",
+          "bytes": 7466018396,
+          "sha256": null,
+          "etag": "\"69e8d8d5-1bd02665c\"",
+          "last_modified": "Wed, 22 Apr 2026 14:19:01 GMT"
+        },
+        {
+          "location": "https://dap.ceda.ac.uk/bodc/gebco/global/gebco_2026/type_identifier_grid/netcdf/gebco_2026_tid.nc",
+          "bytes": 3733523740,
+          "sha256": null,
+          "etag": "\"69e8da61-de890d1c\"",
+          "last_modified": "Wed, 22 Apr 2026 14:25:37 GMT"
+        }
+      ],
+      "feature_count": null
+    },
+    {
+      "id": "gebco.2026-sub-ice",
+      "provider_id": "gebco",
+      "provider_name": "GEBCO",
+      "product": "2026-sub-ice",
+      "title": "GEBCO 2026 · Sub-ice",
+      "summary": "Bed elevations beneath Greenland and Antarctic ice. TID cannot establish measured bed elevations beneath ice. Positive up in metres. Never use for navigation or safety at sea.",
+      "geometry": {
+        "raster": {
+          "bands": 1
+        }
+      },
+      "coverage": "global",
+      "release": {
+        "id": "GEBCO_2026",
+        "date": null,
+        "pinned": true,
+        "verified_on": "2026-12-28",
+        "note": "Published April 2026. Files dated 17 April. DOI 10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain · acknowledge GEBCO",
+        "url": "https://www.gebco.net/data-products-gridded-bathymetry-data/gebco2026-grid",
+        "attribution": "GEBCO Bathymetric Compilation Group 2026 (2026). The GEBCO_2026 Grid - a continuous terrain model for oceans and land at 15 arc-second intervals. NERC EDS British Oceanographic Data Centre NOC. doi:10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa",
+        "checked_on": "2026-12-28",
+        "restrictions": [
+          "Credit GEBCO and describe adaptations. Do not imply endorsement by GEBCO, IHO or IOC.",
+          "Never use for navigation or safety at sea."
+        ],
+        "note": "A compilation with varied quality and resolution. Check regional errata at https://www.gebco.net/data-products/gridded-bathymetry-data/data-set-errata"
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "Elevation",
+          "data_type": "Int16",
+          "doc": "Metres positive upward, missing −32767. Sign does not identify water."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": {
+        "surface": "unknown",
+        "vertical_unit": "metres",
+        "vertical_reference": "Assumed mean sea level. Shallow-water datums may differ.",
+        "native_resolution_m": null,
+        "nodata": "−32767"
+      },
+      "detail": "15 arc-seconds · EPSG:4326 · cell centres",
+      "source_location": "https://dap.ceda.ac.uk/bodc/gebco/global/gebco_2026/sub_ice_topography_bathymetry/netcdf/GEBCO_2026_sub_ice.nc",
+      "network": {
+        "destination_host": "dap.ceda.ac.uk",
+        "sends": "HTTPS ranges of pinned NetCDF headers, coordinates and rows. No archive fallback.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "bathymetry",
+        "ocean",
+        "depths",
+        "coast",
+        "seafloor",
+        "terrain",
+        "marine"
+      ],
+      "estimate_basis": "Window size plus validation requests. A GeoTIFF archive alternative would require 4,394,854,287 bytes. This build never downloads archives or treats WMS colours as heights.",
+      "pinned_assets": [
+        {
+          "location": "https://dap.ceda.ac.uk/bodc/gebco/global/gebco_2026/sub_ice_topography_bathymetry/netcdf/GEBCO_2026_sub_ice.nc",
+          "bytes": 7466018396,
+          "sha256": null,
+          "etag": "\"69e8d9c1-1bd02665c\"",
+          "last_modified": "Wed, 22 Apr 2026 14:22:57 GMT"
+        }
+      ],
+      "feature_count": null
+    },
+    {
+      "id": "gebco.2026-sub-ice-tid",
+      "provider_id": "gebco",
+      "provider_name": "GEBCO",
+      "product": "2026-sub-ice-tid",
+      "title": "GEBCO 2026 · Sub-ice + source types",
+      "summary": "Bed elevations beneath Greenland and Antarctic ice. TID cannot establish measured bed elevations beneath ice. Positive up in metres. Never use for navigation or safety at sea.",
+      "geometry": {
+        "raster": {
+          "bands": 2
+        }
+      },
+      "coverage": "global",
+      "release": {
+        "id": "GEBCO_2026",
+        "date": null,
+        "pinned": true,
+        "verified_on": "2026-12-28",
+        "note": "Published April 2026. Files dated 17 April. DOI 10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain · acknowledge GEBCO",
+        "url": "https://www.gebco.net/data-products-gridded-bathymetry-data/gebco2026-grid",
+        "attribution": "GEBCO Bathymetric Compilation Group 2026 (2026). The GEBCO_2026 Grid - a continuous terrain model for oceans and land at 15 arc-second intervals. NERC EDS British Oceanographic Data Centre NOC. doi:10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa",
+        "checked_on": "2026-12-28",
+        "restrictions": [
+          "Credit GEBCO and describe adaptations. Do not imply endorsement by GEBCO, IHO or IOC.",
+          "Never use for navigation or safety at sea."
+        ],
+        "note": "A compilation with varied quality and resolution. Check regional errata at https://www.gebco.net/data-products/gridded-bathymetry-data/data-set-errata"
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "Elevation",
+          "data_type": "Int16",
+          "doc": "Metres positive upward, missing −32767. Sign does not identify water."
+        },
+        {
+          "name": "Type Identifier",
+          "data_type": "Int8",
+          "doc": "Uninterpolated GEBCO source code. 0 is land. 127 is missing in the source."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": {
+        "surface": "unknown",
+        "vertical_unit": "metres",
+        "vertical_reference": "Assumed mean sea level. Shallow-water datums may differ.",
+        "native_resolution_m": null,
+        "nodata": "−32767"
+      },
+      "detail": "15 arc-seconds · EPSG:4326 · cell centres",
+      "source_location": "https://dap.ceda.ac.uk/bodc/gebco/global/gebco_2026/sub_ice_topography_bathymetry/netcdf/GEBCO_2026_sub_ice.nc",
+      "network": {
+        "destination_host": "dap.ceda.ac.uk",
+        "sends": "HTTPS ranges of pinned NetCDF headers, coordinates and rows. No archive fallback.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "bathymetry",
+        "ocean",
+        "depths",
+        "coast",
+        "seafloor",
+        "terrain",
+        "marine",
+        "TID",
+        "source types"
+      ],
+      "estimate_basis": "Window size plus validation requests. A GeoTIFF archive alternative would require 4,491,005,263 bytes. This build never downloads archives or treats WMS colours as heights.",
+      "pinned_assets": [
+        {
+          "location": "https://dap.ceda.ac.uk/bodc/gebco/global/gebco_2026/sub_ice_topography_bathymetry/netcdf/GEBCO_2026_sub_ice.nc",
+          "bytes": 7466018396,
+          "sha256": null,
+          "etag": "\"69e8d9c1-1bd02665c\"",
+          "last_modified": "Wed, 22 Apr 2026 14:22:57 GMT"
+        },
+        {
+          "location": "https://dap.ceda.ac.uk/bodc/gebco/global/gebco_2026/type_identifier_grid/netcdf/gebco_2026_tid.nc",
+          "bytes": 3733523740,
+          "sha256": null,
+          "etag": "\"69e8da61-de890d1c\"",
+          "last_modified": "Wed, 22 Apr 2026 14:25:37 GMT"
+        }
+      ],
+      "feature_count": null
+    },
+    {
       "id": "natural-earth.ne_10m_admin_0_countries",
       "provider_id": "natural-earth",
       "provider_name": "Natural Earth",

@@ -51,10 +51,32 @@ pub(crate) struct Delivered {
     pub completeness: Completeness,
 }
 
+/// A non-journalled operation still enforces the same per-hop ceilings.
+/// Reserves are made before sending, including on redirects and retries.
+#[derive(Clone, Copy)]
+pub(super) struct LocalBudget {
+    requests: u64,
+    body: u64,
+    buffer: u64,
+    metadata: u64,
+}
+
+impl LocalBudget {
+    pub(super) fn new(limits: &AcquisitionLimits, download_cap: Option<u64>) -> Self {
+        let budget = super::transfer::limits(limits);
+        Self {
+            requests: budget.requests,
+            body: budget.body_bytes.min(download_cap.unwrap_or(u64::MAX)),
+            buffer: budget.buffer_bytes,
+            metadata: budget.metadata_bytes,
+        }
+    }
+}
+
 /// The job, cancel flag, staging directory and limits a runner works with.
 /// Every stage boundary and every chunk checks for cancel.
 pub(crate) struct StageContext<'a> {
-    pub(super) local_budget: std::cell::Cell<Option<u64>>,
+    pub(super) local_budget: std::cell::Cell<Option<LocalBudget>>,
     pub(super) provider_id: &'a str,
     pub(super) checkpoint: Option<&'a std::cell::RefCell<super::checkpoint::Checkpoint>>,
     pub(super) job: &'a JobHandle,
@@ -140,6 +162,23 @@ impl StageContext<'_> {
         self.progress_total = Some(total);
     }
 
+    /// The bytes of a metadata response also count against its own ceiling.
+    pub(super) fn metadata_payload(&self, bytes: u64) -> Result<(), SessionError> {
+        if let Some(cache) = self.checkpoint {
+            return cache
+                .borrow_mut()
+                .metadata_payload(bytes)
+                .map_err(super::transfer::failure);
+        }
+        if let Some(mut left) = self.local_budget.get() {
+            left.metadata = left.metadata.checked_sub(bytes).ok_or_else(|| {
+                super::transfer::failure(std::io::Error::other("metadata budget exhausted"))
+            })?;
+            self.local_budget.set(Some(left));
+        }
+        Ok(())
+    }
+
     /// Persist the reservation before dispatch. A transport interruption or
     /// process death leaves that reservation charged, without reporting an
     /// invented measurement. One count per HTTP client call, not TCP frames.
@@ -150,28 +189,46 @@ impl StageContext<'_> {
     ) -> Result<HttpResponse, SessionError> {
         self.check()?;
         let Some(cache) = self.checkpoint else {
-            // Explicit terrain ceilings also apply without a journal, including
-            // redirects and error bodies. Never truncate a requested range.
-            if let Some(left) = self.local_budget.get() {
+            if let Some(mut left) = self.local_budget.get() {
+                if left.requests == 0 || left.metadata == 0 {
+                    return Err(super::transfer::failure(std::io::Error::other(
+                        "request or metadata budget exhausted",
+                    )));
+                }
+                // Never truncate a requested interval to fit a remaining allowance.
                 if request.limit > 0 && request.range.is_none() {
-                    request.limit = request.limit.min(left as usize);
+                    request.limit = (request.limit as u64).min(left.body).min(left.buffer) as usize;
                     if request.limit == 0 {
                         return Err(super::transfer::failure(std::io::Error::other(
                             "download budget exhausted",
                         )));
                     }
                 }
-                if request.limit as u64 > left {
+                let reserved = request.limit as u64;
+                if reserved > left.body {
                     return Err(AcquisitionFailure::SizeCap {
-                        bytes: self.limits.max_download_bytes - left + request.limit as u64,
+                        bytes: self
+                            .limits
+                            .max_download_bytes
+                            .saturating_sub(left.body)
+                            .saturating_add(reserved),
                         cap: self.limits.max_download_bytes,
                     }
                     .into());
                 }
+                if reserved > left.buffer {
+                    return Err(super::transfer::failure(std::io::Error::other(
+                        "response buffer budget exhausted",
+                    )));
+                }
+                left.requests -= 1;
+                left.body -= reserved;
+                self.local_budget.set(Some(left));
                 let reply =
                     fetch(&request, self.cancel).map_err(|e| self.http_error(&request, e))?;
-                self.local_budget
-                    .set(Some(left.saturating_sub(reply.bytes.len() as u64)));
+                left.body += reserved.saturating_sub(reply.bytes.len() as u64);
+                self.local_budget.set(Some(left));
+                self.metadata_payload(reply.header_bytes)?;
                 return Ok(reply);
             }
             return fetch(&request, self.cancel).map_err(|e| self.http_error(&request, e));

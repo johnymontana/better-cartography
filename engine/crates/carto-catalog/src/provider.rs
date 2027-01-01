@@ -167,6 +167,11 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
                 ),
             });
         }
+        if descriptor.provider_id == "gebco" && !request.clip {
+            blockers.push(Blocker::AreaUnsupported {
+                reason: "Enable Clip to area to request a native GEBCO window. Global archives are not downloaded.".into(),
+            });
+        }
         blockers.extend(provider.extra_blockers(descriptor, &area));
         if descriptor.id == crate::PROJECT_1M && !request.clip {
             blockers.push(Blocker::AreaUnsupported {
@@ -239,6 +244,15 @@ pub(crate) fn shared_plan<P: Provider + ?Sized>(
             },
             area_outline: None,
         };
+        if descriptor.provider_id == "gebco"
+            && crate::gebco::Window::covering(plan.area.bounds)
+                .is_some_and(crate::gebco::Window::cached)
+        {
+            plan.destination.sends =
+                "Nothing. This extent uses the verified Solent extract bundled with the app."
+                    .into();
+            plan.destination.can_reveal_area = false;
+        }
         // The area rule (#778) is part of the id only when it cuts.
         plan.plan_id = plan.expected_id();
         plan
@@ -277,6 +291,8 @@ pub(crate) enum Family {
     PinnedVector,
     /// 1° Cloud Optimized GeoTIFF tiles (#353).
     Copernicus,
+    /// Registered numeric windows, with optional source types.
+    Gebco,
     /// Terrarium PNG tiles by zoom (#352).
     AwsTerrain,
 }
@@ -287,6 +303,7 @@ impl Family {
             "overture" => Some(Family::Overture),
             "natural-earth" | "gnis" | "ffla" => Some(Family::PinnedVector),
             "copernicus" => Some(Family::Copernicus),
+            "gebco" => Some(Family::Gebco),
             "aws" => Some(Family::AwsTerrain),
             _ => None,
         }
@@ -367,7 +384,9 @@ impl Provider for BundledProvider {
                 ClipWrite,
                 AddLayer,
             ],
-            Family::PinnedVector => vec![ResolveRelease, Download, Verify, ClipWrite, AddLayer],
+            Family::PinnedVector | Family::Gebco => {
+                vec![ResolveRelease, Download, Verify, ClipWrite, AddLayer]
+            }
             Family::Copernicus | Family::AwsTerrain => {
                 vec![
                     ResolveRelease,
@@ -465,6 +484,7 @@ impl Provider for BundledProvider {
                     tiles: None,
                 }
             }
+            Family::Gebco => crate::gebco::estimate(descriptor, area.bounds),
             Family::Copernicus => {
                 let Some(product) = CopernicusProduct::from_id(&descriptor.id) else {
                     return Estimates::unknown("unrecognised Copernicus product");
@@ -609,6 +629,7 @@ impl Provider for BundledProvider {
                     Vec::new()
                 }
             }
+            Family::Gebco => crate::gebco::blockers(descriptor, area.bounds),
             Family::Overture | Family::PinnedVector | Family::AwsTerrain => Vec::new(),
         }
     }

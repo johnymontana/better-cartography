@@ -30,6 +30,7 @@ pub mod placed_image;
 pub use import_diagnostics::{ImportDiagnostics, ImportWarning, ImportedGeometryFacts};
 pub mod pmtiles;
 // The isolated httpfs connection catalog providers read through (#340).
+pub mod numeric_window;
 pub mod provider_connection;
 pub mod raster;
 pub mod raster_crop;

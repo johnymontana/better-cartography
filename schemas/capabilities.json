@@ -9900,6 +9900,107 @@
       }
     },
     {
+      "id": "catalog.gebco.describe",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Which depths here are measured? Count native GEBCO source categories and edition for exactly one selected layer, offline. Unknown without matching evidence. Never infer safe navigation, water or shoreline from elevation.",
+      "arguments": [],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/GebcoEvidence"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#357",
+      "tests": [
+        "catalog_gebco_inspection_uses_selection_and_export_is_host_only",
+        "gebco_refuses_mismatched_or_absent_source_types_and_redacts_evidence",
+        "catalog_gebco_ffi_and_export",
+        "catalog_gebco_cli_and_export"
+      ],
+      "bindings": {
+        "session": [
+          "Session.gebco_evidence",
+          "Session.selected_gebco_evidence"
+        ],
+        "ffi": [
+          "Engine.catalog_gebco_evidence"
+        ],
+        "cli": [
+          "catalog gebco-evidence"
+        ],
+        "native": [
+          "LayerSourceSection"
+        ]
+      }
+    },
+    {
+      "id": "catalog.gebco.export",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "action",
+      "summary": "Copy the selected native elevation window and its optional categorical band to a new local GeoTIFF. Only the user chooses the destination.",
+      "arguments": [
+        {
+          "name": "layer_id",
+          "type": "layer_id",
+          "unit": "none",
+          "required": true,
+          "doc": "The layer's id, as layer.tree.list reports it."
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "A new local GeoTIFF path."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "Successful creation of the numeric GeoTIFF."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "file_overwrite",
+      "prerequisites": [
+        "open_document",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#357",
+      "tests": [
+        "catalog_gebco_inspection_uses_selection_and_export_is_host_only",
+        "gebco_preserves_native_signed_cells_types_and_credits_after_reopen",
+        "catalog_gebco_ffi_and_export",
+        "catalog_gebco_cli_and_export"
+      ],
+      "bindings": {
+        "session": [
+          "Session.export_gebco"
+        ],
+        "ffi": [
+          "Engine.catalog_export_gebco"
+        ],
+        "cli": [
+          "catalog export-gebco"
+        ],
+        "native": [
+          "LayerSourceSection"
+        ]
+      }
+    },
+    {
       "id": "catalog.library.query",
       "version": 1,
       "domain": "catalog",

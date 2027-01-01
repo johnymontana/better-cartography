@@ -66,6 +66,9 @@ Run this separately from other Xcode builds in the same worktree.
   Add the result and exercise Undo and Redo.
   Edit the source, preview the changed rows and verify replacement and Undo retain the
   layer identity. The two previews are saved in `extract.png` and `extract-rerun.png`.
+- In **Catalog → Elevation**, add GEBCO 2026 with source types for the bundled Solent coast.
+  Check the 1,152 category assignments and credit, capture `catalog-gebco.png`, then require
+  identical native GeoTIFF exports and source evidence before and after reopening offline.
 - Start a transfer from the local Catalog fixture. Stop after the first verified range,
   close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
   Resume the exact job, verify range reuse and measured storage, then prepare the layer

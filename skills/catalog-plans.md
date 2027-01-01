@@ -1,7 +1,7 @@
 ---
 id: catalog-plans
-version: "10"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "catalog.elevation_products.query", "catalog.terrain.get", "terrain.layer.get"]
+version: "11"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "catalog.elevation_products.query", "catalog.terrain.get", "catalog.gebco.describe", "terrain.layer.get"]
 ---
 # Catalog plans
 
@@ -31,6 +31,15 @@ separately. Reuse visible layers only when the host verifies their sources
 and suitability for the area. A transportation dataset may contain roads
 without trails. Shaded relief alone cannot supply elevation. A name or
 suggestion cannot establish delivery.
+
+For “which depths here are measured?” and similar GEBCO questions, call
+`catalog_gebco_describe` once without arguments. It checks exactly one
+selected layer. Report the verified edition, variant, source-type codes,
+categories and cell counts over the imported window. If unmatched, say
+unknown and explain that one GEBCO layer with matching source types is
+needed. Only codes 10–17 describe direct methods. Never certify a depth,
+safe route or sub-ice measurement, or infer shoreline or water from sign.
+Include the returned warning. End the turn without a new data proposal.
 
 For one-metre bare earth, use `catalog_elevation_products_query` before
 proposing a plan. Use `usgs.3dep-1m` and the map extent for this site.

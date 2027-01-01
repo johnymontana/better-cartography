@@ -31,6 +31,9 @@
     "transfer_status": {
       "$ref": "#/$defs/TransferStatus"
     },
+    "gebco_evidence": {
+      "$ref": "#/$defs/GebcoEvidence"
+    },
     "snapshot": {
       "$ref": "#/$defs/SourceSnapshot"
     },
@@ -147,6 +150,7 @@
     "plan_request",
     "plan",
     "transfer_status",
+    "gebco_evidence",
     "snapshot",
     "lookout_inventory",
     "search_request",
@@ -3328,7 +3332,7 @@
       "additionalProperties": false
     },
     "EditionRights": {
-      "description": "The accompanying release and licence hold the edition, terms, credit,\nreview date, restrictions and evidence. A conditional print needs the\nexact credit on the exported page. Conditional data uses stay unavailable.",
+      "description": "The accompanying release and licence hold the edition, terms, credit,\nreview date, restrictions and evidence. A conditional print needs the\nexact credit on the exported page. Conditional data uses require\nverification of the specific export conditions.",
       "type": "object",
       "properties": {
         "viewing": {
@@ -3926,6 +3930,100 @@
         "role_id",
         "layer_id",
         "revision"
+      ]
+    },
+    "GebcoEvidence": {
+      "description": "Report only the complete native window. No file path, source URL,\nproject-authored text, selected coordinates or inference from height sign.",
+      "type": "object",
+      "properties": {
+        "edition": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "variant": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Variant"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "matched": {
+          "type": "boolean"
+        },
+        "cells": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "missing_elevations": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "source_types": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceTypeCount"
+          }
+        },
+        "interpretation": {
+          "type": "string"
+        },
+        "warning": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "matched",
+        "cells",
+        "missing_elevations",
+        "source_types",
+        "interpretation",
+        "warning"
+      ]
+    },
+    "Variant": {
+      "type": "string",
+      "enum": [
+        "surface",
+        "sub_ice"
+      ]
+    },
+    "SourceTypeCount": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int8",
+          "minimum": -128,
+          "maximum": 127
+        },
+        "label": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "cells": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "category",
+        "cells"
       ]
     },
     "SourceSnapshot": {

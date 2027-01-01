@@ -32,6 +32,14 @@ use clap::{Subcommand, ValueEnum};
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum CatalogAction {
+    /// Read the native GEBCO source categories for a layer, offline, as JSON.
+    GebcoEvidence { package: PathBuf, layer: String },
+    /// Export the native GEBCO numeric raster to a new GeoTIFF, without resampling or overwrite.
+    ExportGebco {
+        package: PathBuf,
+        layer: String,
+        path: PathBuf,
+    },
     /// Compare global terrain within a byte budget, offline. Returns JSON.
     Terrain {
         package: PathBuf,
@@ -1452,6 +1460,17 @@ pub(crate) fn lines(
     open: impl Fn(&Path) -> Result<Session>,
 ) -> Result<Vec<String>> {
     match action {
+        CatalogAction::GebcoEvidence { package, layer } => Ok(vec![serde_json::to_string(
+            &open(&package)?.gebco_evidence(&layer)?,
+        )?]),
+        CatalogAction::ExportGebco {
+            package,
+            layer,
+            path,
+        } => {
+            open(&package)?.export_gebco(&layer, &path)?;
+            Ok(vec!["Exported native GEBCO GeoTIFF".into()])
+        }
         CatalogAction::Terrain {
             package,
             bounds,
@@ -2916,6 +2935,36 @@ mod tests {
 
     fn run_lines(args: &[&str]) -> Vec<String> {
         lines(action(args), |p| crate::open_cli_session_in(p, None)).unwrap()
+    }
+
+    #[test]
+    fn catalog_gebco_cli_and_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("coast.bcarto");
+        let mut s = Session::new("Solent");
+        let plan=s.catalog_plan(serde_json::from_value(json!({"dataset_id":"gebco.2026-surface-tid","clip":true,"area":{"kind":"typed_bounds","bounds":carto_catalog::gebco::SOLENT.bounds()}})).unwrap()).unwrap();
+        let layer = s
+            .run_acquisition(plan, JobRequest::default(), AcquisitionOptions::default())
+            .unwrap()
+            .into_new()
+            .unwrap()
+            .layer
+            .id;
+        let expected = s.gebco_evidence(&layer).unwrap();
+        assert!(expected.matched);
+        s.save_package(&package).unwrap();
+        drop(s);
+        let p = package.to_str().unwrap();
+        let evidence = run_lines(&["gebco-evidence", p, &layer]);
+        assert_eq!(
+            serde_json::from_str::<carto_catalog::gebco::GebcoEvidence>(&evidence[0]).unwrap(),
+            expected
+        );
+        let path = dir.path().join("coast.tif");
+        let args = ["export-gebco", p, &layer, path.to_str().unwrap()];
+        run_lines(&args);
+        assert!(path.is_file());
+        assert!(lines(action(&args), |p| crate::open_cli_session_in(p, None)).is_err());
     }
 
     #[test]
