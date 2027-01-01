@@ -86,7 +86,7 @@ struct NativeResourceCoordinationTests {
         guard case .refused(let refusal, _) = store.reserveNative(request(0), at: .now, scope: 1) else {
             Issue.record("expected metadata bound"); return
         }
-        #expect(refusal.reason == .reservationLimit(limit: ReservationLedger.reservationLimit))
+        #expect(refusal == .reservationLimit(limit: ReservationLedger.reservationLimit))
         #expect(store.reservations.count == ReservationLedger.reservationLimit)
         for grant in grants { #expect(store.release(grant.id)) }
         #expect(!store.release(grants[0].id))
@@ -100,12 +100,12 @@ struct NativeResourceCoordinationTests {
         guard case .refused(let thermalRefusal, _) = store.reserveNative(request(1, priority: .background), at: .now, scope: 1) else {
             Issue.record("expected thermal refusal"); return
         }
-        #expect(thermalRefusal.reason == .thermal(.serious))
+        #expect(thermalRefusal == .thermal(.serious))
         pressure.set(.critical)
         guard case .refused(let pressureRefusal, _) = store.reserveNative(request(1, priority: .userRequest), at: .now, scope: 2) else {
             Issue.record("expected pressure refusal"); return
         }
-        #expect(pressureRefusal.reason == .pressure(.critical))
+        #expect(pressureRefusal == .pressure(.critical))
         let visible = try grant(store, bytes: 1, scope: 3)
         #expect(store.release(visible.id))
         let beforeRecovery = store.capacityEpoch(for: 3)

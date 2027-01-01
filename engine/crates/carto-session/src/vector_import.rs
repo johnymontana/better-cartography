@@ -74,9 +74,7 @@ impl VectorImportSnapshot {
         selection: Option<&local::Plan<'_>>,
     ) -> Result<PreparedVectorImport, SessionError> {
         let directory = Arc::new(
-            tempfile::Builder::new()
-                .prefix("carto-vector-stage-")
-                .tempdir()
+            crate::native_resources::retained_directory("carto-vector-stage-")
                 .map_err(|e| SessionError::Other(format!("staging vector import: {e}")))?,
         );
         let staging_path = directory.path().to_path_buf();

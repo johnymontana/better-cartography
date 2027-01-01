@@ -171,7 +171,7 @@ impl ProviderConnection {
             None => crate::runtime::offline_config()?,
         }
         .with("allow_persistent_secrets", "false")?;
-        let conn = Connection::open_in_memory_with_flags(config)?;
+        let conn = Connection::open_in_memory_with_flags(crate::runtime::work_config(config)?)?;
         // A build with its extensions linked into DuckDB (iOS) loads nothing:
         // it only checks that the extension is there. httpfs is optional in
         // such a build, so a connection that needs it fails here if absent.
@@ -197,10 +197,17 @@ impl ProviderConnection {
                 .to_str()
                 .filter(|p| !p.contains(['*', '?', '[', ']', '\\']))
                 .ok_or_else(|| DataError::Other("unsupported staging path".into()))?;
+            // A host may tighten, but never raise, the provider sandbox's limits.
+            let profile = carto_terrain::process_resources();
+            let bytes = profile
+                .duckdb_memory_bytes
+                .unwrap_or(u64::MAX)
+                .min(512_000_000);
+            let threads = profile.duckdb_threads.unwrap_or(2).min(2);
             conn.execute_batch(&format!(
                 "SET temp_directory = {}; SET allowed_directories = [{}]; SET enable_external_access = false; \
                  SET enable_external_file_cache = false; SET max_temp_directory_size = '0B'; \
-                 SET memory_limit = '512MB'; SET threads = 2;",
+                 SET memory_limit = '{bytes}B'; SET threads = {threads};",
                 quote_literal(&format!("{directory}/spill")),
                 quote_literal(&format!("{directory}/"))
             ))?;

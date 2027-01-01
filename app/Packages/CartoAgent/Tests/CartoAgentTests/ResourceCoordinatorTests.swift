@@ -3,6 +3,7 @@ import CartoEngine
 import Foundation
 import Testing
 @testable import CartoAgent
+@testable import class CartoResources.SystemMemoryPressureSource
 
 /// The resource coordinator's policy (#325), driven by scripted providers, a fake
 /// pressure source and a fake job registry. Nothing here measures: latency targets and
