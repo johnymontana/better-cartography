@@ -72,14 +72,14 @@ struct MapComparisonTests {
         // engine's own approval. Deny keeps both styles. Allow runs the exact request.
         let declined = try await f.run("Compare district rates between periods.", skill: skill,
                                        replies: ["Sources verified", "Apply to later year"],
-                                       approval: ("style.thematic.apply", false))
+                                       approval: .init(operation: "style.thematic.apply", allow: false))
         #expect(declined.stage == .cancelled, "\(declined.message)")
         #expect(try f.engine.getStyle(layerId: first) == earlier)
         #expect(f.engine.revision() == revision)
         #expect(try f.engine.getStyle(layerId: second) == later)
         let result = try await f.run("Compare district rates between periods.", skill: skill,
                                      replies: ["Sources verified", "Apply to later year"],
-                                     approval: ("style.thematic.apply", true))
+                                     approval: .init(operation: "style.thematic.apply", allow: true))
         #expect(result.stage == .completed && result.message.contains("Undo"), "\(result.message)")
         #expect(result.message.contains("revision \(revision + 1)"), "\(result.message)")
         #expect(f.engine.revision() == revision + 1)
@@ -102,7 +102,7 @@ struct MapComparisonTests {
         let original = try f.engine.getStyle(layerId: second)
         let revision = f.engine.revision()
         let result = try await f.run(goal, skill: skill, replies: ["Sources verified", "Apply to later year"],
-                                     approval: ("style.thematic.apply", true), beforeApproval: {
+                                     approval: .init(operation: "style.thematic.apply", allow: true) {
             try f.engine.setLayerVisibility(id: first, visible: false)
         })
         #expect(result.stage == .failed)
