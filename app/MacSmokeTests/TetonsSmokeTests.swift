@@ -62,7 +62,11 @@ final class TetonsSmokeTests: XCTestCase {
 
     @MainActor
     func testWorkflowColorKeys() async throws {
-        try await exercise("Color keys") { try await $0.colorKeys() }
+        try await exercise("Color keys") {
+            try await $0.colorKeys()
+            // Close the palette document before starting the comparison's own history.
+            try await $0.compareDistrictMaps()
+        }
     }
 
     @MainActor
@@ -3884,7 +3888,7 @@ fileprivate extension Journey {
         NSDocumentController.shared.addDocument(document)
         defer { document.close() }
         let ids = try nativeEdit(document) {
-            let ids = try ["district-rates", "districts"].map { name in
+            let ids = try ["district-rates", "districts"].map { (name: String) in
                 try document.engine.importVector(path: skillTasks.appending(path: "data/\(name).geojson").path, name: name).id
             }
             document.consumeNativeHistory()
