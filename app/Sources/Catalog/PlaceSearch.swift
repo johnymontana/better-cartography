@@ -10,7 +10,7 @@ import SwiftUI
 // callout 5). The one network request the catalog makes before Add to Map:
 // user-initiated (Enter or Search, never per keystroke), to Apple through
 // MapKit, carrying only the typed text: no map region, project data or
-// assistant prompt. The assistant has no place-search capability. A chosen
+// assistant prompt. The Assistant can only inspect local place IDs. A chosen
 // candidate becomes `CatalogAreaKind.place` (the engine freezes its lon/lat
 // bounds) or, from Go to Place, one Undo step that frames it on the map.
 

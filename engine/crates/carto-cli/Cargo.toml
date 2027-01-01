@@ -29,6 +29,8 @@ tracing-subscriber = { workspace = true }
 png = "0.18"
 
 [dev-dependencies]
+# The same pinned loopback archives exercised by session and UniFFI tests.
+carto-session = { workspace = true, features = ["test-support"] }
 carto-terrain = { workspace = true }
 carto-testkit = { workspace = true, features = ["catalog"] }
 # The legend's SVG groups in the legend test (#856); already in the lock.

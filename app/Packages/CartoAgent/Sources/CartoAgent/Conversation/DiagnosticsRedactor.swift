@@ -7,7 +7,7 @@ import Foundation
 ///   anything, and what the history export applies. It matches credential *syntax*
 ///   only: URL userinfo, an `Authorization:` header value, a `Bearer` token, a
 ///   `token=`/`api_key=`/`password=` pair, a JSON `"password": "…"` pair and
-///   provider-prefixed keys (`hf_…`, `ghp_…`, `sk-…`, `xoxb-…`, AWS key ids,
+///   FIRMS Area/Country URL and MAP_KEY values, plus provider-prefixed keys (`hf_…`, `ghp_…`, `sk-…`, `xoxb-…`, AWS key ids,
 ///   JWTs). Every value must look like a credential, so prose that merely uses
 ///   words like "authorization", "basic" or "token" is stored exactly as the user
 ///   wrote it:
@@ -28,7 +28,130 @@ public enum DiagnosticsRedactor {
     /// unchanged unless it contains credential syntax. Applied at rest and in the
     /// history export.
     public static func redactCredentials(_ text: String) -> String {
-        replace(text, with: credentialPatterns)
+        replace(redactFirms(text), with: credentialPatterns)
+    }
+
+    /// Also recognize a masked or unfinished assignment. It is unsafe to
+    /// resume that request even when nothing remains to redact.
+    public static func containsFirmsCredential(_ text: String) -> Bool {
+        guard let input = firmsInput(text) else { return false }
+        return firmsPattern?.firstMatch(in: input.text, range: NSRange(input.text.startIndex..., in: input.text)) != nil
+    }
+
+    // A key is one path component, or the value of a named assignment.
+    // Across line breaks accept a quoted value or a full 32-character
+    // MAP_KEY, without consuming prose on the line after an empty assignment.
+    // Bracketed whitespace sets use ICU's optimized repeat instruction.
+    // Bare whitespace escapes can overflow its stack on large pasted text.
+    private static let firmsPattern = try? NSRegularExpression(
+        pattern: #"(?i)(?:api/(?:area|country)/(?:csv|json|geojson|kml|shp)/(?=[^/\s])|\bmap[_-]key(["'])?[\s]*[:=](?:[\s]*(["'])[\s]*|[\s]*(?=[a-z0-9]{32}(?![a-z0-9]))|[\h]*))([a-z0-9_+~-][a-z0-9_+~.-]*(?<!\.))?"#)
+
+    // Skip allocating the offset map for ordinary escaped tool JSON.
+    // Any encoded prefix can start with a percent or ASCII unicode escape.
+    private static let firmsCandidate = try? NSRegularExpression(
+        pattern: #"(?i)api[/\\]|map[_-]key|%[0-7][0-9a-f]|\\u00"#)
+
+    /// Normalize only for matching. Keep a UTF-16 boundary map back to the
+    /// original text so JSON escapes, encoded URLs and unrelated prose survive.
+    /// Decode ASCII syntax and Unicode whitespace, including escapes inside tool JSON.
+    private static func firmsInput(_ text: String) -> (text: String, offsets: [Int])? {
+        let bytes = text.utf8
+        guard bytes.contains(0x25) || bytes.contains(0x5C) else {
+            return bytes.contains(0x2F) || bytes.contains(0x3A) || bytes.contains(0x3D) ? (text, []) : nil
+        }
+        if let firmsCandidate, firmsCandidate.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) == nil {
+            return nil
+        }
+        var units = Array(text.utf16)
+        var offsets = Array(0...units.count)
+        var count = units.count
+        func digit(_ code: UInt16) -> UInt16? {
+            switch code {
+            case 48...57: code - 48
+            case 65...70: code - 55
+            case 97...102: code - 87
+            default: nil
+            }
+        }
+        func hex(_ index: Int) -> UInt16? {
+            guard index + 2 <= count, let high = digit(units[index]),
+                  let low = digit(units[index + 1]) else { return nil }
+            return high * 16 + low
+        }
+        // All non-ASCII whitespace fits in one UTF-16 unit and two or
+        // three UTF-8 bytes. Leave unrelated and malformed escapes alone.
+        func percentSpace(_ lead: UInt16, at index: Int) -> (unit: UInt16, end: Int)? {
+            guard (0xC2...0xEF).contains(lead) else { return nil }
+            let length = lead < 0xE0 ? 2 : 3
+            var scalar = lead & (length == 2 ? 0x1F : 0x0F)
+            var end = index + 2
+            for _ in 1..<length {
+                guard end < count, units[end] == 0x25, let byte = hex(end + 1),
+                      (0x80...0xBF).contains(byte) else { return nil }
+                scalar = (scalar << 6) | (byte & 0x3F)
+                end += 3
+            }
+            guard length == 2 || scalar >= 0x800,
+                  Unicode.Scalar(scalar)?.properties.isWhitespace == true else { return nil }
+            return (scalar, end)
+        }
+        for _ in 0..<2 {
+            var read = 0, write = 0
+            while read < count {
+                offsets[write] = offsets[read]
+                var unit = units[read]
+                read += 1
+                if unit == 0x25, let byte = hex(read) {
+                    if byte < 128 {
+                        unit = byte
+                        read += 2
+                    } else if let space = percentSpace(byte, at: read) {
+                        unit = space.unit
+                        read = space.end
+                    }
+                } else if unit == 0x5C {
+                    while read < count, units[read] == 0x5C { read += 1 }
+                    if read < count, units[read] == 0x2F || units[read] == 0x22 {
+                        unit = units[read]
+                        read += 1
+                    } else if read < count, units[read] == 110 || units[read] == 114 || units[read] == 116 {
+                        unit = units[read] == 116 ? 9 : 10 // JSON tab, newline or carriage return
+                        read += 1
+                    } else if read < count, units[read] == 0x75,
+                              let high = hex(read + 1), let low = hex(read + 3),
+                              let scalar = Unicode.Scalar(high * 256 + low),
+                              scalar.isASCII || scalar.properties.isWhitespace {
+                        unit = high * 256 + low
+                        read += 5
+                    }
+                }
+                units[write] = unit
+                write += 1
+            }
+            guard write < count else { break }
+            offsets[write] = offsets[count]
+            count = write
+        }
+        return (String(decoding: units.prefix(count), as: UTF16.self), offsets)
+    }
+
+    static func redactFirms(_ text: String) -> String {
+        guard let input = firmsInput(text), let pattern = firmsPattern else { return text }
+        let matches = pattern.matches(in: input.text, range: NSRange(input.text.startIndex..., in: input.text))
+        guard !matches.isEmpty else { return text }
+        func original(_ position: Int) -> Int { input.offsets.isEmpty ? position : input.offsets[position] }
+        let source = text as NSString
+        var result = "", start = 0
+        for match in matches {
+            let value = match.range(at: 3)
+            guard value.length > 0 else { continue }
+            let end = original(value.location)
+            result += source.substring(with: NSRange(location: start, length: end - start))
+            // A quoted JSON key with an unquoted scalar needs a valid JSON replacement.
+            result += match.range(at: 1).length > 0 && match.range(at: 2).length == 0 ? "null" : "<redacted>"
+            start = original(NSMaxRange(value))
+        }
+        return start == 0 ? text : result + source.substring(from: start)
     }
 
     /// Credentials and file paths replaced: a path under a home directory becomes
@@ -73,7 +196,7 @@ public enum DiagnosticsRedactor {
     /// Whether every constant pattern compiled.
     static var patternsCompile: Bool {
         credentialPatterns.count == credentialSources.count && diagnosticPatterns.count == diagnosticSources.count
-            && absolutePath != nil && otherHome != nil
+            && absolutePath != nil && otherHome != nil && firmsPattern != nil && firmsCandidate != nil
     }
 
     private static func replace(_ text: String, with patterns: [(NSRegularExpression, String)]) -> String {

@@ -789,6 +789,19 @@ struct AgentRunnerTests {
         #expect(template.count <= 2900, "static instruction text is \(template.count) characters")
     }
 
+    @Test func catalogInspectionKeepsTheReviewContextWithoutEditingExamples() {
+        let text = AgentRunner.instructions(documentID: "catalog-doc", revision: 12,
+            skillHint: "Read catalog-plans", goal: "Find trails", constraints: "Keep the extent",
+            priorFacts: "Earlier lookup", catalogInspection: true)
+        for fact in ["catalog-doc", "revision: 12", "Read catalog-plans", "Find trails",
+                     "Keep the extent", "Earlier lookup", "never authorization"] {
+            #expect(text.contains(fact))
+        }
+        #expect(!text.contains("style.simple.set") && !text.contains("agent_proposal_begin"))
+        // Leave room for the full skill result and the five inspections alongside controls.
+        #expect(text.count <= 900)
+    }
+
     static let stagedRecord: JSONValue = .object([
         "operation_id": .string("op:run:2"), "title": .string("Deeper blue lakes"), "rationale": .string("Darker fill."),
         "document_id": .string("doc"), "base_revision": .integer(0), "state": .string("previewing"),
@@ -916,6 +929,25 @@ struct AgentRunnerTests {
                 _ = try await runner.resume(interruptedRunID: id, profile: Self.profile, explicitlyRequested: true)
             }
         }
+    }
+
+    @Test func explicitResumeRejectsPrivateFirmsGoalsIncludingConversationFallback() async throws {
+        let fixture = try await Self.harness([])
+        let conversation = try fixture.store.createConversation(title: "Private link")
+        let request = "Show /api/country/csv/fixture-only/VIIRS_NOAA20_NRT/USA/1"
+        let runner = AgentRunner(documentID: fixture.host.documentID(), host: fixture.host, coordinator: fixture.coordinator,
+                                 store: fixture.store, conversationID: conversation)
+        ConversationFixtureScope.current?.track(runner, coordinator: fixture.coordinator)
+        for goal: String? in [request, nil] {
+            let id = try fixture.store.beginRun(conversationID: conversation, model: Fixtures.textIdentity,
+                                                goal: goal, baseRevision: 0)
+            try fixture.store.endRun(id, state: .interrupted, finalRevision: 0, transcript: nil)
+            #expect(fixture.store.allowsGenericResume(id))
+            await #expect(throws: AgentRunnerError.recoveryRequiresInspection) {
+                _ = try await runner.resume(interruptedRunID: id, profile: Self.profile, explicitlyRequested: true)
+            }
+        }
+        #expect(fixture.store.runs(conversationID: conversation).count == 2)
     }
 
     @Test func explicitResumeRejectsRecoveredUnknownEffects() async throws {
@@ -1162,6 +1194,26 @@ struct AgentRunnerTests {
         #expect(replacementID != nil)
         #expect(fixture.store.run(old)?.state == .cancelled)
         #expect(fixture.host.calls.count == 1)
+    }
+
+    @Test func modelSwitchCannotRestartARestrictedExportAsOrdinaryChat() async throws {
+        let fixture = try await Self.harness([
+            FakeTurn(steps: [.toolCall(name: "ask_user", argumentsJSON: #"{"question":"Which view?","options":[]}"#)])
+        ])
+        let waiting = fixture.runner.subscribe()
+        let id = try await fixture.runner.start(goal: "Review the current view", profile: Self.profile,
+            workflowStep: .png(revision: 0, path: "/tmp/workflow-not-written.png"))
+        _ = try await Self.wait(waiting) { if case .question = $0.value { true } else { false } }
+        #expect(!fixture.store.allowsGenericResume(id))
+        #expect(fixture.store.isWorkflowStep(id))
+        await #expect(throws: AgentRunnerError.recoveryRequiresInspection) {
+            try await fixture.runner.switchModel(profile: Self.profile)
+        }
+        let terminal = fixture.runner.subscribe()
+        fixture.runner.stop()
+        let (summary, _) = try await Self.ended(terminal)
+        #expect(summary.stage == .cancelled)
+        #expect(fixture.host.calls.isEmpty)
     }
 
     @Test func modelSwitchQuiescesAndStartsANewRunWithoutReplayingOldCalls() async throws {
@@ -1435,25 +1487,45 @@ final class RunnerManifestGate: Sendable {
 }
 
 extension AgentRunnerTests {
+    @Test func selectedSeamlessEvidenceReachesTheModelOffline() async throws {
+        let layer = UUID().uuidString.lowercased()
+        let arguments = JSONValue.object(["layer_id": .string(layer), "selected_s1m_only": .bool(true)])
+        let report: JSONValue = .object([
+            "layer_id": .string(layer), "dataset_id": .string("usgs.3dep-s1m"),
+            "release_id": .string("saved-fixture"),
+            "seamless_evidence": .array([.string("44 blend cells"), .string("110 unknown cells")]),
+        ])
+        try await inspectSavedSource(layer: layer, arguments: arguments, report: report,
+            goal: "Where is this grid backed by surveyed one-metre detail?",
+            answer: "The saved footprints include 44 blend cells. Source quality is unknown in 110 cells.")
+    }
+
     @Test func selectedLookoutRightsReachTheModelWithoutAnAcquisitionProposal() async throws {
         let layer = UUID().uuidString.lowercased()
         let arguments = JSONValue.object(["layer_id": .string(layer), "selected_rights_only": .bool(true)])
-        let selection: JSONValue = .object(["selected_layer_ids": .array([.string(layer)]), "stale": .array([])])
         let report: JSONValue = .object([
             "layer_id": .string(layer), "dataset_id": .string("gnis.montana-lookout-sites"),
             "release_id": .string("fixture"), "attribution_text": .null,
             "rights": .object(["printing": .string("unknown"), "notice": .string("Review this edition in Catalog.")]),
         ])
+        try await inspectSavedSource(layer: layer, arguments: arguments, report: report,
+            goal: "Can I print the selected Montana lookouts layer?",
+            answer: "Printing rights for this edition are unknown. Review the edition in Catalog.")
+    }
+
+    private func inspectSavedSource(layer: String, arguments: JSONValue, report: JSONValue,
+                                    goal: String, answer: String) async throws {
+        let selection: JSONValue = .object(["selected_layer_ids": .array([.string(layer)]), "stale": .array([])])
         let fixture = try await Self.harness([
             FakeTurn(steps: [.toolCall(name: "host_selection_get", argumentsJSON: "{}")]),
             FakeTurn(steps: [.toolCall(name: "catalog_source_describe", argumentsJSON: arguments.jsonText)]),
-            FakeTurn(steps: [.text("Printing rights for this edition are unknown. Review the edition in Catalog.")]),
+            FakeTurn(steps: [.text(answer)]),
         ], outcomes: [
             "host.selection.get": [.success(revision: 0, result: selection, summary: "One layer selected")],
             "catalog.source.describe": [.success(revision: 0, result: report, summary: "Saved edition")],
         ])
         let stream = fixture.runner.subscribe()
-        _ = try await fixture.runner.start(goal: "Can I print the selected Montana lookouts layer?", profile: Self.profile)
+        _ = try await fixture.runner.start(goal: goal, profile: Self.profile)
         let (summary, _) = try await Self.ended(stream)
         #expect(summary.stage == .completed, Comment(rawValue: summary.message))
         #expect(summary.catalogPlan == nil && summary.stagedProposal == nil)

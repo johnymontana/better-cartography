@@ -1,0 +1,1 @@
+Compare two straight-line limits, boundary rules or buffer radii in Assistant. Inspect gains, losses and stable matches, then review a chosen result in Geoprocessing before adding a new layer (#1470).

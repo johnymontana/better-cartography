@@ -4,6 +4,7 @@
 #
 #   scripts/build-engine.sh            # debug
 #   scripts/build-engine.sh release
+#   scripts/build-engine.sh smoke     # isolated Mac smoke host only
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PROFILE=${1:-debug}
@@ -12,6 +13,10 @@ PKG="$ROOT/app/Packages/CartoEngine"
 
 cd "$ENGINE"
 case "$PROFILE" in
+  smoke)
+    # Synthetic HydroSHEDS replay is available only in this test bundle.
+    cargo build --release -p carto-ffi -p uniffi-bindgen --features carto-ffi/mac-smoke
+    TARGET="$ENGINE/target/release" ;;
   release)
     cargo build --release -p carto-ffi -p uniffi-bindgen
     TARGET="$ENGINE/target/release" ;;

@@ -6,6 +6,7 @@ so no test touches the network or testdata/natural-earth.
 """
 import filecmp
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -50,7 +51,16 @@ class CommittedPin(unittest.TestCase):
             match = LINE.match(line)
             self.assertIsNotNone(match, f"not shasum -c format: {line!r}")
             names.append(match.group(2))
-        self.assertEqual(names, [f"{n}.geojson" for n in SMALL + LARGE])
+        original = [f"{n}.geojson" for n in SMALL + LARGE]
+        self.assertEqual(names[:len(original)], original)
+        self.assertEqual(names[len(original):], sorted(set(names) - set(original)))
+        bundle = ROOT / "engine/crates/carto-catalog/assets/descriptors.json"
+        pins = {d["product"] + ".geojson": d["pinned_assets"][0]["sha256"]
+                for d in json.loads(bundle.read_text())["descriptors"]
+                if d["provider_id"] == "natural-earth" and d["source_location"].endswith(".geojson")}
+        self.assertEqual(committed_record(), pins)
+        sample = ROOT / "testdata/natural-earth-examples/ne_110m_rivers_lake_centerlines.geojson"
+        self.assertEqual(hashlib.sha256(sample.read_bytes()).hexdigest(), pins[sample.name])
 
     def test_eval_inputs_match_the_record(self):
         record = committed_record()

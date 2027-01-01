@@ -369,6 +369,11 @@ struct DocumentFileIdentityTests {
         for key in ["document_id", "parent_document_id", "revision", "pages"] { legacy.removeValue(forKey: key) }
         let source = try JSONSerialization.data(withJSONObject: legacy, options: [.sortedKeys])
         try source.write(to: projectURL)
+        // Schema 4 predates consistency stamps. Simulate that writer.
+        let manifestURL = original.appendingPathComponent("manifest.json")
+        var manifest = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL)) as? [String: Any])
+        manifest.removeValue(forKey: "consistency")
+        try JSONSerialization.data(withJSONObject: manifest).write(to: manifestURL)
         let document = MapDocument(identityRegistry: registry(in: root))
         defer { document.close() }
         try document.read(from: original, ofType: type)

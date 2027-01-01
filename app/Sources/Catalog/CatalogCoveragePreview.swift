@@ -38,13 +38,33 @@ final class CatalogCoveragePreviewModel {
     /// Renders started, for tests.
     @ObservationIgnored private(set) var renderCount = 0
     @ObservationIgnored private var rendering: Task<Void, Never>?
+    @ObservationIgnored private var pending: (generation: Int, view: ViewExtent?)?
+    typealias Render = @MainActor (ViewExtent?) async throws -> Data
+    @ObservationIgnored private let render: Render
 
     func settle() async { await rendering?.value }
 
-    func activate(for kind: CatalogAreaKind) { isActive = true; update(for: kind) }
-    func deactivate() { isActive = false }
+    func activate(for kind: CatalogAreaKind) {
+        // Reopening after a failed render can try the same map again.
+        if !isActive, error != nil { key = nil }
+        isActive = true
+        update(for: kind)
+    }
+    func deactivate() {
+        isActive = false
+        if pending != nil { pending = nil; key = nil }
+    }
 
-    init(document: MapDocument) { self.document = document }
+    init(document: MapDocument, render: Render? = nil) {
+        self.document = document
+        let engine = document.engine
+        let width = UInt32(Self.frame.width * 2), height = UInt32(Self.frame.height * 2)
+        self.render = render ?? { view in
+            try await Task.detached(priority: .utility) {
+                try engine.renderMapPng(width: width, height: height, extent: view)
+            }.value
+        }
+    }
 
     /// Read in a view body so a document refresh re-renders the preview.
     var documentGeneration: Int { document.state.refreshGeneration }
@@ -104,8 +124,7 @@ final class CatalogCoveragePreviewModel {
         // from B, so compare the render generation as well as its inputs.
         key = next
         renderCount += 1
-        let generation = renderCount
-        rendering = nil
+        pending = nil
         image = nil
         error = placeError
         outlineRings = []
@@ -115,25 +134,30 @@ final class CatalogCoveragePreviewModel {
                 ring.map { CGPoint(x: $0.x / Self.frame.width, y: $0.y / Self.frame.height) }
             }
         }
-        let width = UInt32(Self.frame.width * 2), height = UInt32(Self.frame.height * 2)
         let view = extent.map { ViewExtent(minX: $0.minX, minY: $0.minY, maxX: $0.maxX, maxY: $0.maxY) }
         let area = view ?? document.state.extent
         areaFraction = Self.fraction(areaWidth: area.maxX - area.minX, areaHeight: area.maxY - area.minY)
-        rendering = Task { [weak self] in
-            let result = await Task.detached(priority: .utility) {
-                Result { try engine.renderMapPng(width: width, height: height, extent: view) }
-            }.value
-            guard let self, self.renderCount == generation, self.key == next else { return }
-            switch result {
-            case .success(let data):
-                guard let image = NSImage(data: data) else {
-                    self.error = "The map preview could not be displayed."
-                    return
+        // The synchronous engine call keeps its terrain allocation until it
+        // returns. Keep just the latest area waiting behind that one render.
+        pending = (renderCount, view)
+        guard rendering == nil else { return }
+        rendering = Task { [weak self, render] in
+            defer { self?.rendering = nil }
+            while let request = self?.pending {
+                self?.pending = nil
+                do {
+                    let data = try await render(request.view)
+                    guard self?.renderCount == request.generation else { continue }
+                    guard let image = NSImage(data: data) else {
+                        self?.error = "The map preview could not be displayed."
+                        continue
+                    }
+                    image.size = Self.frame
+                    self?.image = image
+                } catch {
+                    guard self?.renderCount == request.generation else { continue }
+                    self?.error = CatalogText.message(error)
                 }
-                image.size = Self.frame
-                self.image = image
-            case .failure(let error):
-                self.image = nil; self.error = CatalogText.message(error)
             }
         }
     }

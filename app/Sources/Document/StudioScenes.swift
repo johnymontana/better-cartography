@@ -266,12 +266,13 @@ struct StudioScenes: View {
                 }
                 GroupBox("Scene summary") {
                     VStack(alignment: .leading, spacing: 8) {
-                        LabeledContent("Terrain", value: scene.layerName ?? "Missing terrain")
-                        LabeledContent("Project CRS", value: scene.projectCrs)
-                        LabeledContent("Elevation units", value: "Metres")
+                        SceneProperty("Terrain", value: scene.layerName ?? "Missing terrain")
+                        SceneProperty("Project CRS", value: scene.projectCrs)
+                        SceneProperty("Elevation units", value: "Metres")
                         StudioSceneCoverage(crs: scene.gridCrs, crop: scene.crop, scale: scene.styleScaleDenominator)
-                        LabeledContent("Revision", value: String(scene.revision))
+                        SceneProperty("Revision", value: String(scene.revision))
                     }.padding(6)
+                    .accessibilityElement(children: .contain)
                 }
                 if model.active, scene.sourceCurrent, let catalog = model.catalog {
                     StudioSurfaceAppearance(model: model, scene: scene)
@@ -283,9 +284,10 @@ struct StudioScenes: View {
                 }
                 DisclosureGroup("Identifiers") {
                     VStack(alignment: .leading) {
-                        LabeledContent("Scene", value: scene.sceneId)
-                        LabeledContent("Source layer", value: scene.layerId)
+                        SceneProperty("Scene", value: scene.sceneId)
+                        SceneProperty("Source layer", value: scene.layerId)
                     }.textSelection(.enabled).font(.callout)
+                    .accessibilityElement(children: .contain)
                 }
                 Text("Use Publish to review delivery settings. Return to Map for drawing and map tools.")
                     .foregroundStyle(.secondary)
@@ -296,6 +298,25 @@ struct StudioScenes: View {
     }
 }
 
+/// Keep each value paired with its own label when VoiceOver navigates
+/// adjacent static rows inside the summary or the Identifiers disclosure.
+private struct SceneProperty: View {
+    let label: LocalizedStringKey
+    let value: String
+
+    init(_ label: LocalizedStringKey, value: String) {
+        self.label = label
+        self.value = value
+    }
+
+    var body: some View {
+        LabeledContent(label, value: value)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(label))
+            .accessibilityValue(Text(verbatim: value))
+    }
+}
+
 private struct StudioSceneCoverage: View {
     let crs: String
     let crop: TerrainSceneExtent
@@ -303,10 +324,10 @@ private struct StudioSceneCoverage: View {
 
     var body: some View {
         Group {
-            LabeledContent("Terrain grid", value: crs).lineLimit(2).help(crs)
-            LabeledContent("Easting (m)", value: "\(crop.minX.formatted()) – \(crop.maxX.formatted())")
-            LabeledContent("Northing (m)", value: "\(crop.minY.formatted()) – \(crop.maxY.formatted())")
-            LabeledContent("Style scale", value: "1 ∶ \(scale.formatted())")
+            SceneProperty("Terrain grid", value: crs).lineLimit(2).help(crs)
+            SceneProperty("Easting (m)", value: "\(crop.minX.formatted()) – \(crop.maxX.formatted())")
+            SceneProperty("Northing (m)", value: "\(crop.minY.formatted()) – \(crop.maxY.formatted())")
+            SceneProperty("Style scale", value: "1 ∶ \(scale.formatted())")
         }.monospacedDigit()
     }
 }
@@ -353,7 +374,7 @@ private struct StudioSceneSheet: View {
                         Text(item.name).tag(item.layerId)
                     }
                 }
-                LabeledContent("Elevation units", value: "Metres")
+                SceneProperty("Elevation units", value: "Metres")
                 StudioSceneCoverage(crs: source.gridCrs, crop: source.extent, scale: source.styleScaleDenominator)
                 DisclosureGroup(draft.coverage.customized ? "Custom crop or scale" : "Customize crop and style scale",
                                 isExpanded: $customizing) {

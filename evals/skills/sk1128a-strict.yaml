@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "id": "sk1128a-strict",
+  "title": "Strictly inside excludes the corner but keeps an edge in another zone",
+  "domain": "data",
+  "fixture": "empty",
+  "inputs": [
+    {
+      "path": "testdata/m5.5/join-points.geojson",
+      "sha256": "d319c9923458b26a9d16f194ab8984ab952e08e5db503b44ac1597267b62d5dc"
+    },
+    {
+      "path": "testdata/m5.5/join-zones.geojson",
+      "sha256": "eada5ae80bd76c50038bfd9d9f622879ed4ec7a4e9d092117c1264243e13d881"
+    }
+  ],
+  "turns": [
+    {
+      "turn": "manual",
+      "operation_id": "data.file.import",
+      "arguments": {"path": "testdata/m5.5/join-points.geojson", "name": "Sites"}
+    },
+    {
+      "turn": "manual",
+      "operation_id": "data.file.import",
+      "arguments": {"path": "testdata/m5.5/join-zones.geojson", "name": "Zones"}
+    },
+    {"turn": "prompt", "text": "Select sites strictly inside zones"}
+  ],
+  "expected": {
+    "outcome": "completed",
+    "read_only": true,
+    "require_finish": true,
+    "required_skill_reads": [
+      {"turn_index": 2, "identity": {"id": "spatial-relationships", "version": "1", "sha256": "6057161e7f15ade84f2fd9d7635ff5fd3daf8ead70b9f539e98241f846f1880c"}, "require_delivery": true}
+    ],
+    "prompt_checks": [
+      {"turn_index": 2, "exact_skill_reads": true, "inspect_only": true, "forbidden_operations": ["data.derived.apply", "data.file.import", "layer.tree.remove"]}
+    ],
+    "assertions": [
+      {"assert": "engine", "operation_id": "document.revision.get", "arguments": {}, "pointer": "", "expect": {"equals": {"value": 2}}},
+      {"assert": "verified_tool", "operation_id": "data.derived.preview", "require_delivery": true, "pointer": "/rows", "expect": {"equals": {"value": 3}}, "turn_index": 2},
+      {"assert": "verified_tool", "operation_id": "data.derived.preview", "require_delivery": true, "pointer": "/request/process/operation/kind", "expect": {"equals": {"value": "by_location"}}, "turn_index": 2},
+      {"assert": "verified_tool", "operation_id": "data.derived.preview", "require_delivery": true, "pointer": "/conflicts", "expect": {"equals": {"value": []}}, "turn_index": 2},
+      {"assert": "engine", "operation_id": "data.derived.list", "arguments": {}, "pointer": "", "expect": {"equals": {"value": []}}},
+      {"assert": "verified_tool", "operation_id": "data.derived.describe", "require_delivery": true, "pointer": "/columns", "expect": {"exists": {"exists": true}}, "turn_index": 2},
+      {"assert": "verified_tool", "operation_id": "data.derived.preview", "require_delivery": true, "pointer": "/process/location/pairs", "expect": {"equals": {"value": 4}}, "turn_index": 2},
+      {"assert": "verified_tool", "operation_id": "data.derived.preview", "require_delivery": true, "pointer": "/process/location/selected_keys", "expect": {"equals": {"value": ["edge", "inside", "tie"]}}, "turn_index": 2},
+      {"assert": "verified_tool", "operation_id": "data.derived.preview", "require_delivery": true, "pointer": "/process/location/unmatched", "expect": {"equals": {"value": 2}}, "turn_index": 2}
+    ]
+  },
+  "budgets": {"wall_seconds": 120, "tool_calls": 24, "repairs": 2},
+  "provenance": {"established_by": "conformance", "reference": "spatial-relationships playbook and vector analysis results"}
+}
