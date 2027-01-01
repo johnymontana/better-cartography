@@ -168,20 +168,27 @@ pub struct TerrainMemoryBudget(Arc<MemoryBudget>);
 /// retained images, export jobs, renderer upload/surface reservations and its
 /// declared cache allowance. It does not measure opaque native/driver RSS.
 ///
-/// The desktop cap remains in effect until the host supplies an iOS resource
-/// profile. This budget does not guarantee that iOS will allow the allocation.
+/// A smaller host process limit also bounds the ledger. This does not
+/// guarantee that iOS will allow an individual allocation.
 pub fn process_terrain_budget() -> Result<TerrainMemoryBudget, TerrainReadError> {
     static BUDGET: std::sync::OnceLock<Result<TerrainMemoryBudget, TerrainReadError>> =
         std::sync::OnceLock::new();
     BUDGET
-        .get_or_init(|| TerrainMemoryBudget::new(512 << 20, physical_memory_bytes()?))
+        .get_or_init(|| {
+            let profile = crate::process_resources();
+            TerrainMemoryBudget::new(profile.terrain_ledger_bytes, physical_memory_bytes()?)
+        })
         .clone()
 }
 impl TerrainMemoryBudget {
     pub fn new(requested: u64, physical_ram: u64) -> Result<Self, TerrainReadError> {
-        let limit = requested
-            .min(2 * 1024 * 1024 * 1024)
-            .min(physical_ram.min(physical_memory_bytes()?) / 4);
+        let limit = requested.min(2 * 1024 * 1024 * 1024).min(
+            physical_ram.min(physical_memory_bytes()?).min(
+                crate::process_resources()
+                    .process_memory_limit_bytes
+                    .unwrap_or(u64::MAX),
+            ) / 4,
+        );
         if limit == 0 {
             return Err(TerrainReadError::InvalidConfiguration(
                 "terrain budget must be nonzero".into(),
