@@ -1,52 +1,20 @@
 // Better Cartography — proprietary, see app/LICENSE.
+import CartoResources
 import Foundation
 
-/// Who is waiting: lower raw values win. Visible UI (the canvas, a preview the user is
-/// looking at) first, then work the user asked for, then background agent work. User
-/// cancellation is not a priority: it is never scheduled, it is immediate
-/// (`ResourceCoordinator.cancel(_:)`, `EngineJobBridge.cancel(jobID:)`).
-public enum WorkPriority: Int, Comparable, Codable, Sendable {
-    case visibleUI = 0, userRequest = 1, background = 2
-
-    /// True when `self` is at least as important as `other`.
-    public func outranksOrEquals(_ other: WorkPriority) -> Bool { rawValue <= other.rawValue }
-
-    public static func < (lhs: WorkPriority, rhs: WorkPriority) -> Bool { lhs.rawValue < rhs.rawValue }
-}
-
 /// What a declared reservation is for.
-public enum ResourceKind: Codable, Sendable, Equatable {
+public enum ResourceKind: Codable, ReservationKind {
     /// Reserved by the coordinator itself when it loads a model (`ModelIdentity.weightsBytes`).
     case modelWeights(ModelRole)
     case kvCache(ModelRole)
     case preview, export, importData, terrainRender
-}
 
-/// A declared amount of memory for a piece of work. The coordinator never measures:
-/// callers declare, the coordinator keeps the sum within the profile's budgets.
-public struct ReservationRequest: Sendable, Equatable {
-    public var kind: ResourceKind
-    public var bytes: Int64
-    public var priority: WorkPriority
-    public var label: String
-
-    public init(kind: ResourceKind, bytes: Int64, priority: WorkPriority, label: String) {
-        self.kind = kind
-        self.bytes = bytes
-        self.priority = priority
-        self.label = label
-    }
-}
-
-public struct Reservation: Sendable, Identifiable, Equatable {
-    public let id: UUID
-    public let request: ReservationRequest
-    public let grantedAt: ContinuousClock.Instant
-
-    public init(id: UUID = UUID(), request: ReservationRequest, grantedAt: ContinuousClock.Instant) {
-        self.id = id
-        self.request = request
-        self.grantedAt = grantedAt
+    public var budget: ReservationBudget {
+        switch self {
+        case .modelWeights: .weights
+        case .kvCache: .kvCache
+        default: .shared
+        }
     }
 }
 
@@ -107,7 +75,7 @@ extension ResourceRefusal: LocalizedError {
         case .pressure(let level):
             "Local memory pressure is \(level). Let other local work finish, then retry, or explicitly choose a smaller profile."
         case .thermal(let level):
-            "The Mac's thermal state is \(level). Retry after it cools."
+            "The device's thermal state is \(level). Retry after it cools."
         case .budgetExceeded(let declared, let requested, let budget):
             "Local work reserves \(ByteCountFormatter.string(fromByteCount: declared, countStyle: .memory)). This request needs \(ByteCountFormatter.string(fromByteCount: requested, countStyle: .memory)) more and cannot fit within the profile budget of \(ByteCountFormatter.string(fromByteCount: budget, countStyle: .memory)). Let other work finish, then retry or explicitly choose a smaller profile."
         case .reservationLimit(let limit):
