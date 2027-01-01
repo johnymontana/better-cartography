@@ -63,5 +63,6 @@ extension Journey {
         XCTAssertEqual(grid?["resolved_interval"]?.doubleValue, 1000)
         XCTAssertGreaterThan(grid?["placed_labels"]?.doubleValue ?? 0, 0)
         try await pageProof(document, pageID: page, name: "frame-orientation")
+        try capture(try XCTUnwrap(controller.window), "frame-orientation-layout")
     }
 }
