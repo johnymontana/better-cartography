@@ -250,6 +250,7 @@ impl Key {
             measurement_policy: _,
             export_presets: _,
             catalog_sources: _,
+            unknown_fields: _,
         } = &self.project;
         self.data_version == other.data_version
             && self.terrain_compatibility == other.terrain_compatibility
@@ -290,6 +291,7 @@ fn same_project(a: &Project, b: &Project) -> bool {
         measurement_policy: _,
         export_presets: _,
         catalog_sources: _,
+        unknown_fields: _,
     } = a;
     *schema_version == b.schema_version
         && *name == b.name

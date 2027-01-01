@@ -137,6 +137,13 @@ impl PreparedPackageContents {
 
 #[uniffi::export]
 impl Engine {
+    /// Inspect the coordinated package without acquiring the document lock.
+    /// The JSON report is identical to `carto package check --json`.
+    pub fn package_compatibility(&self, path: String) -> Result<String, EngineError> {
+        let report = carto_session::Session::package_compatibility(Path::new(&path))?;
+        serde_json::to_string(&report).map_err(|e| EngineError::Failed(e.to_string()))
+    }
+
     /// Load and validate without replacing the current document. All database
     /// and managed-asset ownership is private to this prepared session.
     pub fn prepare_package_open(
@@ -236,12 +243,29 @@ pub(crate) fn legacy_package(directory: &Path) -> PathBuf {
         json.as_object_mut().unwrap().remove(key);
     }
     std::fs::write(file, json.to_string()).unwrap();
+    carto_testkit::unstamp_fixture(&package);
     package
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn package_compatibility_reports_torn_without_replacing_the_document() {
+        let directory = tempfile::tempdir().unwrap();
+        let package = directory.path().join("other.bcarto");
+        let path = package.to_string_lossy().into_owned();
+        let engine = Engine::new();
+        Engine::new().save_package(path.clone()).unwrap();
+        let before = engine.project_json().unwrap();
+        std::fs::write(package.join("project.json"), "{").unwrap();
+        let result = engine.package_compatibility(path.clone()).unwrap();
+        let report: serde_json::Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(report["status"], "torn");
+        assert!(engine.prepare_package_open(path).is_err());
+        assert_eq!(before, engine.project_json().unwrap());
+    }
 
     #[test]
     fn prepared_legacy_identity_cannot_survive_another_document() {

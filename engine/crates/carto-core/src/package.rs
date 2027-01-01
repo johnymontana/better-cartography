@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::project::{
@@ -29,6 +30,63 @@ pub const CACHE_DIR: &str = "cache";
 pub const PREVIEW_FILE: &str = "preview.png";
 pub const EXTENSION: &str = "bcarto";
 
+/// Integrity of the exact bytes published beside the manifest. A package
+/// without a database has zero bytes and the digest of the empty string.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Consistency {
+    pub revision: u64,
+    pub project_sha256: String,
+    pub database_bytes: u64,
+    pub database_sha256: String,
+}
+
+impl Consistency {
+    pub fn matches_database(&self, database: Option<(String, u64)>) -> bool {
+        match database {
+            None => {
+                self.database_bytes == 0
+                    && self.database_sha256 == format!("{:x}", Sha256::digest([]))
+            }
+            Some((hash, bytes)) => {
+                bytes != 0 && self.database_bytes == bytes && self.database_sha256 == hash
+            }
+        }
+    }
+
+    /// Package I/O already hashes the database while copying it.
+    pub fn new(revision: u64, project: &[u8], database: Option<(String, u64)>) -> Self {
+        let (database_sha256, database_bytes) =
+            database.unwrap_or_else(|| (format!("{:x}", Sha256::digest([])), 0));
+        Self {
+            revision,
+            project_sha256: format!("{:x}", Sha256::digest(project)),
+            database_bytes,
+            database_sha256,
+        }
+    }
+}
+
+/// Read-only inspection. Bound the work to the original file length, even
+/// when a file provider is replacing the database during inspection.
+pub fn database_fingerprint(path: &Path) -> Result<Option<(String, u64)>, PackageError> {
+    use std::io::{Read, copy};
+    let metadata = match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        result => result.map_err(io_err(path))?,
+    };
+    if !metadata.is_file() {
+        return Err(PackageError::PackageTorn);
+    }
+    let file = fs::File::open(path).map_err(io_err(path))?;
+    let mut hash = Sha256::new();
+    let bytes =
+        copy(&mut file.take(metadata.len().saturating_add(1)), &mut hash).map_err(io_err(path))?;
+    if bytes != metadata.len() {
+        return Err(PackageError::PackageTorn);
+    }
+    Ok(Some((format!("{:x}", hash.finalize()), bytes)))
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Manifest {
     pub schema_version: u32,
@@ -36,6 +94,8 @@ pub struct Manifest {
     /// Seconds since the Unix epoch.
     pub created: u64,
     pub modified: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consistency: Option<Consistency>,
 }
 
 impl Manifest {
@@ -46,6 +106,7 @@ impl Manifest {
             engine_version: env!("CARGO_PKG_VERSION").to_string(),
             created: now,
             modified: now,
+            consistency: None,
         }
     }
 
@@ -85,6 +146,10 @@ pub enum PackageError {
         "unsupported project schema version {0}; supported versions are {SUPPORTED_SCHEMA_VERSIONS}"
     )]
     UnsupportedSchema(u32),
+    #[error(
+        "PackageTorn: project.json or data.duckdb does not match the saved manifest. Wait for sync or restore an intact copy."
+    )]
+    PackageTorn,
 }
 
 fn io_err(path: &Path) -> impl FnOnce(std::io::Error) -> PackageError + '_ {
@@ -126,6 +191,11 @@ pub fn save(project: &Project, dir: &Path) -> Result<Manifest, PackageError> {
     manifest.schema_version = project.schema_version;
     manifest.engine_version = env!("CARGO_PKG_VERSION").to_string();
     manifest.modified = now_secs();
+    manifest.consistency = Some(Consistency::new(
+        project.revision,
+        json.as_bytes(),
+        database_fingerprint(&database_path(dir))?,
+    ));
 
     fs::write(&project_path, json).map_err(io_err(&project_path))?;
     let mjson = manifest.to_json().map_err(|source| PackageError::Json {
@@ -139,13 +209,39 @@ pub fn save(project: &Project, dir: &Path) -> Result<Manifest, PackageError> {
 pub fn load(dir: &Path) -> Result<Project, PackageError> {
     let project_path = dir.join(PROJECT_FILE);
     let text = fs::read_to_string(&project_path).map_err(io_err(&project_path))?;
-    load_json(&text).map_err(|e| match e {
+    let manifest_path = dir.join(MANIFEST_FILE);
+    let stamp = match fs::read(&manifest_path) {
+        Ok(bytes) => {
+            let manifest: Manifest =
+                serde_json::from_slice(&bytes).map_err(|source| PackageError::Json {
+                    path: manifest_path,
+                    source,
+                })?;
+            if !supported_schema_version(u64::from(manifest.schema_version)) {
+                return Err(PackageError::UnsupportedSchema(manifest.schema_version));
+            }
+            manifest.consistency
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(io_err(&manifest_path)(e)),
+    };
+    if let Some(stamp) = stamp.as_ref()
+        && (stamp.project_sha256 != format!("{:x}", Sha256::digest(text.as_bytes()))
+            || !stamp.matches_database(database_fingerprint(&database_path(dir))?))
+    {
+        return Err(PackageError::PackageTorn);
+    }
+    let project = load_json(&text).map_err(|e| match e {
         LoadError::Json(source) => PackageError::Json {
             path: project_path.clone(),
             source,
         },
         LoadError::Unsupported(v) => PackageError::UnsupportedSchema(v),
-    })
+    })?;
+    if stamp.is_some_and(|s| s.revision != project.revision) {
+        return Err(PackageError::PackageTorn);
+    }
+    Ok(project)
 }
 
 enum LoadError {
@@ -182,6 +278,32 @@ mod tests {
         assert_eq!(back, p);
         let m2 = save(&p, &dir).unwrap();
         assert_eq!(m1.created, m2.created);
+    }
+
+    #[test]
+    fn unknown_top_level_keys_survive_save() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let path = dir.join(PROJECT_FILE);
+        let mut json = serde_json::to_value(Project::new("Original")).unwrap();
+        json["x_future"] = serde_json::json!({"steps": [false, 12, null, "ink"]});
+        fs::write(&path, json.to_string()).unwrap();
+        let mut project = load(dir).unwrap();
+        project.name = "Revised".into();
+        save(&project, dir).unwrap();
+        let revised: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(revised["name"], "Revised");
+        assert_eq!(revised["x_future"], json["x_future"]);
+    }
+
+    #[test]
+    fn unknown_numbers_keep_their_spelling_and_nested_structure() {
+        let raw =
+            r#"{"count":123456789012345678901234567890,"scale":[0.12345678901234567890,-0.0]}"#;
+        let original = Project::new("Older reader").to_json().unwrap();
+        let json = original.replacen('{', &format!(r#"{{"x_future":{raw},"#), 1);
+        let revised = Project::from_json(&json).unwrap();
+        assert!(revised.to_json().unwrap().contains(raw));
     }
 
     #[test]
