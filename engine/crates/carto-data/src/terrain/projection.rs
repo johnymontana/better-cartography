@@ -607,6 +607,19 @@ fn whole_extent_operation(
             factory,
             IGNORE_GRID_AVAILABILITY_WHEN_RANKING,
         );
+        // R04 branch-only measurement. Production and unrelated tests stay strict.
+        #[cfg(test)]
+        if registration::MODE.get() != 0 {
+            proj_operation_factory_context_set_allow_ballpark_transformations(ctx, factory, 1);
+            if registration::MODE.get() == 2 {
+                const DISCARD_MISSING: c_int = 1;
+                proj_operation_factory_context_set_grid_availability_use(
+                    ctx,
+                    factory,
+                    DISCARD_MISSING,
+                );
+            }
+        }
         let list = proj_create_operations(ctx, from.0, to.0, factory);
         proj_operation_factory_context_destroy(factory);
         if list.is_null() {
@@ -626,8 +639,15 @@ fn whole_extent_operation(
             "no non-ballpark horizontal operation covers the entire extent; split the extent or select a different CRS",
         ));
     }
+    #[cfg(test)]
+    if registration::MODE.get() != 0 {
+        registration::identify(ctx, raw);
+    }
     Ok(Object(raw))
 }
+
+#[cfg(test)]
+mod registration;
 
 /// Direction is from `from_crs` to `source`. The terrain provider maps processing
 /// coordinates to source pixels; measurement callers pass the natural forward pair.
