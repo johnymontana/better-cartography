@@ -226,7 +226,7 @@ impl Session {
     }
 }
 
-pub(super) fn check_frame_clip(
+pub(crate) fn check_frame_clip(
     project: &carto_core::Project,
     id: carto_core::ArtId,
     width: f64,

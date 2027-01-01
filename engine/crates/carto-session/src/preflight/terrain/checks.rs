@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     page_export::MAX_FRAME_TERRAIN_PIXELS,
-    scene_compare::preflight::required_visibility,
+    scene_compare::{check_frame_clip, preflight::required_visibility},
     scene_labels::{capture_label_context, review_labels},
     scene_routes::{ROUTE_CASING_PT, supported},
     scene_surface::route,
@@ -74,7 +74,7 @@ impl Frame<'_> {
             )?;
         }
         self.labels(s, review)?;
-        self.routes(review)?;
+        self.routes(s, review)?;
         self.control.check_cancelled()?;
         Ok(())
     }
@@ -309,18 +309,36 @@ impl Frame<'_> {
         Ok(())
     }
 
-    fn routes(&self, review: &mut Review<'_>) -> Result<(), SessionError> {
-        for f in self
+    fn routes(&self, s: &Session, review: &mut Review<'_>) -> Result<(), SessionError> {
+        let mut routes = self
             .scene
             .features
             .iter()
             .filter(|f| f.visible && !f.suppressed && f.role == SceneRole::Route)
-        {
+            .peekable();
+        if routes.peek().is_none() {
+            return Ok(());
+        }
+        // The route solver sees the frame's film, before page and group clipping.
+        let [w, h] = self.size;
+        let clipped = check_frame_clip(&s.project, self.node.id, w, h).is_err();
+        for f in routes {
             self.control.check_cancelled()?;
             let issue = Issue::Route {
                 feature_id: f.id,
                 layer_id: f.layer,
             };
+            if clipped {
+                review.emit(
+                    Error,
+                    issue,
+                    format!(
+                        "Route “{}” may be cropped. Keep the entire frame on the page and remove any group clip or mask.",
+                        f.key
+                    ),
+                )?;
+                continue;
+            }
             let Some(line) = self
                 .grid
                 .features
