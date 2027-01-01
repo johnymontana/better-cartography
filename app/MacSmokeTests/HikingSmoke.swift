@@ -252,6 +252,11 @@ extension Journey {
         XCTAssertEqual(siteCRS, sample == .westShore ? "EPSG:4269" : "EPSG:4326")
         try log("\(slug) projection: trails \(trailCRS), landmarks \(siteCRS), display \(engine.crs()). \(measurement)")
 
+        // The west shore's translucent relief needs an extra surface. Bound
+        // the 2× drawable before import, keeping the full extent and Final render.
+        if sample == .westShore && window.backingScaleFactor > 1 {
+            window.setContentSize(Self.retinaTerrainSize)
+        }
         try await run(.terrain)
         let source = repo.appending(path: sample.elevation)
         let intake = try XCTUnwrap(chat.importReview)
