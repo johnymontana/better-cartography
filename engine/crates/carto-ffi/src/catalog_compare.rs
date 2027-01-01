@@ -27,6 +27,31 @@ mod tests {
     use crate::Engine;
 
     #[test]
+    fn gbopen_ffi_reports_the_shared_refusal_and_credit() {
+        let engine = Engine::new();
+        let before = engine.revision();
+        let request = include_str!("../../../../testdata/boundary-examples/usa-adm1.json");
+        let reply = engine.catalog_compare(request.into()).unwrap();
+        let direct = engine
+            .with(|s| s.catalog_compare(serde_json::from_str(request).unwrap()))
+            .unwrap();
+        assert_eq!(reply, serde_json::to_string(&direct).unwrap());
+        let values: serde_json::Value = serde_json::from_str(&reply).unwrap();
+        let entries = &values["entries"];
+        assert_eq!(entries[0]["boundary"]["year"], 2018);
+        assert_eq!(entries[1]["boundary"]["geometry"], "simplified");
+        assert!(
+            entries[1]["boundary"]["credit"]
+                .as_str()
+                .unwrap()
+                .contains("geoBoundaries")
+        );
+        assert_eq!(entries[2]["acquirable"], false);
+        assert!(entries[2]["blockers"].to_string().contains("permission"));
+        assert_eq!(engine.revision(), before);
+    }
+
+    #[test]
     fn catalog_ffi_compare_round_trips() {
         let engine = Engine::new();
         let revision = engine.revision();

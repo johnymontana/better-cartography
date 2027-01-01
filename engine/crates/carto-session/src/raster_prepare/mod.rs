@@ -12,7 +12,9 @@ use crate::{
     terrain_assets::{io, same_file_state},
 };
 use carto_core::{
-    DocumentId, Layer, LayerId, LayerKind, LayerSource, RasterSource, raster_preparation::*,
+    DocumentId, Layer, LayerId, LayerKind, LayerSource, RasterSource,
+    raster_preparation::*,
+    raster_style::{ClassLegend, class_legend},
     terrain::ManagedTerrainFile,
 };
 use carto_data::raster_preparation as worker;
@@ -47,7 +49,10 @@ pub(crate) fn stamp(path: &Path) -> Result<fs::Metadata, SessionError> {
     Ok(state)
 }
 
-fn digest(path: &Path, stop: &AtomicBool) -> Result<(String, fs::Metadata), SessionError> {
+pub(crate) fn digest(
+    path: &Path,
+    stop: &AtomicBool,
+) -> Result<(String, fs::Metadata), SessionError> {
     let state = stamp(path)?;
     let mut file = fs::File::open(path).map_err(|e| io(path, e))?;
     let mut buffer = vec![0; 64 << 10];
@@ -77,8 +82,31 @@ fn digest(path: &Path, stop: &AtomicBool) -> Result<(String, fs::Metadata), Sess
 pub(crate) struct Input {
     pub(crate) path: PathBuf,
     expected: Option<String>,
+    class_legend: Option<ClassLegend>,
 }
 impl Input {
+    /// The source owns the meaning of its codes. A caller cannot opt out
+    /// of categorical sampling by describing this as a continuous band.
+    fn validate_categories(&self, request: &RasterRequest) -> Result<(), SessionError> {
+        let Some(legend) = &self.class_legend else {
+            return Ok(());
+        };
+        if !request.categorical || request.bands != [1] {
+            return Err(invalid(
+                "This class map requires band 1, category codes and nearest sampling.",
+            ));
+        }
+        if legend.classes.iter().any(|(code, _, _)| {
+            let value = f64::from(*code);
+            value == request.nodata || request.datatype.convert(value) != Some(value)
+        }) {
+            return Err(invalid(
+                "Choose a nodata value outside the legend and an output type that preserves every class code.",
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) fn identify(
         &self,
         stop: &AtomicBool,
@@ -180,6 +208,7 @@ impl RasterCapture {
                 document_id,
                 revision,
                 recipe: RasterPreparation {
+                    class_legend: input.class_legend,
                     request,
                     input: output.input,
                     source_sha256,
@@ -222,9 +251,23 @@ impl Session {
         let path = carto_data::xyz::raster_file_path(source, self.raster_package_dir())
             .ok_or_else(|| invalid("The GeoTIFF is unavailable"))?;
         stamp(&path)?;
+        let class_legend = class_legend(layer);
+        if class_legend.is_none()
+            && let Some(LayerSource::Catalog { snapshot }) = &layer.source
+            && (snapshot.get("class_legend").is_some_and(|v| !v.is_null())
+                || snapshot
+                    .get("provider_id")
+                    .and_then(serde_json::Value::as_str)
+                    == Some("worldcover"))
+        {
+            return Err(invalid(
+                "The source has missing or incompatible class information. Verify the edition before preparing this raster.",
+            ));
+        }
         Ok(Input {
             path,
             expected: managed.as_ref().map(|f| f.sha256.clone()),
+            class_legend,
         })
     }
 
@@ -233,7 +276,9 @@ impl Session {
     }
 
     pub fn raster_estimate(&self, r: RasterRequest) -> Result<RasterEstimate, SessionError> {
-        let input = self.raster_input(r.source)?;
+        let source = self.preparation_input(r.source)?;
+        source.validate_categories(&r)?;
+        let input = worker::inspect(&source.path)?;
         let output_bytes = worker::validate_input(&input, &r)?;
         Ok(RasterEstimate {
             input,
@@ -254,6 +299,7 @@ impl Session {
         request.validate().map_err(invalid)?;
         self.check_unlocked(request.source)?;
         let input = self.preparation_input(request.source)?;
+        input.validate_categories(&request)?;
         let cancel = stop.clone();
         let spec = JobSpec::import("data.raster.preview", JobRequest::default())
             .labelled("Prepare raster")
@@ -288,7 +334,7 @@ impl Session {
     pub fn raster_review(&self) -> RasterReview {
         fn visit(s: &Session, layers: &[Layer], list: &mut RasterReview) {
             for layer in layers {
-                if let Some(LayerSource::RasterPreparationV1 { recipe }) = &layer.source {
+                if let Some(LayerSource::RasterPreparationV1 { recipe, .. }) = &layer.source {
                     list.0.push((
                         layer.id,
                         (**recipe).clone(),
@@ -320,12 +366,16 @@ impl RasterReview {
                 .or_insert_with(|| {
                     let input = input?;
                     let facts = worker::inspect(&input.path)?;
-                    Ok::<_, SessionError>((input.identify(stop)?.0, facts))
+                    Ok::<_, SessionError>((input.identify(stop)?.0, facts, input.class_legend))
                 });
             check(stop)?;
             let mut warnings = vec![];
             let stale = match source {
-                Ok((hash, facts)) => *hash != recipe.source_sha256 || *facts != recipe.input,
+                Ok((hash, facts, legend)) => {
+                    *hash != recipe.source_sha256
+                        || *facts != recipe.input
+                        || *legend != recipe.class_legend
+                }
                 Err(err) => {
                     warnings.push(format!("Cannot verify the source. {err}"));
                     true

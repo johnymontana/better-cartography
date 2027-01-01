@@ -635,6 +635,9 @@ fn private_service_and_terms_urls_cannot_reach_saved_evidence_or_diagnostics() {
         "/api/%2574oken/",
         "/v=1/access_token:",
         "/service;api-key=",
+        "/api/area/csv/",
+        "/api%2Farea%2Fcsv%2F",
+        "/api/country/csv/",
     ] {
         let url = format!("https://example.org{path}{KEY}");
         let refusal = canonical_service_url(&url).unwrap_err();
@@ -1053,6 +1056,9 @@ fn intake_rejects_embedded_keys_and_redacts_signed_licence_links() {
     let base = serve_ogc(&server);
     for key in [
         "api_key/never-echo",
+        "api/area/csv/never-echo/VIIRS_NOAA20_NRT/world/1",
+        "api%2Farea%2Fcsv%2Fnever-echo",
+        "map_key=never-echo",
         "authorization/never-echo",
         "%61uthorization%2Fnever-echo",
         "Auth/never-echo",

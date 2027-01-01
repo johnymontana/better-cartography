@@ -1,0 +1,41 @@
+[
+  {
+    "@id": "https://data.gov.ie", "@type": ["http://www.w3.org/ns/dcat#Catalog"],
+    "http://www.w3.org/ns/dcat#dataset": [{"@id": "https://data.gov.ie/dataset/greenways"}]
+  },
+  {
+    "@id": "https://data.gov.ie/catalog.jsonld?page=1",
+    "@type": ["http://www.w3.org/ns/hydra/core#PagedCollection"],
+    "http://www.w3.org/ns/hydra/core#totalItems": [{"@value": 2}],
+    "http://www.w3.org/ns/hydra/core#next": [{"@value": "https://data.gov.ie/catalog.jsonld?page=2"}]
+  },
+  {
+    "@id": "https://data.gov.ie/dataset/greenways",
+    "@type": ["http://www.w3.org/ns/dcat#Dataset"],
+    "http://purl.org/dc/terms/identifier": [{"@value": "greenways"}],
+    "http://purl.org/dc/terms/title": [{"@language":"en","@value":"Greenway trails"},{"@language":"ga","@value":"Conairí glasa"}],
+    "http://purl.org/dc/terms/description": [{"@value":"Paths open to walkers and cyclists."}],
+    "http://purl.org/dc/terms/modified": [{"@value": "2026-10-09T13:30:00Z"}],
+    "http://purl.org/dc/terms/publisher": [{"@id": "https://data.gov.ie/organization/parks"}],
+    "http://www.w3.org/ns/dcat#distribution": [{"@id":"https://data.gov.ie/resource/greenway-csv"}]
+  },
+  {
+    "@id": "https://data.gov.ie/organization/parks", "@type": ["http://xmlns.com/foaf/0.1/Agent"],
+    "http://xmlns.com/foaf/0.1/name": [{"@value":"Parks Office"}]
+  },
+  {
+    "@id": "https://data.gov.ie/resource/greenway-csv", "@type": ["http://www.w3.org/ns/dcat#Distribution"],
+    "http://purl.org/dc/terms/format": [{"@id":"_:csv"}],
+    "http://purl.org/dc/terms/license": [{"@id":"https://creativecommons.org/licenses/by/4.0/"}],
+    "http://www.w3.org/ns/dcat#downloadURL": [{"@id":"https://files.example.org/greenways.csv"}],
+    "http://www.w3.org/ns/dcat#accessService": [{"@id":"https://data.gov.ie/service/greenway-maps"}]
+  },
+  {
+    "@id":"_:csv", "http://www.w3.org/1999/02/22-rdf-syntax-ns#value":[{"@value":"CSV"}]
+  },
+  {
+    "@id": "https://data.gov.ie/service/greenway-maps", "@type": ["http://www.w3.org/ns/dcat#DataService"],
+    "http://purl.org/dc/terms/format": [{"@value":"WMS"}],
+    "http://www.w3.org/ns/dcat#endpointURL": [{"@id":"https://maps.example.org/map"}]
+  }
+]

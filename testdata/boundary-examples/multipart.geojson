@@ -1,0 +1,10 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {"shapeName": "Example Islands", "shapeID": "demo-01", "shapeISO": "US-ZZ", "shapeGroup": "USA", "shapeType": "ADM1", "disputed":"Example claim"},
+      "geometry": {"type":"MultiPolygon","coordinates":[[[[-100,35],[-99,35],[-99,36],[-100,36],[-100,35]]],[[[-98,35],[-97,35],[-97,36],[-98,36],[-98,35]]]]}
+    }
+  ]
+}

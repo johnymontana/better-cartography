@@ -22,7 +22,7 @@ use crate::{AreaKind, Bbox, JobState, PlanRequest, ServiceLicence};
 
 /// A lon/lat map viewing the conformance area, empty (so the first layer
 /// sets the view).
-fn session() -> Session {
+pub(super) fn session() -> Session {
     let mut s = Session::new("STAC");
     s.set_crs("EPSG:4326").unwrap();
     s.set_view_extent(Bbox::new(AREA[0], AREA[1], AREA[2], AREA[3]))
@@ -32,7 +32,7 @@ fn session() -> Session {
 }
 
 /// Describe the fixture API and record a licence for its dataset.
-fn describe(s: &mut Session, base: &str) -> String {
+pub(super) fn describe(s: &mut Session, base: &str) -> String {
     describe_with_storage(s, base, false)
 }
 
@@ -58,8 +58,11 @@ fn record_licence(s: &mut Session, id: &str, permits_storage: bool) {
     .unwrap();
 }
 
-fn imagery(request: ImageryRequest) -> Option<ServiceOptions> {
+pub(super) fn imagery(request: ImageryRequest) -> Option<ServiceOptions> {
     Some(ServiceOptions {
+        water: None,
+        survey: None,
+        overture: None,
         imagery: Some(request),
     })
 }
@@ -107,7 +110,10 @@ fn add(
     run(s, p)
 }
 
-fn run(s: &mut Session, plan: AcquisitionPlan) -> Result<AcquisitionOutcome, SessionError> {
+pub(super) fn run(
+    s: &mut Session,
+    plan: AcquisitionPlan,
+) -> Result<AcquisitionOutcome, SessionError> {
     s.run_acquisition(plan, JobRequest::default(), AcquisitionOptions::default())
         .map(|started| started.into_new().unwrap())
 }
@@ -156,7 +162,7 @@ fn pixel(path: &std::path::Path, col: usize, row: usize) -> [u8; 4] {
     out
 }
 
-fn composite_path(s: &Session, layer: &str) -> std::path::PathBuf {
+pub(super) fn composite_path(s: &Session, layer: &str) -> std::path::PathBuf {
     let l = s.project.layer(layer.parse().unwrap()).unwrap();
     let LayerKind::Raster { source, .. } = &l.kind else {
         panic!("a raster layer")
@@ -913,6 +919,239 @@ fn untracked_band_probe_and_head_fallback_stay_on_the_reviewed_origin() {
 }
 
 #[test]
+fn stac_failed_page_keeps_picker_results_but_cannot_authorize_automatic_selection() {
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut s = session();
+    let id = describe(&mut s, &base);
+    server.script(
+        "/stac/api/search?page=2",
+        vec![Fault::Status {
+            code: 401,
+            body: vec![],
+            headers: vec![],
+        }],
+    );
+    let search = s
+        .catalog_stac_search(carto_catalog::SceneSearchRequest {
+            dataset_id: id.clone(),
+            area: view(),
+            datetime: None,
+            max_cloud: None,
+            limit: None,
+        })
+        .unwrap();
+    assert!(!search.candidates.is_empty());
+    assert!(search.truncated.as_deref().unwrap().contains("Page 2"));
+    let p = plan(&s, &id, ImageryRequest::default());
+    refused(&mut s, p.clone(), "auth_required", "sign-in required");
+
+    // An unusable next link also leaves the ranking incomplete.
+    server.set_resource(
+        &crate::stac::tests::search_route(&server, AREA, None),
+        carto_testkit::catalog::server::Resource::new(
+            doc(&server, "stac/api/search-malformed-next.json"),
+            "\"partial\"",
+            "application/json",
+        ),
+    );
+    refused(&mut s, p, "verify", "incomplete");
+    assert!(server.requests().iter().all(|r| !r.route.ends_with(".tif")));
+}
+
+#[test]
+fn stac_dates_survive_unfiltered_pages_and_guard_explicit_reads() {
+    use carto_testkit::catalog::server::Resource;
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut s = session();
+    let id = describe(&mut s, &base);
+    let july = "2026-07-01T00:00:00Z/2026-07-31T23:59:59Z";
+    // All of page one and the first scene on page two fall outside July.
+    // Check the publisher's count before filtering, and keep paging even if
+    // a whole page is discarded.
+    server.set_resource(
+        &crate::stac::tests::search_route(&server, AREA, Some(july)),
+        Resource::new(
+            doc(&server, "stac/api/search-page-1.json"),
+            "\"mixed\"",
+            "application/json",
+        ),
+    );
+    let result = s
+        .catalog_stac_search(carto_catalog::SceneSearchRequest {
+            dataset_id: id.clone(),
+            area: view(),
+            datetime: Some(july.into()),
+            max_cloud: None,
+            limit: None,
+        })
+        .unwrap();
+    assert_eq!((result.requests, result.matched), (2, Some(4)));
+    assert_eq!(result.truncated, None);
+    assert_eq!(result.candidates.len(), 1);
+    assert_eq!(result.candidates[0].item_id, "partial");
+    let request = ImageryRequest {
+        datetime: Some(july.into()),
+        priority: ScenePriority::Newest,
+        ..Default::default()
+    };
+    let p = plan(
+        &s,
+        &id,
+        ImageryRequest {
+            scenes: vec!["s2-32632".into()],
+            ..request.clone()
+        },
+    );
+    refused(&mut s, p, "verify", "date filter");
+    assert!(server.requests().iter().all(|r| !r.route.ends_with(".tif")));
+    let outcome = add(&mut s, &id, request).unwrap();
+    let scenes = outcome.snapshot.imagery.unwrap().scenes;
+    assert_eq!(scenes.len(), 1);
+    assert_eq!(scenes[0].item_id, "partial");
+}
+
+#[test]
+fn stac_incomplete_pages_preserve_earlier_results_only_for_review() {
+    use carto_testkit::catalog::server::Resource;
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut s = session();
+    let id = describe(&mut s, &base);
+    for (body, reason) in [
+        (r#"{"type":"FeatureCollection"}"#, "Page 2"),
+        (r#"{"features":[null]}"#, "Page 2"),
+        (r#"{"features":[],"numberReturned":2}"#, "Page 2"),
+        (r#"{"features":[]}"#, "4"),
+    ] {
+        server.set_resource(
+            "/stac/api/search?page=2",
+            Resource::new(
+                body.as_bytes().to_vec(),
+                "\"incomplete\"",
+                "application/json",
+            ),
+        );
+        let search = s
+            .catalog_stac_search(carto_catalog::SceneSearchRequest {
+                dataset_id: id.clone(),
+                area: view(),
+                datetime: None,
+                max_cloud: None,
+                limit: None,
+            })
+            .unwrap();
+        assert_eq!(search.candidates.len(), 2);
+        assert!(
+            search
+                .truncated
+                .as_deref()
+                .is_some_and(|msg| msg.contains(reason)),
+            "{:?}",
+            search.truncated
+        );
+        assert_eq!(search.requests, 2);
+    }
+    let p = plan(&s, &id, ImageryRequest::default());
+    refused(&mut s, p, "verify", "incomplete");
+    assert!(server.requests().iter().all(|r| !r.route.ends_with(".tif")));
+}
+
+#[test]
+fn stac_overlapping_pages_must_account_for_every_distinct_match_before_auto_add() {
+    use carto_testkit::catalog::server::Resource;
+
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut s = session();
+    let id = describe(&mut s, &base);
+    let first: serde_json::Value =
+        serde_json::from_slice(&doc(&server, "stac/api/search-page-1.json")).unwrap();
+    let second: serde_json::Value =
+        serde_json::from_slice(&doc(&server, "stac/api/search-page-2.json")).unwrap();
+    let search = |s: &mut Session, page: &serde_json::Value| {
+        server.set_resource(
+            "/stac/api/search?page=2",
+            Resource::new(
+                serde_json::to_vec(page).unwrap(),
+                "\"overlap\"",
+                "application/json",
+            ),
+        );
+        s.catalog_stac_search(carto_catalog::SceneSearchRequest {
+            dataset_id: id.clone(),
+            area: view(),
+            datetime: None,
+            max_cloud: None,
+            limit: None,
+        })
+        .unwrap()
+    };
+
+    // Four returned rows but only three scenes. The picker remains usable
+    // for explicit review without silently selecting from a partial set.
+    let mut repeated = second.clone();
+    repeated["features"][1] = first["features"][0].clone();
+    let result = search(&mut s, &repeated);
+    assert_eq!(
+        (result.requests, result.matched, result.candidates.len()),
+        (2, Some(4), 3)
+    );
+    assert!(
+        result
+            .truncated
+            .as_deref()
+            .is_some_and(|why| why.contains("3 distinct"))
+    );
+    let p = plan(&s, &id, ImageryRequest::default());
+    refused(&mut s, p, "verify", "incomplete");
+    assert!(server.requests().iter().all(|r| !r.route.ends_with(".tif")));
+
+    let mut changed = second.clone();
+    changed["numberMatched"] = 5.into();
+    let result = search(&mut s, &changed);
+    assert_eq!(result.candidates.len(), 2);
+    assert!(
+        result
+            .truncated
+            .as_deref()
+            .is_some_and(|why| why.contains("changed"))
+    );
+
+    changed["numberMatched"] = 4.into();
+    changed["context"] = serde_json::json!({"matched":5});
+    assert!(search(&mut s, &changed).truncated.is_some());
+    changed["numberMatched"] = (-1).into();
+    changed["context"] = serde_json::json!({"matched":4});
+    assert!(search(&mut s, &changed).truncated.is_some());
+
+    // A repeated boundary scene is fine if all four matches are present.
+    let mut complete = second;
+    complete["features"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, first["features"][1].clone());
+    complete["numberReturned"] = 3.into();
+    let result = search(&mut s, &complete);
+    assert_eq!(result.candidates.len(), 4);
+    assert_eq!(result.truncated, None);
+
+    // An anonymous extra item cannot win automatic selection even when
+    // the advertised number of identified scenes is present.
+    complete["features"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("id");
+    let result = search(&mut s, &complete);
+    assert_eq!(result.candidates.len(), 2);
+    assert!(result.truncated.as_deref().unwrap().contains("incomplete"));
+    let p = plan(&s, &id, ImageryRequest::default());
+    refused(&mut s, p, "verify", "no usable ID");
+    assert!(server.requests().iter().all(|r| !r.route.ends_with(".tif")));
+}
+
+#[test]
 fn partial_stac_documents_cannot_authorize_band_reads() {
     let server = FaultServer::start();
     let base = serve_api(&server);
@@ -1162,6 +1401,153 @@ fn cog_refuses_a_server_ignoring_range_even_when_the_file_fits() {
     assert_eq!(requests[0].method, "HEAD");
     assert_eq!(requests[1].headers["range"], "bytes=0-699");
     assert!(s.list_layers().is_empty());
+}
+
+/// Seed only the session's private evidence for loopback. The real preview
+/// reader requires the approved Collection 1 HTTPS paths even under test.
+fn reviewed_scene(s: &mut Session, server: &FaultServer, id: &str) -> AcquisitionPlan {
+    s.catalog_stac_search(carto_catalog::SceneSearchRequest {
+        dataset_id: id.into(),
+        area: view(),
+        datetime: None,
+        max_cloud: None,
+        limit: None,
+    })
+    .unwrap();
+    let other = plan(s, id, scenes(&["s2-32633"]));
+    let keys = SUBJECT_BANDS.map(|route| {
+        let file = band(&route[1..]);
+        stac_imagery::preview_key(
+            &server.url(route),
+            file.etag.as_deref().unwrap(),
+            file.bytes.len() as u64,
+        )
+    });
+    s.scene_searches
+        .get_mut(id)
+        .unwrap()
+        .previews
+        .insert("s2-32632".into(), keys);
+    assert_eq!(plan(s, id, scenes(&["s2-32633"])), other);
+    assert!(
+        !serde_json::to_string(&other)
+            .unwrap()
+            .contains("preview_keys")
+    );
+    let reviewed = plan(s, id, scenes(&["s2-32632"]));
+    let json = serde_json::to_string(&reviewed).unwrap();
+    assert!(json.contains("preview_keys"));
+    let decoded: AcquisitionPlan = serde_json::from_str(&json).unwrap();
+    assert_eq!(decoded.expected_id(), reviewed.plan_id);
+    decoded
+}
+
+#[test]
+fn stac_preview_refuses_replaced_rgb_at_the_same_url_before_reading_its_window() {
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut s = session();
+    let id = describe(&mut s, &base);
+    let p = reviewed_scene(&mut s, &server, &id);
+    let route = SUBJECT_BANDS[0];
+    for change in ["size", "missing", "etag"] {
+        let mut replacement = band(&route[1..]);
+        match change {
+            "size" => Arc::make_mut(&mut replacement.bytes).push(0),
+            "missing" => replacement.etag = None,
+            "etag" => {
+                Arc::make_mut(&mut replacement.bytes)[650] ^= 1;
+                replacement.etag = Some("\"ab12\"".into());
+            }
+            _ => unreachable!(),
+        }
+        server.set_resource(route, replacement);
+        refused(&mut s, p.clone(), "changed", "preview the bands again");
+    }
+    let probes = server.requests_for(route);
+    assert_eq!(probes.len(), 3);
+    assert!(probes.iter().all(|r| r.method == "HEAD"));
+    assert!(server.requests_for(SUBJECT_BANDS[1]).is_empty());
+    server.set_resource(route, band(&route[1..]));
+    run(&mut s, p).unwrap();
+}
+
+#[test]
+fn stac_preview_is_session_evidence_rechecked_before_begin_and_publication() {
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let mut s = session();
+    let id = describe(&mut s, &base);
+    let p = reviewed_scene(&mut s, &server, &id);
+    let count = server.requests().len();
+    for remove in [false, true] {
+        let mut edited = p.clone();
+        let imagery = edited
+            .service_options
+            .as_mut()
+            .unwrap()
+            .imagery
+            .as_mut()
+            .unwrap();
+        if remove {
+            imagery.selection = None;
+        } else {
+            let keys = &mut imagery.selection.as_mut().unwrap().preview_keys;
+            keys.get_mut("s2-32632").unwrap()[1] = "0".repeat(64);
+        }
+        edited.plan_id = edited.expected_id();
+        assert!(run(&mut s, edited).is_err());
+    }
+    assert_eq!(server.requests().len(), count);
+    let prepared = s
+        .begin_acquisition(p.clone(), JobRequest::default(), Default::default())
+        .unwrap()
+        .into_new()
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let identical = s.scene_searches[&id].search.clone();
+    s.catalog_add_scene_search(identical);
+    assert!(s.commit_acquisition(prepared).is_err());
+    assert!(s.list_layers().is_empty());
+    let count = server.requests().len();
+    assert!(run(&mut s, p).is_err());
+    assert_eq!(server.requests().len(), count);
+}
+
+#[test]
+fn stac_preview_resume_requires_matching_fresh_review_after_reopen() {
+    let server = FaultServer::start();
+    let base = serve_api(&server);
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("preview.bcarto");
+    let journal = dir.path().join("jobs");
+    let mut s = session();
+    s.save_package(&package).unwrap();
+    s.set_job_journal_directory(Some(journal.clone()));
+    let id = describe_with_storage(&mut s, &base, true);
+    let p = reviewed_scene(&mut s, &server, &id);
+    let prior = pause_windows(&mut s, &p);
+    drop(s);
+    let mut reopened = Session::open_package(&package).unwrap();
+    reopened.set_job_journal_directory(Some(journal));
+    assert_eq!(describe_with_storage(&mut reopened, &base, true), id);
+    let count = server.requests().len();
+    assert!(
+        reopened
+            .begin_acquisition_resume(p.clone(), &prior, Default::default())
+            .is_err()
+    );
+    assert_eq!(server.requests().len(), count);
+    assert_eq!(
+        reviewed_scene(&mut reopened, &server, &id).plan_id,
+        p.plan_id
+    );
+    reopened
+        .resume_acquisition(p.clone(), &prior, Default::default())
+        .unwrap();
+    let status = reopened.catalog_transfer_status(&p.plan_id).unwrap();
+    assert_eq!(status.attempt.unwrap().usage.reused_bytes, 3 * 700);
 }
 
 /// A band file whose ETag changes between the probe and the reads fails as
@@ -1525,6 +1911,7 @@ impl ConformanceSubject for Subject {
         let (hook_job, hook_control, reached) =
             (job.clone(), control.clone(), self.reached.clone());
         let options = AcquisitionOptions {
+            aws_payer: None,
             natural_earth_cache: None,
             limits: AcquisitionLimits {
                 request_timeout: control.request_timeout,
@@ -1882,7 +2269,7 @@ fn live_earth_search_sentinel2_composite() {
 #[ignore = "live: needs CARTO_LIVE_PROVIDERS=1 and the network"]
 fn live_earth_search_landsat_composite() {
     if live() {
-        live_composite("landsat-c2-l2");
+        landsat::approved_live_pinned();
     }
 }
 
@@ -2067,3 +2454,9 @@ fn live_earth_search_sentinel2_pinned_composite_is_reproducible() {
         serde_json::to_string(&first.grid).unwrap()
     );
 }
+
+#[path = "stac_imagery_tests_landsat.rs"]
+mod landsat;
+
+#[path = "stac_imagery_tests_naip.rs"]
+mod naip_tests;

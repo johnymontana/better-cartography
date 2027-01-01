@@ -39,8 +39,9 @@ public struct OutcomeRepresentation: PromptRepresentable, Sendable, Equatable {
         // presentation budget. Tile records and URLs stay in native evidence.
         if operationID == "catalog.elevation_products.query",
            case .success(let revision, let payload, let summary) = outcome,
-           payload["dataset_id"]?.stringValue == "usgs.3dep-1m", let object = payload.objectValue {
-            let fields = ["dataset_id", "surveys", "coarser_alternative", "conflicts", "stored"]
+           let dataset = payload["dataset_id"]?.stringValue,
+           ["usgs.3dep-1m", "usgs.3dep-s1m"].contains(dataset), let object = payload.objectValue {
+            let fields = ["dataset_id", "surveys", "seamless_evidence", "coarser_alternative", "conflicts", "stored"]
             presentedOutcome = .success(revision: revision,
                 result: .object(object.filter { fields.contains($0.key) }), summary: summary)
         }
