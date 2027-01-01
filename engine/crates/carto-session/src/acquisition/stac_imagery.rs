@@ -55,10 +55,20 @@ use super::runner::{StageContext, without_query};
 use super::transfer::failure;
 use crate::SessionError;
 use crate::catalog_service::ServiceFault;
-use crate::stac::{ItemSearch, StacClient, item_asset_href, item_band, scene_candidate};
+use crate::stac::{ItemSearch, StacClient, item_asset_href, scene_candidate};
 use crate::terrain::TerrainReadControl;
 
+pub(crate) mod review;
 type Object = Map<String, Value>;
+
+fn reflectance(raw: f32, scale: f64, offset: f64) -> f32 {
+    (f64::from(raw) * scale + offset) as f32
+}
+
+fn display_channel(v: f32, [lo, hi]: [f64; 2]) -> u8 {
+    let t = ((f64::from(v) - lo) / (hi - lo)).clamp(0., 1.);
+    (t * 255.).round() as u8
+}
 
 /// Rows of the composite processed at once.
 const STRIP_ROWS: usize = 256;
@@ -251,6 +261,7 @@ fn record_of(item: &Object, collection: &StacCollection) -> Result<SceneRecord, 
         cloud_cover: candidate.cloud_cover,
         processing_level,
         epsg: candidate.epsg,
+        coverage: None,
         assets: candidate.assets,
     })
 }
@@ -267,10 +278,33 @@ fn changed_from(pinned: &SceneRecord, now: &SceneRecord) -> Option<String> {
     if pinned.epsg != now.epsg {
         return Some("its CRS (proj:epsg) changed".into());
     }
+    if let Some(evidence) = &pinned.coverage {
+        let prior = pinned
+            .assets
+            .iter()
+            .find(|a| a.key == "scl" && a.role == "info");
+        if evidence.scene_id != pinned.item_id
+            || evidence.asset_key != "scl"
+            || prior.is_none()
+            || prior
+                != now
+                    .assets
+                    .iter()
+                    .find(|a| a.key == "scl" && a.role == "info")
+        {
+            return Some("the reviewed classification mask changed".into());
+        }
+    }
     for asset in pinned.assets.iter().filter(|a| a.role != "info") {
         let Some(current) = now.assets.iter().find(|a| a.role == asset.role) else {
             return Some(format!("its {} band is gone", asset.role));
         };
+        if current.radiometry != asset.radiometry {
+            return Some(format!(
+                "its {} band scale, offset, data type or NoData value changed",
+                asset.role
+            ));
+        }
         if current.href != asset.href {
             return Some(format!("its {} band moved to {}", asset.role, current.href));
         }
@@ -350,6 +384,11 @@ fn resolve_scenes(
         let mut search = ItemSearch::new(&collection.collection_id, plan.area.bounds);
         search.datetime = request.datetime.clone();
         let traversal = client.search(&search).map_err(|e| fault(e, &credential))?;
+        if traversal.truncated.is_some() {
+            return Err(verify(
+                "The scene search is incomplete. Narrow the dates or use Find Scenes and choose explicit scenes before adding.",
+            ));
+        }
         let mut found: Vec<Scene> = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
         for item in traversal.items {
@@ -435,7 +474,7 @@ fn resolve_scenes(
                 other => fault(other, &credential),
             })?;
         for (i, (id, item)) in request.scenes.iter().zip(items).enumerate() {
-            let record = record_of(&item, collection)?;
+            let mut record = record_of(&item, collection)?;
             if record.item_id != *id {
                 return Err(verify(format!(
                     "asked for item {id}, the API answered {}",
@@ -450,6 +489,19 @@ fn resolve_scenes(
                 }
                 .into());
             }
+            if let Some(filter) = &request.datetime
+                && !carto_catalog::datetime_matches(filter, record.datetime.as_deref())
+            {
+                return Err(verify(format!(
+                    "item {id} does not match the date filter. Review the dates and choose scenes again."
+                )));
+            }
+            record.coverage = request
+                .selection
+                .as_ref()
+                .and_then(|s| s.scenes.get(i))
+                .and_then(|p| p.coverage.clone())
+                .filter(|c| c.area_key == crate::stac::area_key(&plan.area));
             scenes.push(Scene { record, item });
         }
         rule = format!(
@@ -468,14 +520,8 @@ fn resolve_scenes(
 /// The band facts the job applies to `scene`'s `channel`: the item's own
 /// `raster:bands` when it declares them, else the collection's.
 fn band_facts(scene: &Scene, band: &BandRef) -> (f64, f64, Option<f64>, String) {
-    let own = item_band(&scene.item, &band.asset_key, band.band_index);
-    let scale = own.as_ref().and_then(|b| b.scale).unwrap_or(band.scale);
-    let offset = own.as_ref().and_then(|b| b.offset).unwrap_or(band.offset);
-    let nodata = own.as_ref().and_then(|b| b.nodata).or(band.nodata);
-    let data_type = own
-        .and_then(|b| b.data_type)
-        .unwrap_or_else(|| band.data_type.clone());
-    (scale, offset, nodata, data_type)
+    let facts = crate::stac::effective_band(&scene.item, band);
+    (facts.scale, facts.offset, facts.nodata, facts.data_type)
 }
 
 /// GDAL's name of a STAC `data_type`.
@@ -537,19 +583,44 @@ struct BandWindow {
     length: u64,
 }
 
+// The query can contain credentials. Only the public asset identity and
+// the strong validator and length observed on the wire identify a preview.
+pub(super) fn preview_key(href: &str, etag: &str, length: u64) -> String {
+    crate::catalog_service::sha256_hex(
+        format!("{}\n{etag}\n{length}", without_query(href)).as_bytes(),
+    )
+}
+
+struct BandSource<'a> {
+    url: &'a str,
+    band: &'a BandRef,
+    preview: Option<&'a str>,
+}
+
 /// All GDAL range requests pass the same ledger as the STAC search and HEAD.
 /// Read the source facts while the same pinned, bounded VSI lease is alive.
 fn band_window(
     cx: &mut StageContext<'_>,
     client: &Client<'_>,
-    url: &str,
+    source: BandSource<'_>,
     grid: &Grid,
-    band: &BandRef,
     control: &TerrainReadControl,
     read_bytes: &mut u64,
 ) -> Result<BandWindow, SessionError> {
+    let BandSource { url, band, preview } = source;
     let location = without_query(url);
-    let probe = client.probe_capped(cx, url, None)?;
+    let mut probe = client.probe_capped(cx, url, None)?;
+    // Confirm the reviewed revision before binding or reusing any ranges.
+    // Keep the probed length so a missing HEAD length costs just one GET.
+    if let Some(key) = preview {
+        let etag = super::pinned_files::strong(probe.etag.as_deref())
+            .ok_or(AcquisitionFailure::PreviewChanged)?;
+        let length = super::cog::window_length(cx, client, url, etag, probe.length)?;
+        if key != preview_key(url, etag, length) {
+            return Err(AcquisitionFailure::PreviewChanged.into());
+        }
+        probe.length = Some(length);
+    }
     let ((values, facts), asset, length) = super::cog::read_window(
         cx,
         client,
@@ -661,12 +732,21 @@ impl RasterRunner for StacImageryRunner {
                     super::checkpoint::require_space(cx.staging(), (w * h) as u64 * 4)
                         .map_err(failure)?;
                 }
+                let source = BandSource {
+                    url: &href,
+                    band,
+                    preview: request
+                        .selection
+                        .as_ref()
+                        .and_then(|s| s.preview_keys.get(&scene.record.item_id))
+                        .map(|keys| keys[c].as_str()),
+                };
                 let BandWindow {
                     values,
                     facts,
                     mut asset,
                     length,
-                } = band_window(cx, &client, &href, &grid, band, &control, &mut read_bytes)?;
+                } = band_window(cx, &client, source, &grid, &control, &mut read_bytes)?;
                 full_bytes = full_bytes.and_then(|t| t.checked_add(length));
                 // Different channels can refer to different bands of one asset.
                 let path = dir.join(format!("{c}-{}.tif", safe(&band.asset_key)));
@@ -935,7 +1015,7 @@ fn window_rows(
         if !v.is_finite() || window.nodata.is_some_and(|n| f64::from(*v) == n) {
             *v = f32::NAN;
         } else {
-            *v = (f64::from(*v) * window.scale + window.offset) as f32;
+            *v = reflectance(*v, window.scale, window.offset);
         }
     }
     Ok(values)
@@ -1106,9 +1186,7 @@ fn composite(
                     all = false;
                     continue;
                 }
-                let [lo, hi] = applied[c];
-                let t = ((f64::from(v) - lo) / (hi - lo)).clamp(0.0, 1.0);
-                rgba[i * 4 + c] = (t * 255.0).round() as u8;
+                rgba[i * 4 + c] = display_channel(v, applied[c]);
             }
             rgba[i * 4 + 3] = if all { 255 } else { 0 };
             if !all {

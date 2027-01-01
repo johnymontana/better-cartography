@@ -11,11 +11,12 @@ final class RecordingCatalogClient: CatalogEngineClient {
     private let engine: Engine
     private let recorded = Mutex<[Call]>([])
     private let failPlans: Bool
-    private let sceneResponse: String?
-    init(engine: Engine = Engine(), failPlans: Bool = false, sceneResponse: String? = nil) {
+    private let sceneReply: String?
+    init(engine: Engine = Engine(), failPlans: Bool = false, sceneReply: String? = nil,
+         sceneResponse: String? = nil) {
         self.engine = engine
         self.failPlans = failPlans
-        self.sceneResponse = sceneResponse
+        self.sceneReply = sceneReply ?? sceneResponse
     }
     var calls: [Call] { recorded.withLock { $0 } }
 
@@ -42,7 +43,8 @@ final class RecordingCatalogClient: CatalogEngineClient {
     }
     func catalogStacSearch(requestJson: String, control: ServiceDescribeControl) throws -> String {
         recorded.withLock { $0.append(.stac(requestJson)) }
-        if let sceneResponse { return sceneResponse }
+        // Return even after cancellation to exercise stale reply rejection.
+        if let sceneReply { return sceneReply }
         return try engine.catalogStacSearch(requestJson: requestJson, control: control)
     }
 }

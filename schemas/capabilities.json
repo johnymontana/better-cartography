@@ -11553,6 +11553,108 @@
       }
     },
     {
+      "id": "catalog.scene.get",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Inspect up to eight Collection 1 scenes from the latest reviewed search, with dates, scene cloud cover and measured local coverage when available. Match the footprint and date interval before recommending an image. No network access.",
+      "arguments": [
+        {
+          "name": "offset",
+          "type": "integer",
+          "unit": "none",
+          "required": false,
+          "doc": "Use the returned next offset.",
+          "minimum": 0,
+          "maximum": 1000
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/SceneEvidencePage"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1152",
+      "tests": [
+        "catalog_scene_cached_evidence_is_offline_and_pixel_reads_are_host_only",
+        "clear_mask_counts_the_site_and_rejects_interpolated_classes"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_scene_evidence"
+        ],
+        "ffi": [
+          "Engine.catalog_scene_evidence"
+        ],
+        "cli": [
+          "catalog stac search"
+        ],
+        "native": [
+          "CatalogSceneActions"
+        ]
+      }
+    },
+    {
+      "id": "catalog.scene.preview",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Read one user-approved classification mask or RGB preview from a reviewed Collection 1 scene. Asset locations are never supplied by the caller.",
+      "arguments": [
+        {
+          "name": "request",
+          "type": "json",
+          "schema": "catalog.schema.json#/$defs/SceneReadRequest",
+          "unit": "none",
+          "required": true,
+          "doc": "One returned item ID, its search ID, area and read purpose."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/SceneReadResult"
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document",
+        "network",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1152",
+      "tests": [
+        "catalog_scene_cached_evidence_is_offline_and_pixel_reads_are_host_only",
+        "sentinel_c1_preview_uses_export_scaling_before_stretch"
+      ],
+      "bindings": {
+        "session": [
+          "Session.prepare_scene_read",
+          "Session.finish_scene_read"
+        ],
+        "ffi": [
+          "Engine.catalog_scene_read"
+        ],
+        "cli": [
+          "catalog stac search"
+        ],
+        "native": [
+          "CatalogSceneActions"
+        ]
+      }
+    },
+    {
       "id": "catalog.service_licence.set",
       "version": 1,
       "domain": "catalog",

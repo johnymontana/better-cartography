@@ -27,11 +27,18 @@ cp ../testdata/catalog-directory/public-catalog-v1.json "$root/source-test/"
 xcodegen generate --spec project-smoke.yml
 python3 ../scripts/catalog/add_source_fixture.py "$root/ogc-address" &
 source_server_pid=$!
+# The connected imagery test stops its own listener before reopening.
+python3 ../scripts/catalog/connected_stac_smoke.py "$root" >"$root/stac.log" 2>&1 &
+stac_pid=$!
 # Serve only the pinned fixture pack, slowly enough to stop between ranges.
 ../testdata/fetch.sh --census
 python3 ../scripts/catalog-fixture-serve.py --census --port 0 --port-file "$root/fixture-port" --rate 180 >"$root/fixture.log" 2>&1 &
 fixture_pid=$!
 stop_catalog_fixtures() {
+  if [[ -n "${stac_pid:-}" ]]; then
+    kill "$stac_pid" 2>/dev/null || true
+    wait "$stac_pid" 2>/dev/null || true
+  fi
   if [[ -n "${source_server_pid:-}" ]]; then
     kill "$source_server_pid" 2>/dev/null || true
     wait "$source_server_pid" 2>/dev/null || true
@@ -65,11 +72,19 @@ for _ in {1..300}; do
     echo "Add Source fixture exited before launch (status $source_status)." | tee -a "$evidence/smoke.log" >&2
     exit 1
   fi
-  [[ -s "$root/fixture-port" && -s "$root/ogc-address" ]] && break
+  if [[ -n "${stac_pid:-}" ]] && ! kill -0 "$stac_pid" 2>/dev/null; then
+    stac_status=0
+    wait "$stac_pid" || stac_status=$?
+    stac_pid=""
+    echo "Connected STAC fixture exited before launch (status $stac_status)." | tee -a "$evidence/smoke.log" >&2
+    exit 1
+  fi
+  [[ -s "$root/fixture-port" && -s "$root/ogc-address" && -s "$root/stac-port" ]] && break
   sleep 0.1
 done
 [[ -s "$root/fixture-port" ]] || fixture_failed "timeout"
 [[ -s "$root/ogc-address" ]] || { echo "Add Source fixture failed to start."; exit 1; }
+[[ -s "$root/stac-port" ]] || { echo "Connected STAC fixture failed to start."; exit 1; }
 result="$root/Smoke.xcresult"
 xcodebuild test -project BetterCartographySmoke.xcodeproj -scheme MacSmoke \
   -configuration Debug -destination 'platform=macOS' -derivedDataPath build \
@@ -122,9 +137,9 @@ for mode in ("before", "before-metal", "workbench", "drawing-board", "map-review
         sys.exit(f"Missing or invalid capture: {image.name}")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 32
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 33
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly 32 passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly 33 passed Mac smoke tests, with no failures or skips")
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
              "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-places", "catalog-connections", "catalog-terrain",
              "overture-district", "overture-subset",
@@ -149,6 +164,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "symbols-key-before", "symbols-key-after", "symbols-key-grayscale",
              "name-placement", "name-frames",
              "visitor-plan", "visitor-plan-needs-elevation",
+             "catalog-sentinel-c1", "catalog-connected-stac", "catalog-connected-stac-export",
              "workflow-catalog", "workflow-review", "workflow-continued", "catalog-census",
              "catalog-acs-join", "catalog-acs-applied",
              "catalog-gebco-plan", "catalog-gebco",

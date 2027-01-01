@@ -251,7 +251,7 @@ struct ProposalRoutingTests {
 
     @Test(arguments: ["Get editable trails", "Find editable trails", "Add data: editable trails",
                       "Find editable places offline", "Search public catalogs for editable trails",
-                      "Get editable terrain with a budget", "Get editable 1 m DEM"])
+                      "Get editable terrain with a budget", "Get editable 1 m DEM", "Find editable Sentinel-2 trails"])
     func editableTrailsRequiresTheOriginalConstraint(_ goal: String) throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         bridge.turn.requireRoute(forGoal: .init(text: goal), ranking: bridge.router.ranking)
@@ -260,6 +260,7 @@ struct ProposalRoutingTests {
         #expect(names.contains("catalog_proposal_get"))
         #expect(!names.contains("catalog_acquisition_run") && !names.contains("catalog_place_query"))
         #expect(!names.contains("catalog_terrain_get") && !names.contains("catalog_elevation_products_query"))
+        #expect(!names.contains("catalog_scene_get"))
         let row = try #require(bridge.catalog.tool(named: "catalog_proposal_get")).row
         let args = JSONValue.object(["text": .string(goal), "area": .string("map_extent")])
         #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: args.jsonText) == nil)
@@ -542,6 +543,51 @@ struct ProposalRoutingTests {
         #expect(!names.contains("catalog_terrain_get") && names.contains("catalog_proposal_get"))
     }
 
+    @Test(arguments: ["Get", "Find", "Add data:"])
+    func clearestImageryGoalUsesCachedMasksOnly(_ verb: String) throws {
+        let request = RoutingRequest(text: verb + " the clearest image over my trail in July")
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(PhaseRouter.prefersCatalogAssistant(request.text))
+        #expect(names.contains("catalog_scene_get"))
+        #expect(names.count <= PhaseRouter.maximumTools)
+        #expect(!names.contains("catalog_stac_query") && !names.contains("catalog_scene_preview"))
+        #expect(!names.contains("catalog_acquisition_run"))
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn)
+        _ = switcher.switchPhase(to: "output", reason: "Find another page, read the masks and download this scene")
+        #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
+        let manifest = bridge.catalog.manifest
+        let cached = try #require(manifest.row(id: "catalog.scene.get"))
+        #expect(bridge.turn.collaborationRefusal(row: cached, argumentsJSON: #"{"offset":8}"#) == nil)
+        for id in ["catalog.stac.query", "catalog.scene.preview", "catalog.service_url.describe",
+                   "catalog.acquisition.run", "catalog.directory.query", "catalog.directory.list"] {
+            let row = try #require(manifest.row(id: id))
+            #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}")?.tag == "denied")
+        }
+    }
+
+    @Test(arguments: ["Get a WMS cloud image", "Get a WMTS cloud mask image", "Get imagery called “clearest scene”"])
+    func serviceOrQuotedImageDoesNotOfferSentinelEvidence(_ goal: String) throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+        #expect(names.contains("catalog_proposal_get") && !names.contains("catalog_scene_get"))
+        let scene = try #require(bridge.catalog.manifest.row(id: "catalog.scene.get"))
+        #expect(bridge.turn.collaborationRefusal(row: scene, argumentsJSON: "{}")?.tag == "denied")
+    }
+
+    @Test func savedAndPausedSentinelRequestsKeepTheirOfflineRoute() throws {
+        for (goal, tool) in [
+            ("Find my saved Sentinel-2 dataset", "catalog_library_query"),
+            ("Find my paused Sentinel-2 download", "catalog_transfer_get")
+        ] {
+            let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+            let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+            #expect(names.contains(tool) && !names.contains("catalog_scene_get"))
+            let scene = try #require(bridge.catalog.manifest.row(id: "catalog.scene.get"))
+            #expect(bridge.turn.collaborationRefusal(row: scene, argumentsJSON: "{}") != nil)
+        }
+    }
+
     @Test(arguments: ["Get a downloadable version of this layer", "Find a downloadable version of this layer",
                       "Fetch a downloadable copy of the selected layer", "Add data: a downloadable version of this layer"])
     func downloadableLayerOffersOfflineSourceAndDirectoryInspection(_ goal: String) throws {
@@ -579,13 +625,14 @@ struct ProposalRoutingTests {
         }
     }
 
-    @Test(arguments: ["Find DCAT places offline", "Search OGC API Records for trails"])
+    @Test(arguments: ["Find DCAT places offline", "Search OGC API Records for trails", "Find DCAT cloud mask imagery"])
     func namedFeedSearchStaysInCachedDirectory(_ goal: String) throws {
         let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
         let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
         #expect(PhaseRouter.prefersCatalogAssistant(goal))
         #expect(names.contains("catalog_directory_query"))
         #expect(!names.contains("catalog_place_query") && !names.contains("catalog_source_list"))
+        #expect(!names.contains("catalog_scene_get"))
         #expect(!names.contains("catalog_directory_list") && !names.contains("catalog_acquisition_run"))
     }
 
@@ -872,6 +919,7 @@ extension ProposalRoutingTests {
                       "What licence applies to the selected S1M layer?",
                       "Can I print the selected GEBCO source types layer?",
                       "What licence applies to my selected GNIS lookouts?",
+                      "Can I print my selected Sentinel-2 layer?",
                       "Can I print my selected Overture Addresses layer?",
                       "Get print rights for my selected Copernicus terrain layer"])
     func catalogRightsRequireOneSelectionAndCannotProposeNewData(goal: String) throws {
@@ -889,7 +937,7 @@ extension ProposalRoutingTests {
         #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
         #expect(bridge.nextTurnTools(phase: .output, request: request).map(\.name) == names)
         let manifest = bridge.catalog.manifest
-        for id in ["catalog.proposal.get", "catalog.terrain.get", "catalog.elevation_products.query", "catalog.connection.check", "catalog.acquisition.run",
+        for id in ["catalog.proposal.get", "catalog.scene.get", "catalog.terrain.get", "catalog.elevation_products.query", "catalog.connection.check", "catalog.acquisition.run",
                    "catalog.gebco.describe", "catalog.gebco.export", "catalog.service_licence.set", "capability.registry.run"] {
             let row = try #require(manifest.row(id: id))
             #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}") != nil)

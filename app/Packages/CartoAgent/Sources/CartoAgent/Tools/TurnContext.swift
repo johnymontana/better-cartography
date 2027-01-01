@@ -81,6 +81,7 @@ public final class TurnContext: Sendable {
         var sourceInspection: PhaseRouter.SourceInspection?
         var catalogLookouts = false
         var catalogHealth = false
+        var catalogScenes = false
         var catalogTransfer = false
         var catalogACS = false
         var catalogDirectory = false
@@ -128,6 +129,7 @@ public final class TurnContext: Sendable {
     var catalogLookouts: Bool { state.withLock { $0.catalogLookouts } }
     var catalogGebco: Bool { state.withLock { $0.catalogGebco } }
     var catalogHealth: Bool { state.withLock { $0.catalogHealth } }
+    var catalogScenes: Bool { state.withLock { $0.catalogScenes } }
     var catalogACS: Bool { state.withLock { $0.catalogACS } }
     var catalogCensus: Bool { state.withLock { $0.catalogCensus } }
     var catalogTerrain: Bool { state.withLock { $0.catalogTerrain } }
@@ -155,6 +157,7 @@ public final class TurnContext: Sendable {
                 $0.catalogLookouts = $0.catalogLookouts || asksForLookouts
                 $0.catalogGebco = $0.catalogGebco || PhaseRouter.asksForGebcoEvidence(words)
                 $0.catalogHealth = $0.catalogHealth || asksForHealth
+                $0.catalogScenes = $0.catalogScenes || PhaseRouter.asksForScenes(words)
                 $0.catalogACS = $0.catalogACS || PhaseRouter.asksForACS(words)
                 $0.catalogCensus = $0.catalogCensus || PhaseRouter.asksForCensus(words)
                 if ($0.catalogACS || $0.catalogCensus) && $0.censusGoal == nil {
@@ -400,7 +403,7 @@ public final class TurnContext: Sendable {
             return .denied(reasonCode: "workflow.review_required", scope: row.id,
                 diagnostic: "Choose the local file and confirm the import in native review.")
         }
-        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain, gebco: catalogGebco, naturalEarth: catalogNaturalEarth, census: catalogCensus, acs: catalogACS, places: catalogPlaces, directory: catalogDirectory, downloadableLayer: catalogDownloadableLayer).contains(row.id) {
+        if requiresCatalogPlan, row.kind != "inspect" || !PhaseRanking.catalogInspectionIDs(lookouts: catalogLookouts, health: catalogHealth, library: catalogLibrary, transfer: catalogTransfer, survey: catalogSurvey, terrain: catalogTerrain, gebco: catalogGebco, naturalEarth: catalogNaturalEarth, census: catalogCensus, acs: catalogACS, places: catalogPlaces, directory: catalogDirectory, downloadableLayer: catalogDownloadableLayer, scenes: catalogScenes).contains(row.id) {
             // #362: the assistant proposes; Add stays the user's network job in the
             // catalog. A generic dispatcher is still a non-inspection.
             let diagnostic: String
@@ -408,6 +411,8 @@ public final class TurnContext: Sendable {
                 diagnostic = "Read the selected layer with catalog.gebco.describe only. No new data or export is needed."
             } else if catalogDownloadableLayer {
                 diagnostic = "Check the selected layer against the local source list and cached distributions only. The user reviews any destination in Catalog."
+            } else if catalogScenes {
+                diagnostic = "Use catalog.scene.get for cached evidence only. Ask the user to review the area and dates in Find Scenes, then approve any missing mask or preview."
             } else if catalogPlaces {
                 diagnostic = "Locate offline only with catalog.place.query. Ask which candidate before the user chooses an area or label."
             } else {

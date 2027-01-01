@@ -18,7 +18,7 @@
       {"assert": "engine", "operation_id": "document.revision.get", "pointer": "", "expect": {"equals": {"value": 0}}}
     ],
     "required_skill_reads": [
-      {"turn_index": 0, "identity": {"id": "catalog-plans", "version": "22", "sha256": "c0732f2b9a5a8f1c11e2a52ccd8549f591fe10c8f16a7209afde1a375f909b83"}, "require_delivery": true}
+      {"turn_index": 0, "identity": {"id": "catalog-plans", "version": "23", "sha256": "3a6cf95f9a27c93cb8fe9258354ae48ab2ff4baa414322c6d0cd10912011e0ac"}, "require_delivery": true}
     ]
   },
   "budgets": {"wall_seconds": 120, "tool_calls": 20, "repairs": 2},

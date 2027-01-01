@@ -630,6 +630,11 @@ pub(crate) enum StacAction {
         /// Most eo:cloud_cover, percent.
         #[arg(long)]
         max_cloud: Option<f64>,
+        /// Authorize one Collection 1 pixel read after repeating the
+        /// reviewed metadata search. Pass the exact returned search ID,
+        /// area, scene ID and purpose as JSON. Maximum 64 MiB.
+        #[arg(long)]
+        read_scene: Option<String>,
         /// Items per search page, 1 to 100.
         #[arg(long)]
         limit: Option<u32>,
@@ -2099,11 +2104,20 @@ pub(crate) fn lines(
                     datetime,
                     max_cloud,
                     limit,
+                    read_scene,
                     service,
                     json,
                 },
         } => {
             let area = plan_area(area, view_extent, (place_name, place_bounds))?;
+            let reviewed = read_scene.map(|text| -> anyhow::Result<carto_session::SceneReadRequest> {
+                let request:carto_session::SceneReadRequest=serde_json::from_str(&text).map_err(|_|anyhow::anyhow!("Expected a search ID, area, item ID and read purpose"))?;
+                if request.area!=area || dataset_id!=carto_catalog::SENTINEL_C1_DATASET || service.is_some()
+                    || request.search_id.len()!=64 || !request.search_id.bytes().all(|b| b.is_ascii_hexdigit()) || request.item_id.is_empty() {
+                    anyhow::bail!("Use the same Collection 1 search, item and area for a reviewed pixel read.");
+                }
+                Ok(request)
+            }).transpose()?;
             let mut session = open(&package)?;
             describe_into(
                 &mut session,
@@ -2120,6 +2134,14 @@ pub(crate) fn lines(
                     limit,
                 })
                 .context("searching scenes")?;
+            if let Some(request) = reviewed {
+                let read = session
+                    .prepare_scene_read(request)?
+                    .run(Default::default())?;
+                return Ok(vec![serde_json::to_string(
+                    &session.finish_scene_read(read)?,
+                )?]);
+            }
             if json {
                 return Ok(vec![serde_json::to_string(&search)?]);
             }
@@ -3938,13 +3960,14 @@ mod tests {
         let out = run_lines(&["search", "sentinel"]);
         assert_eq!(
             out[0],
-            "stac.sentinel-2-l2a-01fccd95  Sentinel-2 Level-2A  Earth Search by Element 84 \
+            "stac.sentinel-2-c1-l2a-a7f9cdcd  Sentinel-2 Collection 1 Level-2A  Earth Search by Element 84 \
              (earth-search.aws.element84.com)  raster  licence known: Copernicus Sentinel data \
              terms  features unknown: unknown until scenes are chosen  matched \
              title:sentinel,product:sentinel,keywords:sentinel"
         );
-        assert_eq!(out.len(), 2, "{out:?}");
-        assert!(out[1].starts_with("descriptors cached "));
+        assert_eq!(out.len(), 3, "{out:?}");
+        assert!(out[1].starts_with("stac.sentinel-2-l2a-01fccd95  Sentinel-2 Level-2A"));
+        assert!(out[2].starts_with("descriptors cached "));
         let json = run_lines(&["search", "sentinel", "--json"]);
         let app = Session::new("Catalog")
             .catalog_search(CatalogSearchRequest {
@@ -3968,7 +3991,8 @@ mod tests {
             out[at + 1],
             "  unavailable: bands are requester-pays on s3://usgs-landsat; see #834"
         );
-        assert!(out[0].starts_with("stac.sentinel-2-l2a-01fccd95  "));
+        assert!(out[0].starts_with("stac.sentinel-2-c1-l2a-a7f9cdcd  "));
+        assert!(out[1].starts_with("stac.sentinel-2-l2a-01fccd95  "));
     }
 
     #[test]
@@ -4980,6 +5004,25 @@ mod tests {
     /// #347 on loopback: describe a STAC fixture API, search its scenes,
     /// plan a two-scene composite with a fixed stretch and add it; the
     /// package is saved once with the composite in assets/rasters/.
+    #[test]
+    fn catalog_cli_sentinel_c1_refuses_unreviewed_pixel_request_before_contact() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let args = action(&[
+            "stac",
+            "search",
+            "unused.bcarto",
+            carto_catalog::SENTINEL_C1_DATASET,
+            "--read-scene",
+            r#"{"url":"https://secret.invalid/"}"#,
+        ]);
+        let error = lines(args, |_| {
+            panic!("opened a document before validating the request")
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("search ID") && !error.contains("secret"));
+    }
+
     #[test]
     fn catalog_cli_stac_search_plan_and_add_on_loopback() {
         use carto_testkit::catalog::fixtures::{read, service_document};

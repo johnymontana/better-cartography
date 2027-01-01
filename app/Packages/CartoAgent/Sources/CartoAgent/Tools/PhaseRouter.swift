@@ -430,6 +430,18 @@ extension PhaseRouter {
 /// phase ranking. Several precise edits can still execute directly.
 public enum CollaborationRoute: Sendable, Equatable { case direct; case proposal }
 extension PhaseRouter {
+    private static let qualityWords: Set<String> = ["clearest", "clear", "cloud", "clouds", "cloudless", "mask"]
+
+    static func asksForScenes(_ words: [String]) -> Bool {
+        let terms = Set(words)
+        guard let first = words.first,
+              ["get", "find", "compare", "show", "check"].contains(first) || words.starts(with: ["add", "data"]),
+              !asksForLibrary(words), !asksForTransfer(words), !namesDirectoryFeed(words),
+              terms.isDisjoint(with: ["editable", "wms", "wmts", "wfs", "export", "png", "jpg", "jpeg", "svg", "pdf", "tiff", "geotiff"]) else { return false }
+        return !terms.isDisjoint(with: ["image", "images", "imagery", "scene", "scenes", "sentinel"])
+            && (terms.contains("sentinel") || !qualityWords.isDisjoint(with: terms))
+    }
+
     static func asksForACS(_ words: [String]) -> Bool {
         let terms = Set(words)
         guard terms.isDisjoint(with: ["export", "png", "pdf", "svg", "hide", "rename", "delete", "style"]) else { return false }
@@ -564,6 +576,7 @@ extension PhaseRouter {
     /// A normal Find request opens descriptor search. Saved sources, transfers,
     /// Census, ACS, place names and selected grid evidence have offline inspections.
     /// A downloadable version needs the selected source and cached records.
+    /// Scene quality needs the last reviewed search, never a new STAC request.
     /// Editable requests require a proposal that excludes display-only images.
     public static func prefersCatalogAssistant(_ draft: String) -> Bool {
         let request = RoutingRequest(text: draft)
@@ -573,6 +586,7 @@ extension PhaseRouter {
         if words.first == "get", asksForDistrictOutlines(words) { return true }
         return asksForLibrary(words) || asksForTransfer(words) || asksForGebcoEvidence(words) || asksForCensus(words) || asksForACS(words) || asksForPlaces(request)
             || asksForDownloadableLayer(words)
+            || (asksForScenes(words) && !qualityWords.isDisjoint(with: words))
             || ((words.contains("editable") || namesDirectoryFeed(words)) && isCatalogDataRequest(request))
     }
 
@@ -583,7 +597,7 @@ extension PhaseRouter {
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
         if asksForTransfer(words) || asksForGebcoEvidence(words) || asksForCensus(words) || asksForACS(words) { return true }
-        if asksForLibrary(words) || asksForPlaces(request) || asksForDownloadableLayer(words) { return true }
+        if asksForLibrary(words) || asksForPlaces(request) || asksForDownloadableLayer(words) || asksForScenes(words) { return true }
         if first == "where", asksForSurvey(words), nonCatalogWords.isDisjoint(with: words),
            words.contains("grid") || words.contains("s1m") { return true }
         // A short watershed data phrase may omit the request verb. Limit
@@ -653,7 +667,7 @@ extension PhaseRanking {
     /// The catalog route's tools (#362): the proposal and the catalog's other
     /// offline inspections. Prioritize requested status tools within the
     /// same five slots used by the bridge and its phase-switch guard.
-    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false, survey: Bool = false, terrain: Bool = false, gebco: Bool = false, naturalEarth: Bool = false, census: Bool = false, acs: Bool = false, places: Bool = false, directory: Bool = false, downloadableLayer: Bool = false) -> [String] {
+    static func catalogInspectionIDs(lookouts: Bool, health: Bool, library: Bool = false, transfer: Bool = false, survey: Bool = false, terrain: Bool = false, gebco: Bool = false, naturalEarth: Bool = false, census: Bool = false, acs: Bool = false, places: Bool = false, directory: Bool = false, downloadableLayer: Bool = false, scenes: Bool = false) -> [String] {
         if gebco { return ["catalog.gebco.describe"] }
         if places { return ["catalog.place.query"] }
         if downloadableLayer {
@@ -674,12 +688,13 @@ extension PhaseRanking {
         if library { ids.insert("catalog.library.query", at: 1) }
         if survey && !transfer && !library { ids.insert("catalog.elevation_products.query", at: 0) }
         if transfer { ids.insert("catalog.transfer.get", at: 1) }
+        if scenes && !library && !transfer { ids.insert("catalog.scene.get", at: 1) }
         if directory && !library && !transfer { ids.insert("catalog.directory.query", at: 0) }
         return Array(ids.prefix(PhaseRouter.maximumDomainTools))
     }
 
-    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false, survey: Bool = false, terrain: Bool = false, gebco: Bool = false, naturalEarth: Bool = false, census: Bool = false, acs: Bool = false, places: Bool = false, directory: Bool = false, downloadableLayer: Bool = false) -> [ManifestTool] {
-        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer, survey: survey, terrain: terrain, gebco: gebco, naturalEarth: naturalEarth, census: census, acs: acs, places: places, directory: directory, downloadableLayer: downloadableLayer)
+    func catalogPlanTools(limit: Int, lookouts: Bool = false, health: Bool = false, library: Bool = false, transfer: Bool = false, survey: Bool = false, terrain: Bool = false, gebco: Bool = false, naturalEarth: Bool = false, census: Bool = false, acs: Bool = false, places: Bool = false, directory: Bool = false, downloadableLayer: Bool = false, scenes: Bool = false) -> [ManifestTool] {
+        let ids = Self.catalogInspectionIDs(lookouts: lookouts, health: health, library: library, transfer: transfer, survey: survey, terrain: terrain, gebco: gebco, naturalEarth: naturalEarth, census: census, acs: acs, places: places, directory: directory, downloadableLayer: downloadableLayer, scenes: scenes)
         return Array(ids.compactMap { id -> ManifestTool? in
             guard let tool = catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }

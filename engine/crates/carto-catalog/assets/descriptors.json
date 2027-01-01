@@ -5533,6 +5533,241 @@
       "feature_count": null
     },
     {
+      "id": "stac.sentinel-2-c1-l2a-a7f9cdcd",
+      "provider_id": "stac",
+      "provider_name": "Earth Search by Element 84 (earth-search.aws.element84.com)",
+      "product": "sentinel-2-c1-l2a-a7f9cdcd",
+      "title": "Sentinel-2 Collection 1 Level-2A",
+      "summary": "Sentinel-2 Collection 1 surface reflectance. Find scenes by date, compare local clear coverage from the 20 m classification mask and preview 10 m colour bands before adding a styled RGB composite.",
+      "geometry": {
+        "raster": {
+          "bands": 4
+        }
+      },
+      "coverage": "global",
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": "2026-12-29",
+        "note": "The Collection 1 recipe was checked against Earth Search collection and item metadata on 2026-12-29. Each composite records the scenes and assets read."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Copernicus Sentinel data terms",
+        "url": "https://sentinel.esa.int/documents/247904/690755/Sentinel_Data_Legal_Notice",
+        "attribution": "Contains modified Copernicus Sentinel data",
+        "checked_on": null,
+        "restrictions": [],
+        "note": "The wording shipped with #347 (PR #821), accepted by the owner on 2026-10-25; the URL is the collection's rel=license link. The legal notice was not re-read live."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "red",
+          "data_type": "uint16",
+          "doc": "Red (band 4), reflectance × 0.0001 − 0.1, nodata 0"
+        },
+        {
+          "name": "green",
+          "data_type": "uint16",
+          "doc": "Green (band 3), reflectance × 0.0001 − 0.1, nodata 0"
+        },
+        {
+          "name": "blue",
+          "data_type": "uint16",
+          "doc": "Blue (band 2), reflectance × 0.0001 − 0.1, nodata 0"
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "10 m native (recipe)",
+      "source_location": "https://earth-search.aws.element84.com/v1",
+      "network": {
+        "destination_host": "e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com",
+        "sends": "Find Scenes sends bounds and dates to earth-search.aws.element84.com. Comparing masks, previewing bands and adding imagery each read separately approved byte ranges from e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "stac",
+        "imagery",
+        "satellite",
+        "satellite imagery",
+        "true colour",
+        "true color",
+        "sentinel",
+        "sentinel-2",
+        "copernicus",
+        "msi",
+        "earth search",
+        "surface reflectance",
+        "sentinel-2-c1-l2a",
+        "collection 1",
+        "scene classification",
+        "SCL"
+      ],
+      "estimate_basis": "unknown until scenes are chosen: the composite's pixels come from the area at the collection's 10 m native resolution once Find Scenes has listed the area's scenes",
+      "pinned_assets": [],
+      "feature_count": null,
+      "xyz": null,
+      "service": {
+        "kind": "stac",
+        "service_url": "https://earth-search.aws.element84.com/v1",
+        "version": "1.0.0",
+        "collection": "sentinel-2-c1-l2a",
+        "output_format": "image/tiff; application=geotiff; profile=cloud-optimized",
+        "srs_name": null,
+        "bbox_crs": "http://www.opengis.net/def/crs/OGC/1.3/CRS84",
+        "bbox_axis_order": "lon_lat",
+        "paging": true,
+        "page_size": 100,
+        "conformance": [
+          "https://api.stacspec.org/v1.0.0/core",
+          "https://api.stacspec.org/v1.0.0/item-search"
+        ],
+        "number_matched": null,
+        "capabilities": {
+          "location": "https://earth-search.aws.element84.com/v1",
+          "bytes": null,
+          "sha256": null,
+          "etag": null,
+          "last_modified": null
+        },
+        "stac": {
+          "mode": "api",
+          "collection_id": "sentinel-2-c1-l2a",
+          "stac_version": "1.0.0",
+          "item_assets": [
+            {
+              "key": "blue",
+              "title": "Blue (band 2) - 10m",
+              "roles": [
+                "data",
+                "reflectance"
+              ],
+              "media_type": "image/tiff; application=geotiff; profile=cloud-optimized",
+              "bands": [
+                {
+                  "name": "B02",
+                  "common_name": "blue",
+                  "data_type": "uint16",
+                  "nodata": 0.0,
+                  "scale": 0.0001,
+                  "offset": -0.1,
+                  "unit": null
+                }
+              ]
+            },
+            {
+              "key": "green",
+              "title": "Green (band 3) - 10m",
+              "roles": [
+                "data",
+                "reflectance"
+              ],
+              "media_type": "image/tiff; application=geotiff; profile=cloud-optimized",
+              "bands": [
+                {
+                  "name": "B03",
+                  "common_name": "green",
+                  "data_type": "uint16",
+                  "nodata": 0.0,
+                  "scale": 0.0001,
+                  "offset": -0.1,
+                  "unit": null
+                }
+              ]
+            },
+            {
+              "key": "red",
+              "title": "Red (band 4) - 10m",
+              "roles": [
+                "data",
+                "reflectance"
+              ],
+              "media_type": "image/tiff; application=geotiff; profile=cloud-optimized",
+              "bands": [
+                {
+                  "name": "B04",
+                  "common_name": "red",
+                  "data_type": "uint16",
+                  "nodata": 0.0,
+                  "scale": 0.0001,
+                  "offset": -0.1,
+                  "unit": null
+                }
+              ]
+            },
+            {
+              "key": "scl",
+              "title": "Scene classification map (SCL)",
+              "roles": [
+                "data"
+              ],
+              "media_type": "image/tiff; application=geotiff; profile=cloud-optimized",
+              "bands": [
+                {
+                  "name": null,
+                  "common_name": null,
+                  "data_type": "uint8",
+                  "nodata": 0.0,
+                  "scale": null,
+                  "offset": null,
+                  "unit": null
+                }
+              ]
+            }
+          ],
+          "red": {
+            "asset_key": "red",
+            "band_index": 1,
+            "eo_name": "B04",
+            "common_name": "red",
+            "data_type": "uint16",
+            "nodata": 0.0,
+            "scale": 0.0001,
+            "offset": -0.1
+          },
+          "green": {
+            "asset_key": "green",
+            "band_index": 1,
+            "eo_name": "B03",
+            "common_name": "green",
+            "data_type": "uint16",
+            "nodata": 0.0,
+            "scale": 0.0001,
+            "offset": -0.1
+          },
+          "blue": {
+            "asset_key": "blue",
+            "band_index": 1,
+            "eo_name": "B02",
+            "common_name": "blue",
+            "data_type": "uint16",
+            "nodata": 0.0,
+            "scale": 0.0001,
+            "offset": -0.1
+          },
+          "info_assets": [
+            "scl"
+          ],
+          "resolution_m": 10.0,
+          "cloud_cover_property": "eo:cloud_cover",
+          "datetime_extent": [
+            "2015-06-27T10:25:31.456000Z",
+            null
+          ],
+          "processing_level": "L2A",
+          "asset_host": "e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com",
+          "recipe_id": "earth-search-sentinel-2-c1-l2a",
+          "recipe_verified_on": "2026-12-29",
+          "scenes_required": true
+        }
+      }
+    },
+    {
       "id": "stac.sentinel-2-l2a-01fccd95",
       "provider_id": "stac",
       "provider_name": "Earth Search by Element 84 (earth-search.aws.element84.com)",

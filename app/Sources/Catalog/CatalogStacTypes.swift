@@ -113,6 +113,36 @@ struct CatalogSceneAsset: Codable, Equatable, Sendable {
     var publishedSize: UInt64?
 }
 
+/// Exact evidence for one reviewed classification mask. Scene-level cloud
+/// cover never fills an unknown local value.
+struct CatalogClearCoverage: Codable, Equatable, Sendable {
+    let clearPercent: Double?
+    let inside: UInt64
+    let observed: UInt64
+    let clear: UInt64
+}
+
+enum CatalogScenePurpose: String, Codable, Sendable {
+    case mask = "clear_coverage"
+    case preview = "preview_bands"
+}
+
+struct CatalogSceneRead: Codable, Equatable, Identifiable, Sendable {
+    let searchId: String
+    let itemId: String
+    let purpose: CatalogScenePurpose
+    let area: CatalogAreaKind
+    var id: String { itemId + purpose.rawValue }
+}
+
+struct CatalogSceneReadResult: Decodable, Sendable {
+    let request: CatalogSceneRead
+    let bytesRead: UInt64
+    let previewPng: String?
+    let bandRanges: [[Double]]?
+    let coverage: CatalogClearCoverage?
+}
+
 /// One item a scene search found.
 struct CatalogSceneCandidate: Codable, Equatable, Sendable, Identifiable {
     var itemId: String
@@ -122,8 +152,8 @@ struct CatalogSceneCandidate: Codable, Equatable, Sendable, Identifiable {
     var bbox: CatalogGeographicBounds?
     var coversArea: Bool
     var epsg: UInt32?
-    /// The item's thumbnail, without its query; shown only after the user
-    /// ran the search (the same host the engine already contacted).
+    var coverage: CatalogClearCoverage?
+    /// Metadata only. The view never fetches this link.
     var thumbnail: String?
     var assets: [CatalogSceneAsset]
     /// Why it cannot be composited.
@@ -132,7 +162,7 @@ struct CatalogSceneCandidate: Codable, Equatable, Sendable, Identifiable {
     var id: String { itemId }
 
     private enum Keys: String, CodingKey {
-        case itemId, collection, datetime, cloudCover, bbox, coversArea, epsg, thumbnail, assets, problem
+        case itemId, collection, datetime, cloudCover, bbox, coversArea, epsg, thumbnail, assets, problem, coverage
     }
 
     init(from decoder: any Decoder) throws {
@@ -144,6 +174,7 @@ struct CatalogSceneCandidate: Codable, Equatable, Sendable, Identifiable {
         bbox = try c.decodeIfPresent(CatalogGeographicBounds.self, forKey: .bbox)
         coversArea = try c.decodeIfPresent(Bool.self, forKey: .coversArea) ?? false
         epsg = try c.decodeIfPresent(UInt32.self, forKey: .epsg)
+        coverage = try c.decodeIfPresent(CatalogClearCoverage.self, forKey: .coverage)
         thumbnail = try c.decodeIfPresent(String.self, forKey: .thumbnail)
         assets = try c.decodeIfPresent([CatalogSceneAsset].self, forKey: .assets) ?? []
         problem = try c.decodeIfPresent(String.self, forKey: .problem)
@@ -162,17 +193,19 @@ struct CatalogSceneCandidate: Codable, Equatable, Sendable, Identifiable {
 /// What `Engine.catalogStacSearch` returns.
 struct CatalogSceneSearch: Codable, Equatable, Sendable {
     var datasetId: String
+    var searchId: String?
     var searchedOn: String
     var matched: UInt64?
     var candidates: [CatalogSceneCandidate]
     var truncated: String?
     var requests: UInt64
 
-    private enum Keys: String, CodingKey { case datasetId, searchedOn, matched, candidates, truncated, requests }
+    private enum Keys: String, CodingKey { case datasetId, searchId, searchedOn, matched, candidates, truncated, requests }
 
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         datasetId = try c.decode(String.self, forKey: .datasetId)
+        searchId = try c.decodeIfPresent(String.self, forKey: .searchId)
         searchedOn = try c.decodeIfPresent(String.self, forKey: .searchedOn) ?? ""
         matched = try c.decodeIfPresent(UInt64.self, forKey: .matched)
         candidates = try c.decodeIfPresent([CatalogSceneCandidate].self, forKey: .candidates) ?? []

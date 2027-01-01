@@ -149,10 +149,13 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
         } else if d.provider_id == "gebco" {
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-12-28"));
         } else if d.provider_id == STAC_PROVIDER_ID {
-            // #347 verified the Earth Search recipes against the collection
-            // JSON on 2026-10-22 (#835 bundles them); the licence wording
-            // is #821's, not re-read live.
-            assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-22"));
+            // Collection 1 has its own recipe and verification date.
+            let date = if d.id == SENTINEL_C1 {
+                "2026-12-29"
+            } else {
+                "2026-10-22"
+            };
+            assert_eq!(d.release.verified_on.as_deref(), Some(date));
             assert_eq!(d.licence.checked_on, None, "{}", d.id);
         } else {
             assert_eq!(d.release.verified_on, None, "{}", d.id);
@@ -303,6 +306,7 @@ fn search_explains_matches_and_lists_all_on_empty_text() {
             // The Earth Search imagery (#835) is raster, not elevation.
             "natural-earth.ne_50m_shaded_relief",
             "stac.landsat-c2-l2-4f81f7d4",
+            "stac.sentinel-2-c1-l2a-a7f9cdcd",
             "stac.sentinel-2-l2a-01fccd95",
         ],
         "ties by id"
@@ -2256,6 +2260,7 @@ fn outside_coverage_blocks_with_remedy() {
 }
 
 /// The bundled Earth Search Sentinel-2 L2A descriptor (#835).
+const SENTINEL_C1: &str = "stac.sentinel-2-c1-l2a-a7f9cdcd";
 const SENTINEL_2: &str = "stac.sentinel-2-l2a-01fccd95";
 /// The bundled Earth Search Landsat C2 L2 descriptor, listed unavailable.
 const LANDSAT: &str = "stac.landsat-c2-l2-4f81f7d4";
@@ -2299,7 +2304,7 @@ fn bundled_stac_descriptors_are_their_imagery_recipes() {
         assert!(collection.scenes_required);
     }
     let ids: Vec<&str> = stac.iter().map(|d| d.id.as_str()).collect();
-    assert_eq!(ids, [LANDSAT, SENTINEL_2]);
+    assert_eq!(ids, [LANDSAT, SENTINEL_C1, SENTINEL_2]);
     // Drift either way is refused with the field named.
     let bundle = || serde_json::from_str::<Value>(BUNDLED_DESCRIPTORS).unwrap();
     let position = |b: &Value, id: &str| {
@@ -2377,10 +2382,14 @@ fn offline_search_finds_sentinel_2_with_licence_and_unknown_estimate() {
             .unwrap_or_else(|| panic!("{text}: {:?}", page.hits));
         // The supported collection precedes requester-pays imagery.
         if text.to_lowercase().contains("sentinel") {
-            assert_eq!(page.hits[0].dataset_id, SENTINEL_2, "{text}: ranked first");
+            assert_eq!(page.hits[0].dataset_id, SENTINEL_C1, "{text}: ranked first");
         } else {
             let ids: Vec<&str> = page.hits.iter().map(|h| h.dataset_id.as_str()).collect();
-            assert_eq!(ids, [SENTINEL_2, LANDSAT], "{text}: imagery only");
+            assert_eq!(
+                ids,
+                [SENTINEL_C1, SENTINEL_2, LANDSAT],
+                "{text}: imagery only"
+            );
         }
         assert_eq!(hit.title, "Sentinel-2 Level-2A");
         assert_eq!(
@@ -3163,8 +3172,8 @@ fn catalog_ranking_keeps_exact_resolution_and_supported_imagery() {
         );
         assert_eq!(proposal_words(phrase), ["1m", "dem"]);
     }
-    assert_eq!(search("satellite").hits[0].dataset_id, SENTINEL_2);
-    assert_eq!(search("S2").hits[0].dataset_id, SENTINEL_2);
+    assert_eq!(search("satellite").hits[0].dataset_id, SENTINEL_C1);
+    assert_eq!(search("S2").hits[0].dataset_id, SENTINEL_C1);
     assert!(
         search("rivers in Montana").hits[0]
             .dataset_id

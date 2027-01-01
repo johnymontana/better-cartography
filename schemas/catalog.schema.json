@@ -130,6 +130,15 @@
     "scene_search": {
       "$ref": "#/$defs/SceneSearch"
     },
+    "scene_evidence_page": {
+      "$ref": "#/$defs/SceneEvidencePage"
+    },
+    "scene_read_request": {
+      "$ref": "#/$defs/SceneReadRequest"
+    },
+    "scene_read_result": {
+      "$ref": "#/$defs/SceneReadResult"
+    },
     "scene_search_request": {
       "$ref": "#/$defs/SceneSearchRequest"
     },
@@ -222,6 +231,9 @@
     "stac_collection",
     "service_options",
     "scene_search",
+    "scene_evidence_page",
+    "scene_read_request",
+    "scene_read_result",
     "scene_search_request",
     "imagery_delivered",
     "elevation_product_search",
@@ -3216,6 +3228,18 @@
           "items": {
             "$ref": "#/$defs/SceneRecord"
           }
+        },
+        "preview_keys": {
+          "description": "Reviewed Collection 1 band identities in red, green, blue order by item.\nAdd requires matching session evidence, including after a restart.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          }
         }
       },
       "additionalProperties": false,
@@ -3260,6 +3284,16 @@
           "format": "uint32",
           "minimum": 0
         },
+        "coverage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClearCoverage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "assets": {
           "type": "array",
           "items": {
@@ -3274,10 +3308,77 @@
         "assets"
       ]
     },
+    "ClearCoverage": {
+      "description": "Collection 1 scene classification evidence for the exact frozen\nfootprint. Denominator includes unobserved sites, never just valid cells.",
+      "type": "object",
+      "properties": {
+        "area_key": {
+          "type": "string"
+        },
+        "scene_id": {
+          "type": "string"
+        },
+        "asset_key": {
+          "type": "string"
+        },
+        "etag": {
+          "type": "string"
+        },
+        "bytes_read": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "inside": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "observed": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "clear": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "clear_percent": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "area_key",
+        "scene_id",
+        "asset_key",
+        "etag",
+        "bytes_read",
+        "inside",
+        "observed",
+        "clear"
+      ]
+    },
     "SceneAsset": {
       "description": "One asset of a scene as it was read (or recorded for information).",
       "type": "object",
       "properties": {
+        "radiometry": {
+          "description": "Collection 1 RGB facts actually used, including any per-item overrides.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BandRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "key": {
           "type": "string"
         },
@@ -6960,6 +7061,13 @@
       "description": "What a scene search found.",
       "type": "object",
       "properties": {
+        "search_id": {
+          "description": "Digest of the original result and area. Ranking annotations do not\nchange the identity of the reviewed metadata.",
+          "type": "string"
+        },
+        "area_key": {
+          "type": "string"
+        },
         "dataset_id": {
           "type": "string"
         },
@@ -7092,6 +7200,16 @@
             "null"
           ]
         },
+        "coverage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClearCoverage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "assets": {
           "type": "array",
           "items": {
@@ -7112,6 +7230,189 @@
         "collection",
         "covers_area",
         "assets"
+      ]
+    },
+    "SceneEvidencePage": {
+      "type": "object",
+      "properties": {
+        "area_key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "date_filter": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scenes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SceneEvidence"
+          }
+        },
+        "incomplete": {
+          "type": "boolean"
+        },
+        "next": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "guidance": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "scenes",
+        "incomplete",
+        "guidance"
+      ]
+    },
+    "SceneEvidence": {
+      "description": "Bounded Assistant response. It never carries raw asset links or\ncoordinates from an unrelated document.",
+      "type": "object",
+      "properties": {
+        "item_id": {
+          "type": "string"
+        },
+        "datetime": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "global_cloud_percent": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "local_clear_percent": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "observed_cells": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "area_cells": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "mask_available": {
+          "type": "boolean"
+        },
+        "usable": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "item_id",
+        "mask_available",
+        "usable"
+      ]
+    },
+    "SceneReadRequest": {
+      "description": "Only scene IDs from the reviewed search can be supplied, never asset URLs.",
+      "type": "object",
+      "properties": {
+        "area": {
+          "$ref": "#/$defs/AreaKind"
+        },
+        "search_id": {
+          "type": "string"
+        },
+        "item_id": {
+          "type": "string"
+        },
+        "purpose": {
+          "$ref": "#/$defs/SceneReadPurpose"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "area",
+        "search_id",
+        "item_id",
+        "purpose"
+      ]
+    },
+    "SceneReadPurpose": {
+      "type": "string",
+      "enum": [
+        "clear_coverage",
+        "preview_bands"
+      ]
+    },
+    "SceneReadResult": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/SceneReadRequest"
+        },
+        "bytes_read": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "coverage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClearCoverage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "preview_png": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "band_ranges": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "request",
+        "bytes_read"
       ]
     },
     "SceneSearchRequest": {

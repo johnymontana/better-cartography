@@ -700,7 +700,7 @@ impl Engine {
 #[derive(uniffi::Object, Default)]
 pub struct ServiceDescribeControl {
     /// Also polled by the elevation products search (#354, `usgs.rs`).
-    pub(crate) cancelled: std::sync::atomic::AtomicBool,
+    pub(crate) cancelled: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[uniffi::export]
@@ -770,6 +770,30 @@ impl Engine {
     /// scenes pins their identity). Nothing reaches the document.
     pub fn catalog_stac_search(&self, request_json: String) -> Result<String, EngineError> {
         self.catalog_stac_search_cancellable(request_json, ServiceDescribeControl::new())
+    }
+
+    pub fn catalog_scene_evidence(&self, offset: u32) -> Result<String, EngineError> {
+        let page = self.with_infallible(|s| s.catalog_scene_evidence(offset));
+        encoded(serde_json::to_string(&page))
+    }
+
+    /// One host-approved in-memory pixel read, never an acquisition.
+    pub fn catalog_scene_read(
+        &self,
+        request_json: String,
+        control: Arc<ServiceDescribeControl>,
+    ) -> Result<String, EngineError> {
+        let request: carto_session::SceneReadRequest = serde_json::from_str(&request_json)
+            .map_err(|_| EngineError::Failed("Choose a scene from the current search.".into()))?;
+        let prepared = self.with(|s| s.prepare_scene_read(request))?;
+        let verified = prepared.run(control.cancelled.clone())?;
+        let result = self.with(|s| {
+            if control.is_cancelled() {
+                return Err(SessionError::Cancelled);
+            }
+            s.finish_scene_read(verified)
+        })?;
+        encoded(serde_json::to_string(&result))
     }
 
     /// [`catalog_stac_search`](Self::catalog_stac_search) that
@@ -1551,6 +1575,23 @@ mod tests {
     /// #347 through the FFI: describe a STAC fixture API, search its scenes
     /// off the lock (kept in the engine, a plan pins them), record the
     /// licence and add one composite off the lock as one undoable layer.
+    #[test]
+    fn catalog_ffi_sentinel_c1_review_is_offline_and_requires_a_returned_id() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let engine = Engine::new();
+        let expected = carto_session::Session::new("July").catalog_scene_evidence(0);
+        let value: serde_json::Value =
+            serde_json::from_str(&engine.catalog_scene_evidence(0).unwrap()).unwrap();
+        assert_eq!(value, serde_json::to_value(expected).unwrap());
+        let error = engine
+            .catalog_scene_read(
+                r#"{"url":"https://secret.invalid/"}"#.into(),
+                super::ServiceDescribeControl::new(),
+            )
+            .unwrap_err();
+        assert!(!error.to_string().contains("secret"));
+    }
+
     #[test]
     fn catalog_ffi_stac_search_off_lock() {
         use carto_testkit::catalog::fixtures::{read, service_document};
