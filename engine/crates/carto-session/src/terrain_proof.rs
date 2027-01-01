@@ -1,5 +1,5 @@
-//! A revision-bound, unpublished CPU proof. Only cropped views leave this
-//! object. The private native-resolution plates live until the last owner drops.
+//! Revision-bound CPU proof and export. Only cropped views leave the preview
+//! object. Publication always builds its own private native-resolution plates.
 use crate::{
     JobHandle, JobId, JobKind, JobRequest, JobSpec, JobTicket, PreflightBasis, Session,
     SessionError, Started, scene_plate::PagePlates, scene_surface::SceneSurfaceSnapshot,
@@ -11,6 +11,11 @@ use serde::Serialize;
 use std::sync::Mutex;
 
 mod admission;
+mod png_export;
+pub use png_export::{
+    IssuedTerrainPng, PreparedTerrainPng, TerrainPngOptions, TerrainPngReport, TerrainPngSnapshot,
+    parse_terrain_png_review, terrain_png_preflight,
+};
 
 pub const PROOF_MEMORY_BYTES: u64 = 1 << 30;
 const DISK_LIMIT: u64 = 1 << 30;
@@ -97,6 +102,21 @@ impl Session {
         control: TerrainReadControl,
         request: JobRequest,
     ) -> Result<Started<TerrainProofSnapshot>, SessionError> {
+        let mut spec = JobSpec::import("page.terrain_proof.preview", request)
+            .labelled("Prepare terrain proof");
+        spec.kind = JobKind::Terrain;
+        self.capture_proof_job(page_id, expected_revision, dpi, tile_side, control, spec)
+    }
+
+    fn capture_proof_job(
+        &self,
+        page_id: &str,
+        expected_revision: u64,
+        dpi: u32,
+        tile_side: u32,
+        control: TerrainReadControl,
+        job_spec: JobSpec,
+    ) -> Result<Started<TerrainProofSnapshot>, SessionError> {
         self.check_revision(Some(expected_revision))?;
         control.check_cancelled()?;
         if control.max_bytes() > PROOF_MEMORY_BYTES
@@ -114,10 +134,7 @@ impl Session {
             .ok_or_else(|| SessionError::PageNotFound(page_id.into()))?;
         let (width, height) = crate::page_export::pixels(sheet.size_pt, f64::from(dpi))?;
         let cancel = control.clone();
-        let mut spec = JobSpec::import("page.terrain_proof.preview", request)
-            .labelled("Prepare terrain proof")
-            .on_cancel(move || cancel.cancel());
-        spec.kind = JobKind::Terrain;
+        let mut spec = job_spec.on_cancel(move || cancel.cancel());
         // The local assistant may invoke this while holding the document. Never
         // wait for a held admission from that path. Native reads still run off-lock.
         spec.inline = true;
@@ -202,6 +219,13 @@ impl TerrainProofSnapshot {
     }
 
     pub fn prepare(self) -> Result<PreparedTerrainProof, SessionError> {
+        self.prepare_with(|_, _| Ok(())).map(|(proof, ())| proof)
+    }
+
+    fn prepare_with<T>(
+        self,
+        inspect: impl FnOnce(&JobHandle, &TerrainReadControl) -> Result<T, SessionError>,
+    ) -> Result<(PreparedTerrainProof, T), SessionError> {
         let Self {
             job,
             source,
@@ -222,6 +246,8 @@ impl TerrainProofSnapshot {
                 .page(page)
                 .ok_or_else(|| SessionError::PageNotFound(page.to_string()))?;
             context._artwork = admission::admit(&shadow, sheet, control)?;
+            let inspected = inspect(&job, control)?;
+            control.check_cancelled()?;
             context.plates.prepare_labels(&shadow.project, control)?;
             for (index, input) in inputs.into_iter().enumerate() {
                 control.check_cancelled()?;
@@ -279,16 +305,19 @@ impl TerrainProofSnapshot {
                 .usage
                 .warnings
                 .extend_from_slice(context.plates.warnings());
-            Ok(list)
+            Ok((list, inspected))
         })();
         match built {
-            Ok(list) => Ok(PreparedTerrainProof {
-                job,
-                proof: TerrainPageProof {
-                    context,
-                    list: Mutex::new(list),
+            Ok((list, inspected)) => Ok((
+                PreparedTerrainProof {
+                    job,
+                    proof: TerrainPageProof {
+                        context,
+                        list: Mutex::new(list),
+                    },
                 },
-            }),
+                inspected,
+            )),
             Err(error) => job.finish(Err(error), vec![], None),
         }
     }

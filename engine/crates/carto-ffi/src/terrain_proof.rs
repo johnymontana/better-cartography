@@ -1,8 +1,18 @@
-//! Draft proof pixels come from an immutable, revision-bound plate in
-//! carto-session. Only the encoded crop crosses the native bridge.
-use crate::{Engine, EngineError, TerrainOperationControl};
+//! Only a bounded crop crosses the native bridge. PNG export captures a
+//! separate full-resolution page and publishes from the engine directly.
+use crate::{
+    DocumentLifecycleControl, Engine, EngineError, TerrainOperationControl,
+    print_delivery::verify_owner,
+};
 use carto_session::terrain_proof as session;
+use std::path::Path;
 use std::sync::Arc;
+
+#[derive(Clone, Copy, uniffi::Enum)]
+pub enum TerrainPngBackground {
+    White,
+    Transparent,
+}
 
 #[derive(Clone, uniffi::Record)]
 pub struct TerrainProofUsage {
@@ -18,16 +28,9 @@ pub struct TerrainProofUsage {
     pub warnings: Vec<String>,
 }
 
-#[derive(uniffi::Object)]
-pub struct TerrainPageProof {
-    inner: session::TerrainPageProof,
-}
-
-#[uniffi::export]
-impl TerrainPageProof {
-    pub fn usage(&self) -> TerrainProofUsage {
-        let r = self.inner.usage();
-        TerrainProofUsage {
+impl From<session::TerrainProofUsage> for TerrainProofUsage {
+    fn from(r: session::TerrainProofUsage) -> Self {
+        Self {
             width: r.width,
             height: r.height,
             dpi: r.dpi,
@@ -42,8 +45,56 @@ impl TerrainPageProof {
     }
 }
 
+#[derive(uniffi::Object)]
+pub struct TerrainPageProof {
+    inner: session::TerrainPageProof,
+}
+
+#[uniffi::export]
+impl TerrainPageProof {
+    pub fn usage(&self) -> TerrainProofUsage {
+        self.inner.usage().into()
+    }
+}
+
 #[uniffi::export]
 impl Engine {
+    #[allow(clippy::too_many_arguments)]
+    pub fn export_terrain_png(
+        &self,
+        page_id: String,
+        owner: Arc<DocumentLifecycleControl>,
+        expected_revision: u64,
+        path: String,
+        background: TerrainPngBackground,
+        final_output: bool,
+        replace_existing: bool,
+        review_json: Option<String>,
+        control: Arc<TerrainOperationControl>,
+    ) -> Result<TerrainProofUsage, EngineError> {
+        let options = session::TerrainPngOptions {
+            draft: !final_output,
+            transparent: matches!(background, TerrainPngBackground::Transparent),
+            replace: replace_existing,
+            review: review_json
+                .as_deref()
+                .map(session::parse_terrain_png_review)
+                .transpose()?,
+        };
+        let snapshot = self.with(|s| {
+            verify_owner(s, &owner)?;
+            s.snapshot_terrain_png(
+                &page_id,
+                expected_revision,
+                options,
+                control.control.clone(),
+            )
+        })?;
+        let prepared = snapshot.prepare(Path::new(&path))?;
+        let issued = self.with(|s| s.finish_terrain_png(prepared))?;
+        Ok(issued.publish()?.usage.into())
+    }
+
     pub fn prepare_terrain_proof(
         &self,
         page_id: String,
@@ -83,5 +134,50 @@ impl Engine {
             .read_png([x, y, width, height], [output_width, output_height])?;
         self.with(|s| proof.inner.verify(s))?;
         Ok(png)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terrain_png_rejects_a_foreign_owner_stale_revision_and_stop_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("prior.png");
+        std::fs::write(&file, b"prior image").unwrap();
+        let engine = Engine::new();
+        let other = Engine::new();
+        let revision = engine.revision();
+        let run = |owner, revision, control| match engine.export_terrain_png(
+            "unread page".into(),
+            owner,
+            revision,
+            file.to_str().unwrap().into(),
+            TerrainPngBackground::White,
+            false,
+            true,
+            None,
+            control,
+        ) {
+            Ok(_) => panic!("must refuse before resolving the page"),
+            Err(error) => error.to_string(),
+        };
+        let control = TerrainOperationControl::for_terrain_proof().unwrap();
+        let wrong = run(
+            other.document_lifecycle_control(),
+            revision,
+            control.clone(),
+        );
+        assert!(wrong.contains("closed or replaced"), "{wrong}");
+        let owner = engine.document_lifecycle_control();
+        let stale = run(owner.clone(), revision + 1, control.clone());
+        assert!(stale.to_lowercase().contains("revision"), "{stale}");
+        control.cancel();
+        let stopped = run(owner, revision, control);
+        assert!(stopped.to_lowercase().contains("cancel"), "{stopped}");
+        assert_eq!(engine.revision(), revision);
+        assert_eq!(std::fs::read(file).unwrap(), b"prior image");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 }

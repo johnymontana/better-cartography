@@ -49,7 +49,10 @@ impl ReviewedPrintJob {
         serde_json::to_string(&result).map_err(|e| EngineError::from(SessionError::from(e)))
     }
 }
-fn verify_owner(s: &Session, owner: &DocumentLifecycleControl) -> Result<(), SessionError> {
+pub(super) fn verify_owner(
+    s: &Session,
+    owner: &DocumentLifecycleControl,
+) -> Result<(), SessionError> {
     if owner.control.is_closed() || !owner.control.same_document(&s.agent_document_control()) {
         return Err(SessionError::Other(
             "The reviewed document was closed or replaced.".into(),

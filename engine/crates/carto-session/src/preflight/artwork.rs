@@ -175,7 +175,7 @@ pub(super) fn inspect_page(
         check.report.push(
             FindingCode::Image, FindingSeverity::Error,
             FindingTarget::Artwork {page_id: page.id, art_id:node.id},
-            json!({"reason":"terrain_frame_preview_only","message":"This Terrain Frame has no print render. Hide it or use a different page."}),
+            json!({"reason":"terrain_frame_preview_only","message":"This writer cannot publish a screen preview. Use a freshly prepared 300 ppi terrain PNG or choose another page."}),
             None,
         );
     });

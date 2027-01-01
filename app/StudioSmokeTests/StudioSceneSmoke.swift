@@ -354,6 +354,9 @@ extension StudioSmokeTests {
         if FileManager.default.fileExists(atPath: sample.output.appending(path: "RunSceneProof").path) {
             try await checkSceneProof(sample, scene: id, view: savedID, camera: camera)
         }
+        if FileManager.default.fileExists(atPath: sample.output.appending(path: "RunScenePNG").path) {
+            try await checkScenePNG(sample, terrain: created.layerId, camera: camera)
+        }
     }
 
     @MainActor

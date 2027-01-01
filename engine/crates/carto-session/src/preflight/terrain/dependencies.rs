@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
 pub(in crate::preflight) struct Dependencies {
+    pub(in crate::preflight) control: Option<TerrainReadControl>,
     data: Option<DataVersion>,
     assets: TerrainAssetStore,
     catalog: Option<Arc<carto_catalog::Catalog>>,
@@ -32,6 +33,7 @@ impl Dependencies {
             }
         }
         any.then(|| Self {
+            control: None,
             data: s.mask_version(),
             assets: s.terrain_assets.clone(),
             catalog: s.acquisition_catalog.clone(),
@@ -52,6 +54,16 @@ impl Dependencies {
         Ok(())
     }
 
+    pub(in crate::preflight) fn read_control(
+        &self,
+        default_bytes: u64,
+    ) -> Result<TerrainReadControl, SessionError> {
+        match &self.control {
+            Some(control) => Ok(control.clone()),
+            None => TerrainReadControl::new(default_bytes).map_err(Into::into),
+        }
+    }
+
     pub(in crate::preflight) fn verify(&self, s: &Session) -> Result<(), SessionError> {
         if s.mask_version() != self.data
             || !match (&s.acquisition_catalog, &self.catalog) {
@@ -63,7 +75,7 @@ impl Dependencies {
             return Err(stale());
         }
         self.guard.as_ref().ok_or_else(stale)?.check()?;
-        let control = TerrainReadControl::new(256 * 1024 * 1024)?;
+        let control = self.read_control(256 << 20)?;
         for read in self.observations.lock().map_err(|_| stale())?.iter() {
             read.sources.check_source_revisions(&control)?;
         }

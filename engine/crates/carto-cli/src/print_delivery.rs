@@ -29,7 +29,7 @@ pub(crate) enum PresetAction {
     Remove { package: PathBuf, name: String },
 }
 
-fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+pub(super) fn read_bytes(path: &Path) -> Result<Vec<u8>> {
     const LIMIT: u64 = 32 << 20;
     let mut bytes = Vec::new();
     std::fs::File::open(path)?
@@ -38,7 +38,12 @@ fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
     if bytes.len() as u64 > LIMIT {
         bail!("Review or preset JSON exceeds 32 MiB.");
     }
-    serde_json::from_slice(&bytes).with_context(|| format!("reading {}", path.display()))
+    Ok(bytes)
+}
+
+fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+    serde_json::from_slice(&read_bytes(path)?)
+        .with_context(|| format!("reading {}", path.display()))
 }
 
 pub(crate) fn run(action: PresetAction, events: bool) -> Result<()> {
