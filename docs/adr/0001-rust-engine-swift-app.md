@@ -34,3 +34,7 @@ it. The UniFFI Swift package is the contract between `engine/` and `app/`.
 - The engine is reusable for iPad or a server later.
 - Metal interop crosses the FFI boundary (device/queue/drawable handles);
   this must be prototyped in M0.
+
+## Studio presentation boundary · 2026-12-30
+
+[Studio](../design/studio.md) keeps one AppKit document and undo history across Workbench, Drawing Board and Proof Room. The active window routes menu commands, keyboard focus and selection. A mode switch preserves the engine session and does not create a project revision. A preview belongs to its captured document and revision. Applying an edit still uses the existing engine command and authorization contracts in [ADR 0012](0012-capability-registry-and-operation-contract.md) and [ADR 0013](0013-revocable-agent-commit-admission.md). The SwiftUI study stays outside the production target.

@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "provider": "mock",
+  "capability_scope": "full",
+  "script": [
+    [{"tool": "read_skill", "arguments": {"id": "route-profile"}}],
+    [{"tool": "switch_phase", "arguments": {"phase": "document_data", "reason": "layer.tree.list"}}],
+    [{"tool": "layer_tree_list", "arguments": {}}],
+    [
+      {"tool": "ask_user", "arguments": {"question": "Which route, key, elevation band and sampling interval should I use?", "options": ["Review current inputs", "Cancel"]}}
+    ]
+  ]
+}

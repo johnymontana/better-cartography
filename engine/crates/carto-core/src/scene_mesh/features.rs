@@ -1,7 +1,7 @@
 //! Planar objects resolved against the exact northwest–southeast triangle
 //! split used by the draft. No screen or depth data becomes a durable key.
 use super::{ResolvedSurface, SurfaceGrid};
-use crate::{Color, feature_override::SourcePath, scene_feature::SceneHeight};
+use crate::{Bbox, Color, feature_override::SourcePath, scene_feature::SceneHeight};
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct FeatureOverlay {
@@ -156,6 +156,7 @@ impl ResolvedSurface {
         &mut self,
         grid: SurfaceGrid<'_>,
         items: &[FeatureOverlay],
+        crop: Option<Bbox>,
         cancel: &dyn Fn() -> bool,
     ) -> Result<(), String> {
         let projection = self.projection;
@@ -168,6 +169,11 @@ impl ResolvedSurface {
                     .ok_or("Route exceeds preview sample limit. Shorten the route or zoom out.")?;
                 if budget.is_multiple_of(1024) && cancel() {
                     return Err("Scene preview cancelled.".into());
+                }
+                // Absolute heights can span an elevation gap. Apply the view
+                // crop separately to each marker and densified route sample.
+                if crop.is_some_and(|bounds| !bounds.contains_point(p)) {
+                    return Ok(());
                 }
                 let Some(z) = grid.feature_height(p, item.height) else {
                     return Ok(());

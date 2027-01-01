@@ -42,6 +42,15 @@ are unverified. The separate USGS dataset is available to add.
 
 ![The Catalog outlines the requested area on the project map and explains why the Forest Fire Lookout Association inventory cannot be added](docs/images/lookout-blocked-source.jpg)
 
+For US states and territories, choose **Administrative Boundaries → United
+States → ADM1 · Compare**. The gbOpen files represent 2018 and were built on
+6 November 2026. Choose full or simplified geometry, review the Census Bureau
+viewpoint, then keep whole units or cut them to your area. **Add to Map**
+downloads the pinned file. Place the displayed geoBoundaries credit on a
+printed map. GADM stays visible for comparison. Its terms require prior
+permission for commercial use or redistribution, and the app has no verified
+permission for this edition.
+
 ### Shape the terrain and style the map
 
 In **View → Geoprocessing**, choose **Build Terrain Surface** to set the light direction,
@@ -162,8 +171,10 @@ final acceptance. The [notarized Beta 0.5 build](docs/releases/beta-0.5.md) is p
 ## Code and licenses
 
 The [Rust engine](engine/) and CLI are [Apache-2.0 licensed](LICENSE).
-The [macOS app](app/) is proprietary and available to read and build for
-[personal evaluation](app/LICENSE). Generated engine bindings keep the engine license.
+All application source under [`app/`](app/) is proprietary. This covers the macOS app
+and the [Reader and iPad authoring apps](docs/adr/0019-iphone-reader-and-ipad-authoring.md)
+under [app/iOS/](app/iOS/). You can read and build the source for [personal evaluation](app/LICENSE).
+Generated engine bindings and frameworks keep the engine license.
 See [NOTICE](NOTICE) for third-party notices.
 
 <details>
@@ -172,7 +183,7 @@ See [NOTICE](NOTICE) for third-party notices.
 | Path | Contents |
 | --- | --- |
 | [engine/](engine/) | Rust project model, DuckDB and GDAL data layer, Skia rendering, labels, terrain, UniFFI and the `carto` CLI |
-| [app/](app/) | AppKit and SwiftUI app, Metal canvas and on-device assistant |
+| [app/](app/) | Proprietary app sources. The Mac app uses AppKit, SwiftUI, a Metal canvas and an on-device assistant. Run `make ios-app` to build the empty Reader and iPad authoring screens for the iOS 27 simulator. |
 | [ml/](ml/) | Relief-shading research and design notes |
 | [skills/](skills/) and [evals/](evals/) | Cartography playbooks, agent tasks and fixtures |
 | [deps/](deps/) | Static GDAL, PROJ and GEOS builds for release packaging and the DuckDB fetch script |

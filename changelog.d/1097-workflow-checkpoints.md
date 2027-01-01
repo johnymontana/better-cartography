@@ -1,0 +1,1 @@
+Assistant keeps a compact local workflow checkpoint with your conversation. Continue checks the current map and job results before offering another step. Revising a working title keeps the verified layer, and reopening a map never restarts a download or export.
