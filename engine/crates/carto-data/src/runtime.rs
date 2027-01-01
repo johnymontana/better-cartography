@@ -248,6 +248,28 @@ pub fn initialize_bundled_runtime(directory: &Path) -> Result<(), DataError> {
     Ok(())
 }
 
+/// Apply to work connections, never to the transient bundled-runtime probe,
+/// which must run before the host chooses the process profile (PD-06).
+pub(crate) fn work_config(mut config: Config) -> Result<Config, DataError> {
+    let profile = carto_terrain::process_resources();
+    if let Some(bytes) = profile.duckdb_memory_bytes {
+        config = config.max_memory(&format!("{bytes}B"))?;
+    }
+    if let Some(threads) = profile.duckdb_threads {
+        config = config.threads(threads.into())?;
+    }
+    if let Some(root) = &profile.temp_root {
+        // DuckDB owns and cleans its spill directory. Independent databases
+        // must never share it or use the host's scratch root directly.
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let spill = Path::new(root).join(format!("duckdb-{}-{id}", std::process::id()));
+        config = config.with("temp_directory", path_text(&spill)?)?;
+    }
+    Ok(config)
+}
+
 pub(crate) fn offline_config() -> Result<Config, DataError> {
     Ok(Config::default()
         .enable_autoload_extension(false)?
