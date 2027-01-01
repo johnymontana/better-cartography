@@ -90,6 +90,7 @@ This is the parity baseline at [43ad539b](https://github.com/johnymontana/better
 | Map → Layer Effects… | — | `editLayerEffects` | Layer compositing | [W09](https://github.com/johnymontana/better-cartography/issues/1237) |
 | Layout → Add Map Frame | — | `addMapFrame` | Frame placement | [L02](https://github.com/johnymontana/better-cartography/issues/1255) |
 | Layout → Add Locator Frame | — | `addLocatorFrame` | Frame placement | [L02](https://github.com/johnymontana/better-cartography/issues/1255) |
+| Layout → Insert Terrain Frame… | — | `insertTerrainFrame` | Place a saved scene view on the page | [L02](https://github.com/johnymontana/better-cartography/issues/1255) [#1311](https://github.com/johnymontana/better-cartography/issues/1311) |
 | Layout → Add Legend | — | `addLegend` | Dynamic legend | [L03](https://github.com/johnymontana/better-cartography/issues/1256) |
 | Layout → Add Scale Bar | — | `addScaleBar` | Scale linked to a map frame | [L03](https://github.com/johnymontana/better-cartography/issues/1256) |
 | Layout → Add North Arrow | — | `addNorthArrow` | North linked to a map frame | [L03](https://github.com/johnymontana/better-cartography/issues/1256) |
