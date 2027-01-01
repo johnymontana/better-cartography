@@ -3127,11 +3127,6 @@ mod tests {
         let clock = offset.clone();
         let loader = TileLoader::for_test(1, move || start + *lock(&clock));
         let mut cache = SceneCache::with_tile_loader(loader.clone());
-        let observed = Arc::new(AtomicU64::new(0));
-        let count = observed.clone();
-        cache.set_observer(Some(Arc::new(move || {
-            count.fetch_add(1, Ordering::SeqCst);
-        })));
         let frame = cache.settled_scene(&db, &project, view).unwrap();
         assert!(!frame.stale);
         assert_eq!(paths(&frame.list.root.items), 0, "the tile is a hole");
@@ -3149,14 +3144,19 @@ mod tests {
         }
         assert_eq!(server.requests().len(), 1, "within the backoff");
         let seen = loader.version();
-        let notified = observed.load(Ordering::SeqCst);
+        // Arm only for the retry. The timer wakes version waiters before
+        // calling the canvas observer, so wait for both events separately.
+        let (notify, notified) = std::sync::mpsc::channel();
+        cache.set_observer(Some(Arc::new(move || {
+            let _ = notify.send(());
+        })));
         *lock(&offset) = TILE_RETRY_BACKOFF;
         loader.clock_moved();
         assert!(
             loader.wait_version_past(seen, HANG_GUARD),
             "the retry timer woke the layer"
         );
-        assert!(observed.load(Ordering::SeqCst) > notified, "and the canvas");
+        notified.recv_timeout(HANG_GUARD).expect("and the canvas");
         // The same viewport: the woken layer is rebuilt and asks again.
         assert!(cache.frame(&db, &project, view, Settled).unwrap().stale);
         let frame = cache.settled_scene(&db, &project, view).unwrap();

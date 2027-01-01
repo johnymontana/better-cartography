@@ -98,8 +98,9 @@ impl MetalRenderer {
     /// `id<MTLCommandQueue>` pointers, the queue created by the device. Both
     /// are retained until the renderer is dropped.
     pub unsafe fn new(device: Handle, queue: Handle) -> Result<Self, RenderError> {
+        // The canvas uses the process allowance. A preview may request less.
         // SAFETY: forwarded from the caller.
-        unsafe { Self::with_cache_limit(device, queue, submission::CACHE_ALLOWANCE) }
+        unsafe { Self::with_cache_limit(device, queue, usize::MAX) }
     }
 
     /// # Safety
@@ -123,7 +124,8 @@ impl MetalRenderer {
             contexts_created: 0,
             id: RENDERERS_CREATED.fetch_add(1, Ordering::Relaxed) + 1,
             terrain_cache: None,
-            cache_allowance,
+            cache_allowance: cache_allowance
+                .min(carto_terrain::process_resources().skia_gpu_cache_bytes as usize),
         };
         // Create the context now so a bad device fails here, not mid-frame.
         let context = renderer.take_context()?;
