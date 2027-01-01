@@ -568,6 +568,11 @@ impl Engine {
 #[cfg(feature = "mac-smoke")]
 #[uniffi::export]
 impl Engine {
+    /// Limit WorldCover replay to one synthetic window on the smoke host.
+    pub fn install_world_cover_smoke(&self, port: u16) -> Result<(), EngineError> {
+        carto_session::Session::install_world_cover_smoke(port).map_err(Into::into)
+    }
+
     /// Serve the second, independently pinned Places delivery only to this
     /// smoke engine. The first delivery and offline copy keep their v1 pin.
     pub fn install_refresh_smoke_places(&self, port: u16) -> Result<(), EngineError> {

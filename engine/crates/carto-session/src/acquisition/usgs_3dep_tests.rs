@@ -1381,7 +1381,7 @@ mod seamless {
         let path = dir.path().join("Florida.bcarto");
         s.save_package(&path).unwrap();
         drop(server);
-        let opened = Session::open_package(&path).unwrap();
+        let mut opened = Session::open_package(&path).unwrap();
         let id = &result.layer.id;
         let snapshot = opened.layer_source(id).unwrap().unwrap().snapshot;
         assert_eq!(snapshot, result.snapshot);
@@ -1391,6 +1391,52 @@ mod seamless {
             .filter_map(|a| a.item.as_ref()?.seamless.as_ref())
             .collect();
         assert_eq!(tiles.len(), 2);
+        // The assistant needs this saved generation, not a fresh lookup
+        // at the current view. No selection must never default to a layer.
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let revision = opened.revision();
+        let inspect = || {
+            crate::InvokeRequest::new(
+                "catalog.source.describe",
+                serde_json::json!({"layer_id": id, "selected_s1m_only": true}),
+            )
+        };
+        assert!(matches!(
+            opened.invoke(inspect()),
+            crate::Outcome::ValidationError { .. }
+        ));
+        opened
+            .set_host_context(crate::HostContext {
+                document_id: opened.document_id().to_string(),
+                revision,
+                selected_layer_ids: vec![id.clone()],
+                selected_feature_ids: vec![],
+                selected_label_ids: vec![],
+                selected_art_ids: vec![],
+                active_page_id: None,
+                selected_text_range: None,
+                view_extent: Bbox::new(-1., -1., 2., 2.),
+                canvas_size: (800, 600),
+            })
+            .unwrap();
+        let crate::Outcome::Success { result: saved, .. } = opened.invoke(inspect()) else {
+            panic!("Expected an offline inspection of the reopened grid");
+        };
+        assert_eq!(saved["release_id"], snapshot.release.id);
+        let lines = saved["seamless_evidence"].to_string();
+        for label in [
+            "EPSG:6350",
+            "survey (lidar)",
+            "backfill blend",
+            "coarser backfill",
+            "interpolated fill",
+            "unknown",
+            "example region",
+        ] {
+            assert!(lines.contains(label), "{lines}");
+        }
+        assert!(saved.to_string().len() <= 8192 && !saved.to_string().contains("http"));
+        assert_eq!(opened.revision(), revision);
         let doc = opened.terrain_document(id).unwrap();
         let control = TerrainReadControl::new(64 << 20).unwrap();
         let store = opened

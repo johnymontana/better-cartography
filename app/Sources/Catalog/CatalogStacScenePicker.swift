@@ -17,7 +17,7 @@ struct CatalogStacScenePicker: View {
     var body: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 10) {
-                if model.selectedDatasetId == "stac.sentinel-2-c1-l2a-a7f9cdcd" || model.selectedDatasetId == CatalogStac.landsatID {
+                if model.selectedDatasetId == CatalogStac.sentinelC1ID || model.selectedDatasetId == CatalogStac.landsatID {
                     TextField("Date interval in UTC", text: Binding(
                         get: { model.imagery.datetime ?? "" }, set: { model.setSceneDates($0) }))
                     Text("Example 2026-07-01T00:00:00Z/2026-07-31T23:59:59Z").font(.caption).foregroundStyle(.secondary)
@@ -64,7 +64,7 @@ struct CatalogStacScenePicker: View {
                 }
                 if let search = model.sceneSearch {
                     Text(CatalogStac.searchSummary(search)).font(.caption).foregroundStyle(.secondary)
-                    if search.datasetId == "stac.sentinel-2-c1-l2a-a7f9cdcd" {
+                    if search.datasetId == CatalogStac.sentinelC1ID {
                         CatalogSceneOverview(search: search, area: model.plan?.area.bounds)
                         if let read = model.sceneRead {
                             HStack {
@@ -78,7 +78,7 @@ struct CatalogStacScenePicker: View {
                         CatalogSceneRow(candidate: candidate,
                                         position: model.imagery.scenes.firstIndex(of: candidate.itemId),
                                         toggle: { model.toggleScene(candidate.itemId) })
-                        if let id = search.searchId, search.datasetId == "stac.sentinel-2-c1-l2a-a7f9cdcd", candidate.problem == nil {
+                        if let id = search.searchId, search.datasetId == CatalogStac.sentinelC1ID, candidate.problem == nil {
                             CatalogSceneActions(candidate: candidate, preview: model.scenePreviews[candidate.itemId],
                                                 request: { purpose in
                                 approval = CatalogSceneRead(searchId: id, itemId: candidate.itemId,

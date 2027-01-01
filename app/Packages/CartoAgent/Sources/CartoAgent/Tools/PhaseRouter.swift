@@ -397,10 +397,17 @@ public struct PhaseRouter: Sendable {
 }
 
 extension PhaseRouter {
+    enum SourceInspection: String, Sendable {
+        case rights = "selected_rights_only"
+        case seamless = "selected_s1m_only"
+
+        var tools: [String] { ["host.selection.get", "catalog.source.describe"] }
+    }
+
     /// Rights questions concern an existing source. Keep selection and the
     /// edition report available even when the goal also names GNIS lookouts.
     /// A quoted layer name or URL cannot turn an edit into a rights inquiry.
-    static func catalogRightsInspections(_ request: RoutingRequest) -> [String]? {
+    static func sourceInspection(_ request: RoutingRequest) -> SourceInspection? {
         let text = request.text.lowercased()
             .replacingOccurrences(of: collaborationQuotedArguments, with: " ", options: .regularExpression)
             .replacingOccurrences(of: #"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s]+"#, with: " ", options: .regularExpression)
@@ -414,8 +421,8 @@ extension PhaseRouter {
               !terms.isDisjoint(with: ["rights", "licence", "license", "terms", "credit", "attribution", "permission",
                                       "permissions", "permitted", "allowed", "licensed", "restrictions", "redistribute", "redistribution", "reuse",
                                       "embed", "embedding", "share", "sharing", "publish", "print", "printing", "cache", "caching"])
-        else { return nil }
-        return ["host.selection.get", "catalog.source.describe"]
+        else { return asksForSeamlessEvidence(words) ? .seamless : nil }
+        return .rights
     }
 }
 
@@ -584,6 +591,18 @@ extension PhaseRouter {
 
     static func asksForSurvey(_ words: [String]) -> Bool {
         mentionsSurvey(words) && !asksForLibrary(words) && !asksForTransfer(words)
+    }
+
+    /// Questions about this grid refer to the selected delivery, which
+    /// may have a different extent or generation from today's TNM listing.
+    static func asksForSeamlessEvidence(_ words: [String]) -> Bool {
+        guard let first = words.first, ["where", "which", "what", "inspect", "explain"].contains(first),
+              asksForSurvey(words), nonCatalogWords.subtracting(["layer", "fill"]).isDisjoint(with: words) else { return false }
+        let terms = Set(words)
+        return !terms.isDisjoint(with: ["this", "selected"])
+            && !terms.isDisjoint(with: ["grid", "s1m", "seamless"])
+            && !terms.isDisjoint(with: ["surveyed", "lidar", "measured", "backfill", "blend", "blended",
+                                       "interpolated", "footprints", "quality", "sources"])
     }
 
     static func catalogRequestText(_ request: RoutingRequest) -> String {

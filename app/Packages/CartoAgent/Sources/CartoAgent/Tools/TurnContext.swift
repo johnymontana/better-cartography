@@ -78,13 +78,13 @@ public final class TurnContext: Sendable {
         var typography: MapTypography?
         var hierarchy: VisualHierarchy?
         var labelOverlapRequired = false
-        var catalogRightsIDs: [String]?
+        var sourceInspection: PhaseRouter.SourceInspection?
         var catalogLookouts = false
         var catalogHealth = false
         var catalogCover = false
         var catalogRefresh = false
         var catalogScenes = false
-        var landsatGoal: String?
+        var sceneGoal: (text: String, landsat: Bool?, unsupported: Bool)?
         var catalogTransfer = false
         var catalogACS = false
         var catalogArcGIS = false
@@ -120,7 +120,7 @@ public final class TurnContext: Sendable {
     /// Only host request routing may tighten this latch. Phase-switch text and
     /// discovery never loosen it for an already admitted run.
     func requireProposal(for request: RoutingRequest, ranking: PhaseRanking) {
-        if state.withLock({ $0.catalogPlanRequired || $0.pageWorkflow != nil || $0.catalogRightsIDs != nil || $0.mapCheck != nil }) { return }
+        if state.withLock({ $0.catalogPlanRequired || $0.pageWorkflow != nil || $0.sourceInspection != nil || $0.mapCheck != nil }) { return }
         if ranking.collaborationRoute(for: request) == .proposal {
             state.withLock {
                 $0.proposalRequired = true
@@ -188,8 +188,21 @@ public final class TurnContext: Sendable {
                 $0.catalogRefresh = $0.catalogRefresh || PhaseRouter.asksForSourceRefresh(words)
                 if PhaseRouter.asksForScenes(words) {
                     $0.catalogScenes = true
-                    if words.contains("landsat"), !words.contains("sentinel"), $0.landsatGoal == nil {
-                        $0.landsatGoal = request.text
+                    if $0.sceneGoal == nil {
+                        let landsat = words.contains("landsat")
+                        let compare = landsat && words.contains("sentinel")
+                        // Use the unquoted goal. Keep numeric dates intact, as in catalog_propose.
+                        let tokens = lower.replacingOccurrences(of: "sentinel-", with: "sentinel ")
+                            .replacingOccurrences(of: "landsat-", with: "landsat ")
+                            .split { !$0.isLetter && !$0.isNumber && $0 != "-" && $0 != "/" }
+                        let unsupported = zip(tokens, tokens.dropFirst()).contains { name, number in
+                            switch name {
+                            case "sentinel": return ["1", "1a", "1b", "1c", "1d", "3", "3a", "3b", "4", "5", "5p", "6", "6a", "6b"].contains(number)
+                            case "landsat": return ["1", "2", "3", "4", "5", "6", "7"].contains(number)
+                            default: return false
+                            }
+                        }
+                        $0.sceneGoal = (request.text, compare ? nil : landsat, unsupported)
                     }
                 }
                 $0.catalogACS = $0.catalogACS || PhaseRouter.asksForACS(words)
@@ -220,9 +233,9 @@ public final class TurnContext: Sendable {
     /// The trusted host goal's routes: the catalog route first, then the
     /// map-proposal route, which the catalog latch excludes.
     func requireRoute(forGoal request: RoutingRequest, ranking: PhaseRanking) {
-        if requiresCatalogRights { return }
-        if let ids = PhaseRouter.catalogRightsInspections(request), !requiresCatalogPlan, !requiresProposal {
-            state.withLock { $0.catalogRightsIDs = ids }
+        if sourceInspection != nil { return }
+        if let inspection = PhaseRouter.sourceInspection(request), !requiresCatalogPlan, !requiresProposal {
+            state.withLock { $0.sourceInspection = inspection }
             return
         }
         if let check = MapCheck.route(request.text) {
@@ -310,13 +323,13 @@ public final class TurnContext: Sendable {
 
     var pageWorkflow: PageComposition.Workflow? { state.withLock { $0.pageWorkflow } }
     var requiresPageSetup: Bool { pageWorkflow != nil }
-    var requiresCatalogRights: Bool { state.withLock { $0.catalogRightsIDs != nil } }
+    var sourceInspection: PhaseRouter.SourceInspection? { state.withLock { $0.sourceInspection } }
 
     /// nil selects ordinary routing. An unavailable inspection in a restricted
     /// host scope never expands this route to proposal or action tools.
-    func catalogRightsTools(_ ranking: PhaseRanking) -> [ManifestTool]? {
-        guard let ids = state.withLock({ $0.catalogRightsIDs }) else { return nil }
-        return ids.compactMap { id in
+    func sourceInspectionTools(_ ranking: PhaseRanking) -> [ManifestTool]? {
+        guard let inspection = state.withLock({ $0.sourceInspection }) else { return nil }
+        return inspection.tools.compactMap { id in
             guard let tool = ranking.catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.isImplemented, tool.row.kind == "inspect" else { return nil }
             return tool
@@ -380,14 +393,16 @@ public final class TurnContext: Sendable {
 
     func collaborationRefusal(row: CapabilityRow, argumentsJSON: String,
                               pageEdit: PageComposition.Edit? = nil) -> Outcome? {
-        if let ids = state.withLock({ $0.catalogRightsIDs }), !ids.contains(row.id) || row.kind != "inspect" || !row.isImplemented {
-            return .denied(reasonCode: "catalog.rights_only", scope: row.id,
-                diagnostic: "Inspect the selected layer’s saved source. Only the user can change connections or record licence terms in Catalog.")
-        }
-        if requiresCatalogRights, row.id == "catalog.source.describe",
-           (try? JSONValue.parse(argumentsJSON))?["selected_rights_only"]?.boolValue != true {
-            return .denied(reasonCode: "catalog.selection_required", scope: row.id,
-                diagnostic: "Use the single current layer_id from host.selection.get with selected_rights_only set to true.")
+        if let inspection = state.withLock({ $0.sourceInspection }) {
+            guard inspection.tools.contains(row.id), row.kind == "inspect", row.isImplemented else {
+                return .denied(reasonCode: inspection == .rights ? "catalog.rights_only" : "catalog.footprints_only",
+                    scope: row.id, diagnostic: "Inspect the selected layer’s saved source only. Do not request a new search or Add.")
+            }
+            if row.id == "catalog.source.describe",
+               (try? JSONValue.parse(argumentsJSON))?[inspection.rawValue]?.boolValue != true {
+                return .denied(reasonCode: "catalog.selection_required", scope: row.id,
+                    diagnostic: "Use the single current layer_id from host.selection.get with \(inspection.rawValue) set to true.")
+            }
         }
         if let pageWorkflow, row.kind != "inspect" {
             guard let pageEdit, pageEdit.operation == row.id,
@@ -475,15 +490,22 @@ public final class TurnContext: Sendable {
         }
         // Omitting landsat reads the independent Sentinel cache. Never
         // substitute that evidence for an explicit Landsat request.
-        if row.id == "catalog.scene.get", state.withLock({ $0.landsatGoal != nil }),
-           (try? JSONValue.parse(argumentsJSON))?["landsat"]?.boolValue != true {
-            return .denied(reasonCode: "catalog.landsat_evidence", scope: row.id,
-                diagnostic: "Set landsat to true to inspect the reviewed Landsat scenes, host and payer requirements.")
+        // Only an explicit comparison permits calls for both collections.
+        if ["catalog.scene.get", "catalog.proposal.get"].contains(row.id),
+           state.withLock({ $0.sceneGoal?.unsupported == true }) {
+            return .denied(reasonCode: "catalog.scene_mission", scope: row.id,
+                diagnostic: "This scene review covers Sentinel-2 and Landsat 8 or 9. Review another mission separately.")
         }
-        if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.landsatGoal }),
-           (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal {
-            return .denied(reasonCode: "catalog.landsat_goal", scope: row.id,
-                diagnostic: "Keep the original Landsat request. The user reviews the scene, dates and payer before Add.")
+        if row.id == "catalog.scene.get", let landsat = state.withLock({ $0.sceneGoal?.landsat }),
+           ((try? JSONValue.parse(argumentsJSON))?["landsat"]?.boolValue ?? false) != landsat {
+            return .denied(reasonCode: landsat ? "catalog.landsat_evidence" : "catalog.scene_evidence", scope: row.id,
+                diagnostic: landsat ? "Set landsat to true to inspect Landsat scenes, host and payer requirements."
+                                    : "Omit landsat to inspect the reviewed Sentinel-2 scenes and masks.")
+        }
+        if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.sceneGoal }),
+           (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal.text {
+            return .denied(reasonCode: goal.landsat == true ? "catalog.landsat_goal" : "catalog.scene_goal", scope: row.id,
+                diagnostic: "Keep the original scene request. The user reviews the scene, dates and access before Add.")
         }
         if row.id == "catalog.directory.query", catalogDownloadableLayer {
             guard let query = (try? JSONValue.parse(argumentsJSON))?["query"],
