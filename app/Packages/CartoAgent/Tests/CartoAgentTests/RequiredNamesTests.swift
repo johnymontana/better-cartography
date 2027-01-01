@@ -53,10 +53,12 @@ struct RequiredNamesTests {
                                                   "override": .object(["position": .array([.integer(0), .integer(0)])])]))
         try f.invoke("label.override.set", .object(["layer_id": .string(layer), "feature_id": .integer(1),
                                                   "override": .object(["hidden": .bool(true)])]))
-        try f.invoke("layer.lock.set", .object(["layer_id": .string(layer), "locked": .bool(true)]))
+        // The lock rows are protection rows. The engine stages them for approval
+        // for every capability client, so lock as the person's own controls do.
+        _ = try f.engine.setLayerLocked(id: layer, locked: true)
         let page = try f.page()
         let frame = try f.frame(page)
-        try f.invoke("art.lock.set", .object(["art_id": .string(frame), "locked": .bool(true)]))
+        _ = try f.engine.artSetLocked(artId: frame, locked: true)
         let before = try f.engine.projectJson()
         let report = try await f.run("Check required names: Lake", skill: skill)
         for fact in ["Which feature?", "placed, pinned", "hidden", "id:\(layer):1:0:0"] {

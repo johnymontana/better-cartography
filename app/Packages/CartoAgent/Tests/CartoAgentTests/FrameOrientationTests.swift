@@ -77,7 +77,9 @@ struct FrameOrientationTests {
         #expect(angular.stage == .failed && angular.message.contains("projected"))
         #expect(f.engine.revision() == revision)
         let stale = try await f.run("Add a graticule", skill: skill, replies: ["Add grid"]) {
-            try f.invoke("art.lock.set", .object(["art_id": .string(frame), "locked": .bool(true)]))
+            // art.lock.set is a protection row. The engine stages it for approval
+            // for every capability client, so lock as the person's own control does.
+            _ = try f.engine.artSetLocked(artId: frame, locked: true)
         }
         #expect(stale.stage == .failed && stale.message.contains("changed"))
         let locked = try await f.run("Add a graticule", skill: skill)

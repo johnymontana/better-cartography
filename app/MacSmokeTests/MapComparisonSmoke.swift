@@ -49,9 +49,12 @@ extension Journey {
             _ = try engine.artAddText(pageId: pageID,
                 specJson: #"{"at_pt":[\#(x + 123),169],"content":"002 · 10%","font":{"family":"Helvetica","size_pt":11}}"#)
         }
-        document.consumeNativeHistory()
+        // Adopting the setup registers Undo. Close that group before the
+        // assistant's approved change needs the history admission.
+        try nativeEdit(document) { document.consumeNativeHistory() }
         document.state.refresh(from: engine)
         let original = try engine.projectJson(), revision = engine.revision()
+        let earlierStyle = try engine.getStyle(layerId: earlier), laterStyle = try engine.getStyle(layerId: later)
         var evidenceLine = ""
         let task = "sk1463a-periods"
         let rows = try await colorConversation(task, document: document, aliases: [:],
@@ -67,9 +70,14 @@ extension Journey {
         XCTAssertEqual(keys.map { $0.classes.map(\.count) }, [[2, 1, 1], [2, 1, 1], [1, 2, 1]])
         XCTAssertTrue(keys.allSatisfy { $0.missing.count == 1 && $0.invalid.count == 1 })
         try await pageProof(document, pageID: pageID, name: "comparison-current")
+        // The assistant is an engine agent run. Its classification change
+        // waits for the exact approval card after the reader's choice.
         _ = try await colorConversation(task, document: document, aliases: [:],
-                                        replies: ["Sources verified", "Apply to later year"])
+                                        replies: ["Sources verified", "Apply to later year"],
+                                        allowing: "style.thematic.apply")
         XCTAssertEqual(engine.revision(), revision + 1)
+        XCTAssertNotEqual(try engine.getStyle(layerId: later), laterStyle)
+        XCTAssertEqual(try engine.getStyle(layerId: earlier), earlierStyle)
         let after = try await colorConversation(task, document: document, aliases: [:], replies: ["Sources verified"])
         let fixed = after.compactMap(\.thematicKey)
         XCTAssertEqual(fixed.map { $0.classes.map(\.count) }, [[2, 1, 1], [1, 2, 1], [1, 2, 1]])
