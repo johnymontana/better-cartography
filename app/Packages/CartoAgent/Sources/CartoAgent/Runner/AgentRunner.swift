@@ -89,6 +89,7 @@ public actor AgentRunner {
         var mapReview: MapCheck.Review?
         var pageReview: PageComposition.Review?
         var pageDelivery: PageExport.Delivery?
+        var mapApproval: MapCheck.Approval?
         var userEventID: Int64?
         var awaitingJobs = false
         var finishing = false
@@ -648,6 +649,14 @@ public actor AgentRunner {
         default: try monitor.resolveStoredApproval(engineID: approvalID, resolution: .expired, reason: "The approved call could not execute at its staged context.")
         }
         current.bridge.turn.observe(outcome)
+        if let request = current.mapApproval {
+            if let summary = request.applied(pending, runID: current.id, outcome: outcome) {
+                await finish(stage: .completed, message: summary)
+            } else {
+                await finish(stage: .failed, message: "\(pending.operationID) returned \(outcome.tag). Check History before trying again.")
+            }
+            return
+        }
         if let delivery = current.pageDelivery {
             monitor.beginCompute()
             let status = await delivery.verify(pending: pending, outcome: outcome, monitor: monitor, bridge: current.bridge)
@@ -1186,6 +1195,16 @@ public actor AgentRunner {
             context = current
             setStage(.waitingForInput, runID: id)
             send(.question(next.question), runID: id)
+        case .approval(let request):
+            guard let pending = snapshot.pending, request.matches(pending, runID: id),
+                  case .needsApproval = pending.outcome else {
+                await finish(stage: .failed, message: "No matching approval was staged. Check History before trying again.")
+                return
+            }
+            current.mapApproval = request
+            context = current
+            setStage(.waitingForApproval, runID: id)
+            send(.approval(pending), runID: id)
         }
     }
 

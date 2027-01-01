@@ -44,6 +44,28 @@ enum MapCheck: String, Sendable {
         case done(String)
         case blocked(String)
         case ask(Review)
+        case approval(Approval)
+    }
+
+    /// An assistant run's classification change stops at the engine's own
+    /// approval even after the host's question. The exact reviewed request
+    /// waits for the ordinary Allow or Deny. Nothing is granted for the person.
+    struct Approval: Sendable {
+        let action: Action
+        let summary: @Sendable (UInt64) -> String
+
+        func matches(_ call: AgentToolCompletion, runID: UUID) -> Bool {
+            call.key.runID == runID && call.operationID == action.id && call.expectedRevision == action.revision
+                && call.arguments.jsonText == action.arguments.jsonText
+        }
+
+        /// The verified report for the approved call, or nil when it did not
+        /// make exactly the reviewed change.
+        func applied(_ call: AgentToolCompletion, runID: UUID, outcome: Outcome) -> String? {
+            guard matches(call, runID: runID), case .success(let revision, .bool(true), _) = outcome,
+                  revision == action.revision + 1 else { return nil }
+            return summary(revision)
+        }
     }
 
     struct Block: Error {
@@ -105,6 +127,19 @@ enum MapCheck: String, Sendable {
         }
 
         mutating func edit(_ id: String, _ args: JSONValue) throws -> JSONValue {
+            guard case .applied(let value) = try submit(id, args) else {
+                throw Block("\(id) returned needs_approval. Check History before trying again.")
+            }
+            return value
+        }
+
+        enum Submission {
+            case applied(JSONValue)
+            case approval(Action)
+        }
+
+        /// `edit` for a change the engine may hold for the person's approval.
+        mutating func submit(_ id: String, _ args: JSONValue) throws -> Submission {
             guard let tool = bridge.catalog.tool(named: CapabilityManifest.toolName(for: id)),
                   tool.row.kind == "action", tool.row.isImplemented, revision == monitor.currentRevision(),
                   monitor.reserveWorkflowCall() else { throw Block("The reviewed change is no longer available.") }
@@ -112,11 +147,12 @@ enum MapCheck: String, Sendable {
             let result = bridge.turn.withReviewedAction(action) {
                 tool.run(argumentsJSON: args.jsonText, expectedRevision: revision)
             }
+            if case .needsApproval = result.outcome { return .approval(action) }
             guard case .success(let current, let value, _) = result.outcome, current == revision + 1 else {
                 throw Block("\(id) returned \(result.outcome.tag). Check History before trying again.")
             }
             revision = current
-            return value
+            return .applied(value)
         }
     }
 
