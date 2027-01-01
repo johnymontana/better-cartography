@@ -398,8 +398,14 @@ pub(crate) fn run(action: SceneAction, events: bool) -> Result<()> {
                 PreviewPose::Overhead
             };
             let frame = session.preview_terrain_scene(&scene_id, pose, expected_revision)?;
+            let focus = frame
+                .image
+                .focus_spacing_m
+                .map_or_else(String::new, |spacing| {
+                    format!(" · {spacing} m in the detailed area")
+                });
             eprintln!(
-                "Draft preview · {} · {} triangles · {} m spacing · {} µs render · {} bytes for frame and solve, excluding presentation",
+                "Draft preview · {} · {} triangles · {} m spacing{focus} · {} µs render · {} bytes for frame and solve, excluding presentation",
                 frame.image.backend(),
                 frame.image.triangles(),
                 frame.image.spacing_m,
@@ -417,7 +423,8 @@ pub(crate) fn run(action: SceneAction, events: bool) -> Result<()> {
                 println!(
                     "{}",
                     serde_json::json!({"camera":frame.camera,"hit":hit,
-                    "spacing_m":frame.image.spacing_m,"render_micros":frame.image.render_micros,
+                    "spacing_m":frame.image.spacing_m,"focus_spacing_m":frame.image.focus_spacing_m,
+                    "render_micros":frame.image.render_micros,
                     "reserved_bytes":frame.image.reserved_bytes})
                 );
                 return Ok(());

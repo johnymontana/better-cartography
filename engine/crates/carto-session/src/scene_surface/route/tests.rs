@@ -7,6 +7,8 @@ fn control() -> TerrainReadControl {
 
 fn ground() -> SceneSurface {
     SceneSurface {
+        incarnation_id: uuid::Uuid::nil(),
+        data: None,
         scene_id: String::new(),
         revision: 1,
         generation: String::new(),

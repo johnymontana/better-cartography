@@ -214,6 +214,107 @@ fn cancellation_replacement_and_stale_revision_never_publish_a_surface() {
 }
 
 #[test]
+fn settled_preview_matches_independent_reads_and_preserves_the_outer_mosaic() {
+    use carto_render::scene_mesh::SceneCamera;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("plateau.tif");
+    let size = (321, 65);
+    let mut ds = DriverManager::get_driver_by_name("GTiff")
+        .unwrap()
+        .create_with_band_type::<f32, _>(&path, size.0, size.1, 1)
+        .unwrap();
+    ds.set_spatial_ref(&SpatialRef::from_epsg(2056).unwrap())
+        .unwrap();
+    ds.set_geo_transform(&[2_600_000., 10., 0., 1_200_000., 0., -10.])
+        .unwrap();
+    ds.rasterband(1)
+        .unwrap()
+        .write(
+            (0, 0),
+            size,
+            &mut Buffer::new(size, vec![120_f32; size.0 * size.1]),
+        )
+        .unwrap();
+    ds.close().unwrap();
+    let mut s = Session::new("Plateau");
+    let source = s
+        .snapshot_terrain_import(import_spec(&path), read_control())
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let layer = s.commit_terrain_import(source, "Terrain").unwrap();
+    let id = add(&mut s, &layer.id);
+    let rev = s.revision();
+    let camera = SceneCamera {
+        target_e_m: 2_601_605.,
+        target_n_m: 1_199_675.,
+        target_h_m: 120.,
+        heading_deg: 0.,
+        depression_deg: 30.,
+        width_m: 3000.,
+        pivot_m: 0.,
+        exaggeration: 1.,
+    };
+    let pose = PreviewPose::Custom(camera);
+    let overview = s.inspect_scene_surface(&id, None, rev).unwrap();
+    let window = overview.refinement_window(pose).unwrap();
+    let mut detail = s.inspect_scene_surface(&id, Some(window), rev).unwrap();
+    let stop = read_control();
+    stop.cancel();
+    assert!(overview.preview_refined(&detail, pose, &stop).is_err());
+    let frame = overview
+        .preview_refined(&detail, pose, &read_control())
+        .unwrap();
+    assert_eq!(frame.image.spacing_m, 20.);
+    assert_eq!(frame.image.focus_spacing_m, Some(10.));
+    assert!(frame.image.pick(24, 320).unwrap().east_m < detail.easting_m);
+    let exclusive = s.preview_terrain_scene(&id, pose, rev).unwrap();
+    assert_eq!(exclusive.image.focus_spacing_m, Some(10.));
+    assert_eq!(exclusive.image.rgba(), frame.image.rgba());
+    assert_eq!(exclusive.image.pick(480, 320), frame.image.pick(480, 320));
+    let mut with_features = overview.clone();
+    with_features
+        .features
+        .push(carto_core::scene_mesh::features::FeatureOverlay {
+            feature_id: uuid::Uuid::new_v4(),
+            path: carto_core::feature_override::SourcePath::LineString(vec![
+                [2_601_555., 1_199_675.],
+                [2_601_655., 1_199_675.],
+            ]),
+            height: carto_core::scene_feature::SceneHeight::Ground,
+            color: carto_core::Color::BLACK,
+            dash_pt: None,
+        });
+    // An overlay must use the same triangles as depth and picking. Keep
+    // the overview for oblique views, but still allow full native windows.
+    assert_eq!(with_features.refinement_window(pose), None);
+    assert!(with_features.checked_refinement(&detail, pose).is_err());
+    let overhead = PreviewPose::Custom(SceneCamera {
+        depression_deg: 90.,
+        width_m: 240.,
+        ..camera
+    });
+    let whole = with_features.refinement_window(overhead).unwrap();
+    let mut fine = s.inspect_scene_surface(&id, Some(whole), rev).unwrap();
+    assert!(with_features.checked_refinement(&fine, overhead).is_err());
+    fine.features.clone_from(&with_features.features);
+    assert!(matches!(
+        with_features.checked_refinement(&fine, overhead),
+        Ok(refinement::Refinement::Whole(_))
+    ));
+    let moved = PreviewPose::Custom(SceneCamera {
+        target_e_m: 2_600_505.,
+        ..camera
+    });
+    assert!(overview.checked_refinement(&detail, moved).is_err());
+    detail.revision += 1;
+    assert!(overview.checked_refinement(&detail, pose).is_err());
+    detail.revision = rev;
+    detail.incarnation_id = uuid::Uuid::new_v4();
+    assert!(overview.checked_refinement(&detail, pose).is_err());
+}
+
+#[test]
 fn unverified_datum_can_be_inspected_in_isolation_but_never_combined() {
     let (_dir, mut s, layer) = terrain_session();
     add(&mut s, &layer);

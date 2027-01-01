@@ -43,7 +43,10 @@ struct ScenePreviewMetrics: Sendable {
         renderMicros = info.renderMicros
         reservedBytes = info.reservedBytes
         let ms = (Double(info.renderMicros) / 1000).formatted(.number.precision(.fractionLength(1)))
-        details = "\(info.triangles.formatted()) triangles · \(info.spacingM.formatted()) m · \(ms) ms render · \(info.reservedBytes / 1_048_576) MiB frame and solve budget"
+        let spacing = info.focusSpacingM.map {
+            "\($0.formatted()) m focus · \(info.spacingM.formatted()) m overview"
+        } ?? "\(info.spacingM.formatted()) m"
+        details = "\(info.triangles.formatted()) triangles · \(spacing) · \(ms) ms render · \(info.reservedBytes / 1_048_576) MiB frame and solve budget"
     }
 }
 
@@ -69,11 +72,28 @@ final class StudioPreviewModel {
     private var active: TerrainOperationControl?
     private var dragSurface: SceneSurfaceRead?
     private var detail: (source: SceneSurfaceRead, window: SceneReadWindow, grid: SceneSurfaceRead)?
-    typealias ProjectView = @Sendable (SceneSurfaceRead, SavedViewPose, TerrainOperationControl) throws -> ScenePreviewRead
-    private let projectView: ProjectView
 
-    init(projectView: @escaping ProjectView = { try $0.projectSceneView(pose: $1, control: $2) }) {
-        self.projectView = projectView
+    typealias Projection = @MainActor (
+        SceneSurfaceRead, SavedViewPose?, SceneSurfaceRead?, TerrainOperationControl
+    ) async throws -> (ScenePreviewRead, ScenePreviewImage)
+
+    static func project(_ overview: SceneSurfaceRead, _ pose: SavedViewPose?,
+                        _ patch: SceneSurfaceRead?, _ control: TerrainOperationControl)
+        async throws -> (ScenePreviewRead, ScenePreviewImage) {
+        try await Task.detached(priority: .userInitiated) {
+            let frame: ScenePreviewRead
+            if let pose {
+                frame = try overview.projectSceneView(pose: pose, detail: patch, control: control)
+            } else {
+                frame = try overview.preview(tilted: true, control: control)
+            }
+            return (frame, frame.image())
+        }.value
+    }
+
+    private let projection: Projection
+    init(project: @escaping Projection = StudioPreviewModel.project) {
+        self.projection = project
     }
 
     func stop(byUser: Bool = false) {
@@ -101,7 +121,8 @@ final class StudioPreviewModel {
     func render(_ surface: SceneSurfaceRead, document: MapDocument,
                 revision: UInt64, camera: SceneCamera? = nil,
                 crop: TerrainSceneExtent? = nil, showColors: Bool = true,
-                debounce: Bool = false) -> Task<Void, Never>? {
+                debounce: Bool = false,
+                project: Projection? = nil) -> Task<Void, Never>? {
         // During a continuous drag let one overview finish while replacing
         // the pending pose. A settled pose or different read supersedes both.
         if !debounce || dragSurface !== surface {
@@ -134,42 +155,38 @@ final class StudioPreviewModel {
                         && owner.incarnationId() == engine.documentLifecycleControl().incarnationId()
                         && engine.revision() == revision
                 }
-                guard current() else { return }
+                guard current(), surface.matchesDocument(owner: owner, revision: revision) else { return }
                 do {
-                    var selected = surface
-                    if !debounce, let pose, let window = surface.refinementWindow(pose: pose) {
+                    let window = debounce ? nil : pose.flatMap { surface.refinementWindow(pose: $0) }
+                    let patch: SceneSurfaceRead?
+                    if let window {
                         if let detail = self.detail, detail.source === surface, detail.window == window {
-                            selected = detail.grid
+                            patch = detail.grid
                         } else {
                             self.detail = nil
-                            selected = try await Task.detached(priority: .userInitiated) {
+                            patch = try await Task.detached(priority: .userInitiated) {
                                 try engine.readSceneSurface(sceneId: surface.sceneId(), window: window,
                                                             expectedRevision: revision, control: stop)
                             }.value
                             guard current() else { return }
-                            self.detail = (surface, window, selected)
                         }
+                    } else {
+                        patch = nil
                     }
-                    // Copy across UniFFI and prepare the image off the main actor.
-                    // Skip the copy if Stop arrived during the native render.
-                    let project = self.projectView
-                    let (result, camera, image, metrics) = try await Task.detached(priority: .userInitiated) { [selected] in
-                        let value: ScenePreviewRead
-                        if let pose {
-                            value = try project(selected, pose, stop)
-                        } else {
-                            value = try selected.preview(tilted: true, control: stop)
-                        }
+                    let (result, info) = try await (project ?? self.projection)(surface, pose, patch, stop)
+                    guard current() else { return }
+                    // Copy the image only after native completion and off the main actor.
+                    let (camera, image, metrics) = try await Task.detached(priority: .userInitiated) {
                         guard !stop.isCancelled() else { throw CancellationError() }
-                        let info = value.image()
-                        let image = sceneImage(value.rgba(), width: info.width, height: info.height)
-                        return (value, value.camera(), image, ScenePreviewMetrics(info))
+                        let image = sceneImage(result.rgba(), width: info.width, height: info.height)
+                        return (result.camera(), image, ScenePreviewMetrics(info))
                     }.value
                     guard current() else { return }
                     guard let image else {
                         self.notice = "Couldn’t display the scene. Retry the preview."
                         return
                     }
+                    if let window, let patch { self.detail = (surface, window, patch) }
                     self.image = image
                     self.frame = result
                     self.camera = camera
@@ -227,7 +244,7 @@ struct StudioScenePreview: View {
                             preview.stop(byUser: true)
                         }
                     } else {
-                        let needsRetry = preview.stopped || preview.notice != nil || preview.metrics?.warning != nil || surface.error != nil
+                        let needsRetry = preview.image == nil || preview.stopped || preview.notice != nil || preview.metrics?.warning != nil || surface.error != nil
                         Button(needsRetry ? "Retry" : "Refresh", systemImage: "arrow.clockwise") { refresh() }
                     }
                 }

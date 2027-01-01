@@ -44,40 +44,51 @@ impl SurfaceGrid<'_> {
             }
         }
         let mut rgba = self.rgba.to_vec();
-        let scale = self.step_m.max(1.);
-        for (i, (pixel, [east, north, count])) in rgba.chunks_exact_mut(4).zip(normals).enumerate()
-        {
-            if i.is_multiple_of(4096) && cancelled() {
-                return Err("Scene shading cancelled.".into());
-            }
-            if count == 0. {
-                continue;
-            }
-            let (e, n, up) = (east / scale, north / scale, count * (self.step_m / scale));
-            let length = e.hypot(n).hypot(up);
-            if length == 0. {
-                continue;
-            }
-            // Sun azimuth 315°, altitude 30°, with a small ambient term.
-            // Normalize a horizontal face to its exact unlit color.
-            let lambert = ((n - e) * 0.375_f64.sqrt() + 0.5 * up) / length;
-            let factor = (0.10 + lambert.max(0.)) / 0.60;
-            for channel in &mut pixel[..3] {
-                let c = f64::from(*channel) / 255.;
-                let linear = if c <= 0.04045 {
-                    c / 12.92
-                } else {
-                    ((c + 0.055) / 1.055).powf(2.4)
-                };
-                let v = linear * factor;
-                let srgb = if v <= 0.0031308 {
-                    12.92 * v
-                } else {
-                    1.055 * v.powf(1. / 2.4) - 0.055
-                };
-                *channel = (srgb * 255.).round() as u8;
-            }
-        }
+        illuminate(&mut rgba, normals, self.step_m, &cancelled)?;
         Ok(Cow::Owned(rgba))
     }
+}
+
+/// Shared by the uniform grid and the mixed native patch. Poll for Stop:
+/// a large proof plate shades far more samples than a preview.
+pub(super) fn illuminate(
+    rgba: &mut [u8],
+    normals: Vec<[f64; 3]>,
+    step_m: f64,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    let scale = step_m.max(1.);
+    for (i, (pixel, [east, north, count])) in rgba.chunks_exact_mut(4).zip(normals).enumerate() {
+        if i.is_multiple_of(4096) && cancelled() {
+            return Err("Scene shading cancelled.".into());
+        }
+        if count == 0. {
+            continue;
+        }
+        let (e, n, up) = (east / scale, north / scale, count * (step_m / scale));
+        let length = e.hypot(n).hypot(up);
+        if length == 0. {
+            continue;
+        }
+        // Sun azimuth 315°, altitude 30°, with a small ambient term.
+        // Normalize a horizontal face to its exact unlit color.
+        let lambert = ((n - e) * 0.375_f64.sqrt() + 0.5 * up) / length;
+        let factor = (0.10 + lambert.max(0.)) / 0.60;
+        for channel in &mut pixel[..3] {
+            let c = f64::from(*channel) / 255.;
+            let linear = if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            };
+            let v = linear * factor;
+            let srgb = if v <= 0.0031308 {
+                12.92 * v
+            } else {
+                1.055 * v.powf(1. / 2.4) - 0.055
+            };
+            *channel = (srgb * 255.).round() as u8;
+        }
+    }
+    Ok(())
 }

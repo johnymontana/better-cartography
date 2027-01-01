@@ -6,11 +6,11 @@ mod admission;
 mod compute;
 use crate::RenderError;
 use carto_core::scene_mesh::features::FeatureOverlay;
-pub use carto_core::scene_mesh::{SceneCamera, SceneHit, SurfaceGrid};
+pub use carto_core::scene_mesh::{FocusPatch, SceneCamera, SceneHit, SurfaceGrid};
 use carto_core::{
     Bbox,
     display_list::{DisplayList, ImageItem, ImagePixels, Item},
-    scene_mesh::{ResolvedSurface, resolve_surface},
+    scene_mesh::{ResolvedSurface, resolve_refined_surface, resolve_surface},
     terrain::TerrainQuality,
 };
 use std::sync::Arc;
@@ -28,6 +28,9 @@ pub struct ScenePreview {
     /// Mesh solve through the final image, including any offscreen readback.
     pub render_micros: u64,
     pub spacing_m: f64,
+    /// Native spacing in a local focus patch. The rest of the view keeps
+    /// the coarser spacing above, including possible foreground occluders.
+    pub focus_spacing_m: Option<f64>,
 }
 
 impl ScenePreview {
@@ -50,7 +53,9 @@ impl ScenePreview {
         self.warning.as_deref()
     }
     pub fn backend(&self) -> &'static str {
-        if self.warning.is_some() {
+        if self.focus_spacing_m.is_some() {
+            "CPU reference · mixed resolution"
+        } else if self.warning.is_some() {
             "CPU reference"
         } else {
             "Metal compute"
@@ -169,20 +174,15 @@ fn reserve(bytes: u64) -> Result<carto_terrain::TerrainMemoryReservation, Render
         .map_err(|e| RenderError::Build(e.to_string()))
 }
 
-fn render_with(
-    grid: SurfaceGrid<'_>,
-    camera: SceneCamera,
-    [width, height]: [u32; 2],
-    features: &[FeatureOverlay],
-    crop: Option<Bbox>,
-    cancelled: impl Fn() -> bool,
-    solve: impl FnOnce(SurfaceGrid<'_>, &dyn Fn() -> bool) -> Result<ResolvedSurface, RenderError>,
-) -> Result<ScenePreview, RenderError> {
-    if cancelled() {
-        return Err(RenderError::Build("Scene preview cancelled.".into()));
-    }
-    let start = std::time::Instant::now();
-    let _worker = admission::CPU.try_take(1).ok_or_else(|| {
+struct PreviewBudget {
+    _worker: admission::Permit<'static>,
+    _working: carto_terrain::TerrainMemoryReservation,
+    owner: Arc<dyn Send + Sync>,
+    bytes: u64,
+}
+
+fn admit(grid: SurfaceGrid<'_>, width: u32, height: u32) -> Result<PreviewBudget, RenderError> {
+    let worker = admission::CPU.try_take(1).ok_or_else(|| {
         RenderError::Build("Two terrain previews already running. Retry when one completes.".into())
     })?;
     let bytes = grid
@@ -196,8 +196,92 @@ fn render_with(
     // as the GPU hit/colour buffers (12) and texture/readback (8) which
     // must never stay pinned by a previously displayed frame.
     let transient = u64::from(width * height) * 24;
-    let owner = Arc::new((reserve(bytes - transient)?, retained));
-    let _working = reserve(transient)?;
+    Ok(PreviewBudget {
+        _worker: worker,
+        _working: reserve(transient)?,
+        owner: Arc::new((reserve(bytes - transient)?, retained)),
+        bytes,
+    })
+}
+
+fn check_stop(cancelled: &dyn Fn() -> bool) -> Result<(), RenderError> {
+    if cancelled() {
+        return Err(RenderError::Build("Scene preview cancelled.".into()));
+    }
+    Ok(())
+}
+
+/// The compute kernel indexes one regular lattice. Resolve the stitched
+/// topology on CPU with its own frame-wide depth and colour solution. Both
+/// levels already carry the same saved-view crop. Point and route overlays
+/// require uniform terrain interpolation and use render_preview_features.
+pub fn render_refined_preview(
+    overview: SurfaceGrid<'_>,
+    patch: FocusPatch<'_>,
+    camera: SceneCamera,
+    width: u32,
+    height: u32,
+    cancelled: impl Fn() -> bool,
+) -> Result<ScenePreview, RenderError> {
+    check_stop(&cancelled)?;
+    let start = std::time::Instant::now();
+    let budget = admit(overview, width, height)?;
+    let extra = patch
+        .scratch_bytes(overview)
+        .map_err(RenderError::Geometry)?;
+    let mut solution = {
+        let _scratch = reserve(extra)?;
+        resolve_refined_surface(overview, patch, camera, width, height, &cancelled)
+            .map_err(RenderError::Geometry)?
+    };
+    let reference = ImagePixels::with_terrain_owner(
+        std::mem::take(&mut solution.rgba),
+        budget.owner.clone(),
+        TerrainQuality::Preview,
+    );
+    check_stop(&cancelled)?;
+    let list = display_list(width, height, reference.clone());
+    let result = present_preview(list, width, height, &reference, |list, w, h| {
+        let _slot = admission::GPU
+            .try_take(1)
+            .ok_or_else(|| RenderError::Gpu("Metal preview queue is busy".into()))?;
+        present(list, w, h)
+    });
+    check_stop(&cancelled)?;
+    // A failed presentation can still show the exact CPU solution. Never
+    // substitute a fresh uniform render that omits the patch or overview.
+    let (pixels, warning) = match result {
+        Ok(pixels) => (pixels, None),
+        Err(error) => (
+            reference,
+            Some(format!("{error}. Showing the CPU reference.")),
+        ),
+    };
+    Ok(ScenePreview {
+        solution,
+        pixels,
+        warning,
+        reserved_bytes: budget.bytes + extra,
+        render_micros: start.elapsed().as_micros() as u64,
+        spacing_m: overview.step_m,
+        focus_spacing_m: Some(patch.grid.step_m),
+    })
+}
+
+fn render_with(
+    grid: SurfaceGrid<'_>,
+    camera: SceneCamera,
+    [width, height]: [u32; 2],
+    features: &[FeatureOverlay],
+    crop: Option<Bbox>,
+    cancelled: impl Fn() -> bool,
+    solve: impl FnOnce(SurfaceGrid<'_>, &dyn Fn() -> bool) -> Result<ResolvedSurface, RenderError>,
+) -> Result<ScenePreview, RenderError> {
+    let check = || check_stop(&cancelled);
+    check()?;
+    let start = std::time::Instant::now();
+    let budget = admit(grid, width, height)?;
+    let bytes = budget.bytes;
     camera.validate().map_err(RenderError::Geometry)?;
     let draped;
     let grid = if features.is_empty() {
@@ -216,13 +300,6 @@ fn render_with(
     // The compact face lists and their upload occupy at most 13 MiB.
     // Allow for offsets, allocation rounding and per-vertex data as well.
     let scratch = (16 << 20) + u64::from(grid.width * grid.height) * 128;
-    let check = || {
-        if cancelled() {
-            Err(RenderError::Build("Scene preview cancelled.".into()))
-        } else {
-            Ok(())
-        }
-    };
     let finish = |mut solution: ResolvedSurface| {
         check()?;
         solution
@@ -230,7 +307,7 @@ fn render_with(
             .map_err(RenderError::Geometry)?;
         let pixels = ImagePixels::with_terrain_owner(
             std::mem::take(&mut solution.rgba),
-            owner.clone(),
+            budget.owner.clone(),
             TerrainQuality::Preview,
         );
         check()?;
@@ -276,6 +353,7 @@ fn render_with(
         reserved_bytes,
         render_micros: start.elapsed().as_micros() as u64,
         spacing_m: grid.step_m,
+        focus_spacing_m: None,
     })
 }
 
@@ -314,7 +392,7 @@ mod tests {
     use super::*;
     use crate::metal::offscreen::Offscreen;
 
-    // These two tests exercise the public, nonblocking one-slot queue.
+    // These tests exercise the public, nonblocking one-slot queue.
     // A competing test would exercise the busy fallback instead of the
     // chosen device failure or numerical edge case.
     static PREVIEW_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -384,6 +462,59 @@ mod tests {
                 .to_string()
                 .contains("changed the resolved pixels")
         );
+    }
+
+    #[test]
+    fn mixed_preview_retains_the_same_depth_and_charges_for_both_grids() {
+        let _guard = PREVIEW_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let grid = SurfaceGrid {
+            width: 5,
+            height: 5,
+            west_m: 0.,
+            north_m: 8.,
+            step_m: 2.,
+            elevations_m: &[Some(1.); 25],
+            rgba: &[255; 100],
+            baked: true,
+        };
+        let patch = FocusPatch {
+            start: [0, 0],
+            stride: 2,
+            grid: SurfaceGrid {
+                width: 7,
+                height: 7,
+                step_m: 1.,
+                elevations_m: &[Some(1.); 49],
+                rgba: &[255; 196],
+                ..grid
+            },
+        };
+        let camera = grid.fit_camera(63, 49, 25.).unwrap();
+        let expected = resolve_refined_surface(grid, patch, camera, 63, 49, || false).unwrap();
+        // A direct IR frame does not need a device stream. Non-binary alpha
+        // still requests one and falls back to the same mixed CPU solution.
+        let _busy = admission::GPU.try_take(1).unwrap();
+        let frame = render_refined_preview(grid, patch, camera, 63, 49, || false).unwrap();
+        assert_eq!(frame.rgba(), expected.rgba);
+        assert!(frame.pick(31, 24).is_some());
+        assert_eq!(frame.pick(31, 24), expected.pick(31, 24));
+        assert_eq!(frame.focus_spacing_m, Some(1.));
+        assert_eq!(frame.spacing_m, 2.);
+        assert_eq!(
+            frame.reserved_bytes,
+            grid.preview_bytes(63, 49).unwrap() + patch.scratch_bytes(grid).unwrap()
+        );
+        assert_eq!(frame.backend(), "CPU reference · mixed resolution");
+        assert_eq!(frame.warning(), None);
+        let mut translucent = patch;
+        translucent.grid.rgba = &[127; 196];
+        let expected =
+            resolve_refined_surface(grid, translucent, camera, 63, 49, || false).unwrap();
+        let fallback = render_refined_preview(grid, translucent, camera, 63, 49, || false).unwrap();
+        assert!(fallback.warning().unwrap().contains("queue is busy"));
+        assert_eq!(fallback.backend(), "CPU reference · mixed resolution");
+        assert_eq!(fallback.rgba(), expected.rgba);
+        assert_eq!(fallback.pick(31, 24), expected.pick(31, 24));
     }
 
     #[test]
