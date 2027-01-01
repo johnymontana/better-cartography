@@ -942,10 +942,12 @@ pub(super) const ROWS: &[Capability] = &[
         bindings: Bindings {
             session: &[
                 "Session.catalog_library_edit",
+                "Session.catalog_register_selection",
                 "Session.catalog_folder_bookmark",
             ],
             ffi: &[
                 "Engine.catalog_library_edit",
+                "Engine.catalog_accept_inspection",
                 "Engine.catalog_folder_bookmark",
                 "PreparedPackageContents.catalog_folder_bookmarks",
             ],

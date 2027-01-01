@@ -4,7 +4,7 @@ import SwiftUI
 
 extension CatalogAcquisitionPlan {
     var transferSource: NetworkJobPresentation.Source {
-        .network
+        usesBundledSolent ? .bundled : .network
     }
 }
 

@@ -60,8 +60,12 @@ extension StudioSmokeTests {
         show(CatalogConnectSheet(providerProfile: "fixture", destinationHost: plan.destination.destinationHost,
                                  datasetTitle: plan.title, engine: engine, connections: CatalogConnections(store: EmptyStudioStore())) { XCTFail("Unexpected connection") })
         try await capture("connect")
-        show(CatalogServiceSheet(client: engine, document: doc) { _ in XCTFail("Unexpected service") })
+        let review = CatalogSourceReview()
+        show(CatalogServiceSheet(document: doc, local: .constant(nil), review: review) { _, _ in XCTFail("Unexpected service") })
         try await capture("service")
+        XCTAssertNil(review.control)
+        XCTAssertNil(review.report)
+        XCTAssertTrue(review.url.isEmpty)
         show(CatalogServiceLicenceSheet(datasetTitle: "Fixture relief", destinationHost: "example.org",
                                        releaseId: plan.release.id, advertised: "Example terms for this test", offersStorage: true) { _, _, _, _, _ in
             XCTFail("Unexpected licence")
