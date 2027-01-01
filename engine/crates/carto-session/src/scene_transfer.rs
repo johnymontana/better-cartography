@@ -81,7 +81,7 @@ fn public_credit(s: &str) -> bool {
         && s.chars()
             .all(|c| c.is_alphanumeric() || " .,+&'()©–—-".contains(c))
         && !s.contains("..")
-        && !s.split_whitespace().any(|word| {
+        && !s.split(|c: char| !c.is_alphanumeric()).any(|word| {
             let lower = word.to_ascii_lowercase();
             [
                 "token",
@@ -94,10 +94,24 @@ fn public_credit(s: &str) -> bool {
                 "bearer",
             ]
             .contains(&lower.as_str())
-                || word.split_once('.').is_some_and(|(_, tail)| {
-                    tail.len() > 1 && tail.chars().all(|c| c.is_ascii_alphabetic())
-                })
         })
+        && s.split(|c: char| !c.is_alphanumeric() && c != '.')
+            .all(public_credit_word)
+}
+
+// Keep initials and decimal versions. A filename or host can have several
+// dots, and trailing punctuation must not hide its extension.
+fn public_credit_word(word: &str) -> bool {
+    let word = word.trim_end_matches('.');
+    if !word.contains('.') {
+        return true;
+    }
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let version = word.strip_prefix(['v', 'V']).unwrap_or(word);
+    (version.split('.').count() <= 3 && version.split('.').all(digits))
+        || word
+            .split('.')
+            .all(|part| part.len() == 1 && part.as_bytes()[0].is_ascii_uppercase())
 }
 
 fn decision(permission: &carto_catalog::EditionRights) -> bool {
@@ -565,6 +579,30 @@ fn repack(s: &SceneSurface, b: carto_core::Bbox) -> Result<SceneSurface, Session
 mod tests {
     use super::*;
     use crate::terrain::test_support::terrain_session;
+
+    #[test]
+    fn public_credits_reject_embedded_names_and_punctuated_secrets() {
+        for credit in [
+            "U.S. Geological Survey, 3D Elevation Program 1 arc-second DEM, tile n44w111",
+            "A.B. Smith & Co. (CC0 1.0)",
+            "© Natural Earth v5.1.1",
+        ] {
+            assert!(public_credit(credit), "{credit}");
+        }
+        for credit in [
+            "Survey – survey.2026.jpg",
+            "© maps.example.com",
+            "Host 192.0.2.1",
+            "Map (tile.v2.jp2)",
+            "photo.jpg.",
+            "token, abc",
+            "Photo (EXIF)",
+            "Map — BEARER-abc",
+            "Owner's Password+abc",
+        ] {
+            assert!(!public_credit(credit), "{credit}");
+        }
+    }
 
     #[test]
     fn transfer_excludes_private_names_fields_and_unauthorized_assets() {

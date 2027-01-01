@@ -394,8 +394,13 @@ public final class ConversationService: Sendable {
     private static func insert(_ row: SQLRow, into table: String, on db: SQLiteConnection) throws(ConversationStoreError) {
         let columns = row.columns.keys.sorted()
         let placeholders = Array(repeating: "?", count: columns.count).joined(separator: ", ")
-        try db.run("INSERT INTO \(table) (\(columns.joined(separator: ", "))) VALUES (\(placeholders))",
-                   columns.map { row.columns[$0] ?? .null })
+        // Import copies raw rows, bypassing the normal history decoders.
+        let values = columns.map { column -> SQLValue in
+            let value = row[column]
+            guard case .text(let text) = value else { return value }
+            return .text(DiagnosticsRedactor.redactFirms(text))
+        }
+        try db.run("INSERT INTO \(table) (\(columns.joined(separator: ", "))) VALUES (\(placeholders))", values)
     }
 
     /// Writes the document's full history (or one conversation's) as JSON the user
@@ -418,7 +423,9 @@ public final class ConversationService: Sendable {
         }
         let ids = Set(conversations.map(\.id))
         let runs = ids.flatMap { store.runs(conversationID: $0) }.sorted { $0.startedAt < $1.startedAt }
-        let redact = DiagnosticsRedactor.redactCredentials
+        // Store readers also cover legacy questions, constraints, effect
+        // labels and sessions. Recheck embedded JSON like a new tool event.
+        let redact = ConversationStore.redactedText
         let events = store.allEvents().filter { ids.contains($0.conversationID) }.map { event in
             var event = event
             event.text = event.text.map(redact)

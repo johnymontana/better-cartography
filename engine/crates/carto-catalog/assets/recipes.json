@@ -44,6 +44,196 @@
           "dataset_id": "overture.places",
           "layer_name": "Places"
         }
+      ],
+      "scale_denominator": 100000
+    },
+    {
+      "id": "world-reference",
+      "version": 1,
+      "title": "World reference",
+      "summary": "Small-scale land and water. Whole files retain all units. Choose political boundaries explicitly.",
+      "scale_denominator": 110000000,
+      "group_name": "World reference",
+      "coverage": {
+        "west": -180,
+        "south": -90,
+        "east": 180,
+        "north": 90
+      },
+      "roles": [
+        {
+          "role": "land",
+          "title": "Land",
+          "dataset_id": "natural-earth.ne_110m_land",
+          "layer_name": "Land",
+          "alternatives": [
+            "natural-earth.ne_110m_admin_0_countries"
+          ],
+          "clip": false
+        },
+        {
+          "role": "lakes",
+          "title": "Lakes",
+          "dataset_id": "natural-earth.ne_110m_lakes",
+          "layer_name": "Lakes",
+          "required": false,
+          "clip": false
+        },
+        {
+          "role": "rivers",
+          "title": "Rivers",
+          "dataset_id": "natural-earth.ne_110m_rivers_lake_centerlines",
+          "layer_name": "Rivers",
+          "required": false,
+          "clip": false
+        },
+        {
+          "role": "places",
+          "title": "Places",
+          "dataset_id": "natural-earth.ne_110m_populated_places",
+          "layer_name": "Places",
+          "clip": false
+        }
+      ]
+    },
+    {
+      "id": "regional-editorial",
+      "version": 1,
+      "title": "Regional editorial",
+      "summary": "Generalized physical geography and cities for a regional page. Local roads and small streams may be absent.",
+      "scale_denominator": 10000000,
+      "group_name": "Regional editorial",
+      "coverage": {
+        "west": -180,
+        "south": -90,
+        "east": 180,
+        "north": 90
+      },
+      "roles": [
+        {
+          "role": "land",
+          "title": "Land",
+          "dataset_id": "natural-earth.ne_10m_land",
+          "layer_name": "Land",
+          "alternatives": [
+            "natural-earth.ne_10m_admin_0_countries"
+          ]
+        },
+        {
+          "role": "rivers",
+          "title": "Rivers",
+          "dataset_id": "natural-earth.ne_10m_rivers_lake_centerlines",
+          "layer_name": "Rivers",
+          "required": false
+        },
+        {
+          "role": "roads",
+          "title": "Major roads",
+          "dataset_id": "natural-earth.ne_10m_roads",
+          "layer_name": "Major roads",
+          "required": false
+        },
+        {
+          "role": "places",
+          "title": "Cities",
+          "dataset_id": "natural-earth.ne_10m_populated_places",
+          "layer_name": "Cities"
+        }
+      ]
+    },
+    {
+      "id": "hiking",
+      "version": 1,
+      "title": "Hiking",
+      "summary": "Relief and transportation with optional water and places. Review path coverage before field use. This is not a navigation map.",
+      "scale_denominator": 25000,
+      "group_name": "Hiking",
+      "coverage": {
+        "west": -180,
+        "south": -90,
+        "east": 180,
+        "north": 90
+      },
+      "roles": [
+        {
+          "role": "relief",
+          "title": "Relief",
+          "dataset_id": "copernicus.glo-30",
+          "layer_name": "Relief",
+          "required": false,
+          "alternatives": [
+            "usgs.3dep-1as",
+            "usgs.3dep-1m"
+          ]
+        },
+        {
+          "role": "water",
+          "title": "Water",
+          "dataset_id": "overture.water",
+          "layer_name": "Water",
+          "required": false
+        },
+        {
+          "role": "paths",
+          "title": "Roads and paths",
+          "dataset_id": "overture.transportation",
+          "layer_name": "Roads and paths",
+          "alternatives": [
+            "osm.liechtenstein-trails"
+          ]
+        },
+        {
+          "role": "places",
+          "title": "Places",
+          "dataset_id": "overture.places",
+          "layer_name": "Places",
+          "required": false
+        }
+      ]
+    },
+    {
+      "id": "urban-context",
+      "version": 1,
+      "title": "Urban context",
+      "summary": "Building footprints and streets for a city district. Coverage varies by release and block.",
+      "scale_denominator": 15000,
+      "group_name": "Urban context",
+      "coverage": {
+        "west": -180,
+        "south": -90,
+        "east": 180,
+        "north": 90
+      },
+      "roles": [
+        {
+          "role": "water",
+          "title": "Water",
+          "dataset_id": "overture.water",
+          "layer_name": "Water",
+          "required": false
+        },
+        {
+          "role": "buildings",
+          "title": "Buildings",
+          "dataset_id": "overture.buildings",
+          "layer_name": "Buildings"
+        },
+        {
+          "role": "streets",
+          "title": "Streets",
+          "dataset_id": "overture.transportation",
+          "layer_name": "Streets",
+          "alternatives": [
+            "osm.liechtenstein-streets"
+          ]
+        },
+        {
+          "role": "places",
+          "title": "Places",
+          "dataset_id": "overture.places",
+          "layer_name": "Places",
+          "required": false
+        }
       ]
     }
   ]

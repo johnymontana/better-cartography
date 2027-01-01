@@ -232,10 +232,13 @@ impl BinariesConfiguration {
 /// relinking each object on its own, its copies are visible only to itself and the rest of the
 /// binary resolves to libc++abi. The `C_*` entry points are plain externals and stay exported.
 ///
-/// Runs on a macOS host for macOS targets only, and leaves an archive that defines no private
-/// externals alone, so running it twice is harmless.
+/// Runs on a macOS host for macOS and iOS targets (device `aarch64-apple-ios` and simulator
+/// `aarch64-apple-ios-sim`): the prebuilt iOS archives are compiled the same way and carry the
+/// same private externals, and `ld -r` and `libtool -static` work on a Mach-O object of any
+/// Apple platform. It leaves an archive that defines no private externals alone, so running it
+/// twice is harmless.
 fn localize_private_externs(output_directory: &Path, target: &cargo::Target) {
-    if !cfg!(target_os = "macos") || target.system != "darwin" {
+    if !cfg!(target_os = "macos") || !is_mach_o_target(target) {
         return;
     }
     let archive = output_directory.join(target.library_to_filename(lib::SKIA_BINDINGS));
@@ -296,6 +299,38 @@ fn localize_private_externs(output_directory: &Path, target: &cargo::Target) {
 
     fs::rename(&repacked, &archive).expect("failed to replace libskia-bindings.a");
     fs::remove_dir_all(&work_dir).expect("failed to remove skia-bindings-localize/");
+}
+
+/// The Apple targets whose archives this patch relinks: macOS (`*-apple-darwin`) and iOS
+/// (`*-apple-ios`, `*-apple-ios-sim`, `*-apple-ios-macabi`).
+fn is_mach_o_target(target: &cargo::Target) -> bool {
+    target.vendor == "apple" && matches!(target.system.as_str(), "darwin" | "ios")
+}
+
+/// Refuses the from-source Skia build for an iOS target.
+///
+/// `build.rs` falls back to a full build when no prebuilt archive can be downloaded. That build
+/// downloads the Skia sources into `skia/` under the current directory, which for this vendored
+/// crate is `vendor/skia-bindings/skia` inside the repository, and then needs depot tools and
+/// about an hour. Prebuilt archives exist for both iOS targets with this project's features, so
+/// a missing download is a network or configuration error and is reported as one. Set
+/// `CARTO_SKIA_ALLOW_SOURCE_BUILD=1` to build from source anyway. Other targets keep upstream's
+/// behaviour.
+pub fn refuse_in_tree_source_build(target: &cargo::Target) {
+    println!("cargo:rerun-if-env-changed=CARTO_SKIA_ALLOW_SOURCE_BUILD");
+    if target.vendor != "apple"
+        || target.system != "ios"
+        || std::env::var("CARTO_SKIA_ALLOW_SOURCE_BUILD").is_ok_and(|value| value == "1")
+    {
+        return;
+    }
+    panic!(
+        "no prebuilt Skia archive could be downloaded for {target}, and a from-source build \
+         would write the Skia sources into vendor/skia-bindings/skia inside the repository. \
+         Check the network (the archive comes from github.com/rust-skia/skia-binaries) or point \
+         SKIA_BINARIES_URL at a local copy (file:// works); set CARTO_SKIA_ALLOW_SOURCE_BUILD=1 \
+         to build Skia from source anyway."
+    );
 }
 
 /// Whether any member of `archive` defines a private external symbol (`nm -m` prints

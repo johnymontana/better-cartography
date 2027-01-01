@@ -42,7 +42,7 @@ extension StudioSmokeTests {
         let panel = try XCTUnwrap(popup.contentViewController?.view.window)
         let bitmap = try await StudioWindowCapture.capture(panel)
         let bytes = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-        try bytes.write(to: ui.output.appending(path: "studio-brief.png"), options: .withoutOverwriting)
+        try bytes.write(to: ui.output.appending(path: "studio-plan-brief.png"), options: .withoutOverwriting)
         popup.close()
         model.toggleManualStep(fetch)
         host.showCatalog()

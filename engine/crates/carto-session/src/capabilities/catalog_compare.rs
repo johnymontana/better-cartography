@@ -60,6 +60,7 @@ pub(super) const ROWS: &[Capability] = &[Capability {
     owner: "#779",
     tests: &[
         "catalog_comparison_get_matches_session",
+        "gbopen_comparison_matches_the_shared_fixture",
         "catalog_comparison_get_is_an_allowed_offline_inspection",
         "catalog_comparison_area_values_match_preview",
         "catalog_compare_glo30_and_terrain_tiles_sends_nothing",

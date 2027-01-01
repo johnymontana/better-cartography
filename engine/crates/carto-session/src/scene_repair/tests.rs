@@ -140,6 +140,7 @@ fn split_keys_require_explicit_fresh_review_and_undo_retains_the_original() {
         s.revision(),
     )
     .unwrap();
+    s.take_change_events();
     let f = s.scene_features(&id).unwrap().features.remove(0);
     let mut request = RepairRequest {
         feature_id: f.id.to_string(),

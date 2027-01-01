@@ -236,10 +236,25 @@ public struct SwitchPhaseTool: Tool, Sendable {
         // (`ToolBridge.generationTools(for:)`, #564).
         let request = RoutingRequest(text: reason)
         turn.requireProposal(for: request, ranking: ranking)
-        if let id = SkillReadState.requestedID(reason: reason) { skillState?.request(id) }
-        let domain = turn.catalogRightsTools(ranking) ?? (turn.requiresCatalogPlan ? ranking.catalogPlanTools(limit: PhaseRouter.maximumDomainTools, lookouts: turn.catalogLookouts, health: turn.catalogHealth, library: turn.catalogLibrary, transfer: turn.catalogTransfer)
-            : turn.requiresAdviceOnly ? ranking.adviceTools(for: phase, request: request)
-            : turn.requiresProposal ? ranking.proposalTools(for: phase, request: request, limit: PhaseRouter.maximumDomainTools, labelOverlap: turn.requiresLabelOverlap) : ranking.domainTools(for: phase, request: request))
+        if turn.sourceInspection != .seamless, let id = SkillReadState.requestedID(reason: reason) { skillState?.request(id) }
+        let domain: [ManifestTool]
+        if let inspections = turn.sourceInspectionTools(ranking) {
+            domain = inspections
+        } else if turn.inspectionOnly {
+            domain = ranking.domainTools(for: phase, request: request).filter { $0.row.kind == "inspect" }
+        } else if turn.requiresImportReview {
+            domain = ranking.catalog.tool(named: "layer_tree_list").map { [$0] } ?? []
+        } else if turn.requiresCatalogPlan {
+            domain = ranking.catalogPlanTools(limit: PhaseRouter.maximumDomainTools, lookouts: turn.catalogLookouts, health: turn.catalogHealth, library: turn.catalogLibrary, transfer: turn.catalogTransfer, survey: turn.catalogSurvey, terrain: turn.catalogTerrain, gebco: turn.catalogGebco, naturalEarth: turn.catalogNaturalEarth, census: turn.catalogCensus, acs: turn.catalogACS, places: turn.catalogPlaces, directory: turn.catalogDirectory, downloadableLayer: turn.catalogDownloadableLayer, scenes: turn.catalogScenes, refresh: turn.catalogRefresh, cover: turn.catalogCover, osm: turn.catalogOSM, only: turn.catalogSingleInspection, aerial: turn.catalogAerial, firms: turn.catalogFirms, recipe: turn.catalogRecipe != nil)
+        } else if turn.requiresAdviceOnly {
+            domain = ranking.adviceTools(for: phase, request: request)
+        } else if let task = turn.spatialAnalysis {
+            domain = ranking.analysisTools(task, request: request)
+        } else if turn.requiresProposal {
+            domain = ranking.proposalTools(for: phase, request: request, limit: PhaseRouter.maximumDomainTools, labelOverlap: turn.requiresLabelOverlap)
+        } else {
+            domain = ranking.domainTools(for: phase, request: request)
+        }
         let names = skillState?.pendingID != nil ? SkillReadState.toolNames : ControlToolName.all + domain.map(\.name)
         state.record(PhaseSwitch(phase: phase, reason: reason, request: request, toolNames: names))
         // A pending skill read lists only read_skill beside the controls (#731): say so,

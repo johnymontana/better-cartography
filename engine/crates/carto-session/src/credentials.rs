@@ -119,6 +119,17 @@ pub trait CredentialStore: Send + Sync {
     fn profiles(&self) -> Vec<ConnectionProfile>;
 }
 
+fn check_connection(profile: &ConnectionProfile, secret: &Secret) -> Result<(), CredentialError> {
+    if matches!(
+        profile.provider_profile.as_str(),
+        carto_catalog::LANDSAT_PROFILE | carto_catalog::naip::PROFILE
+    ) && !carto_data::http::valid_aws_key(secret.expose())
+    {
+        return Err(CredentialError::InvalidSecret{reason:"Use AWS access key ID:secret access key with :session token for temporary credentials.".into()});
+    }
+    check_profile(profile)
+}
+
 fn check_profile(profile: &ConnectionProfile) -> Result<(), CredentialError> {
     for id in [&profile.profile_id, &profile.provider_profile] {
         if !is_profile_id(id) {
@@ -135,10 +146,22 @@ fn check_profile(profile: &ConnectionProfile) -> Result<(), CredentialError> {
 /// The in-memory store's entries, by profile id.
 type Entries = BTreeMap<String, (ConnectionProfile, Secret, Option<String>)>;
 
-/// No eligible commercial or requester-pays endpoint has been approved.
-/// Legacy unscoped keys can only be exercised by a local fixture. A future
-/// provider must declare a reviewed origin and its own charging policy.
+/// Each AWS product has one reviewed commercial endpoint. Its keys require
+/// a separately approved payer on each Add and never serve fixture requests.
 fn eligible(profile: &ConnectionProfile, destination: &str) -> bool {
+    if profile.provider_profile == "firms" {
+        return destination == carto_catalog::firms::HOST;
+    }
+    if profile.provider_profile == carto_catalog::naip::PROFILE {
+        return destination == carto_catalog::naip::HOST;
+    }
+    if profile.provider_profile == carto_catalog::LANDSAT_PROFILE {
+        return destination == carto_catalog::LANDSAT_HOST;
+    }
+    // U.S. Census ACS is free, with a separate HTTPS origin.
+    if profile.provider_profile == carto_catalog::acs::PROFILE {
+        return destination == carto_catalog::acs::HOST;
+    }
     matches!(
         profile.provider_profile.as_str(),
         "fixture" | "fixture-stac"
@@ -170,13 +193,17 @@ impl MemoryCredentialStore {
         secret: Secret,
         destination: Option<String>,
     ) -> Result<(), CredentialError> {
-        check_profile(&profile)?;
-        if destination
-            .as_deref()
-            .is_some_and(|host| !eligible(&profile, host))
+        check_connection(&profile, &secret)?;
+        if (matches!(
+            profile.provider_profile.as_str(),
+            carto_catalog::LANDSAT_PROFILE | carto_catalog::naip::PROFILE | "firms"
+        ) && destination.is_none())
+            || destination
+                .as_deref()
+                .is_some_and(|host| !eligible(&profile, host))
         {
             return Err(CredentialError::InvalidSecret {
-                reason: "this account has no eligible no-charge destination".into(),
+                reason: "this account has no eligible destination".into(),
             });
         }
         self.lock()?
@@ -307,7 +334,7 @@ impl FileCredentialStore {
 
     /// Store `secret` as `profile`, replacing a profile of the same id.
     pub fn set(&self, profile: ConnectionProfile, secret: Secret) -> Result<(), CredentialError> {
-        check_profile(&profile)?;
+        check_connection(&profile, &secret)?;
         let mut contents = self.read()?;
         contents
             .profiles
@@ -644,6 +671,40 @@ mod tests {
             profile_id: id.into(),
             provider_profile: provider.into(),
         }
+    }
+
+    #[test]
+    fn landsat_and_acs_credentials_cannot_cross_origins() {
+        use carto_catalog::{LANDSAT_HOST, LANDSAT_PROFILE, acs};
+        let store = MemoryCredentialStore::default();
+        let aws = profile("satellite", LANDSAT_PROFILE);
+        let census = profile("statistics", acs::PROFILE);
+        let key = || Secret::new(format!("AKIA{}:{}", "A".repeat(16), "z".repeat(40))).unwrap();
+        assert!(
+            store
+                .set_scoped(aws.clone(), key(), Some(acs::HOST.into()))
+                .is_err()
+        );
+        store
+            .set_scoped(aws.clone(), key(), Some(LANDSAT_HOST.into()))
+            .unwrap();
+        store
+            .set_scoped(
+                census.clone(),
+                Secret::new(KEY.into()).unwrap(),
+                Some(acs::HOST.into()),
+            )
+            .unwrap();
+        assert!(store.resolve_for(&aws, LANDSAT_HOST).is_ok());
+        assert!(store.resolve_for(&census, acs::HOST).is_ok());
+        assert!(store.resolve_for(&aws, acs::HOST).is_err());
+        assert!(store.resolve_for(&census, LANDSAT_HOST).is_err());
+        assert!(store.resolve_for(&aws, "127.0.0.1:8000").is_err());
+        assert!(
+            store
+                .resolve_for(&profile("satellite", acs::PROFILE), acs::HOST)
+                .is_err()
+        );
     }
 
     #[test]
