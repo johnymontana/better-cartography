@@ -32,7 +32,12 @@
       {"assert":"verified_tool","operation_id":"page.legend.get","turn_index":6,"require_delivery":false,"pointer":"/entries/0/label","expect":{"equals":{"value":"Low country"}}},
       {"assert":"verified_tool","operation_id":"page.legend_override.list","turn_index":7,"require_delivery":false,"pointer":"/entries/1/hidden","expect":{"equals":{"value":true}}},
       {"assert":"verified_tool","operation_id":"page.legend.get","turn_index":7,"require_delivery":false,"pointer":"/entries/0/label","expect":{"equals":{"value":"Coasts"}}},
-      {"assert":"engine","operation_id":"page.legend.get","arguments":{"art_id":"$art:Key"},"pointer":"/entries/0/label","expect":{"equals":{"value":"Coasts"}}},
+      {"assert":"verified_tool","operation_id":"page.legend_override.list","turn_index":7,"require_delivery":false,"pointer":"/entries/0/label","expect":{"equals":{"value":"Coasts"}}},
+      {"assert":"verified_tool","operation_id":"page.legend_override.list","turn_index":7,"require_delivery":false,"pointer":"/entries/0/source_label","expect":{"equals":{"value":"Coasts"}}},
+      {"assert":"verified_tool","operation_id":"page.legend_override.list","turn_index":7,"require_delivery":false,"pointer":"/entries/0/override_id","expect":{"equals":{"value":null}}},
+      {"assert":"engine","operation_id":"art.tree.list","arguments":{},"pointer":"/1/node/name","expect":{"equals":{"value":"Key"}}},
+      {"assert":"engine","operation_id":"art.tree.list","arguments":{},"pointer":"/1/node/kind/type","expect":{"equals":{"value":"legend"}}},
+      {"assert":"engine","operation_id":"art.tree.list","arguments":{},"pointer":"/1/node/kind/overrides","expect":{"count":{"count":1}}},
       {"assert":"engine","operation_id":"document.revision.get","arguments":{},"pointer":"","expect":{"equals":{"value":8}}}
     ]
   },
