@@ -51,7 +51,8 @@ struct StudioTerrainProofTests {
                 #expect(sample.outputWidth <= sample.width && sample.outputHeight <= sample.height)
                 if mode == .pixels {
                     #expect(sample.outputWidth == sample.width && sample.outputHeight == sample.height)
-                    #expect(sample.size.width * 2 == Double(sample.width))
+                    let expected = CGSize(width: Double(sample.width) / 2, height: Double(sample.height) / 2)
+                    #expect(sample.size == expected)
                 }
             }
         }
