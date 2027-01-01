@@ -311,7 +311,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     fn copy_open_publishes_existing_fork_contract_before_adoption() {
         let directory = tempfile::tempdir().unwrap();
         let package = directory.path().join("copy.bcarto");

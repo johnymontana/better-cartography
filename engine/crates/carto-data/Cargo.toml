@@ -5,6 +5,15 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# The DuckDB library this crate links has the spatial extension compiled in
+# and loads it when a database is created, so the engine installs and loads no
+# extension file (src/runtime.rs, "Where DuckDB's extensions come from").
+# Always on for iOS targets, where build.rs sets the same cfg; the feature is
+# for another target whose DuckDB is built that way. It does not change how
+# DuckDB is built or linked.
+linked-duckdb-extensions = []
+
 [dependencies]
 carto-core = { workspace = true }
 carto-terrain = { workspace = true }
@@ -17,7 +26,7 @@ roxmltree = "0.20"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 png = "0.18"
 tempfile = { workspace = true }
-duckdb = { version = "1", features = ["bundled", "json", "parquet"] }
+# duckdb is declared per target below.
 # crates.io 0.18 predates GDAL 3.13; main has pre-built 3.13 bindings. Re-pin to a release when published.
 gdal = { git = "https://github.com/georust/gdal", rev = "c0a6266b987a2c2d44aea9956c2cae1ed71445cf" }
 # Same revision as `gdal`, for `OSRSetFromUserInputEx`, which `gdal` does not wrap.
@@ -36,6 +45,19 @@ prost = "0.14"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 zip = { version = "6.0.0", default-features = false, features = ["deflate-flate2"] }
 ruzstd = "0.9"
+
+# Everywhere except iOS, libduckdb-sys compiles DuckDB itself (`bundled`) with
+# the json and parquet extensions; spatial is installed or loaded from a file
+# at run time (src/runtime.rs).
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+duckdb = { version = "1", features = ["bundled", "json", "parquet"] }
+
+# iOS cannot load an extension file, and the bundled build cannot compile the
+# spatial extension. The iOS library must link core_functions, json, parquet
+# and spatial (DUCKDB_LIB_DIR and DUCKDB_STATIC=1). Both json and parquet
+# features would enable bundled, so leave them off here.
+[target.'cfg(target_os = "ios")'.dependencies]
+duckdb = { version = "1", default-features = false }
 
 [dev-dependencies]
 # Load-bearing beyond tests/catalog_fixtures.rs: with feature unification this
