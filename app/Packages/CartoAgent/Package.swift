@@ -19,6 +19,7 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../CartoEngine"),
+        .package(path: "../CartoResources"),
         .package(url: "https://github.com/ml-explore/mlx-swift-lm", exact: "3.32.3"),
         .package(url: "https://github.com/huggingface/swift-huggingface", from: "0.9.0"),
         .package(url: "https://github.com/huggingface/swift-transformers", from: "1.3.0"),
@@ -28,6 +29,7 @@ let package = Package(
             name: "CartoAgent",
             dependencies: [
                 .product(name: "CartoEngine", package: "CartoEngine"),
+                .product(name: "CartoResources", package: "CartoResources"),
                 .product(name: "MLXFoundationModels", package: "mlx-swift-lm"),
                 .product(name: "MLXLLM", package: "mlx-swift-lm"),
                 .product(name: "MLXVLM", package: "mlx-swift-lm"),
@@ -43,6 +45,7 @@ let package = Package(
             name: "CartoAgentTests",
             dependencies: [
                 "CartoAgent",
+                .product(name: "CartoResources", package: "CartoResources"),
                 .product(name: "MLXFoundationModels", package: "mlx-swift-lm"),
             ]
         ),

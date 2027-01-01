@@ -334,9 +334,7 @@ impl TerrainAssetStore {
             .map_err(|_| fail("terrain asset lock poisoned"))?;
         if store.directory.is_none() {
             store.directory = Some(Arc::new(
-                tempfile::Builder::new()
-                    .prefix("carto-terrain-assets-")
-                    .tempdir()
+                crate::native_resources::retained_directory("carto-terrain-assets-")
                     .map_err(|e| fail(e.to_string()))?,
             ));
         }

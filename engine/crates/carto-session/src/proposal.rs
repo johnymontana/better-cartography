@@ -1065,9 +1065,7 @@ impl ProposalSession {
     ) -> Result<Self, SessionError> {
         if let Some(database) = database {
             let directory = Arc::new(
-                tempfile::Builder::new()
-                    .prefix("carto-proposal-")
-                    .tempdir()
+                crate::native_resources::retained_directory("carto-proposal-")
                     .map_err(|e| SessionError::Other(e.to_string()))?,
             );
             let path = directory.path().join("snapshot.duckdb");
