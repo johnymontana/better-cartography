@@ -14,6 +14,21 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   echo "evidence=$evidence" >> "$GITHUB_OUTPUT"
 fi
 
+# Synthetic WorldCover v200 sample, centred at (-105, 40) on the 1/12000° grid.
+python3 - "$root/synthetic-v200.tif" <<'PY'
+from pathlib import Path
+import runpy
+import sys
+
+tiff = runpy.run_path("../scripts/catalog-fixtures.py")["tiff"]
+geokeys = [1, 1, 0, 3, 1024, 0, 1, 2, 1025, 0, 1, 1, 2048, 0, 1, 4326]
+step = 1 / 12000
+codes = ([10] * 6 + [30] * 6) * 6 + ([50] * 6 + [80] * 6) * 6
+chip = tiff(12, 12, codes, [step, step, 0], [0, 0, 0, -105 - 6 * step, 40 + 6 * step, 0],
+            geokeys, None, nodata=0, sample_format=1, bits=16)
+Path(sys.argv[1]).write_bytes(chip)
+PY
+
 cp ../testdata/overture-district.json "$root/overture-district.json"
 # Seed one public, immutable source without accessing any user cache.
 name=ne_110m_rivers_lake_centerlines.geojson
@@ -130,6 +145,13 @@ if set(visible_art(svg)) != {"relief", "vector"}:
     sys.exit("Expected embedded terrain and Lakes or Rivers vector geometry in the exported SVG")
 print("Verified embedded terrain PNG and named vector-layer paths in the SVG.")
 
+cover = ET.parse(evidence.parent / "catalog-worldcover-local-page.svg").getroot()
+labels = {"".join(node.itertext()) for node in cover.iter() if node.tag.rsplit("}", 1)[-1] == "text"}
+required = {"10 · Tree cover", "30 · Grassland", "50 · Built-up", "80 · Permanent water bodies",
+            "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium"}
+if required - labels:
+    sys.exit(f"Missing WorldCover legend labels or printed edition credit: {sorted(required - labels)}")
+
 # Verify the mode comparison independently of the domain journey below.
 for mode in ("before", "before-metal", "workbench", "drawing-board", "map-review"):
     image = evidence / f"studio-{mode}.png"
@@ -137,9 +159,9 @@ for mode in ("before", "before-metal", "workbench", "drawing-board", "map-review
         sys.exit(f"Missing or invalid capture: {image.name}")
 
 summary = json.loads((evidence / "summary.json").read_text())
-if (summary.get("result") != "Passed" or summary.get("passedTests") != 34
+if (summary.get("result") != "Passed" or summary.get("passedTests") != 35
         or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0):
-    sys.exit("Expected exactly 34 passed Mac smoke tests, with no failures or skips")
+    sys.exit("Expected exactly 35 passed Mac smoke tests, with no failures or skips")
 for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reopened-metal", "map-brief",
              "export", "extract", "extract-rerun", "catalog-health", "catalog-overture", "catalog-transfer", "catalog-search", "catalog-compare", "catalog-library", "catalog-places", "catalog-connections", "catalog-terrain",
              "overture-district", "overture-subset",
@@ -174,7 +196,8 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "catalog-layer-200", "catalog-display-plan",
              "natural-earth-scales", "natural-earth-inset", "natural-earth-offline", "natural-earth-rivers",
              "catalog-opentopography",
-             "catalog-swissalti3d"):
+             "catalog-swissalti3d",
+             "catalog-worldcover", "catalog-worldcover-local", "catalog-worldcover-local-page"):
     if not (evidence / f"{name}.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
         sys.exit(f"Missing or invalid capture: {name}.png")
 PY

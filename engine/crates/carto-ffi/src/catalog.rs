@@ -725,6 +725,14 @@ impl Engine {
     }
 }
 
+/// A staged, immutable raster chip. Only its originating document can accept it.
+#[derive(uniffi::Object)]
+pub struct CatalogCoverChip {
+    document: String,
+    prepared: std::sync::Mutex<Option<carto_session::LocalCover>>,
+    control: Arc<ServiceDescribeControl>,
+}
+
 /// Cancels one Connect a Service describe (#349) without the engine lock:
 /// the sheet's Cancel. A cancelled describe stops its request and adds
 /// nothing to the catalog.
@@ -801,6 +809,68 @@ impl Engine {
     /// scenes pins their identity). Nothing reaches the document.
     pub fn catalog_stac_search(&self, request_json: String) -> Result<String, EngineError> {
         self.catalog_stac_search_cancellable(request_json, ServiceDescribeControl::new())
+    }
+
+    /// The selected file is verified and copied off the document lock.
+    pub fn prepare_cover_chip(
+        &self,
+        dataset_id: String,
+        path: String,
+        control: Arc<ServiceDescribeControl>,
+    ) -> Result<Arc<CatalogCoverChip>, EngineError> {
+        let document = self.document_id();
+        let revision = self.with_infallible(|s| s.revision());
+        let chip = carto_session::LocalCover::prepare(
+            std::path::Path::new(&path),
+            &dataset_id,
+            revision,
+            control.cancelled.clone(),
+        )?;
+        Ok(Arc::new(CatalogCoverChip {
+            document,
+            prepared: std::sync::Mutex::new(Some(chip)),
+            control,
+        }))
+    }
+    pub fn commit_cover_chip_native(
+        &self,
+        admission: Arc<crate::NativeEditAdmission>,
+        chip: Arc<CatalogCoverChip>,
+        confirm_print_terms: bool,
+    ) -> Result<String, EngineError> {
+        if chip.document != self.document_id() {
+            return Err(EngineError::Failed(
+                "The document changed. Review the chip again.".into(),
+            ));
+        }
+        let staged = chip
+            .prepared
+            .lock()
+            .map_err(|_| EngineError::Failed("Cannot open the prepared chip.".into()))?
+            .take()
+            .ok_or_else(|| EngineError::Failed("Choose the chip again.".into()))?;
+        self.with_native_edit(&admission, |s| {
+            if chip.control.is_cancelled() {
+                return Err(SessionError::Cancelled);
+            }
+            let staged = if confirm_print_terms {
+                staged.confirm_print_terms()?
+            } else {
+                staged
+            };
+            s.add_local_cover(staged).map(|layer| layer.id)
+        })
+    }
+
+    /// Offline class definitions and comparability for one edition.
+    pub fn catalog_land_cover(
+        &self,
+        dataset_id: String,
+        compare_with: Option<String>,
+    ) -> Result<String, EngineError> {
+        let result =
+            self.with_infallible(|s| s.catalog_land_cover(&dataset_id, compare_with.as_deref()))?;
+        encoded(serde_json::to_string(&result))
     }
 
     pub fn catalog_scene_evidence(&self, offset: u32) -> Result<String, EngineError> {
@@ -1673,6 +1743,61 @@ mod tests {
                 .is_err()
         );
         assert_eq!(server.requests().len(), requests);
+    }
+
+    #[test]
+    fn catalog_ffi_cover_chip_requires_explicit_eligible_print_confirmation() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cover.tif");
+        for (edition, code, confirm, expected) in [
+            ("annual-nlcd.conus-2023", 41, false, "unknown"),
+            ("annual-nlcd.conus-2023", 41, true, "conditional"),
+            ("worldcover.map-2021-v200", 10, false, "unknown"),
+            ("worldcover.map-2021-v200", 10, true, "conditional"),
+            ("worldcover.map-2020-v100", 30, true, "conditional"),
+        ] {
+            carto_data::raster_crop::write_worldcover(&path, [-105., 40.], [2, 2], vec![code; 4])
+                .unwrap();
+            let engine = Engine::new();
+            let chip = engine
+                .prepare_cover_chip(
+                    edition.into(),
+                    path.to_str().unwrap().into(),
+                    ServiceDescribeControl::new(),
+                )
+                .unwrap();
+            let before = engine.revision();
+            let admission = engine
+                .document_lifecycle_control()
+                .begin_native_edit()
+                .unwrap();
+            let id = engine
+                .commit_cover_chip_native(admission, chip, confirm)
+                .unwrap();
+            assert!(engine.revision() > before);
+            let report = engine.layer_source(id).unwrap().unwrap();
+            let source: serde_json::Value = serde_json::from_str(&report).unwrap();
+            assert_eq!(source["rights"]["printing"], expected);
+            assert_eq!(source["rights"]["embedding"], "unknown");
+            assert_eq!(source["rights"]["redistribution"], "unknown");
+        }
+    }
+
+    #[test]
+    fn catalog_ffi_worldcover_legend_matches_and_rejects_unknown_editions() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let e = Engine::new();
+        let id = "worldcover.map-2021-v200";
+        let other = "worldcover.map-2020-v100";
+        let got: serde_json::Value =
+            serde_json::from_str(&e.catalog_land_cover(id.into(), Some(other.into())).unwrap())
+                .unwrap();
+        let expected = carto_session::Session::new("Forest")
+            .catalog_land_cover(id, Some(other))
+            .unwrap();
+        assert_eq!(got, serde_json::to_value(expected).unwrap());
+        assert!(e.catalog_land_cover("missing".into(), None).is_err());
     }
 
     /// #347 through the FFI: describe a STAC fixture API, search its scenes

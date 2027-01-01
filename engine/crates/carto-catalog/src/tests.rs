@@ -40,6 +40,10 @@ fn request(id: &str) -> PlanRequest {
 }
 
 fn search(text: &str) -> SearchPage {
+    search_with_limit(text, DEFAULT_SEARCH_LIMIT)
+}
+
+fn search_with_limit(text: &str, limit: u32) -> SearchPage {
     Catalog::bundled()
         .search(
             &SearchRequest {
@@ -47,7 +51,7 @@ fn search(text: &str) -> SearchPage {
                 cursor: None,
                 text: text.into(),
                 area: None,
-                limit: DEFAULT_SEARCH_LIMIT,
+                limit,
                 offset: 0,
             },
             None,
@@ -149,6 +153,9 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
             // the benchmark's file live on 2026-10-22.
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-10-22"));
             assert_eq!(d.licence.checked_on.as_deref(), Some("2026-10-22"));
+        } else if d.provider_id == "worldcover" {
+            assert_eq!(d.release.verified_on.as_deref(), Some("2026-12-29"));
+            assert_eq!(d.licence.checked_on, d.release.verified_on);
         } else if d.provider_id == "gebco" {
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-12-28"));
         } else if d.provider_id == STAC_PROVIDER_ID {
@@ -268,6 +275,23 @@ fn natural_earth_city_points_rank_populated_places_before_region_labels() {
 }
 
 #[test]
+fn worldcover_checkpoints_require_reviewed_edition_and_host() {
+    let transfer = |d: &DatasetDescriptor| TransferPlan::new(d, &CredentialRef::None, Some(1));
+    for id in ["worldcover.map-2020-v100", "worldcover.map-2021-v200"] {
+        let d = Catalog::bundled().describe(id).unwrap();
+        let plan = transfer(d);
+        assert_eq!(plan.unit, TransferUnit::CogWindow);
+        assert!(plan.checkpoint_budget.is_some());
+        let mut changed = d.clone();
+        changed.licence.attribution = None;
+        assert!(transfer(&changed).checkpoint_budget.is_none());
+        let mut changed = d.clone();
+        changed.network.destination_host = "other.example".into();
+        assert!(transfer(&changed).checkpoint_budget.is_none());
+    }
+}
+
+#[test]
 fn search_explains_matches_and_lists_all_on_empty_text() {
     let page = search("buildings");
     let first = &page.hits[0];
@@ -287,7 +311,8 @@ fn search_explains_matches_and_lists_all_on_empty_text() {
     assert_eq!(first.estimates.features.reason.as_deref(), Some(NO_AREA));
     assert_eq!(page.cached_on, Catalog::bundled().cached_on());
     // Case-insensitive, singular finds plural, columns and geometry count.
-    let page = search("ELEVATION Raster");
+    let page = search_with_limit("ELEVATION Raster", MAX_SEARCH_LIMIT);
+    assert_eq!(page.hits.len(), page.total as usize);
     let ids: Vec<&str> = page.hits.iter().map(|h| h.dataset_id.as_str()).collect();
     assert_eq!(
         ids,
@@ -313,6 +338,8 @@ fn search_explains_matches_and_lists_all_on_empty_text() {
             "stac.landsat-c2-l2-4f81f7d4",
             "stac.sentinel-2-c1-l2a-a7f9cdcd",
             "stac.sentinel-2-l2a-01fccd95",
+            "worldcover.map-2020-v100",
+            "worldcover.map-2021-v200",
         ],
         "ties by id"
     );
@@ -732,6 +759,7 @@ fn descriptor_plan_snapshot_round_trip_json() {
     validate("SearchPage", &json);
     assert_eq!(serde_json::from_value::<SearchPage>(json).unwrap(), page);
     let snapshot = SourceSnapshot {
+        class_legend: None,
         survey: None,
         overture: None,
         lookout: None,
@@ -846,7 +874,7 @@ fn every_family_declares_its_stage_table() {
             "gebco" | "natural-earth" | "gnis" | "ffla" | "census" | hydrosheds::PROVIDER => {
                 &pinned
             }
-            "copernicus" | "swisstopo" | "aws" | "usgs" => &tiles,
+            "copernicus" | "swisstopo" | "aws" | "usgs" | "worldcover" => &tiles,
             // STAC composites (#347; bundled by #835).
             "stac" => &pinned,
             other => panic!("no stage table for provider {other}"),
@@ -1321,6 +1349,7 @@ fn attribution_text_prefers_the_snapshot_then_the_licence() {
         .plan(&request("overture.places"), area(7.0, 46.0, 7.5, 46.5))
         .unwrap();
     let mut snapshot = SourceSnapshot {
+        class_legend: None,
         survey: None,
         overture: None,
         lookout: None,

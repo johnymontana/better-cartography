@@ -246,6 +246,26 @@ pub(crate) enum CatalogAction {
         #[arg(long)]
         json: bool,
     },
+    /// Add one local, single-band land cover or water cutout after choosing
+    /// its edition. The supplied edition is a user declaration.
+    ImportCover {
+        package: std::path::PathBuf,
+        dataset_id: String,
+        file: std::path::PathBuf,
+        /// Confirm you verified this file's edition and permission to print
+        /// with attribution. Only for WorldCover 2020 and 2021,
+        /// Annual NLCD 2023 and CORINE 2018.
+        #[arg(long)]
+        confirm_print_terms: bool,
+    },
+    /// Inspect a versioned land cover or water legend offline.
+    Legend {
+        dataset_id: String,
+        #[arg(long)]
+        compare_with: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// One bundled descriptor: provider, release, licence, columns, sample
     /// rows, elevation facts and what acquiring it would send where.
     Describe {
@@ -1955,6 +1975,54 @@ fn dispatch(action: CatalogAction, open: &dyn Fn(&Path) -> Result<Session>) -> R
                 return Ok(vec![serde_json::to_string(&page)?]);
             }
             Ok(search_lines(&page))
+        }
+        CatalogAction::ImportCover {
+            package,
+            dataset_id,
+            file,
+            confirm_print_terms,
+        } => {
+            let mut session = open(&package)?;
+            let path = std::path::absolute(&file)?;
+            let chip = carto_session::LocalCover::prepare(
+                &path,
+                &dataset_id,
+                session.revision(),
+                Default::default(),
+            )?;
+            let chip = if confirm_print_terms {
+                chip.confirm_print_terms()?
+            } else {
+                chip
+            };
+            let added = session.add_local_cover(chip)?;
+            crate::save_cli_session(&mut session, &package, false)?;
+            Ok(vec![serde_json::to_string(&added)?])
+        }
+        CatalogAction::Legend {
+            dataset_id,
+            compare_with,
+            json,
+        } => {
+            let r =
+                Session::new("Legend").catalog_land_cover(&dataset_id, compare_with.as_deref())?;
+            if json {
+                return Ok(vec![serde_json::to_string(&r)?]);
+            }
+            let mut lines = vec![r.legend.title, r.legend.method];
+            if let (Some(other), Some(comparable)) = (r.compare_with, r.comparable) {
+                let verdict = if comparable {
+                    "comparable by method and legend"
+                } else {
+                    "not directly comparable"
+                };
+                lines.push(format!("{} and {other} are {verdict}", r.legend.id));
+            }
+            for (n, c, label) in r.legend.classes {
+                lines.push(format!("{n}  {c}  {label}"));
+            }
+            lines.extend([r.legend.credit, r.guidance]);
+            Ok(lines)
         }
         CatalogAction::Describe { dataset_id, json } => {
             let descriptor = Session::new("Catalog")
@@ -3776,6 +3844,156 @@ mod tests {
 
     fn run_lines(args: &[&str]) -> Vec<String> {
         lines(action(args), |p| crate::open_cli_session_in(p, None)).unwrap()
+    }
+
+    #[test]
+    fn catalog_cli_import_cover_print_terms_are_opt_in_for_each_file() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("map.bcarto");
+        Session::new("Grid").save_package(&package).unwrap();
+        for (edition, confirm, origin, codes) in [
+            (
+                "annual-nlcd.conus-2023",
+                true,
+                [-105., 40.],
+                [11, 31, 41, 41],
+            ),
+            (
+                "annual-nlcd.conus-2023",
+                false,
+                [-105., 40.],
+                [11, 31, 41, 95],
+            ),
+            (
+                "worldcover.map-2020-v100",
+                true,
+                [8., 47.],
+                [10, 20, 30, 40],
+            ),
+            (
+                "worldcover.map-2021-v200",
+                false,
+                [8., 47.],
+                [10, 20, 30, 50],
+            ),
+            (
+                "worldcover.map-2021-v200",
+                true,
+                [8., 47.],
+                [10, 20, 30, 60],
+            ),
+            ("corine.clc-2018", true, [8., 47.], [111, 112, 121, 122]),
+        ] {
+            let file = dir.path().join(format!("{edition}-{confirm}.tif"));
+            carto_data::raster_crop::write_worldcover(&file, origin, [2, 2], codes.to_vec())
+                .unwrap();
+            let mut args = vec![
+                "import-cover",
+                package.to_str().unwrap(),
+                edition,
+                file.to_str().unwrap(),
+            ];
+            if confirm {
+                args.push("--confirm-print-terms");
+            }
+            let added: serde_json::Value = serde_json::from_str(&run_lines(&args)[0]).unwrap();
+            let session = Session::open_package(&package).unwrap();
+            let report = session
+                .layer_source(added["id"].as_str().unwrap())
+                .unwrap()
+                .unwrap();
+            let legend = carto_catalog::land_cover::legend(edition).unwrap();
+            assert_eq!(report.snapshot.dataset_id, edition);
+            assert_eq!(report.snapshot.attribution.as_ref(), Some(&legend.credit));
+            assert_eq!(
+                report.snapshot.class_legend.unwrap().classes,
+                legend.classes
+            );
+            assert_eq!(report.rights.embedding.as_str(), "unknown");
+            assert_eq!(report.rights.redistribution.as_str(), "unknown");
+            assert_eq!(
+                report.rights.printing.as_str(),
+                if confirm { "conditional" } else { "unknown" }
+            );
+        }
+    }
+
+    #[test]
+    fn catalog_cli_legend_matches_session_offline() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let session = Session::new("Legend");
+        for (id, kind, code, label) in [
+            ("worldcover.map-2020-v100", "classes", 10, "Tree cover"),
+            ("worldcover.map-2021-v200", "classes", 10, "Tree cover"),
+            ("annual-nlcd.conus-2023", "classes", 11, "Open Water"),
+            ("corine.clc-2018", "classes", 111, "Continuous urban fabric"),
+            ("jrc.history-2021", "classes", 0, "Unobserved"),
+            ("jrc.occurrence", "percent", 0, "0% · observed, never water"),
+            ("jrc.observations", "count", 0, "Unobserved"),
+        ] {
+            let expected = session.catalog_land_cover(id, None).unwrap();
+            let output = lines(action(&["legend", id, "--json"]), |_| unreachable!()).unwrap();
+            assert_eq!(output, [serde_json::to_string(&expected).unwrap()]);
+            let review: serde_json::Value = serde_json::from_str(&output[0]).unwrap();
+            assert_eq!(review["legend"]["kind"], kind, "{id}");
+            let first = &review["legend"]["classes"][0];
+            assert_eq!(first[0], code, "{id}");
+            assert_eq!(first[2], label, "{id}");
+            assert!(review["comparable"].is_null());
+        }
+    }
+
+    #[test]
+    fn catalog_cli_legend_compares_methods_and_displays_the_reviewed_editions() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let session = Session::new("Forest");
+        let id = "worldcover.map-2021-v200";
+        for (other, comparable) in [("worldcover.map-2020-v100", false), (id, true)] {
+            let expected = session.catalog_land_cover(id, Some(other)).unwrap();
+            assert_eq!(expected.comparable, Some(comparable));
+            let args = ["legend", id, "--compare-with", other];
+            let mut json_args = args.to_vec();
+            json_args.push("--json");
+            assert_eq!(
+                run_lines(&json_args),
+                [serde_json::to_string(&expected).unwrap()]
+            );
+            let text = run_lines(&args);
+            assert!(text.contains(&expected.legend.credit));
+            assert!(text.contains(&"10  #006400  Tree cover".to_string()));
+            assert!(text.contains(&expected.guidance));
+            assert!(
+                text.iter()
+                    .any(|line| line.contains(id) && line.contains(other))
+            );
+            if !comparable {
+                assert!(
+                    text.iter()
+                        .any(|line| line.contains("not directly comparable"))
+                );
+                assert!(expected.guidance.contains("documented crosswalk"));
+            }
+        }
+    }
+
+    #[test]
+    fn catalog_cli_legend_refuses_and_redacts_unknown_editions() {
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let id = "worldcover.map-2021-v200";
+        let unlisted = "https://private.invalid/file?token=hidden";
+        let expected = Session::new("Legend")
+            .catalog_land_cover("unknown", None)
+            .unwrap_err();
+        for args in [
+            vec!["legend", unlisted],
+            vec!["legend", id, "--compare-with", unlisted, "--json"],
+        ] {
+            let error = lines(action(&args), |_| unreachable!()).unwrap_err();
+            assert_eq!(error.to_string(), expected.to_string());
+            let detail = format!("{error:#}");
+            assert!(!detail.contains("private.invalid") && !detail.contains("hidden"));
+        }
     }
 
     #[test]

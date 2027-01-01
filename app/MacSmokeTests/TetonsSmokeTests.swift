@@ -744,6 +744,23 @@ struct Journey {
             XCTAssertEqual(sample.engine.revision(), beforeSearch)
             try await Task.sleep(for: .milliseconds(500))
             try capture(window, "catalog-swissalti3d")
+
+            // A text search respects the previous board's manual collection.
+            catalog.browse(.landCover)
+            await catalog.settle()
+            XCTAssertTrue(controller.showCatalog(query: "WorldCover"))
+            await catalog.settleInterpretation()
+            let landCover = "worldcover.map-2021-v200"
+            XCTAssertTrue(catalog.visibleHits.contains { $0.datasetId == landCover })
+            catalog.reviewAlternative(landCover)
+            await catalog.settle()
+            XCTAssertEqual(catalog.descriptor?.id, landCover)
+            XCTAssertEqual(catalog.plan?.datasetId, landCover)
+            XCTAssertEqual(catalog.plan?.transfer?.unit, "cog_window")
+            XCTAssertTrue(catalog.canAdd, catalog.addDisabledReason ?? "Missing WorldCover plan")
+            XCTAssertEqual(sample.engine.revision(), beforeSearch)
+            try await Task.sleep(for: .milliseconds(500))
+            try capture(window, "catalog-worldcover")
         }
 
         do {

@@ -51,3 +51,29 @@ fn catalog_cli_lookouts_preserves_the_pinned_source_evidence() {
     assert_eq!(black_spring["raw"]["PRIM_LAT_DEC"], "45.6449894");
     assert!(black_spring["observer_height_m"].is_null());
 }
+
+#[test]
+fn catalog_cli_worldcover_legend_and_comparability() {
+    let run = |id: &str| {
+        Command::new(env!("CARGO_BIN_EXE_carto"))
+            .args([
+                "catalog",
+                "legend",
+                id,
+                "--compare-with",
+                "worldcover.map-2020-v100",
+                "--json",
+            ])
+            .output()
+            .unwrap()
+    };
+    let output = run("worldcover.map-2021-v200");
+    assert!(output.status.success());
+    let r: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(r["comparable"], false);
+    assert_eq!(
+        r["legend"]["classes"][0],
+        serde_json::json!([10, "#006400", "Tree cover"])
+    );
+    assert!(!run("other").status.success());
+}

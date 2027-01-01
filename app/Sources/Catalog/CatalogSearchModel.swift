@@ -7,6 +7,7 @@ import Observation
 enum CatalogCollection: Hashable, Sendable {
     case suggested
     case overture(product: String)
+    case landCover
     case census
     case acs
     case naturalEarth
@@ -25,6 +26,7 @@ enum CatalogCollection: Hashable, Sendable {
         switch self {
         case .suggested: "Suggested for This Map"
         case .overture(let product): "Overture · \(product.replacingOccurrences(of: "_", with: " ").capitalized)"
+        case .landCover: "Land Cover"
         case .census: "US Census"
         case .acs: "ACS five-year"
         case .naturalEarth: "Natural Earth"
@@ -43,6 +45,7 @@ enum CatalogCollection: Hashable, Sendable {
         switch self {
         case .suggested, .mySources, .projectFolder, .placeNames: break
         case .overture(let product): result.datasetIds = ["overture.\(product)"]
+        case .landCover: result.datasetIds = ["worldcover.map-2021-v200", "worldcover.map-2020-v100"]
         case .census: result.provider = "census"
         case .acs: result.role = "acs"
         case .naturalEarth: result.role = "natural_earth"
@@ -60,12 +63,15 @@ enum CatalogCollection: Hashable, Sendable {
         switch self {
         case .suggested: true
         case .overture(let product): hit.datasetId == "overture.\(product)"
+        case .landCover: hit.datasetId.hasPrefix("worldcover.")
         case .acs: hit.datasetId.hasPrefix("census.") && hit.datasetId.contains("-2024-") && !hit.datasetId.hasSuffix("-tiger")
         case .census: hit.datasetId.hasPrefix("census.")
         case .naturalEarth: hit.datasetId.hasPrefix("natural-earth.")
         case .hydrosheds: hit.datasetId.hasPrefix("hydrosheds.")
         // STAC imagery (#347) is raster too, but it is not elevation.
-        case .elevation: hit.geometry.isRaster && !Self.naturalEarth.contains(hit) && !CatalogStac.isStac(hit.datasetId) && !Self.services.contains(hit)
+        case .elevation:
+            hit.geometry.isRaster && !Self.landCover.contains(hit) && !Self.naturalEarth.contains(hit)
+                && !CatalogStac.isStac(hit.datasetId) && !Self.services.contains(hit)
         case .imagery: CatalogStac.isStac(hit.datasetId)
         case .mySources, .projectFolder, .placeNames: false
         case .services: ["wfs.", "ogc-features.", "wms.", "wmts."].contains { hit.datasetId.hasPrefix($0) }
@@ -503,7 +509,7 @@ final class CatalogSearchModel {
         switch chip.kind {
         case .data:
             let all: [CatalogCollection] = [.suggested, .census, .acs, .naturalEarth, .hydrosheds, .elevation, .imagery,
-                                            .mySources, .placeNames, .projectFolder, .services]
+                                            .landCover, .mySources, .placeNames, .projectFolder, .services]
                 + overtureProducts.map { .overture(product: $0.product) }
             let match = all.first { $0.title.localizedCaseInsensitiveCompare(value) == .orderedSame }
             if value.isEmpty { chooseCollection(.suggested) } else if let match { chooseCollection(match) }
@@ -722,6 +728,16 @@ final class CatalogSearchModel {
                       selection == self.selectSequence else { return }
                 self.censusError = CatalogText.message(error)
             }
+        }
+    }
+
+    /// Keep the current list when it includes the requested alternative.
+    /// A proposal or saved source may have pinned just the previous edition.
+    func reviewAlternative(_ id: String) {
+        if !isSearching, loadedRequest == searchRequest, visibleHits.contains(where: { $0.datasetId == id }) {
+            select(id)
+        } else {
+            reviewSavedSource(id)
         }
     }
 

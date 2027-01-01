@@ -373,6 +373,7 @@ private struct CatalogChipView: View {
                 Text(CatalogCollection.hydrosheds.title).tag(CatalogCollection.hydrosheds)
                 Text(CatalogCollection.elevation.title).tag(CatalogCollection.elevation)
                 Text(CatalogCollection.imagery.title).tag(CatalogCollection.imagery)
+                Text(CatalogCollection.landCover.title).tag(CatalogCollection.landCover)
                 Text(CatalogCollection.placeNames.title).tag(CatalogCollection.placeNames)
                 Text(CatalogCollection.mySources.title).tag(CatalogCollection.mySources)
                 Text(CatalogCollection.projectFolder.title).tag(CatalogCollection.projectFolder)
@@ -551,6 +552,7 @@ struct CatalogResultRow: View {
 struct CatalogCollectionsView: View {
     @Bindable var model: CatalogSearchModel
     @State private var localSource: CatalogLocalSource?
+    @State private var coverSheet = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -567,6 +569,7 @@ struct CatalogCollectionsView: View {
                 Section("Open Data") {
                     Label(CatalogCollection.elevation.title, systemImage: "mountain.2").tag(CatalogCollection.elevation)
                     Label(CatalogCollection.imagery.title, systemImage: "photo.on.rectangle.angled").tag(CatalogCollection.imagery)
+                    Label(CatalogCollection.landCover.title, systemImage: "leaf").tag(CatalogCollection.landCover)
                     Label(CatalogCollection.acs.title, systemImage: "chart.bar").tag(CatalogCollection.acs)
                     Label(CatalogCollection.census.title, systemImage: "map").tag(CatalogCollection.census)
                     Label(CatalogCollection.naturalEarth.title, systemImage: "globe.europe.africa").tag(CatalogCollection.naturalEarth)
@@ -588,6 +591,9 @@ struct CatalogCollectionsView: View {
                     .accessibilityHint("Inspect a web service, a file or a local folder")
                 }
                 Section("On This Mac") {
+                    Button { coverSheet = true } label: {
+                        Label("Land or Water Grid…", systemImage: "square.grid.3x3")
+                    }.buttonStyle(.plain).selectionDisabled()
                     Label(CatalogCollection.placeNames.title, systemImage: "mappin.and.ellipse").tag(CatalogCollection.placeNames)
                     Label(CatalogCollection.mySources.title, systemImage: "books.vertical").tag(CatalogCollection.mySources)
                 }
@@ -600,6 +606,7 @@ struct CatalogCollectionsView: View {
             CatalogFooter(cachedOn: model.page?.cachedOn)
         }
         .onAppear { model.searchIfNeeded() }
+        .sheet(isPresented: $coverSheet) { CatalogLocalCoverSheet(document: model.document) }
         .sheet(isPresented: $model.showingDirectory) {
             CatalogDirectorySheet(engine: model.document.engine, review: model.directory)
         }

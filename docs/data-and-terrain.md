@@ -9,7 +9,7 @@ close a map in the app before you change the same package with the CLI.
 [Vector data](#imported-data) · [Terrain](#terrain-authoring) · [Contours](#contours) ·
 [Slope and aspect](#slope-and-aspect-classes) · [Raster tiles](#tile-layers) ·
 [Remote imagery](#raster-layers-and-remote-cogs) · [Vector tiles](#vector-tiles) ·
-[PMTiles](#pmtiles-archives)
+[PMTiles](#pmtiles-archives) · [Land cover and water](#land-cover-and-water)
 
 ## Imported data
 
@@ -483,3 +483,78 @@ cargo test --workspace pmtiles_remote_reads_a_public_archive_by_range -- --ignor
 
 The default build was verified on 2026-10-10. Find current archives on
 [Protomaps Builds](https://maps.protomaps.com/builds/) if that snapshot expires.
+
+## Land cover and water
+
+In **Catalog → Open Data → Land Cover**, select WorldCover and choose **2020 · v100**
+or **2021 · v200**. Review the legend and the area before **Add to Map**. Previewing
+the legend reads bundled definitions offline. Add reads the required parts of the
+[ESA WorldCover](https://esa-worldcover.org/en/data-access) GeoTIFFs. A 3° tile
+has 36,000 cells on each side. The crop follows native cell edges at 1/12,000°
+(about 10 m), with a limit of 4,194,304 cells and 8,192 along either side.
+Zero is NoData. The package retains the single class band, release and source credit.
+
+The editions use different methods. Differences can reflect those methods even
+when both legends say “Tree cover” for code 10. Establish a documented crosswalk
+and validate the result before interpreting differences as forest loss or gain.
+Inspect the definitions without opening a map or contacting ESA with
+
+```sh
+carto catalog legend worldcover.map-2021-v200 --compare-with worldcover.map-2020-v100 --json
+```
+
+**Catalog → On This Mac → Land or Water Grid…** accepts a local, north-up,
+single-band unsigned 8- or 16-bit GeoTIFF with an EPSG reference. Use a
+self-contained chip of at most 96 MiB, 16,777,216 cells and 16,384 per side.
+Choose the edition from the source metadata. The app validates the grid and
+value range and records the digest. A matching range cannot confirm the
+publisher, edition or permission to distribute. Check the credit and terms
+against the original source before publishing.
+
+| Local profile | What the raw band means |
+| --- | --- |
+| `worldcover.map-2020-v100` and `worldcover.map-2021-v200` | ESA WorldCover class codes for the selected edition |
+| `annual-nlcd.conus-2023` | USGS Annual NLCD Collection 1.0 land cover for 2023 |
+| `corine.clc-2018` | CORINE 2018 three-digit codes, such as 311 for broad-leaved forest |
+| `jrc.history-2021` | JRC 1.4 yearly class. 0 is unobserved, 1 is dry, 2 is seasonal water and 3 is permanent water |
+| `jrc.occurrence` | JRC 1.4 occurrence in percent. 0 is a measured zero. The blue ramp is illustrative |
+| `jrc.observations` | JRC 1.4 valid observation count. 0 means no valid observations |
+
+Annual NLCD uses the class labels and RGB values in Table 2-2 of the
+[USGS Collection 1 Science Product User Guide](https://www.usgs.gov/centers/eros/science/annual-nlcd-science-product-user-guide).
+Code 250 is NoData and must be marked as such if present. CORINE uses the
+[CLC v20 100 m class table](https://developers.google.com/earth-engine/datasets/catalog/COPERNICUS_CORINE_V20_100m).
+If the file uses sequential palette indices, convert them to the matching
+three-digit codes before import.
+Follow the [Copernicus data policy](https://land.copernicus.eu/en/data-policy)
+when citing the raster and describe any modifications.
+
+For JRC, use the validity information supplied with the source. A file that
+uses a legitimate value as its NoData marker is ambiguous and will be refused.
+Keep the count and percentage as separate layers. To import a local file with the
+CLI, close the document in the app and run, for example,
+
+```sh
+carto catalog import-cover Map.bcarto corine.clc-2018 forest.tif
+```
+
+You can add a local grid without confirming print terms. To print a local
+WorldCover, Annual NLCD 2023 or CORINE 2018 chip, choose the file and select **Review source terms**. Verify
+the edition, credit and permission to print before checking the optional box
+and adding the grid. Choosing a file again or changing the edition clears
+the box. The CLI equivalent is to append `--confirm-print-terms` to the
+import command after reviewing the [WorldCover licence](https://creativecommons.org/licenses/by/4.0/),
+[USGS terms](https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits)
+or [Copernicus terms](https://land.copernicus.eu/en/data-policy).
+Confirmation applies only to that import. It grants no permission to embed
+or redistribute the underlying data.
+
+Use nearest sampling and preserve the raw values when reprojecting classes.
+The prepared layer keeps the original source credit and print conditions,
+even if you hide or remove the input layer. Describe modifications in the
+publication and cite the edition and study for WorldCover.
+Add a legend for class names and display colours. Printing requires the
+source credit in a visible page attribution block. Export the prepared
+GeoTIFF for raw cell values in another GIS. Use a type that holds every
+code, such as Int16 for CORINE. The raw file does not include the page
+legend or credit.

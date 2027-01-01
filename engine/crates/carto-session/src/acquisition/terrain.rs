@@ -301,6 +301,7 @@ pub(crate) fn prepare_terrain_working_copy(
         transformations.extend(crate::catalog_area::raster_envelope_note(&plan.area));
     }
     let snapshot = SourceSnapshot {
+        class_legend: None,
         overture: None,
         lookout: None,
         survey: plan.service_options.as_ref().and_then(|o| o.survey.clone()),

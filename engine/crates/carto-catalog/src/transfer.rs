@@ -27,7 +27,7 @@ impl TransferUnit {
             | "gnis"
             | "census"
             | crate::hydrosheds::PROVIDER => Self::FileRange,
-            "stac" | "copernicus" | "swisstopo" => Self::CogWindow,
+            "stac" | "worldcover" | "copernicus" | "swisstopo" => Self::CogWindow,
             "overture" => Self::ParquetGroup,
             "wfs" | "ogc-features" => Self::ServicePage,
             "wmts" | "aws" => Self::Tile,
@@ -120,6 +120,11 @@ impl TransferPlan {
             || (descriptor.id == crate::swiss::ID
                 && descriptor.licence.status == crate::LicenceStatus::Known
                 && descriptor.network.destination_host == "data.geo.admin.ch")
+            || (provider == "worldcover"
+                && descriptor.edition_rights().caching == crate::UseDecision::Allowed
+                && descriptor.licence.name.as_deref() == Some("CC BY 4.0")
+                && descriptor.network.destination_host == crate::land_cover::HOST
+                && crate::land_cover::legend(&descriptor.id).is_some())
             || (provider == "aws" && tiles.is_some_and(|n| n <= MAX_CHECKPOINT_ASSETS as u64));
         // Scale the synthetic 1,230-byte QA pack to three requests so Stop
         // can exercise a real range boundary with no external provider.

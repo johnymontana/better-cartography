@@ -99,8 +99,10 @@ mod overture;
 mod overture_tests;
 mod pinned_files;
 // Service imagery → a managed raster layer (#347; #348 calls it).
+mod land_cover;
 mod raster_commit;
 mod runner;
+pub use land_cover::LocalCover;
 // A STAC true-colour composite (#347).
 mod stac_imagery;
 pub(crate) mod swiss;
@@ -150,6 +152,7 @@ pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "ogc-features",
     "wfs",
     "stac",
+    "worldcover",
     "usgs",
     "wms",
     "wmts",
@@ -444,6 +447,7 @@ fn pending_owner(provider_id: &str, stages: &[Stage]) -> &'static str {
         "copernicus" => "#353",
         "gebco" => "#357",
         "aws" => "#352",
+        "worldcover" => "#1160",
         "stac" => "#347",
         "usgs" => "#354",
         "wms" | "wmts" => "#348",
@@ -494,6 +498,7 @@ fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner
         "copernicus" => Runner::Terrain(&copernicus::CopernicusRunner),
         "overture" => Runner::Vector(&overture::OvertureRunner),
         "ogc-features" | "wfs" => Runner::Vector(&ogc_features::OgcFeaturesRunner),
+        "worldcover" => Runner::Raster(&land_cover::WorldCover),
         "stac" => Runner::Raster(&stac_imagery::StacImageryRunner),
         "usgs" => Runner::Terrain(&usgs_3dep::ThreeDepRunner),
         "wms" | "wmts" if stages == LIVE_STAGES => {
@@ -522,6 +527,7 @@ pub(crate) fn planned_delivery(
         return Estimate::known(edition.detail());
     }
     match descriptor.provider_id.as_str() {
+        "worldcover" => Estimate::known(land_cover::DETAIL.to_owned()),
         "swisstopo" => plan
             .requested_detail
             .clone()
@@ -1822,6 +1828,7 @@ fn write_working_copy(
         None
     };
     let snapshot = SourceSnapshot {
+        class_legend: None,
         survey: None,
         overture,
         lookout: delivered.lookout,

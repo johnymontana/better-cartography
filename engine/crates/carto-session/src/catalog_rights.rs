@@ -165,6 +165,97 @@ mod tests {
     use crate::art::attribution_tests::{catalog_layer, session, spec};
 
     #[test]
+    fn prepared_class_map_retains_print_and_embedding_rules_after_removing_inputs() {
+        use carto_core::raster_preparation::{RasterPrecision, RasterRequest, RasterScaling};
+        use carto_core::{LayerId, LayerSource};
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let (mut s, dir, page, _) = session();
+        let path = dir.path().join("chip.tif");
+        carto_data::raster_crop::write_worldcover(
+            &path,
+            [10., 50.],
+            [2, 2],
+            vec![111, 112, 243, 111],
+        )
+        .unwrap();
+        let chip =
+            crate::LocalCover::prepare(&path, "corine.clc-2018", s.revision(), Default::default())
+                .unwrap()
+                .confirm_print_terms()
+                .unwrap();
+        let original = s.add_local_cover(chip).unwrap().id;
+        let receipt = s.layer_source(&original).unwrap().unwrap();
+        let credit = receipt.attribution_text.unwrap();
+        // Reproject the chip to Web Mercator, then crop the managed result.
+        let prepare = |s: &mut crate::Session, source: LayerId, side| {
+            let half = 111_319.490_793_273_57 / 24_000.;
+            let request = RasterRequest {
+                source,
+                name: format!("Classes {side}"),
+                bands: vec![1],
+                target_epsg: 3857,
+                origin: [1_113_194.907_932_735_7, 6_446_275.841_017_161],
+                resolution: [half, half / 50_f64.to_radians().cos()],
+                size: [side, side],
+                polygon: None,
+                categorical: true,
+                resampling: None,
+                datatype: RasterPrecision::Int16,
+                scaling: RasterScaling::Preserve,
+                nodata: 0.,
+                write_mask: true,
+            };
+            let report = s.raster_preview(request, Default::default()).unwrap();
+            s.raster_apply(report, Default::default()).unwrap()
+        };
+        let check = |s: &crate::Session| s.require_print_rights(s.project(), &s.project().pages[0]);
+        let first = prepare(&mut s, original.parse().unwrap(), 4);
+        s.set_layer_visibility(&original, false).unwrap();
+        assert!(check(&s).is_err());
+        let mut block = spec();
+        block.font = carto_core::art::FontSpec::new("Helvetica", 6.);
+        let block = s.add_attribution(&page, block).unwrap().node.id;
+        let verify = |s: &crate::Session, id: LayerId| {
+            let report = s.attribution_get(&block.to_string()).unwrap();
+            assert_eq!(report.current, std::slice::from_ref(&credit));
+            assert_eq!(report.sources.len(), 1);
+            assert_eq!(report.sources[0].layer_id, id.to_string());
+            assert_eq!(
+                s.layer_source(&id.to_string()).unwrap().unwrap().snapshot,
+                receipt.snapshot
+            );
+            check(s).unwrap();
+        };
+        verify(&s, first);
+        s.remove_layer(&original).unwrap();
+        let second = prepare(&mut s, first, 2);
+        s.remove_layer(&first.to_string()).unwrap();
+        let package = dir.path().join("prepared.bcarto");
+        s.save_package(&package).unwrap();
+        drop(s);
+        let mut s = crate::Session::open_package(&package).unwrap();
+        verify(&s, second);
+        let Err(error) = s.snapshot_portable_package(&s.document_id().to_string(), s.revision())
+        else {
+            panic!("embedding needs its own permission");
+        };
+        assert!(error.to_string().contains("embedding"), "{error}");
+        s.project.art_mut(block).unwrap().visible = false;
+        assert!(check(&s).is_err());
+        s.project.art_mut(block).unwrap().visible = true;
+        // Legacy class recipes without their source are never permission to print.
+        let Some(LayerSource::RasterPreparationV1 {
+            catalog_snapshot, ..
+        }) = &mut s.project.layer_mut(second).unwrap().source
+        else {
+            panic!("expected a prepared raster")
+        };
+        *catalog_snapshot = None;
+        assert!(check(&s).is_err());
+        assert_eq!(s.list_layer_sources().unreadable.len(), 1);
+    }
+
+    #[test]
     fn conditional_print_requires_ink_on_the_page() {
         let (mut s, dir, page, _) = session();
         catalog_layer(&mut s, dir.path(), "Roads", "overture.transportation");

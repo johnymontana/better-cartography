@@ -28,6 +28,11 @@ struct CatalogDetailView: View {
                                        stages: transfer.plan.stages.map(\.rawValue), datasetId: d.id, transferRecord: record)
                             .background(.regularMaterial, in: .rect(cornerRadius: 10))
                     }
+                    if d.providerId == "worldcover" {
+                        CatalogLandCoverLegend(engine: model.document.engine, datasetID: d.id) {
+                            model.reviewAlternative($0)
+                        }.id(d.id)
+                    }
                     if let review = model.plan?.opentopography, model.plan?.datasetId == d.id {
                         CatalogOpenTopographyCard(review: review) { model.reviewDirectUSGS() }
                     }

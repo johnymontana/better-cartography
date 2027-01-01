@@ -6333,6 +6333,122 @@
         }
       },
       "unavailable": "bands are requester-pays on s3://usgs-landsat; see #834"
+    },
+    {
+      "id": "worldcover.map-2020-v100",
+      "provider_id": "worldcover",
+      "provider_name": "ESA WorldCover",
+      "product": "map-2020-v100",
+      "title": "WorldCover 2020 · v100",
+      "summary": "Land cover at 10 m with 11 native classes. Different processing methods in 2020 and 2021 can mimic change. Review the legend before comparing.",
+      "geometry": {
+        "raster": {
+          "bands": 1
+        }
+      },
+      "coverage": "global",
+      "release": {
+        "id": "2020-v100",
+        "date": null,
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Checked tile N39W108 header, palette and edition paths. Each Add records the actual tile revisions."
+      },
+      "licence": {
+        "status": "known",
+        "name": "CC BY 4.0",
+        "url": "https://creativecommons.org/licenses/by/4.0/",
+        "attribution": "© ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium",
+        "checked_on": "2026-12-29",
+        "restrictions": [],
+        "note": "Credit the edition. Cite the dataset and study for publications. https://esa-worldcover.org/en/data-access"
+      },
+      "attribution_required": true,
+      "columns": [],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "10 m nominal · 1/12000° · native class codes",
+      "source_location": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v100/2020/map",
+      "network": {
+        "destination_host": "esa-worldcover.s3.eu-central-1.amazonaws.com",
+        "sends": "Add requests GeoTIFF tile names and byte ranges for the selected extent. These can reveal the area.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "land cover",
+        "forest",
+        "trees",
+        "crop",
+        "wetland",
+        "vegetation",
+        "categorical",
+        "2020",
+        "v100"
+      ],
+      "estimate_basis": "Native grid dimensions are known. Compressed blocks and bytes depend on the mapped area.",
+      "pinned_assets": [],
+      "feature_count": null,
+      "xyz": null
+    },
+    {
+      "id": "worldcover.map-2021-v200",
+      "provider_id": "worldcover",
+      "provider_name": "ESA WorldCover",
+      "product": "map-2021-v200",
+      "title": "WorldCover 2021 · v200",
+      "summary": "Land cover at 10 m with 11 native classes. Different processing methods in 2020 and 2021 can mimic change. Review the legend before comparing.",
+      "geometry": {
+        "raster": {
+          "bands": 1
+        }
+      },
+      "coverage": "global",
+      "release": {
+        "id": "2021-v200",
+        "date": null,
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "Checked tile N39W108 header, palette and edition paths. Each Add records the actual tile revisions."
+      },
+      "licence": {
+        "status": "known",
+        "name": "CC BY 4.0",
+        "url": "https://creativecommons.org/licenses/by/4.0/",
+        "attribution": "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium",
+        "checked_on": "2026-12-29",
+        "restrictions": [],
+        "note": "Credit the edition. Cite the dataset and study for publications. https://esa-worldcover.org/en/data-access"
+      },
+      "attribution_required": true,
+      "columns": [],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "10 m nominal · 1/12000° · native class codes",
+      "source_location": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map",
+      "network": {
+        "destination_host": "esa-worldcover.s3.eu-central-1.amazonaws.com",
+        "sends": "Add requests GeoTIFF tile names and byte ranges for the selected extent. These can reveal the area.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": null,
+      "keywords": [
+        "land cover",
+        "forest",
+        "trees",
+        "crop",
+        "wetland",
+        "vegetation",
+        "categorical",
+        "2021",
+        "v200"
+      ],
+      "estimate_basis": "Native grid dimensions are known. Compressed blocks and bytes depend on the mapped area.",
+      "pinned_assets": [],
+      "feature_count": null,
+      "xyz": null
     }
   ]
 }

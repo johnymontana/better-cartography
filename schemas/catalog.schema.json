@@ -130,6 +130,9 @@
     "scene_search": {
       "$ref": "#/$defs/SceneSearch"
     },
+    "cover_review": {
+      "$ref": "#/$defs/CoverReview"
+    },
     "scene_evidence_page": {
       "$ref": "#/$defs/SceneEvidencePage"
     },
@@ -231,6 +234,7 @@
     "stac_collection",
     "service_options",
     "scene_search",
+    "cover_review",
     "scene_evidence_page",
     "scene_read_request",
     "scene_read_result",
@@ -4830,6 +4834,17 @@
       "description": "The source record of one acquired layer.",
       "type": "object",
       "properties": {
+        "class_legend": {
+          "description": "Original band-one class definitions, separate from editable colours.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClassLegend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "overture": {
           "description": "Local verification receipt for the portable working copy.",
           "anyOf": [
@@ -4987,6 +5002,42 @@
         "licence",
         "retrieved_on",
         "credential"
+      ]
+    },
+    "ClassLegend": {
+      "description": "Class identity travels with the raw first band. Style changes may update\nthe displayed swatches but never change these source values or labels.",
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "type": "string"
+        },
+        "classes": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "integer",
+                "format": "uint16",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "minItems": 3,
+            "maxItems": 3
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dataset_id",
+        "classes"
       ]
     },
     "OvertureSubset": {
@@ -7468,6 +7519,106 @@
         "collection",
         "covers_area",
         "assets"
+      ]
+    },
+    "CoverReview": {
+      "description": "A bounded response for inspection. A matching vocabulary alone does not\nmake two observation methods comparable.",
+      "type": "object",
+      "properties": {
+        "legend": {
+          "$ref": "#/$defs/Legend"
+        },
+        "editions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "compare_with": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "comparable": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "guidance": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "legend",
+        "editions",
+        "guidance"
+      ]
+    },
+    "Legend": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/Kind"
+        },
+        "method": {
+          "type": "string"
+        },
+        "credit": {
+          "type": "string"
+        },
+        "classes": {
+          "description": "Native value, RGB hex colour, display name. Continuous values use descriptive stops.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "integer",
+                "format": "uint16",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "minItems": 3,
+            "maxItems": 3
+          }
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "kind",
+        "method",
+        "credit",
+        "classes",
+        "source"
+      ]
+    },
+    "Kind": {
+      "type": "string",
+      "enum": [
+        "classes",
+        "percent",
+        "count"
       ]
     },
     "SceneEvidencePage": {

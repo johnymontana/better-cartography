@@ -72,9 +72,9 @@ pub(crate) trait RasterRunner: Send + Sync {
 
 /// What a raster runner delivered.
 pub(crate) struct RasterDelivered {
-    /// A staged 8-bit RGB(A) GeoTIFF with its CRS and geotransform.
+    /// A staged single-band class or RGB(A) GeoTIFF with its CRS and geotransform.
     pub geotiff: PathBuf,
-    /// 3 or 4.
+    /// 3 or 4 for imagery, 1 for validated categorical grids.
     pub bands: u32,
     pub assets: Vec<ResolvedAsset>,
     pub delivered_detail: Option<String>,
@@ -94,10 +94,10 @@ pub(crate) struct RasterDelivered {
 /// A verified composite installed in a private store, not yet published.
 pub(crate) struct PreparedRasterAcquisition {
     pub(super) file: ManagedTerrainFile,
-    store: TerrainAssetStore,
-    style: RasterStyle,
+    pub(super) store: TerrainAssetStore,
+    pub(super) style: RasterStyle,
     /// The layer's extent in lon/lat, for the first layer's view.
-    lonlat: GeographicBounds,
+    pub(super) lonlat: GeographicBounds,
 }
 
 fn verify(reason: impl Into<String>) -> SessionError {
@@ -129,7 +129,13 @@ pub(crate) fn prepare_raster_working_copy(
             ));
         }
     }
-    if !matches!(delivered.bands, 3 | 4) {
+    if descriptor.provider_id == "worldcover" {
+        if delivered.bands != 1 || delivered.style != super::land_cover::style(&plan.dataset_id)? {
+            return Err(verify(
+                "WorldCover requires one raw class band with its edition legend.",
+            ));
+        }
+    } else if !matches!(delivered.bands, 3 | 4) {
         return Err(verify(format!(
             "an imagery layer has 3 or 4 bands, not {}",
             delivered.bands
@@ -174,6 +180,12 @@ pub(crate) fn prepare_raster_working_copy(
             other => other,
         })?;
     let snapshot = SourceSnapshot {
+        class_legend: carto_catalog::land_cover::legend(&plan.dataset_id)
+            .filter(|l| l.kind == carto_catalog::land_cover::Kind::Classes)
+            .map(|l| carto_core::raster_style::ClassLegend {
+                dataset_id: l.id.clone(),
+                classes: l.classes.clone(),
+            }),
         survey: None,
         overture: None,
         lookout: None,
@@ -343,8 +355,8 @@ pub(crate) struct RasterLinkDelivered {
 /// A checked live link, not yet published.
 pub(crate) struct PreparedRasterLink {
     source: RasterSource,
-    style: RasterStyle,
-    lonlat: GeographicBounds,
+    pub(super) style: RasterStyle,
+    pub(super) lonlat: GeographicBounds,
 }
 
 /// Check `delivered`'s link without opening it (GDAL's WMS/WMTS drivers
@@ -360,6 +372,7 @@ pub(crate) fn prepare_raster_link(
     }
     delivered.source.validate().map_err(verify)?;
     let snapshot = SourceSnapshot {
+        class_legend: None,
         survey: None,
         overture: None,
         lookout: None,

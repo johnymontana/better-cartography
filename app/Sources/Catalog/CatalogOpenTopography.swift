@@ -30,11 +30,7 @@ extension CatalogSearchModel {
     func reviewDirectUSGS() {
         guard selectedDatasetId == CatalogOpenTopographyReview.dataset,
               let id = plan?.opentopography?.directDatasetId, id == CatalogSurveyChoice.dataset else { return }
-        if !isSearching, visibleHits.contains(where: { $0.datasetId == id }) {
-            select(id)
-        } else {
-            reviewSavedSource(id)
-        }
+        reviewAlternative(id)
     }
 }
 

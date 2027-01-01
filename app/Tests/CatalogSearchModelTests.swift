@@ -505,6 +505,74 @@ struct CatalogSearchModelTests {
         #expect(model.visibleHits.first?.listing == "supported")
     }
 
+    @Test func worldCoverSearchRespectsTheChosenCollectionAndArea() async {
+        let (catalog, document) = model(RecordingCatalogClient())
+        defer { document.close() }
+        catalog.interpreter = nil
+        let area = CatalogAreaKind.place(name: "Matterhorn", provider: "manual",
+            bounds: .init(west: 7.65793, south: 45.97658, east: 7.65804, north: 45.97666))
+        catalog.browse(.elevation)
+        await catalog.settle()
+        catalog.chooseArea(area)
+        await catalog.settle()
+        catalog.submitQuery("WorldCover")
+        await catalog.settleInterpretation()
+        #expect(catalog.collection == .elevation)
+        #expect(catalog.searchError == nil && catalog.visibleHits.isEmpty)
+
+        catalog.browse(.landCover)
+        await catalog.settle()
+        catalog.submitQuery("WorldCover")
+        await catalog.settleInterpretation()
+        #expect(catalog.collection == .landCover)
+        #expect(catalog.areaKind == area)
+        #expect(catalog.searchError == nil)
+        #expect(Set(catalog.visibleHits.map(\.datasetId)) == [
+            "worldcover.map-2020-v100", "worldcover.map-2021-v200",
+        ])
+    }
+
+    @Test func worldCoverEditionSwitchReplacesAPinnedResultAndItsCredit() async throws {
+        let document = MapDocument()
+        defer { document.close() }
+        let launcher = RecordingLauncher()
+        let catalog = CatalogSearchModel(document: document, client: RecordingCatalogClient(engine: document.engine),
+                                         launcher: launcher)
+        let revision = document.engine.revision()
+        let older = "worldcover.map-2020-v100", newer = "worldcover.map-2021-v200"
+        catalog.chooseArea(CatalogSwissSurvey.matterhorn)
+        catalog.reviewSavedSource(older)
+        await catalog.settle()
+        let first = try #require(catalog.plan)
+        #expect(first.datasetId == older && first.attribution?.contains("2020") == true)
+        catalog.reviewAlternative(newer)
+        #expect(!catalog.canAdd && catalog.add() == nil)
+        await catalog.settle()
+        let next = try #require(catalog.plan)
+        #expect(catalog.visibleHits.map(\.datasetId) == [newer])
+        #expect(next.datasetId == newer && next.planId != first.planId)
+        #expect(next.attribution?.contains("2021") == true && next.area == first.area)
+        #expect(next.transfer?.unit == "cog_window" && next.transfer?.checkpointBudget?.approvedChargeCents == 0)
+        #expect(launcher.planIds.isEmpty && document.engine.revision() == revision)
+    }
+
+    @Test func dataChipSelectsBothWorldCoverEditions() async {
+        let (catalog, document) = model(RecordingCatalogClient())
+        defer { document.close() }
+        catalog.apply(.init(kind: .data, value: " land cover ", editable: true))
+        await catalog.settle()
+        #expect(catalog.collection == .landCover)
+        #expect(Set(catalog.visibleHits.map(\.datasetId)) == [
+            "worldcover.map-2020-v100", "worldcover.map-2021-v200",
+        ])
+    }
+
+    @Test func landCoverChangesNeedEditionReviewButNamesOpenSearch() {
+        #expect(CatalogComposerRoute.query(from: "Find forest change across these years") == nil)
+        #expect(CatalogComposerRoute.query(from: "Find WorldCover") == "WorldCover")
+        #expect(CatalogComposerRoute.query(from: "Find “forest change”") == "“forest change”")
+    }
+
     @Test func collectionsFilterBeforePagingAndChipsEdit() async throws {
         let client = RecordingCatalogClient()
         let (model, document) = model(client)

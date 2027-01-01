@@ -10472,6 +10472,61 @@
       }
     },
     {
+      "id": "catalog.legend.get",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "inspect",
+      "summary": "Inspect raw codes, published colours and methods offline. Compare land cover or water editions without asserting a change or starting Add. Defaults to WorldCover 2021.",
+      "arguments": [
+        {
+          "name": "dataset_id",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "One edition ID such as worldcover.map-2021-v200."
+        },
+        {
+          "name": "compare_with",
+          "type": "string",
+          "unit": "none",
+          "required": false,
+          "doc": "Other edition ID such as worldcover.map-2020-v100."
+        }
+      ],
+      "result": {
+        "type": "json",
+        "schema": "catalog.schema.json#/$defs/CoverReview"
+      },
+      "availability": {
+        "state": "implemented"
+      },
+      "effect": "inspect",
+      "prerequisites": [
+        "open_document"
+      ],
+      "cancellable": false,
+      "undoable": false,
+      "owner": "#1160",
+      "tests": [
+        "catalog_legend_checks_methods_offline",
+        "land_cover_profiles_preserve_domain_and_method"
+      ],
+      "bindings": {
+        "session": [
+          "Session.catalog_land_cover"
+        ],
+        "ffi": [
+          "Engine.catalog_land_cover"
+        ],
+        "cli": [
+          "catalog legend"
+        ],
+        "native": [
+          "CatalogLandCoverLegend"
+        ]
+      }
+    },
+    {
       "id": "catalog.library.query",
       "version": 1,
       "domain": "catalog",
@@ -12044,6 +12099,64 @@
         ],
         "native": [
           "LayerSourceSection"
+        ]
+      }
+    },
+    {
+      "id": "catalog.source.import_cover",
+      "version": 1,
+      "domain": "catalog",
+      "kind": "action",
+      "summary": "Add one local GeoTIFF as a managed land cover or water layer. The user declares the edition and chooses the file. The import validates the grid and raw values.",
+      "arguments": [
+        {
+          "name": "dataset_id",
+          "type": "string",
+          "unit": "none",
+          "required": true,
+          "doc": "The edition selected from the land cover or water legends."
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "unit": "none",
+          "required": true,
+          "doc": "The local single-band GeoTIFF chosen by the user."
+        }
+      ],
+      "result": {
+        "type": "object",
+        "shape": "The new layer's row of layer.tree.list: id, parent_id, name, kind, visibility, opacity, blend, lock and scale range."
+      },
+      "availability": {
+        "state": "host-only"
+      },
+      "effect": "reversible_edit",
+      "prerequisites": [
+        "open_document",
+        "file_read",
+        "user_consent"
+      ],
+      "cancellable": false,
+      "undoable": true,
+      "owner": "#1160",
+      "tests": [
+        "land_cover_local_chip_pins_raw_values_and_declared_edition_without_path",
+        "land_cover_annual_water_keeps_zero_unobserved_dry_water_and_nodata_distinct"
+      ],
+      "bindings": {
+        "session": [
+          "Session.add_local_cover"
+        ],
+        "ffi": [
+          "Engine.prepare_cover_chip",
+          "Engine.commit_cover_chip_native"
+        ],
+        "cli": [
+          "catalog import-cover"
+        ],
+        "native": [
+          "CatalogLocalCoverSheet"
         ]
       }
     },

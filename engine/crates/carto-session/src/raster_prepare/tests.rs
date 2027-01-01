@@ -161,3 +161,109 @@ fn raster_preparation_registry() {
     let report = s.raster_preview(r, Arc::default()).unwrap();
     assert_reads_every_argument(&mut s, "data.raster.apply", json!({"report":report}));
 }
+
+#[test]
+fn worldcover_reprojection_preserves_checkerboard_legend_and_raw_export() {
+    let _offline = carto_data::http::NetworkDenied::enter();
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("classes.tif");
+    carto_data::raster_crop::write_worldcover(
+        &src,
+        [0., 2. / 12000.],
+        [2, 2],
+        vec![10, 80, 80, 10],
+    )
+    .unwrap();
+    let mut s = Session::new("Class grid");
+    let id = s.import_raster(&src, None).unwrap().id.parse().unwrap();
+    let edition = carto_catalog::land_cover::legend("worldcover.map-2021-v200").unwrap();
+    let legend = ClassLegend {
+        dataset_id: edition.id.clone(),
+        classes: edition.classes.clone(),
+    };
+    let mut snapshot = crate::art::attribution_tests::snapshot(&edition.id);
+    snapshot.class_legend = Some(legend.clone());
+    s.project.layer_mut(id).unwrap().source = Some(LayerSource::Catalog {
+        snapshot: json!(snapshot),
+    });
+    // Input cell edges are 1/12000 degree apart. At the equator this
+    // projects to 9.2766 m. Split each into four Web Mercator pixels.
+    let half = 111_319.490_793_273_57 / 24_000.;
+    let mut request = RasterRequest {
+        source: id,
+        name: "Projected classes".into(),
+        bands: vec![1],
+        target_epsg: 3857,
+        origin: [0., 4. * half],
+        resolution: [half, half],
+        size: [4, 4],
+        polygon: None,
+        categorical: false,
+        resampling: Some(RasterSampling::Bilinear),
+        datatype: RasterPrecision::UInt8,
+        scaling: RasterScaling::Preserve,
+        nodata: 0.,
+        write_mask: true,
+    };
+    assert!(s.raster_estimate(request.clone()).is_err());
+    assert!(s.raster_preview(request.clone(), Arc::default()).is_err());
+    request.categorical = true;
+    assert!(s.raster_preview(request.clone(), Arc::default()).is_err());
+    request.resampling = Some(RasterSampling::Nearest);
+    request.nodata = 95.; // A valid legend code even though absent from this crop.
+    assert!(s.raster_estimate(request.clone()).is_err());
+    request.nodata = 0.;
+    let preview = s.raster_preview(request.clone(), Arc::default()).unwrap();
+    assert_eq!(preview.recipe.valid_pixels, 16);
+    assert_eq!(preview.recipe.class_legend.as_ref(), Some(&legend));
+    let mut forged = preview.clone();
+    forged.recipe.class_legend = None;
+    assert!(s.raster_apply(forged, Arc::default()).is_err());
+    let projected = s.raster_apply(preview, Arc::default()).unwrap();
+    let package = dir.path().join("cover.bcarto");
+    s.save_package(&package).unwrap();
+    drop(s);
+    let mut reopened = Session::open_package(&package).unwrap();
+    let layer = reopened.project().layer(projected).unwrap();
+    assert_eq!(class_legend(layer), Some(legend.clone()));
+    assert_eq!(
+        reopened
+            .layer_source(&projected.to_string())
+            .unwrap()
+            .unwrap()
+            .snapshot,
+        snapshot
+    );
+    let LayerKind::Raster { style, .. } = &layer.kind else {
+        panic!("raster expected")
+    };
+    assert_eq!(Some(style), legend.style().as_ref());
+    let exported = dir.path().join("exported.tif");
+    reopened
+        .export_prepared_raster(projected, &exported)
+        .unwrap();
+    let raw = carto_data::RasterReader::open_geotiff(&exported)
+        .unwrap()
+        .read_window(
+            "EPSG:3857",
+            request.extent(),
+            4,
+            4,
+            &[1],
+            carto_core::Resampling::Nearest,
+            true,
+        )
+        .unwrap();
+    assert_eq!(
+        raw.bands[0],
+        [
+            10., 10., 80., 80., 10., 10., 80., 80., 80., 80., 10., 10., 80., 80., 10., 10.
+        ]
+    );
+    request.source = projected;
+    request.categorical = false;
+    assert!(reopened.raster_estimate(request.clone()).is_err());
+    request.categorical = true;
+    let again = reopened.raster_preview(request, Arc::default()).unwrap();
+    assert_eq!(again.recipe.class_legend, Some(legend));
+}

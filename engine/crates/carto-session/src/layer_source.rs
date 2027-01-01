@@ -102,18 +102,44 @@ fn snapshot_of(layer: &Layer) -> Result<Option<SourceSnapshot>, SessionError> {
     })
 }
 
+fn stored_snapshot(layer: &Layer) -> Option<&serde_json::Value> {
+    match &layer.source {
+        Some(LayerSource::Catalog { snapshot }) => Some(snapshot),
+        Some(LayerSource::RasterPreparationV1 {
+            catalog_snapshot, ..
+        }) => catalog_snapshot.as_ref(),
+        None | Some(LayerSource::TerrainSurfaceV1 { .. } | LayerSource::LocalFileV1 { .. }) => None,
+    }
+}
+
+/// Copy one original receipt without nesting the previous preparation.
+/// Refuse unreadable evidence before creating another independently usable layer.
+pub(crate) fn retained_snapshot(layer: &Layer) -> Result<Option<serde_json::Value>, SessionError> {
+    snapshot_of(layer)?;
+    Ok(stored_snapshot(layer).cloned())
+}
+
 /// [`snapshot_of`] with the bare parse error. The attribution block's
 /// credits read it too (`art::attribution`, #884).
 pub(crate) fn parse_snapshot(layer: &Layer) -> Result<Option<SourceSnapshot>, serde_json::Error> {
-    match &layer.source {
-        None
-        | Some(
-            LayerSource::TerrainSurfaceV1 { .. }
-            | LayerSource::RasterPreparationV1 { .. }
-            | LayerSource::LocalFileV1 { .. },
-        ) => Ok(None),
-        Some(LayerSource::Catalog { snapshot }) => SourceSnapshot::from_stored(snapshot).map(Some),
+    let source = stored_snapshot(layer)
+        .map(SourceSnapshot::from_stored)
+        .transpose()?;
+    if let Some(LayerSource::RasterPreparationV1 { recipe, .. }) = &layer.source {
+        // A class map cannot lose its edition or borrow another edition's
+        // rights, even if a legacy document has no retained receipt.
+        let legend = source.as_ref().and_then(|s| s.class_legend.as_ref());
+        if legend != recipe.class_legend.as_ref()
+            || source
+                .as_ref()
+                .is_some_and(|s| legend.is_some_and(|l| l.dataset_id != s.dataset_id))
+        {
+            return Err(serde::de::Error::custom(
+                "The prepared classes have missing or inconsistent catalog evidence.",
+            ));
+        }
     }
+    Ok(source)
 }
 
 fn provider_name(catalog: &Catalog, snapshot: &SourceSnapshot) -> Option<String> {

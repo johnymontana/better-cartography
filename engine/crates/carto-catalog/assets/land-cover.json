@@ -1,0 +1,527 @@
+[
+  {
+    "id": "worldcover.map-2020-v100",
+    "title": "WorldCover 2020 · v100",
+    "kind": "classes",
+    "method": "ESA WorldCover v100",
+    "credit": "© ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium",
+    "classes": [
+      [
+        10,
+        "#006400",
+        "Tree cover"
+      ],
+      [
+        20,
+        "#ffbb22",
+        "Shrubland"
+      ],
+      [
+        30,
+        "#ffff4c",
+        "Grassland"
+      ],
+      [
+        40,
+        "#f096ff",
+        "Cropland"
+      ],
+      [
+        50,
+        "#fa0000",
+        "Built-up"
+      ],
+      [
+        60,
+        "#b4b4b4",
+        "Bare / sparse vegetation"
+      ],
+      [
+        70,
+        "#f0f0f0",
+        "Snow and ice"
+      ],
+      [
+        80,
+        "#0064c8",
+        "Permanent water bodies"
+      ],
+      [
+        90,
+        "#0096a0",
+        "Herbaceous wetland"
+      ],
+      [
+        95,
+        "#00cf75",
+        "Mangroves"
+      ],
+      [
+        100,
+        "#fae6a0",
+        "Moss and lichen"
+      ]
+    ],
+    "source": "https://esa-worldcover.org/en/data-access"
+  },
+  {
+    "id": "worldcover.map-2021-v200",
+    "title": "WorldCover 2021 · v200",
+    "kind": "classes",
+    "method": "ESA WorldCover v200",
+    "credit": "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium",
+    "classes": [
+      [
+        10,
+        "#006400",
+        "Tree cover"
+      ],
+      [
+        20,
+        "#ffbb22",
+        "Shrubland"
+      ],
+      [
+        30,
+        "#ffff4c",
+        "Grassland"
+      ],
+      [
+        40,
+        "#f096ff",
+        "Cropland"
+      ],
+      [
+        50,
+        "#fa0000",
+        "Built-up"
+      ],
+      [
+        60,
+        "#b4b4b4",
+        "Bare / sparse vegetation"
+      ],
+      [
+        70,
+        "#f0f0f0",
+        "Snow and ice"
+      ],
+      [
+        80,
+        "#0064c8",
+        "Permanent water bodies"
+      ],
+      [
+        90,
+        "#0096a0",
+        "Herbaceous wetland"
+      ],
+      [
+        95,
+        "#00cf75",
+        "Mangroves"
+      ],
+      [
+        100,
+        "#fae6a0",
+        "Moss and lichen"
+      ]
+    ],
+    "source": "https://esa-worldcover.org/en/data-access"
+  },
+  {
+    "id": "annual-nlcd.conus-2023",
+    "title": "Annual NLCD · CONUS 2023",
+    "kind": "classes",
+    "method": "Annual NLCD Collection 1.0 land cover",
+    "credit": "USGS Annual NLCD Collection 1.0, 2023 (CONUS). https://doi.org/10.5066/P94UXNTS",
+    "classes": [
+      [
+        11,
+        "#466b9f",
+        "Open Water"
+      ],
+      [
+        12,
+        "#d1def8",
+        "Perennial Ice/Snow"
+      ],
+      [
+        21,
+        "#dec5c5",
+        "Developed, Open Space"
+      ],
+      [
+        22,
+        "#d99282",
+        "Developed, Low Intensity"
+      ],
+      [
+        23,
+        "#eb0000",
+        "Developed, Medium Intensity"
+      ],
+      [
+        24,
+        "#ab0000",
+        "Developed, High Intensity"
+      ],
+      [
+        31,
+        "#b3ac9f",
+        "Barren Land (Rock/Sand/Clay)"
+      ],
+      [
+        41,
+        "#68ab5f",
+        "Deciduous Forest"
+      ],
+      [
+        42,
+        "#1c5f2c",
+        "Evergreen Forest"
+      ],
+      [
+        43,
+        "#b5c58f",
+        "Mixed Forest"
+      ],
+      [
+        52,
+        "#ccb879",
+        "Shrub/Scrub"
+      ],
+      [
+        71,
+        "#dfdfc2",
+        "Grassland/Herbaceous"
+      ],
+      [
+        81,
+        "#dcd939",
+        "Pasture/Hay"
+      ],
+      [
+        82,
+        "#ab6c28",
+        "Cultivated Crops"
+      ],
+      [
+        90,
+        "#b8d9eb",
+        "Woody Wetlands"
+      ],
+      [
+        95,
+        "#6c9fb8",
+        "Emergent Herbaceous Wetlands"
+      ]
+    ],
+    "source": "https://www.usgs.gov/centers/eros/science/annual-nlcd-science-product-user-guide"
+  },
+  {
+    "id": "corine.clc-2018",
+    "title": "CORINE 2018 · three-digit CLC codes",
+    "kind": "classes",
+    "method": "CLC 2018 v20 · 100 m",
+    "credit": "CORINE 2018 (EEA). Generated using European Union's Copernicus Land Monitoring Service information. https://doi.org/10.2909/960998c1-1870-4e82-8051-6485205ebbac",
+    "classes": [
+      [
+        111,
+        "#e6004d",
+        "Continuous urban fabric"
+      ],
+      [
+        112,
+        "#ff0000",
+        "Discontinuous urban fabric"
+      ],
+      [
+        121,
+        "#cc4df2",
+        "Industrial or commercial units"
+      ],
+      [
+        122,
+        "#cc0000",
+        "Road and rail networks and associated land"
+      ],
+      [
+        123,
+        "#e6cccc",
+        "Port areas"
+      ],
+      [
+        124,
+        "#e6cce6",
+        "Airports"
+      ],
+      [
+        131,
+        "#a600cc",
+        "Mineral extraction sites"
+      ],
+      [
+        132,
+        "#a64dcc",
+        "Dump sites"
+      ],
+      [
+        133,
+        "#ff4dff",
+        "Construction sites"
+      ],
+      [
+        141,
+        "#ffa6ff",
+        "Green urban areas"
+      ],
+      [
+        142,
+        "#ffe6ff",
+        "Sport and leisure facilities"
+      ],
+      [
+        211,
+        "#ffffa8",
+        "Non-irrigated arable land"
+      ],
+      [
+        212,
+        "#ffff00",
+        "Permanently irrigated land"
+      ],
+      [
+        213,
+        "#e6e600",
+        "Rice fields"
+      ],
+      [
+        221,
+        "#e68000",
+        "Vineyards"
+      ],
+      [
+        222,
+        "#f2a64d",
+        "Fruit trees and berry plantations"
+      ],
+      [
+        223,
+        "#e6a600",
+        "Olive groves"
+      ],
+      [
+        231,
+        "#e6e64d",
+        "Pastures"
+      ],
+      [
+        241,
+        "#ffe6a6",
+        "Annual crops associated with permanent crops"
+      ],
+      [
+        242,
+        "#ffe64d",
+        "Complex cultivation patterns"
+      ],
+      [
+        243,
+        "#e6cc4d",
+        "Land principally occupied by agriculture, with significant areas of natural vegetation"
+      ],
+      [
+        244,
+        "#f2cca6",
+        "Agro-forestry areas"
+      ],
+      [
+        311,
+        "#80ff00",
+        "Broad-leaved forest"
+      ],
+      [
+        312,
+        "#00a600",
+        "Coniferous forest"
+      ],
+      [
+        313,
+        "#4dff00",
+        "Mixed forest"
+      ],
+      [
+        321,
+        "#ccf24d",
+        "Natural grasslands"
+      ],
+      [
+        322,
+        "#a6ff80",
+        "Moors and heathland"
+      ],
+      [
+        323,
+        "#a6e64d",
+        "Sclerophyllous vegetation"
+      ],
+      [
+        324,
+        "#a6f200",
+        "Transitional woodland-shrub"
+      ],
+      [
+        331,
+        "#e6e6e6",
+        "Beaches, dunes, sands"
+      ],
+      [
+        332,
+        "#cccccc",
+        "Bare rocks"
+      ],
+      [
+        333,
+        "#ccffcc",
+        "Sparsely vegetated areas"
+      ],
+      [
+        334,
+        "#000000",
+        "Burnt areas"
+      ],
+      [
+        335,
+        "#a6e6cc",
+        "Glaciers and perpetual snow"
+      ],
+      [
+        411,
+        "#a6a6ff",
+        "Inland marshes"
+      ],
+      [
+        412,
+        "#4d4dff",
+        "Peat bogs"
+      ],
+      [
+        421,
+        "#ccccff",
+        "Salt marshes"
+      ],
+      [
+        422,
+        "#e6e6ff",
+        "Salines"
+      ],
+      [
+        423,
+        "#a6a6e6",
+        "Intertidal flats"
+      ],
+      [
+        511,
+        "#00ccf2",
+        "Water courses"
+      ],
+      [
+        512,
+        "#80f2e6",
+        "Water bodies"
+      ],
+      [
+        521,
+        "#00ffa6",
+        "Coastal lagoons"
+      ],
+      [
+        522,
+        "#a6ffe6",
+        "Estuaries"
+      ],
+      [
+        523,
+        "#e6f2ff",
+        "Sea and ocean"
+      ]
+    ],
+    "source": "https://land.copernicus.eu/en/products/corine-land-cover/clc2018"
+  },
+  {
+    "id": "jrc.history-2021",
+    "title": "JRC water history · 2021",
+    "kind": "classes",
+    "method": "JRC GSW 1.4 yearly classification",
+    "credit": "Source EC JRC / Google, Global Surface Water 1.4, 2021",
+    "classes": [
+      [
+        0,
+        "#cccccc",
+        "Unobserved"
+      ],
+      [
+        1,
+        "#ffffff",
+        "Not water"
+      ],
+      [
+        2,
+        "#99d9ea",
+        "Seasonal water"
+      ],
+      [
+        3,
+        "#0000ff",
+        "Permanent water"
+      ]
+    ],
+    "source": "https://developers.google.com/earth-engine/datasets/catalog/JRC_GSW1_4_YearlyHistory"
+  },
+  {
+    "id": "jrc.occurrence",
+    "title": "JRC occurrence · 1984–2021",
+    "kind": "percent",
+    "method": "JRC GSW 1.4 occurrence (%) · illustrative blue ramp",
+    "credit": "Source EC JRC / Google, Global Surface Water 1.4",
+    "classes": [
+      [
+        0,
+        "#ffffff",
+        "0% · observed, never water"
+      ],
+      [
+        100,
+        "#0000ff",
+        "100% · always water"
+      ]
+    ],
+    "source": "https://global-surface-water.appspot.com/download"
+  },
+  {
+    "id": "jrc.observations",
+    "title": "JRC valid observations · 1984–2021",
+    "kind": "count",
+    "method": "JRC GSW 1.4 valid observation count",
+    "credit": "Source EC JRC / Google, Global Surface Water 1.4",
+    "classes": [
+      [
+        0,
+        "#eeeeee",
+        "Unobserved"
+      ],
+      [
+        1,
+        "#807dba",
+        "One valid observation"
+      ],
+      [
+        100,
+        "#3f007d",
+        "100+ observations"
+      ]
+    ],
+    "source": "https://global-surface-water.appspot.com/download"
+  }
+]

@@ -143,6 +143,16 @@ impl Session {
         Ok(page)
     }
 
+    /// Offline edition and class review. Unknown product IDs are never echoed.
+    pub fn catalog_land_cover(
+        &self,
+        id: &str,
+        other: Option<&str>,
+    ) -> Result<carto_catalog::land_cover::CoverReview, SessionError> {
+        carto_catalog::land_cover::review(id, other)
+            .map_err(|reason| invalid("/dataset_id", "missing_target", reason))
+    }
+
     /// One bundled descriptor; `no catalog dataset <id>` for an unknown id.
     pub fn catalog_describe(&self, dataset_id: &str) -> Result<DatasetDescriptor, SessionError> {
         self.catalog()

@@ -226,3 +226,21 @@ struct CatalogStacTests {
         }
     }
 }
+
+@MainActor
+struct CatalogCoverTests {
+    @Test func worldCoverKeepsEditionAndPublishedCodes() throws {
+        let engine = Engine()
+        let before = engine.revision()
+        let text = try engine.catalogLandCover(datasetId: "worldcover.map-2021-v200", compareWith: "worldcover.map-2020-v100")
+        let result = try CatalogJSON.decode(CatalogCoverReview.self, from: text)
+        #expect(result.legend.classes.count == 11)
+        #expect(result.legend.classes.first?.id == 10)
+        #expect(result.legend.classes.first?.rgb == 0x006400)
+        #expect(result.comparable == false)
+        #expect(throws: (any Error).self) {
+            _ = try engine.catalogLandCover(datasetId: "unknown", compareWith: nil)
+        }
+        #expect(engine.revision() == before)
+    }
+}
