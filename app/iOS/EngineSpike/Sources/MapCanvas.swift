@@ -43,7 +43,8 @@ struct MapCanvas: UIViewRepresentable {
         init(document: OpenedDocument, model: SpikeModel) {
             self.model = model
             renderer = SpikeCanvasRenderer(
-                engine: document.engine, queue: CanvasGPU.queue, extent: model.firstExtent(of: document))
+                engine: document.engine, document: document.instance, queue: CanvasGPU.queue,
+                extent: model.firstExtent(of: document))
             super.init()
             renderer.onFrame = { [weak model] frame in model?.drew(frame) }
             renderer.onFailure = { [weak model] text in model?.renderFailed(text) }
@@ -78,7 +79,35 @@ struct MapCanvas: UIViewRepresentable {
             renderer.redrawWhenScenesAreReady(in: view)
             self.view = view
             model.showing(renderer.extent)
+            model.attach(canvas: self)
             return view
+        }
+
+        // MARK: - Scripted movement (`--tour`)
+
+        /// The extent on screen, grown to the view's aspect ratio.
+        var shown: ViewExtent? {
+            view.map { shownExtent(in: $0) }
+        }
+
+        /// Move to `target` the way a gesture does: live frames of the cached
+        /// scene while the extent changes, then, when the movement ends, one
+        /// settled frame that makes the engine build the scene of `target`.
+        /// simctl cannot inject touches, so this stands in for the fingers;
+        /// the recognisers' own arithmetic is not exercised by it.
+        func animate(to target: ViewExtent, steps: Int, interval: Duration) async {
+            guard let view, steps > 0 else { return }
+            let start = shownExtent(in: view)
+            begin()
+            for step in 1...steps {
+                let t = Double(step) / Double(steps)
+                renderer.extent = step == steps ? target : ViewExtent(
+                    minX: start.minX + (target.minX - start.minX) * t, minY: start.minY + (target.minY - start.minY) * t,
+                    maxX: start.maxX + (target.maxX - start.maxX) * t, maxY: start.maxY + (target.maxY - start.maxY) * t)
+                view.setNeedsDisplay()
+                try? await Task.sleep(for: interval)
+            }
+            end()
         }
 
         /// Show the extent a button asked for, once.

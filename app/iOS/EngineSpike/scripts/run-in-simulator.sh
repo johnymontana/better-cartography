@@ -15,15 +15,26 @@
 #                          default app/build/ios-spike-run/<device>-<time>
 #   --timeout <seconds>    how long to wait for the verdict, default 180
 #   --settle <seconds>     pause between the verdict and the screenshot, default 2
+#   --script               the app arguments include --tour or --save-roundtrip: after the
+#                          first frame, wait (within the same timeout) for "SPIKE script done"
+#   --shot-on <ERE>        take a screenshot each time the app prints a new line matching this
+#                          extended regular expression: shot-01.png, shot-02.png, … with the
+#                          lines in shots.txt (for the stops of --tour: 'SPIKE tour stop')
 #   --keep-running         leave the app running afterwards
 #   --shutdown             shut the device down afterwards, if this script booted it
 #
 # App arguments: --sample tetons|vector|empty, --extent minx,miny,maxx,maxy, --probe,
-# --skip-runtime-init, --exit-after <seconds>.
+# --skip-runtime-init, --exit-after <seconds>, --overlay full|compact|off, --tour,
+# --tour-hold <seconds>, --save-roundtrip.
 #
-# Exit status: 0 the app printed "SPIKE first-frame ok <ms>"; 1 it printed "SPIKE error
-# <text>" first; 3 neither within the timeout; 4 the app exited (or crashed) without
-# a verdict; 2 usage or set-up error.
+# Exit status: 0 the app printed "SPIKE first-frame ok <ms>" (and, with --script, "SPIKE
+# script done ok"); 1 it printed "SPIKE error <text>" first; 3 no verdict (or, with
+# --script, no "SPIKE script done") within the timeout; 4 the app exited (or crashed)
+# without a verdict; 5 the scripted steps ended with "SPIKE script done FAIL"; 2 usage or
+# set-up error.
+#
+# Also written to the output directory: memory.txt, the Mac's `footprint` of the app's
+# process just before it is stopped (a simulator process is a process of the Mac).
 #
 # The output directory must be one CoreSimulator can write: it opens the redirected
 # stdout itself, and for a directory it cannot reach it creates no file and reports
@@ -41,6 +52,8 @@ TIMEOUT=180
 SETTLE=2
 KEEP_RUNNING=0
 SHUTDOWN=0
+SCRIPT=0
+SHOT_ON=""
 
 fail() { echo "run-in-simulator.sh: $*" >&2; exit 2; }
 
@@ -52,6 +65,8 @@ while [ $# -gt 0 ]; do
     --out) OUT="$2"; shift 2 ;;
     --timeout) TIMEOUT="$2"; shift 2 ;;
     --settle) SETTLE="$2"; shift 2 ;;
+    --script) SCRIPT=1; shift ;;
+    --shot-on) SHOT_ON="$2"; shift 2 ;;
     --keep-running) KEEP_RUNNING=1; shift ;;
     --shutdown) SHUTDOWN=1; shift ;;
     -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
@@ -96,7 +111,7 @@ if [ -z "$OUT" ]; then
 fi
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
-rm -f "$OUT/stdout.txt" "$OUT/stderr.txt" "$OUT/screen.png" "$OUT/oslog.txt"
+rm -f "$OUT/stdout.txt" "$OUT/stderr.txt" "$OUT/screen.png" "$OUT/oslog.txt" "$OUT/memory.txt" "$OUT/shots.txt" "$OUT"/shot-*.png
 : > "$OUT/.started"
 
 echo "device   $NAME ($UDID), was $STATE"
@@ -132,10 +147,41 @@ verdict() {
     echo 1
   fi
 }
+# --shot-on: one screenshot per new matching line of stdout.
+shots=0
+take_shots() {
+  [ -n "$SHOT_ON" ] || return 0
+  local matched line
+  matched=$(grep -cE "$SHOT_ON" "$OUT/stdout.txt" 2>/dev/null || true)
+  while [ "${matched:-0}" -gt "$shots" ]; do
+    shots=$((shots + 1))
+    line=$(grep -E "$SHOT_ON" "$OUT/stdout.txt" | sed -n "${shots}p")
+    name=$(printf 'shot-%02d.png' "$shots")
+    if xcrun simctl io "$UDID" screenshot "$OUT/$name" > /dev/null 2>&1; then
+      printf '%s\t%s\n' "$name" "$line" >> "$OUT/shots.txt"
+      echo "shot     $name  $line"
+    else
+      echo "shot     FAILED for: $line"
+    fi
+  done
+}
 status=3
 deadline=$((STARTED + TIMEOUT))
 while [ "$(date +%s)" -lt "$deadline" ]; do
+  take_shots
   status=$(verdict 3)
+  if [ "$status" = 0 ] && [ "$SCRIPT" = 1 ]; then
+    # The first frame is there; the scripted steps end with their own line.
+    done_line=$(grep -m 1 -E '^SPIKE script done ' "$OUT/stdout.txt" 2>/dev/null || true)
+    case "$done_line" in
+      "SPIKE script done ok"*) take_shots; break ;;
+      "SPIKE script done "*) take_shots; status=5; break ;;
+    esac
+    if ! kill -0 "$APP_PID" 2>/dev/null; then status=4; break; fi
+    status=3
+    sleep 0.3
+    continue
+  fi
   [ "$status" != 3 ] && break
   # A simulator process is a process of this Mac. Read stdout once more after it
   # has gone: --exit-after ends the app right after its verdict.
@@ -160,6 +206,15 @@ elapsed=$(( $(date +%s) - STARTED + 5 ))
 xcrun simctl spawn "$UDID" log show --last "${elapsed}s" --style compact \
   --predicate 'subsystem == "com.bettercartography.spike.ios-engine"' > "$OUT/oslog.txt" 2>/dev/null || true
 
+# The Mac's accounting of the app's process: current and peak physical footprint.
+if kill -0 "$APP_PID" 2>/dev/null; then
+  {
+    echo "footprint of pid $APP_PID ($BUNDLE_ID on $NAME), $(date -u +%Y-%m-%dT%H:%M:%SZ); SIMULATOR process on this Mac"
+    footprint "$APP_PID" 2>&1 | sed -n '1,12p' || true
+  } > "$OUT/memory.txt"
+  echo "memory   $OUT/memory.txt: $(grep -m 1 -oE 'Footprint: [0-9.]+ [A-Za-z]+' "$OUT/memory.txt" || echo 'no footprint line') now (the app prints its own peak: SPIKE memory …)"
+fi
+
 if [ "$status" = 4 ]; then
   # A crash report takes a few seconds to be written.
   report=$(find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -name "$EXECUTABLE-*.ips" -newer "$OUT/.started" 2>/dev/null | sort | tail -n 1)
@@ -182,10 +237,11 @@ fi
 case "$status" in
   0) case "$BUNDLE_ID" in
        *.hostonly) echo "verdict  host-only stand-in ran, NOT a render proof: $(grep -m 1 -E "$VERDICT" "$OUT/stdout.txt")" ;;
-       *) echo "verdict  ok: $(grep -m 1 -E "$VERDICT" "$OUT/stdout.txt")" ;;
+       *) echo "verdict  ok: $(grep -m 1 -E "$VERDICT" "$OUT/stdout.txt")$([ "$SCRIPT" = 1 ] && echo "; $(grep -m 1 '^SPIKE script done ' "$OUT/stdout.txt")")" ;;
      esac ;;
   1) echo "verdict  FAILED: $(grep -m 1 '^SPIKE error ' "$OUT/stdout.txt")" ;;
-  3) echo "verdict  none within ${TIMEOUT}s" ;;
+  3) echo "verdict  none within ${TIMEOUT}s$([ "$SCRIPT" = 1 ] && echo " (or no 'SPIKE script done')")" ;;
   4) echo "verdict  the app exited without one" ;;
+  5) echo "verdict  FAILED in the scripted steps: $(grep '^SPIKE error ' "$OUT/stdout.txt" | tail -n 1)" ;;
 esac
 exit "$status"

@@ -40,28 +40,68 @@ struct ContentView: View {
     let model: SpikeModel
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
+        let style = model.arguments.overlay
+        ZStack(alignment: style == .compact ? .bottomLeading : .topLeading) {
             if let document = model.document {
+                // A new opening (the package `--save-roundtrip` read back) gets a new canvas.
                 MapCanvas(document: document, model: model, request: model.extentRequest)
+                    .id(document.instance)
                     .ignoresSafeArea()
             } else {
                 Color(white: 0.16).ignoresSafeArea()
             }
-            VStack(alignment: .leading, spacing: 8) {
-                StatusOverlay(model: model)
-                    .allowsHitTesting(false)
-                if model.document != nil {
-                    HStack(spacing: 8) {
-                        Button("Home") { model.showHome() }
-                        Button("Fit data") { model.showData() }
-                            .disabled(model.dataExtent == nil)
+            switch style {
+            case .full:
+                VStack(alignment: .leading, spacing: 8) {
+                    StatusOverlay(model: model)
+                        .allowsHitTesting(false)
+                    if model.document != nil {
+                        HStack(spacing: 8) {
+                            Button("Home") { model.showHome() }
+                            Button("Fit data") { model.showData() }
+                                .disabled(model.dataExtent == nil)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
                 }
+                .padding(8)
+            case .compact:
+                CompactOverlay(model: model)
+                    .allowsHitTesting(false)
+                    .padding(8)
+            case .off:
+                EmptyView()
             }
-            .padding(8)
         }
+    }
+}
+
+/// `--overlay compact`: the lines a screenshot needs to be read on its own,
+/// at the bottom, so the map above is not covered. A failure still shows.
+struct CompactOverlay: View {
+    let model: SpikeModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(model.headline).bold()
+            Text("sample: \(model.sampleLine)")
+            if model.document != nil { Text("frame: \(model.frameLine)") }
+            ForEach(model.terrainLines, id: \.self) { Text("terrain: \($0)") }
+            if let line = model.scriptLine { Text("script: \(line)") }
+            if let error = model.errorLine {
+                Text("ERROR: \(error)")
+                    .bold()
+                    .foregroundStyle(Color(red: 1, green: 0.45, blue: 0.4))
+            }
+        }
+        .font(.system(size: 10, design: .monospaced))
+        .foregroundStyle(.white)
+        .padding(6)
+        .frame(maxWidth: 560, alignment: .leading)
+        .background(.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("spike-status")
     }
 }
 
@@ -82,6 +122,7 @@ struct StatusOverlay: View {
                 if let line = model.extentLine { Text("extent: \(line)") }
             }
             ForEach(model.terrainLines, id: \.self) { Text("terrain: \($0)") }
+            if let line = model.scriptLine { Text("script: \(line)") }
             ForEach(model.warningLines.prefix(4), id: \.self) { Text("warning: \($0)") }
             if model.warningLines.count > 4 { Text("warning: and \(model.warningLines.count - 4) more") }
             if let error = model.errorLine {

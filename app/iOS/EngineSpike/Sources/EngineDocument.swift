@@ -6,11 +6,17 @@ import Foundation
 
 /// A sample package opened in its own engine (or, for `SampleKind.empty`, the
 /// engine's untitled document), with what the overlay and the canvas need from
-/// it. Everything here is read once after opening; the spike never changes the
-/// document.
+/// it. Everything here is read once after opening. Looking at the document
+/// never changes it; only `--save-roundtrip` edits it, and then reads the
+/// package it wrote back into a second `OpenedDocument`.
 struct OpenedDocument: Sendable {
+    /// Which opening this is: the canvas is rebuilt when it changes.
+    let instance = UUID()
     let engine: Engine
     let sample: SampleKind
+    /// This is the package `--save-roundtrip` wrote, read back: the canvas
+    /// starts at its own saved view, whatever `--extent` says.
+    var reopened = false
     /// The writable copy that was opened; nil for `SampleKind.empty`.
     let packageURL: URL?
     let packageBytes: Int
@@ -36,6 +42,16 @@ struct OpenedDocument: Sendable {
         let engine = Engine()
         if let url { try engine.openPackage(path: url.path) }
         let opened = ContinuousClock.now
+        return describe(engine, sample: sample, packageURL: url,
+                        copyMilliseconds: Int((copied - copying) / .milliseconds(1)),
+                        openMilliseconds: Int((opened - copied) / .milliseconds(1)))
+    }
+
+    /// Read what the overlay and the canvas need from an engine whose
+    /// document is already open.
+    static func describe(
+        _ engine: Engine, sample: SampleKind, packageURL url: URL?, copyMilliseconds: Int, openMilliseconds: Int
+    ) -> OpenedDocument {
         func wrap<T>(_ body: () throws -> T) -> Result<T, SamplePackage.Failure> {
             Result(catching: body).mapError { SamplePackage.Failure(description: engineMessage($0)) }
         }
@@ -45,8 +61,7 @@ struct OpenedDocument: Sendable {
             home: engine.viewExtent(),
             dataExtent: wrap { try engine.dataExtent() },
             hasTerrain: wrap { try engine.hasTerrainLayers() },
-            copyMilliseconds: Int((copied - copying) / .milliseconds(1)),
-            openMilliseconds: Int((opened - copied) / .milliseconds(1)))
+            copyMilliseconds: copyMilliseconds, openMilliseconds: openMilliseconds)
     }
 }
 

@@ -35,6 +35,10 @@ final class SpikeCanvasRenderer: NSObject, MTKViewDelegate {
         var milliseconds: Double
         var width: Int
         var height: Int
+        /// The extent this frame was asked to draw.
+        var extent: ViewExtent
+        /// The opening (`OpenedDocument.instance`) this frame belongs to.
+        var document: UUID
     }
 
     /// The extent to draw. The gestures move it.
@@ -53,11 +57,13 @@ final class SpikeCanvasRenderer: NSObject, MTKViewDelegate {
     private static let resizeSettleDelay = Duration.milliseconds(150)
 
     private let engine: Engine
+    private let document: UUID
     private let queue: (any MTLCommandQueue)?
     private var frames = 0
 
-    init(engine: Engine, queue: (any MTLCommandQueue)?, extent: ViewExtent) {
+    init(engine: Engine, document: UUID, queue: (any MTLCommandQueue)?, extent: ViewExtent) {
         self.engine = engine
+        self.document = document
         self.queue = queue
         self.extent = extent
     }
@@ -93,13 +99,14 @@ final class SpikeCanvasRenderer: NSObject, MTKViewDelegate {
         guard let drawable = view.currentDrawable else { return }
         let texture = drawable.texture
         let settled = !(live || resizing)
+        let drawn = extent
         let started = CACurrentMediaTime()
         do {
             try engine.renderIntoTexture(
                 device: Self.handle(device), queue: Self.handle(queue), texture: Self.handle(texture),
                 width: UInt32(texture.width), height: UInt32(texture.height),
                 scale: Double(texture.width) / Double(view.bounds.width),
-                extent: extent, frame: settled ? .settled : .live)
+                extent: drawn, frame: settled ? .settled : .live)
         } catch {
             // Keep the previous frame on screen, as the Mac canvas does.
             onFailure?(engineMessage(error))
@@ -124,7 +131,7 @@ final class SpikeCanvasRenderer: NSObject, MTKViewDelegate {
         frames += 1
         onFrame?(Frame(number: frames, settled: settled, stale: stale,
                        milliseconds: (CACurrentMediaTime() - started) * 1000,
-                       width: texture.width, height: texture.height))
+                       width: texture.width, height: texture.height, extent: drawn, document: document))
         if let status = try? engine.terrainRenderStatus() { onTerrainStatus?(status) }
     }
 
