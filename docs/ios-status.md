@@ -25,10 +25,11 @@ notes report is labelled as such.
 | | State |
 |---|---|
 | Decisions | The owner answered two rounds of questions on 2026-12-31. The answers are fixed; they are listed below and on #1500. |
-| Records | ADR 0019, the design contracts, the roadmap, the `PLAN.md` and `AGENTS.md` amendments and this file: branch `ios/records`, pull request HANDOVER-FILL(records-pr). It is merged to main before implementation starts. Main was `5434f1fc8` when this was written. |
+| Records | ADR 0019, the design contracts, the roadmap, the `PLAN.md` and `AGENTS.md` amendments and this file: branch `ios/records`, pull request #1503. It is merged to main before implementation starts. Main was `5434f1fc8` when this was written. |
 | GitHub | Milestone 22, label `area:ios`, index #1500. Slices are filed in the milestone from the roadmap once these documents are reviewed; the owner authorized the filing. |
-| Engine on iOS | A proof, in progress on branch `ios/engine-spike`, draft pull request HANDOVER-FILL(spike-pr). HANDOVER-FILL(spike-state) Where this row and *The engine on iOS* below differ, this row wins. |
+| Engine on iOS | A proof, in progress on branch `ios/engine-spike`, draft pull request #1501. Its stage notes report, and nobody has independently re-verified, that the native libraries pass a smoke probe in the simulator, that the engine builds a simulator static library and an XCFramework, that Rust tests run in the simulator, and that a probe with DuckDB spatial linked statically runs there. No engine frame has been drawn on iOS: the engine has not been linked into the host app and run. The work stopped at that point for the handover. Where this row and *The engine on iOS* below differ, this row wins. |
 | Product code | None. There is no Reader, no iPad app and no published-map writer yet. |
+| Review | `AGENTS.md`, `PLAN.md` and the handover pointer were read against the owner's decisions before they were committed. ADR 0019, the two design contracts, this file and the feasibility record were written from the final designs the same day; treat a contradiction between them as a defect to fix, not as a decision. |
 | Devices | Nothing has run on a device. No signing identity is installed on the development Mac, and its only simulator runtime on 2026-12-31 was iOS 26.5. |
 
 ## What the owner decided
@@ -71,12 +72,12 @@ that differs. They are fixed: do not reopen them.
 | Milestone | [22, "iOS apps — Reader and iPad authoring"](https://github.com/johnymontana/better-cartography/milestone/22) |
 | Index | [#1500](https://github.com/johnymontana/better-cartography/issues/1500): the owner decisions, the state, the task list and the draft acceptance. Labels `area:ios`, `type:epic`, `needs-human`. |
 | Label | `area:ios`, on every issue and pull request of the milestone. |
-| Records | Branch `ios/records`, pull request HANDOVER-FILL(records-pr). |
+| Records | Branch `ios/records`, pull request #1503. |
 | Decision record | [ADR 0019](adr/0019-iphone-reader-and-ipad-authoring.md), with dated amendments to ADRs 0006, 0007, 0008, 0011 and 0012 and to `PLAN.md`. |
 | Design contract | [`docs/design/ios.md`](design/ios.md): both apps, with the decision and requirement ids. |
 | Published-map format | [`docs/design/published-map.md`](design/published-map.md): the `.bcmap` and `.bcfield` files. |
 | Roadmap | [`docs/design/ios-roadmap.md`](design/ios-roadmap.md): the three tracks, the slices with their ids, dependencies and gates. Slices are filed from it. |
-| Engine proof | Branch `ios/engine-spike`, draft pull request HANDOVER-FILL(spike-pr). Built on main `400cf1343`. It is evidence and a source of changes, not a slice: production slices take its changes piece by piece (see *What is ready next*). |
+| Engine proof | Branch `ios/engine-spike`, draft pull request #1501. Built on main `400cf1343`. It is evidence and a source of changes, not a slice: production slices take its changes piece by piece (see *What is ready next*). |
 | Proof snapshots | Branch `ios/engine-spike-checkpoint`: pushed snapshots of the proof's working tree, taken while it ran. The first is `fd60fd37c` (21:50 MST); later ones sit on top. Not for review. Use it only for something `ios/engine-spike` lacks. |
 | Worktrees on the development Mac | `.claude/worktrees/ios-records` and `.claude/worktrees/ios-engine-spike`. The second holds the proof's git-ignored build products. |
 | Related issues | #86 (iPad discovery, superseded), #420 (admission gates, waived), #72 (the Mac's static native dependencies, which share the native manifest: PL-D4), #1296 (Studio Q06: no file under `app/Sources` moves before it closes, PD-03), #95 (the Skia typeinfo patch), #731 (triage). |
@@ -298,7 +299,7 @@ In the order that unblocks the most. Slice ids, dependencies and acceptance are 
 like. Two paths are independent: the published map and the Reader need no engine on iOS; the
 iPad app needs it.
 
-1. **Records.** HANDOVER-FILL(records-pr) is on main. Done when every slice in the roadmap has
+1. **Records.** #1503 is on main. Done when every slice in the roadmap has
    an issue in milestone 22, #1500 lists them in dependency order, #86 is closed as superseded
    with its document-safety tasks mapped to slices, and #420 carries the dated waiver. File a
    slice that has no issue from the roadmap's text.
