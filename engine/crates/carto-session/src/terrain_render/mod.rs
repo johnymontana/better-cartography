@@ -70,7 +70,6 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 type Result<T> = std::result::Result<T, TerrainReadError>;
-const DEFAULT_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_LAYERS: usize = 256;
 static PROCESS_SCHEDULER: OnceLock<Result<Arc<TerrainScheduler>>> = OnceLock::new();
 fn scheduler() -> Result<Arc<TerrainScheduler>> {
@@ -80,7 +79,7 @@ fn scheduler() -> Result<Arc<TerrainScheduler>> {
                 Backend::Auto,
                 carto_terrain::process_terrain_budget()?,
                 64,
-                DEFAULT_BYTES / 4,
+                carto_terrain::process_resources().terrain_ledger_bytes / 4,
             )
             .map(Arc::new)
         })
