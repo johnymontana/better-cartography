@@ -71,7 +71,10 @@ final class TetonsSmokeTests: XCTestCase {
 
     @MainActor
     func testWorkflowColorProof() async throws {
-        try await exercise("Color proof") { try await $0.colorProof() }
+        try await exercise("Color proof") {
+            try await $0.colorProof()
+            try await $0.mapDescription()
+        }
     }
 
     @MainActor

@@ -1229,6 +1229,8 @@ public actor AgentRunner {
             context = current
             setStage(.waitingForInput, runID: runID)
             send(.question(review.question), runID: runID)
+        case .description(let draft):
+            await finish(stage: .completed, message: "Review the short and detailed descriptions in Assistant. Check the wording with a reader before use.", mapDescription: draft)
         case .approval(let delivery):
             guard let pending = snapshot.pending, delivery.matches(pending), case .needsApproval = pending.outcome else {
                 await finish(stage: .failed, message: "No matching page approval. Check History before retrying.")
@@ -1247,7 +1249,7 @@ public actor AgentRunner {
         }
     }
 
-    private func finish(stage: AgentRunStage, message: String) async {
+    private func finish(stage: AgentRunStage, message: String, mapDescription: MapDescriptionDraft? = nil) async {
         guard var current = context, !current.finishing else { return }
         current.finishing = true
         context = current
@@ -1265,8 +1267,11 @@ public actor AgentRunner {
         let finalSnapshot = current.monitor.snapshot
         // A Stop accepted before terminal closure takes precedence over a
         // previously selected successful finish.
-        let terminalStage = finalSnapshot.haltKind == .closed ? stage : Self.haltedStage(finalSnapshot)
-        let disposition = finalSnapshot.haltKind == .closed ? message : finalSnapshot.reason ?? message
+        let staleDescription = mapDescription.map { $0.revision != revision } ?? false
+        let terminalStage = finalSnapshot.haltKind == .closed ? (staleDescription ? .failed : stage) : Self.haltedStage(finalSnapshot)
+        let disposition = finalSnapshot.haltKind == .closed
+            ? (staleDescription ? "The map changed. Ask for a fresh description." : message)
+            : finalSnapshot.reason ?? message
         let actions = current.monitor.actionResults(in: finalSnapshot)
         let terminalMessage = disposition + (actions.isEmpty
             ? " No map or file changes were verified."
@@ -1297,7 +1302,8 @@ public actor AgentRunner {
                                       resultDeliveries: finalSnapshot.resultDeliveries, skillReads: finalSnapshot.skillReads,
                                       stagedProposal: terminalStage == .completed ? finalSnapshot.stagedProposal : nil,
                                       catalogPlan: terminalStage == .completed ? finalSnapshot.catalogPlan : nil,
-                                      userEventID: current.userEventID)
+                                      userEventID: current.userEventID,
+                                      mapDescription: terminalStage == .completed && mapDescription?.revision == revision ? mapDescription : nil)
         jobRelay.retireIfQuiescent(current.monitor)
         self.lifecycleStage = terminalStage
         lastSummary = summary

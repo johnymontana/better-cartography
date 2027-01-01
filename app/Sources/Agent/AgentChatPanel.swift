@@ -85,6 +85,10 @@ struct AgentChatPanel: View {
                     model.useCurrentArea()
                 }.disabled(!model.canResume)
             }
+            if let draft = model.mapDescription, model.canReviewDescription(draft),
+               draft.isCurrent(document) {
+                MapDescriptionOffer(draft: draft, document: document, chat: model).id(draft.id)
+            }
             if let result = model.pageResult, result.runID == model.rows.last?.runID,
                !model.busy, !model.loadingHistory, result.isCurrent(document) {
                 Button(result.preflight == nil ? "Open in Layout" : "Review print findings") { result.open(document) }

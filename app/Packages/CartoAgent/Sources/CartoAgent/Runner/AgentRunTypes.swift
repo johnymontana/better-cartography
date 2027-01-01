@@ -175,6 +175,8 @@ public struct AgentRunSummary: Sendable {
     public let stagedProposal: StagedProposal?
     /// The catalog plans this run proposed, if the host ended its turn there (#362).
     public let catalogPlan: ProposedCatalogPlan?
+    /// Transient native review only. Never restored from history or a model message.
+    public let mapDescription: MapDescriptionDraft?
 
     public init(goal: String, stage: AgentRunStage, toolCompletions: [AgentToolCompletion],
                 message: String, finalRevision: UInt64, hasInFlightEffect: Bool = false,
@@ -182,7 +184,9 @@ public struct AgentRunSummary: Sendable {
                 toolCalls: Int = 0, completion: CompletionKind? = nil, finishSummary: String? = nil,
                 presentationObservedKeys: Set<OperationKey> = [], resultDeliveries: [OperationKey: ResultDelivery] = [:],
                 skillReads: [SkillReadReceipt] = [], stagedProposal: StagedProposal? = nil,
-                catalogPlan: ProposedCatalogPlan? = nil, userEventID: Int64? = nil) {
+                catalogPlan: ProposedCatalogPlan? = nil, userEventID: Int64? = nil,
+                mapDescription: MapDescriptionDraft? = nil) {
+        self.mapDescription = mapDescription
         self.userEventID = userEventID
         self.skillReads = skillReads
         self.stagedProposal = stagedProposal

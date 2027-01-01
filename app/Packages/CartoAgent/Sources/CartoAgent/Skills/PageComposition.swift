@@ -16,13 +16,14 @@ struct PageComposition: Sendable {
         case requiredNames = "required-names"
         case preflight = "page-preflight"
         case export = "page-export"
+        case describe = "map-description"
 
         var edits: Set<String> {
             switch self {
             case .orientation: ["page.frame_grid.set", "page.north_arrow.add"]
             case .fit: ["page.tree.add", "art.frame.add"]
             case .credits: ["page.attribution.add", "art.text.add"]
-            case .preflight, .requiredNames: []
+            case .preflight, .requiredNames, .describe: []
             case .export: [PageExport.operation]
             case .legend: ["page.legend_override.apply"]
             case .furniture: ["art.text.add", "page.legend.add", "page.scale_bar.add", "page.legend_override.apply"]
@@ -54,6 +55,7 @@ struct PageComposition: Sendable {
         if let request = PageExport.Request(text) {
             return Self(workflow: .export, landscape: false, exportRequest: request)
         }
+        if MapDescription.matches(text) { return Self(workflow: .describe, landscape: false) }
         if PagePreflight.matches(text) {
             return Self(workflow: .preflight, landscape: false, proof: text.contains("proof"))
         }
@@ -82,11 +84,13 @@ struct PageComposition: Sendable {
         var legend: LegendReview?
         var credits: SourceCredits?
         var export: PageExport?
+        var description: MapDescription?
     }
 
     enum Status: Sendable {
         case review(Review)
         case approval(PageExport.Delivery)
+        case description(MapDescriptionDraft)
         case cancelled
         case done(String)
         case blocked(String)
@@ -238,6 +242,9 @@ struct PageComposition: Sendable {
                 case .requiredNames:
                     guard let names else { throw Block("Supply the list of names to review.") }
                     return try names.inspect(layout, confirmed: confirmed, reply: reply, session: &session)
+                case .describe:
+                    if let plan = confirmed?.description { return try plan.answer(reply, session: &session) }
+                    return try MapDescription.inspect(layout, session: &session)
                 case .preflight:
                     let result = try PagePreflight.inspect(layout, proof: proof, session: &session)
                     return .done(result.message)
