@@ -109,6 +109,76 @@ fn terrain_preflight_is_shared_and_only_a_clear_camera_resolves_the_required_poi
 }
 
 #[test]
+fn group_clip_blocks_an_otherwise_clear_route_only_when_present() {
+    use crate::scene_feature::SceneFeatureEdit;
+    use carto_core::scene_feature::SceneHeight;
+    use serde_json::json;
+
+    let (_dir, mut s, frame, _) = fixture();
+    let mut camera = frame.pose.unwrap().camera;
+    camera.depression_deg = 90.;
+    camera.heading_deg = 0.;
+    s.set_terrain_frame(
+        &frame.art_id,
+        &frame.scene_id,
+        &frame.view_id,
+        Some(camera),
+        s.revision(),
+    )
+    .unwrap();
+    let corner = s
+        .add_rect(
+            &frame.page_id,
+            serde_json::from_value(json!({"at_pt":[60.,90.],"size_pt":[24.,20.]})).unwrap(),
+        )
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    let group = s
+        .art_group(&[frame.art_id.clone(), corner.clone()], None)
+        .unwrap()
+        .node
+        .id
+        .to_string();
+    s.art_clip_make(&group, Some(&corner)).unwrap();
+    let assert_no_route_error = |report: PreflightReport| {
+        assert!(
+            !report
+                .findings
+                .iter()
+                .any(|r| r.code == FindingCode::TerrainRoute)
+        );
+    };
+    assert_no_route_error(s.preflight_run(&request()).unwrap());
+
+    // The whole trail lies on the DEM in the center of the frame, outside the clip.
+    s.db.as_ref().unwrap().execute_batch(
+        "INSERT INTO comparison_features VALUES ('Trail', ST_GeomFromText('LINESTRING(2600050 1199920,2600110 1199920)'))",
+    ).unwrap();
+    let layer_id = s.scene_features(&frame.scene_id).unwrap().features[0]
+        .layer
+        .to_string();
+    s.edit_scene_feature(
+        &frame.scene_id,
+        SceneFeatureEdit::Add {
+            layer_id,
+            key_column: "code".into(),
+            key: "Trail".into(),
+            height: SceneHeight::Ground,
+        },
+        s.revision(),
+    )
+    .unwrap();
+    let cropped = s.preflight_run(&request()).unwrap();
+    let error = finding(&cropped, FindingCode::TerrainRoute);
+    assert_eq!(error.severity, FindingSeverity::Error);
+    assert_eq!(error.evidence["action"], "inspect_routes");
+    s.art_clip_release(&group).unwrap();
+    assert_no_route_error(s.preflight_run(&request()).unwrap());
+}
+
+#[test]
 fn terrain_review_evidence_includes_mask_data_even_at_the_same_revision() {
     let (_dir, mut s, frame, _) = fixture();
     let db = s.db.as_ref().unwrap();
