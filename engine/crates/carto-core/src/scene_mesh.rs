@@ -4,6 +4,8 @@ pub mod features;
 mod light;
 mod plate;
 pub use plate::PreparedPlate;
+mod refinement;
+pub use refinement::{FocusPatch, resolve_refined_surface};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -119,7 +121,8 @@ pub struct SceneHit {
     pub north_m: f64,
     pub height_m: f64,
     pub depth_m: f64,
-    /// Row-major cell ID times two plus the NW–SE half. Local to this lattice.
+    /// Local to the displayed mesh. Uniform spans use the row-major cell
+    /// times two plus the NW–SE half. Detail and transition IDs follow them.
     pub triangle_id: u32,
 }
 

@@ -15,7 +15,9 @@ pub struct ScenePreviewImage {
     pub triangles: u32,
     pub reserved_bytes: u64,
     pub render_micros: u64,
+    /// Uniform step for a single lattice, or the overview step for a mixed view.
     pub spacing_m: f64,
+    pub focus_spacing_m: Option<f64>,
     pub backend: String,
     pub warning: Option<String>,
 }
@@ -62,6 +64,7 @@ impl ScenePreviewRead {
             reserved_bytes: image.reserved_bytes,
             render_micros: image.render_micros,
             spacing_m: image.spacing_m,
+            focus_spacing_m: image.focus_spacing_m,
             backend: image.backend().into(),
             warning: image.warning().map(str::to_owned),
         }

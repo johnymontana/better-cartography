@@ -1,8 +1,12 @@
 //! Off-lock mesh compilation and host-independent presentation.
-use super::{SceneSurface, SurfaceTask};
+use super::{SceneSurface, SurfaceTask, refinement::Refinement};
 use crate::{JobId, JobRequest, Session, SessionError, Started, terrain_source::problem};
-use carto_render::scene_mesh::{SceneCamera, ScenePreview, SurfaceGrid, render_preview_features};
+use carto_render::scene_mesh::{
+    FocusPatch, SceneCamera, ScenePreview, SurfaceGrid, render_preview_features,
+    render_refined_preview,
+};
 use carto_terrain::TerrainReadControl;
+use std::borrow::Cow;
 
 pub const PREVIEW_WIDTH: u32 = 960;
 pub const PREVIEW_HEIGHT: u32 = 640;
@@ -20,45 +24,37 @@ pub struct SceneFrame {
     pub image: ScenePreview,
 }
 
+struct PreviewPlanes<'a> {
+    values: Cow<'a, [Option<f32>]>,
+    colors: Cow<'a, [u8]>,
+    baked: bool,
+}
+
 impl SceneSurface {
-    pub fn preview(
+    fn preview_planes(
         &self,
+        origin: &Self,
         pose: PreviewPose,
-        control: &TerrainReadControl,
-    ) -> Result<SceneFrame, SessionError> {
-        self.preview_at(pose, PREVIEW_WIDTH, PREVIEW_HEIGHT, control)
-    }
-
-    /// Bounded HD preview for testing the interactive viewport budget.
-    pub fn preview_hd(
-        &self,
-        pose: PreviewPose,
-        control: &TerrainReadControl,
-    ) -> Result<SceneFrame, SessionError> {
-        self.preview_at(pose, 1920, 1080, control)
-    }
-
-    pub(crate) fn preview_at(
-        &self,
-        pose: PreviewPose,
-        width: u32,
-        height: u32,
-        control: &TerrainReadControl,
-    ) -> Result<SceneFrame, SessionError> {
-        control.check_cancelled()?;
+    ) -> Result<PreviewPlanes<'_>, SessionError> {
         // Filter a private copy for a saved crop. No source samples, cached
         // pixels or other views are modified by a recall.
-        let mut values = std::borrow::Cow::Borrowed(self.heights_m.as_slice());
-        let mut colors = std::borrow::Cow::Borrowed(self.rgba.as_slice());
-        let crop = if let PreviewPose::View(view) = pose {
+        let mut values = Cow::Borrowed(self.heights_m.as_slice());
+        let mut colors = Cow::Borrowed(self.rgba.as_slice());
+        if let PreviewPose::View(view) = pose {
             if let Some(bounds) = view.crop {
                 if !bounds.is_valid() {
                     return Err(problem("/crop", "range", "Choose valid metre bounds."));
                 }
-                let step = self.resolution_m * f64::from(self.stride);
+                // Express both levels as native intervals from the same origin.
+                // This gives a shared vertex exactly one crop decision.
+                let x = f64::from(self.x - origin.x);
+                let y = f64::from(self.y - origin.y);
+                let stride = f64::from(self.stride);
                 for (i, z) in values.to_mut().iter_mut().enumerate() {
-                    let e = self.easting_m + step * (i % self.width as usize) as f64;
-                    let n = self.northing_m - step * (i / self.width as usize) as f64;
+                    let col = x + stride * (i % self.width as usize) as f64;
+                    let row = y + stride * (i / self.width as usize) as f64;
+                    let e = origin.easting_m + self.resolution_m * col;
+                    let n = origin.northing_m - self.resolution_m * row;
                     if !bounds.contains_point([e, n]) {
                         *z = None;
                     }
@@ -73,21 +69,89 @@ impl SceneSurface {
                     });
                 }
             }
-            view.crop
-        } else {
-            None
-        };
-        let grid = SurfaceGrid {
+        }
+        Ok(PreviewPlanes {
+            values,
+            colors,
             baked: self.textures.is_some()
                 && !matches!(pose, PreviewPose::View(view) if !view.show_colors),
+        })
+    }
+
+    fn preview_grid<'a>(&self, planes: &'a PreviewPlanes<'_>) -> SurfaceGrid<'a> {
+        SurfaceGrid {
+            baked: planes.baked,
             width: self.width,
             height: self.height,
             west_m: self.easting_m,
             north_m: self.northing_m,
             step_m: self.resolution_m * f64::from(self.stride),
-            elevations_m: &values,
-            rgba: &colors,
-        };
+            elevations_m: &planes.values,
+            rgba: &planes.colors,
+        }
+    }
+
+    pub fn preview(
+        &self,
+        pose: PreviewPose,
+        control: &TerrainReadControl,
+    ) -> Result<SceneFrame, SessionError> {
+        self.render(pose, None, PREVIEW_WIDTH, PREVIEW_HEIGHT, control)
+    }
+
+    /// Bounded HD preview for testing the interactive viewport budget.
+    pub fn preview_hd(
+        &self,
+        pose: PreviewPose,
+        control: &TerrainReadControl,
+    ) -> Result<SceneFrame, SessionError> {
+        self.render(pose, None, 1920, 1080, control)
+    }
+
+    /// Uniform preview at a caller-chosen size, for Terrain Frame camera
+    /// comparison and page preview. Never substitutes a native focus patch.
+    pub(crate) fn preview_at(
+        &self,
+        pose: PreviewPose,
+        width: u32,
+        height: u32,
+        control: &TerrainReadControl,
+    ) -> Result<SceneFrame, SessionError> {
+        self.render(pose, None, width, height, control)
+    }
+
+    /// Recompute the plan before using a cached native read. A late read
+    /// cannot be substituted for another document, pose or terrain revision.
+    pub fn preview_refined(
+        &self,
+        detail: &Self,
+        pose: PreviewPose,
+        control: &TerrainReadControl,
+    ) -> Result<SceneFrame, SessionError> {
+        control.check_cancelled()?;
+        match self.checked_refinement(detail, pose)? {
+            Refinement::Whole(_) => detail.preview(pose, control),
+            Refinement::Focus { start, .. } => self.render(
+                pose,
+                Some((detail, start)),
+                PREVIEW_WIDTH,
+                PREVIEW_HEIGHT,
+                control,
+            ),
+        }
+    }
+
+    fn render(
+        &self,
+        pose: PreviewPose,
+        focus: Option<(&Self, [u32; 2])>,
+        width: u32,
+        height: u32,
+        control: &TerrainReadControl,
+    ) -> Result<SceneFrame, SessionError> {
+        control.check_cancelled()?;
+        let planes = self.preview_planes(self, pose)?;
+        let grid = self.preview_grid(&planes);
         let camera = match pose {
             PreviewPose::Custom(camera)
             | PreviewPose::View(carto_core::scene_view::ScenePose { camera, .. }) => {
@@ -108,10 +172,22 @@ impl SceneSurface {
                 )
                 .map_err(|e| problem("/scene_id", "coverage", e))?,
         };
-        let image =
-            render_preview_features(grid, camera, width, height, &self.features, crop, || {
-                control.check_cancelled().is_err()
-            });
+        let cancelled = || control.check_cancelled().is_err();
+        let image = if let Some((detail, start)) = focus {
+            let fine = detail.preview_planes(self, pose)?;
+            let patch = FocusPatch {
+                grid: detail.preview_grid(&fine),
+                start,
+                stride: self.stride,
+            };
+            render_refined_preview(grid, patch, camera, width, height, cancelled)
+        } else {
+            let crop = match pose {
+                PreviewPose::View(view) => view.crop,
+                _ => None,
+            };
+            render_preview_features(grid, camera, width, height, &self.features, crop, cancelled)
+        };
         control.check_cancelled()?;
         Ok(SceneFrame {
             camera,
@@ -143,31 +219,45 @@ impl Session {
         request: JobRequest,
     ) -> Result<Started<(JobId, SceneFrame)>, SessionError> {
         let control = TerrainReadControl::new(256 * 1024 * 1024)?;
-        let detail = scene_id
-            .parse()
-            .ok()
-            .and_then(|id| self.project.scene(id))
-            .and_then(|scene| {
-                let grid = &scene.surface.grid;
-                let (w, stride) = super::lattice(grid, scene.crop, None).ok()?;
-                let center = grid.center(i64::from(w.x), i64::from(w.y)).ok()?;
-                super::refinement::detail_window(pose, w, stride, center, grid.resolution_m)
-            });
+        self.check_revision(Some(revision))?;
+        let scene = crate::scene_view::target(&self.project, scene_id)?;
+        let grid = &scene.surface.grid;
+        let (w, stride) = super::lattice(grid, scene.crop, None)?;
+        let center = grid
+            .center(i64::from(w.x), i64::from(w.y))
+            .map_err(|e| problem("/window", "range", e.to_string()))?;
+        let (detail, focus) = match super::refinement::plan(
+            pose,
+            w,
+            stride,
+            center,
+            grid.resolution_m,
+            super::has_features(scene),
+        ) {
+            Some(Refinement::Whole(window)) => (Some(window), None),
+            Some(Refinement::Focus { window, .. }) => (None, Some(window)),
+            None => (None, None),
+        };
         let snapshot = match self.capture_scene_surface(
             scene_id,
             detail,
             revision,
             control.clone(),
             request,
-            SurfaceTask::Preview,
+            SurfaceTask::Preview { focus },
         )? {
             Started::Existing(record) => return Ok(Started::Existing(record)),
             Started::New(s) => s,
         };
         let job_id = snapshot.job_id().clone();
-        let prepared = snapshot.prepare()?;
+        let (prepared, focus) = snapshot.prepare_windows(None)?;
         prepared.job.progress("preview", 0, None);
-        let frame = match prepared.result.preview(pose, &control) {
+        let rendered = if let Some(detail) = focus {
+            prepared.result.preview_refined(&detail, pose, &control)
+        } else {
+            prepared.result.preview(pose, &control)
+        };
+        let frame = match rendered {
             Ok(frame) => frame,
             Err(error) => return prepared.job.finish(Err(error), Vec::new(), None),
         };

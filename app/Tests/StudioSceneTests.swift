@@ -237,20 +237,40 @@ struct StudioSceneTests {
         #expect(cropped.crop.minX == midpoint && cropped.crop.maxY == source.extent.maxY)
         #expect(cropped.styleScaleDenominator == 48000 && model.scenes.count == 2)
 
-        // A cancelled preview cannot publish an image or an error. Closing
-        // after enqueueing another request must also invalidate publication.
+        // A Save To copy shares scene IDs with the original, but never a read.
         let liveRevision = document.engine.revision()
         await surface.inspect(document.engine, sceneID: created.sceneId, revision: liveRevision)?.value
         let grid = try #require(surface.result)
+        let owner = document.engine.documentLifecycleControl()
+        #expect(grid.matchesDocument(owner: owner, revision: liveRevision))
+        #expect(!grid.matchesDocument(owner: owner, revision: liveRevision + 1))
+        #expect(!result.matchesDocument(owner: owner, revision: readRevision))
         let preview = StudioPreviewModel()
         let cancelled = preview.render(grid, document: document, revision: liveRevision)
         let control = try #require(preview.control)
         preview.stop()
         await cancelled?.value
         #expect(control.isCancelled() && preview.image == nil && preview.notice == nil)
-        let late = preview.render(grid, document: document, revision: liveRevision)
-        try document.engine.newProject(name: "Replacement document")
+
+        // Resolve a real projection, then inject Stop or Close in the gap
+        // between native completion and delivery to the viewport.
+        let ready = try await StudioPreviewModel.project(grid, nil, nil, TerrainOperationControl())
+        let stopped = preview.render(grid, document: document, revision: liveRevision) { _, _, _, stop in
+            preview.stop()
+            #expect(stop.isCancelled())
+            return ready
+        }
+        let running = try #require(preview.control)
+        await stopped?.value
+        #expect(running.isCancelled() && preview.control == nil)
+        #expect(preview.frame == nil && preview.image == nil && preview.notice == nil)
+        let late = preview.render(grid, document: document, revision: liveRevision) { _, _, _, _ in
+            owner.invalidate()
+            return ready
+        }
         await late?.value
-        #expect(preview.frame == nil && preview.notice == nil && preview.control == nil)
+        #expect(owner.isClosed() && !grid.matchesDocument(owner: owner, revision: liveRevision))
+        #expect(preview.frame == nil && preview.image == nil && preview.camera == nil)
+        #expect(preview.displayedRevision == nil && preview.notice == nil && preview.control == nil)
     }
 }
