@@ -1826,6 +1826,14 @@ fn write_working_copy(
     snapshot
         .validate_lookout_receipt()
         .map_err(|reason| AcquisitionFailure::Verify { reason })?;
+    if snapshot.feature_key.is_some()
+        && let Some((table, _)) = prepared.table()
+    {
+        refresh::retain_baseline(prepared.candidate(), table, &snapshot)?;
+        if cx.cancelled() {
+            return Err(SessionError::Cancelled);
+        }
+    }
     Ok((prepared, snapshot, duplicate_ids))
 }
 
@@ -1972,10 +1980,12 @@ impl Sleeper for CancellableSleep {
 mod refresh;
 pub use refresh::{
     EditPolicy, PreparedRefresh, REFRESH_APPLY_OPERATION, REFRESH_COMPARE_STAGE,
-    REFRESH_PREVIEW_OPERATION, RefreshAddedColumn, RefreshApplyRequest, RefreshAttributeChange,
-    RefreshBlocker, RefreshChange, RefreshColumnMapping, RefreshCounts, RefreshEdits,
-    RefreshLabelOverrides, RefreshMappingChoice, RefreshOutcome, RefreshPreview, RefreshReference,
-    RefreshSchema, RefreshSnapshot,
+    REFRESH_PREVIEW_OPERATION, RefreshAddedColumn, RefreshAnalysis, RefreshApplyRequest,
+    RefreshApproval, RefreshAttributeChange, RefreshBlocker, RefreshChange, RefreshColumnMapping,
+    RefreshConflict, RefreshCounts, RefreshDiff, RefreshEdits, RefreshFieldDelta, RefreshGrid,
+    RefreshHistory, RefreshInspection, RefreshLabelOverrides, RefreshMappingChoice, RefreshOutcome,
+    RefreshPreview, RefreshRecord, RefreshReference, RefreshResolution, RefreshSchema,
+    RefreshSnapshot, RefreshVersion,
 };
 pub use refresh::{RefreshFeatureOverride, RefreshFeatureOverrides};
 #[cfg(test)]

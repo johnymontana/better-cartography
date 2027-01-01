@@ -94,7 +94,9 @@ Run this separately from other Xcode builds in the same worktree.
 - Start a transfer from the local Catalog fixture. Stop after the first verified range,
   close and reopen the saved package, and record the paused plan in `catalog-transfer.png`.
   Resume the exact job, verify range reuse and measured storage, then prepare the layer
-  offline and reopen the saved copy.
+  offline and reopen the saved copy. Edit a name, compare against the pinned fixture
+  and capture the running Preview Refresh sheet in `catalog-refresh.png`. Verify
+  unreviewed replacement is refused, then apply, undo and redo the refresh.
 - Compare Census county boundary editions in `catalog-census.png` and add the selected
   counties. Preview a simulated population join against the 2024 boundaries in
   `catalog-acs-join.png`. Check the joined estimate, margin, annotations and source,

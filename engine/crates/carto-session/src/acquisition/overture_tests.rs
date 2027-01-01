@@ -1455,13 +1455,22 @@ fn overture_district_refresh_shows_missing_ids_and_dropped_fields_before_apply()
     );
     assert!(preview.schema.added.is_empty());
     assert_eq!(s.project_json().unwrap(), before);
-    let outcome = s
-        .apply_refresh(RefreshApplyRequest {
-            refresh_id: preview.refresh_id,
-            edits: EditPolicy::TakeTheirs,
-            mapping: None,
-        })
-        .unwrap();
+    assert!(preview.analysis.has_baseline && preview.analysis.requires_review());
+    let mut apply = RefreshApplyRequest {
+        refresh_id: preview.refresh_id,
+        edits: EditPolicy::KeepMine,
+        mapping: None,
+        review: None,
+    };
+    assert!(
+        matches!(s.apply_refresh(apply.clone()), Err(SessionError::Validation(problems)) if problems.iter().any(|p| p.code == "review_required"))
+    );
+    assert_eq!(s.project_json().unwrap(), before);
+    apply.review = Some(RefreshApproval {
+        review_id: preview.analysis.review_id,
+        decisions: vec![],
+    });
+    let outcome = s.apply_refresh(apply).unwrap();
     let receipt = outcome.snapshot.overture.unwrap();
     assert_eq!(receipt.options.fields, ["id", "geometry"]);
     assert!(receipt.options.split);

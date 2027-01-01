@@ -169,7 +169,7 @@ for name in ("welcome", "sample", "sample-metal", "contours", "reopened", "reope
              "catalog-acs-join", "catalog-acs-applied",
              "catalog-gebco-plan", "catalog-gebco",
              "catalog-3dep-surveys", "catalog-3dep-review", "catalog-s1m-footprints",
-             "catalog-intake", "catalog-intake-cancel", "catalog-directory",
+             "catalog-intake", "catalog-intake-cancel", "catalog-refresh", "catalog-directory",
              "catalog-records", "catalog-dcat",
              "catalog-layer-200", "catalog-display-plan",
              "natural-earth-scales", "natural-earth-inset", "natural-earth-offline", "natural-earth-rivers"):

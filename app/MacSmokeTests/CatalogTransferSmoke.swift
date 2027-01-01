@@ -1,5 +1,6 @@
 // Better Cartography — proprietary, see app/LICENSE.
 import AppKit
+import SwiftUI
 import XCTest
 @testable import BetterCartography
 
@@ -141,5 +142,55 @@ final class CatalogTransferSmoke: XCTestCase {
             from: cold.engine.catalogOfflineReadiness(layerId: delivery.layerId))
         XCTAssertTrue(savedReadiness.ready)
         XCTAssertEqual(savedReadiness.layers.first?.sourcePinning, .pinned(files: 1, bytes: 1230))
+
+        // Review a real local edit against the pinned loopback provider.
+        // Reuse the saved layer so the baseline has crossed a Save As and two opens.
+        try cold.engine.setCatalogFixtureBaseUrl(url: server)
+        let layer = delivery.layerId
+        try cold.engine.setColumn(layerId: layer, name: "name", expr: "CASE WHEN id = 'D' THEN 'Dunmore Edited' ELSE name END")
+        let revision = cold.engine.revision()
+        let source = try XCTUnwrap(cold.engine.layerSource(layerId: layer))
+        let report = try CatalogJSON.decode(CatalogLayerSourceReport.self, from: source)
+        let info = try CatalogJSON.decode(CatalogRefreshInspection.self, from: cold.engine.catalogRefreshReview(layerId: layer))
+        XCTAssertTrue(info.hasBaseline && info.canCompare)
+        let job = try cold.engine.catalogRefreshPreview(layerId: layer, idempotencyKey: nil)
+        try await wait("Preview Refresh did not finish") {
+            guard let state = cold.engine.jobRecord(jobId: job)?.state else { return false }
+            return state == .completed || state == .cancelled || state == .failed
+        }
+        let staged = try XCTUnwrap(cold.engine.catalogRefreshPreviewStaged())
+        let comparison = try CatalogJSON.decode(CatalogRefreshPreview.self, from: staged)
+        let analysis = try XCTUnwrap(comparison.analysis)
+        XCTAssertEqual(comparison.edits.candidates, ["D"])
+        XCTAssertTrue(analysis.fields.contains { $0.column == "name" && $0.local == 1 && $0.upstream == 0 })
+        XCTAssertNil(analysis.approval(choices: [:], acknowledged: false))
+
+        let sheet = NSWindow(contentViewController: NSHostingController(rootView: LayerRefreshSheet(document: cold, report: report)))
+        let parent = try XCTUnwrap(cold.windowForSheet)
+        parent.beginSheet(sheet, completionHandler: nil)
+        try await Task.sleep(for: .milliseconds(900))
+        let panel = try XCTUnwrap(sheet.contentView)
+        panel.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
+        XCTAssertGreaterThan(panel.bounds.height, 400)
+        let image = try XCTUnwrap(panel.bitmapImageRepForCachingDisplay(in: panel.bounds))
+        panel.cacheDisplay(in: panel.bounds, to: image)
+        let capture = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+        try capture.write(to: root.appending(path: "evidence/catalog-refresh.png"), options: .withoutOverwriting)
+        parent.endSheet(sheet)
+        var request = CatalogRefreshApplyRequest(refreshId: comparison.refreshId, edits: "keep_mine", mapping: nil)
+        XCTAssertThrowsError(try cold.engine.catalogRefreshApply(requestJson: CatalogJSON.encodeText(request)))
+        XCTAssertEqual(cold.engine.revision(), revision)
+        request.review = try XCTUnwrap(analysis.approval(choices: [:], acknowledged: true))
+        let applied = try cold.engine.catalogRefreshApply(requestJson: CatalogJSON.encodeText(request))
+        let outcome = try CatalogJSON.decode(CatalogRefreshOutcome.self, from: applied)
+        XCTAssertEqual(outcome.kept, ["D"])
+        XCTAssertEqual(cold.engine.revision(), revision + 1)
+        XCTAssertNotNil(try cold.engine.undo())
+        XCTAssertEqual(try cold.engine.layerSource(layerId: layer), source)
+        XCTAssertNotNil(try cold.engine.redo())
+        let receipt = try XCTUnwrap(cold.engine.catalogRefreshHistory(layerId: layer))
+        let history = try CatalogJSON.decode(CatalogRefreshHistory.self, from: receipt)
+        XCTAssertEqual(history.counts, comparison.counts)
     }
 }

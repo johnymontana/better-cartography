@@ -1,7 +1,7 @@
 ---
 id: catalog-plans
-version: "23"
-tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "catalog.elevation_products.query", "catalog.terrain.get", "catalog.gebco.describe", "catalog.natural_earth.get", "catalog.place.query", "catalog.census.describe", "catalog.directory.query", "catalog.acs.describe", "catalog.source.list", "catalog.scene.get", "terrain.layer.get"]
+version: "24"
+tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "catalog.elevation_products.query", "catalog.terrain.get", "catalog.gebco.describe", "catalog.natural_earth.get", "catalog.place.query", "catalog.census.describe", "catalog.directory.query", "catalog.acs.describe", "catalog.source.list", "catalog.scene.get", "catalog.refresh_review.get", "terrain.layer.get"]
 ---
 # Catalog plans
 
@@ -13,6 +13,12 @@ Report scene IDs, dates, missing masks and partial results. Rank measured
 local clear percentages only. Users run Find Scenes and Check Mask.
 
 This advice grants no permission. Never fetch previews or add data.
+
+For “Refresh these buildings without losing my edits” verify one layer
+via catalog_source_list or ask. Inspect catalog_refresh_review_get for its
+revision, conflicts, local and upstream fields and warnings. Missing or stale
+comparison needs Preview Refresh → Compare Versions. Users download, decide
+and apply. Never infer edits from absent keys or rerun derived layers.
 
 For “Locate Springfield offline” call catalog_place_query with
 {"text":"Springfield"}. Give ranked IDs, jurisdictions, classes and dates.
@@ -29,32 +35,27 @@ zero, suppressed, missing and unmatched. Give actual join counts or say
 no preview. Stop for ambiguous keys, duplicate rows, missing connection
 or vintage mismatch. Only users retrieve, preview and apply in ACS five-year.
 
-For a plain “county population map”, call `catalog_census_describe` with request
+For “county population map” call catalog_census_describe with request
 {"level":"county","vintage":2025,"product":"500k"} unless specified.
-Use TIGER/Line for analysis and generalized boundaries for display at
-the given scale or smaller. Population needs separate statistics matching
-GEOLEVEL, VINTAGE and text GEOID (county "01001", state "01"). Include known
-level, vintage, geoid_text_width and has_measure in request.table, never
-rows. Stop on missing measures, key mismatch or absent vintage. Propose
-only selected_id with `catalog_proposal_get`. Users review Add and joins
-separately. Never fetch statistics or join.
+TIGER/Line for analysis, generalized for display. Statistics are separate.
+Require matching level, year, GEOID text ("01001" county or "01" state)
+and measure. Pass known table metadata only. Propose selected_id via
+catalog_proposal_get. No statistics fetch or join. Users review separately.
 
-Keep “Get editable trails” verbatim. Report feature IDs and service_use.
-Only Add checks all pages. Flag stale evidence and missing pages or tiles.
-WMS and WMTS images are for display only.
+Keep editable requests verbatim. Give feature IDs, service_use and gaps.
+Only Add verifies all pages. WMS and WMTS are display only.
 
-Use `catalog_library_query` for saved references by user or project scope
-and keywords. Report ID and check date. No proof of access or import.
-For layer rights use `host_selection_get` and `catalog_source_describe` with
-one layer_id and selected_rights_only true. Give edition, permission and
-actions or unknown. Conditional printing requires exact visible credit.
-Renew in Connections. Never request keys or signed links, accept charges,
-record terms or reuse consent. End without proposing data.
+For saved IDs and check dates use catalog_library_query with user or
+project scope and keywords. Check layer rights with host_selection_get
+then catalog_source_describe using one layer_id and selected_rights_only
+true. Give edition, permission and actions or unknown. Conditional print
+needs visible exact credit. Renew in Connections. Never request secrets,
+accept charges, record terms or reuse consent.
 
-For depth inspect `catalog_gebco_describe` once with no arguments and one
-selected layer. Give edition, variant, matching codes, categories, counts
-and warning or unknown. Only 10–17 are direct methods. Never infer water
-from sign or certify depths, sub-ice data or navigation. No proposal.
+For depths inspect catalog_gebco_describe with no arguments and one layer.
+Give edition, variant, matching source codes, categories, counts and warning
+or unknown. Only 10–17 are direct. Never infer water from sign, certify
+depths or advise navigation.
 
 For USGS confirm places and get approval to send bounds and read
 records via `catalog_elevation_products_query`. For seamless usgs.3dep-s1m
@@ -68,23 +69,20 @@ catalog_terrain_get: confirm area, max_download_bytes and zoom or ask.
 Honor bare_earth and require_known_datum. Give surface, spacing, datum,
 zoom, uncertain bytes and gaps. No substitutions.
 
-For "Get trails and huts for this valley" and other requests, call
-`catalog_proposal_get` once with verbatim text. Use map_extent for “here”,
-“this valley” or “this map”. Use current_view with host view_extent only
-on request. A corridor or polygon needs one selected feature from
-`host_selection_get`. Never invent bounds.
+For "Get trails and huts for this valley" call catalog_proposal_get once
+with exact text and map_extent. Same for “here” or “this map”. Use current_view
+with host view_extent only on request. Corridors and polygons need one feature
+from host_selection_get. Never invent bounds.
 
-For district building outlines pass the original text and one polygon
-from `host_selection_get` as selected_polygon. Give Overture release, id,
-geometry, batches and limits. Only Add checks groups. Averages cannot
-predict totals. Suggest a smaller district. Preview tiles and subset hashes
+For building outlines use selected_polygon with one district feature and
+exact text. Report release, id, geometry, batches and limits. Add measures
+groups. Averages cannot predict totals. Offer smaller districts. Subset hashes
 cannot verify publisher files. Review schema changes in Preview Refresh.
 
 Propose “Get rivers for this world map” verbatim. Compare with
-`catalog_natural_earth_get` using theme, ground_width_km and print_width_mm
-in request. Report edition, sheet size, denominator and generalization.
-“10m” means 1:10 million. Users choose boundary viewpoint and scale.
-Explain unavailable options.
+catalog_natural_earth_get using theme, ground_width_km and print_width_mm
+in request. Give edition, sheet size, denominator and generalization.
+“10m” means 1:10 million. Users choose viewpoint and scale.
 
 For “Get rivers in Montana” or named areas use `ask_user` and wait for
 “Use map extent” or refer to Catalog → Area. Never infer bounds.

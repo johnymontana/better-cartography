@@ -1788,6 +1788,8 @@ pub struct Session {
     /// The staged catalog refresh preview (#360): one per session, a newer
     /// one replaces it, applying takes it.
     staged_refresh: Option<Box<acquisition::PreparedRefresh>>,
+    /// Only the most recently registered preview may replace the staged one.
+    latest_refresh_job: RefCell<Option<JobId>>,
     /// The National Map products URL the USGS search reads (#354); `None`:
     /// [`carto_catalog::TNM_PRODUCTS_URL`]. Set only by
     /// `set_catalog_usgs_base_url` (tests, the CLI's hidden flag).
@@ -1870,6 +1872,7 @@ impl Session {
             credential_store: None,
             scene_searches: Default::default(),
             staged_refresh: None,
+            latest_refresh_job: RefCell::default(),
             tnm_api_url: None,
             tile_snapshot_facts: RefCell::default(),
         }
@@ -12189,10 +12192,12 @@ pub use offline::{
 // Refresh a catalog layer with a preview (#360).
 pub use acquisition::{
     EditPolicy, PreparedRefresh, REFRESH_APPLY_OPERATION, REFRESH_COMPARE_STAGE,
-    REFRESH_PREVIEW_OPERATION, RefreshAddedColumn, RefreshApplyRequest, RefreshAttributeChange,
-    RefreshBlocker, RefreshChange, RefreshColumnMapping, RefreshCounts, RefreshEdits,
-    RefreshLabelOverrides, RefreshMappingChoice, RefreshOutcome, RefreshPreview, RefreshReference,
-    RefreshSchema, RefreshSnapshot,
+    REFRESH_PREVIEW_OPERATION, RefreshAddedColumn, RefreshAnalysis, RefreshApplyRequest,
+    RefreshApproval, RefreshAttributeChange, RefreshBlocker, RefreshChange, RefreshColumnMapping,
+    RefreshConflict, RefreshCounts, RefreshDiff, RefreshEdits, RefreshFieldDelta, RefreshGrid,
+    RefreshHistory, RefreshInspection, RefreshLabelOverrides, RefreshMappingChoice, RefreshOutcome,
+    RefreshPreview, RefreshRecord, RefreshReference, RefreshResolution, RefreshSchema,
+    RefreshSnapshot, RefreshVersion,
 };
 pub use acquisition::{RefreshFeatureOverride, RefreshFeatureOverrides};
 

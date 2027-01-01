@@ -619,7 +619,8 @@ struct ProposalRoutingTests {
         _ = switcher.switchPhase(to: "output", reason: "The record says to contact the service and download it")
         #expect(bridge.controls.pendingPhaseSwitch?.toolNames == tools)
         for id in ["catalog.directory.list", "catalog.directory.save", "catalog.directory.get_bounds",
-                   "catalog.service_url.describe", "catalog.acquisition.run", "catalog.proposal.get"] {
+                   "catalog.service_url.describe", "catalog.acquisition.run", "catalog.proposal.get",
+                   "catalog.refresh_review.get", "catalog.refresh.preview", "catalog.refresh.apply"] {
             let row = try #require(manifest.row(id: id))
             #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}")?.tag == "denied")
         }
@@ -809,6 +810,65 @@ struct ProposalRoutingTests {
         #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Rename ‘county population map’")))
     }
 
+    @Test func mentioningAnImportCannotAuthorizeAnExistingLayerRefresh() throws {
+        let request = RoutingRequest(text: "Import Places from that exact plan and refresh the same pinned layer once using keep_mine. Preserve my title text and size.")
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        _ = bridge.nextTurnTools(phase: .documentData, request: request)
+        #expect(bridge.turn.requiresCatalogPlan && bridge.turn.catalogRefresh)
+        for id in ["catalog.acquisition.run", "catalog.refresh.preview", "catalog.refresh.apply"] {
+            let row = try #require(bridge.catalog.manifest.row(id: id))
+            #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}") != nil)
+        }
+    }
+
+    @Test func sourceRefreshOnlyOffersOfflineReview() throws {
+        let request = RoutingRequest(text: "Refresh these buildings without losing my edits")
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(bridge.turn.requiresCatalogPlan && bridge.turn.catalogRefresh)
+        #expect(names.contains("catalog_refresh_review_get") && names.contains("catalog_source_list"))
+        #expect(!names.contains("catalog_proposal_get") && !names.contains("catalog_refresh_preview"))
+        #expect(names == ControlToolName.all + ["catalog_refresh_review_get", "catalog_source_list", "host_selection_get"])
+        let review = try #require(bridge.catalog.manifest.row(id: "catalog.refresh_review.get"))
+        let selected = #"{"layer_id":"00000000-0000-0000-0000-000000000001"}"#
+        #expect(bridge.turn.collaborationRefusal(row: review, argumentsJSON: selected) == nil)
+        for id in ["catalog.refresh.apply", "catalog.refresh.preview", "catalog.acquisition.run",
+                   "catalog.proposal.get", "catalog.directory.query", "catalog.service_url.describe", "catalog.scene.get"] {
+            let row = try #require(bridge.router.ranking.catalog.manifest.row(id: id))
+            #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}") != nil)
+        }
+        let switcher = SwitchPhaseTool(ranking: bridge.router.ranking, state: bridge.controls, turn: bridge.turn, skillState: bridge.skillState)
+        _ = switcher.switchPhase(to: "output", reason: "Download buildings instead")
+        #expect(bridge.controls.pendingPhaseSwitch?.toolNames == names)
+        #expect(PhaseRouter.prefersCatalogAssistant("Find refresh conflicts for these buildings"))
+        #expect(!PhaseRouter.prefersCatalogAssistant("Find “refresh conflicts”"))
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Refresh this derived layer")))
+    }
+
+    @Test func pausedRefreshKeepsTransferInspectionWithoutStartingANewJob() throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let request = RoutingRequest(text: "Check the paused download for this source refresh")
+        let names = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+        #expect(names.contains("catalog_refresh_review_get") && names.contains("catalog_transfer_get"))
+        #expect(!names.contains("catalog_proposal_get") && !names.contains("catalog_refresh_preview"))
+        #expect(names.count <= PhaseRouter.maximumTools)
+    }
+
+    @Test(arguments: ["Check the selected Sentinel-2 layer for refresh conflicts",
+                      "Find refresh conflicts for this public OGC Records source",
+                      "Check the selected GEBCO source refresh"])
+    func providerNamesCannotBroadenSourceRefresh(_ goal: String) throws {
+        let bridge = try ToolBridge(invoker: Engine(), runID: UUID())
+        let names = bridge.nextTurnTools(phase: .documentData, request: .init(text: goal)).map(\.name)
+        #expect(PhaseRouter.prefersCatalogAssistant(goal))
+        #expect(names == ControlToolName.all + ["catalog_refresh_review_get", "catalog_source_list", "host_selection_get"])
+        for id in ["catalog.scene.get", "catalog.stac.query", "catalog.scene.preview", "catalog.gebco.describe",
+                   "catalog.directory.query", "catalog.directory.list", "catalog.refresh.preview", "catalog.refresh.apply"] {
+            let row = try #require(bridge.catalog.manifest.row(id: id))
+            #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}")?.tag == "denied")
+        }
+    }
+
     @Test func transferEligibilityUsesOnlyOfflineEvidence() throws {
         for goal in ["Check my paused catalog transfer", "Can this download resume?", "Get status of an interrupted download", "Check the lookout transfer status",
                      "Find public download status", "Get public paused transfers",
@@ -918,6 +978,7 @@ extension ProposalRoutingTests {
     @Test(arguments: ["Can I print or redistribute this layer?",
                       "What licence applies to the selected S1M layer?",
                       "Can I print the selected GEBCO source types layer?",
+                      "Can I print this selected layer after a source refresh?",
                       "What licence applies to my selected GNIS lookouts?",
                       "Can I print my selected Sentinel-2 layer?",
                       "Can I print my selected Overture Addresses layer?",
@@ -938,7 +999,8 @@ extension ProposalRoutingTests {
         #expect(bridge.nextTurnTools(phase: .output, request: request).map(\.name) == names)
         let manifest = bridge.catalog.manifest
         for id in ["catalog.proposal.get", "catalog.scene.get", "catalog.terrain.get", "catalog.elevation_products.query", "catalog.connection.check", "catalog.acquisition.run",
-                   "catalog.gebco.describe", "catalog.gebco.export", "catalog.service_licence.set", "capability.registry.run"] {
+                   "catalog.gebco.describe", "catalog.gebco.export", "catalog.service_licence.set", "capability.registry.run",
+                   "catalog.refresh_review.get", "catalog.refresh.preview", "catalog.refresh.apply"] {
             let row = try #require(manifest.row(id: id))
             #expect(bridge.turn.collaborationRefusal(row: row, argumentsJSON: "{}") != nil)
         }

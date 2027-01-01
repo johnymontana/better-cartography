@@ -526,14 +526,23 @@ pub(crate) enum CatalogAction {
         layer: String,
         #[arg(long)]
         apply: bool,
-        /// Keep your values for changed features (the default).
+        /// Inspect the saved source, prior receipt and staged diff as JSON without network access.
+        #[arg(long, conflicts_with_all = ["apply","map","keep_my_edits","take_theirs"])]
+        inspect: bool,
+        /// Confirm the comparison digest printed by the preview.
+        #[arg(long, requires = "apply", value_name = "ID")]
+        review: Option<String>,
+        /// One choice per conflicting field as a JSON array of {key,column,choice} objects.
+        #[arg(long, requires = "review", value_name = "JSON")]
+        decisions: Option<String>,
+        /// Legacy layers without a baseline only. Keep changed rows (the default).
         #[arg(long, conflicts_with = "take_theirs")]
         keep_my_edits: bool,
-        /// Take the new release's values for changed features.
+        /// Legacy layers only. Take the new release's values for changed rows.
         #[arg(long)]
         take_theirs: bool,
-        /// Read layer column FROM from the new release's column TO (same
-        /// type), overriding the proposed mapping; repeatable.
+        /// Legacy layers only. Read layer column FROM from the new release's
+        /// column TO of the same type. Repeat to override more mappings.
         #[arg(long = "map", value_name = "FROM=TO")]
         map: Vec<String>,
         /// Print `{"preview": <RefreshPreview>}`, with --apply also
@@ -1616,6 +1625,11 @@ pub(crate) fn lines(
     action: CatalogAction,
     open: impl Fn(&Path) -> Result<Session>,
 ) -> Result<Vec<String>> {
+    dispatch(action, &open)
+}
+
+// Keep one copy of the full dispatcher across callers and test fixtures.
+fn dispatch(action: CatalogAction, open: &dyn Fn(&Path) -> Result<Session>) -> Result<Vec<String>> {
     match action {
         CatalogAction::Directory {
             query,
@@ -2362,7 +2376,10 @@ pub(crate) fn refresh(
         package,
         layer,
         apply,
-        keep_my_edits: _,
+        keep_my_edits,
+        inspect,
+        review,
+        decisions,
         take_theirs,
         map,
         json,
@@ -2389,6 +2406,44 @@ pub(crate) fn refresh(
             .set_catalog_fixture_base_url(Some(url))
             .context("adding the fixture provider")?;
     }
+    if inspect {
+        let report = session.refresh_review(&layer)?;
+        let history = if report.raster || !report.has_baseline {
+            None
+        } else {
+            session.refresh_history(&layer)?
+        };
+        sink(serde_json::to_string(
+            &serde_json::json!({"review":report,"history":history}),
+        )?);
+        return Ok(());
+    }
+    // Maps predating document IDs get a temporary one on each open. A
+    // reviewed comparison cannot be carried across CLI runs until saved.
+    if review.is_some()
+        && session
+            .document_info()
+            .migrated_from_schema
+            .is_some_and(|v| v < 5)
+    {
+        bail!(
+            "Save this legacy map in Better Cartography, then preview the refresh again to bind your review to the saved document."
+        );
+    }
+    if (keep_my_edits || take_theirs || !mapping.is_empty())
+        && session.refresh_review(&layer)?.has_baseline
+    {
+        bail!(
+            "This layer has a provider baseline. --keep-my-edits, --take-theirs and --map are only for legacy layers. Preview the comparison and use --review and --decisions for field conflicts."
+        );
+    }
+    let decisions: Vec<carto_session::RefreshResolution> =
+        serde_json::from_str(decisions.as_deref().unwrap_or("[]"))
+            .context("reading --decisions")?;
+    let review = review.map(|review_id| carto_session::RefreshApproval {
+        review_id,
+        decisions,
+    });
     load_credentials(&mut session)?;
     let stages = Arc::new(StageLines {
         sink: sink.clone(),
@@ -2428,6 +2483,7 @@ pub(crate) fn refresh(
     }
     let outcome = session
         .apply_refresh(carto_session::RefreshApplyRequest {
+            review,
             refresh_id: preview.refresh_id.clone(),
             edits: if take_theirs {
                 carto_session::EditPolicy::TakeTheirs
@@ -2507,6 +2563,25 @@ fn refresh_lines(p: &carto_session::RefreshPreview) -> Vec<String> {
     }
     for a in &p.schema.added {
         out.push(format!("column {} added {}", a.name, a.data_type));
+    }
+    out.push(format!("review {}", p.analysis.review_id));
+    for d in &p.analysis.fields {
+        out.push(format!(
+            "field {} local {} upstream {} conflicts {}",
+            d.column, d.local, d.upstream, d.conflicts
+        ));
+    }
+    for c in &p.analysis.conflicts {
+        out.push(format!(
+            "conflict {} {} original {} local {} upstream {}",
+            c.key, c.column, c.base, c.live, c.candidate
+        ));
+    }
+    for key in &p.analysis.split_keys {
+        out.push(format!("possible split {key}"));
+    }
+    for warning in &p.analysis.warnings {
+        out.push(format!("review required {warning}"));
     }
     out.push(format!("edits {}: {}", p.edits.detection, p.edits.reason));
     for change in &p.changed {
@@ -4227,6 +4302,23 @@ mod tests {
         .unwrap();
         s.save_package(&package).unwrap();
         let saved = std::fs::read(package.join("project.json")).unwrap();
+        // A field-level comparison cannot honor legacy row or mapping overrides.
+        let before = server.requests().len();
+        for args in [
+            &["--keep-my-edits"][..],
+            &["--take-theirs"],
+            &["--map", "name=name"],
+        ] {
+            let mut argv = vec!["refresh", p, &layer, "--apply", "--fixture-base-url", &base];
+            argv.extend_from_slice(args);
+            let error = lines(action(&argv), open).unwrap_err();
+            assert!(
+                format!("{error:#}").contains("only for legacy layers"),
+                "{error:#}"
+            );
+        }
+        assert_eq!(server.requests().len(), before);
+        assert_eq!(std::fs::read(package.join("project.json")).unwrap(), saved);
         // The preview: stages, counts, the edited feature; nothing saved.
         let out = lines(
             action(&["refresh", p, &layer, "--fixture-base-url", &base]),
@@ -4234,9 +4326,9 @@ mod tests {
         )
         .unwrap();
         assert!(out[0].starts_with("job "), "{out:?}");
-        let edits = "edits unknown: this build keeps no per-feature edit history and no copy of \
-                     the rows first delivered, so a hand edit cannot be told from a provider \
-                     update: every changed feature is listed";
+        let review = out.iter().find_map(|s| s.strip_prefix("review ")).unwrap();
+        assert_eq!(review.len(), 64);
+        let edits = "edits three_way: Compare each field with the original provider value. Keep independent local and provider changes. Resolve conflicts individually.";
         assert_eq!(
             out[1..],
             [
@@ -4252,6 +4344,9 @@ mod tests {
                 "unchanged 3",
                 "ambiguous 1",
                 "unkeyed live 1 candidate 1",
+                &format!("review {review}"),
+                "field name local 1 upstream 0 conflicts 0",
+                "review required Duplicate and missing IDs cannot be matched. Their incoming rows replace local rows without transferring edits.",
                 edits,
                 "edited D (name)",
                 "label overrides kept 0 lost 0",
@@ -4268,9 +4363,25 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&json_out[0]).unwrap();
         assert_eq!(v["preview"]["counts"]["changed"], 1);
         assert!(v.get("outcome").is_none());
+        assert_eq!(v["preview"]["analysis"]["review_id"], review);
+        let refused = lines(
+            action(&["refresh", p, &layer, "--apply", "--fixture-base-url", &base]),
+            open,
+        );
+        assert!(refused.is_err());
+        assert_eq!(std::fs::read(package.join("project.json")).unwrap(), saved);
         // --apply keeps the edit, saves once, one Undo step.
         let out = lines(
-            action(&["refresh", p, &layer, "--apply", "--fixture-base-url", &base]),
+            action(&[
+                "refresh",
+                p,
+                &layer,
+                "--apply",
+                "--review",
+                review,
+                "--fixture-base-url",
+                &base,
+            ]),
             open,
         )
         .unwrap();
@@ -4284,12 +4395,15 @@ mod tests {
             .query_json(&format!("SELECT name FROM \"{table}\" WHERE id = 'D'"))
             .unwrap();
         assert_eq!(names, [r#"{"name":"Dunmore Edited"}"#]);
+        let inspected = lines(action(&["refresh", p, &layer, "--inspect"]), open).unwrap();
+        let receipt: serde_json::Value = serde_json::from_str(&inspected[0]).unwrap();
+        assert_eq!(receipt["history"]["review_id"], review);
         let source = reopened.layer_source(&layer).unwrap().unwrap().snapshot;
         assert!(
             source
                 .transformations
                 .iter()
-                .any(|t| t == "kept your values for 1 features"),
+                .any(|t| t == "kept your values for 1 feature"),
             "{source:?}"
         );
         // The parser refuses both edit flags; a bad --map and an unknown
@@ -4445,7 +4559,12 @@ mod tests {
         );
         assert_eq!(std::fs::read(package.join("project.json")).unwrap(), saved);
         // --apply keeps the five matched ones active.
-        let out = lines(action(&["refresh", p, &layer, "--apply"]), unpinned).unwrap();
+        let review = out.iter().find_map(|s| s.strip_prefix("review ")).unwrap();
+        let out = lines(
+            action(&["refresh", p, &layer, "--apply", "--review", review]),
+            unpinned,
+        )
+        .unwrap();
         assert!(out.last().unwrap().starts_with("refreshed "), "{out:?}");
         let reopened = open(&package).unwrap();
         let active = reopened.feature_override_list(&layer).unwrap().overrides;

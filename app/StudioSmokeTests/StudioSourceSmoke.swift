@@ -100,25 +100,43 @@ extension StudioSmokeTests {
         guard case .ready(let first) = model.phase else { return XCTFail("Preview failed · \(model.phase)") }
         XCTAssertTrue(first.removed.contains("LocalKey"))
         XCTAssertTrue(first.changed.contains { $0.key == "D" })
+        XCTAssertTrue(first.blockers.contains { $0.code == "local_identity_changed" })
+        model.reviewed = true
         XCTAssertFalse(model.canApply)
+        XCTAssertFalse(model.apply())
         try await capture(panel, "source-diff")
         model.discard()
         XCTAssertNil(try engine.catalogRefreshPreviewStaged())
         XCTAssertEqual(engine.revision(), revision)
-        await model.inspect()
-        await model.compare()
-        model.reviewed = true
-        model.keepEdits = false
-        XCTAssertFalse(model.canApply)
-        model.reviewed = true
-        history.endUndoGrouping()
-        history.beginUndoGrouping()
-        XCTAssertTrue(model.apply())
-        history.endUndoGrouping()
-        XCTAssertEqual(history.undoActionName, LayerRefreshText.undoName(first))
         presenter.dismiss(sheet)
         try await settle()
-        XCTAssertNotEqual(engine.revision(), revision)
+
+        // An edited feature key blocks replacement even after acknowledgement.
+        // Restore the original ID and compare again at the new revision.
+        XCTAssertTrue(doc.performScopedEngineEdit("Restore feature key") { engine, _ in
+            try engine.setColumn(layerId: id, name: "id", expr: "CASE WHEN id = 'LocalKey' THEN 'C' ELSE id END")
+            return true
+        })
+        XCTAssertFalse(model.canApply)
+        let correctedRevision = engine.revision()
+        let corrected = StudioRefreshReview(document: doc, report: report)
+        await corrected.inspect()
+        await corrected.compare()
+        guard case .ready(let valid) = corrected.phase else { return XCTFail("Comparison failed") }
+        XCTAssertTrue(valid.blockers.isEmpty && valid.removed.isEmpty)
+        XCTAssertTrue(valid.changed.contains { $0.key == "D" })
+        XCTAssertEqual(valid.analysis?.conflictCount, 0)
+        corrected.reviewed = true
+        corrected.keepEdits = false
+        XCTAssertFalse(corrected.canApply)
+        corrected.reviewed = true
+        history.endUndoGrouping()
+        history.beginUndoGrouping()
+        XCTAssertTrue(corrected.apply())
+        history.endUndoGrouping()
+        XCTAssertEqual(history.undoActionName, LayerRefreshText.undoName(valid))
+        try await settle()
+        XCTAssertNotEqual(engine.revision(), correctedRevision)
         XCTAssertNil(try engine.catalogRefreshPreviewStaged())
         history.undo()
         try await settle()
@@ -130,8 +148,8 @@ extension StudioSmokeTests {
         await after.inspect()
         await after.compare()
         guard case .ready(let restored) = after.phase else { return XCTFail("Undo failed · \(after.phase)") }
-        XCTAssertEqual(restored.removed, first.removed)
-        XCTAssertEqual(restored.changed, first.changed)
+        XCTAssertEqual(restored.removed, valid.removed)
+        XCTAssertEqual(restored.changed, valid.changed)
         after.discard()
     }
 }
