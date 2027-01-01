@@ -89,8 +89,12 @@ This is the parity baseline at [43ad539b](https://github.com/johnymontana/better
 | Map → Layer Effects… | — | `editLayerEffects` | Layer compositing | [W09](https://github.com/johnymontana/better-cartography/issues/1237) |
 | Layout → Add Map Frame | — | `addMapFrame` | Frame placement | [L02](https://github.com/johnymontana/better-cartography/issues/1255) |
 | Layout → Add Locator Frame | — | `addLocatorFrame` | Frame placement | [L02](https://github.com/johnymontana/better-cartography/issues/1255) |
+| Layout → Insert Terrain Frame… | — | `insertTerrainFrame` | Place a saved scene view on the page | [L02](https://github.com/johnymontana/better-cartography/issues/1255) [#1311](https://github.com/johnymontana/better-cartography/issues/1311) |
 | Layout → Add Legend | — | `addLegend` | Dynamic legend | [L03](https://github.com/johnymontana/better-cartography/issues/1256) |
 | Layout → Edit Map Contents | — | `editMapContents` | Frame contents | [L02](https://github.com/johnymontana/better-cartography/issues/1255) |
+| Layout → Require Features… | — | `requireTerrainFeatures` | Compare views for required landmarks | [L02](https://github.com/johnymontana/better-cartography/issues/1255) [#1312](https://github.com/johnymontana/better-cartography/issues/1312) |
+| Layout → Review Routes… | — | `reviewTerrainRoutes` | Check route visibility in the selected Terrain Frame | [L02](https://github.com/johnymontana/better-cartography/issues/1255) [#1313](https://github.com/johnymontana/better-cartography/issues/1313) |
+| Layout → Label Review… | — | `reviewTerrainLabels` | Review and pin Terrain Frame labels | [L02](https://github.com/johnymontana/better-cartography/issues/1255) [#1314](https://github.com/johnymontana/better-cartography/issues/1314) |
 | Layout → Insert Osborne Fire Finder… | — | `insertFireFinder` | Specialist artwork | [L10](https://github.com/johnymontana/better-cartography/issues/1263) |
 | Layout → Group | ⌘G | `groupLayoutItems` | Arrangement and precision | [L04](https://github.com/johnymontana/better-cartography/issues/1257) |
 | Layout → Ungroup | ⇧⌘G | `ungroupLayoutItems` | Arrangement and precision | [L04](https://github.com/johnymontana/better-cartography/issues/1257) |
