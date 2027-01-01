@@ -253,12 +253,22 @@ impl KitGrant {
     ) -> Result<(KitManifest, KitFiles), SessionError> {
         control.check_cancelled()?;
         self.selection.check_surface(surface)?;
-        let model = geometry::encode_textured(
-            surface,
-            &profile.profile.settings,
-            GlbMaterial::Relightable,
-            || control.check_cancelled().is_err(),
-        );
+        let mut settings = profile.profile.settings.clone();
+        if !self.options.geographic {
+            // The profile pivot may be sea level. Use a sample in this clip
+            // as local zero so even the vertex bytes carry relative heights.
+            // Routes, captions and the camera share the resulting model origin.
+            let height = surface
+                .heights_m
+                .iter()
+                .flatten()
+                .next()
+                .ok_or_else(|| invalid("No terrain elevations in the model clip."))?;
+            settings.pivot_m = f64::from(*height);
+        }
+        let model = geometry::encode_textured(surface, &settings, GlbMaterial::Relightable, || {
+            control.check_cancelled().is_err()
+        });
         control.check_cancelled()?;
         let (bytes, terrain, parts) = model.map_err(|e| self.selection.writer_error(e))?;
         if parts.water != self.selection.water.is_some()
@@ -292,7 +302,7 @@ impl KitGrant {
                 "width_m":camera.width_m
             }))?));
         }
-        let manifest = KitManifest::new(self, surface, &profile.profile.settings, terrain, parts)?;
+        let manifest = KitManifest::new(self, surface, &settings, terrain, parts)?;
         Ok((manifest, files))
     }
 }
