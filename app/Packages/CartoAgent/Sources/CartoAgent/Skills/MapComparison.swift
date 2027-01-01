@@ -62,11 +62,20 @@ enum MapComparison {
             return try preview(earlier, later, session)
         case .change(let arguments, let report):
             guard reply == apply else { return .done(report + "\nBoth maps are unchanged.") }
-            guard try session.edit("style.thematic.apply", arguments) == .bool(true) else {
-                throw Block("The new binding could not be verified.")
+            switch try session.submit("style.thematic.apply", arguments) {
+            case .applied(let value):
+                guard value == .bool(true) else { throw Block("The new binding could not be verified.") }
+                return .done(applied(report, revision: session.revision))
+            case .approval(let action):
+                // The native assistant is an engine agent run. There every
+                // classification change waits for the engine's own approval.
+                return .approval(.init(action: action) { applied(report, revision: $0) })
             }
-            return .done(report + "\nApplied the fixed key to the later year only. Use Undo to restore it. Run the comparison again at revision \(session.revision) to verify both previews and linked legends.")
         }
+    }
+
+    private static func applied(_ report: String, revision: UInt64) -> String {
+        report + "\nApplied the fixed key to the later year only. Use Undo to restore it. Run the comparison again at revision \(revision) to verify both previews and linked legends."
     }
 
     struct Source: Sendable {

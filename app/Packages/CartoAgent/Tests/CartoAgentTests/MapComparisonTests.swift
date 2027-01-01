@@ -68,9 +68,19 @@ struct MapComparisonTests {
         let revision = f.engine.revision()
         let earlier = try f.engine.getStyle(layerId: first)
         let later = try f.engine.getStyle(layerId: second)
+        // An assistant run's classification change always waits for the
+        // engine's own approval. Deny keeps both styles. Allow runs the exact request.
+        let declined = try await f.run("Compare district rates between periods.", skill: skill,
+                                       replies: ["Sources verified", "Apply to later year"],
+                                       approval: ("style.thematic.apply", false))
+        #expect(declined.stage == .cancelled, "\(declined.message)")
+        #expect(f.engine.revision() == revision)
+        #expect(try f.engine.getStyle(layerId: second) == later)
         let result = try await f.run("Compare district rates between periods.", skill: skill,
-                                     replies: ["Sources verified", "Apply to later year"])
+                                     replies: ["Sources verified", "Apply to later year"],
+                                     approval: ("style.thematic.apply", true))
         #expect(result.stage == .completed && result.message.contains("Undo"), "\(result.message)")
+        #expect(result.message.contains("revision \(revision + 1)"), "\(result.message)")
         #expect(f.engine.revision() == revision + 1)
         #expect(try f.engine.getStyle(layerId: first) == earlier)
         #expect(try f.engine.getStyle(layerId: second) != later)
