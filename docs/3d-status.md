@@ -10,7 +10,9 @@ open. The owner selected the milestone for implementation in full on 2026-12-31 
 implementation the same night to hand the work to a different coding agent. The selection
 stands. [#1267](https://github.com/johnymontana/better-cartography/issues/1267), the owner's
 selection gate, and every issue labelled `needs-human` stay open for the owner: implementation
-proceeds while they are open, and no merge or agent action marks them satisfied. The next
+proceeds while they are open, and no merge or agent action marks them satisfied. The one
+exception is #1300: the owner decided it late on 2026-12-31, and it closes when #1458 merges
+(decision 7). The next
 action is to finish and land the existing stack (*Landing the stack*), because every other
 issue builds on it. Read [AGENTS.md](../AGENTS.md) first.
 [The handover of 2026-12-31](handover-2026-12-31.md) records the state across all streams.
@@ -34,8 +36,15 @@ text below differ, this block wins.
 So `965f057aa` is now known to compile and to pass the engine checks, which the list under
 *Not verified* could not say. Nothing is known about `7a869f705` or `f23f8fca4`.
 
-The first step for whoever continues is the app half of the check on `integration/3d`, then
-*Landing the stack*.
+The owner answered the open decisions after this block was written, all but decision 5. His
+answers are under *Decisions waiting for the owner* and win over any other section that
+calls one open or gives an instruction they replace.
+
+The first step for whoever continues is the scene authoring check the owner chose (decision
+6), so that it is on `issue-1269` before the cascade pushes to that branch. Then merge main
+and the new head of `issue-1269` into `integration/3d` (precondition 2 of *Landing the stack*),
+repeat the engine checks, run the app checks there (none has been run on `integration/3d`), and
+then *Landing the stack*.
 
 **Main moved after this was measured.** The 25 Catalog v2 pull requests merged late on
 2026-12-31 and main is now `f953faa28`. Where the text below says main is `400cf1343`, read
@@ -79,7 +88,7 @@ Terms used below:
 
 | Issue | Code | Branch | Pull request | Base branch | Schema | Rows added | Note |
 |---|---|---|---|---|---|---|---|
-| #1223 | — | `issue-1223-3d-plan` | #1273 | `main` | — | 0 | Not part of the stack. Plan and design documents: 16 files, 9 of them under `design/`, which CI does not ignore, so it needs the full gate or a local CI run. The others are 6 under `docs/` and one changelog entry. Ready, not labelled `approved`. |
+| #1223 | — | `issue-1223-3d-plan` | #1273 | `main` | — | 0 | Not part of the stack. Plan and design documents: 16 files, 9 of them under `design/`, which CI does not ignore, so it needs the full gate or a local CI run. The others are 6 under `docs/` and one changelog entry. Ready, reviewed and labelled `approved` since late on 2026-12-31; the owner's queue merges it once its hosted gate is green. |
 | #1269 | S01 | `issue-1269` | #1443 | `main` | 32 | 3 (`terrain.scene.add`, `.list`, `.rename`) | Ready and labelled `approved`; behind main. Adds View → "3D Scenes" and the "New 3D Scene…" button with no authoring gate. No hosted Mac run on its current head (Linux guard only). |
 | #1271 | S02 | `issue-1271` | #1444 | `issue-1269` | — | 1 (`terrain.scene.get_surface`) | Lags its base. |
 | #1275 | S03 | `issue-1275` | #1445 | `issue-1271` | — | 1 (`terrain.scene.preview`) | Adds ADR 0017 (scene preview projection). |
@@ -95,7 +104,7 @@ Terms used below:
 | #1299 | E03 | `issue-1299` | #1455 | `issue-1298` | — | 2 (`terrain.scene_transfer.check`, `.list`) | Lags its base. |
 | #1300 | A02 | `issue-1300` | #1456 | `issue-1299` | — | 1 (`terrain.scene.run_guide_probe`) | First of two pull requests for #1300; says "Refs #1300". Lags its base. Adds ADR 0018 (paired scene probes). |
 | #1343 | Q01 | `issue-1343` | #1457 | `issue-1300` | — | 3 (`terrain.scene.check_compatibility`, `.export_handoff`, `.save_copy`) | The authoring gate. Its commits say "Refs #1343", so the issue stays open for its remainder (wave 6). Changes `.github/workflows/ci.yml`. |
-| #1300 | A02 | `issue-1300-mac-validation` | #1458 | `issue-1343` | — | 0 | Mac validation and the Metal renderer. Commits c9b20311c and c51662e1f carry a closing keyword for #1300, a `needs-human` issue that must stay open. Three restack conflicts (rules R1 and R2). |
+| #1300 | A02 | `issue-1300-mac-validation` | #1458 | `issue-1343` | — | 0 | Mac validation and the Metal renderer. Commits c9b20311c and c51662e1f carry a closing keyword for #1300, a `needs-human` issue. By the owner's answer to decision 7 this merge closes it and it is not reopened; reopen it only if something closes it earlier. Three restack conflicts (rules R1 and R2). |
 | #1301 | G01 | `issue-1301` | #1459 | `issue-1300-mac-validation` | — | 2 (`terrain.scene.check_glb`, `.export_glb`) | One restack conflict, in `scene_surface/build.rs` (rule R2). |
 | #1302 | G02 | `issue-1302` | #1460 | `issue-1301` | — | 4 (material export) | The Blender export of the milestone. Its import check needs Blender installed. |
 | #1303 | G03 | `issue-1303` | #1465 | `issue-1302` | — | 5 (artist kit) | |
@@ -337,8 +346,9 @@ plan does not record which drafts have had one.
     `gh pr merge <n> --merge --match-head-commit <head from the receipt>`. Squash merging cannot
     be used for a stacked train. Never merge a higher pull request before a lower one: each head
     contains every lower head, so merging #1486 first would land 20 levels in one merge commit
-    and fire every closing keyword at once. Reopen #1281 right after #1450 merges and #1300
-    right after #1458 merges (see *Hazards*). After the last merge, check
+    and fire every closing keyword at once. Reopen #1281 right after #1450 merges (see
+    *Hazards*). #1300 closes with #1458 and is not reopened (decision 7). After the last
+    merge, check
     `git fetch origin && test "$(git rev-parse origin/main^{tree})" = "$(git rev-parse $I^{tree})"`.
 
 If #1318 is not green when the rest of `I` is, cut the train at `issue-1317` and land #1318
@@ -432,16 +442,18 @@ MST, while the Catalog train was running.
 ### Wave 0 — now, no builds
 
 The owner starts the long-lead arrangements (see *What only a person can do*), and the plan
-documents get their review. It sits first because none of it needs a build and the
+documents, already reviewed and labelled `approved`, merge. It sits first because none of it needs a build and the
 arrangements gate the last wave.
 
-- **#1223 — plan and design documents** (#1273). Existing. Needs one correctness review and
-  the `approved` label. No code, schema, rows or menu items. It can ride first in the 3D train
-  or in any local CI batch. Every other milestone issue links the plan at commit 8f3384016;
+- **#1223 — plan and design documents** (#1273). Existing. Reviewed and labelled `approved`
+  late on 2026-12-31; it merges through the owner's queue once its hosted gate is green. No
+  code, schema, rows or menu items. Until then it can still ride first in the 3D train or in
+  any local CI batch. Every other milestone issue links the plan at commit 8f3384016;
   the head of #1273 has since moved to 2c8fda916.
 - **A01 #1267 — select a bounded first release.** Person. Needs #1223. No code. Acceptance is
   a decision register from a five-day discovery with three independent users and two files.
-  The owner's selection of 2026-12-31 is not written on the issue (decision 5). Stays open.
+  The owner's selection of 2026-12-31 is noted on the issue in a handover comment, not as the
+  decision register (decision 5). Stays open.
 
 ### Wave 1 — land the existing slices
 
@@ -461,9 +473,9 @@ tail (P09, P10) stacks on #1318 and can run beside wave 2, because it works in
   request at the top of the train completes it. Reopen the issue after #1450 merges. It closes
   when the refinement has merged and its click path has been checked in the running app.
 - **A02 #1300 — feasibility probe.** Existing code (#1456, #1458); person for the decision.
-  Reopen after #1458 merges. It closes on the owner's written go, revise or defer (decision 7).
-  The issue already carries two comments of 2026-12-31 that bear on the decision; decision 7
-  summarizes them.
+  The owner's decision is written on the issue: go, on this Mac only (decision 7). It stays
+  open until its code has landed, closes with the merge of #1458 and is not reopened.
+  The issue also carries two earlier comments of 2026-12-31; decision 7 summarizes them.
 - **Q01 #1343 — protected copy.** Existing in part (#1457, the gate). The issue stays open; its
   remainder is in wave 6.
 - **P08 #1318 — self-contained SVG export.** Agent; existing WIP. Needs #1316. Remaining:
@@ -604,15 +616,19 @@ D08 can be built against a fake worker and kept as a draft; otherwise move on to
 
 ### Wave 5 — web
 
-Delivers a static, self-hosted terrain tour and a mesh viewer. It is blocked at its first
+Delivers a static, self-hosted terrain tour and a mesh viewer. It was blocked at its first
 issue: W01's first task reuses the static delivery of #89, which is open in the Post-1.0
-milestone with no comments and starts with publisher discovery by a person (decision 4). W04
+milestone with no comments and starts with publisher discovery by a person. The owner
+removed the block (decision 4): W01 implements the minimal static bundle contract itself,
+#89 later adopts or extends it, and nothing waits on #89. W04
 also needs D04. Order: W01, W02, W03, then W04 and W05 in parallel (the mesh viewer against
 the static-site verifier).
 
-- **W01 #1329 — author a portable terrain tour.** Blocked on #89. Needs #1300, #1299, #89. The
+- **W01 #1329 — author a portable terrain tour.** Agent; no longer blocked on #89 (decision
+  4). Needs #1300 and #1299; the issue also lists #89, which the owner's answer replaces. The
   primitives exist in `carto-session` (`pmtiles.rs`, `vector_tiles.rs`, `publication.rs`,
-  `delivery.rs`), but there is no MapLibre bundle contract. Once unblocked: a tour record
+  `delivery.rs`), but there is no MapLibre bundle contract, so W01 writes the minimal one
+  first. Then: a tour record
   (start view, limits, stops, approved layers) with commands, a Studio tour editor, CLI.
   Schema: yes. 4 to 5 rows. About 40 files.
 - **W02 #1330 — tiled DEM with continuous routes.** Agent. Needs #1329; technically
@@ -741,27 +757,45 @@ Each is a question the planning pass could not put to the owner. None was answer
 was written, except that #1300 carries two comments that bear on decision 7. #1267 has no
 comment.
 
+**The owner answered all but decision 5 in person late on 2026-12-31**, after the handover.
+Each answer follows its question below and replaces the recommendation above it. Where any
+other section of this document, *Hazards* included, says a decision is open or waits for the
+owner, or gives an instruction an answer replaces, the answer here wins. Since this list was
+written, #1267 has received a handover note and #1300 a third comment with the decision. He
+also decided two things that are not in the list: milestone 21 is built now but
+stays post-1.0 and gates no release, and the agent that takes over has the full loop
+including merge in this milestone ([the handover](handover-2026-12-31.md) has the wording).
+
 1. **Is physical relief the intended next step after the existing slices?** The owner's order
    was relayed to the planning pass as "Blender export (#1335, #1336, #1339)". Those numbers
    are B01, B02 and B05: relief sizing, the watertight solid and 3MF. Blender and GLB export
    are #1301 to #1303 (G01 to G03), which are already in the stack. The plan follows the issue
    numbers. AGENTS.md on this branch records the same three numbers as physical relief.
    *Recommended:* confirm fabrication. *Blocks:* the start of wave 2.
+   **Owner's answer, late on 2026-12-31:** physical relief is next.
 2. **Where do B03 #1337, B04 #1338 and B06 #1340 go?** They are not in the stated order, and
    Q04 #1346 needs #1340. *Recommended:* right after #1339, as a second lane beside the survey
    wave. *Alternative:* after web, just before recovery. *Blocks:* Q04, and B07 through #1340.
+   **Owner's answer, late on 2026-12-31:** right after #1339, as a second lane beside the survey
+   wave.
 3. **Where do P09 #1319 and P10 #1320 go?** The order as relayed did not place them. AGENTS.md
    on this branch names PDF export with the existing slices. *Recommended:* the tail of wave
    1, in parallel with fabrication. *Blocks:* P11 and Q04, which need #1320.
+   **Owner's answer, late on 2026-12-31:** the tail of wave 1, in parallel with fabrication.
 4. **What happens with #89?** It blocks W01 #1329, with it the web wave, and through Q04 the
    recovery and qualification waves. *Recommended:* W01 implements the minimal static bundle
    contract itself. *Alternatives:* #89 is done first, or web is deferred and Q04 is narrowed.
+   **Owner's answer, late on 2026-12-31:** W01 implements the minimal static bundle contract
+   itself; #89 later adopts or extends it, and nothing waits on #89.
 5. **How is the selection recorded on #1267?** The issue still says to pause implementation
    without an affirmative selection, and the index #1229 still asks for a positive selection
    under #420 and forbids automatic queue changes. Both texts predate the direction of
    2026-12-31. Either the decision register is written on #1267, or the owner states there
    that the selection of the full milestone replaces the discovery. The plan recommends
    neither over the other. *Blocks:* closing #1267; the issue stays the owner's either way.
+   **Not put to the owner.** What he said earlier still holds: #1267 stays open and is not
+   marked satisfied, and implementation proceeds while it is open. How the selection is
+   recorded there is still his to write.
 6. **Which protection covers the time between #1443 and #1457?** *Option A* (no code): merge
    #1443 to #1457 back to back and cut no build or tag from main in between. It does not cover
    the owner's own merge queue merging #1443 alone. *Option B:* one small commit on
@@ -771,6 +805,10 @@ comment.
    mechanical conflict at `issue-1343` (`terrain_scene.rs`, `ci.yml`,
    `test_local_ci_plan.py`); keep the `issue-1343` side. The plan names no preference; only B
    covers the queue. *Blocks:* merging #1443 safely.
+   **Owner's answer, late on 2026-12-31:** option B, on #1443, and the incoming agent writes
+   it. #1443 keeps its `approved` label and was open and unmerged when this was written. If
+   the owner's queue merges it before the check is on `issue-1269`, make the check the next
+   pull request on main (a fallback of this document, not part of his answer).
 7. **Is #1300 a go, a revise or a defer, and is one M4 Max enough?** The validation ran on one
    M4 Max host and the 16 GB runs were omitted. The issue carries two comments of 2026-12-31,
    both posted from the owner's account. The first (09:56 MST) is headed "Decision" and reads
@@ -784,12 +822,27 @@ comment.
    decision, and which statement about the other two Macs stands, is the owner's to say. The
    issue will be reopened after #1458 merges because two commits carry a closing keyword.
    *Blocks:* closing #1300.
+   **Owner's answer, late on 2026-12-31:** go, on this Mac only. Proceed with bounded GLB
+   geometry and linked Terrain Frames on the M4 Max result; the 16 GB and 24 GB Macs are
+   excluded; no release claim is made. The decision is recorded on #1300, which stays open
+   and `needs-human` until its code has landed. That is when #1458 merges: its closing
+   keywords then close the issue, and it is not reopened. This replaces the sentence above
+   about reopening #1300 after #1458; step 12 of *Landing the stack*, wave 1 and *Hazards*
+   say the same as this answer. Reopen it only if something closes it earlier.
 8. **When do the long-lead arrangements start?** The worker (D07), the licensed flight (D12),
    the authors and press proof (P11), two slicers, a printer and a material (B05, B06, B07),
    browsers, phones and a static host (W06), the local model (Q02) and a callas preflight (P10,
    P11). *Recommended:* now. *Blocks:* the last wave.
+   **Owner's answer, late on 2026-12-31:** he starts arranging four groups now: photogrammetry
+   (the worker and the licensed flight), print proofing (the authors, the press proof and the
+   callas preflight), fabrication (two slicers, a printer and a material) and web review
+   (browsers, phones and a static host). None of these was in place at the pause, so each
+   final issue stays blocked until its arrangement exists. The local model (Q02) was not part
+   of the question; a profile is installed (AGENTS.md, *Known constraints*).
 9. **Is G04 #1304 or G05 #1305 wanted?** Each is optional and needs a named, approved
    recipient before any work starts. *Blocks:* only those two issues.
+   **Owner's answer, late on 2026-12-31:** neither for now. Both stay open and unscheduled, and
+   no agent starts them.
 
 ## Hazards
 
@@ -820,8 +873,9 @@ comment.
   reaches main with #1450. c9b20311c and c51662e1f say "Closes #1300" and first reach main
   with #1458. With plain merges the messages cannot be removed, and every branch above
   contains them. The pull request bodies are clean (#1450 and #1458 have no keyword, #1456
-  says "Refs #1300"). Reopen each issue right after its pull request merges; later merges do
-  not close it again, because the commits are then on main. Drafted comments:
+  says "Refs #1300"). Reopen #1281 right after #1450 merges; later merges do not close it
+  again, because the commit is then on main. #1300 is different since the owner's answer to
+  decision 7: it closes with #1458 and is not reopened. Drafted comment:
 
   > #1281: Reopening. Commit b52f14e98 in pull request #1450 carries a closing keyword, but
   > that pull request is the first part of this issue (the bounded preview budget). The
@@ -829,11 +883,9 @@ comment.
   > the Metal renderer. This issue stays open until that pull request is merged and the click
   > path has been checked in the running app.
 
-  > #1300: Reopening. Commits c9b20311c and c51662e1f in pull request #1458 carry a closing
-  > keyword. A02 is an owner decision (go, revise or defer), so a merge does not close it.
-  > Evidence so far: ADR 0017, ADR 0018, pull requests #1456 and #1458. Validation ran on one
-  > M4 Max host and the 16 GB runs were omitted. The issue closes when the owner records the
-  > decision here.
+  No comment is drafted for #1300. The owner's decision (go, on this Mac only) is on the
+  issue, and a comment is needed only if something closes it before #1458 is on main: then
+  reopen it and say which merge closed it.
 
 - **The Studio route inventory.** The Studio closeout #1440 (`issue-1295`, milestone 20) adds
   `StudioRouteTests`, which requires every menu item to have a row in

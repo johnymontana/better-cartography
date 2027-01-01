@@ -313,6 +313,9 @@ The Mac App Store is a later feasibility decision, not a promised point release.
 - Cloud language/vision inference, mandatory telemetry or mandatory online license
   heartbeats; enterprise hosting, realtime multi-user editing and live cloud GIS.
 - Windows/Linux/Intel or iPad authoring; a 3D globe, fly-throughs or general 3D editor.
+  By owner decision of 2026-12-31, milestone 21 (3D scenes and publishing) is being
+  implemented on main behind an authoring gate. It stays outside 1.0: it is not a 1.0
+  commitment and gates no release.
 - General executable plugin SDK, public external local API/MCP or operated web-map
   hosting. Internal typed agent tools are distinct from external client access.
 - Full QGIS analysis parity: routing/network analysis, advanced hydrology/remote

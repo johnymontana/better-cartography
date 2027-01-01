@@ -67,16 +67,28 @@ selections stand. The relative order of the other milestones is unchanged.
   for implementation in full. Land the existing slices first (scenes and editing, publishing
   profiles and builds, the authoring gate in #1343, GLB export, terrain frames and
   PNG/SVG/PDF export), then physical relief (#1335, #1336, #1339), then survey,
-  photogrammetry, web, recovery and qualification. This is the order of the plan the owner
-  approved; his one-line confirmation of the step after the existing slices is still owed
-  (see the handover). Slices land as one pull request per
-  issue, tested and merged in order as local CI trains. #1267 stays open as the owner's
-  gate: it is not marked satisfied, and implementation proceeds while it is open. Issues
+  photogrammetry, web, recovery and qualification. The owner confirmed this order on
+  2026-12-31. P09 #1319 and P10 #1320 close the existing slices, in parallel with physical
+  relief; the rest of physical relief (#1337, #1338, #1340) follows #1339 as a second lane
+  beside the survey wave. W01 #1329 implements the minimal static bundle itself and does not
+  wait for #89. The optional G04 #1304 and G05 #1305 are not scheduled: no agent starts
+  them. Slices land as one pull request per
+  issue, tested and merged in order as local CI trains. Scene edits must be refused outside
+  debug, test or `CARTO_SCENE_AUTHORING=1` builds until #1457 lands: add that check to
+  #1443's branch, or as the next pull request if #1443 has already merged. Milestone 21 is
+  built now but stays post-1.0: it gates no release and is not a 1.0 commitment. #1267 stays
+  open as the owner's gate: it is not marked satisfied, and implementation proceeds while it
+  is open. Issues
   labelled `needs-human` stay open for the owner to accept: land their code, but do not
-  close them or mark them satisfied. Milestone 21 issues carry no `agent-ready` label; pick
+  close them or mark them satisfied. The one exception is #1300, which the owner decided on
+  2026-12-31: the merge of #1458 closes it and it is not reopened (see the handover).
+  Milestone 21 issues carry no `agent-ready` label; pick
   from index #1229 and each issue's *Needs* list, in the order in `docs/3d-status.md`.
-- M5.2 (milestone 19) continues as described above. `docs/m5.2-status.md` has its state
-  and the plan for the remaining skills.
+- M5.2 (milestone 19) continues as described above. `docs/m5.2-status.md` has its state,
+  the plan for the remaining skills and the owner's choices for them. Its stacks land in
+  this order: the skill chain (#1487 to #1498), the journeys (#1214, #1216, #1217), then the
+  chain for #1474 to #1485. A pull request whose only open acceptance line needs a person
+  merges with `Refs` and leaves its issue open for the evidence.
 - Studio UI (milestone 20) is active again. See *Product design and UX references*.
 - Catalog v2 (M8, [milestone 16](https://github.com/johnymontana/better-cartography/milestone/16)):
   complete. Its last 25 pull requests merged on 2026-12-31 as one local CI train, and the
@@ -84,9 +96,13 @@ selections stand. The relative order of the other milestones is unchanged.
 
 Implementation in these streams paused late on 2026-12-31 for the handover. An agent that
 takes them up does not continue on an earlier thread's instructions. It reads
-[the handover](docs/handover-2026-12-31.md) first, then the comment headed
-"Handover 2026-12-31" on its stream's index issue (#1229, #1091 or #1218; the Catalog v2
-drain has no index issue).
+[the handover](docs/handover-2026-12-31.md) first, then the comments headed
+"Handover 2026-12-31" and "Owner decisions" on its stream's index issue (#1229, #1091 or
+#1218; the Catalog v2 drain has no index issue). The first was written before the owner's
+answers of that night: what it lists as waiting for him is answered in the second, and in
+the handover under *Decided by the owner after the pause*. By the owner's decision of 2026-12-31 that agent has the full
+loop in milestones 19, 20 and 21: branch, commit, push, open pull requests, one correctness
+review, add `approved`, and merge by hand once the hosted gate or a local CI train passes.
 
 M5 remains open for the offline package check (#913) and independent PDF/X-4 validation
 (#914). Technical qualification (#390) and then customer and print-shop acceptance (#391)
