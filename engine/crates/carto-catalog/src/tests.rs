@@ -217,7 +217,7 @@ fn bundled_descriptors_parse_and_have_unique_ids() {
         } else if d.provider_id == "census" {
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-12-29"));
             assert_eq!(d.licence.status, LicenceStatus::Known);
-        } else if d.provider_id == hydrosheds::PROVIDER {
+        } else if d.provider_id == hydrosheds::PROVIDER || d.provider_id == "gbopen" {
             assert_eq!(d.release.verified_on.as_deref(), Some("2026-12-29"));
             assert_eq!(d.licence.checked_on.as_deref(), Some("2026-12-29"));
         } else if d.provider_id == NATURAL_EARTH_PROVIDER_ID {
@@ -990,6 +990,8 @@ fn every_family_declares_its_stage_table() {
             | "fws-nwi"
             | "natural-earth"
             | "gnis"
+            | "gadm"
+            | "gbopen"
             | "ffla"
             | "osm"
             | "census"
@@ -3350,6 +3352,98 @@ fn catalog_ranking_keeps_exact_resolution_and_supported_imagery() {
     let oversized: SearchRequest =
         serde_json::from_value(json!({"text":"x".repeat(4097)})).unwrap();
     assert!(Catalog::bundled().search(&oversized, None).is_err());
+}
+
+#[test]
+fn gbopen_compares_only_documented_editions_with_separate_terms() {
+    use crate::boundary::{FULL, GADM, SIMPLIFIED};
+    let catalog = Catalog::bundled();
+    let selection: CompareRequest = serde_json::from_str(include_str!(
+        "../../../../testdata/boundary-examples/usa-adm1.json"
+    ))
+    .unwrap();
+    assert_eq!(selection.dataset_ids, [FULL, SIMPLIFIED, GADM]);
+    let grade = [(FULL, 13_282_771), (SIMPLIFIED, 5_469_897)];
+    for (id, size) in grade {
+        let descriptor = catalog.describe(id).unwrap();
+        let boundary = descriptor.boundary.as_ref().unwrap();
+        assert_eq!(boundary.source, "United States Census Bureau");
+        assert_eq!(boundary.year, Some(2018));
+        assert_eq!(boundary.build_date.as_deref(), Some("2026-11-06"));
+        assert_eq!(boundary.credit, descriptor.licence.attribution);
+        assert_eq!(boundary.identity, "shapeID");
+        assert_eq!(boundary.parent, "shapeGroup");
+        assert_eq!(boundary.detail(), descriptor.detail.as_deref().unwrap());
+        assert_eq!(descriptor.feature_count, Some(56));
+        assert_eq!(descriptor.release.id, "USA-ADM1-70603926");
+        assert_eq!(
+            descriptor.edition_rights().printing,
+            UseDecision::Conditional
+        );
+        let plan = catalog
+            .plan(&request(id), area(-180., -90., 180., 90.))
+            .unwrap();
+        assert!(plan.acquirable && descriptor.attribution_required);
+        let transfer = plan.transfer.as_ref().expect("pinned GeoJSON transfer");
+        assert_eq!(transfer.unit, TransferUnit::FileRange);
+        let budget = transfer
+            .checkpoint_budget
+            .as_ref()
+            .expect("file range budget");
+        assert!(budget.body_bytes >= size);
+        assert_eq!(budget.approved_charge_cents, 0);
+        assert_eq!(plan.estimates.download_bytes.value, Some(size));
+        assert_eq!(plan.estimates.features.value, Some(56));
+        assert!(plan.destination.can_reveal_area);
+        assert!(plan.attribution.unwrap().contains("www.geoboundaries.org"));
+    }
+    let d = catalog.describe(GADM).unwrap();
+    assert!(d.pinned_assets.is_empty() && !d.release.pinned);
+    assert_eq!(d.edition_rights().redistribution, UseDecision::Blocked);
+    assert_eq!(d.edition_rights().processing, UseDecision::Blocked);
+    let plan = catalog
+        .plan(&request(GADM), area(-100., 34., -99., 37.))
+        .unwrap();
+    assert!(!plan.acquirable);
+    assert!(plan.transfer.and_then(|t| t.checkpoint_budget).is_none());
+    assert!(plan.blockers.iter().any(|b| b.reason().contains("gbOpen")));
+    assert!(catalog.describe("gbopen.usa-adm2").is_none());
+}
+
+#[test]
+fn gbopen_and_gadm_multipart_identity_is_independent_of_display_attributes() {
+    let mut values: Value = serde_json::from_str(include_str!(
+        "../../../../testdata/boundary-examples/multipart.geojson"
+    ))
+    .unwrap();
+    for id in [boundary::FULL, boundary::GADM] {
+        let edition = Catalog::bundled()
+            .describe(id)
+            .unwrap()
+            .boundary
+            .as_ref()
+            .unwrap();
+        if id == boundary::GADM {
+            // Synthetic attributes only. No GADM data or geometry is redistributed.
+            values["features"][0]["properties"] = json!({
+                "GID_1":"USA.example_1", "GID_0":"USA", "NAME_1":"Example Islands",
+                "VARNAME_1":"Test Islands", "TYPE_1":"State", "disputed":"Example claim"
+            });
+        }
+        let verify = |v: &Value, n| edition.verify(v.to_string().as_bytes(), n);
+        verify(&values, 1).unwrap();
+        let mut changed = values.clone();
+        changed["features"][0]["properties"][&edition.parent] = json!("MEX");
+        assert!(verify(&changed, 1).is_err());
+        let mut duplicate = values.clone();
+        duplicate["features"]
+            .as_array_mut()
+            .unwrap()
+            .push(values["features"][0].clone());
+        assert!(verify(&duplicate, 2).is_err());
+        duplicate["features"][1]["properties"][&edition.identity] = json!("new-id");
+        verify(&duplicate, 2).unwrap();
+    }
 }
 
 #[test]

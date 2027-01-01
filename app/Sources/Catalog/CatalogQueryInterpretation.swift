@@ -670,6 +670,7 @@ extension CatalogSearchModel {
         guard let best = groups.values.map(\.count).max(), best > 0 else { return .suggested }
         let leaders = groups.filter { $0.value.count == best }.map { key, _ -> CatalogCollection in
             if key.hasPrefix("overture.") { return .overture(product: String(key.dropFirst("overture.".count))) }
+            if key == "administrative-boundaries" { return .administrativeBoundaries }
             if key == "natural-earth" { return .naturalEarth }
             if key == "elevation" { return .elevation }
             return .suggested
@@ -683,6 +684,7 @@ extension CatalogSearchModel {
         let words: [String] = switch collection {
         case .overture(let product): [product.replacingOccurrences(of: "_", with: " ")]
         case .naturalEarth: ["natural earth"]
+        case .administrativeBoundaries: ["administrative boundaries", "gbopen", "gadm"]
         case .elevation: ["elevation"]
         default: []
         }

@@ -9196,6 +9196,7 @@
         "an_area_without_features_adds_nothing",
         "closing_the_document_cancels_its_acquisition",
         "natural_earth_add_is_one_undo_step_with_snapshot",
+        "gbopen_clip_preserves_multipart_keys_and_refresh_conflicts",
         "natural_earth_current_view_keeps_the_intersecting_countries",
         "natural_earth_cancel_at_each_stage_commits_nothing",
         "natural_earth_changed_bytes_fail_verify",
@@ -9686,6 +9687,7 @@
       "owner": "#779",
       "tests": [
         "catalog_comparison_get_matches_session",
+        "gbopen_comparison_matches_the_shared_fixture",
         "catalog_comparison_get_is_an_allowed_offline_inspection",
         "catalog_comparison_area_values_match_preview",
         "catalog_compare_glo30_and_terrain_tiles_sends_nothing",
@@ -10027,7 +10029,7 @@
           "schema": "catalog.schema.json#/$defs/SearchFilters",
           "unit": "none",
           "required": false,
-          "doc": "Apply before ranking or paging. role (vector, elevation, imagery, services, natural_earth, acs, bundled), provider ID, dataset_ids, intersects_area, released_since/until (YYYY-MM-DD), rights (known, check, varies) and availability (supported, blocked, review). Supported does not prove coverage or authorize Add."
+          "doc": "Apply before ranking or paging. role (vector, elevation, imagery, services, natural_earth, acs, administrative_boundaries, bundled), provider ID, dataset_ids, intersects_area, released_since/until (YYYY-MM-DD), rights (known, check, varies) and availability (supported, blocked, review). Supported does not prove coverage or authorize Add."
         },
         {
           "name": "cursor",
@@ -11191,7 +11193,7 @@
           "schema": "catalog.schema.json#/$defs/SearchFilters",
           "unit": "none",
           "required": false,
-          "doc": "Apply before ranking or paging. role (vector, elevation, imagery, services, natural_earth, acs, bundled), provider ID, dataset_ids, intersects_area, released_since/until (YYYY-MM-DD), rights (known, check, varies) and availability (supported, blocked, review). Supported does not prove coverage or authorize Add."
+          "doc": "Apply before ranking or paging. role (vector, elevation, imagery, services, natural_earth, acs, administrative_boundaries, bundled), provider ID, dataset_ids, intersects_area, released_since/until (YYYY-MM-DD), rights (known, check, varies) and availability (supported, blocked, review). Supported does not prove coverage or authorize Add."
         },
         {
           "name": "bounds",
@@ -11257,6 +11259,7 @@
         "hydrosheds_ffi_replans_and_refuses_uncovered_archives",
         "hydrosheds_cli_proposal_preserves_credit_and_regional_refusal",
         "catalog_proposal_get_matches_session",
+        "gbopen_commercial_and_restricted_goals_are_offline_and_redacted",
         "opentopography_proposal_discloses_blockers_without_substitution",
         "map_service_get_editable_trails_excludes_raster_even_by_id",
         "catalog_proposal_get_reviews_retired_buildings_without_a_download",

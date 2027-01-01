@@ -108,6 +108,14 @@ pub(crate) fn proposal_lines(p: &CatalogProposal) -> Vec<String> {
         out.push("candidates none: no bundled dataset matches the words".into());
     }
     for c in &p.candidates {
+        if let Some(b) = &c.boundary {
+            out.push(format!(
+                "{}  {}  credit {}",
+                b.source,
+                b.detail(),
+                b.credit.as_deref().unwrap_or("unverified")
+            ));
+        }
         let matched: Vec<String> = c
             .matched
             .iter()
@@ -170,6 +178,40 @@ mod tests {
             _ => panic!("expected carto catalog"),
         };
         crate::catalog::lines(action, |p| crate::open_cli_session_in(p, None))
+    }
+
+    #[test]
+    fn gbopen_cli_proposal_keeps_the_restricted_choice_and_credits_the_alternative() {
+        use carto_catalog::boundary::{GADM, SIMPLIFIED};
+
+        let _offline = carto_data::http::NetworkDenied::enter();
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("boundaries.bcarto");
+        carto_session::Session::new("Boundaries")
+            .save_package(&package)
+            .unwrap();
+        let path = package.to_str().unwrap();
+        let goal = "Download and package GADM";
+        let lines = run(&["propose", path, goal]).unwrap();
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with(&format!("candidate {GADM} "))
+                    && line.contains("blocked:")
+                    && line.contains("permission"))
+        );
+        assert!(lines.iter().any(|line| line.contains("USA ADM1")
+            && line.contains("2018")
+            && line.contains("simplified")
+            && line.contains("www.geoboundaries.org")));
+        let raw = run(&["propose", path, goal, "--json"]).unwrap();
+        let proposal: carto_session::CatalogProposal = serde_json::from_str(&raw[0]).unwrap();
+        assert_eq!(proposal.candidates.len(), 2);
+        assert_eq!(proposal.candidates[0].dataset_id, GADM);
+        assert!(!proposal.candidates[0].acquirable);
+        assert_eq!(proposal.candidates[1].dataset_id, SIMPLIFIED);
+        assert!(proposal.candidates[1].acquirable);
+        assert!(run(&["propose", path, goal, "--dataset", SIMPLIFIED]).is_err());
     }
 
     #[test]

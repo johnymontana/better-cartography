@@ -25,6 +25,7 @@ impl TransferUnit {
             | "fixture"
             | "natural-earth"
             | "gnis"
+            | "gbopen"
             | "osm"
             | "census"
             | crate::hydrosheds::PROVIDER => Self::FileRange,

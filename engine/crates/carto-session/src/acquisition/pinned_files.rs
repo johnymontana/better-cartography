@@ -93,12 +93,29 @@ impl AcquisitionRunner for PinnedFilesRunner {
             .into());
         }
         let count = layer.feature_count;
+        if let Some(edition) = &descriptor.boundary {
+            let source = std::fs::File::open(&file).map_err(|_| AcquisitionFailure::Verify {
+                reason: "Cannot read the verified boundary file".into(),
+            })?;
+            edition
+                .verify(
+                    std::io::BufReader::new(source),
+                    descriptor.feature_count.unwrap_or_default(),
+                )
+                .map_err(|reason| AcquisitionFailure::Verify {
+                    reason: reason.into(),
+                })?;
+        }
         cx.bytes(count, Some(count))?;
         Ok(Delivered {
             lookout: None,
             file,
             assets: vec![asset],
-            delivered_detail: descriptor.natural_earth.as_ref().map(|e| e.detail()),
+            delivered_detail: descriptor
+                .natural_earth
+                .as_ref()
+                .map(|e| e.detail())
+                .or_else(|| descriptor.boundary.as_ref().map(|b| b.detail())),
             delivered_count: Some(count),
             duplicate_ids: Vec::new(),
             transformations: Vec::new(),

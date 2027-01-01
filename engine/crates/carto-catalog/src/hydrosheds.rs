@@ -192,7 +192,7 @@ impl Archive {
         let available = self.sha1.is_some();
         let id = format!("{PROVIDER}.{product}");
         DatasetDescriptor {
-            id, natural_earth: None, provider_id: PROVIDER.into(), provider_name: "HydroSHEDS".into(),
+            id, natural_earth: None, boundary: None, provider_id: PROVIDER.into(), provider_name: "HydroSHEDS".into(),
             product: product.into(), title,
             summary: format!("{summary} {LINK_LIMIT}"),
             geometry, coverage: Coverage::Bounds(bbox),

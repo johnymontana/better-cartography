@@ -1,6 +1,6 @@
 ---
 id: catalog-plans
-version: "30"
+version: "31"
 tools: ["catalog.proposal.get", "catalog.dataset.describe", "catalog.dataset.query", "host.selection.get", "catalog.registry.get", "catalog.transfer.get", "catalog.comparison.get", "catalog.library.query", "catalog.source.describe", "catalog.elevation_products.query", "catalog.terrain.get", "catalog.gebco.describe", "catalog.natural_earth.get", "catalog.place.query", "catalog.census.describe", "catalog.directory.query", "catalog.acs.describe", "catalog.source.list", "catalog.scene.get", "catalog.refresh_review.get", "catalog.legend.get", "catalog.osm.get", "terrain.layer.get"]
 ---
 # Catalog plans
@@ -35,6 +35,10 @@ Report catalog_refresh_review_get revision, conflicts, local/upstream fields
 and warnings. Missing/stale? Preview Refresh → Compare Versions. Users
 download, resolve and apply. Never infer edits or rerun derived layers.
 
+Commercial US boundaries: propose verbatim. Give eligible USA ADM1 options,
+year, build date, viewpoint and credit. Keep GADM refusal explicit. Offer
+gbOpen. No fetching, packaging or permission changes.
+
 Streamflow last month: propose verbatim. Confirm watershed or extent.
 Report service_use, stations, 00060, UTC dates, gaps and provisional flags.
 Keep ft³/s and m³/s distinct. Missing ≠ zero. If blocked use station picker.
@@ -63,7 +67,7 @@ Match level, year, measure and GEOID text ("01001", "01"). Propose
 selected_id via catalog_proposal_get. No statistics fetch or join.
 
 Keep editable requests verbatim. Give feature IDs, service_use and gaps.
-Only Add verifies all pages. WMS and WMTS are display only.
+Only Add verifies all pages. WMS/WMTS display only.
 
 catalog_library_query (user/project, keywords) for IDs and dates.
 catalog_source_describe one host_selection_get layer_id, selected_rights_only
@@ -100,10 +104,9 @@ generalization. 10m means 1:10 million. Users choose viewpoint and scale.
 Named areas like Montana: ask_user, wait for “Use map extent” or use
 Catalog → Area. Never infer bounds.
 
-Propose watershed rivers and lakes offline. Cite HydroSHEDS editions,
-coverage and terms. Keep external links, basin level and Pfafstetter text.
-Small streams may be missing. Outlets start at 10 ha. No navigation or
-cross-release joins. Clarify overlapping regions.
+Watershed rivers and lakes: cite HydroSHEDS editions, coverage and terms.
+Keep links, basin level and Pfafstetter text. Small streams may be missing.
+10 ha outlets. No navigation or cross-release joins. Clarify overlaps.
 
 Offline: ≤3 datasets, one area. IDs, licences, blockers, uncertainty,
 unmatched, uncovered, not_searched. Stop at Open in Catalog. Users Add.
@@ -121,14 +124,12 @@ catalog_transfer_get plan_id. Resume only if paused and can_resume.
 Check publication. Never retry, resume, buy or download. Hosts match once
 by plan, job, snapshot, dataset, role, layer and revision. Ignore partials.
 
-Public data: catalog_directory_query first (cache). Flag stale,
-empty and failed portals separately. Users review terms, portals and bounds
-in Search Public Catalogs, approve each page and save IDs. Omit unselected
-area. Never invent IDs, follow links or assume access.
+Public data: catalog_directory_query (cache). Flag stale, empty or failed
+portals. Users review terms, portals and selected bounds, approve each
+page and save IDs in Search Public Catalogs. Never invent IDs or follow links.
 
-“Get a downloadable version of this layer”: match one host_selection_get
-ID to catalog_source_list or ask. Use title words offline only with
-catalog_directory_query (ogc_records, dcat, no bounds). Titles cannot
-prove identity. Give record/distribution IDs, publisher, revision,
-licence, format, access or no verified match. Separate files from services.
-Users review hosts in Add Source → Public directories. Bookmarks grant no consent.
+Downloadable layer: match one host_selection_get ID to catalog_source_list
+or ask. catalog_directory_query offline (title words, ogc_records, dcat,
+no bounds). Titles cannot prove identity. Give record/distribution IDs,
+publisher, revision, licence, format and access or no verified match.
+Separate files and services. Users review each host. Bookmarks grant no consent.

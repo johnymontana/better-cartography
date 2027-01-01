@@ -419,6 +419,36 @@ struct ProposalRoutingTests {
         #expect(design.turn.requiresProposal && !design.turn.requiresCatalogPlan)
     }
 
+    @Test func commercialBoundaryGoalsKeepTheOriginalProviderAndRequireUserAdd() throws {
+        #expect(!PhaseRouter.prefersCatalogAssistant("Find a dataset named “GADM”"))
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Get the stroke width of GADM")))
+        #expect(!PhaseRouter.isCatalogDataRequest(.init(text: "Download US state boundaries as PDF")))
+        for text in ["US state boundaries for a commercial map", "Download and package GADM",
+                     "U.S. state boundaries for a commercial map",
+                     "Find US state boundaries for a commercial map", "Add data: GADM"] {
+            #expect(PhaseRouter.prefersCatalogAssistant(text))
+            let engine = Engine()
+            let revision = engine.revision()
+            let request = RoutingRequest(text: text)
+            let bridge = try ToolBridge(invoker: engine, runID: UUID())
+            bridge.turn.requireRoute(forGoal: request, ranking: bridge.router.ranking)
+            let tools = bridge.nextTurnTools(phase: .documentData, request: request).map(\.name)
+            #expect(bridge.turn.requiresCatalogPlan && tools.contains("catalog_proposal_get"))
+            #expect(!tools.contains("catalog_acquisition_run") && !tools.contains("catalog_acquisition_run_paid"))
+            let propose = try #require(bridge.catalog.tool(named: "catalog_proposal_get"))
+            let wrong = #"{"text":"Get natural earth countries","area":"map_extent"}"#
+            #expect(propose.invoke(argumentsJSON: wrong).outcome.tag == "denied")
+            let args = #"{"text":"\#(text)","area":"map_extent"}"#
+            let plan = try #require(ProposedCatalogPlan(operationID: "catalog.proposal.get",
+                arguments: JSONValue.parse(args), outcome: propose.invoke(argumentsJSON: args).outcome))
+            #expect(plan.printIntent.contains("ADM1") && plan.printIntent.contains("2018"))
+            #expect(plan.printIntent.contains("Census Bureau") && plan.printIntent.contains("www.geoboundaries.org"))
+            #expect(plan.blocked == (text.contains("GADM") ? 1 : 0))
+            if text.contains("GADM") { #expect(plan.printIntent.contains("permission")) }
+            #expect(engine.revision() == revision && engine.jobList().isEmpty)
+        }
+    }
+
     @Test func replayCatalogMetadataCannotPromoteAPlanToAnAdd() throws {
         let engine = Engine()
         let bridge = try ToolBridge(invoker: engine, runID: UUID())

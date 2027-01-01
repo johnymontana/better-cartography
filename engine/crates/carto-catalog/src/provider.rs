@@ -337,6 +337,8 @@ impl Family {
             | "fws-nwi"
             | "natural-earth"
             | "gnis"
+            | "gadm"
+            | "gbopen"
             | "ffla"
             | "osm"
             | "osm-local"

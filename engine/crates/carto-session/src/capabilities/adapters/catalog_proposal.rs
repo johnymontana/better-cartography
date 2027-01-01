@@ -122,6 +122,72 @@ mod tests {
     const TEXT: &str = "Get trails and huts for this valley";
 
     #[test]
+    fn gbopen_commercial_and_restricted_goals_are_offline_and_redacted() {
+        let mut s = Session::new("Boundary comparison");
+        let before = s.revision();
+        for text in [
+            "US state boundaries for a commercial map",
+            "Download and package GADM",
+        ] {
+            let outcome = s.invoke(InvokeRequest::new(
+                GET,
+                json!({"text":text, "area":"map_extent"}),
+            ));
+            let Outcome::Success { result, .. } = &outcome else {
+                panic!("{}", outcome.to_json())
+            };
+            let choices = result["candidates"].as_array().unwrap();
+            assert_eq!(choices.len(), 2);
+            for entry in choices {
+                if entry["dataset_id"] == carto_catalog::boundary::GADM {
+                    assert_eq!(entry["acquirable"], false);
+                    assert!(entry["blockers"].to_string().contains("permission"));
+                } else {
+                    assert_eq!(entry["acquirable"], true);
+                    assert_eq!(entry["boundary"]["year"], 2018);
+                    assert_eq!(entry["boundary"]["level"], "ADM1");
+                    assert_eq!(entry["boundary"]["viewpoint"], "census");
+                    assert!(
+                        entry["attribution"]
+                            .as_str()
+                            .unwrap()
+                            .contains("geoBoundaries")
+                    );
+                }
+            }
+            assert_eq!(
+                choices[0]["dataset_id"],
+                if text.contains("GADM") {
+                    carto_catalog::boundary::GADM
+                } else {
+                    carto_catalog::boundary::FULL
+                }
+            );
+            assert!(serde_json::to_vec(result).unwrap().len() < 8192);
+        }
+        for text in [
+            "GADM https://example.test/?token=UNSAFE",
+            "Get gbOpen USA ADM2",
+            "Get gbOpen Canada ADM1",
+        ] {
+            let outcome = s.invoke(InvokeRequest::new(
+                GET,
+                json!({"text":text, "area":"map_extent"}),
+            ));
+            assert!(matches!(outcome, Outcome::ValidationError { .. }));
+            assert!(!outcome.to_json().contains("UNSAFE"));
+        }
+        assert_eq!(rule_for(find(GET).unwrap()), Rule::Allow);
+        assert!(matches!(
+            rule_for(find("catalog.acquisition.run").unwrap()),
+            Rule::Approve {
+                reason_code: "policy.download"
+            }
+        ));
+        assert_eq!(s.revision(), before);
+    }
+
+    #[test]
     fn hydrosheds_proposal_is_offline_bounded_and_reports_unknown_links() {
         let _offline = carto_data::http::NetworkDenied::enter();
         let mut s = Session::new("Water");

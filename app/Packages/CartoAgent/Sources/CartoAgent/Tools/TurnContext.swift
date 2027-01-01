@@ -99,6 +99,7 @@ public final class TurnContext: Sendable {
         var osmGoal: String?
         var districtOutlinesGoal: String?
         var naturalEarthGoal: String?
+        var administrativeGoal: String?
         var catalogGebco = false
         var catalogLibrary = false
         var catalogPlaces = false
@@ -153,6 +154,7 @@ public final class TurnContext: Sendable {
         let words = lower.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         let naturalEarth = lower.contains("natural earth") || words.contains("world") || words.contains("global")
             || lower.range(of: #"\b(10|50|110)m\b"#, options: .regularExpression) != nil
+        let administrative = PhaseRouter.asksForAdministrativeBoundaries(words)
         let district = PhaseRouter.asksForDistrictOutlines(words)
         let editable = words.contains("editable")
         let osm = PhaseRouter.asksForOSM(words)
@@ -163,6 +165,7 @@ public final class TurnContext: Sendable {
         state.withLock {
             if !$0.proposalRequired {
                 $0.catalogPlanRequired = true
+                if administrative, $0.administrativeGoal == nil { $0.administrativeGoal = request.text }
                 if openTopography, $0.openTopographyGoal == nil { $0.openTopographyGoal = request.text }
                 if swiss, $0.swissGoal == nil { $0.swissGoal = request.text }
                 if osm, $0.osmGoal == nil { $0.osmGoal = request.text }
@@ -206,7 +209,7 @@ public final class TurnContext: Sendable {
                 }
                 // Keep explicit providers and editable data on the original
                 // proposal, including unsupported Swiss survey spacings.
-                let allowTerrainAlternatives = !editable && !osm && !openTopography && !swiss
+                let allowTerrainAlternatives = !editable && !osm && !openTopography && !swiss && !administrative
                 $0.catalogTerrain = $0.catalogTerrain || (allowTerrainAlternatives && PhaseRouter.asksForTerrain(words))
                 $0.catalogBareEarth = $0.catalogBareEarth || PhaseRouter.asksForBareEarth(words)
                 $0.catalogTransfer = $0.catalogTransfer || PhaseRouter.asksForTransfer(words)
@@ -519,6 +522,11 @@ public final class TurnContext: Sendable {
         }
         // An inspection cannot silently reword a requested scale or
         // boundary viewpoint before opening a proposal for review.
+        if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.administrativeGoal }),
+           (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal {
+            return .denied(reasonCode: "catalog.preserve_request", scope: row.id,
+                           diagnostic: "Keep the original boundary source, viewpoint and publication request.")
+        }
         if row.id == "catalog.proposal.get", let goal = state.withLock({ $0.naturalEarthGoal }),
            (try? JSONValue.parse(argumentsJSON))?["text"]?.stringValue != goal {
             return .denied(reasonCode: "catalog.preserve_request", scope: row.id,

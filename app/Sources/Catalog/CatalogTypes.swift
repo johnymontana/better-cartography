@@ -449,6 +449,7 @@ struct CatalogResolvedAsset: Codable, Equatable, Sendable {
 
 /// One bundled dataset, as `catalog_describe` returns it.
 struct CatalogDatasetDescriptor: Codable, Equatable, Sendable {
+    var boundary: CatalogBoundaryEdition?
     var naturalEarth: CatalogNaturalEarthEdition?
     var id: String
     var providerId: String
@@ -486,6 +487,7 @@ struct CatalogDatasetDescriptor: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         providerId = try c.decode(String.self, forKey: .providerId)
+        boundary = try c.decodeIfPresent(CatalogBoundaryEdition.self, forKey: .boundary)
         naturalEarth = try c.decodeIfPresent(CatalogNaturalEarthEdition.self, forKey: .naturalEarth)
         providerName = try c.decode(String.self, forKey: .providerName)
         product = try c.decode(String.self, forKey: .product)

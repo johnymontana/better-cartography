@@ -66,6 +66,8 @@ use crate::{
     TerrainSourceOwnership, ValidationProblem, VectorImportSnapshot,
 };
 
+#[cfg(test)]
+mod boundary_tests;
 mod census;
 #[cfg(test)]
 mod census_tests;
@@ -146,6 +148,7 @@ pub const ACQUISITION_OPERATION: &str = "catalog.acquisition.run";
 pub(crate) const RUNNABLE_PROVIDERS: &[&str] = &[
     "fixture",
     "natural-earth",
+    "gbopen",
     "census",
     "gnis",
     "usgs-water",
@@ -509,6 +512,7 @@ fn runner_for(descriptor: &DatasetDescriptor, stages: &[Stage]) -> Option<Runner
         "natural-earth" if descriptor.id == carto_catalog::natural_earth::RELIEF_ID => {
             Runner::Raster(&natural_earth::ReliefRunner)
         }
+        "gadm" => return None,
         "gebco" => Runner::Terrain(&gebco::GebcoRunner),
         "copernicus" => Runner::Terrain(&copernicus::CopernicusRunner),
         "usgs-water" | "usgs-hydro" | "fws-nwi" => Runner::Vector(&water::WaterRunner),
@@ -539,6 +543,11 @@ pub(crate) fn planned_delivery(
     plan: &AcquisitionPlan,
 ) -> carto_catalog::Estimate<String> {
     use carto_catalog::Estimate;
+    if let Some(boundary) = &descriptor.boundary
+        && descriptor.unavailable.is_none()
+    {
+        return Estimate::known(boundary.detail());
+    }
     if let Some(edition) = &descriptor.natural_earth {
         return Estimate::known(edition.detail());
     }

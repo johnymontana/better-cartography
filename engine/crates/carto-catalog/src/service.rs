@@ -675,6 +675,7 @@ mod tests {
         let product = service_product_id(URL, "usa:states");
         DatasetDescriptor {
             natural_earth: None,
+            boundary: None,
             id: format!("wfs.{product}"),
             provider_id: "wfs".into(),
             provider_name: "example.org".into(),

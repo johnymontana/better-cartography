@@ -192,6 +192,8 @@ pub struct CatalogProposal {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProposalCandidate {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boundary: Option<crate::boundary::BoundaryEdition>,
     pub dataset_id: String,
     pub title: String,
     pub provider_name: String,
@@ -253,6 +255,7 @@ impl ProposalCandidate {
         plan: &AcquisitionPlan,
     ) -> ProposalCandidate {
         ProposalCandidate {
+            boundary: d.boundary.clone(),
             dataset_id: d.id.clone(),
             title: d.title.clone(),
             provider_name: d.provider_name.clone(),

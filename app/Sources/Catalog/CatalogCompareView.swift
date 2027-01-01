@@ -13,6 +13,7 @@ import SwiftUI
 @MainActor
 struct CatalogCompareView: View {
     @Bindable var model: CatalogCompareModel
+    var chooseBoundary: ((String) -> Void)?
     @Environment(\.dismiss) private var dismiss
 
     /// Keep headers and values aligned, including when macOS shows a
@@ -38,7 +39,30 @@ struct CatalogCompareView: View {
     /// provider are the column headers). An unknown is "Unknown · <reason>".
     static func rows(_ c: CatalogComparison) -> [(title: String, values: [String])] {
         typealias Field = (CatalogComparisonEntry) -> String
-        let fields: [(String, Field)] = [
+        var fields: [(String, Field)] = []
+        if c.entries.contains(where: { $0.boundary != nil }) {
+            fields += [
+                ("Source", { $0.boundary?.source ?? "—" }),
+                ("Commercial use", { entry in
+                    guard let boundary = entry.boundary else { return "—" }
+                    if boundary.viewpoint == .gadm {
+                        for case .providerUnavailable(let reason) in entry.blockers { return reason }
+                        return entry.blockers.last?.reason ?? "Review source terms"
+                    }
+                    return boundary.credit != nil && entry.licenceStatus == .known
+                        ? "Print with the visible credit" : "Review source terms"
+                }),
+                ("Year represented", { $0.boundary?.referenceYear ?? "—" }),
+                ("Build date", { $0.boundary?.buildDate ?? "Unknown" }),
+                ("Viewpoint", { $0.boundary?.viewpoint.title ?? "—" }),
+                ("Unit and parent", { entry in
+                    guard let b = entry.boundary else { return "—" }
+                    return "\(b.identity) · \(b.parent)"
+                }),
+                ("Credit", { $0.boundary?.credit ?? "Unverified" }),
+            ]
+        }
+        fields += [
             ("Native resolution", { CatalogText.value($0.nativeResolution) }),
             ("Requested", { $0.requestedDetail ?? "Unknown · the plan states none" }),
             ("Delivered", { CatalogText.value($0.delivery) }),
@@ -119,8 +143,21 @@ struct CatalogCompareView: View {
                     GridRow {
                         Color.clear.frame(width: 1, height: 1).gridCellUnsizedAxes([.horizontal, .vertical])
                         ForEach(c.entries, id: \.datasetId) { entry in
-                            CatalogCompareColumnHeader(entry: entry)
-                                .frame(width: columns.sourceWidth, alignment: .leading)
+                            VStack(alignment: .leading) {
+                                CatalogCompareColumnHeader(entry: entry)
+                                if let b = entry.boundary, entry.acquirable, let chooseBoundary {
+                                    Button("Choose \(b.geometry.rawValue)") {
+                                        chooseBoundary(entry.datasetId)
+                                        dismiss()
+                                    }
+                                    .accessibilityLabel("Choose \(entry.providerName) · \(b.geometry.rawValue)")
+                                    .accessibilityHint("Review this source and the area before Add to Map")
+                                } else if entry.boundary != nil, !entry.acquirable {
+                                    Label("Cannot add", systemImage: "nosign")
+                                        .font(.callout.weight(.medium))
+                                }
+                            }
+                            .frame(width: columns.sourceWidth, alignment: .leading)
                         }
                     }
                     Divider().gridCellUnsizedAxes(.horizontal)

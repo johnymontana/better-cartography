@@ -90,7 +90,7 @@ pub(crate) const SEARCH_FILTERS: Parameter = opt(
         schema: "catalog.schema.json#/$defs/SearchFilters",
     },
     Unit::None,
-    "Apply before ranking or paging. role (vector, elevation, imagery, services, natural_earth, acs, bundled), provider ID, dataset_ids, intersects_area, released_since/until (YYYY-MM-DD), rights (known, check, varies) and availability (supported, blocked, review). Supported does not prove coverage or authorize Add.",
+    "Apply before ranking or paging. role (vector, elevation, imagery, services, natural_earth, acs, administrative_boundaries, bundled), provider ID, dataset_ids, intersects_area, released_since/until (YYYY-MM-DD), rights (known, check, varies) and availability (supported, blocked, review). Supported does not prove coverage or authorize Add.",
 );
 
 pub(super) const ROWS: &[Capability] = &[
@@ -990,6 +990,7 @@ pub(super) const ROWS: &[Capability] = &[
             "an_area_without_features_adds_nothing",
             "closing_the_document_cancels_its_acquisition",
             "natural_earth_add_is_one_undo_step_with_snapshot",
+            "gbopen_clip_preserves_multipart_keys_and_refresh_conflicts",
             "natural_earth_current_view_keeps_the_intersecting_countries",
             "natural_earth_cancel_at_each_stage_commits_nothing",
             "natural_earth_changed_bytes_fail_verify",

@@ -7405,6 +7405,373 @@
       ],
       "feature_count": null,
       "xyz": null
+    },
+    {
+      "id": "gbopen.usa-adm1-full",
+      "provider_id": "gbopen",
+      "provider_name": "geoBoundaries gbOpen",
+      "product": "usa-adm1-full",
+      "title": "US states and territories · full",
+      "summary": "56 units including DC and five territories. The 2018 Census Bureau boundaries retain the source’s treatment of disputed areas.",
+      "geometry": "polygons",
+      "coverage": {
+        "bounds": {
+          "west": -179.148924267,
+          "south": -14.548692022,
+          "east": 179.778454745,
+          "north": 71.36516174
+        }
+      },
+      "boundary": {
+        "country": "USA",
+        "level": "ADM1",
+        "source": "United States Census Bureau",
+        "year": 2018,
+        "build_date": "2026-11-06",
+        "viewpoint": "census",
+        "geometry": "full",
+        "identity": "shapeID",
+        "parent": "shapeGroup",
+        "name": "shapeName",
+        "credit": "geoBoundaries · www.geoboundaries.org · United States Census Bureau (2018)"
+      },
+      "release": {
+        "id": "USA-ADM1-70603926",
+        "date": "2026-11-06",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "2018 reference year. Build and source evidence checked at https://www.geoboundaries.org/api/current/gbOpen/USA/ADM1/. File pinned separately by SHA-256."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain source · geoBoundaries credit required",
+        "url": "https://www.geoboundaries.org/#usage",
+        "attribution": "geoBoundaries · www.geoboundaries.org · United States Census Bureau (2018)",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Credit geoBoundaries with the website address."
+        ],
+        "note": "The USA ADM1 record identifies the Census Bureau source as Public Domain. geoBoundaries requires attribution. Review the specific asset before redistribution."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "shapeName",
+          "data_type": "VARCHAR",
+          "doc": "Source name."
+        },
+        {
+          "name": "shapeISO",
+          "data_type": "VARCHAR",
+          "doc": "ISO 3166-2 code."
+        },
+        {
+          "name": "shapeID",
+          "data_type": "VARCHAR",
+          "doc": "Unit ID scoped to this release."
+        },
+        {
+          "name": "shapeGroup",
+          "data_type": "VARCHAR",
+          "doc": "Parent country code."
+        },
+        {
+          "name": "shapeType",
+          "data_type": "VARCHAR",
+          "doc": "Administrative level."
+        }
+      ],
+      "sample_rows": [
+        {
+          "shapeName": "Mississippi",
+          "shapeISO": "US-MS",
+          "shapeID": "70603926B69138566591314",
+          "shapeGroup": "USA",
+          "shapeType": "ADM1"
+        },
+        {
+          "shapeName": "North Carolina",
+          "shapeISO": "US-NC",
+          "shapeID": "70603926B6801956407400",
+          "shapeGroup": "USA",
+          "shapeType": "ADM1"
+        }
+      ],
+      "elevation": null,
+      "detail": "USA ADM1 · 2018 · Census Bureau as published · full",
+      "source_location": "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/USA/ADM1/geoBoundaries-USA-ADM1.geojson",
+      "network": {
+        "destination_host": "www.geoboundaries.org",
+        "sends": "HTTPS HEAD and GET of one USA ADM1 GeoJSON. The file reveals the country, level and detail. Clipping is local.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "shapeID",
+        "scope": "USA-ADM1-70603926",
+        "stability": "Unique within the pinned level. Review IDs and hierarchy for each new release."
+      },
+      "keywords": [
+        "us",
+        "usa",
+        "united",
+        "states",
+        "state",
+        "boundaries",
+        "administrative",
+        "adm1",
+        "territories",
+        "2018",
+        "commercial",
+        "publication",
+        "gbopen",
+        "full"
+      ],
+      "estimate_basis": "Count and bytes measured from the entire pinned GeoJSON. Area selection and clipping are local.",
+      "pinned_assets": [
+        {
+          "location": "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/USA/ADM1/geoBoundaries-USA-ADM1.geojson",
+          "bytes": 13282771,
+          "sha256": "f5d9cf7cde922cec0b6dd7e6b64be497a744497096388ff7871da46700f7df88",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 56
+    },
+    {
+      "id": "gbopen.usa-adm1-simplified",
+      "provider_id": "gbopen",
+      "provider_name": "geoBoundaries gbOpen",
+      "product": "usa-adm1-simplified",
+      "title": "US states and territories · simplified",
+      "summary": "56 units including DC and five territories. The 2018 Census Bureau boundaries retain the source’s treatment of disputed areas.",
+      "geometry": "polygons",
+      "coverage": {
+        "bounds": {
+          "west": -179.148924267,
+          "south": -14.548692022,
+          "east": 179.778454745,
+          "north": 71.36516174
+        }
+      },
+      "boundary": {
+        "country": "USA",
+        "level": "ADM1",
+        "source": "United States Census Bureau",
+        "year": 2018,
+        "build_date": "2026-11-06",
+        "viewpoint": "census",
+        "geometry": "simplified",
+        "identity": "shapeID",
+        "parent": "shapeGroup",
+        "name": "shapeName",
+        "credit": "geoBoundaries · www.geoboundaries.org · United States Census Bureau (2018)"
+      },
+      "release": {
+        "id": "USA-ADM1-70603926",
+        "date": "2026-11-06",
+        "pinned": true,
+        "verified_on": "2026-12-29",
+        "note": "2018 reference year. Build and source evidence checked at https://www.geoboundaries.org/api/current/gbOpen/USA/ADM1/. File pinned separately by SHA-256."
+      },
+      "licence": {
+        "status": "known",
+        "name": "Public domain source · geoBoundaries credit required",
+        "url": "https://www.geoboundaries.org/#usage",
+        "attribution": "geoBoundaries · www.geoboundaries.org · United States Census Bureau (2018)",
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Credit geoBoundaries with the website address."
+        ],
+        "note": "The USA ADM1 record identifies the Census Bureau source as Public Domain. geoBoundaries requires attribution. Review the specific asset before redistribution."
+      },
+      "attribution_required": true,
+      "columns": [
+        {
+          "name": "shapeName",
+          "data_type": "VARCHAR",
+          "doc": "Source name."
+        },
+        {
+          "name": "shapeISO",
+          "data_type": "VARCHAR",
+          "doc": "ISO 3166-2 code."
+        },
+        {
+          "name": "shapeID",
+          "data_type": "VARCHAR",
+          "doc": "Unit ID scoped to this release."
+        },
+        {
+          "name": "shapeGroup",
+          "data_type": "VARCHAR",
+          "doc": "Parent country code."
+        },
+        {
+          "name": "shapeType",
+          "data_type": "VARCHAR",
+          "doc": "Administrative level."
+        }
+      ],
+      "sample_rows": [
+        {
+          "shapeName": "Mississippi",
+          "shapeISO": "US-MS",
+          "shapeID": "70603926B69138566591314",
+          "shapeGroup": "USA",
+          "shapeType": "ADM1"
+        },
+        {
+          "shapeName": "North Carolina",
+          "shapeISO": "US-NC",
+          "shapeID": "70603926B6801956407400",
+          "shapeGroup": "USA",
+          "shapeType": "ADM1"
+        }
+      ],
+      "elevation": null,
+      "detail": "USA ADM1 · 2018 · Census Bureau as published · simplified",
+      "source_location": "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/USA/ADM1/geoBoundaries-USA-ADM1_simplified.geojson",
+      "network": {
+        "destination_host": "www.geoboundaries.org",
+        "sends": "HTTPS HEAD and GET of one USA ADM1 GeoJSON. The file reveals the country, level and detail. Clipping is local.",
+        "can_reveal_area": true
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "shapeID",
+        "scope": "USA-ADM1-70603926",
+        "stability": "Unique within the pinned level. Review IDs and hierarchy for each new release."
+      },
+      "keywords": [
+        "us",
+        "usa",
+        "united",
+        "states",
+        "state",
+        "boundaries",
+        "administrative",
+        "adm1",
+        "territories",
+        "2018",
+        "commercial",
+        "publication",
+        "gbopen",
+        "simplified"
+      ],
+      "estimate_basis": "Count and bytes measured from the entire pinned GeoJSON. Area selection and clipping are local.",
+      "pinned_assets": [
+        {
+          "location": "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/USA/ADM1/geoBoundaries-USA-ADM1_simplified.geojson",
+          "bytes": 5469897,
+          "sha256": "146574003b8ea80bdf0d535af50a0348af5027d6532d153ddb690673ef86723d",
+          "etag": null,
+          "last_modified": null
+        }
+      ],
+      "feature_count": 56
+    },
+    {
+      "id": "gadm.usa-adm1",
+      "provider_id": "gadm",
+      "provider_name": "GADM",
+      "product": "usa-adm1",
+      "title": "US states · GADM 4.1",
+      "summary": "Academic and other non-commercial use is permitted under GADM terms. This listing is for comparison only.",
+      "geometry": "polygons",
+      "coverage": {
+        "described": "United States (USA), first-level administrative units"
+      },
+      "boundary": {
+        "country": "USA",
+        "level": "ADM1",
+        "source": "GADM 4.1",
+        "year": null,
+        "build_date": null,
+        "viewpoint": "gadm",
+        "geometry": "unspecified",
+        "identity": "GID_1",
+        "parent": "GID_0",
+        "name": "NAME_1",
+        "credit": null
+      },
+      "release": {
+        "id": "unpinned",
+        "date": null,
+        "pinned": false,
+        "verified_on": null,
+        "note": "GADM 4.1 country download listing. Reference year and build date unverified. No data file bundled."
+      },
+      "licence": {
+        "status": "check",
+        "name": "GADM · restricted",
+        "url": "https://gadm.org/license.html",
+        "attribution": null,
+        "checked_on": "2026-12-29",
+        "restrictions": [
+          "Prior permission required for commercial use or redistribution."
+        ],
+        "note": "No verified use basis for this edition."
+      },
+      "attribution_required": false,
+      "columns": [
+        {
+          "name": "GID_1",
+          "data_type": "VARCHAR",
+          "doc": "Versioned unit ID."
+        },
+        {
+          "name": "GID_0",
+          "data_type": "VARCHAR",
+          "doc": "Parent country code."
+        },
+        {
+          "name": "NAME_1",
+          "data_type": "VARCHAR",
+          "doc": "Source name."
+        },
+        {
+          "name": "VARNAME_1",
+          "data_type": "VARCHAR",
+          "doc": "Alternate names."
+        },
+        {
+          "name": "TYPE_1",
+          "data_type": "VARCHAR",
+          "doc": "Local administrative type."
+        }
+      ],
+      "sample_rows": [],
+      "elevation": null,
+      "detail": "USA ADM1 · GADM 4.1 as published · year unknown",
+      "source_location": "https://gadm.org/download_country.html",
+      "network": {
+        "destination_host": "gadm.org",
+        "sends": "Listing only. No file is requested.",
+        "can_reveal_area": false
+      },
+      "credential": "none",
+      "feature_key": {
+        "column": "GID_1",
+        "scope": "GADM 4.1 USA ADM1",
+        "stability": "Versioned within the parent. Review ID and parent changes."
+      },
+      "keywords": [
+        "us",
+        "usa",
+        "united",
+        "states",
+        "state",
+        "boundaries",
+        "administrative",
+        "adm1",
+        "gadm"
+      ],
+      "estimate_basis": "No permitted download was measured.",
+      "pinned_assets": [],
+      "feature_count": null,
+      "unavailable": "Commercial use and redistribution require prior GADM permission. This build has no verified use basis. Choose gbOpen with credit."
     }
   ]
 }

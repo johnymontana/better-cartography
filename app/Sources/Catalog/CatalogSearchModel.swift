@@ -12,6 +12,7 @@ enum CatalogCollection: Hashable, Sendable {
     case census
     case acs
     case naturalEarth
+    case administrativeBoundaries
     case hydrosheds
     case elevation
     case water
@@ -33,6 +34,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .census: "US Census"
         case .acs: "ACS five-year"
         case .naturalEarth: "Natural Earth"
+        case .administrativeBoundaries: "Administrative Boundaries"
         case .water: "USGS Water Data"
         case .hydrosheds: "HydroSHEDS"
         case .elevation: "Elevation"
@@ -54,6 +56,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .census: result.provider = "census"
         case .acs: result.role = "acs"
         case .naturalEarth: result.role = "natural_earth"
+        case .administrativeBoundaries: result.role = "administrative_boundaries"
         case .water: result.datasetIds = [CatalogWater.stations, CatalogWater.observations]
         case .hydrosheds: result.provider = result.provider ?? "hydrosheds"
         case .elevation: result.role = "elevation"
@@ -74,6 +77,7 @@ enum CatalogCollection: Hashable, Sendable {
         case .acs: hit.datasetId.hasPrefix("census.") && hit.datasetId.contains("-2024-") && !hit.datasetId.hasSuffix("-tiger")
         case .census: hit.datasetId.hasPrefix("census.")
         case .naturalEarth: hit.datasetId.hasPrefix("natural-earth.")
+        case .administrativeBoundaries: CatalogBoundaryEdition.editions.contains(hit.datasetId)
         case .hydrosheds: hit.datasetId.hasPrefix("hydrosheds.")
         // STAC imagery (#347) is raster too, but it is not elevation.
         case .elevation:
@@ -516,8 +520,9 @@ final class CatalogSearchModel {
         if chip.editable { interpretationState.userEdited = true }
         switch chip.kind {
         case .data:
-            let all: [CatalogCollection] = [.suggested, .openStreetMap, .census, .acs, .naturalEarth, .hydrosheds, .elevation, .water,
-                                            .imagery, .landCover, .mySources, .placeNames, .projectFolder, .services]
+            let all: [CatalogCollection] = [.suggested, .openStreetMap, .census, .acs, .naturalEarth,
+                                            .administrativeBoundaries, .hydrosheds, .elevation, .water, .imagery,
+                                            .landCover, .mySources, .placeNames, .projectFolder, .services]
                 + overtureProducts.map { .overture(product: $0.product) }
             let match = all.first { $0.title.localizedCaseInsensitiveCompare(value) == .orderedSame }
             if value.isEmpty { chooseCollection(.suggested) } else if let match { chooseCollection(match) }

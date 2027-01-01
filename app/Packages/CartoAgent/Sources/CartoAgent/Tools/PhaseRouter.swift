@@ -666,6 +666,25 @@ extension PhaseRouter {
         }
     }
 
+    static func asksForAdministrativeBoundaries(_ words: [String]) -> Bool {
+        let terms = Set(words)
+        let named = !terms.isDisjoint(with: ["gbopen", "geoboundaries", "gadm"])
+        let country = !terms.isDisjoint(with: ["us", "usa"]) || zip(words, words.dropFirst()).contains {
+            ($0.0 == "united" && $0.1 == "states") || ($0.0 == "u" && $0.1 == "s")
+        }
+        let states = country && !terms.isDisjoint(with: ["state", "states", "adm1"])
+            && !terms.isDisjoint(with: ["boundaries", "boundary", "borders"])
+        // Keep the publishing and packaging request intact. A layer edit
+        // or document export does not request a boundary comparison.
+        guard named || states, let first = words.first,
+              !asksForLibrary(words), !asksForTransfer(words),
+              terms.isDisjoint(with: ["style", "rename", "opacity", "stroke", "width", "fill", "color", "colour",
+                                      "delete", "hide", "export", "pdf", "svg", "png", "jpeg", "tiff", "geotiff"]) else { return false }
+        if states && words.starts(with: ["u", "s"]) { return true }
+        return ["us", "usa", "united", "get", "add", "fetch", "find", "compare", "download",
+                "package", "use", "gadm", "gbopen", "geoboundaries", "show", "import"].contains(first)
+    }
+
     /// A normal Find request opens descriptor search. Saved sources, transfers,
     /// Census, ACS, place names and selected grid evidence have offline inspections.
     /// A source refresh reads the selected layer's staged diff offline.
@@ -681,6 +700,8 @@ extension PhaseRouter {
         if words.first == "get", asksForDistrictOutlines(words) { return true }
         return asksForLibrary(words) || asksForTransfer(words) || asksForGebcoEvidence(words) || asksForCensus(words) || asksForACS(words) || asksForPlaces(request)
             || asksForSourceRefresh(words) || asksForDownloadableLayer(words) || asksForOpenTopography(words) || asksForOSM(words)
+            || (asksForAdministrativeBoundaries(words)
+                && !Set(words).isDisjoint(with: ["commercial", "package", "publication", "redistribution", "gadm"]))
             || (asksForSwissSurvey(words) && words != ["find", "swissalti3d"])
             || (asksForScenes(words) && !qualityWords.isDisjoint(with: words))
             || (asksForLandCover(words) && !changeWords.isDisjoint(with: words))
@@ -693,7 +714,7 @@ extension PhaseRouter {
         let text = catalogRequestText(request)
         let words = text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard let first = words.first else { return false }
-        if asksForOSM(words) { return true }
+        if asksForOSM(words) || asksForAdministrativeBoundaries(words) { return true }
         if asksForSourceRefresh(words) || asksForOpenTopography(words) || asksForSwissSurvey(words) || asksForLandCover(words) { return true }
         if asksForTransfer(words) || asksForGebcoEvidence(words) || asksForCensus(words) || asksForACS(words) { return true }
         if asksForLibrary(words) || asksForPlaces(request) || asksForDownloadableLayer(words) || asksForScenes(words) { return true }

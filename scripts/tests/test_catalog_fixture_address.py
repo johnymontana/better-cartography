@@ -16,7 +16,7 @@ class CatalogFixtureAddress(unittest.TestCase):
         path = Path(__file__).resolve().parents[1] / "catalog-fixture-serve.py"
         main = runpy.run_path(str(path))["main"]
         with tempfile.TemporaryDirectory() as temp:
-            for i, flags in enumerate((None, [], ["--water"], ["--refresh"])):
+            for i, flags in enumerate((None, [], ["--water"], ["--gbopen"], ["--refresh"])):
                 port = Path(temp) / f"fixture-port-{i}"
                 args = [] if flags is None else [*flags, "--port-file", str(port)]
                 stdout, stderr = StringIO(), StringIO()
@@ -32,6 +32,36 @@ class CatalogFixtureAddress(unittest.TestCase):
                     if args:
                         self.assertEqual(port.read_text().strip(), "45678")
                     server.serve_forever.assert_called_once_with()
+
+    def test_gbopen_only_serves_the_exact_anonymous_smoke_file(self):
+        path = Path(__file__).resolve().parents[1] / "catalog-fixture-serve.py"
+        handler = runpy.run_path(str(path))["handler"]
+        route = "/gbopen/multipart.geojson"
+        for enabled, suffix, headers in ((False, "", {}), (True, "?bbox=0", {}),
+                                         (True, "", {"Authorization": "test"})):
+            kind = handler(180, None, gbopen=enabled)
+            request = kind.__new__(kind)
+            request.path, request.headers = route + suffix, headers
+            request.send_error = Mock()
+            self.assertIsNone(request.resolve())
+            request.send_error.assert_called_once_with(404)
+
+        request.path, request.headers = route, {}
+        request.send_response = Mock()
+        request.send_header = Mock()
+        request.end_headers = Mock()
+        request.do_HEAD()
+        request.send_header.assert_any_call("Content-Length", "418")
+        digest = "432c4928717940d15d2e705ff1b1c9dbbeadbca3957f9eb6024443a064383715"
+        etag = f'"{digest[:16]}"'
+        request.send_header.assert_any_call("ETag", etag)
+        request.wfile = BytesIO()
+        request.headers = {"Range": "bytes=0-417", "If-Match": etag}
+        with patch("time.sleep"):
+            request.do_GET()
+        request.send_response.assert_called_with(206)
+        request.send_header.assert_any_call("Content-Range", "bytes 0-417/418")
+        self.assertEqual(hashlib.sha256(request.wfile.getvalue()).hexdigest(), digest)
 
     def test_refresh_places_is_opt_in_and_keeps_the_original_pin(self):
         path = Path(__file__).resolve().parents[1] / "catalog-fixture-serve.py"

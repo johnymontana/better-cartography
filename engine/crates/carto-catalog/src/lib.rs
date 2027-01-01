@@ -25,6 +25,7 @@
 
 pub mod acs;
 mod area;
+pub mod boundary;
 mod catalog;
 pub mod census;
 mod compare;

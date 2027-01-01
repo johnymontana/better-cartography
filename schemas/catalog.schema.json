@@ -306,6 +306,16 @@
       "description": "One dataset of one provider.",
       "type": "object",
       "properties": {
+        "boundary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoundaryEdition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "id": {
           "description": "`<provider_id>.<product>`, e.g. `overture.buildings`.",
           "type": "string",
@@ -500,6 +510,83 @@
         "credential",
         "keywords",
         "estimate_basis"
+      ]
+    },
+    "BoundaryEdition": {
+      "description": "Field names refer to original properties, independent of styling and\nlabels. Year represented and file build date need separate evidence.",
+      "type": "object",
+      "properties": {
+        "country": {
+          "type": "string"
+        },
+        "level": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "year": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "build_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "viewpoint": {
+          "$ref": "#/$defs/BoundaryViewpoint"
+        },
+        "geometry": {
+          "$ref": "#/$defs/BoundaryGeometry"
+        },
+        "identity": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "credit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "country",
+        "level",
+        "source",
+        "viewpoint",
+        "geometry",
+        "identity",
+        "parent",
+        "name"
+      ]
+    },
+    "BoundaryViewpoint": {
+      "type": "string",
+      "enum": [
+        "census",
+        "gadm"
+      ]
+    },
+    "BoundaryGeometry": {
+      "type": "string",
+      "enum": [
+        "full",
+        "simplified",
+        "unspecified"
       ]
     },
     "NaturalEarthEdition": {
@@ -6464,6 +6551,7 @@
             "services",
             "natural_earth",
             "acs",
+            "administrative_boundaries",
             "vector"
           ]
         },
@@ -8750,6 +8838,16 @@
       "description": "One column of a comparison.",
       "type": "object",
       "properties": {
+        "boundary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoundaryEdition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "dataset_id": {
           "type": "string"
         },
@@ -9289,6 +9387,16 @@
       "description": "One dataset of a proposal: what it is, why it matched, and its plan.",
       "type": "object",
       "properties": {
+        "boundary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoundaryEdition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "dataset_id": {
           "type": "string"
         },

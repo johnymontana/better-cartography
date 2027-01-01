@@ -88,6 +88,12 @@ struct CatalogProposalCard: View {
             }
             Text(model.descriptions[c.datasetId] ?? (c.releaseId + " · " + (c.detail ?? "Coverage and resolution unknown")))
                 .font(.caption).fixedSize(horizontal: false, vertical: true)
+            if let boundary = c.boundary {
+                Text(boundary.context).font(.caption).fixedSize(horizontal: false, vertical: true)
+                if let credit = boundary.credit {
+                    Text(credit).font(.caption2).fixedSize(horizontal: false, vertical: true)
+                }
+            }
             if let usage = c.serviceUse {
                 Text(verbatim: c.datasetId).font(.caption.monospaced()).textSelection(.enabled)
                 Text(verbatim: usage).font(.caption).foregroundStyle(.secondary)

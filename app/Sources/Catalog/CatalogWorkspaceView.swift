@@ -125,7 +125,9 @@ struct CatalogWorkspaceView: View {
         }) {
             CatalogConnectionsSheet(engine: model.document.engine, plan: model.plan)
         }
-        .sheet(isPresented: $compare.isPresented) { CatalogCompareView(model: compare) }
+        .sheet(isPresented: $compare.isPresented) {
+            CatalogCompareView(model: compare, chooseBoundary: { model.reviewAlternative($0) })
+        }
     }
 
     private var planButton: some View {
@@ -214,6 +216,18 @@ struct CatalogWorkspaceView: View {
                 // existing plan visible until an actual choice supersedes it.
                 if let id { model.select(id) }
             })) {
+                if model.collection == .administrativeBoundaries {
+                    Section("United States") {
+                        Button {
+                            compare.compareUSStates(area: model.areaKind)
+                        } label: {
+                            Label("ADM1 · Compare", systemImage: "rectangle.split.3x1")
+                        }
+                        .disabled(compare.isComparing)
+                        .accessibilityHint("Compare full and simplified gbOpen boundaries with GADM for commercial publication")
+                        .selectionDisabled()
+                    }
+                }
                 if model.collection == .openStreetMap {
                     Section("OpenStreetMap") {
                         CatalogOSMChooser(model: model).selectionDisabled()
@@ -372,6 +386,7 @@ private struct CatalogChipView: View {
                 ForEach(model.overtureProducts, id: \.product) { item in
                     Text("Overture · \(item.title)").tag(CatalogCollection.overture(product: item.product))
                 }
+                Text(CatalogCollection.administrativeBoundaries.title).tag(CatalogCollection.administrativeBoundaries)
                 Text(CatalogCollection.openStreetMap.title).tag(CatalogCollection.openStreetMap)
                 Text(CatalogCollection.acs.title).tag(CatalogCollection.acs)
                 Text(CatalogCollection.census.title).tag(CatalogCollection.census)
@@ -584,6 +599,7 @@ struct CatalogCollectionsView: View {
                     Label(CatalogCollection.water.title, systemImage: "drop").tag(CatalogCollection.water)
                     Label(CatalogCollection.elevation.title, systemImage: "mountain.2").tag(CatalogCollection.elevation)
                     Label(CatalogCollection.imagery.title, systemImage: "photo.on.rectangle.angled").tag(CatalogCollection.imagery)
+                    Label(CatalogCollection.administrativeBoundaries.title, systemImage: "map").tag(CatalogCollection.administrativeBoundaries)
                     Label(CatalogCollection.openStreetMap.title, systemImage: "point.topleft.down.to.point.bottomright.curvepath").tag(CatalogCollection.openStreetMap)
                     Label(CatalogCollection.landCover.title, systemImage: "leaf").tag(CatalogCollection.landCover)
                     Label(CatalogCollection.acs.title, systemImage: "chart.bar").tag(CatalogCollection.acs)

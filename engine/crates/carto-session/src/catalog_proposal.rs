@@ -28,6 +28,75 @@ use carto_catalog::{
 use crate::catalog::{Frozen, invalid};
 use crate::{PlanRequest, Session, SessionError};
 
+/// Preserve an explicit provider, level or detail. Named restricted assets
+/// stay visible with their reason. The ordinary commercial request lists
+/// only eligible alternatives. A place name never changes the user's area.
+fn boundary_choices(
+    goal: &str,
+    original: &str,
+    infer: bool,
+) -> Result<Option<Vec<String>>, SessionError> {
+    use carto_catalog::boundary::{FULL, GADM, SIMPLIFIED};
+    let lower = goal.replace("u.s.", "us");
+    let words: Vec<_> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let has = |word: &str| words.contains(&word);
+    let gadm = has("gadm");
+    let us = has("us") || has("usa") || lower.contains("united states");
+    let state = has("state") || has("states") || has("adm1");
+    let boundaries = has("boundary") || has("boundaries") || has("borders");
+    if !(gadm || has("gbopen") || has("geoboundaries") || (infer && us && state && boundaries)) {
+        return Ok(None);
+    }
+    // The proposal echoes the original prompt, including quoted text.
+    if original.contains("://")
+        || original.contains(['@', '='])
+        || original
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|word| matches!(word, "password" | "token" | "bearer" | "secret" | "apikey"))
+    {
+        return Err(invalid(
+            "/text",
+            "range",
+            "Use only a source, region and use case. Remove account details, links and credentials.",
+        ));
+    }
+    if !us && (has("adm1") || has("for") && !has("commercial") || has("in") || has("of"))
+        || words.iter().any(|word| {
+            word.strip_prefix("adm")
+                .is_some_and(|n| n.parse::<u16>().is_ok() && n != "1")
+        })
+        || words
+            .windows(2)
+            .any(|pair| pair[0] == "adm" && pair[1] != "1")
+        || has("counties")
+        || has("county")
+        || has("districts")
+        || lower.contains("natural earth")
+        || has("iso")
+        || has("viewpoint") && !has("census") && !gadm
+    {
+        return Err(invalid(
+            "/text",
+            "conflict",
+            "Compare United States ADM1 boundaries as published. No other level or viewpoint is available here.",
+        ));
+    }
+    let mut choices = Vec::new();
+    if gadm {
+        choices.push(GADM.into());
+    }
+    if (!has("simplified") && !gadm) || has("full") {
+        choices.push(FULL.into());
+    }
+    if !has("full") || has("simplified") {
+        choices.push(SIMPLIFIED.into());
+    }
+    Ok(Some(choices))
+}
+
 /// Inspect only the identity fields, without cloning any asset lists or
 /// passing layer names, signed URLs or paths to the Assistant.
 fn has_retired_source(layers: &[carto_core::Layer], dataset: &str) -> bool {
@@ -370,6 +439,42 @@ impl Session {
             .filter(|t| !t.is_empty())
             .collect();
         let has = |choices: &[&str]| choices.iter().any(|t| terms.contains(t));
+        // A generic US boundary request must not override a Census
+        // geography, an explicit distributor or the user's dataset filter.
+        let census_goal = census.is_some() || has(&["acs", "tiger", "geoid", "population"]);
+        let infer_boundary = !census_goal
+            && !names_other_provider
+            && !names_natural_earth
+            && request.filters.provider.as_deref() != Some("census")
+            && !request
+                .dataset_ids
+                .iter()
+                .chain(&request.filters.dataset_ids)
+                .any(|id| id.starts_with("census."));
+        let boundaries = boundary_choices(search_text, &original, infer_boundary)?;
+        if let Some(choices) = &boundaries {
+            if names_other_provider || census_goal {
+                return Err(invalid(
+                    "/text",
+                    "conflict",
+                    "Review administrative editions separately from other sources.",
+                ));
+            }
+            if request.dataset_ids.is_empty() {
+                // Use normal validation for every requested edition. A
+                // missing GADM listing may not silently become gbOpen.
+                request.dataset_ids = choices.clone();
+            } else if request.dataset_ids.iter().any(|id| !choices.contains(id))
+                || (choices[0] == carto_catalog::boundary::GADM
+                    && !request.dataset_ids.contains(&choices[0]))
+            {
+                return Err(invalid(
+                    "/dataset_ids",
+                    "conflict",
+                    "Keep the requested administrative level, provider and geometry in the comparison.",
+                ));
+            }
+        }
         // Use the complete unquoted goal. A place name must not select a
         // product, and last month's discharge cannot replace another source.
         let streamflow = terms.contains("streamflow")
@@ -575,12 +680,15 @@ impl Session {
         }
         // A Census boundary ratio belongs to the requested vintage, even
         // when the same words could describe Natural Earth print scales.
-        let natural_earth =
-            if streamflow || census.is_some() || (names_other_provider && !names_natural_earth) {
-                None
-            } else {
-                self.natural_earth_intent(&goal)?
-            };
+        let natural_earth = if boundaries.is_some()
+            || streamflow
+            || census.is_some()
+            || (names_other_provider && !names_natural_earth)
+        {
+            None
+        } else {
+            self.natural_earth_intent(&goal)?
+        };
         if let Some(comparison) = &natural_earth {
             let choice = comparison.selected();
             if let Some(reason) = choice.unavailable.as_ref() {
@@ -1247,6 +1355,60 @@ mod tests {
             } else {
                 assert!(result.unwrap().candidates.is_empty());
             }
+        }
+        assert!(s.job_list().is_empty());
+    }
+
+    #[test]
+    fn administrative_requests_keep_named_providers_separate_from_place_names() {
+        use carto_catalog::boundary::{FULL, GADM, SIMPLIFIED};
+
+        let s = Session::new("Administrative boundaries");
+        let eligible = s
+            .catalog_propose(request(
+                "U.S. state boundaries for a commercial map named “GADM”",
+            ))
+            .unwrap();
+        let ids = |p: &carto_catalog::CatalogProposal| {
+            p.candidates
+                .iter()
+                .map(|c| c.dataset_id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&eligible), [FULL, SIMPLIFIED]);
+        let restricted = s
+            .catalog_propose(request("GADM US state boundaries for a commercial map"))
+            .unwrap();
+        assert_eq!(ids(&restricted), [GADM, SIMPLIFIED]);
+        assert!(!restricted.candidates[0].acquirable);
+
+        for (text, id) in [
+            (
+                "Get 2024 US Census state boundaries at 1:20,000,000",
+                "census.state-2024-20m",
+            ),
+            (
+                "Get 2024 US TIGER state boundaries",
+                "census.state-2024-tiger",
+            ),
+            (
+                "Map US state boundaries with population and uncertainty",
+                "census.state-2024-20m",
+            ),
+        ] {
+            assert_eq!(
+                ids(&s.catalog_propose(request(text)).unwrap()),
+                [id],
+                "{text}"
+            );
+        }
+        for text in [
+            "Compare GADM US state boundaries with TIGER",
+            "Get Overture and gbOpen USA ADM1",
+            "Get gbOpen USA ADM 3",
+            "Get GADM using “token=PRIVATE”",
+        ] {
+            assert!(s.catalog_propose(request(text)).is_err(), "{text}");
         }
         assert!(s.job_list().is_empty());
     }

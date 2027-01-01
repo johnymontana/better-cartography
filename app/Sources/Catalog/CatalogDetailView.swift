@@ -28,6 +28,9 @@ struct CatalogDetailView: View {
                                        stages: transfer.plan.stages.map(\.rawValue), datasetId: d.id, transferRecord: record)
                             .background(.regularMaterial, in: .rect(cornerRadius: 10))
                     }
+                    if let boundary = d.boundary {
+                        CatalogBoundaryControls(model: model, edition: boundary)
+                    }
                     if let plan = model.plan, plan.datasetId == d.id, let review = plan.water {
                         CatalogWaterSection(model: model, plan: plan, review: review).id(plan.planId)
                     }

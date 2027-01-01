@@ -67,6 +67,17 @@ impl DatasetDescriptor {
     /// Review the installed descriptor, never a plan supplied by a caller.
     pub fn edition_rights(&self) -> EditionRights {
         use UseDecision::*;
+        if self.provider_id == "gadm" {
+            return EditionRights {
+                viewing: Blocked,
+                processing: Blocked,
+                caching: Blocked,
+                printing: Blocked,
+                embedding: Blocked,
+                redistribution: Blocked,
+                notice: self.unavailable.clone(),
+            };
+        }
         if self.licence.status != LicenceStatus::Known {
             return EditionRights {
                 notice: Some("Review the terms for this edition in Catalog before adding or exporting. A connection does not clear missing rights.".into()),

@@ -185,6 +185,7 @@ impl Archive {
         DatasetDescriptor {
             id: format!("census.{}", self.slug()),
             natural_earth: None,
+            boundary: None,
             product: self.slug(),
             provider_id: "census".into(),
             provider_name: "US Census Bureau".into(),

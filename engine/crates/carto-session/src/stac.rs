@@ -1860,6 +1860,7 @@ fn describe_collection(
     let title = text(doc.get("title")).unwrap_or_else(|| id.clone());
     let descriptor = DatasetDescriptor {
         natural_earth: None,
+        boundary: None,
         id: format!("{}.{product}", ServiceKind::Stac.provider_id()),
         provider_id: ServiceKind::Stac.provider_id().into(),
         provider_name: match &landing.title {
