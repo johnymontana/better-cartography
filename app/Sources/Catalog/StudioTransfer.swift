@@ -4,7 +4,7 @@ import SwiftUI
 
 extension CatalogAcquisitionPlan {
     var transferSource: NetworkJobPresentation.Source {
-        usesBundledSolent ? .bundled : .network
+        providerId == "osm-local" ? .localFiles : (usesBundledSolent ? .bundled : .network)
     }
 }
 
@@ -127,6 +127,7 @@ struct StudioTransferSheet: View {
                             if let credit = plan.attribution { Text(credit) }
                             else if offer.attributionRequired == true { Text("Credit required · consult provider terms") }
                             if let notice = plan.rights?.notice { Text(notice) }
+                            if plan.providerId == "hydrosheds", let note = plan.licence.note { Text(note) }
                             ForEach(plan.licence.restrictions, id: \.self) { Text($0) }
                         }
                         column("Estimated use") {

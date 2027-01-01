@@ -53,6 +53,30 @@ mod tests {
     }
 
     #[test]
+    fn gbopen_comparison_matches_the_shared_fixture() {
+        let mut s = Session::new("Compare");
+        let request: CompareRequest = serde_json::from_str(include_str!(
+            "../../../../../../testdata/boundary-examples/usa-adm1.json"
+        ))
+        .unwrap();
+        let ids = request.dataset_ids.clone();
+        let direct = s.catalog_compare(request).unwrap();
+        assert_eq!(
+            direct.entries[0].boundary.as_ref().unwrap().year,
+            Some(2018)
+        );
+        assert!(!direct.entries[2].acquirable);
+        let result = result_json(&direct).unwrap();
+        assert!(serde_json::to_vec(&result).unwrap().len() < 8192);
+        assert_inspect_matches(
+            &mut s,
+            GET,
+            json!({"dataset_ids": ids, "area":"map_extent"}),
+            result,
+        );
+    }
+
+    #[test]
     fn catalog_comparison_get_matches_session() {
         let mut s = Session::new("Compare");
         let direct = s

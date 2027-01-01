@@ -495,9 +495,12 @@ network access. The interactive preview scope is unchanged.
 
 Only the mock provider reads `CARTO_EVAL_MOCK_CATALOG_PORT`. The fixture
 catalog points at 127.0.0.1. In case 28 `$plan` and `$plan-id` reuse a
-completed prompt's verified `fixture.places` preview. Acquisition and
-refresh each need an approval. The fixture remains pinned to one
-release, so this case covers preservation on refresh with unchanged data.
+completed prompt's verified `fixture.places` preview. Acquisition, refresh
+preview and apply each need a separate approval. `$plan-layer-id` requires
+one live layer from that plan. `$refresh-id` and `$refresh-review` refer to
+its current staged comparison. The fixture accepts only the known warning
+about duplicate and missing keys on the unchanged release. A field conflict,
+new warning or stale revision stops the replay.
 
 The two small test profiles under `fixtures/press/` are synthetic RGB
 profiles generated with Little CMS 2, independent of installed press profiles.
